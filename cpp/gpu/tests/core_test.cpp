@@ -4744,6 +4744,11 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_NE(std::string(line).find("submission 7 is finished on the device and not delivered"), std::string::npos)
         << line;
     EXPECT_GT(detail::processCpuNs(), 0u);
+    // A long submission whose parts end one after another is none: each part has the bound.
+    DeliveryWatch w3(nullptr);
+    for (uint64_t part = 0; part < 8; ++part)
+        for (int ms = 0; ms < 1000; ms += 250) EXPECT_FALSE(w3.observe(p, 6, at(int(part) * 1000 + ms), line, sizeof line, "metal", bound, 0, part));
+    EXPECT_TRUE(w3.observe(p, 6, at(8000), line, sizeof line, "metal", bound, 0, 7));
 }
 
 // The lines a stall prints of a submission's marks (PALLADION_MARKS=1): the totals, and the work around the first mark

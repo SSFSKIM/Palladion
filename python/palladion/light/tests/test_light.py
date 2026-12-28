@@ -469,7 +469,7 @@ def test_a_second_lamp_that_is_far_gives_a_cold_edge() -> None:
 
 def test_what_has_no_light_is_said() -> None:
     lamp = P.Lamp((0, 0))
-    for wrong, match in (({}, "say one of the two"), ({"at": (0, 0), "direction": (1, 0, 0)}, "say one of the two")):
+    for wrong, match in (({}, "say one of the four"), ({"at": (0, 0), "direction": (1, 0, 0)}, "say one of the four")):
         with pytest.raises(ValueError, match=match):
             P.Lamp(**wrong)
     with pytest.raises(TypeError, match="P.Lamp"):
@@ -531,8 +531,8 @@ def test_another_lamp_shines_on_the_shapes_own_colour_under_a_palette(monkeypatc
     scene.add(face, turns)
     scene.play(turns.animate.set_color(P.BLUE))
 
-    def seen(core, nets) -> None:  # the nodes as they are written
-        settle(core, nets)
+    def seen(core, nets, compiler) -> None:  # the nodes as they are written
+        settle(core, nets, compiler)
         for m in (face, turns):
             other = lights(m)["other"]
             made.append((other.on_base, other.children[0].children[0].base("fill_color")))

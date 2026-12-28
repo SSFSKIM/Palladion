@@ -1,5 +1,5 @@
 // The finish: what camera, lens and film do to the whole frame. By C4's page docs/doperpowers/specs/2026-12-26-c4-finish.md
-// alone, as it stands at 029746c403 (`finish-2`; `finish-1` differed in what lies past the frame's edge), without grain and dither. A pixel gets the mean over its area of what is spread, as
+// alone, `finish-3` (`finish-2` at 029746c403 had no contrast_color), without grain and dither. A pixel gets the mean over its area of what is spread, as
 // it has the mean of the picture; it may lie below 0 before that comes. Colours are linear
 // light over sRGB's primaries, 1 is white; a width is a share of the picture's height.
 //
@@ -26,6 +26,7 @@ struct Finish {
   double corners = 0;                          // d
   double contrast = 1, contrast_around = 0.18; // c, z
   double saturation = 1;                       // s
+  double contrast_color = 1;                   // h
   Vec darks, lights;                           // the tints
   double grain = 0;                            // n: stated, and never drawn
   bool operator==(const Finish&) const = default;

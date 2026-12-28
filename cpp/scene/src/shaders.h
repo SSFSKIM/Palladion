@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -72,17 +73,12 @@ struct ShaderPrep {
   std::vector<std::pair<std::uint32_t, std::uint32_t>> footage;
 };
 
-/// A group of textures that a surface's kernel reads (eval::KernelInfo::Field).
-struct KernelField {
-  std::shared_ptr<const FieldPrep> field;
-  std::uint32_t column = 0;
-};
-
 struct ShaderPlan {
   std::span<const eval::NodePrep> nodes;
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
-  std::map<std::uint32_t, std::vector<KernelField>> surfaces;  // by node, as its KernelInfo has them
+  std::map<std::uint32_t, std::shared_ptr<const FieldPrep>> fields;  // by SampledField node
+  std::set<std::uint32_t> makers;  // of fields that kernels read, by their places in shaders
   std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
   /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, how many they are, and 1 where a
@@ -125,9 +121,17 @@ struct Shading {
 /// number is said in the call (ShaderCall::finite).
 std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const ViewAt& view = {}, const Stated& stated = {}, Shading* shading = nullptr);
 
-/// Adds what surface `node`'s kernel reads of fields then, eval::KernelInfo::texture_count of them. `tables` are the outputs of
+/// Adds what a surface's kernel reads of fields then, eval::KernelInfo::texture_count of them. `tables` are the outputs of
 /// KernelInfo::values.
-void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
+void surface_fields_at(const ShaderPlan& plan, const eval::KernelInfo& kernel, std::span<const double> tables, const PropertyAt& value,
                        std::vector<FrameTexture>& out, const ViewAt& view = {});
+
+/// RowWorking with the actual textures that go with its key.
+struct WorkingRows : eval::RowWorking {
+  using RowWorking::RowWorking;
+  std::vector<FrameTexture> textures;
+  void take(const eval::RowTables::Instant& at, const ShaderPlan& plan, const PropertyAt& value, const ViewAt& view);
+  eval::RowWork done();
+};
 
 }  // namespace palladion::scene::detail

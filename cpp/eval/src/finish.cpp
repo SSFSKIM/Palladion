@@ -13,7 +13,7 @@ namespace {
 namespace S = schema;
 using P = S::PropertyId;
 
-bool of_finish(P p) { return (p >= P::Bloom && p <= P::Exposure) || p == P::Glare || p == P::Vignette; }
+bool of_finish(P p) { return (p >= P::Bloom && p <= P::Exposure) || p == P::Glare || p == P::Vignette || p == P::ContrastColor; }
 
 /// The FrameFinish node that the composition names, or none.
 const S::Node* named(const S::Composition& comp) {
@@ -166,7 +166,8 @@ std::optional<FinishNumbers> finish_at(const FinishValue& value, std::int64_t ti
   if (!(n.bloom > 0 || n.halation > 0)) n.bloom_from = FinishNumbers{}.bloom_from;
   n.contrast = number(P::Contrast, 0), n.contrast_around = number(P::ContrastAround, 1e-3);
   if (n.contrast == 1) n.contrast_around = FinishNumbers{}.contrast_around;
-  n.saturation = number(P::Saturation, 0);
+  n.saturation = number(P::Saturation, 0), n.contrast_color = number(P::ContrastColor, 0, 1);
+  if (!(n.contrast > 1 || n.saturation > 1)) n.contrast_color = FinishNumbers{}.contrast_color;
   for (std::size_t k = 0; k < 3; ++k) n.tint_darks[k] = number(P::TintDarks, -1, 1, k), n.tint_lights[k] = number(P::TintLights, -1, 1, k);
   n.grain = number(P::FilmGrain, 0);
   n.exposure = float(std::exp2(double(number(P::Exposure, -60, 60))));

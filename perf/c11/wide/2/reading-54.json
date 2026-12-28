@@ -1,0 +1,74 @@
+{
+ "gpu": "NVIDIA L4",
+ "cpus": 16,
+ "date": "2026-12-28",
+ "commit": "44acbdc0940adec764cfa16d298b2fbd9ccaa475",
+ "films": {
+  "astronomy": {
+   "card": 99,
+   "card_mb": 11847,
+   "seconds": 264.89,
+   "frames": 480
+  },
+  "language_and_letters": {
+   "card": 88,
+   "card_mb": 15747,
+   "seconds": 38.27,
+   "frames": 480
+  },
+  "food": {
+   "card": 94,
+   "card_mb": 15602,
+   "seconds": 23.82,
+   "frames": 480
+  },
+  "medicine": {
+   "card": 88,
+   "card_mb": 15406,
+   "seconds": 47.4,
+   "frames": 480
+  },
+  "music": {
+   "card": 93,
+   "card_mb": 16575,
+   "seconds": 50.57,
+   "frames": 480
+  },
+  "mathematics_in_space": {
+   "card": 99,
+   "card_mb": 16382,
+   "seconds": 116.26,
+   "frames": 480
+  },
+  "buildings_and_cities": {
+   "card": 69,
+   "card_mb": 16910,
+   "seconds": 89.32,
+   "frames": 480
+  },
+  "history": {
+   "card": 96,
+   "card_mb": 17183,
+   "seconds": 152.91,
+   "frames": 480
+  },
+  "chemistry": {
+   "card": 87,
+   "card_mb": 17262,
+   "seconds": 244.82,
+   "frames": 480
+  },
+  "life_and_the_body": {
+   "card": 98,
+   "card_mb": 15892,
+   "seconds": 544.26,
+   "frames": 480
+  },
+  "animals_and_people": {
+   "card": 100,
+   "card_mb": 16123,
+   "seconds": 799.51,
+   "frames": 480
+  }
+ }
+}

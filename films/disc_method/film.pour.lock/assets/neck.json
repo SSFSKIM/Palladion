@@ -1,0 +1,41 @@
+{
+  "approval": {"at": "2026-12-27T03:13:31Z", "blob": "sha256:cd9c55fd9dc397fbd4b25def91749d452a7c88f26d23fdeed373049a0878a8d6", "by": "policy:speech-auto"},
+  "blob": "sha256:cd9c55fd9dc397fbd4b25def91749d452a7c88f26d23fdeed373049a0878a8d6",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1703935800, "sample_rate": 24000, "samples": 57957},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-62bab02cdaaf3be0e563107c45bd7a9f",
+    "cost": {"amount": "15", "unit": "credits"},
+    "delivered_at": "2026-12-27T03:13:31Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:fc39d9bc3e8470e2812482f8fa42699639bff495d69001058b926d6eaf6f6a4d",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "Kr8K1e3eXIwmhYIOIK1i", "request-id": "U1qh26OX242NGJq7TiLU"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "And now, in the neck, it goes faster.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:fc39d9bc3e8470e2812482f8fa42699639bff495d69001058b926d6eaf6f6a4d",
+  "size": 115958,
+  "speech": {
+    "alignment_blob": "sha256:c6f614fc20733ecf8a0c135edafa952931b311612d6f7124ac6be6439cdca861",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 122774400, "w": "And"},
+      {"c0": 4, "c1": 8, "t0": 172166400, "t1": 335865600, "w": "now,"},
+      {"c0": 9, "c1": 11, "t0": 401486400, "t1": 474868800, "w": "in"},
+      {"c0": 12, "c1": 15, "t0": 508032000, "t1": 556718400, "w": "the"},
+      {"c0": 16, "c1": 21, "t0": 589881600, "t1": 753580800, "w": "neck,"},
+      {"c0": 22, "c1": 24, "t0": 819201600, "t1": 909518400, "w": "it"},
+      {"c0": 25, "c1": 29, "t0": 941976000, "t1": 1073217600, "w": "goes"},
+      {"c0": 30, "c1": 37, "t0": 1114142400, "t1": 1441540800, "w": "faster."}
+    ]
+  },
+  "tier": "final"
+}

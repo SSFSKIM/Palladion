@@ -156,6 +156,7 @@ struct Feature {
 };
 #define PLD_F(part, field, core) {#field, [](Feats& f) -> VkBool32* { return &f.part.field; }, core}
 #define PLD_F0(field, core) {#field, [](Feats& f) -> VkBool32* { return &f.f2.features.field; }, core}
+#define PLD_FE2(part, field) {#field, [](Feats& f) -> VkBool32* { return &f.part.field; }, false, true}
 #define PLD_FE(field) {#field, [](Feats& f) -> VkBool32* { return &f.f2.features.field; }, false, true}
 const Feature kFeatures[] = {
     // What the layer itself needs: pointers, the table, timelines, synchronization2 and dynamic rendering.
@@ -189,14 +190,14 @@ const Feature kFeatures[] = {
     PLD_F0(sampleRateShading, false),
     PLD_F0(multiDrawIndirect, false),
     PLD_F0(drawIndirectFirstInstance, false),
-    PLD_F0(shaderInt16, false),
+    PLD_FE(shaderInt16),  // halves and their bits in the kernels of the lamps' shadows and of the light from all round,
+    PLD_FE2(f12, shaderFloat16),  // which declare both
     PLD_F0(shaderFloat64, false),
     PLD_F0(imageCubeArray, false),
     PLD_F0(depthClamp, false),
     PLD_F(f11, storageBuffer16BitAccess, false),
     PLD_F(f12, storageBuffer8BitAccess, false),
     PLD_F(f12, shaderInt8, false),
-    PLD_F(f12, shaderFloat16, false),
     PLD_F(f12, shaderBufferInt64Atomics, false),  // read for the record: the bump helper uses 32-bit atomics only
     PLD_F(f12, vulkanMemoryModel, false),
     PLD_F(f12, vulkanMemoryModelDeviceScope, false),
@@ -212,6 +213,7 @@ const Feature kFeatures[] = {
 #undef PLD_F
 #undef PLD_F0
 #undef PLD_FE
+#undef PLD_FE2
 
 VkFormat toVk(Format f) {
     switch (f) {
@@ -468,7 +470,7 @@ struct VkBuf {
 struct VkTex {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory own = VK_NULL_HANDLE;    // a texture of its own memory
-    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, or its arena's
+    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own or its arena's
     VkImageView view = VK_NULL_HANDLE;      // every level and layer
     std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
     uint32_t sampledSlot = 0, storageSlot = 0;
@@ -1290,7 +1292,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
                                   "has ended, or no hostQueryReset\n", props.deviceName);
     }
     tsPeriod = props.limits.timestampPeriod;
-    F.shaderFloat16 = have.f12.shaderFloat16 == VK_TRUE;  // read, never enabled
+    F.shaderFloat16 = have.f12.shaderFloat16 == VK_TRUE;
     F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
     F.denormPreserveFloat16 = p12.shaderDenormPreserveFloat16 == VK_TRUE;
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
@@ -3558,7 +3560,7 @@ void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock.
     DeliveryWatch watch;
-    const auto bound = facts_.executor == Executor::Cpu ? kProcessorStallBound : guard ? kGuardedStallBound : kStallBound;
+    const auto bound = facts_.executor == Executor::Cpu ? processorStallBound() : guard ? kGuardedStallBound : kStallBound;
     const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {

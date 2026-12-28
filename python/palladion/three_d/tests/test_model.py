@@ -77,6 +77,7 @@ def test_it_stands_as_in_the_file_z_up_and_as_large_as_said(robot):
     assert np.allclose([r["head"].get_critical_point(d) @ d for d in map(np.array, (P.OUT, P.LEFT, P.DOWN))], [2.5, -.5, 1.5])
     assert np.allclose(r["left arm"].get_center(), (3, -3, 2))  # one towards +z in the file, so at the front
     big = robot(height=5)
+    assert big.height == pytest.approx(5) and robot(depth=3).depth == pytest.approx(3)
     assert np.allclose(big.get_critical_point(P.OUT)[2] - big.get_critical_point(P.IN)[2], big.get_critical_point(P.OUT)[2]) \
         and np.allclose(big.get_critical_point(P.OUT)[2], 5)
     assert np.allclose(big["head"].get_center(), np.array(r["head"].get_center()) * 5 / r.get_critical_point(P.OUT)[2])
@@ -106,12 +107,12 @@ def test_what_it_cannot_bring_is_said(robot):
     with pytest.warns(ModelWarning, match=r"not brought from the file: cameras \(head\)"):
         robot(lambda m: m.doc["nodes"][1].update(camera=0))
 
-    def glass(m):
-        m.doc["materials"][1]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1}}
-    with pytest.raises(DiagnosticError, match=r"has transmission \(red\), which is not drawn yet.*without=\('transmission',\)"):
-        robot(glass)
+    def bubble(m):
+        m.doc["materials"][1]["extensions"] = {"KHR_materials_iridescence": {"iridescenceFactor": 1}}
+    with pytest.raises(DiagnosticError, match=r"has iridescence \(red\), which is not drawn yet.*without=\('iridescence',\)"):
+        robot(bubble)
     with pytest.warns(ModelWarning):
-        assert robot(without="transmission")["red"]
+        assert robot(without="iridescence")["red"]
     with pytest.raises(ValueError, match="one of 'textures'"):
         robot(without=("glass",))
 

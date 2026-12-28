@@ -39,7 +39,9 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] (2026-12-25) A curve that moves is cut once for eight frames (`D25`): for the fifty-first.
 - [x] (2026-12-26) A formula's arithmetic in binary32, the same to the bit on the processor and in a kernel (`D26`): for the fifty-second. The first step of moving curves by a kernel.
 - [ ] Curves of one formula evaluated and outlined by a kernel ("Next: moving curves by a kernel", below). First its arithmetic, by itself.
-  - [ ] Strokes' smooth sides cut by the front passes (`D27`): #1104, for the fifty-fourth or the fifty-fifth.
+  - [ ] Strokes' smooth sides cut by the front passes (`D27`): #1104, in the fifty-fifth's branch (`c674def2c6`). Open there: the kernels' bytes on a Mac, and the prices of three passes ("On Metal", in `D27`).
+- [ ] (2026-12-29) A still frame whose shaders' numbers change is found once (`D28`): #1150, in the fifty-fifth's branch (`f5649a5958`). There, at `c57196f986`, the CPU suites, the Python suites and the materials suite on an L4 pass. No Mac has run it.
+- Paused on the owner's word (2026-12-28). Not begun: the kernel that evaluates a formula's curves ("Next", below), a film's frame whose paint changes, and scenes whose groups move (both under "Candidate").
 
 ## Decisions
 
@@ -385,7 +387,8 @@ Outlining was 8.3 of the 10.3 ms that laying out 256 moving curves cost a thread
 - **The number of steps is found on the host,** in the outline's own space, and holds at any map the outline is kept for. So the kernels take no root for it, and the bounds know it exactly.
 - **What has no smooth side stays with the stroker:** joins, caps, cusps, bends about as tight as half the width, and strokes whose width varies.
 - **The oracle has its own copy of the formula** (`tests/stroke_lists.h`), so that one mistake in the shared text shows.
-- **On Metal** the front passes draw too (the 54th), so the kernels' bytes are compared there with the CPU executor's before this lands.
+- **On Metal** the front passes draw too (the 54th), so the kernels' bytes are compared there with the CPU executor's before this lands: `pld_coverage2d_bin_gpu_test` (`Front.Fixtures`) and `pld-n5-compose` (`*EveryPixel*`, `*TheFrontPasses*`, `*ListsDrawnInParts*`, `*WhatCannotBeSeen*`, `*ChunksOfAnyLength*`), a step of the fifty-fifth's Mac round.
+- **The prices on a Mac are older than the sides.** `front_cost.cpp` has `BinCurves`, `BinCount` and `BinPlace` a fifth or more above the least times of 2026-12-26, when every chord was a line's or a curve's own. A side's chord is more arithmetic, and nobody has timed it there. `pld-n5-compose-times` over 256, 64 and 16 moving curves, `illustration`, 64 labels, `orbits` and a knot of 15,000 points tells: a figure under twice the median of at least nine laps is raised to that, and none is lowered. Until then the front passes' own limit stays at 25 ms a dispatch.
 
 One thread of a Linux build host, 1080p, ms a frame:
 
@@ -413,6 +416,10 @@ A relief of 980,000 triangles and 60 rocks under one sun with shadows, all of it
 | a film's two views | 14.4 | 14.5 |
 
 A frame's memory at 4K goes from 3.6 to 2.4 GB. With light from all round most of the rest is what surfaces mirror, which reads what the shaders made.
+
+The scene is `perf/workloads/still_paint/scene.py`, timed by `pld-frame-stages rate`. On the fifty-fifth (`c57196f986`, 2026-12-29, an L4 shared with other jobs) with the change and without it: 8 plain steps at 1080p 50.4 to 18.8 ms, two runs of each within 0.2, and the same bytes in six cases.
+
+**A number can take a thing away.** What is found once holds only while nothing but paint follows the numbers. A copy is not drawn where a number that its shader needs is infinite or missing. Its own numbers are read once a frame, so it is there at every step or at none. Once they are read at every step (`Copied::numbers`, `visual/copy-time`) they count into `places`, unless the shader may be told anything: every row can be there and a formula still divide by zero at one step, which only the device knows.
 
 ## Contracts (`NX1`, `NX2`, `NX9`)
 

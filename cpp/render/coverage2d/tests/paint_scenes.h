@@ -194,6 +194,18 @@ class PaintScenes {
     if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(int(schema::BlendMode::MAX)));
     return d;
   }
+  // One of six of the blurs grows, one way or in perspective; told apart from the rest, so that the scenes are the ones they were.
+  bool pick_growing() { return growing_() % 6 == 0; }
+  scene::SoftPaint growing(const scene::SoftPaint& even, float half_width) {
+    const auto one = [&] { return double(growing_() % 2001) / 1000 - 1; };
+    const double by = 1.5 / half_width;
+    ir::Growth g{{one(), by * one(), by * one()}, {0, 0}};
+    if (growing_() % 2) g.horizon = {.6 / half_width * one(), .6 / half_width * one()};
+    scene::SoftPaint out = even;
+    const scene::SoftPicture& p = *even.picture;
+    out.picture = scene::make_soft_picture(p.content, p.sigma, p.light, p.alpha, false, false, g).picture;
+    return out;
+  }
   // Paints `d` with a blurred picture of a few draws, now and then with one inside: from far below a pixel to a third of
   // the frame, round, oblong or along one axis alone, in either light, its own colours, a tint or an inverse, turned,
   // sheared and squeezed.
@@ -206,8 +218,9 @@ class PaintScenes {
     }
     const bool tinted = pick(2), inverse = tinted && !pick(4);
     const double sigma = half_width * std::exp2(-9 * unit()), other = !pick(4) ? 0 : pick(2) ? sigma : sigma * std::exp2(signed_(5));
-    const auto soft = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {sigma, other},
+    const auto even = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {sigma, other},
                                                pick(2) ? schema::Interpolation::Linear : schema::Interpolation::Encoded, tinted);
+    const auto soft = pick_growing() ? growing(even, half_width) : even;
     const double turn = pick(2) ? unit() * 6 : 0, squeeze = pick(3) ? .5 + unit() : unit() * .02;
     if (!inverse && !pick(3)) d.geometry = scene::GeometryRef::whole(), d.stroke.reset();
     d.gradient = nullptr;
@@ -358,7 +371,7 @@ class PaintScenes {
         soften(by, half_width, 1);
         entity_ = entities;
         auto shown = std::make_shared<scene::PictureUse>(*by.picture);
-        if (!shown->tinted || shown->inverse) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
+        if (!shown->tinted || shown->inverse || !shown->soft->growth.even()) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
         const auto own = by.picture->soft;
         const double a = unit() * 6, g = std::exp2(signed_(1));
         const bool lies = pick(2), inverse = !pick(3);
@@ -543,7 +556,9 @@ class PaintScenes {
       out.push_back(PaintScenes(700 + i).scene("edges " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 6 == 5, i % 4 == 2, false, i % 2, i % 5 == 4, true));
     // A screen seen from either side, over a receding floor or turned wall. One light
     // comes from behind, one is near. A shadow shares its lamp with the round limb.
-    for (int i = 0; i < 4; ++i) {
+    // The last three have a hard edge: a sheet's, one that lies over the page, and a colour's.
+    for (int i = 0; i < 7; ++i) {
+      const bool hard = i >= 4, page = i == 5;
       scene::Draw2 d;
       d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-105, -65}, {105, -65}, {105, 65}, {-105, 65}}));
       d.transform = {1, 0, 0, 1, 0, 0};
@@ -559,14 +574,16 @@ class PaintScenes {
         return p;
       };
       scene::FormCaster c;
-      c.picture = blurred(.5), c.softer = {blurred(1), blurred(2), blurred(4), blurred(8)};
+      if (hard) c.picture = blurred(0), c.softer = {blurred(.02), blurred(.05)};
+      else c.picture = blurred(.5), c.softer = {blurred(1), blurred(2), blurred(4), blurred(8)};
       c.stands = std::make_shared<const std::array<double, 20>>(std::array<double, 20>{
           .6, 0, .8, -5, 1, 0, 0, 0, 0, 1, -.2, 0, 0, 0, -.005, 1, .9, .5, .04, .7});
-      c.lamp = 0, c.shadow = tinted, c.inverse = i == 3, c.over_all = i == 3;
+      c.lamp = 0, c.shadow = tinted, c.inverse = i == 3 || page, c.over_all = i == 3;
+      if (page) c.stands = nullptr, c.softer.clear(), c.shadow = false, c.rise = 20;
       scene::FormUse f;
       scene::FormPiece surface, ball;
       surface.shape = scene::FormPiece::Shape::Plane;
-      surface.from = i < 2 ? std::array{0., 1., 0., 33.} : std::array{.6, 0., .8, 25.};
+      surface.from = page ? std::array{0., 0., 1., 0.} : i < 2 ? std::array{0., 1., 0., 33.} : std::array{.6, 0., .8, 25.};
       surface.to = {0, 40, .005, 0};
       f.form = scene::make_form(0, {surface}), f.base = {.1f, .2f, .3f, 1};
       ball.from = {30, 0, 10, 10}, ball.to = {-5, 5, 15, 4};
@@ -584,6 +601,57 @@ class PaintScenes {
       db.view(view);
       db.overlay_step({d});
       out.push_back({"forms ground " + std::to_string(i), db.finish(), 200, 120});
+    }
+    // A red panel on a round form and a plane, under a blue sky. The two readers
+    // must agree not just on the field, but on how it meets strokes and direct light.
+    for (bool plane : {false, true}) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-3, -2}, {3, -2}, {3, 2}, {-3, 2}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {.9f, .2f, .1f, 1}, d.opacity = 1, d.entity = 1;
+      auto room = std::make_shared<scene::WideRoom>();
+      room->skies.push_back({{0, 1, 0, .03, .05, .25}});
+      auto& panel = room->sheets.emplace_back();
+      panel.kind = scene::WideSheet::Kind::Picture;
+      panel.picture = scene::make_picture_content({d}, {}, {}, true);
+      panel.sheet = {0,0,1,-3, 1,0,0,-2, 0,1,0,0, 0,0,0,1, 1,0,0,0};
+      scene::FormUse f;
+      scene::FormPiece part;
+      part.shape = plane ? scene::FormPiece::Shape::Plane : scene::FormPiece::Shape::Capsule;
+      part.from = plane ? std::array{0.,0.,1.,0.} : std::array{0.,0.,0.,2.};
+      if (!plane) part.to = part.from;
+      f.form = scene::make_form(0,{part});
+      f.surface = std::make_shared<const scene::FormSurface>(scene::FormSurface{scene::PaintKind::Solid,{.8f,.67f,.81f,1}});
+      f.shade = {.1,.08,.02};
+      if (plane) {
+        // A far lamp can prepare its border, not the varying light below it.
+        // A lamp tinted by the underpaint needs the factor as well.
+        scene::FormLight light;
+        light.far = true, light.lamp = {0.,.8,.6}, light.at = .55, light.softness = .2;
+        light.stops = scene::make_stop_list({{0,{1,.4f,.1f,.35f}},{1,{.1f,.3f,.7f,.25f}}},schema::Interpolation::Encoded,false);
+        f.lights.push_back(light);
+        light.on_base = true, light.factor = {.2,.4,.7};
+        f.lights.push_back(light);
+      }
+      f.wide = std::make_shared<const scene::WideUse>(scene::WideUse{room,{1,0,0,1,0,0},{0,0,0,1}});
+      d.paint = scene::PaintKind::Form, d.color = {0,0,0,1}, d.form = scene::make_form_use(std::move(f));
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {6,4};
+      db.view(view);
+      db.overlay_step({d});
+      out.push_back({plane ? "forms wide plane" : "forms wide figure", db.finish(), 162, 108});
+      if (!plane) {
+        auto brushed = *d.form;
+        brushed.strokes = scene_image(2);
+        brushed.strokes_place = {1.7,0,.2,-1.5,-3,2};
+        brushed.stroke_reach = .4, brushed.stroke_share = .7;
+        d.form = scene::make_form_use(std::move(brushed));
+        scene::DescriptionBuilder mixed;
+        mixed.view(view);
+        mixed.overlay_step({d});
+        out.push_back({"forms wide brush", mixed.finish(), 162, 108});
+      }
     }
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
@@ -737,7 +805,7 @@ class PaintScenes {
   double unit() { return double(rng_() >> 8) * 0x1p-24; }
   double signed_(double k) { return k * (2 * unit() - 1); }
   scene::Vec4 colour(bool opaque) { return {float(unit()), float(unit()), float(unit()), opaque ? 1 : float(unit())}; }
-  std::mt19937 rng_;
+  std::mt19937 rng_, growing_{20261227};
   std::vector<std::shared_ptr<const scene::StopList>> lists_;
   uint32_t entity_ = 0;
   bool images_ = false;

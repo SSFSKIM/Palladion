@@ -176,6 +176,10 @@ def give(node, what: str, closes=(False, False), **said) -> None:
     if isinstance(node, Lines):
         _give_a_line(node, what, **said)
         return
+    if node.clear is not None:
+        from .clear import refuse_beside
+
+        refuse_beside(what, next(iter(said)), node._clear_said)
     if node.shader is not None:
         _drawn_by_a_shader(node, what, said)
     if _ends_a_line(node):

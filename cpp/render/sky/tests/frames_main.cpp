@@ -7,6 +7,7 @@
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts; 0 none, "-" the engine's own.
 //       OVERFLOW: the frame, by the order they are begun in, that is made too small and drawn again; "-": none.
 //       poison, guard: the device's options of those names.
+//       PLAIN=1: of more steps than one, each is a view of its own, and the picture their mean.
 //       BESIDE=0: what is mirrored is not shared with the frames beside each.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
@@ -19,6 +20,7 @@
 #include <stdexcept>
 
 #include "frames.h"
+#include "palladion/media/pictures.h"
 #include "palladion/ir/container.h"
 
 namespace {
@@ -60,12 +62,13 @@ int main(int argc, char** argv) try {
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   if (!device->facts().rays.enabled) std::cerr << "a frame with light from all round will be refused: " << gpu::rayRefusal(device->facts()) << '\n';
-  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = media::usualBlobs()});
   const std::string to = argv[2];
   std::FILE* out = to == "-" ? nullptr : std::fopen(to.c_str(), "wb");
   require(to == "-" || out, "cannot write " + to);
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
+  if (std::getenv("PLAIN") && std::string_view(std::getenv("PLAIN")) != "0") ask.film = false, ask.plain = true;
   ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
   if (argc > 10 && std::string(argv[10]) != "-") ask.edges = std::stof(argv[10]);
   if (argc > 11 && std::string(argv[11]) != "-") ask.overflow = U(std::stoul(argv[11]));

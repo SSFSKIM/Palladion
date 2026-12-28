@@ -1,0 +1,23 @@
+## n_over_c | n_over n_wrag | keepn
+Edit the first picture: ONLY add one thing: the crumpled light-coloured cloth of the second picture hangs over the left end of the anvil, beside and a little under the hammer's head, one corner falling down the anvil's side. No hand touches the cloth: the man's left hand stays flat on the hammer's handle exactly as in the first picture. There is ONE hammer with one head. Everything else stays exactly as it is.
+
+## n_e2_c | n_e2coat n_over_c | keepn
+Edit the first picture (keep its darkness and its cold starlight): two things only. 1) The crumpled light-coloured cloth hangs over the left end of the anvil beside the hammer's head, exactly as in the second picture but in the cold dim starlight of the first; no hand touches it. 2) In the pail no bar is seen: only still dark water, and out of it the two long handles of the smith's tongs lean against the pail's rim. Everything else stays exactly as it is.
+
+## n_smile_c | cur_n_smile n_wake | keepn
+Edit the first picture: ONLY tidy the girl's neck and collar: remove the small dark and skin-coloured scraps that float beside her chin and jaw, and draw the raised collar of her grey woollen cape cleanly closed round her neck, as in the second picture. Her face, hair, look, hands and cape stay exactly as they are.
+
+## n_lk0_c | cur_n_lk0 n_wake | keepn
+Edit the first picture: ONLY tidy the girl's neck, collar and shoulders: remove the bare skin-coloured shoulder and the scraps that stick out behind and beside the collar of her cape, and draw the grey woollen cape cleanly over both shoulders with its raised collar closed round her neck, as in the second picture. Her face, hair, look, hands stay exactly as they are.
+
+## n_look_up_c | cur_n_look_up n_wake | keepn
+Edit the first picture: ONLY tidy the girl's neck and collar: remove the small dark and skin-coloured scraps that float beside her chin and jaw, and draw the raised collar of her grey woollen cape cleanly closed round her neck, as in the second picture. Her lifted face, hair, look, hands and cape stay exactly as they are.
+
+## n_dipf_c | cur_n_dipf n_wake | keepn
+Edit the first picture: ONLY repair the girl's body: she has exactly TWO arms, and both hands lie in her lap. Remove the third bare arm and shoulder that stand out behind her cape at the right, the skin-coloured patch on the sleeve and the scraps beside her chin; draw the grey woollen cape whole over both shoulders, collar round her neck, as in the second picture. Her startled face and hair, her hands, the red light and everything else stay exactly as they are.
+
+## n_eg_c | cur_n_eg n_e2coat | keepn
+Edit the first picture: ONLY tidy the girl's neck: remove the pink and skin-coloured scraps under her ear and hair and draw her neck and the raised collar of the grey woollen cape cleanly, as in the second picture. Her face turned up to the stars, her hair, everything else stay exactly as they are, just as dark.
+
+## mk_desk0 | mk_desk | keepn
+Edit this picture: ONLY the sheet of squared paper changes: it is still EMPTY, the fine printed squares are there but no drawn line and no rings. His hand with the pencil, his face, the lamp and everything else stay exactly as they are.

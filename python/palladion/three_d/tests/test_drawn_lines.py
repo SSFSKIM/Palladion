@@ -11,8 +11,10 @@ from palladion import expr as X
 from palladion.animation.tests import golden
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.core import Lines, Surface, Tracker
+from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.values import is_expr
 from palladion.paint.node import SharePart
 from palladion.theme.colors import color, srgb_to_linear
 
@@ -74,7 +76,7 @@ def test_a_curve_is_a_drawing_in_its_very_colour_as_wide_everywhere():
     assert P.Curve3D(helix, (0, 6), stroke_width=2.5).node.base("stroke_width") == pytest.approx(.025)
     at = column(c)
     assert at[0] == pytest.approx((1, 0, 0)) and at[-1] == pytest.approx((math.cos(6), math.sin(6), 1.5))
-    assert c.width == pytest.approx(2, abs=1e-3) and c.depth == pytest.approx(1.5)
+    assert c.width == pytest.approx(2, abs=1e-3) and c.height == pytest.approx(1.5)
 
 
 def test_with_a_light_of_its_own_it_is_light():
@@ -104,7 +106,7 @@ def test_a_line_is_the_cylinder_of_manim_unless_it_has_a_strokes_width():
     n = line.node
     assert isinstance(n, Lines) and n.base("stroke_width") == pytest.approx(.03) and n.table.rows == 32
     assert line.get_start() == pytest.approx((0, 0, 0)) and line.get_end() == pytest.approx((0, 2, 0))
-    assert (line.width, line.height, line.depth) == pytest.approx((0, 2, 0), abs=1e-9)
+    assert (line.width, line.depth, line.height) == pytest.approx((0, 2, 0), abs=1e-9)
     glows = P.Line3D((0, 0, 0), (0, 2, 0), stroke_width=3, emission=P.YELLOW, opacity=.5)
     assert glows.node.domain != SHOWN and glows.get_opacity() == .5
     v = P.ValueTracker(2)
@@ -140,7 +142,7 @@ def test_what_is_a_surfaces_is_refused_on_a_line_and_named():
             P.Curve3D(helix, (0, 6), **{word: value})
         with refused(f"{word}.*thickness="):
             setattr(P.Curve3D(helix, (0, 6)), word, value)
-    for word, value in dict(resolution=12, material=object(), glow=1, normal=object()).items():
+    for word, value in dict(resolution=12, material=object(), normal=object()).items():
         with refused(f"{word}=.*thickness="):
             P.Line3D(stroke_width=2, **{word: value})
     with refused("thickness=.*stroke_width="):
@@ -550,9 +552,152 @@ def test_what_a_frame_flat_on_the_glass_offers_is_refused_as_of_any_thing_of_spa
     for call in (lambda: c.set_z_index(3), lambda: c.at_distance(9), lambda: c.set_order("front")):
         with refused("camera|3D world", NotImplementedError):
             call()
-    for call in (lambda: c.set_glow(P.YELLOW), lambda: P.Line3D(stroke_width=2).set_glow(P.YELLOW)):
-        with refused("glow", (NotImplementedError, DiagnosticError)):
-            call()
+
+
+# -- its glow ------------------------------------------------------------------------------------------------------------------
+class Glowing:
+    """What the package has of each node of lines, in order, with every number as the scene starts."""
+
+    def __init__(self, *things, play=()):
+        s = P.Scene(fps=FPS)
+        s.add(*things)
+        for a in play:
+            s.play(a)
+        s.wait(.1)
+        package = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir)
+        self.kinds = []
+        for k in range(package.Composition().NodesLength()):
+            n = package.Composition().Nodes(k)
+            if n.KindType() == fb.NodeKind.Lines:
+                t = fb.Lines()
+                t.Init(n.Kind().Bytes, n.Kind().Pos)
+                self.kinds.append((t.Glow(), t.Covers()))
+
+
+def beside(line) -> list:
+    """The lines that its glow lays over it."""
+    return [n for n in line.node.children if isinstance(n, Lines)]
+
+
+def test_a_line_glows_as_a_stroke_does(film):
+    c = P.Curve3D(helix, (0, 6), stroke_width=3, color=P.BLUE, key="c")
+    red = P.Line3D(stroke_width=2, glow=P.Glow(color=P.RED, size=.3, strength=2), key="red")
+    lamp = P.Curve3D(helix, (0, 6), emission=P.YELLOW, emission_strength=4, glow="#ff0000", key="lamp")
+    s = film.scene
+    s.add(c.set_glow(), red, lamp)
+    s.play(c.animate.set_glow(strength=2, size=1))
+    seen = film.look("c", "glow_size", "glow_strength")
+    assert seen[0] == pytest.approx((.148, 1)) and seen[-1] == pytest.approx((1, 2)), "as large as every glow, unless its author says"
+    assert (c.node.glow, red.node.glow, lamp.node.glow) == (fb.LineGlow.Own, fb.LineGlow.Stated, fb.LineGlow.Stated)
+    assert film.look("red", "glow_color", "glow_size", "glow_strength")[0] == pytest.approx((*tuple(color(P.RED))[:3], .3, 2)), "as its stroke's colour is said"
+    assert film.look("lamp", "glow_color")[0] == pytest.approx((4, 0, 0)), "of a light, as bright as that is"
+    assert Glowing(P.Line3D(stroke_width=2)).kinds == [(fb.LineGlow.None_, True)] and not beside(c)
+    assert P.Line3D((0, 0, 0), (2, 0, 0), stroke_width=2, glow=P.Glow(size=3)).width == pytest.approx(2), "it counts in no size"
+    assert isinstance(P.Curve3D(helix, glow=True).node, Lines), "which only a line has"
+
+
+def test_a_glow_of_a_line_comes_changes_and_goes(film):
+    c = P.Curve3D(helix, (0, 6), stroke_width=3, color=P.BLUE, key="c")
+    s = film.scene
+    s.play(P.Create(c), run_time=.2)
+    s.play(c.animate.set_glow(), run_time=1)
+    s.play(c.animate.set_glow(strength=3), run_time=1)
+    s.play(c.animate.set_glow(False), run_time=1)
+    s.play(P.FadeOut(c), run_time=.2)
+    seen = film.look("c", "glow_strength")[:, 0]
+    assert seen[0] == 0 and seen.max() == pytest.approx(3, abs=.2) and seen[int(3.2 * FPS)] == pytest.approx(0)
+    assert np.all(np.diff(seen[2:20]) > -1e-9)
+
+    plain = P.Line3D(stroke_width=2, glow=True)
+    other = plain.copy()
+    assert other.node.children[0] is not plain.node.children[0]
+    plain.set_glow(False)
+    assert Glowing(plain, other).kinds == [(fb.LineGlow.None_, True), (fb.LineGlow.Own, True)]
+    with_one, rows = P.Curve3D(helix, (0, 6), stroke_width=3, glow=True), P.Rows(place=[(0, 0, 0), (2, 0, 0)])
+    assert Glowing(P.Copies(with_one, rows)).kinds == [(fb.LineGlow.Own, True)]
+
+
+def test_a_glow_after_a_play_is_there_from_that_line_on(film):
+    c = P.Line3D(stroke_width=3, key="c")
+    s = film.scene
+    s.add(c)
+    s.wait(.5)
+    c.set_glow(P.RED)
+    s.wait(.5)
+    seen = film.look("c", "glow_strength")[:, 0]
+    assert seen[0] == 0 and seen[-1] == 1
+
+
+def test_a_glow_goes_from_the_lines_own_colour_to_another_and_a_line_may_have_two():
+    c = P.Curve3D(helix, (0, 6), stroke_width=3, color=P.BLUE, glow=True)
+    more = Glowing(c, play=(c.animate.set_glow(color=P.RED),))
+    assert more.kinds == [(fb.LineGlow.Own, True), (fb.LineGlow.Stated, False)], "a black line below it, which only glows"
+    (n,) = beside(c)
+    assert n.table is c.node.table and n.base("stroke_color") == (0, 0, 0) and is_expr(n.base("trim_end"))
+    two = P.Line3D(stroke_width=2, color=P.BLUE, glow=[P.Glow(size=.1), P.Glow(size=1, strength=.5)])
+    assert Glowing(two).kinds == [(fb.LineGlow.Own, True), (fb.LineGlow.Alone, False)]
+    (n,) = beside(two)
+    assert is_expr(n.base("stroke_color")[0]) and is_expr(n.base("stroke_opacity")), "in the line's own colours, and as much of it as there is"
+    assert Glowing(two.copy().set_glow(True)).kinds == [(fb.LineGlow.Own, True)]
+
+
+def test_a_glow_of_its_own_colour_goes_as_bright_as_the_light_of_its_line(film):
+    lamp = P.Curve3D(helix, (0, 6), stroke_width=3, emission=P.YELLOW, emission_strength=4, glow="#ff0000", key="lamp")
+    s = film.scene
+    s.add(lamp)
+    s.play(lamp.animate.set(emission_strength=0), run_time=1)
+    s.play(lamp.animate.set(emission_strength=2), run_time=1)
+    seen = film.look("lamp", "glow_color")
+    assert seen[0] == pytest.approx((4, 0, 0)) and seen[-1] == pytest.approx((2, 0, 0)) and seen[:, 0].min() == pytest.approx(0, abs=.05)
+
+
+def test_a_line_whose_glow_is_gone_reads_nothing_of_it():
+    from palladion.mobject.effects import tie
+
+    def tied(line):
+        tie(line)
+        return line.node.glow, line.node.stated_properties().keys() & {"glow_size", "glow_strength", "glow_color"}
+
+    line = P.Line3D(stroke_width=2, glow=P.RED)
+    assert tied(line) == (fb.LineGlow.Stated, {"glow_size", "glow_strength", "glow_color"})
+    assert tied(line.set_glow(True)) == (fb.LineGlow.Own, {"glow_size", "glow_strength"})
+    line.set_glow(False)
+    assert Glowing(line).kinds == [(fb.LineGlow.None_, True)] and not tied(line)[1]
+
+
+def test_glows_of_several_sizes_keep_their_proportion_and_each_goes_as_wide_as_it_is():
+    from palladion.mobject.effects import say
+
+    def sizes(line, given=None, **changes):
+        return [v[0] for _, name, v in say(line, "glow", given, changes, later=True) if name == "value" and v[1] == (0 if given is False else 1)]
+
+    assert sizes(P.Line3D(stroke_width=2, glow=[P.Glow(), P.Glow(size=.5)]), size=.296) == pytest.approx([.296, 1]), "one that said nothing of it is .148 wide"
+    assert sizes(P.Line3D(stroke_width=2, glow=[P.Glow(size=.1), P.Glow(size=1)]), False) == pytest.approx([.1, 1])
+
+
+def test_a_curve_takes_a_glow_of_three_numbers():
+    c = P.Curve3D(helix, (0, 6), stroke_width=2, glow=np.array([1.0, 0, 0]))
+    assert Glowing(c).kinds == [(fb.LineGlow.Stated, True)]
+
+
+def test_a_white_glow_lays_white_over_the_line_and_keeps_its_colour():
+    drawn = P.Line3D(stroke_width=2, color=P.BLUE, glow=P.Glow(white=1))
+    lamp = P.Line3D(emission=P.BLUE, stroke_width=2, glow=P.Glow(white=.5))
+    assert Glowing(drawn, lamp).kinds == [(fb.LineGlow.Own, True), (fb.LineGlow.None_, True), (fb.LineGlow.Own, True), (fb.LineGlow.None_, False)]
+    (white,), (light,) = beside(drawn), beside(lamp)
+    assert drawn.get_color() == P.BLUE and white.base("stroke_color") == (1, 1, 1) and white.domain == SHOWN
+    assert light.domain == lamp.node.domain and all(map(is_expr, light.base("emission")))
+
+
+def test_what_a_glow_of_a_line_cannot_be_is_named():
+    with refused("mixes in 'linear'"):
+        P.Line3D(stroke_width=2, glow=P.Glow(mix="linear"))
+    with refused("round tube.*as a line along it.*emission=", NotImplementedError):
+        P.Curve3D(helix, (0, 6), thickness=.1, glow=True)
+    with refused("each glows by itself", ValueError):
+        P.Group(P.Line3D(stroke_width=2), P.Line3D(stroke_width=2)).set_glow()
+    with refused("several things|2D|lens", NotImplementedError):
+        P.Line3D(stroke_width=2).set_blur(.1)
 
 
 def test_the_axes_plot_a_drawn_curve():

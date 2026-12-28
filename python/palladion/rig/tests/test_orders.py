@@ -14,7 +14,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 
-from .test_figure import girl
+from .test_figure import girl, values
 from .test_holding import FPS, R, frames
 
 LIES, HAND, DOWN = (-1.2, 2.6), (-1.0, 2.9), (-.9, 2.8)
@@ -176,19 +176,14 @@ def test_a_thing_is_where_it_is_however_it_is_written(happens, written, pld_ir, 
 
 @pytest.mark.parametrize("happens", HAPPENS)
 def test_a_frame_by_itself_has_it_there(happens, pld_ir, tmp_path) -> None:  # noqa: F811
-    import json
     from fractions import Fraction
 
     s, _, _ = filmed(happens, "a sequence", tmp_path, pld_ir)
     x = frames(s, tmp_path, pld_ir, "cup", "pen")
     for k in range(12, len(x), 17):
-        (tmp_path / "a.wire").write_bytes(s.to_wire(at=Fraction(k, FPS)))
-        run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
-        run("build", str(tmp_path / "a.wire"), "-o", str(tmp_path / "a.pldn"))
-        ids = {n.get("key"): str(n["id"]) for n in json.loads(run("dump", str(tmp_path / "a.pldn")))["composition"]["nodes"]}
-        row = json.loads(run("evaluate", str(tmp_path / "a.pldn"), "--frames", f"{k}:{k + 1}").splitlines()[0])["nodes"]
+        row, = values(s, tmp_path, pld_ir, f"{k}:{k + 1}", at=Fraction(k, FPS))
         for i, key in enumerate(("cup", "pen")):
-            m = np.array([float.fromhex(v) for v in row[ids[key]]["world"]])
+            m = np.array([float.fromhex(v) for v in row[key]["world"]])
             assert np.allclose((*m[12:14], np.arctan2(m[1], m[0])), x[k, i, :3], atol=1e-9), (k, key)
 
 

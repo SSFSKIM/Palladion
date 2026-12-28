@@ -118,6 +118,16 @@ def test_a_line_that_is_drawn_is_named_at_its_middle_wherever_it_goes() -> None:
         P.Line3D((0, 0, 0), (0, k.value, 0), stroke_width=3).point_at((0, 0, 0))
 
 
+def test_sparks_are_named_where_they_fly_from() -> None:
+    s, tip = P.Scene(), P.ValueTracker(0)
+    sparks = P.Sparks((tip.value, 0, 1), P.RIGHT)
+    s.add(tip, sparks, s.camera.labels({sparks: "Sparks"}))
+    s.play(tip.animate.set_value(1))
+    (entry,), c = asked(s)
+    assert c.Nodes(entry.Names(0).Places(0).Node()).KindType() == fb.NodeKind.Group
+    assert sparks._middle()[2] == 1 and isinstance(sparks._middle()[0], X.Expr)
+
+
 def test_only_what_shows_is_asked_for_and_in_the_order_it_was_made() -> None:
     s = P.Scene()
     a, b, c = (P.Sphere(radius=.3).shift(x * P.RIGHT) for x in (-2, 0, 2))

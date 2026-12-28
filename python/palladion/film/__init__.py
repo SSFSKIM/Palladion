@@ -29,7 +29,7 @@ from palladion.core.lighting import light as named_light
 from palladion.core.lighting import look as named_look
 from palladion.core.timing import to_flicks
 from palladion.expr import call_site
-from palladion.sound import sound_path
+from palladion.sound import loop_of, sound_path, under_speech_of
 from palladion.timeline.animation import _Anchor
 
 __all__ = ["Dissolve", "FadeThrough", "Film", "Music", "Shot"]
@@ -153,29 +153,48 @@ class FadeThrough(Passage):
 class Music:
     """A sound file that plays under the film, mixed with what the shots say.
 
-    `file` is its path, from the film's own directory. It plays from `start` to `end`: seconds of the
+    `file` is its path, from the film's own directory, or music made from words that the film's assets script declares,
+    `P.Music(P.project["theme"])` (`P.project.music`), which is silence until one is picked. It plays from `start` to `end`: seconds of the
     film, or a place of a shot in it (`formula.start`, `formula.end - 1`); the whole film when neither
     is given. A file that is shorter than that is over earlier, with a warning at `--encode`. `offset`
     is where in the file it begins, in seconds. `gain_db` is its level beside the speech; the film's
-    loudness is set after it, over everything. `fade_in` and `fade_out` are seconds."""
+    loudness is set after it, over everything. It may be a list of places and levels, `[(0, -18), (talk.start, -18),
+    (talk.start + 1, -30)]`, straight from each to the next, and -100 is silence. `fade_in` and `fade_out` are seconds.
+    With `loop=True` the file goes round until `end`, its last sample followed by its first; `loop=2` lets each round
+    and the next cross for two seconds.
 
-    def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0):
+    While someone speaks the music stays at least 12 dB quieter than the speech, by itself: it goes down by what is missing
+    a moment before the first word, stays down through short pauses, and comes back slowly after the last. Music that is quiet
+    enough already is left as it is. `under_speech=18` says how much quieter, `under_speech=False` leaves it at `gain_db`
+    throughout. The run says by how much it went down, and its report.json where (`lowered`)."""
+
+    def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0, loop=False,
+                 under_speech=True):
         self.site = call_site()
         self.path = sound_path(file, "music")
-        self.name = Path(self.path).stem
-        for what, at in (("start", start), ("end", end), ("offset", offset), ("fade_in", fade_in), ("fade_out", fade_out)):
-            if at is None and what in ("start", "end") or isinstance(at, ShotPoint) and what in ("start", "end"):
+        self.name = Path(self.path).stem if isinstance(self.path, str) else self.path.name
+        self.levels = list(gain_db) if isinstance(gain_db, (list, tuple)) else []
+        if isinstance(gain_db, (list, tuple)) and not (gain_db and all(isinstance(x, (list, tuple)) and len(x) == 2 for x in gain_db)):
+            raise TypeError(f"music {self.name}: gain_db as a list has pairs of a place of the film and decibels, [(0, -18), (12.5, -30)]")
+        places = [("gain_db", at) for at, _ in self.levels]
+        for what, at in (("start", start), ("end", end), ("offset", offset), ("fade_in", fade_in), ("fade_out", fade_out), *places):
+            if at is None and what in ("start", "end") or isinstance(at, ShotPoint) and what in ("start", "end", "gain_db"):
                 continue
             if isinstance(at, _Anchor):
                 raise TypeError(f"music {self.name}: {what}={at!r}: "
                                 + ("a point of a scene's own timeline; a film knows where its shots start and end, "
-                                   "P.Shot(...).start and .end" if what in ("start", "end") else "seconds"))
+                                   "P.Shot(...).start and .end" if what in ("start", "end", "gain_db") else "seconds"))
             if to_flicks(at) < 0:  # TypeError for what is no time
                 raise ValueError(f"music {self.name}: {what} is seconds from 0, not {at!r}")
-        if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)) or not math.isfinite(gain_db):
-            raise TypeError(f"music {self.name}: gain_db is a number of decibels, not {gain_db!r}")
+        for db in [db for _, db in self.levels] or [gain_db]:
+            if isinstance(db, bool) or not isinstance(db, (int, float)) or not math.isfinite(db):
+                raise TypeError(f"music {self.name}: gain_db is a number of decibels, not {db!r}")
+            if db > 40:
+                raise ValueError(f"music {self.name}: gain_db is at most 40, not {db!r}")
         self.start, self.end, self.offset = start, end, offset
-        self.gain_db, self.fade_in, self.fade_out = float(gain_db), fade_in, fade_out
+        self.gain_db, self.fade_in, self.fade_out = 0. if self.levels else float(gain_db), fade_in, fade_out
+        self.loop = loop_of(loop, f"music {self.name}")
+        self.under_speech = under_speech_of(under_speech, f"music {self.name}")
 
 
 class Film:
@@ -213,11 +232,13 @@ class Film:
         given = music if isinstance(music, (list, tuple)) else () if music is None else (music,)
         self.music = tuple(m if isinstance(m, Music) else Music(m) for m in given)
         for m in self.music:
-            for point in (m.start, m.end):
+            for point in (m.start, m.end, *(at for at, _ in m.levels)):
                 if isinstance(point, ShotPoint) and (n := sum(s is point.shot for s in self.shots)) != 1:
                     raise ValueError(f"music {m.name}: {point!r} is a place of " + (
                         "a shot that stands more than once in this film: give each place a P.Shot of its own" if n else
                         "a shot this film doesn't list: list the same P.Shot"))
+            if not isinstance(m.path, str):
+                m.path.used()
         self.scenes: dict[str, Shot] = {}  # by name, each once, in order
         self.places: list[str] = []  # a name for each shot: the scene's, and `-2`, `-3` after it when it comes again
         times: dict[str, int] = {}

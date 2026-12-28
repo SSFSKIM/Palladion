@@ -42,10 +42,20 @@ bool gapOf(uint4* samples, out float3 gap) {
 // Where nothing changed o is W, and opacity stays opacity.
 // `front`: what stands before all of that and is not in it, its light F and how much it takes of what is behind (V), means over the
 // run: `k` is then O / (1 - W - V), what shows by itself of the room that the thing and they leave, for F shows whatever the thing does.
+#ifdef AIRED
+// Of the pixel at hand (shutter.slang): whether for a part of the time light that the air shows as it is lies over scene light, which is itself shown as it is then
+// (airOverSum). That is no other thing that shows by itself: the light of the rest of the time keeps its share, or what stands still would be brighter wherever
+// such a light went by.
+static bool airMixed = false;
+#endif
 float3 placePicture(Parts p, float m, float4 front = float4(0)) {
     const float3 shown = p.ow.xyz / m;
     const float W = p.ow.w / m, y = lightLuminance(p.s.xyz);
+#ifdef AIRED
+    const float o = y > 0.0 && !airMixed ? saturate(p.s.w / y) : W;
+#else
     const float o = y > 0.0 ? saturate(p.s.w / y) : W;
+#endif
     float3 k = float3(1);
     if (abs(o - W) > 1.0 / 65536.0) k = saturate(shown / max(1.0 - W - front.w, 1.0 / 65536.0));
     float3 r = shown + front.xyz;

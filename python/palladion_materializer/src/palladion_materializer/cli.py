@@ -18,6 +18,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -29,7 +31,7 @@ from .core import RETRYABLE, Materializer, Outcome, UsageError
 from .ledger import LedgerSchemaError
 from .formats.lockfile import lock_dir_for
 from .formats.manifest import KINDS, load_manifest
-from .formats.files import is_list, read_files
+from .formats.files import copy_out
 
 
 def _lock_dir(args: argparse.Namespace, manifest: Mapping[str, Any] | None = None) -> Path:
@@ -80,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("plan", help="statuses and what a run would spend; no side effect")
     _scene_args(s, manifest=True)
+    s.add_argument("--renew", nargs="+", metavar="ID", default=(), help="what `materialize --renew` of these would do and cost")
     s = sub.add_parser("materialize", help="make what the manifest needs")
     _scene_args(s, manifest=True)
     s.add_argument("ids", nargs="*")
@@ -94,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("candidates", help="delivered results awaiting approval")
     s.add_argument("--project")
     s.add_argument("--scene-name", dest="scene_name")
-    s.add_argument("--export", nargs=2, metavar=("BLOB", "PATH"), help="copy a candidate's blob out for viewing")
+    s.add_argument("--export", nargs=2, metavar=("BLOB", "PATH"), help="copy any delivered take out for viewing, even after a choice")
     s.add_argument("--look", metavar="DIR", help="write a page of pictures there for each asset that waits: the takes of a picture side by "
                                                  "side, a mesh or a figure drawn by the engine all around, near and in motion")
     s.add_argument("--python", help="with --look, the interpreter that has the SDK (default as in `run`)")
@@ -116,6 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--not-created", dest="outcome", action="store_const", const="not-created")
     g.add_argument("--charged-lost", dest="outcome", action="store_const", const="charged-lost")
+    g.add_argument("--found", metavar="JOB", help="the job as it was found at the provider, by the id that it has there: its result is fetched")
     s.add_argument("--by", required=True)
     s.add_argument("--note", required=True)
     s.add_argument("--attempt", help="the attempt's client request id, when several match")
@@ -260,17 +264,22 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         return _run(args, m)
     if args.cmd == "plan":
         manifest = load_manifest(args.manifest, m.capabilities)
-        items = m.plan(manifest, _lock_dir(args, manifest))
+        items = m.plan(manifest, _lock_dir(args, manifest), args.renew)
+        costs = sum(Decimal(i["estimate"]["amount"]) for i in items if "estimate" in i and i["estimate"]["unit"] == "USD")
         _out(args, items, "\n".join(
             f"{i['id']:32} {i['status']:20} would {i['would']}"
-            + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" + (f" for {i['calls']}" if "calls" in i else "") if i["would"] == "call" else "")
+            + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" + (f" for {i['calls']}" if "calls" in i else "") if i["would"] == "call" else f", then {i['estimate']['amount']} {i['estimate']['unit']}" if "estimate" in i else "")
             + (f" ({i['code']})" if "code" in i else "")
             for i in items
-        ))
+        ) + (f"\nin all at most {costs:f} USD" if costs else ""))
         return 0
     if args.cmd == "materialize":
+        from .looks import show_taken, show_unfit
+
         manifest = load_manifest(args.manifest, m.capabilities)
-        m.where_to_look = _where_to_look(args, Path(args.manifest).resolve().parent / "looks")
+        pages = Path(args.manifest).resolve().parent / "looks"
+        m.where_to_look = _where_to_look(args, pages)
+        m.show_unfit, m.show_taken = partial(show_unfit, m, pages, None, {}), partial(show_taken, m, pages)
         m.typed = lambda lock_dir: _materialize_again(args, lock_dir, Path(args.manifest))
         rep = m.materialize(manifest, _lock_dir(args, manifest),
                             ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate, renew=args.renew)
@@ -282,16 +291,10 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "candidates":
         if args.export:
             blob, dest = args.export
-            rows = [r for r in m.candidates() if r.blob == blob]
+            rows = m.ledger.find("blob = ? AND state IN ('DELIVERED', 'LOCKED', 'SUPERSEDED', 'REJECTED')", (blob,))
             if not rows:
-                raise UsageError(f"no candidate has blob {blob}")
-            if is_list(rows[0].media):  # several files: a folder of them
-                for r in read_files(blob, m.store)["files"]:
-                    at = Path(dest) / r["path"]
-                    at.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(m.store.get(r["blob"]), at)
-            else:
-                shutil.copyfile(m.store.get(blob), dest)
+                raise UsageError(f"no delivered take has blob {blob}")
+            copy_out(blob, rows[0].media, m.store, Path(dest))
             _out(args, {"blob": blob, "path": dest}, dest)
             return 0
         rows = m.candidates(args.project, args.scene_name)
@@ -319,7 +322,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         rep = m.walk()
         return _outcomes(args, rep.walked)
     if args.cmd == "resolve":
-        return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt, cost=args.cost)])
+        return _outcomes(args, [m.resolve(args.asset, args.outcome or "found", args.by, args.note, client_request_id=args.attempt, cost=args.cost, job=args.found)])
     if args.cmd == "ledger" and args.ledger_cmd == "settle":
         row = m.settle_lost(args.attempt, args.cost, args.by, args.note)
         _out(args, {"attempt": row.client_request_id, "state": row.state, "cost": {"amount": row.cost_amount, "unit": row.cost_unit}},
@@ -328,7 +331,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "ledger":
         rows = m.ledger.report()
         _out(args, rows, "\n".join(
-            f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']} reserved {r['reserved']} {r['states']}" for r in rows
+            f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']}" + (f" by the list, not measured {r['listed']}" if "listed" in r else "") + f" reserved {r['reserved']} {r['states']}" for r in rows
         ))
         return 0
     if args.cmd == "closure":
@@ -391,10 +394,12 @@ def _materialize_again(args: argparse.Namespace, lock_dir: Path, manifest: Path)
     return f"{_me(args)} materialize {where(Path(os.path.abspath(lock_dir)))} --manifest {shown(Path(os.path.abspath(manifest)))}"
 
 
-def _say_how_to_choose(args: argparse.Namespace, looks: list) -> None:
+def _say_how_to_choose(args: argparse.Namespace, looks: list, then: Mapping[tuple, str] = {}) -> None:
     for look in looks:
         for line in look.to_choose(_me(args)):
             _say(line)
+        if look.of in then:
+            _say(f"  {then[look.of]}")
 
 
 def _engine_env(args: argparse.Namespace, m: Materializer) -> dict:
@@ -442,7 +447,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
     from .formats.jsonio import dump_bytes
     from .formats.lockfile import lock_dir_for
     from .formats.project import assets_script, project_of_directory
-    from .looks import looks, shown
+    from .looks import looks, show_taken, show_unfit, shown
     from .orchestrate import RunLog, run, run_assets
 
     env = _engine_env(args, m)
@@ -463,6 +468,8 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
                 choose.setdefault((x.lock_dir, x.asset, x.blobs), x)
 
     def one(script: Path, scene: str | None, named: Path, out: Path, env: Mapping[str, str]) -> RunLog:
+        m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
+        m.show_taken = partial(show_taken, m, out / "looks")
         builder = ScriptBuilder(script, out, script_python(args.python), env, scene=scene)
         m.typed = lambda lock_dir: _materialize_again(  # what the project shares has a manifest of its own beside the scene's
             args, lock_dir, out / ("requests.json" if Path(lock_dir).name == lock_dir_for(named).name else "project-requests.json"))
@@ -477,12 +484,14 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
 
     def last(logs: list[RunLog]) -> None:
         """What is typed next, and what nobody asked for here."""
-        _say_how_to_choose(args, list(choose.values()))
+        _say_how_to_choose(args, list(choose.values()), m.once_chosen)
         its = [x.left for x in logs if x.left is not None] if all(x.package for x in logs) else []  # one that wasn't built shows who knows what
         if its and (left := set.intersection(*its)):
             _say(f"{own.name} also declares {', '.join(sorted(left))}: not shown here, so not made; `{_me(args)} run {shown(own)}{_python(args)}` makes all")
 
     if own is not None and os.path.realpath(own) == str(script):
+        m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
+        m.show_taken = partial(show_taken, m, out / "looks")
         m.typed = lambda lock_dir: _materialize_again(args, lock_dir, out / "requests.json")
         try:
             log = run_assets(declared_assets(script, out, script_python(args.python), env), m, lock_dir_for(script))

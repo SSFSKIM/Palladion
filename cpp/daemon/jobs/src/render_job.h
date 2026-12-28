@@ -62,6 +62,10 @@ std::string kept_pipelines();
 // reads (palladion/gpu/kept_pipeline.h), loses what nobody used for as long as `unused`.
 std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most, std::chrono::hours unused);
 
+// Has the shader compiler's answers (cpp/shaderc) kept beside those pipelines, in palladion/shaders: a new daemon then compiles no author's
+// shader that one of the same build did. Before the first build. Not on a Mac, where an answer has the system's Metal compiler in it.
+void keep_answers();
+
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct ChunkFile;
@@ -70,6 +74,9 @@ struct LoopRefusal : JobError {
   LoopRefusal(const std::string&, bool) = delete;  // it would be taken for the package
   std::uint32_t package;  // of the request's packages, the one whose frames it is about; the first where it is about none
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
+  bool of_blur = false;   // the video is blurred though nobody asked for it, and may well be drawn sharp: it is asked for again so
+  std::uint64_t needs = 0;  // the bytes of a frame that is larger than all that frames may hold, where that is why
+  std::string where;        // the frame it is about, where that is known: "frame 12 of scene.pldn"
   bool of_mixed = false;  // it is about a picture made of two, which nobody else draws
   const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
   std::uint64_t processor_frames = 0;  // of what was drawn before it, as ChunkCounts has them
@@ -108,6 +115,8 @@ ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a 
 /// Whether the preset is a finished video's, and not a quick look's. Where the request does not say, a finished video's
 /// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
 bool finished(const W::RenderSettings* s);
+/// Whether a video by these settings is blurred without being asked to: a finished one of whose shutter nothing is said.
+bool blurred_unasked(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
 /// How good a picture with all of its light is to be; false: without that.
 render::traced::Enough all_light(const W::RenderSettings* s);
@@ -198,7 +207,9 @@ struct PackageFacts;  // frame_keys.h
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 /// Whether the loop's device runs a package's shaders on surfaces. Opens the device.
 bool loop_draws_materials();
-/// And one where a surface has a plain look in the place of its shader's.
+/// Whether it follows light through clear solids (engine.clear). Opens the device.
+bool loop_bends_light();
+/// And one where a surface has a plain look in the place of its shader's, and one where a clear solid is a film.
 void tell_looks(const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 

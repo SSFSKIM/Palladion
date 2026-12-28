@@ -5,8 +5,10 @@
 #include <iterator>
 #include <stdexcept>
 
+#include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/coarser.h"
 #include "palladion/render/view3d/copies.h"
 
 namespace palladion::render::rays::met {
@@ -17,6 +19,8 @@ using U = std::uint32_t;
 // met.slang's, after a copied draw's Chunk.
 struct OwnLook {
   U first = 0, rows = 1, work = ~0u, own[4] = {~0u, ~0u, ~0u, ~0u};
+  U form_words = 0, forms = 0, table = 0;
+  U lists[shapes::kRungs] = {};  // where among its mesh's indices each coarser list begins; 0: its copies all have all of its triangles
 };
 
 std::vector<std::shared_ptr<const eval::RowWork>> looks_of(const scene::Scene3& s) {
@@ -62,12 +66,16 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
       OwnLook own;
       const scene::Copied& as = *s.draw(chunk.draw).copied;
       const auto at = std::ranges::find(scene.copies, chunk.draw, [](const CopiesOf& c) { return c.index & 0xffffff; });
+      if (at != scene.copies.end()) own.first = at->first, own.rows = at->rows;
       if (as.looks && at != scene.copies.end()) {
-        own.first = at->first, own.rows = at->rows, own.work = U(std::ranges::find(works, as.looks->hash, [](const auto& w) { return w->hash; }) - works.begin());
+        own.work = U(std::ranges::find(works, as.looks->hash, [](const auto& w) { return w->hash; }) - works.begin());
         const rows::Layout of = rows::layout_of(*as.looks);
         for (std::size_t k = 0; k < std::size(own.own); ++k)  // a ray asks no row for its opacity, the fifth
           if (as.own[k] != eval::kNone) own.own[k] = U(of.kept.at(as.own[k]));
       }
+      own.form_words = copied.draw.form_words;
+      own.forms = U(copied.forms_from), own.table = U(works.size());
+      for (std::size_t k = 0; copied.worded && k < shapes::kRungs; ++k) own.lists[k] = copied.draw.rungs[k][0];
       put(own);
     }
   }
@@ -75,11 +83,11 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
   return out;
 }
 
-std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::Scene3& s) {
+std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::FrameDescription& d) {
   std::vector<graph::Input> out;
-  for (const auto& w : looks_of(s)) out.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
+  for (const auto& w : looks_of(*d.scene3)) out.push_back(graph::Input::of(rows::add(b, *w)));
+  for (const graph::Input& i : graph::copy_words(b, d)) out.push_back(i);
   return out;
 }
-std::size_t looks(const scene::Scene3& s) { return looks_of(s).size(); }
 
 }  // namespace palladion::render::rays::met

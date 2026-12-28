@@ -22,6 +22,16 @@ ROOT = File(__file__).resolve().parents[4]
 SQUARE = ([0, 1, 1, 1, 4], [[0, 0], [1, 0], [1, 1], [0, 1]])
 
 
+def test_numeric_turn_matches_the_angle_expression_exactly():
+    from palladion import expr
+    from palladion.core.properties import linear_part
+
+    for a in (0.48, -2.5, math.pi / 3, 1e300):
+        m = linear_part((0, 0, 0, 1), a, (0, 0, 0), (1, 1, 1))
+        c, s = float(expr.cos(a)), float(expr.sin(a))
+        assert m == [[c, -s, 0], [s, c, 0], [0, 0, 1]]
+
+
 @pytest.fixture
 def pld_ir() -> str:
     exe = os.environ.get("PALLADION_PLD_IR") or str(ROOT / "build" / "release" / "cpp" / "ir" / "pld-ir")

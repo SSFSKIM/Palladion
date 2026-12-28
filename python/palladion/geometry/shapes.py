@@ -90,9 +90,26 @@ class _Made(VMobject):
         self._set_points(points, breaks=breaks)
 
 
-class Union(_Made):
+class _OfSolids:
+    """What makes a shape of flat shapes, and of solids a solid (`three_d/modelled.py`)."""
+
+    def __new__(cls, *things, **kwargs):
+        if things:
+            from palladion.three_d import modelled
+
+            if modelled.solids_in(*things):
+                return getattr(modelled, cls.__name__)(*things, **kwargs)
+        return super().__new__(cls)
+
+
+class Union(_OfSolids, _Made):
     """All that any of the shapes covers: `P.Union(a, b, c)`. `inner_radius=.1` rounds the corners where they meet, as a
-    brush would, and leaves the tips sharp."""
+    brush would, and leaves the tips sharp.
+
+    Of solids it is one solid: `P.Union(chest, neck, head, inner_radius=.04)`. `inner_radius=` is then the hollow of the joint, a weld or
+    a cast fillet when it is small and one soft mass when it is large, and colours that differ go over into each other there. It is a
+    closed `Mesh` that stands where they stood; they are not changed, and need not be shown. A solid here is any closed one, a mesh, a
+    part of a model or a group of them. `finest=` is the size in metres of the finest thing its mesh shows."""
 
     def __init__(self, *vmobjects, inner_radius: float = 0, **kwargs):
         if not vmobjects:
@@ -118,8 +135,9 @@ class _Pair(_Made):
         self._draw(measure_provider().shape(self._OP, [p or empty for p in paths]).outline)
 
 
-class Difference(_Pair):
-    """What is left of `subject` where `clip`, and any shapes after it, are cut out."""
+class Difference(_OfSolids, _Pair):
+    """What is left of `subject` where `clip`, and any shapes after it, are cut out. Of solids it is a solid, `P.Difference(block,
+    P.Cylinder(.02, 1), bevel=.001)`, as with `P.Union`, and `bevel=` rounds the edges that the cut makes."""
 
     _OP = "difference"
 
@@ -128,8 +146,8 @@ class Difference(_Pair):
         self._combine((subject, clip, *more))
 
 
-class Intersection(_Pair):
-    """What all of the shapes cover."""
+class Intersection(_OfSolids, _Pair):
+    """What all of the shapes cover. Of solids it is a solid, and `bevel=` rounds the edges where they meet, as in `P.Difference`."""
 
     _OP = "intersection"
 

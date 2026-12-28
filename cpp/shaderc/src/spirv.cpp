@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "pointers.h"
+#include "palladion/shaderc/pushed.h"
 
 #define SPV_ENABLE_UTILITY_CODE
 #include <spirv/unified1/spirv.hpp>
@@ -801,6 +802,88 @@ std::vector<bool> pushed_leaves_read(const Module& m, const Given& given) {
   return read;
 }
 
+bool affine_shares(const Module& m, const Given& given) {
+  using namespace spv;
+  using U = std::uint32_t;
+  // Optimized SSA. Storing a dependent value, handing it to an opaque function, branching by it or doing
+  // anything else we do not prove affine disqualifies the whole shader. Iterate for back edges of loops.
+  const auto to = pointers(m, given);
+  std::vector<bool> depends(m.where.size()), unfiltered(m.where.size());
+  for (const Instruction& i : m.instructions) {
+    if (i.op != OpLoad) continue;
+    for (const Pointer& p : to[m.operands(i)[0]]) {
+      const auto& var = m.instructions[std::size_t(m.where[p.variable])];
+      if (m.operands(var)[0] != StorageClassPushConstant) continue;
+      for (U j = 0; j < m.types[i.type].leaves; ++j) {
+        // kLampParts and kArrivingParts (wrapper.h). Each Amount is value, slope.x, slope.y.
+        const U leaf = p.leaf + j;
+        // Coordinates and attributes moved by pointAside. Keep unfiltered spatial masks even when they use
+        // arithmetic rather than comparisons (floor, integer conversion, or a steep continuous ramp).
+        if (leaf < 18 || (leaf >= kPointUv && leaf < kPointTangent)) unfiltered[i.result] = true;
+        const U at = leaf - kPointWords;
+        if (at >= 4 * 12 + 21) continue;
+        const U field = at < 48 ? (at % 12) / 3 : 4 + (at - 48) / 3;
+        if ((field <= 1 || field == 4 || field == 5 || field == 10) && at % 3) return false;
+        if (field == 0 || (field >= 4 && field != 9)) depends[i.result] = true;
+      }
+    }
+  }
+  if (std::ranges::none_of(depends, [](bool b) { return b; })) return true;
+  const auto first = std::ranges::find(m.instructions, std::uint16_t(OpFunction), &Instruction::op);
+  for (bool more = true; std::exchange(more, false);) {
+    for (const Instruction& i : std::span(first, m.instructions.end())) {
+      const auto o = m.operands(i);
+      const auto any = [&](std::span<const U> ids) {
+        return std::ranges::any_of(ids, [&](U id) { return id < depends.size() && depends[id]; });
+      };
+      // Even a linear sum can mask off half a pixel. Crossing a shadow, the wrapper itself reads slopes
+      // at those extra samples (arrivingAside). The coordinates of a gradient-filtered picture, including
+      // a mirrored or repeated mapping, stop at the sampler. The light must still pass the proof below.
+      if (i.op == OpLine || i.op == OpNoLine) continue;
+      auto inputs = o;
+      if (i.op == OpExtInst) inputs = o.subspan(2);
+      if (i.op == OpCompositeExtract) inputs = o.first(1);
+      if (i.op == OpCompositeInsert || i.op == OpVectorShuffle) inputs = o.first(2);
+      const bool moves = std::ranges::any_of(inputs, [&](U id) { return id < unfiltered.size() && unfiltered[id]; });
+      const bool filtered = i.op == OpImageSampleExplicitLod && o.size() > 2 && (o[2] & ImageOperandsGradMask);
+      if (moves && !filtered) {
+        if (!i.result || i.op == OpFunctionCall) return false;
+        if (!unfiltered[i.result]) unfiltered[i.result] = more = true;
+      }
+      if ((i.op >= OpFOrdEqual && i.op <= OpFUnordGreaterThanEqual) ||
+          (i.op == OpExtInst && o[0] == m.standard && o[1] == GLSLstd450Step)) return false;
+      if (!any(o)) continue;
+      switch (i.op) {
+        case OpLine: case OpNoLine: case OpImageWrite: continue;
+        case OpCompositeExtract:
+          if (!depends[o[0]]) continue;
+          break;
+        case OpCompositeInsert: case OpVectorShuffle:
+          if (!depends[o[0]] && !depends[o[1]]) continue;
+          break;
+        case OpSelect:
+          if (depends[o[0]]) return false;
+          break;
+        case OpFDiv:
+          if (depends[o[1]]) return false;
+          break;
+        case OpFMul: case OpDot: case OpVectorTimesScalar: case OpMatrixTimesScalar: case OpMatrixTimesVector: case OpVectorTimesMatrix:
+          if (depends[o[0]] && depends[o[1]]) return false;
+          break;
+        case OpExtInst:
+          if (!any(o.subspan(2))) continue;
+          if (o[0] != m.standard || o[1] != GLSLstd450Fma || (depends[o[2]] && depends[o[3]])) return false;
+          break;
+        case OpFAdd: case OpFSub: case OpFNegate: case OpPhi: case OpCompositeConstruct:
+        case OpCopyObject: case OpCopyLogical: case OpBitcast: break;
+        default: return false;
+      }
+      if (!depends[i.result]) depends[i.result] = more = true;
+    }
+  }
+  return true;
+}
+
 bool draws_by_place(const Module& m, const Given& given) {
   using namespace spv;
   const auto authors = [&](const Instruction& i) { return i.file && i.line && !given.is_engines(m.strings[i.file]); };
@@ -876,6 +959,7 @@ std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
   static const std::set<std::uint32_t> talk = {OpLine, OpNoLine, OpString, OpSource, OpSourceContinued, OpSourceExtension, OpName, OpMemberName, OpModuleProcessed};
   static const std::set<std::uint32_t> notes = {OpDecorate, OpMemberDecorate, OpDecorationGroup, OpGroupDecorate, OpGroupMemberDecorate, OpDecorateId, OpDecorateString, OpMemberDecorateString};
   static const std::set<std::uint32_t> head = {OpCapability, OpExtension, OpExtInstImport, OpMemoryModel, OpEntryPoint, OpExecutionMode, OpExecutionModeId};
+  static const std::set<std::string, std::less<>> apart = {"walkMet", "pldAsk", "pldOwnWords"};
   // tools/shaders/pld_shaderc.py's NO_CONTRACT_OPS.
   static const std::set<std::uint32_t> rounded = {OpFNegate, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFRem, OpFMod, OpVectorTimesScalar, OpMatrixTimesScalar,
                                                   OpVectorTimesMatrix, OpMatrixTimesVector, OpMatrixTimesMatrix, OpOuterProduct, OpDot};
@@ -912,8 +996,8 @@ std::vector<std::uint32_t> shipped(const Module& m, bool differ) {
     }
     const std::uint32_t from = i.at - (i.result ? 1 : 0) - (i.type ? 1 : 0) - 1;
     out.insert(out.end(), m.words.begin() + from, m.words.begin() + i.at + i.count);
-    // The engine's own that stands apart for the compiler's sake; a card that called it so took 7 % longer over a march.
-    if (i.op == OpFunction && m.names[i.result] == "walkMet") out[out.size() - 2] = (out[out.size() - 2] & ~std::uint32_t(FunctionControlDontInlineMask)) | FunctionControlInlineMask;
+    // The engine's own that stand apart for the compiler's sake; a card that called them so took 7 % longer over a march.
+    if (i.op == OpFunction && apart.count(m.names[i.result])) out[out.size() - 2] = (out[out.size() - 2] & ~std::uint32_t(FunctionControlDontInlineMask)) | FunctionControlInlineMask;
   }
   return out;
 }
