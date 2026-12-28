@@ -522,7 +522,7 @@ TEST(Shutter, LightThatRestsIsAskedOnce) {
   struct Case { const char* what; U moments; float card = 0, lamp = 0, power = 0; bool caster = false; float x = 0, z = 0, goes = 0, eye = .2f; };
   for (const Case& c : {Case{"the camera alone", 1}, Case{"the card", 8, .5f}, Case{"the lamp", 8, 0, .5f}, Case{"a lamp that comes on", 8, 0, 0, 1}, Case{"a lamp that grows a little brighter", 1, 0, 0, .02f},
                         Case{"what stands between the two", 8, 0, 0, 0, true, 0, 4}, Case{"what stands beside them", 1, 0, 0, 0, true, 9, 4}, Case{"what stands behind the card", 1, 0, 0, 0, true, 0, -4},
-                        Case{"what is between the two at the shutter's start alone, before the first moment that is known", 8, 0, 0, 0, true, 1.7f, 4, 1.2f}, Case{"a camera that goes by fast", 8, 0, 0, 0, false, 0, 0, 0, 22}}) {
+                        Case{"what is between the two at the shutter's start alone, before the first moment that is known", 8, 0, 0, 0, true, 1.7f, 4, 1.2f}, Case{"a camera that goes by fast", 8, 0, 0, 0, false, 0, 0, 0, 16}}) {
     scene::DescriptionBuilder b;
     scene::View v;
     v.frame_size = {960, 540};
