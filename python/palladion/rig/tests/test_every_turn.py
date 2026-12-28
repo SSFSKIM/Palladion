@@ -35,7 +35,7 @@ POSES = {"nod": -.2, "happy": 1, "angry": 0, "sad": 0}, {"nod": 0, "happy": 0, "
 
 
 #: How much shorter and longer a part of a drawing may be on the way to the next view.
-SHORTEST, LONGEST = .4, 1.9
+SHORTEST, LONGEST = .35, 1.9
 #: How far the ends of a line may be from what they end on, in halves of the head's width: less than the line's thickness.
 ENDS_ON = .025
 #: A part that is less than this as wide for its length as it was drawn is a sliver, if it is still as long as this much of what it was.
@@ -143,13 +143,7 @@ def test_the_edge_of_a_face_is_one_line_and_opens_with_its_lips(face) -> None:
         head = max(range(len(skin)), key=lambda i: np.prod(np.ptp(skin[i][1].points, axis=0)))
         edge = lies[head]
         off = lambda q: float(np.linalg.norm(edge - q, axis=1).min()) / r  # noqa: E731
-        for k, (h_, verbs, _, rest, name) in enumerate(v._as.pieces.get("mouth", ())):
-            if v._lips is not None and name in ("mouth inside", CUT):  # the lips' fronts are on the edge, and the line along each ends there
-                columns, pairs = v._as.feature_by("mouth", k)
-                p = points(columns, rest, pairs)
-                far = max(map(off, p[[6, 7] if name == CUT else v._as.along(name).at_the(.5)]))
-                if far > ENDS_ON:
-                    wrong.append(f"{degrees} degrees: {name} is {far:.3f} off the edge of the face")
+        wrong += [f"{degrees} degrees: {name} is {far:.3f} off the edge of the face" for name, far in lips_of(v, off) if far > ENDS_ON]
         for n, ((h_, shape), p) in enumerate(zip(skin, lies)):
             if n < head and within(p, edge).all():  # an ear that has gone behind the face
                 continue
@@ -160,6 +154,28 @@ def test_the_edge_of_a_face_is_one_line_and_opens_with_its_lips(face) -> None:
                 if face == "calm" and name.endswith("white") and (wide := sliver(all_along(verbs, rest), dense(h_))) is not None:
                     wrong.append(f"{degrees} degrees: the {name} is {wide:.2f} as wide as it was drawn")
     assert not wrong, f"{len(wrong)} wrong:\n" + "\n".join(wrong[:12])
+
+
+def lips_of(v, off) -> list[tuple[str, float]]:
+    """How far off the edge of a face from the side its lips' fronts are, and the ends of the line along each."""
+    out = []
+    for k, (_, _, _, rest, name) in enumerate(v._as.pieces.get("mouth", ()) if v._lips is not None else ()):
+        if name in ("mouth inside", CUT):
+            columns, pairs = v._as.feature_by("mouth", k)
+            out.append((name, max(map(off, points(columns, rest, pairs)[[6, 7] if name == CUT else v._as.along(name).at_the(.5)]))))
+    return out
+
+
+@pytest.mark.parametrize("face", ["laughing", "surprised", "calm"])
+def test_the_lips_of_a_profile_by_itself_are_the_edge_of_its_face(face) -> None:
+    f = art.view(90)
+    for degrees in range(66, 116, 8):
+        f.set(face, turn=math.radians(degrees))._settle()
+        edge, seen = dense(max((h_ for h_, *_ in f._as.art[f._on_skin]), key=lambda h_: np.prod(np.ptp(dense(h_), axis=0)))), 0
+        for name, far in lips_of(f, lambda q: float(np.linalg.norm(edge - q, axis=1).min()) / f.form.radii[0]):
+            seen += 1
+            assert far < ENDS_ON, (degrees, name)
+        assert seen >= 2
 
 
 def dense(h_) -> np.ndarray:

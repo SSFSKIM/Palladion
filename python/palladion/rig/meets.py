@@ -10,17 +10,21 @@ hangs as late as it is, and all that is left to do is to go over from the paint 
 
 from __future__ import annotations
 
+import contextlib
+import math
+import zlib
 from typing import Callable, NamedTuple, Sequence
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.morph.laid import Laid, lay
 
 from .light import covered
 from .parts import all_along
-from .reads import now
+from .reads import as_it_begins, now
 from .sheet import _picture as picture_of
 
 #: How many squares a picture of them has along its longer side when it is asked what of the one is behind the other.
@@ -31,6 +35,8 @@ TRIED = 72
 TOLD = 170
 #: How much of what lies behind a head may be seen past the other view, and how small it gets at the least so that no more is.
 SHOWS, LEAST = .003, .4
+#: How many times as long as wide a stiff thing is, a pair of glasses, that is seen to be aslant.
+LONG = 1.5
 #: How much a thing covers of what lies behind it at the least, or it is not seen.
 THIN = .02
 
@@ -170,6 +176,10 @@ class Toward:
         one bends there, the two are one however the head is held."""
         self.alike[nth] = same, (to - other.there(same)) @ np.linalg.inv(its.M).T
 
+    def comes(self, nth: int, points: np.ndarray, its: Lies, other: Lies, to: np.ndarray, between: Met, way: int) -> None:
+        """Has the `nth` path, which has these `points`, be at the places `to` of the head where the two change, whatever the other drawing has there."""
+        self.alike[nth] = _found(its, other, 2 * to - its.there(points))  # half of the way is gone then
+
     def at(self, points: np.ndarray, same: np.ndarray, left: np.ndarray) -> np.ndarray:
         """The weights of points of which it is known which places of the other are the `same`, and what is `left` between the two (`_found`)."""
         its = self.other.weights(same)
@@ -188,8 +198,8 @@ class Returning:
 
     ear = flat = None
 
-    def __init__(self, own: Lies, mine: Toward, its: Toward):
-        self.own, self.mine, self.its = own, mine, its
+    def __init__(self, own: Lies, mine: Toward, its: Toward, skins: Sequence[Lies]):
+        self.own, self.mine, self.its, self.skins = own, mine, its, tuple(skins)
         self.alone: dict[int, tuple] = {}  # of paths that are drawn by themselves, each about a root of its own (`put`)
         self.goes: set[int] = set()
         self.halfway = own.moved / 2, np.concatenate([np.eye(2) / 2, own.moved / 2, mine.halfway[1][2:], its.halfway[1][2:]])
@@ -216,6 +226,10 @@ class Returning:
             return rows(verbs, points, self)
         mine, its = self.alone[nth]
         return self._with(points, self.mine.at(points, *mine), self.its.at(points, *its))
+
+    def comes(self, nth: int, points: np.ndarray, its: Lies, other: Lies, to: np.ndarray, between: Met, way: int) -> None:
+        """As of `Toward`."""
+        self.alone[nth] = tuple(_found(its, skin, p) for skin, p in zip(self.skins, _on_both(between, way, to, None)))
 
     def put(self, nth: int, points: np.ndarray, skins: Sequence[Lies], between: Met, way: int, within: tuple[np.ndarray, float]) -> None:
         """Has the `nth` path of the hair be so much smaller where the two views change, about its root."""
@@ -281,6 +295,50 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, ea
     return out
 
 
+class Whole:
+    """How two drawings of one stiff thing meet, or one and what the head does under it (`by`): neither bends, and each is seen there as the mean of the two. `one`, `other`: where the drawings lie there; `drawn`: the same
+    points as they were drawn, which says what of the one is what of the other: they are as long, as wide and as aslant."""
+
+    def __init__(self, one: np.ndarray, other: np.ndarray | None = None, drawn: tuple[np.ndarray, np.ndarray] | None = None, by: Callable | None = None):
+        if other is None:
+            middle = (one.min(0) + one.max(0)) / 2
+            self.A, self.b = np.eye(2), np.zeros(2) if by is None else by(middle[None])[0] - middle
+            return
+        onto = _affine(drawn[1], other)
+        to = _affine(one, _as_the_other(*drawn) @ onto[0].T + onto[1])
+        self.A, self.b = (np.eye(2) + to[0]) / 2, to[1] / 2
+
+    def half(self, points: np.ndarray, way: int = 1) -> np.ndarray:
+        return points @ self.A.T + self.b
+
+
+def _affine(points: np.ndarray, to: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    middle, there = points.mean(0), to.mean(0)
+    A = np.linalg.lstsq(points - middle, to - there, rcond=1e-6)[0].T
+    return A, there - A @ middle
+
+
+def _as_the_other(one: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """Where the points of a drawing are when it lies on another."""
+    ways = [_slant(one), _slant(other)]
+    if min(w[1] for w in ways) < LONG or abs(ways[0][0] - ways[1][0]) > math.pi / 4:  # as round as long, or drawn another way round: upright
+        ways = [(0.0, 1.0)] * 2
+    out = []
+    for p, (a, _) in zip((one, other), ways):
+        R = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
+        low, high = (p @ R.T).min(0), (p @ R.T).max(0)
+        out.append((R, (low + high) / 2, np.maximum(high - low, 1e-9)))
+    (R, middle, size), (S, there, long) = out
+    return ((one @ R.T - middle) * long / size + there) @ S
+
+
+def _slant(points: np.ndarray) -> tuple[float, float]:
+    """Which way a drawing is long, an angle between a quarter turn down and one up, and how many times as long as wide."""
+    values, ways = np.linalg.eigh(np.cov(points.T) + 1e-18 * np.eye(2))
+    x, y = ways[:, 1]
+    return math.atan2(y, x) if x > 0 else math.atan2(-y, -x), math.sqrt(values[1] / max(values[0], 1e-18))
+
+
 def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None, within: tuple | None) -> Toward:
     """`hides`: takes places that are out of sight where the two change to where they are then, in the drawing."""
     low, cell, size, p = _told(about)
@@ -294,7 +352,7 @@ def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, h
 def returning(own: Lies, skins: Sequence[Lies], between: Met, way: int, about: np.ndarray, within: tuple[np.ndarray, float] | None = None) -> Returning:
     """How hair goes back onto the head: `skins`, how that of its view lies and that of the other; the rest as of `toward`."""
     low, cell, size, p = _told(about)
-    return Returning(own, *(_led(own, skin, p, to, low, cell, size) for skin, to in zip(skins, _on_both(between, way, between.half(own.there(p), way), within))))
+    return Returning(own, *(_led(own, skin, p, to, low, cell, size) for skin, to in zip(skins, _on_both(between, way, between.half(own.there(p), way), within))), skins)
 
 
 def _on_both(between: Met, way: int, half: np.ndarray, within: tuple[np.ndarray, float] | None) -> tuple[np.ndarray, np.ndarray]:
@@ -528,15 +586,21 @@ class Painted:
 
 
 def _colour(h, part: str) -> tuple:
-    """Red, green, blue, how much, and how wide, as it is at this line; what isn't known then is thought a middle grey."""
+    """Red, green, blue, how much, and how wide, as it is at this line, or as the film begins where that isn't known, or some colour that all have alike whose own is made
+    in the same way: two views have one part by what its colour is and not by what that is now."""
     from .lining import _colour as mean
 
-    try:
-        colour = now(mean(h, lambda n: n.base("fill_color")[:3]) if part == "fill" else h.node.base("stroke_color")[:3], "the colour of a head")
-        much, wide = now([h.node.base(f"{part}_opacity"), h.node.base("stroke_width")], "how much of a head is seen")
-    except (DiagnosticError, TypeError, ValueError):
-        colour, much, wide = (.5, .5, .5), float(part == "fill"), 0.0
+    colour = _known(mean(h, lambda n: n.base("fill_color")[:3]) if part == "fill" else h.node.base("stroke_color")[:3],
+                    lambda c: [.1 + .8 * b / 255 for b in zlib.crc32(repr(tuple(c)).encode()).to_bytes(4, "big")[:3]])
+    much, wide = _known([h.node.base(f"{part}_opacity"), h.node.base("stroke_width")], lambda _: (float(part == "fill"), 0.0))
     return *colour, float(much) * (part == "fill" or wide > 0), float(wide)
+
+
+def _known(values: Sequence, else_: Callable) -> Sequence:
+    for read in (lambda: now(values, "the colour of a head"), lambda: [as_it_begins(v) if isinstance(v, X.Expr) else float(v) for v in values]):
+        with contextlib.suppress(DiagnosticError, TypeError, ValueError):
+            return read()
+    return else_(values)
 
 
 def _stroke(line: np.ndarray, wide: float, low: np.ndarray, cell: float, size) -> np.ndarray:

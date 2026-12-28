@@ -4,8 +4,8 @@ itself, `{"at": None}` where its limb has it; `by=` a way beside it.
 
 In a pose these are controls like a joint's turn: "reach", how much it is at a place; "at x" and "at y", the place of the scene; and for
 each point it is on, `Follow`ed or named, how much it is on that (`("on", point)`) and how far beside it (`("by x", point)`). Of a hand (`hands`)
-"way" is where it points and "points" by how much, ("with", part) what of it is there, ("round", thing) by how much it is closed
-round something that it does not carry, "lies" where in its drawing that has it, ("tip", a place on what it holds) that this is put there, and "aims" the way that
+"way" is where it points and "points" by how much, "seen" that this is told as it is seen, of a figure that turns (`picture`), ("turns", a way of the scene) by how much it goes on turning with that, ("with", part) what of it is there, ("round", thing) by how much it is closed
+round something that it does not carry and "stays" whether only for as long as it is there, "lies" where in its drawing that has it, "elbow" which way its elbow goes, as a pose says it, and "side" and "sided" on which side of the arm that then is, and "bent" by how much the arm goes by the angles of its two bones, "bent up" and "bent on", the second "bent long" of its length (`elbows`), ("tip", a place on what it holds) that this is put there, and "aims" the way that
 place then looks; and, said by an act and by no pose, "has", by how much not the hand but the thing it holds goes to a place, "tip x" and "tip y" how far
 from the thing's middle what goes there is, and "level", by how much it is held as it took that. A control that shows nothing, the place while the hand is on a hip, has no way to go: it is where it is next needed as that begins (`through`)."""
 
@@ -27,9 +27,12 @@ STEPS, MOMENT, LIFT = .02, .3, .16
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
 #: The controls of a place that have a name alone, and those that are of a point or a part.
-ALONE, OF = ("reach", "at x", "at y", "soft", "has", "tip x", "tip y", "level", "points", "way", "aims", "lies"), ("on", "by x", "by y", "has", "with", "tip", "round")
+ALONE, OF = ("reach", "at x", "at y", "soft", "has", "tip x", "tip y", "level", "points", "way", "seen", "aims", "lies", "stays", "elbow", "side", "sided", "bent", "bent up", "bent on", "bent long"), ("on", "by x", "by y", "has", "with", "tip", "round", "turns")
 #: Those that say by how much something else counts.
-AMOUNTS = ("reach", "has", "tip x", "tip y", "level", "points", "lies", "on", "with", "tip", "round")
+AMOUNTS = ("reach", "has", "tip x", "tip y", "level", "points", "seen", "lies", "stays", "sided", "bent", "on", "with", "tip", "round", "turns")
+#: The controls of a part that rests on something (`against`), all of them by how much something counts: how much it does, how hard it is pressed, how much it works, how much it rubs and whether that goes along with it; and
+#: `("against", thing)`, on which.
+RESTS = ("rests", "press", "pushes", "rubs", "moves")
 #: How long what changes at once takes to: it is there at its moment.
 STEP = 1e-3
 
@@ -56,14 +59,35 @@ class Follow:
         return "({:g}, {:g})".format(*self.point) if self.still else "a point that moves"
 
 
+class Against:
+    """What a part rests on: an object, or a joint of another figure. `side`: which of the sides of it that the part has come to in the film (`against.Rests._sides_come_to`), counted as they came."""
+
+    def __init__(self, of, side: int = 0):
+        self.of, self.side = of.__dict__.get("_real", of), side
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Against) and other.of is self.of and other.side == self.side
+
+    def __hash__(self) -> int:
+        return hash((id(self.of), self.side))
+
+    def __repr__(self) -> str:
+        return repr(self.of)
+
+
 def is_place(what) -> bool:
     """Whether a control says where something is; `soft` how near to straight the limb comes that goes there (`Reach`)."""
     return what in ALONE or isinstance(what, tuple) and what[0] in OF
 
 
+def is_rest(what) -> bool:
+    """Whether a control says what a part of a drawn figure rests on. A solid one's `("against", goal)` is a weight by itself, which nothing goes with (`figures/leaning.py`)."""
+    return what in RESTS or isinstance(what, tuple) and what[0] == "against" and isinstance(what[1], Against)
+
+
 def is_amount(what) -> bool:
     """Whether a control of a place is by how much something counts, and no way that anything goes."""
-    return (what if isinstance(what, str) else what[0]) in AMOUNTS
+    return is_rest(what) or (what if isinstance(what, str) else what[0]) in AMOUNTS
 
 
 def target(at, own: Callable):
@@ -75,7 +99,7 @@ def target(at, own: Callable):
     from .points import Place
 
     if isinstance(at, Place):
-        at = at.name if own(at) else at.live.get_center()
+        at = at.name if own(at) else at.rig._itself._gone_to(at)
     if isinstance(at, str):
         return at
     if isinstance(at, Mobject):
@@ -111,29 +135,20 @@ def through(keys: Mapping[float, Mapping], start: Mapping) -> tuple[dict, dict, 
     out as it was before, and what shows nothing as it is next needed. With these the controls that go at once, and where to:
     `{control: {seconds: value}}`."""
     keys, start, jumps = {t: dict(p) for t, p in sorted(keys.items())}, dict(start), {}
-    for name in dict.fromkeys(c[0] for p in keys.values() for c in p if c[1] == "reach"):
-        points = list(dict.fromkeys(c[1][1] for p in (start, *keys.values()) for c in p if c[0] == name and isinstance(c[1], tuple) and c[1][0] == "on"))
-        has = any(c[0] == name and (c[1] == "has" or c[1][0] == "has") for p in keys.values() for c in p)
-        whats = ["at x", "at y", *["has"] * has, *((k, on) for on in points for k in ("on", "by x", "by y", *["has"] * has))]
-        rows = [start, *(p for p in keys.values() if (name, "reach") in p)]
+
+    def goes_through(name: str, much: str, whats: list, one: str, shows: Callable, says_which: Callable) -> None:
+        """What says where a hand is, or on what a part rests, by so `much`: `one` of the things there are of a kind, and what goes with each. A pose that `says_which` is on no other."""
+        rows = [start, *(p for p in keys.values() if (name, much) in p)]
         for before, p in zip(rows, rows[1:]):
-            says = any((name, w) in p for w in whats)
+            says = any((name, w) in p for w in whats if says_which(w))
             for w in whats:
                 if (name, w) not in p:
-                    p[name, w] = 0.0 if says and w[0] == "on" else before.get((name, w), 0.0)
-        if any((name, "soft") in p for p in rows):
-            for p in rows:
-                p.setdefault((name, "soft"), Reach.soft)
+                    p[name, w] = 0.0 if says and w[0] == one else before.get((name, w), 0.0)
         for w in whats:
             start.setdefault((name, w), 0.0)
-        start.setdefault((name, "reach"), 0.0)
-
-        def shows(p, w) -> bool:
-            on = sum(p[name, ("on", k)] for k in points)
-            return p[name, "reach"] > 0 and (w[0] == "on" or (on < 1 - 1e-9 if isinstance(w, str) else p[name, ("on", w[1])] > 0))
-
+        start.setdefault((name, much), 0.0)
         for before, p in zip(rows, rows[1:]):  # one that is let go of goes from where it is, whatever the pose, all of the rest maybe, says of its place
-            for w in whats if not p[name, "reach"] and before[name, "reach"] else ():
+            for w in whats if not p[name, much] and before[name, much] else ():
                 p[name, w] = before[name, w]
         times = {id(p): t for t, p in keys.items()}
         for p, after in zip(rows[-2::-1], rows[:0:-1]):  # from the last, so that what shows nothing for long is where it is needed at the end
@@ -143,6 +158,31 @@ def through(keys: Mapping[float, Mapping], start: Mapping) -> tuple[dict, dict, 
                         start[name, w] = after[name, w]
                     else:
                         jumps.setdefault((name, w), {})[times[id(p)]] = after[name, w]
+
+    for name in dict.fromkeys(c[0] for p in keys.values() for c in p if is_rest(c[1])):
+        on = dict.fromkeys(c[1] for p in (start, *keys.values()) for c in p if c[0] == name and isinstance(c[1], tuple) and c[1][0] == "against")
+        whats, rests = [*on, *RESTS[1:]], start.get((name, "rests"), 0.0)
+        for p in keys.values():  # what goes along is said with what the part is against
+            if any((name, w) in p for w in on) and any((name, "moves") in q for q in (start, *keys.values())):
+                p.setdefault((name, "moves"), 0.0)
+        for p in keys.values():  # one that says only how hard it is pressed leaves it where it is
+            if any((name, w) in p for w in whats):
+                p.setdefault((name, "rests"), rests)
+            rests = p.get((name, "rests"), rests)
+        goes_through(name, "rests", whats, "against", lambda p, w, name=name: p[name, "rests"] > 0, lambda w: w[0] == "against")
+    for name in dict.fromkeys(c[0] for p in keys.values() for c in p if c[1] == "reach"):
+        points = list(dict.fromkeys(c[1][1] for p in (start, *keys.values()) for c in p if c[0] == name and isinstance(c[1], tuple) and c[1][0] == "on"))
+        has = any(c[0] == name and (c[1] == "has" or c[1][0] == "has") for p in keys.values() for c in p)
+        rows = [start, *(p for p in keys.values() if (name, "reach") in p)]
+        if any((name, "soft") in p for p in rows):
+            for p in rows:
+                p.setdefault((name, "soft"), Reach.soft)
+
+        def shows(p, w, name=name, points=points) -> bool:
+            on = sum(p[name, ("on", k)] for k in points)
+            return p[name, "reach"] > 0 and (w[0] == "on" or (on < 1 - 1e-9 if isinstance(w, str) else p[name, ("on", w[1])] > 0))
+
+        goes_through(name, "reach", ["at x", "at y", *["has"] * has, *((k, on) for on in points for k in ("on", "by x", "by y", *["has"] * has))], "on", shows, lambda w: True)
     return keys, start, jumps
 
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, fields, replace
-from typing import Callable, NamedTuple, Sequence
+from typing import Callable, Mapping, NamedTuple, Sequence
 
 import numpy as np
 
@@ -21,12 +21,14 @@ from palladion import expr as X
 
 from .skeleton import Moves, Reach, Skeleton
 from .stance import breathing
-from .walk import SOFT, Gait, Limbs, Sole, Walk, _Down, _smooth, _through
+from .walk import GAITS, SOFT, Gait, Limbs, Sole, Walk, _Down, _smooth, _through
 
 #: Rounds after the last foot has come down in which the body comes to rest.
 SETTLE = .5
 #: The share of a leg's stand in which its foot rolls off.
 ROLLS = .45
+#: By how many seconds one who goes along with another is behind; from how many legs a second it breaks into a run for that, and when it is all in one.
+LATE, RUNS = .25, (2.0, 3.2)
 #: How far apart in height the lowest ends of two pairs of limbs may be, in legs, for both to be legs.
 ALIKE = .22
 
@@ -378,7 +380,7 @@ class Legs(Limbs):
             turn[self.after[-1]] = row["head"] - .75 * (row["neck"] + row["pitch"])
         for f, (hip, _, ankle) in zip(self.feet, self.legs):
             x, y = s.rest[ankle]
-            reaches.append(Reach(ankle, (x + row[f"{f} x"], y + row[f"{f} y"]), weight=row["held"], bend=float(s.bends(ankle) or s.drawn_side(ankle)),
+            reaches.append(Reach(ankle, (x + row[f"{f} x"], y + row[f"{f} y"]), weight=row["held"], bend=float(s.drawn_side(ankle)),
                                  soft=SOFT * row["slack"], turn=row[f"{f} turn"], cut=-math.pi))
             if self.free[f]:
                 shift[hip] = (row[f"{f} slide"], 0.0)
@@ -441,6 +443,18 @@ def mix(a: Gait | Paces, b: Gait | Paces, share: float) -> Gait | Paces:
     if not isinstance(a, (Gait, Paces)) or type(a) is not type(b):
         raise TypeError(f"two of one kind mix, poses, `Gait`s or `Paces`, and not {a!r} and {b!r}")
     return blend([(a, 1 - share), (b, share)])
+
+
+def as_fast(gait: Gait | Paces, fast: float, back: bool = False, told: Mapping = {}, own: Callable[[Paces], Paces] = lambda g: g) -> Gait | Paces:
+    """A way of going for one that is to go so many legs a second, `back`ward or ahead: longer steps and quicker ones, and a run where that is no walk any more. `told`: the numbers of it that stay.
+    `own`: what makes of a usual way on four legs the one of these legs."""
+    if isinstance(gait, Paces):
+        gait = min((gait, *(own(PACES[k]) for k in ("trot", "canter", "gallop"))), key=lambda g: abs(math.log(g.stride * g.pace / fast)) + .3 * (g is not gait))
+    elif (runs := min(max((fast - RUNS[0]) / (RUNS[1] - RUNS[0]), 0.0), 1.0)) > 0:
+        gait = mix(gait, GAITS["jog"], runs)
+    gait = gait.backward() if back and isinstance(gait, Gait) else gait
+    much = math.sqrt(fast / (gait.stride * gait.pace))
+    return gait.but(**{"stride": gait.stride * much, "pace": gait.pace * much} | dict(told))
 
 
 def over(gaits: Sequence[Gait | Paces], u) -> Gait | Paces:
