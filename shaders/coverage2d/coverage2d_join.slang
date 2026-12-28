@@ -254,17 +254,6 @@ float4 evenAt(uint set, uint q, bool opaque) {
     c = clamp(c, float4(0.0f), float4(1.0f));
     return float4(min(c.xyz, float3(c.w)), c.w);
 }
-float4 imageHeld(uint at, uint q) {
-    const uint y = q >> 4;
-    const float4 by = asfloat(heldWhole(at + 2u * y)), tint = asfloat(heldWhole(at + IMAGE_TINT));
-    const uint row = at + IMAGE_HEAD + 16u * sPool[at + IMAGE_FIRSTS + (y >> 1)][y & 1u] + (q & 15u);
-    float4 sum = by.x * heldRaw(row);
-    sum = sum + by.y * heldRaw(row + 16u);
-    sum = sum + by.z * heldRaw(row + 32u);
-    sum = sum + by.w * heldRaw(row + 48u);
-    return imageUnits(sum * (1.0f / kAlongUnit) - kAlongFrom * ((by.x + by.y) + (by.z + by.w)), sPool[at + IMAGE_MORE + IMAGE_FLAGS / 2u][IMAGE_FLAGS % 2u], tint);
-}
-
 void joinedTile<let FLAT : bool>(uint3 group, uint q) {
     if (elsewhere(group)) return;
     const uint slot = slotOf(group);
@@ -305,7 +294,7 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
         uint* copy = addressOf(more.xy) + sPool[at + IMAGE_FIRSTS + 8u + (i >> 1)][i & 1u];
         [loop] for (uint r = q >> 4; r < (own.w >> 16); r += 16u) {
             const uint first = (own.w >> 8) & 255u, of = r < first ? own.y + r : own.z + (r - first);
-            sPool[at + IMAGE_HEAD + 16u * r + i] = packed16((imageAlong(copy + of * more.z, weights) + kAlongFrom) * (1.0f / 384.0f));
+            holdAlong(at + IMAGE_HEAD + 16u * r + i, imageAlong(copy + of * more.z, weights));
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -338,7 +327,7 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
             const uint hit = w.next((word.x & 512u) << 22);
             if (hit == 0u) continue;
             if (kind == P_SOFT) c = evenAt(set, q, (word.x & 256u) != 0u);
-            else if (kind == P_IMAGE) c = imageHeld(beyond + set, q);
+            else if (kind == P_IMAGE) c = imageIn(beyond + set, q);
             else if (kind == P_MADE) c = madeAt(sOps[2u * i + 1u].x, q, (word.x & 256u) != 0u);
             else c = asfloat(sOps[2u * i + 1u]);
             if (hit != 1u) cover = float(w.record[hit] & 0x1FFFFu) * (1.0f / 65536.0f);

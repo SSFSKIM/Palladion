@@ -29,8 +29,11 @@ static const float kHeld = 1.0f / 65535.0f;
 float4 held(uint at) { return heldRaw(at) * kHeld; }
 void holdWhole(uint at, uint4 v) { sPool[at] = v.xy, sPool[at + 1u] = v.zw; }
 uint4 heldWhole(uint at) { return uint4(sPool[at], sPool[at + 1u]); }
-// What an image's four texels along a row come to, of 255ths, which a sharp filter takes a little beyond them.
-static const float kAlongFrom = 64.0f, kAlongUnit = 65535.0f / 384.0f;
+// What an image's four texels along a row come to, of 255ths, which a sharp filter takes a little beyond them: 170 to each, from
+// where nothing is, so that nothing stays nothing.
+static const float kAlongFrom = 10880.0f, kAlongUnit = 170.0f;
+void holdAlong(uint at, float4 c) { hold(at, (c * kAlongUnit + kAlongFrom) * kHeld); }
+float4 heldAlong(uint at) { return heldRaw(at) - kAlongFrom; }
 groupshared uint sRoom[kBatch];
 groupshared uint4 sRows[kBatch];  // an image's: low0, low1, until | first << 8 | rows << 16; P_MADE: its number
 groupshared uint sPaint[kBatch];  // P_* | blend << 4 | opaque << 8 | edged << 9 | place in the pool << 16
@@ -199,7 +202,7 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
         uint* copy = addressOf(head.xy) + sPool[at + IMAGE_FIRSTS + 8u + (i >> 1)][i & 1u];
         [loop] for (uint r = q >> 4; r < (rows.z >> 16); r += 16u) {
             const uint first = (rows.z >> 8) & 255u, of = r < first ? rows.x + r : rows.y + (r - first);
-            hold(at + IMAGE_HEAD + 16u * r + i, (imageAlong(copy + of * head.z, weights) + kAlongFrom) * (1.0f / 384.0f));
+            holdAlong(at + IMAGE_HEAD + 16u * r + i, imageAlong(copy + of * head.z, weights));
         }
     }
     [loop] for (uint n = q; n < 20u * softs; n += 256u) {  // the third differences along the lines, which a quadratic has none of
@@ -235,11 +238,11 @@ float4 imageIn(uint at, uint q) {
     const uint y = q >> 4;
     const float4 by = asfloat(heldWhole(at + 2u * y)), tint = asfloat(heldWhole(at + IMAGE_TINT));
     const uint row = at + IMAGE_HEAD + 16u * sPool[at + IMAGE_FIRSTS + (y >> 1)][y & 1u] + (q & 15u);
-    float4 sum = by.x * heldRaw(row);
-    sum = sum + by.y * heldRaw(row + 16u);
-    sum = sum + by.z * heldRaw(row + 32u);
-    sum = sum + by.w * heldRaw(row + 48u);
-    return imageUnits(sum * (1.0f / kAlongUnit) - kAlongFrom * ((by.x + by.y) + (by.z + by.w)), heldWhole(at + IMAGE_MORE)[IMAGE_FLAGS], tint);
+    float4 sum = by.x * heldAlong(row);
+    sum = sum + by.y * heldAlong(row + 16u);
+    sum = sum + by.z * heldAlong(row + 32u);
+    sum = sum + by.w * heldAlong(row + 48u);
+    return imageUnits(sum * (1.0f / kAlongUnit), heldWhole(at + IMAGE_MORE)[IMAGE_FLAGS], tint);
 }
 
 // `blend` in binary32: what these tiles paint is so rounded before it is laid, and no picture of theirs has to be the
