@@ -105,6 +105,15 @@ def test_the_light_it_throws_back_is_the_mean_of_its_colours_unless_said():
     assert np.allclose(pl.Sphere(material=marble()).node.base_color, mean)
     assert np.allclose(pl.Sphere(material=marble(), color=pl.BLUE).node.base_color, srgb_to_linear(pl.BLUE))
     assert pl.Sphere(material=board()).node.base_color == (.5, .5, .5)
+    # What a solid is turned or cut out of has a colour of its own, which nobody stated for the solid.
+    outline = pl.Polygon((0, 0), (1, 0), (1, 1))
+    for made in (pl.SolidOfRevolution, lambda o, **k: pl.Extrusion(o, 1, **k)):
+        for solid, colour in ((made(outline, material=marble()), mean), (made(outline, material=board()), (.5, .5, .5)),
+                              (made(outline, material=marble(), color=pl.GREEN), srgb_to_linear(pl.GREEN))):
+            worn = [m.node for m in solid.get_family() if getattr(m.node, "shader", None) is not None]
+            assert worn and all(np.allclose(n.base_color, colour) for n in worn)
+        plain = [m.node for m in made(outline).get_family() if hasattr(m.node, "base_color")]
+        assert plain and all(np.allclose(n.base_color, srgb_to_linear(outline.get_fill_color())) for n in plain)
 
 
 @pytest.mark.parametrize("beside", [dict(roughness=.1), dict(metalness=pl.ImagePaint(WALL)), dict(color=pl.ImagePaint(WALL)),

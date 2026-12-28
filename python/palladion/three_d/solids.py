@@ -559,8 +559,8 @@ class Extrusion(Solid):
             shape = shapes.extruded(pieces, float(d) if r else 1.0, r, max(2, math.ceil(shapes.sides_for(r) / 4)) if r else 0)
         except ValueError as e:
             _refuse(f"{what}(outline=...): {e}")
-        super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=ink if color is None else color,
-                         **kwargs)
+        # The outline's colour is no `color=` that somebody stated: a material that gives colours of its own goes before it.
+        super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=color, **({} if ink is None else {"default": ink}), **kwargs)
 
 
 class _Turned(Solid):
@@ -583,7 +583,7 @@ class _Turned(Solid):
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, *, color, opacity, casts_shadows, double_sided, lights_others, key, **surface):
+    def __init__(self, arc, angle, n: int, *, color, default, opacity, casts_shadows, double_sided, lights_others, key, **surface):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -594,7 +594,7 @@ class _Sweep(_Closed):
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        lights_others=lights_others, key=key, type_name="Sweep", shuts=True)
         _state_sides(node, double_sided)
-        surface_look(node, "SolidOfRevolution", color=color, default=BLUE, **surface)
+        surface_look(node, "SolidOfRevolution", color=color, default=default, **surface)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -644,7 +644,8 @@ class SolidOfRevolution(Solids):
         pieces = _pieces(lines, what, "profile")
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
-        look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
+        # As an Extrusion's: the profile's colour is no `color=`.
+        look = dict(color=color, default=BLUE if ink is None else ink, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
                     specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows,
                     double_sided=double_sided, lights_others=lights_others, **over)
         try:
