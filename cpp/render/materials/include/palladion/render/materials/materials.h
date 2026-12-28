@@ -51,7 +51,8 @@ inline constexpr std::uint32_t kMostCodes = 64;
 /// How the pixels of a view are asked again whose shaders draw an edge (shaders/view3d/bends.slang): a group each of the kinds for which
 /// asks(). Every place asked costs what the author's code does.
 ///   Every: each pixel at a second place as well, for lines thinner than it, and one where the answers part at 16. Stills take it.
-///   Film: every other pixel at a second place, and one where they part at 16. What a preset has that says nothing.
+///   Film: every other pixel at a second place, and one where they part at 16; of marks that say where their light is asked (ILitAtPlace)
+///         none, and 8. What a preset has that says nothing.
 ///   Quick: only where neighbours part, and at 8. For looks at a film while working.
 enum class Often : std::uint8_t { Every, Film, Quick };
 std::string group_of(Often);

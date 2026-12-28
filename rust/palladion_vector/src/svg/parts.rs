@@ -3,6 +3,7 @@
 //!
 //! The nodes are told as JSON, by the schema's names, and what paths and images refer to as plain numbers beside it.
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use kurbo::{Affine, Rect, Shape as _};
 use serde::Serialize;
@@ -31,6 +32,8 @@ pub struct Parts {
     pub points: Vec<f64>,
     /// Each image's pixels: red, green, blue and straight alpha, rows from the top.
     pub images: Vec<Vec<u8>>,
+    /// The file that each of them was decoded from.
+    pub files: Vec<Arc<Vec<u8>>>,
 }
 
 #[derive(Serialize)]
@@ -206,10 +209,10 @@ impl Import {
         };
         let (mut verbs, mut points, mut outlines) = (Vec::new(), Vec::new(), Vec::new());
         let mut widths = Vec::new();
-        let (mut images, mut sizes) = (Vec::new(), Vec::new());
+        let (mut images, mut files, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
         // Each resource's place among those of its kind.
         let mut at = Vec::with_capacity(out.resources.len());
-        for data in std::mem::take(&mut out.resources) {
+        for (k, data) in (0..).zip(std::mem::take(&mut out.resources)) {
             match data {
                 Data::Path { verbs: v, points: p, widths: w } => {
                     if !w.is_empty() {
@@ -224,6 +227,7 @@ impl Import {
                     at.push(sizes.len());
                     sizes.push([width, height]);
                     images.push(pixels);
+                    files.push(out.files.remove(&k).expect("an image is decoded from a file"));
                 }
             }
         }
@@ -246,7 +250,7 @@ impl Import {
         let picture =
             Picture { page: boxed(page), drawing: boxed(seen), nodes, elements, outlines, widths, images: sizes, remarks };
         let json = serde_json::to_string(&picture).map_err(|e| Unreadable(e.to_string()))?;
-        Ok((Parts { json, verbs, points, images }, lowered.limited || out.limited))
+        Ok((Parts { json, verbs, points, images, files }, lowered.limited || out.limited))
     }
 
     /// Each kind of thing once, with every line it stands on.

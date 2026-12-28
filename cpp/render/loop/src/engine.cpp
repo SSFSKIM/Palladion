@@ -279,6 +279,7 @@ struct Engine::UnitTrack {
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
   std::shared_ptr<const FoldedRows> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
+  std::vector<std::byte> told;            // the words of its nodes for the position's source (graph::kToldPoint)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -299,6 +300,13 @@ std::shared_ptr<const FoldedRows> rowsOf(const graph::Instance& inst, std::uint3
     return std::make_shared<const FoldedRows>(fold_row_cells(*of, cells, w.width, w.height));
   }
   return nullptr;
+}
+
+// The words in this segment for who asked for the frame.
+std::span<const std::byte> toldIn(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& rec) {
+  for (const graph::JudgedSegment& j : inst.units[unit].judged)
+    if (j.segment == segment && inst.works[j.work].fragment->judged[j.point].name == graph::kToldPoint) return rec.readback(j.readbacks.at(0));
+  return {};
 }
 
 // A recording's event: held until its Recorded is posted, then posted (with a serial, once that submission is heard
@@ -421,6 +429,7 @@ struct Engine::JobRt {
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier job's sizes kept a frame of it from being made, or from its views
   KeptAsks keptAsks;  // under eM_
+  std::size_t asks = 0;  // under eM_: the most products that one of its positions can ask for
   // Under eM_, by the plan's hash: how many steps' views the composite holds at once in this shape of frame. It only
   // ever goes down.
   struct Views {
@@ -449,6 +458,7 @@ struct Engine::JobRt {
   std::map<Core::PositionKey, AttemptId> current;
   std::set<AttemptId> cancelled;
   std::set<Core::PositionKey> committed;
+  std::map<AttemptId, std::vector<std::byte>> told;  // under eM_: the words for its source, of attempts that are gone and not committed yet
 };
 
 struct Engine::StreamRt {
@@ -1228,6 +1238,15 @@ void Engine::worked(const Effect& e, std::uint64_t ns) {
   }
 }
 
+namespace {
+// How many of the job's positions can be described at once.
+std::uint64_t framesAtOnce(const JobSpec& spec) {
+  std::uint64_t n = 0;
+  for (const StreamSpec& s : spec.streams) n += s.open ? spec.window : std::min(s.positions, spec.window);
+  return n;
+}
+}  // namespace
+
 bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const {
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
@@ -1237,9 +1256,7 @@ bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) con
   std::uint64_t room = c.frameLimit;
   if (spec.cls == Class::Master) room -= c.reserveForm == ReserveForm::Standing ? std::min(room, c.reserveBytes) : 0;
   else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
-  std::uint64_t most = 0;  // of its frames at once
-  for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
-  const std::uint64_t n = std::min<std::uint64_t>(most, enoughFrames(gpuNs, of));
+  const std::uint64_t n = std::min<std::uint64_t>(framesAtOnce(spec), enoughFrames(gpuNs, of));
   return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
 }
 
@@ -1455,6 +1472,16 @@ void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
     k->charge = chargeOf(k->holds);
     kept_.emplace(att, std::move(k));
   }
+}
+
+// The words for the position's source, of the latest round that has some.
+std::vector<std::byte> Engine::takeTold(AttRt& a) {
+  std::vector<std::byte> out;
+  for (auto& [ru, track] : a.tracks) {
+    std::lock_guard l(track->m);
+    if (!track->told.empty()) out = std::move(track->told);
+  }
+  return out;
 }
 
 namespace {
@@ -2040,8 +2067,14 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   return keep;
 }
 
+void Engine::mayAsk(JobRt& j, std::size_t products) {
+  const std::size_t frames = framesAtOnce(j.job.spec);
+  windowAsks_ += frames * products, windowAsks_ -= frames * j.asks;
+  j.asks = products;
+}
+
 void Engine::trimKept() {
-  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
+  while (keptBefore_.size() > std::max(kKeptBefore, 2 * windowAsks_)) {
     keptAt_.erase(keptBefore_.front().key);
     keptBefore_.pop_front();
   }
@@ -2119,22 +2152,29 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
 }
 }  // namespace
 
-std::uint32_t Engine::standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const {
+Engine::Standing Engine::standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const {
   const auto shared = sharedKeys(d, d.preset ? d.preset.get() : &preset, epoch, &registry);
   std::map<std::uint32_t, std::uint32_t> come;  // of each chain
+  Standing out;
   std::lock_guard core(coreM_);
   std::lock_guard l(eM_);
   for (const SharedKey& k : shared) {
     if (k.chain == ~0u) continue;
-    std::uint32_t& far = come[k.chain];
+    const auto [it, fresh] = come.try_emplace(k.chain, 0u);
+    std::uint32_t& far = it->second;
+    if (fresh) {
+      const auto ever = ever_.find(shared[k.chain].key);
+      const std::uint32_t asked = ever == ever_.end() ? 0 : ever->second;
+      out.ever = come.size() == 1 ? asked : std::min(out.ever, asked);
+    }
     const auto key = keys_.find(k.key);
     if (key == keys_.end()) continue;
     for (auto p = products_.lower_bound({key->second, 0}); p != products_.end() && p->first.first == key->second; ++p)
       if (core_.trusted(p->first.first, p->first.second)) far = std::max(far, k.before + 1);
   }
-  std::uint32_t least = come.empty() ? 0 : ~0u;
-  for (const auto& [chain, far] : come) least = std::min(least, far);
-  return least;
+  out.now = come.empty() ? 0 : ~0u;
+  for (const auto& [chain, far] : come) out.now = std::min(out.now, far);
+  return out;
 }
 
 // Drop an instance after its final trust check (commit reads the job's description, not the instance)
@@ -2162,7 +2202,7 @@ void Engine::reclaim() {
     }
     for (const JobId id : accepted_) {
       JobRt& j = *jobs_.at(id);
-      if (core_.jobDone(id)) j.ended = true;
+      if (!j.ended && core_.jobDone(id)) j.ended = true, mayAsk(j, 0), trimKept();
       ended |= j.ended;
       if (j.ended) continue;  // what it has left is the reaper's
       for (std::uint32_t local = 0; local < j.job.spec.streams.size(); ++local) {
@@ -2205,6 +2245,8 @@ Engine::Over Engine::takeGone() {
       for (const auto& [ru, frame] : a.frames)
         if (frames_.contains(frame)) giveSurfaces(a, frame);
     keepHolds(id, a);
+    if (!core_.attemptDead(id))
+      if (auto told = takeTold(a); !told.empty()) jobs_.at(a.job)->told.insert_or_assign(id, std::move(told));
     ++dropping_, ++jobs_.at(a.job)->dropping;
     over.attempts.push_back(std::move(it->second));
     it = atts_.erase(it);
@@ -2310,7 +2352,6 @@ void Engine::reapJob(JobId job) {
     for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
     std::swap(gone, j->job);
     while (!j->picks.empty()) dropWants(*j, {job, j->picks.begin()->first.first, j->picks.begin()->first.second});
-    trimKept();  // not at each commit: the described positions are few for a moment then, and the job goes on
     described.swap(j->described);
     j->current.clear();
     j->cancelled.clear();
@@ -2902,6 +2943,7 @@ void Engine::execPool(const Effect& e) {
         }
         std::vector<Key> wants, over, chain;
         std::vector<std::uint32_t> before;
+        std::map<ir::Hash, std::uint32_t> ever;
         std::map<Key, std::string> forms;
         auto names = std::make_shared<HashedKeys>();
         if (refusal.empty()) {
@@ -2914,14 +2956,17 @@ void Engine::execPool(const Effect& e) {
           for (const SharedKey& k : shared) {
             over.push_back(k.over < wants.size() ? wants[k.over] : 0);
             chain.push_back(k.chain < wants.size() ? wants[k.chain] : 0), before.push_back(k.before);
+            if (k.chain != ~0u) ever[hashes[k.chain]] = std::max(ever[hashes[k.chain]], k.before + 1);
           }
           if (options_.hostProducts)
             for (std::size_t k = 0; k < shared.size(); ++k) forms.emplace(wants[k], std::move(shared[k].form));
         }
         {
           std::lock_guard l(eM_);
+          for (const auto& [first, far] : ever) ever_[first] = std::max(ever_[first], far);
           if (!in.job->ended) {
             for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k], chain[k], before[k]});
+            if (wants.size() > in.job->asks) mayAsk(*in.job, wants.size());
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             d.wants = wants;
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
@@ -3148,7 +3193,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.pipelines = j.pipelines;
   c.device = &dev_;
   c.submitted_whole = true;
-  c.placed_by_lifetime = dev_.options().shareMemory && !dev_.options().queueMemory.value_or(false);  // no slots share in the queue's memory
+  c.placed_by_lifetime = dev_.options().shareMemory;
   return c;
 }
 
@@ -3394,13 +3439,16 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     Chosen chosen;
     const auto make = [&] { made = retry ? sharingOne(graph::retry(*prev, outcomes, ctx), prevFrames) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
     make();
-    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
-    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+    // What it keeps for a retry leaves no room for another of its kind beside it, or costs it views a pass, which the frames
+    // after it would go without too: it keeps its roots alone.
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error &&
+        (chosen.undo || !fitsAFrame(*made.instance, e.job, 2))) {
       made = {};  // its handles go before the next walk asks
       ctx.keep_roots_only = true;
       if (chosen.undo) {
         std::lock_guard l(eM_);
         chosen.undo();
+        chosen.undo = nullptr;
       }
       resolver->restart(e.req);
       make();
@@ -3772,6 +3820,10 @@ void Engine::doRecord(const Effect& e) {
       if (auto rows = rowsOf(*tr->inst, tr->unit, ev.segment(), *raw)) {
         std::lock_guard l(tr->m);
         tr->rows = std::move(rows);
+      }
+      if (const auto told = toldIn(*tr->inst, tr->unit, ev.segment(), *raw); !told.empty()) {
+        std::lock_guard l(tr->m);
+        tr->told.assign(told.begin(), told.end());
       }
       if (so.verdict.reject) {
         ev.reject("overflowed");
@@ -4176,8 +4228,14 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
   // attempt can go.
   KeptSet kept;
+  std::vector<std::byte> told;
   std::optional<std::string> notGiven;  // the surface is not the consumer's, and why
   if (c.commit == CommitResult::Done) {
+    {
+      std::lock_guard l(eM_);
+      if (const auto a = atts_.find(e.att); a != atts_.end()) told = takeTold(*a->second);
+      else if (auto left = j->told.extract(e.att)) told = std::move(left.mapped());
+    }
     kept = takeHolds(e.att);
     if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
       // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
@@ -4191,12 +4249,19 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     }
   }
   const std::uint32_t frames = source ? std::max(s.sink && s.sink->ring() ? 1u : 0u, source->frames(s.local, e.pos)) : 1;
+  std::string untold;
+  if (c.commit == CommitResult::Done && source) try {
+      source->told(s.local, e.pos, told);
+    } catch (...) {
+      untold = thrown("the source");
+    }
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   // What the consumer would read is another frame's or none: the job ends by name, and the sink never hears of it.
   if (notGiven)
     failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven, &e);
+  if (!untold.empty()) failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + untold);
   post(c);
   if (c.commit != CommitResult::Done) return;
   if (notGiven) {

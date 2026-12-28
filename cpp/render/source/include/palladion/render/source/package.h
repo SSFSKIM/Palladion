@@ -148,8 +148,8 @@ class SceneWorkers final {
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {},
                         std::shared_ptr<const ir::PictureSource> footage = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
-  // The pictures of its videos (package.fbs Footage); null for a scene without, or who has no blob store: a frame that shows
-  // one then fails by name.
+  // The pictures that it has as files, and those of its videos (package.fbs Footage), where there is a blob store: a frame that
+  // shows one else fails by name.
   const std::shared_ptr<const ir::PictureSource> footage;
   const std::string name;
   // brought_by(scene), once.
@@ -190,6 +190,9 @@ class InSteps final {
   void add(const std::string& why, std::size_t steps, const std::string& frame);
   // The views of a scene that may hold more than an sRGB screen shows, in a video that goes brighter than its white.
   void white(const scene::OpenedScene& scene);
+  // The things of a frame that traced::held names, and the scene that they are of.
+  void held(std::span<const std::uint32_t> entities);
+  void scene(std::shared_ptr<const scene::OpenedScene>);
   // A warning for each reason and each such view, once.
   void tell(ir::Diagnostics&);
 
@@ -200,11 +203,15 @@ class InSteps final {
   };
   void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
   void white(const scene::OpenedScene& scene, const std::string& shot);
+  void held(std::span<const std::uint32_t> entities, const std::string& shot);
+  void scene(std::shared_ptr<const scene::OpenedScene>, const std::string& shot);
   const std::shared_ptr<InSteps> of_;
   const std::string shot_;
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
   std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
+  std::set<std::pair<std::string, std::uint32_t>> held_;  // by shot
+  std::map<std::string, std::shared_ptr<const scene::OpenedScene>> scenes_;
 };
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
@@ -229,7 +236,7 @@ class FrameMaker final {
       regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
-  void tell_white(const scene::OpenedScene& scene) const;
+  void tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const;
   // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null where frames_beside has none.
   std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
 
@@ -237,8 +244,8 @@ class FrameMaker final {
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
   Blur blur() const {
-    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
-    if (roots_.samples) out.all_light = true, out.beside = false;
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.sums);
+    if (roots_.sums) out.all_light = true, out.beside = false;
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }

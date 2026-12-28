@@ -89,9 +89,9 @@ def _spans(model, fps: int, laid: dict) -> dict:
             v = at + c.Lo() * fps / FLICKS
             spans[b.Index()] = (v, v)
     # every other interval where the timing table lays it out, in whole frames
-    from palladion.timeline.tests import listdiff as LD
+    from palladion.timeline.tests import wiremodel
 
-    for i, span in LD.solve(model, fps).items():
+    for i, span in wiremodel.solve(model, fps).items():
         spans.setdefault(i, span)
     return spans
 

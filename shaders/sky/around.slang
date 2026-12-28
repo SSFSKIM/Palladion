@@ -376,7 +376,7 @@ float4 productAt(int2 p, uint index) {
     return lightAt(p);
 }
 Opens productOpens(int2 p, uint index) {
-    if (index != kFirstSurface) return opensOf(g.rest[index].zw);
+    if (index != kFirstSurface) return roomFor(index) ? opensOf(g.rest[index].zw) : (Opens)0;
     if (isBetween(p)) {
         float4 part;
         Opens opens;
