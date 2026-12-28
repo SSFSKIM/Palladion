@@ -374,6 +374,22 @@ A curve of 100 points whose formula has four sines and a quotient is 3 ns on an 
 
 **Compared word for word** (`pld_formula_gpu_test`, the job `formula-words`): every function at every float on the M2 Pro, one float in 251 on an L4 and on Mesa's software driver, and on all three the functions of two, every step and the read of a table at two million random operands.
 
+### D28: a thing's place and its paint change apart
+
+A shader takes its numbers at each instant of the shutter, so a frame in which nothing goes anywhere can still look different at every step. `Run3::steps` counts what is different at all; `Run3::places` counts places and shapes alone, and `placing_steps` is that of the whole frame, the camera with it. What is found of a surface goes by the second: records kept on the card, and in plain steps the surfaces of a view, which every step then shares. What light arrives at them is shared too where the light holds. Each step still shades with its own numbers, so an overlay meets each instant's colour and never their mean. Neither number is in a hash.
+
+A relief of 980,000 triangles and 60 rocks under one sun with shadows, all of it in one material whose number follows time (GPU ms a frame, median of four runs on an L4 that had other work beside it in part; the pictures are the same bytes):
+
+| | before | after |
+|---|---:|---:|
+| 8 plain steps, 1080p | 47.4 | 16.8 |
+| the same with light from all round | 95.2 | 57.2 |
+| 8 plain steps, 4K | 135 | 58.6 |
+| the number held | 8.8 | 8.5 |
+| a film's two views | 14.4 | 14.5 |
+
+A frame's memory at 4K goes from 3.6 to 2.4 GB. With light from all round most of the rest is what surfaces mirror, which reads what the shaders made.
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.
@@ -545,6 +561,15 @@ A hundred to three hundred curves of one formula is an ordinary picture: a flow,
 - **A path made so is named by its key,** the plan's hash and its inputs' bits, with its number of points beside it, as a kind of its own in `GeometryRef`. A curve at rest keeps its key across runs (`D25` has that).
 
 `D25` keeps this possible: the cuts are flat arrays that no instant changes, points and slopes are asked at each parameter apart from the others, and everything the intervals say is said when the cuts are made. The arrays are private to `cpp/eval/`, so the groups' bounds are added when the kernel needs them.
+
+### Candidate for the 55th: a film's still frame whose paint changes
+
+A film looks its shutter up in two views. Where only shaders' numbers change (`D28`) the second view finds the same surfaces again: of 15.0 ms on an L4 (1080p, the scene of `D28`), about 4.2 are second surfaces, the layer under them, motion and later shadows (`visual-quality-advisor`, 2026-12-27). Two ways:
+
+- **Two shadings of one view** and no lookup: up to those 4.2 ms, at the film's present quality.
+- **All eight shadings of one view:** 16.8 ms under the sun alone, about what two views cost, and it shows every instant, where two views miss what pulses between theirs. With light from all round it is dearer (57 against about 35 ms) until mirrors are shared where the numbers leave gloss and brightness alone.
+
+The same holds for the still tiles of a frame in which something else moves, which is the common case: of 59 films and examples that were built for it (66,392 frames, 2026-12-27; 14 more did not build there) none has a frame that is still but for its paint, and only `open_sea` moves paint at all under a still camera. So the next step is to share what is found by tile, with what incremental animation shares between steps, and not a path for still frames alone.
 
 ### Candidate: describing scenes whose groups move
 

@@ -556,7 +556,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
         }
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
-      run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
+      run.opaque = from.opaque, run.steps = run.places = 3, run.reach = from.reach;
       run.shaded = from.shaded, run.layers = from.layers;
       run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.hash = named(from.hash);

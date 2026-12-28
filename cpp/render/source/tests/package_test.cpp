@@ -718,6 +718,65 @@ struct Drawn : IPaintedSurface {
   EXPECT_GT(most, 20u) << "every kind of light was there";
 }
 
+// A frame in which only a shader's numbers change within the shutter has its surfaces found once, and what light arrives at them,
+// however many steps it is shaded at; a lamp that dims meanwhile arrives anew at each; and where a thing moves each step has its own.
+TEST_F(PackageTest, WhatStandsStillIsFoundOnceForEveryStep) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  struct Ask { bool paints, dims, moves; int steps, seen, shares; };
+  for (const Ask& ask : {Ask{true, false, false, 8, 1, 1}, Ask{true, true, false, 8, 1, 8}, Ask{true, false, true, 8, 8, 8}, Ask{false, false, false, 1, 1, 1}}) {
+    SCOPED_TRACE(::testing::Message() << ask.paints << ask.dims << ask.moves);
+    eval::test::Package p;
+    const auto span = p.frames(30);
+    p.t().root = span;
+    p.base(p.camera(), P::Translation, constant({0, 0, 9}));
+    const auto n = p.mesh(0);
+    p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+    if (ask.moves) p.tween(n, P::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+    const auto shader = p.shader(schema::ShaderPoint::SurfaceMaterial, "Plain", R"(import palladion.shader;
+struct Plain : ISurfaceMaterial {
+    struct Params { float base; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(float3(p.base), 0.0, 0.5); }
+};
+)");
+    p.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    const auto base = p.shader_value(shader, "base", {.5});
+    if (ask.paints) {
+      p.pkg->composition->nodes[base]->properties.clear();
+      const auto zero = p.b.constant(0.);
+      p.base(base, P::ShaderElement, eval::test::expr({p.b.time().id, zero.id, zero.id, zero.id}));
+    }
+    const auto lamp = p.light(0, schema::LightKind::Directional);
+    p.pkg->composition->nodes[lamp]->kind.AsLight()->casts_shadows = true;
+    if (ask.dims) p.tween(lamp, P::Illuminance, span, constant({2}), constant({1}));
+    else p.base(lamp, P::Illuminance, constant({2}));
+    ir::Diagnostics diag;
+    auto package = daemon::jobs::build_package(p.wire(), diag);
+    ASSERT_TRUE(package) << eval::test::messages(diag);
+    const auto shared = std::make_shared<SceneWorkers>(scene::OpenedScene::open(std::move(package->file), diag));
+    auto facts = gpu::trace::factsFor(gpu::DeviceClass::VulkanCore);
+    facts.rays.enabled = true;
+    gpu::DeviceOptions options;
+    options.rays = true;
+    const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore, facts, options);
+    loop::Engine engine(trace->device(), {});
+    Parts parts;
+    parts.rays = true;
+    const auto registry = add_shaders(*make_registry(gpu::DeviceClass::VulkanCore, parts), shared->brought.shaders);
+    const auto preset = make_preset("preview", *registry, trace->device(), [&](schema::PresetT& t) { t.settings->shutter_steps = 8; });
+    PackageSource source(shared, {3}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, false});
+    const auto frame = source.describe(0, 0);
+    ASSERT_EQ(frame->refusal, "");
+    std::map<std::string, int> kinds;
+    for (const auto& node : frame->graph->nodes()) ++kinds[node.kind->id];
+    EXPECT_EQ(scene::placing_steps(*frame->contexts[0]->description), ask.moves ? 8u : 1u);
+    EXPECT_EQ(kinds["engine.surfaces"] + kinds["engine.surfaces.drawn"], ask.seen);
+    EXPECT_EQ(kinds["engine.lamp_shares"], ask.shares);
+    EXPECT_EQ(kinds["engine.materials"], ask.steps);
+  }
+}
+
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
 // name; a Mac's registry has no such nodes then, and draws the lamp as it did before.
 TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
