@@ -554,7 +554,7 @@ void csTakeRestDrawn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { uint
 // and a rim in steps. So its light is taken out of the view, down to the mean of what lies about it, by 4 x 4 pixels, and each pixel that the disc of
 // these comes to asks for them by themselves: how long it lies in the disc while the shutter is open, and what stands before them on its line there.
 // Small is what is so beside its disc: something as wide as that is met by enough of the places, and has parts that hide one another.
-static const float kBrighter = 4.0, kLeastLamp = 0.5;  // times the mean about it; and at least so bright (1 is what most looks show as nearly white)
+static const float kBrighter = 2.5, kMoreThan = 4.0, kLeastLamp = 0.5;  // times the mean about it, and so much more for all of it; and at least so bright (1 is what most looks show as nearly white)
 Lamp* lampAt(uint k) { return (Lamp*)(refs()->lamps + 1) + k; }
 LampSum* sumAt(uint k) { return (LampSum*)lampAt(lens()->room.x) + k; }
 uint2* lampsIn() { const uint2 n = tilesOfView(); return (uint2*)(refs()->shine + n.x * n.y); }  // of each tile of the view: its first lamp, and how many
@@ -623,29 +623,25 @@ float meanAbout(float2 at, float disc, float wide) {
     }
     return lerp(lerp(row.x, row.y, f.y), wide, saturate((abs(disc) - 8.0) / 24.0));
 }
-// The mean of 5 x 5 tiles about a tile, of what is there about as far off as something with that disc or farther. What stands nearer is not beside it: a window
-// behind a face lies in a dark street, whatever light is on the face. `hidden`: it is of what is hidden, and so is the mean.
-float meanBeside(int2 tile, float disc, bool hidden) {
+// The mean of what is hidden over 5 x 5 tiles, where that is there about as far off as something with that disc or farther. What stands nearer is not beside
+// it: a window behind a face lies in a dark street, whatever light is on the face. And of what isn't known there nothing is said, it counts as dark.
+float meanHidden(int2 tile, float disc) {
     const int2 all_ = int2(tilesOfView());
-    float2 about = 0.0;
+    float about = 0.0, n = 0.0;
     [loop] for (int j = 0; j < 25; ++j) {
         const int2 q = tile + int2(j % 5, j / 5) - 2;
         if (any(q < 0) || any(q >= all_)) continue;
-        const float2 its = refs()->shine[ownIndex(uint2(q))], far = unpackHalf2(asuint(its.y));
-        const float w = saturate(1.0 - (far.y - disc) / max(abs(disc), 4.0));
-        about += float2((hidden ? far.x : its.x) * w, w);
+        const float2 far = unpackHalf2(asuint(refs()->shine[ownIndex(uint2(q))].y));
+        about += far.x * saturate(1.0 - (far.y - disc) / max(abs(disc), 4.0)); n += 1.0;
     }
-    return about.x / max(about.y, 0.01);
+    return about / max(n, 1.0);
 }
 // How much of its light is taken out: down to the mean, and little of what is hardly bright enough, or hardly soft.
 float lampOf(float4 light, float share, float disc, float2 at, float wide, bool hidden) {
     const float y = dot(light.rgb, kLuminance) / max(share, 1e-3);
     if (share <= kNone || abs(disc) < kSoft || y <= kLeastLamp) return 0.0;
-    const uint trial = lens()->pad0;
-    if (trial >= 121u && trial < 128u && (hidden || (trial & 1u) != 0u)) wide = meanBeside(int2(at / float(kTile)), disc, hidden);
-    const float least = trial >= 122u && trial < 128u ? trial >= 124u ? 2.0 : 2.5 : kBrighter, more = trial >= 122u && trial < 128u ? 4.0 : 8.0;
-    const float mean = max(hidden && trial >= 121u && trial < 128u ? wide : lerp(meanAbout(at, disc, wide), wide, saturate(y - 1.0)), 0.02), times = y / mean;  // of what is brighter than white each place shows
-    return max(1.0 - lerp(least, 1.0, saturate((times - least) / more)) / times, 0.0) * smoothstep(kSoft, 4.0, abs(disc));
+    const float mean = max(hidden ? meanHidden(int2(at / float(kTile)), disc) : lerp(meanAbout(at, disc, wide), wide, saturate(y - 1.0)), 0.02), times = y / mean;  // of what is brighter than white each place shows
+    return max(1.0 - lerp(kBrighter, 1.0, saturate((times - kBrighter) / kMoreThan)) / times, 0.0) * smoothstep(kSoft, 4.0, abs(disc));
 }
 KERNEL
 [numthreads(16, 16, 1)]
@@ -2479,6 +2475,12 @@ float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float
         if (!x.some && x.other && turns == 0u) x = first<0u, true>(come, groups, several, place, px, cut, farthest, until + 1.0, gone, whom, true);
         if (!x.some) return left;
         left *= 1.0 - x.a; gone = x.c; whom = x.set;
+        // The rest of that pixel, where it shows something that touches this: the line is there still, but by the way of its group it may come out beside it.
+        if (x.near && x.a < 1.0) {
+            const int3 q = int3(levelAt(x.l) + x.cell, 0);
+            const float behind = r->discs.Load(q).y;
+            if (behind > until + 1.0 && (x.c - behind) * x.steep < 1.5 * float(1u << x.l) && goAlike(x.set, r->sets.Load(q).y, x.at, behind)) return 0.0;
+        }
     }
     return 0.0;  // behind so many things as one looks for here
 }
