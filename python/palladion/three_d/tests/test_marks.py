@@ -319,3 +319,27 @@ def test_rows_of_ones_own_lay_marks_that_stick(scene) -> None:
     comp, by = written(scene)
     _, m, _ = by["print"]
     assert keys(comp, m) == {"sand"} and m.Sticks() and not m.GoesAlong()
+
+
+@pytest.mark.parametrize("fade", [P.FadeIn, P.FadeOut])
+def test_a_thing_fades_with_its_paint_once(scene, fade):
+    wall = P.Box(key="wall")
+    paint = P.Mark(P.RED, on=wall, at=(0, -1, 0), opacity=.7, key="paint")
+    together = P.Group(wall, paint)
+    if fade is P.FadeOut:
+        scene.add(together)
+    scene.play(fade(together))
+    comp, _ = written(scene)
+    assert [comp.Nodes(t.Node()).Key() for t in (comp.Tracks(i) for i in range(comp.TracksLength()))
+            if t.Property() == fb.PropertyId.Opacity] == [b"wall"]
+
+
+def test_only_the_paint_on_the_other_wall_fades_by_itself(scene):
+    wall, other = P.Box(key="wall"), P.Box(key="other")
+    paint = P.Mark(P.RED, on=[wall, other], at=(0, -1, 0), key="paint")
+    together = P.Group(wall, paint)
+    scene.add(together, other)
+    scene.play(P.FadeOut(together, shift=P.UP))
+    comp, marks = written(scene)
+    fades = {comp.Nodes(t.Node()).Key() for t in (comp.Tracks(i) for i in range(comp.TracksLength())) if t.Property() == fb.PropertyId.Opacity}
+    assert {tuple(keys(comp, m)): n.Key() in fades for n, m, _ in marks.values()} == {("wall",): False, ("other",): True}
