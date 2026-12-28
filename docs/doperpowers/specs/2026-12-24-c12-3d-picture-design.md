@@ -650,6 +650,22 @@ Apple's form of the same (section 8) is cinematic-rendering's and follows step b
 
 #907's store of kept 2D layers becomes the one store of drawn pictures, for cards too: a picture's name is its content, its size and its grid. #843, shading once for each surface, is the solids' colour and is built.
 
+### At the owner's pause (2026-12-28), and what is proposed to come first after it
+
+*Where it stands.* The pictures are where they were meant to be a week ago: soft light from the whole sky, mirrors, films' contrast, blur and lens are in every lit film by default. The price is speed: twelve whole films take 1.7 to 5.3 times what they took by the 51st, seven of them less than by the 52nd, and the card is busy 93 to 99 % of the time, so nothing is left to gain by scheduling. By pass over six films (51st to 54th, each on an L4, ms a frame): the sky's openness +28, what mirrors show +11 and more in its other passes, the materials' resolve and the raster +3 each. In the fifty-fifth: haze, glows and moving cuts without the eight whole pictures (a wood in mist from 2,690 to 630 ms), mirrors at half the places and nearer the truth (`turning_metal`, the ordinary light's worst scene, 68 to 14 codes RMS), drawings in the light, soft copies, people bent on the card.
+
+*Proposed order, by what a viewer sees and what a film waits for:*
+
+1. **Light on fine things: leaves, fur, hair, grass.** One item and no longer four. In the wood 332 of 609 ms are the sky's light on leaves, in a film with animals 1.2 s a frame are soft lamps on hair, and there the path tracer's sharing between pixels fails as well (section 5), all for one reason: light is asked for each pixel of a thing that is finer than a pixel. *The primitive:* a body of fine things keeps its light in cells of its own, in space, and its leaves and hairs read it there by their direction and depth. The body of strands does that already (`c12/fine-things`, [page](https://github.com/SSFSKIM/Palladion/blob/c12/fine-things/docs/doperpowers/ledgers/2026-12-27-3d-picture-study-fine-things.md)): light among the strands is solved once for the body, for a light from any direction, and a frame reads it; a rabbit that fills the picture went from 1,047 ms a frame to 59 as a whole, its coat from 17.5 to under 10 since, and moss, long hair, a rug, a feather and a meadow come from the same words. What is to come: leaves and blades that read cells of the same kind, and strands that follow a moving skin. It opens woods, meadows, animals, hair, beards, cloth's nap, dust. *Ends* where a single leaf before the lens throws a sharp shadow: that is asked for itself.
+2. **All the light in seconds.** The path tracer at 1 to 2.5 s a frame at 1080p for rooms, metal and streets, where it takes 5 to 8 today, if the last two tests hold (section 5): the highest level as something that a film is finished with, not only a yardstick. With it, sky and haze in its scenes, which it refuses today, so no outdoor shot can be drawn or judged by it.
+3. **Highlights narrower than a pixel:** wires, strings, spokes, bevels, wet twigs. The most common fault left in lit frames, and no edge method touches it: how wide the piece of the world is that this place mirrors (section 6).
+4. **Air that takes shadows:** the sun's shafts through leaves and windows in any haze, and a leaf with two sides.
+5. **Living things that move:** a coat that follows bones, lids and mouths (section 5b); a person as one closed skin with clothes of their own thickness.
+
+*What is proposed to be left out:* light kept from frame to frame by keys (section 1; films came out slower), light thinned by tiles (row 10), an edge for every triangle by area, products kept for the frame beside. Each was measured and didn't pay.
+
+*And the way of working* that these weeks taught: six studies ended with a "no" that saved a build, and nearly every gain above came from a table of where a real film's time goes, made before a form was chosen. What cost most was size: heads that waited for one another in landings of fifty branches. After the pause fewer things at a time, each finished to a film that shows it.
+
 ## 11. What may go to the owner
 
 - If rays that move with time win study 9 on the L4: they exist only in ray-tracing pipelines, and root `I6` asks for ray queries from compute alone, so that a material is called in one way. A pipeline that returns hits and shades nothing keeps that reason.
