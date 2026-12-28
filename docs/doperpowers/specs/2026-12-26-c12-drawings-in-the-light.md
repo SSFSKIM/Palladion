@@ -165,6 +165,14 @@ Its cells are kept or made per frame by the map's own name (content, size), whic
 - *The exact renderer* (`traced`) refuses cards, so nothing here is held against it: the tests hold a drawing against the same shape as a mesh.
 - *Older films change* where a card stands in the scene's light beside a lamp that casts: it throws a shadow now. Films whose cards are ink keep their keys.
 
+*Open:*
+
+- The sky, the fill and returned light, and the card itself in a mirror (both above).
+- What a card's shadow costs isn't timed: neither the rays that read its map, nor the small flat frame that each casting card has described on the CPU in every frame. That description could be kept while the drawing rests.
+- `P.InWorld` has no word for a card in the scene's light; its author sets `card.node.domain`.
+- A planes' world that stands beside nothing in 3D has no quads: its planes take no part, and a frame in which nothing is lit places none (`place_covers`). Rays and casters do work with quads alone (`Shadows.OnlyAFrameWithALampAndASurfaceThatCastHasAny`, and the sheets' tests of a card on a card).
+- A card some 60 km long that moves still shades another in its plane by up to 10 codes.
+
 ## Order
 
 1. *Done, 26 December:* [the trial of rule 3](../ledgers/2026-12-26-c12-sheet-light-on-cells.md), with light known exactly at each place. Left for step 2: grain through the kernel's filter in wide soft edges and under the sky while a lamp moves, real casters, the look `film`, a sheet turned in its plane and seen at a slant.
