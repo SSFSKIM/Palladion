@@ -3247,6 +3247,8 @@ enum SentLightOf : ubyte {
   Around = 7,    // of a Fill, all that a surface gets of it: along a way that is open its light, else that light in the colour of what shuts it
   GlowOn = 8,    // where the automatic Fill's Illuminance isn't 1: of Glow what surfaces send on, by which that counts; Glow then holds what comes straight
   ShineOn = 9,   // and of a Shine
+  GlowStraight = 10,   // of what shines in Baked.glows the light that comes straight, which Glow then leaves out: a frame that finds it with its shadows takes none of this
+  ShineStraight = 11,  // and of a Shine
 }
 struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; else 0
 

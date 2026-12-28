@@ -25,11 +25,13 @@ struct FillPlace { float4 red, green, blue, less; };
 struct AroundLight {
     float4 overhead, horizon, ground, fill;  // overhead.w: how many places there are; fill.w: how far off things take from the fill
     // Slabs across x, y and z, finer about the middle of the places: slab (asinh((x - middle) finer) - first) slabs.
-    float4 middle, finer, first, slabs;
+    float4 middle, finer, first, slabs;  // middle.w: 1 where `straight` holds any
     uint2 near[3u * kFillSlabs];  // by axis, then slab: a bit for each place that reaches there
     float4 at[kFillPlaces];       // w: 1 over the square of how far a place counts
     FillPlace place[kFillPlaces];
+    FillPlace straight[kFillPlaces];  // what of that comes straight of glows whose light engine.glow_light finds
 };
+static bool sGlowsApart = false;  // the surface that is lit has those glows' light from there: litLight says it
 
 // Where a view's Rounds are (sky/parts.slang).
 struct LitRound {
@@ -236,6 +238,7 @@ float overOwn(Lamp lamp, float3 at, float3 normal, float3 leant) {
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
     float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
+    bool glowed(Lit* lit);    // whether `glow` knows of it
     float4 glow(Lit* lit);    // what a white matte surface sends back of the light of what glows, and how much of it is let by
     float3 glints(Lit* lit, Scattering s, Lobe lobe);  // glintsIn's
     bool own(out float3 normal);  // the normal by which that was asked, where the surface may be shaded by another
@@ -247,6 +250,7 @@ interface IArriving {
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
     float2 share(uint lamp) { return 1.0; }
+    bool glowed(Lit* lit) { return false; }
     float4 glow(Lit* lit) { return 0.0; }
     float3 glints(Lit* lit, Scattering s, Lobe lobe) { return 0.0; }
     bool own(out float3 normal) { normal = 0.0; return false; }
@@ -263,6 +267,14 @@ struct AllArrives : IArriving {
 // the crowd, where the openness alone is 4 to 34 off, too dark.
 float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
 
+FillPlace placeOf(AroundLight* c, uint k) {
+    FillPlace o = c->place[k];
+    if (sGlowsApart && c->middle.w != 0.0) {
+        const FillPlace s = c->straight[k];
+        o.red -= s.red, o.green -= s.green, o.blue -= s.blue, o.less -= s.less;
+    }
+    return o;
+}
 static const float kLobeMost = 3.0;
 // The places' light at a point, by how near each is: on a surface of that normal to which even light comes from `toward`, the normal
 // where all is open, `open` of it, and `keeps` with what stands near sends on; and in a lobe about the way `r`. The rules
@@ -281,7 +293,7 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
             const float3 d = c->at[k].xyz - at;
             const float t = 1.0 - dot(d, d) * c->at[k].w;
             if (t <= 0.0) continue;
-            const FillPlace f = c->place[k];
+            const FillPlace f = placeOf(c, k);
             const float w = c->at[k].w * t * t * t;
             all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
         }
@@ -289,7 +301,7 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
         [loop] for (uint k = 0; k < uint(c->overhead.w); ++k) {
             const float3 d = c->at[k].xyz - at;
             const float t = 1.0 / (1.0 + dot(d, d) * c->at[k].w), w = c->at[k].w * t * t * t * t;
-            const FillPlace f = c->place[k];
+            const FillPlace f = placeOf(c, k);
             all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
         }
     }
@@ -413,6 +425,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     }
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
+    sGlowsApart = arriving.glowed(lit);
     GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
 #endif
 #ifdef VIEW_LAYERS  // of a frame whose light from all round is always here

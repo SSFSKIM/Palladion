@@ -379,7 +379,7 @@ std::optional<std::size_t> light_steps(const Scene3& s) {
     n = at.size();
     return std::all_of(at.begin(), at.end(), [&](std::uint16_t k) { return k < light.values.size(); });
   };
-  bool whole = add(s.sky) && add(s.fill) && add(s.sent.light) && (!s.picture || add(s.picture->value));
+  bool whole = add(s.sky) && add(s.fill) && add(s.sent.light) && add(s.sent.straight) && (!s.picture || add(s.picture->value));
   for (const Lamp& l : s.lamps) whole = whole && add(l.value);
   return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
 }

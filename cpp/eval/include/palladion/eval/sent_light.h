@@ -37,6 +37,8 @@ struct SentLight {
     Around,                     // the fills: what arrives of them where the way is open, and where a thing shuts it as much in its colour
     GlowOn,                     // where an automatic fill isn't 1: what surfaces send on of Glow, which then holds what comes straight
     ShineOn,                    // and of a Shine
+    GlowStraight,               // what comes straight of those in the package's glows (glows.h), which Glow then leaves out
+    ShineStraight,              // and of a Shine
   };
   struct Light {
     Of of = Of::Glow;

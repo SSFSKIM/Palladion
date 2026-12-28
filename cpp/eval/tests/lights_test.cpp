@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../src/frame_light.h"
+#include "palladion/eval/glows.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/sent_light_kept.h"
 #include "palladion/eval/view_scene.h"
@@ -366,6 +367,45 @@ TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
     EXPECT_GT(at[0], .3) << changes;
     EXPECT_GT(at[1], 1.15 * at[0]) << changes << "\n" << where;
     EXPECT_NEAR(at[.5], (at[0] + at[1]) / 2, .04 * at[1]) << changes;
+  }
+}
+
+// What comes straight of a glow that a frame's own rays find is in columns apart, so that no light counts twice; what surfaces send on of
+// it is where it was.
+TEST(Lights, WhatComesStraightOfAGlowIsApartFromWhatIsSentOn) {
+  for (const bool changes : {false, true}) {
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({0, 0, .8}));  // between the two
+    const auto floor = s.mesh(0), panel = s.mesh(0);
+    s.base(floor, P::Scale, constant({4, 4, 1}));
+    s.base(panel, P::Translation, constant({0, 0, 1})), s.base(panel, P::Scale, constant({3, 3, 1}));
+    for (const auto n : {floor, panel}) s.base(n, P::BaseColor, constant({.8, .8, .8})), s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    s.base(panel, P::Emission, constant({1, 1, 1}));
+    const auto time = s.frames(4);
+    s.t().root = time;
+    if (changes) s.tween(panel, P::Emission, time, constant({1, 1, 1}), constant({1, 1, 1}));
+    ir::Diagnostics said;
+    const auto b = ir::build_package(s.wire(), said);
+    ASSERT_TRUE(b) << messages(said);
+    const auto package = ir::parse_container(b->file, ir::Verify::Full, said);
+    ASSERT_TRUE(package) << messages(said);
+    std::string error;
+    const auto glows = held_glows(*package, error);
+    ASSERT_TRUE(glows && glows->of(panel) && !glows->of(floor)) << error;
+    const auto sent = held_sent_light(*package, error);
+    ASSERT_TRUE(sent) << error;
+    // What a floor at the origin gets of a column, in green, for each unit of it.
+    const auto of = [&](SentLight::Of which) {
+      double most = 0;
+      for (std::size_t l = 0; l < sent->lights.size(); ++l)
+        for (std::size_t k = 0; sent->lights[l].of == which && k < sent->places.size(); ++k) most = std::max(most, std::abs(double(sent->at(0, l, k)[1][0])));
+      return most;
+    };
+    const double on = of(changes ? SentLight::Of::Shine : SentLight::Of::Glow), straight = of(changes ? SentLight::Of::ShineStraight : SentLight::Of::GlowStraight);
+    EXPECT_GT(straight, .1) << changes;
+    EXPECT_GT(on, .02) << changes;
+    EXPECT_LT(on, straight) << changes;  // of .8 of it, sent back and forth, less
   }
 }
 

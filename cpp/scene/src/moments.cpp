@@ -677,6 +677,7 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     });
   });
   hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
+  hold(scene->sent.straight, std::max(from.sent.straight.values.size(), scene->sent.straight.values.size()), [&] { return mean(from.sent.straight, as_said); });
   if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;

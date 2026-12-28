@@ -101,6 +101,7 @@ struct AroundLight {
   std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
   float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
   float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
+  float straight[ir::kMostSentPlaces][16];            // what of those comes straight of glows (ir::SentAround): where there is any, middle's fourth is 1
 };
 // What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
 // what the surfaces send on, for who darkens nothing (ir::OpenLight).
@@ -112,7 +113,7 @@ struct GlintLight {
   } picture;
 };
 static_assert(sizeof(GlintLight) == 208);
-static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
+static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 144 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {

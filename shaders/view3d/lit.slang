@@ -28,6 +28,7 @@ struct ArrivesAt : IArriving {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
+    bool glowed(Lit* lit) { return uint64_t(lit->glow.rest) != 0u; }
     float4 glow(Lit* lit) { return glowIn(lit->glow, p, at); }
     float3 glints(Lit* lit, Scattering s, Lobe lobe) { return glintsIn(lit->glow, lit->camera, p, at, s, lobe); }
     bool own(out float3 normal) {

@@ -200,6 +200,7 @@ struct SentAround {
   std::vector<float> reaches;                // of each
   float near = 1.2f;
   Within<SentValue> light;
+  Within<SentValue> straight;  // what of `light` comes straight of glows whose light a frame's own rays find (scene::Glow): taken off where they do
 };
 
 /// Which of a frame's lamps light a thing and which have it in their way, a bit a lamp (snapshot.fbs DrawLamps).

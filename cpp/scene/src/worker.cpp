@@ -1305,6 +1305,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       for (const ir::SentValue& v : d->scene3->sent.light.values) ok = ok && ir::finite_light(v);
+      for (const ir::SentValue& v : d->scene3->sent.straight.values) ok = ok && ir::finite_light(v);
       if (d->scene3->picture)
         for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
       for (const Scene3::Placed& p : d->scene3->runs)

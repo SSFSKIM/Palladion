@@ -677,12 +677,12 @@ bool sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
     else if (of == Of::Horizon) much = sky[1] * scale;
     else if (of == Of::Ground) much = sky[2] * scale;
     else if (of == Of::Even) much = far * scale;
-    else if (of == Of::Glow) much = {1, 1, 1};
+    else if (of == Of::Glow || of == Of::GlowStraight) much = {1, 1, 1};
     else if (of == Of::GlowOn) much = Vec{1, 1, 1} * scale;
-    else if (of == Of::Shine || of == Of::ShineOn) much = then[node].visible ? lit_in(world.primaries, vec(then[node][PropertyId::Emission])) * (of == Of::Shine ? 1 : scale) : Vec{};
+    else if (of == Of::Shine || of == Of::ShineOn || of == Of::ShineStraight) much = then[node].visible ? lit_in(world.primaries, vec(then[node][PropertyId::Emission])) * (of == Of::ShineOn ? scale : 1) : Vec{};
     else if (of == Of::Around) much = world.fill.radiance, around = true;
     else throw std::runtime_error("light sent on of a light that this renderer does not know");
-    if (srgb && of != Of::Glow && of != Of::GlowOn) much = to_rec2020(much);
+    if (srgb && of != Of::Glow && of != Of::GlowOn && of != Of::GlowStraight) much = to_rec2020(much);
     const std::array<double, 3> by{much.x, much.y, much.z};
     for (std::size_t p = 0; p < sums.size(); ++p)
       for (std::size_t c = 0; c < 3; ++c)

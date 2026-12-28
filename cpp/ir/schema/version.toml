@@ -132,5 +132,6 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: a window far away: Light.width and Light.height of a Directional, in radians. A Fill's light in the colour of what stands
 #     about, measured: SentLightOf.Around; and of what glows, apart, what surfaces send on: GlowOn, ShineOn.
+#     And what comes straight of Baked.glows, which a frame's own rays may find: GlowStraight, ShineStraight.
 version = 87
-fingerprint = "413ecaed0bb343dc4df08e049a2ff62a89881fce1d976b10cd01735dbab1fabb"
+fingerprint = "b6d23b27670e19ee6ad991567e10394cca8b64f6d35f154aa1c9af318a6eb251"

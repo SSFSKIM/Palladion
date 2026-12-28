@@ -904,6 +904,8 @@ class SentLightOf(object):
     Around = 7
     GlowOn = 8
     ShineOn = 9
+    GlowStraight = 10
+    ShineStraight = 11
 
 
 # What a field of a shader's Params holds.

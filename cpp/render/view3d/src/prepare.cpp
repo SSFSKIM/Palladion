@@ -432,11 +432,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     a.overhead[3] = float(s.sent.places.size());
     for (size_t i = 0; i < s.sent.places.size(); ++i) {
       std::copy_n(s.sent.places[i].data(), 3, a.at[i]), a.at[i][3] = 1 / (ir::kSentFar * ir::kSentFar * s.sent.reaches[i] * s.sent.reaches[i]);
-      const auto& at = s.sent.light.at(k).at[i];
-      for (size_t c = 0; c < 3; ++c) {
-        for (size_t x = 0; x < 4; ++x) a.place[i][4 * c + x] = float(double(at[c][x]) * exposure);
-        a.place[i][12 + c] = float(double(at[c][4]) * exposure);
-      }
+      const auto put = [&](const auto& at, float* to) {
+        for (size_t c = 0; c < 3; ++c) {
+          for (size_t x = 0; x < 4; ++x) to[4 * c + x] = float(double(at[c][x]) * exposure);
+          to[12 + c] = float(double(at[c][4]) * exposure);
+        }
+      };
+      put(s.sent.light.at(k).at[i], a.place[i]);
+      if (!s.sent.straight.dark()) put(s.sent.straight.at(k).at[i], a.straight[i]), a.middle[3] = 1;
     }
     a.fill[3] = darkened ? darkened->reach : 0;
     p.around.push_back(a);

@@ -169,8 +169,8 @@ class LightSteps {
         from_.push_back(at == lamps_.end() ? kNoLight : std::size_t(at - lamps_.begin()));  // none: a view leaves it out
       }
       else if (l.of == SentLight::Of::Shine) from_.push_back(lamps_.size() + 6 + shines_.size()), shines_.push_back(l.node);
-      else if (l.of == SentLight::Of::GlowOn) from_.push_back(lamps_.size() + 3);
-      else if (l.of == SentLight::Of::ShineOn) from_.push_back(lamps_.size() + 6 + std::size_t(std::ranges::find(shines_, l.node) - shines_.begin()));  // after the Shines
+      else if (l.of == SentLight::Of::GlowOn || l.of == SentLight::Of::GlowStraight) from_.push_back(lamps_.size() + 3);
+      else if (l.of == SentLight::Of::ShineOn || l.of == SentLight::Of::ShineStraight) from_.push_back(lamps_.size() + 6 + std::size_t(std::ranges::find(shines_, l.node) - shines_.begin()));  // after the Shines
       else if (l.of == SentLight::Of::Around) from_.push_back(lamps_.size() + 5), measured_ = true;
       else from_.push_back(lamps_.size() + std::size_t(l.of) - 1);
     shining_.resize(shines_.size());
@@ -325,6 +325,7 @@ class LightSteps {
     if (!e_.sent || sent_.empty()) return out;
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
+    out.sent.straight = ir::Within<ir::SentValue>::of(straight_);
     out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
     for (const auto& p : e_.sent->places) out.sent.places.push_back({float(p[0] - origin_[0]), float(p[1] - origin_[1]), float(p[2] - origin_[2])});
     return out;
@@ -350,7 +351,7 @@ class LightSteps {
 
   void clear() {
     for (auto& [i, steps] : lamps_) steps.clear();
-    sky_.clear(), fill_.clear(), sent_.clear(), picture_.clear();
+    sky_.clear(), fill_.clear(), sent_.clear(), straight_.clear(), picture_.clear();
   }
 
  private:
@@ -365,22 +366,31 @@ class LightSteps {
     const SentLight& s = *e_.sent;
     const std::size_t places = s.places.size(), lights = s.lights.size();
     const auto [one, next, share] = s.between(e_.grid, time);
-    std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{};
+    std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{}, direct{};
+    bool any = false;
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t c = 0; from_[l] != kNoLight && c < 3; ++c) {
-        const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine || s.lights[l].of == SentLight::Of::Around;  // whatever automatic fill there is
+        const bool straight = s.lights[l].of == SentLight::Of::GlowStraight || s.lights[l].of == SentLight::Of::ShineStraight;
+        const bool shines = straight || s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine || s.lights[l].of == SentLight::Of::Around;  // whatever automatic fill there is
         const double much = given[from_[l]][c] * (shines ? 1 : scale);
         if (much == 0) continue;
         for (std::size_t k = 0; k < places; ++k) {
           const auto &a = s.at(one, l, k)[c], &b = s.at(next, l, k)[c];
-          for (std::size_t x = 0; x < SentLight::kNumbers; ++x) sum[k][c][x] += much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
+          for (std::size_t x = 0; x < SentLight::kNumbers; ++x) {
+            const double here = much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
+            sum[k][c][x] += here;
+            if (straight) direct[k][c][x] += here, any = any || here != 0;
+          }
         }
       }
-    ir::SentValue v;
-    for (std::size_t k = 0; k < places; ++k)
-      for (std::size_t c = 0; c < 3; ++c)
-        for (std::size_t x = 0; x < SentLight::kNumbers; ++x) v.at[k][c][x] = float(sum[k][c][x]);
-    sent_.push_back(v);
+    const auto narrow = [&](const auto& of) {
+      ir::SentValue v;
+      for (std::size_t k = 0; k < places; ++k)
+        for (std::size_t c = 0; c < 3; ++c)
+          for (std::size_t x = 0; x < SentLight::kNumbers; ++x) v.at[k][c][x] = float(of[k][c][x]);
+      return v;
+    };
+    sent_.push_back(narrow(sum)), straight_.push_back(any ? narrow(direct) : ir::SentValue{});
   }
 
   struct Lamp {
@@ -405,7 +415,7 @@ class LightSteps {
   bool parted_ = false;     // one has factors of its own for the matte and the mirrored part
   std::vector<ir::SkyValue> sky_;
   std::vector<ir::FillValue> fill_;
-  std::vector<ir::SentValue> sent_;
+  std::vector<ir::SentValue> sent_, straight_;  // the latter: what of it comes straight of glows (GlowStraight)
   std::vector<ir::PictureValue> picture_;
 };
 

@@ -430,6 +430,12 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
       e.f32s(s.sent.places[k]).f32(s.sent.reaches[k]);
       for (const auto& four : v.at[k]) e.f32s(four);
     }
+    if (!s.sent.straight.dark()) {
+      e.raw("straight", 8);
+      const ir::SentValue& of = s.sent.straight.at(step);
+      for (std::size_t k = 0; k < s.sent.places.size(); ++k)
+        for (const auto& four : of.at[k]) e.f32s(four);
+    }
   }
   if (s.picture) {
     e.raw("picture", 7).hash(s.picture->image).u8(s.picture->seen ? 1 : 0).count(s.picture->caps);
