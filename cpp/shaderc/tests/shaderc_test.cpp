@@ -993,6 +993,38 @@ TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
 }
 
+TEST(Shaderc, AWrongUseOfAnEnginesTypeIsToldAtItsLineAndWithWhatTheTypeHas) {
+  const auto why = [](const std::string& body) { return said(surface(material("        " + body, "float x; Tex2D t; Sampler s;", "kReadsUv"))->compiled->messages); };
+  const std::string end = " return metalRough(1.0, 0.0, 0.5);", normal = "at.tangentNormal(float3(0.0, 0.0, 1.0))";
+  const std::string spread = "; a SpreadNormal has float3 direction, float spread\n", look = "; a Material has emitting(), withNormal(), occluded(), withOpacity(), lightOnly()\n";
+  // What fits no function. The compiler has one code for that and for an import that failed, whose rows say nothing.
+  EXPECT_EQ(why("const float3 n = normalize(" + normal + ");" + end), "look.slang:6: no overload for 'normalize' applicable to arguments of type (SpreadNormal)" + spread);
+  EXPECT_EQ(why("const float3 n = 2.0 * " + normal + ";" + end), "look.slang:6: no overload for '*' applicable to arguments of type (float, SpreadNormal)" + spread);
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5) + float3(1.0);"), "look.slang:6: no overload for '+' applicable to arguments of type (Material, float3)" + look);
+  EXPECT_EQ(why("return metalRough(at.base, 0.5);"), "look.slang:6: not enough arguments to call (got 2, expected 3); it is `Material metalRough(float3 base, float metal, float roughness)`\n");
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5).withNormal(at.normal, at.uv, 3.0);"),
+            "look.slang:6: no overload for 'withNormal' applicable to arguments of type (float3, float2, float); it is `Material withNormal(SpreadNormal n)` or `Material withNormal(float3 direction, float spread = 0.0)`\n");
+  EXPECT_EQ(why("const float3 a = clamp(at.base);" + end), "look.slang:6: not enough arguments to call (got 1, expected 3); it is `clamp<float, 3>(float3, float3, float3) -> float3`\n");
+  EXPECT_EQ(why("const float3 a = lerp(at.base, float2(1.0), 0.5);" + end), "look.slang:6: no overload for 'lerp' applicable to arguments of type (float3, float2, float)\n");
+  EXPECT_EQ(why("const float3x3 m = 1.0; const float3 a = m * at.normal;" + end), "look.slang:6: no overload for '*' applicable to arguments of type (float3x3, float3); a product with a matrix is mul(a, b)\n");
+  // One type where another is wanted, and what a type has not or keeps.
+  EXPECT_EQ(why("const float3 n = " + normal + ";" + end), "look.slang:6: expected an expression of type 'float3', got 'SpreadNormal'" + spread);
+  EXPECT_EQ(why("return at.base;"), "look.slang:6: expected an expression of type 'Material', got 'float3'; a Material is made by metalRough(float3 base, float metal, float roughness)\n");
+  EXPECT_EQ(why("return metalRough(at.sample(p.s, p.t).xyz, 0.0, 0.5);"), "look.slang:6: expected an expression of type 'Tex2D', got 'Sampler'\nlook.slang:6: expected an expression of type 'Sampler', got 'Tex2D'\n");
+  EXPECT_EQ(why("return metalRough(at.base, 0.0, 0.5).withGlow(1.0);"), "look.slang:6: 'withGlow' is not a member of 'Material'" + look);
+  const std::string has = why("return metalRough(at.colour, 0.0, 0.5);");
+  EXPECT_TRUE(has.starts_with("look.slang:6: 'colour' is not a member of 'MaterialPoint'; a MaterialPoint has float3 position, positionX, positionY, ")) << has;
+  EXPECT_NE(has.find("float4 color, colorX, colorY"), has.npos);
+  EXPECT_EQ(has.find("tangent,"), has.npos) << "what is there for the engine";
+  EXPECT_EQ(why("Material m = metalRough(at.base, 0.0, 0.5); m.roughness = 0.2; return m;"), "look.slang:6: 'roughness' is not accessible from the current context" + look);
+  EXPECT_NE(why("return metalRough(p.t.Sample(p.s, at.uv).xyz, 0.0, 0.5);").find("look.slang:6: takes a derivative"), std::string::npos);
+  // Of what the compiler gives no place, the nearest that is known.
+  EXPECT_EQ(why("float a[3] = {1.0, 2.0, p.x}; return metalRough(a[5], 0.0, 0.5);"),
+            "look.slang:2: array index '5' is out of bounds for array of size '3'; the compiler names no line of the shader's own for it, so this is the line of its type\n");
+  // An imported file's own fault is told there.
+  EXPECT_NE(compiled_says("import palladion.shader;\nimport noise.cells;\nstatic const float kOne = cell(1.0, 2.0);\n" + effect("return c;")).find("look.slang:3: too many arguments to call (got 2, expected 1); it is `float cell(float2 p)`"), std::string::npos);
+}
+
 TEST(Shaderc, WhetherAMaterialDrawsByItsPlaceIsFoundInItsCode) {
   const auto draws = [](const std::string& text) {
     const auto r = surface(text);

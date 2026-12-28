@@ -84,8 +84,9 @@ void arrive(std::span<std::uint32_t> words, const Three& normal, float much, std
   const auto put = [&](std::initializer_list<float> v) { for (const float x : v) words[at++] = bits(x); };
   for (std::uint32_t l = 0; l < kMostLamps; ++l) {
     const bool lit = l < lamps;
-    put({lit ? 1.f : 0.f, 0, 0}), put({lit ? much : 0, 0, 0});
-    for (int c = 0; c < 3; ++c) put({lit ? white : 0});
+    // What arrives says how much, and in the dark there is no lamp at all: whatever of its words a shader goes by, what it answers there is its own.
+    put({lit ? much : 0, 0, 0}), put({lit && much > 0 ? 1.f : 0.f, 0, 0});
+    for (int c = 0; c < 3; ++c) put({lit && much > 0 ? white : 0});
     for (const float n : normal) put({n});
   }
   const float all = white * much, bare = much > 0 ? white : 0;
@@ -141,6 +142,7 @@ void surface_answers(const wire::CheckT& q, const SceneGives& scene, std::span<c
       if (k == 0 && answers[kAmounts]->shown) break;
       arrive(arriving, points[i].normal, float(k) / kAmounts, q.lamps, q.reads);
       answers[std::size_t(k)] = run();
+      if (k == 0 && !answers[0]) answers[0] = Unpacked{};  // it divides by a light that isn't there: nothing is known to be its own
       all = answers[std::size_t(k)].has_value();
     }
     if (!all) continue;
