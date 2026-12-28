@@ -98,7 +98,7 @@ static const uint kMostSteps = 4096u;  // paths end by chance long before: from 
 static const uint kLong = 64u;
 // Which numbers of a sample say what.
 // TRIAL, not to land: what of a sample's chance is taken away, by the words of PALLADION_TRY.
-static const uint kTryFirst = 16u, kTryRest = 32u, kTryOpen = 64u, kTryKnown = 256u, kTryStops = 512u, kTryPlain = 1024u;
+static const uint kTryFirst = 16u, kTryRest = 32u, kTryOpen = 64u, kTryKnown = 256u, kTryStops = 512u, kTryPlain = 1024u, kTryAgain = 2048u;
 bool tries(uint what) { return (g.frame->has & what) != 0u; }
 static const uint kSpot = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u;
 
@@ -109,7 +109,7 @@ struct Path {
 };
 // A number for each layer that a path meets on its way: copies of a thing have its draw and its triangles.
 float byLayer(Path path, uint step, uint instance, uint draw, uint triangle) {
-    return unitOf(seedOf(seedOf(path.numbers.seed ^ path.numbers.index * 0x9e3779b9u, step), seedOf(seedOf(draw, instance), triangle)));
+    return unitOf(seedOf(seedOf(path.numbers.seed ^ (step == 0u && tries(kTryAgain) ? path.numbers.index >> 2 : path.numbers.index) * 0x9e3779b9u, step), seedOf(seedOf(draw, instance), triangle)));
 }
 bool meets(uint take, Path path, uint instance, uint draw, uint triangle, uint step) {
     if (take >= kTakesAll) return true;
@@ -323,10 +323,12 @@ Walk begun(uint2 p, uint n) {
     const uint quarter = n & 3u;
     Walk w;
     w.path.numbers = { n / kRows, seedOf(f->seed, seedOf(p.x | p.y << 16, n % kRows)) };
-    w.path.moment = &g.frame->moment[min(uint(w.path.numbers.pair(kMoment).x * float(f->steps)), f->steps - 1u)];
+    EvenNumbers looks = w.path.numbers;  // four samples one after another look at one place, and only what follows differs
+    if (tries(kTryAgain)) looks.index >>= 2;
+    w.path.moment = &g.frame->moment[min(uint(looks.pair(kMoment).x * float(f->steps)), f->steps - 1u)];
     w.path.bit = w.path.moment->bit;
     const SurfaceCamera camera = w.path.moment->camera;
-    const float2 px = float2(p) + (float2(quarter & 1u, quarter >> 1) + w.path.numbers.pair(kSpot)) * .5;
+    const float2 px = float2(p) + (float2(quarter & 1u, quarter >> 1) + looks.pair(kSpot)) * .5;
     const float3 aside = camera.across * px.x + camera.down * px.y;
     const bool perspective = camera.perspective != 0.0;
     w.from = camera.origin + (perspective ? 0.0 : aside), w.way = camera.ahead + (perspective ? aside : 0.0);
