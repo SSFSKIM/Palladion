@@ -16,6 +16,7 @@
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/media/pictures.h"
+#include "palladion/render/clear/clear.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -267,6 +268,11 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
   return out;
 }
 
+// Whether it shows something clear, which only a lit view does (clear.h).
+static bool clears(const scene::FrameDescription& d) {
+  return std::ranges::any_of(d.scene3->runs, [](const auto& p) { return p.run->clear; });
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
@@ -289,7 +295,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
-  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
+  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3) || clears(*two)))) {
     const std::uint64_t points = changing_points(*two);
     if (!blur.lit || (points ? points < kDense : changes)) return nullptr;
     if (points) {
@@ -853,10 +859,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
     if (registry_->kind(sky::kSkyMirror))
       roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
-                           const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+                           const std::vector<graph::Input>& materials, const std::vector<graph::Input>& hidden, std::uint32_t step, std::uint32_t light, bool whole) {
         std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
         for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
-        return lit->mirror(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
+        return lit->mirror(b, formulas, surfaces, shares, around, materials, hidden, step, light, whole, by_node);
       };
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
@@ -892,6 +898,21 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         for (const graph::Input& i : shares) of.push_back(i.node);
         return shadows::add_changes(b, *description, surfaces, unclouded(of), scenes, step);
       };
+  }
+  std::shared_ptr<const clear::Solids> solids;
+  if (!roots.samples && !roots.ids_alone && registry_->kind(clear::kClear)) {
+    try {
+      solids = clear::Solids::of(description, resources, mesh_bytes);
+    } catch (const std::invalid_argument& e) {
+      return refuse(e.what());
+    }
+    if (solids) {
+      roots.lit = true, roots.hides = solids->whole;
+      roots.clear = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef front, graph::NodeRef seen, const std::vector<graph::Input>& shares, const std::vector<graph::Input>& around,
+                        const std::vector<graph::Input>& mirrored, const std::vector<graph::Input>& thrown, std::uint32_t step, std::uint32_t light, bool whole) { return solids->add(b, *description, formulas, front, seen, shares, around, mirrored, thrown, step, light, whole); };
+      if (solids->throws)
+        roots.thrown = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef seen, std::uint32_t step, std::uint32_t light) { return solids->add_thrown(b, *description, formulas, seen, step, light); };
+    }
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   const bool painted = !scene::paint_calls(*description).empty();
@@ -949,7 +970,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // each, too.
   std::shared_ptr<const shapes::Residents> samples;
   if (description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->sampled; })) {
-    const bool asked = lit || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
+    const bool asked = lit || solids || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
     if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
     std::vector<const scene::Scene3*> scenes{description->scene3.get()};
     if (description->around)
@@ -1088,6 +1109,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       std::erase_if(others, [&](const ir::Hash& m) { return std::ranges::binary_search(own, m); });
       if (!others.empty()) also.push_back(view3d::mesh_request(std::move(others), resources));
     }
+    if (samples) {  // the faces that samples have of their own: other ones at each view's time
+      std::vector<ir::Hash> faces = shapes::faces_named(*description->scene3, shapes::Named::Own);
+      if (description->around)
+        for (const scene::KeyView& k : description->around->keys) std::ranges::copy(shapes::faces_named(*k.seen->scene3, shapes::Named::Own), std::back_inserter(faces));
+      std::ranges::sort(faces);
+      faces.erase(std::ranges::unique(faces).begin(), faces.end());
+      if (!faces.empty()) also.push_back(shapes::faces_request(std::move(faces), resources, brought.blobs));
+    }
     if (auto skins = worn ? materials::skins_of(*description) : std::vector<ir::Hash>{}; !skins.empty()) {
       for (const auto& r : also) before_skins += r.contents.size();
       also.push_back(materials::skins_request(std::move(skins), resources));
@@ -1201,17 +1230,19 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       const coverage2d::LayerResidents lie{*store_, room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside), parts};
       data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_, laid_out, &lie);
     }
-    if (things || !casters.empty()) {
+    if (things || !casters.empty() || solids) {
       std::vector<std::shared_ptr<const rays::Casters>> all;
       if (things) all = things->all();
       for (const rays::Scenes& s : casters)
         for (const auto& c : s.all())
           if (std::ranges::find(all, c) == all.end()) all.push_back(c);
+      if (solids) all.push_back(solids->seen);
       data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
     }
+    data.clear = solids;
     if (lit) data.around = lit->around(data.view);
     if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,

@@ -292,7 +292,7 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 
 *What the engine draws faster:* it finds what arrives for the nearest see-through surface of a pixel, and gives the far side of the same thing that times `1 − opacity` (a lamp that stands in the thing: whole). Pane and ball are then within a code of the exact picture (they were up to 6 and 17 codes too light). At every other see-through surface all of the light arrives. So a second pane of opacity .35 behind a first is up to 21 codes too light where the first shades it, and a shell of two walls of .35 up to 42, since three of its four surfaces have more in their way than the engine counts.
 
-## Clear things that bend light (`clear`; coming, 53rd)
+## Clear things that bend light (`clear`)
 
 *(From `Palladion-advisor`'s study 14 of the 3D picture, 2026-12-26; its agent builds the engine's form on `c12/clear-solids`. No picture is judged by this yet.)* Glass, water, ice, gems, amber: a closed thing that is seen into, and that light goes through straight between its faces. It is neither a see-through surface, which bends nothing, nor a body that light wanders in.
 
@@ -312,6 +312,7 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 - **A dull face** has slopes by GGX of width `α = r²`, with the height-correlated Smith shadowing of the page, for both ways: `F D G / (4 |n·v| |n·l|)` mirrored, and through by Walter, Marschner, Li and Torrance (2007, their `f_t`). What a single meeting with the slopes loses is given back by one factor for both ways, `1 / e(v)`, `e(v)` the share of the light that one meeting sends on either way *(choice; so a dull clear thing that swallows nothing loses nothing)*.
 - **Light inside is denser.** Along a way `L / η²` stays, `η` the index of where it is. So a stone under water is lit through the face, sends `d/π` of what arrives there, and is seen `1/η²` as bright, while what the face throws back down lights it again. *What an author has written as seen* keeps its look: a thing's emission, a glow, and what the scene doesn't light send `η²` times what is stated while they lie in a clear thing *(choice)*. A lamp's light is counted by its strength and gets no such factor.
 - **Metres** are those of `|det M|^(1/3)`, as for a body that light wanders in.
+- **What flows gives way.** A thing with other faces at each moment (samples with faces of their own: a liquid) counts only where no other clear thing is, however large either is: its skin lies a hair in what holds it, and the glass's own is the true one between the two. Among the others, and among several that flow, the smaller counts.
 - **The smaller of two** is the one whose axis-parallel box, in the space in which it was made, times `|det M|`, holds less; at a tie the later in the scene. There is no limit to how many overlap. The camera and a lamp can stand in one: what they stand in is found by the faces on a line to the outside.
 - **It has to be closed.** The exact renderer refuses a clear mesh with an open edge by name, unless it is `thin`.
 - **What it wets lies in it; what it stands on doesn't** (`3d-light`, `exact-3d`, 2026-12-27, for the 53rd). A pool's floor or a stone under water: let the water reach a little into it. What touches a clear body's face from outside, or only just (within the bound of "touch" above), has air between, whichever of the two was added first: so light comes out of a glass box before it meets the table, and at a slant turns round in there and shows no table at all. Two clear bodies that share a face stay joined, as water in a glass.
@@ -343,6 +344,10 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 | 2.42 | .21254 | .86554 | .19931 | .27049 | .46184 | 1 | .30504 |
 
 **What the engine's first form leaves out,** to be stated with its error against the above: a lamp's rays are asked straight, so a clear thing blocks a lamp that stands outside it as an opaque one does, and its thrown light is worked out by itself and laid on; for a lamp that stands within, the clear thing is a veil of its mean share and colour, unbent, with no shadow of its own; to the sky and to the measured fill it is such a veil too; and the measured fill doesn't count thrown light yet.
+
+*What isn't seen in it yet:* lines, drawings and text that stand in space, and what is itself see-through; they end at its edge, and a `thin` one shows them. A thing with holes or cuts is seen whole. Mirrors see it as opaque. Of a sky that is a picture it shows, straight on, what the view shows, and past the view's edge the sky's three colours. `--light all` refuses it.
+
+*Known faults of the engine's form* (an L4's pictures of 1280 × 720 against 1,024 ways a pixel; codes of 255; 2026-12-27): a wall seen through the water of a glass is 7.5 codes too light; a dull ball's rim, seen almost along itself, up to 18 over 8 pixels; and a white line in space that passes before a glass has hard, stepped edges over about 40 pixels of it, also where the glass itself is drawn with 1,024 ways, so the cause isn't in what is seen through it. Over a whole tumbler it is 1.7 codes too light on the mean, and by 4 × 4 pixels 8.8 off.
 
 ## Light and mist in the air
 

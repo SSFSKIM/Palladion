@@ -1933,6 +1933,11 @@ bool Preparer::geometry(std::uint32_t i) {
       p.casts_shadows = s.casts_shadows();
       p.lights_others = s.lights_others();
       p.body = s.body(), p.body_with = s.body_with();
+      if (const S::ClearBody* c = s.clear()) p.clear = NodePrep::ClearPrep{float(c->ior()), float(c->depth()), c->thin()}, e_.clears = true;
+      if (s.clear() && p.domain == S::RadiometricDomain::DisplayReferred) {
+        d_.add(ir::code("SURFACE_CLEAR_INVALID"), name + ": it is drawn without light (display-referred), and a clear solid is seen by the light that goes through it");
+        return false;
+      }
       if (const auto* rest = s.at_rest())  // columns
         for (std::uint32_t c = 0; c < 4; ++c)
           for (std::uint32_t r = 0; r < 3; ++r) p.at_rest[4 * r + c] = rest->Get(3 * c + r);
@@ -1975,6 +1980,10 @@ bool Preparer::geometry(std::uint32_t i) {
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
         p.vertex_colors = s.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
+        if (p.vertex_colors && p.clear) {
+          d_.add(ir::code("SURFACE_CLEAR_INVALID"), name + ": its mesh has a colour at each vertex, and a clear solid has one all through");
+          return false;
+        }
         if (p.color_by && p.color_by->value == S::SurfaceValue::Vertex && (!mesh->values() || !mesh->values()->size())) {
           d_.add(ir::code("SURFACE_COLOR_INVALID"), name + "'s colour by value reads Vertex, and its mesh has no numbers");
           return false;
@@ -2516,10 +2525,12 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
   NodePrep& p = e_.nodes[i];
   const std::string name = node_name(i);
   ir::Hash hash;
-  const auto* mesh = resource<S::ShapeMesh>(s.mesh(), "mesh", i, &hash);
-  if (!mesh) return false;
-  if (auto why = shape_mesh_problem(e_.container->resource(s.mesh()->index())); !why.empty()) return invalid(name + ": its mesh resource " + why, std::int32_t(i));
-  const bool uvs = mesh->uvs() && mesh->uvs()->size();
+  const S::ShapeMesh* mesh = nullptr;  // none: each sample has its own, with neither coordinates nor colours
+  if (s.mesh()) {
+    if (!(mesh = resource<S::ShapeMesh>(s.mesh(), "mesh", i, &hash))) return false;
+    if (auto why = shape_mesh_problem(e_.container->resource(s.mesh()->index())); !why.empty()) return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+  }
+  const bool uvs = mesh && mesh->uvs() && mesh->uvs()->size(), colors = mesh && mesh->colors() && mesh->colors()->size();
   const S::Surface& surface = *comp_->nodes()->Get(i)->kind_as_Surface();
   if (surface.maps() && surface.maps()->size() && !uvs) {
     d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no coordinates for the images on it");
@@ -2532,20 +2543,30 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
   NodePrep::ShapePrep out;
   out.step = s.sample_step();
   out.carried = s.between() == S::ShapeBetween::Carried, out.uv_area = s.uv_area();
-  out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
-  out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
+  if (mesh) {
+    out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
+    out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
+  }
+  const auto blob = [&](std::uint32_t at) {
+    ir::Hash h;
+    std::ranges::copy(*e_.pkg->blobs()->Get(at)->digest()->bytes(), h.bytes.begin());
+    return h;
+  };
   for (const S::ShapeSample* k : *s.samples()) {  // check_shapes has been over them
-    ir::Hash& block = out.blocks.emplace_back();
-    std::ranges::copy(*e_.pkg->blobs()->Get(k->points())->digest()->bytes(), block.bytes.begin());
+    out.blocks.push_back(blob(k->points()));
+    if (!mesh) {
+      out.own.push_back({blob(k->mesh()), k->count(), k->triangles()});
+      out.points = out.vertices = std::max(out.points, k->count()), out.triangles = std::max(out.triangles, k->triangles());
+    }
     Bounds& box = out.boxes.emplace_back();
     extend(box, k->low()->x(), k->low()->y(), k->low()->z());
     extend(box, k->high()->x(), k->high()->y(), k->high()->z());
     const S::Vec3* v = k->fastest();
     out.fastest.push_back(v ? std::array{v->x(), v->y(), v->z()} : std::array{0., 0., 0.});
   }
-  p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
+  p.vertex_colors = surface.shader() == 0xFFFFFFFFu && colors;
   if (const S::ColorBy* c = surface.color_by(); c && c->value() == S::SurfaceValue::Vertex) p.shape_value = c->of();
-  if (reads & kReadsColor && !(mesh->colors() && mesh->colors()->size())) {
+  if (reads & kReadsColor && !colors) {
     d_.add(ir::code("SHADER_INVALID"), name + ": its material reads a colour of each vertex (kReadsColor), and its mesh has none");
     return false;
   }
@@ -4632,6 +4653,16 @@ double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable
 Bounds NodePrep::ShapePrep::box(double along) const {
   const std::size_t k = std::size_t(along);
   Bounds out = boxes[k];
+  if (!own.empty()) {  // of both that it may lie between, each as far as its points go
+    const double w = along - double(k), h = FrameGrid::seconds(step);
+    const std::size_t n = w > 0 ? k + 1 : k;
+    for (int a = 0; a < 3; ++a) {
+      const double from = w * h * fastest[k][a], to = (1 - w) * h * fastest[n][a];
+      out.min[a] = std::min(boxes[k].min[a] - from, n > k ? boxes[n].min[a] - to : boxes[k].min[a]);
+      out.max[a] = std::max(boxes[k].max[a] + from, n > k ? boxes[n].max[a] + to : boxes[k].max[a]);
+    }
+    return out;
+  }
   if (const double w = along - double(k); w > 0) {
     const double by = carried ? w * w * (3 - 2 * w) : w;  // shapes.slang's way between them
     for (int a = 0; a < 3; ++a) {

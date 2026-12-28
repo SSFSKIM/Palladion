@@ -58,6 +58,20 @@ struct Sheet : Package {
   }
   S::SurfaceT& surface() { return *pkg->composition->nodes[mesh]->kind.AsSurface(); }
   S::SampledMeshT& shape() { return *surface().source.AsSampledMesh(); }
+  /// Each sample brings faces of its own, as a liquid's does: k more points and triangles than two at sample k, whose points go 1 along x and 4 along y a second.
+  void faces_of_their_own() {
+    S::SampledMeshT& m = shape();
+    m.mesh = nullptr;
+    for (std::uint32_t k = 0; k < m.samples.size(); ++k) {
+      const auto id = blob_id(100 + k);
+      auto b = std::make_unique<S::BlobT>();
+      b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(id));
+      b->size = 1024, b->role = "faces";
+      auto& at = *m.samples[k];
+      at.mesh = std::uint32_t(pkg->blobs.size()), at.count = 4 + k, at.triangles = 2 + k, at.fastest = std::make_unique<S::Vec3>(1, 4, 0);
+      pkg->blobs.push_back(std::move(b));
+    }
+  }
   /// It goes along its samples as `seconds` says.
   void along(S::ValueUnion seconds) { base(mesh, S::PropertyId::SampleTime, std::move(seconds)); }
   void by_value(std::string name = "foam") {

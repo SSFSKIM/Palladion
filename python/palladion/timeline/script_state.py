@@ -89,7 +89,7 @@ _PAINT_READS = frozenset({
     "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity", "get_fill_opacities",
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
     "get_opacity", "get_brightness", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color",
-    "stroke_color", "emission", "emission_strength", "roughness", "metalness", "motion_blur"})
+    "stroke_color", "emission", "emission_strength", "roughness", "metalness", "motion_blur", "clear"})
 _BOX_READS = frozenset({
     "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
     "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",
@@ -3267,6 +3267,10 @@ class ScriptState:
             if id(x) in self.in_layers and name != "copy" and not self._is_shadow(h):
                 partly = True  # whose layer may come to keep time of its own at a later line
                 self._refuse_own_time(h, name, x)
+            if (goes := x._goes_loose) is not None and name != "copy" and self.plays > goes[0]:
+                partly = True
+                if _category(name) != "paint" and not self._is_shadow(h):
+                    _refuse_placed(h, name, x, goes[1])
             grows = getattr(x, "_grows_within", None)  # a trail: its line is in the box of a group that holds it
             if grows is not None and x is not h and any(x is y for y in family):
                 partly = True  # the paint and a plot's points are answered
@@ -3336,7 +3340,7 @@ class ScriptState:
         items -= outside.keys()
         for x in _contributors(outside.values()):
             if (id(x) in self.unknown or id(x) in self.updated or _carries_updater(x) is not None or _avoids(x)
-                    or getattr(x, "_grows_within", None) is not None
+                    or getattr(x, "_grows_within", None) is not None or x._goes_loose is not None
                     or (id(x) in self.item_unknown and id(x) in outside and not isinstance(x, LayoutOwner))):
                 return set()
         return items
@@ -3693,12 +3697,12 @@ def _say_as_made(h, name: str, number, why: str) -> None:
               f"it in a P.Readout"), PlainReadWarning, *_read_site(name))
 
 
-def _refuse_placed(h, name: str, x) -> None:
+def _refuse_placed(h, name: str, x, why: str = "") -> None:
     file, line = _read_site(name)
     left = (f" A copy of {h!r} leaves {x!r}, and with it the placement; a copy of {x!r} states the same avoidance, "
             "and the build places it too." if name == "copy" else "")
     raise DiagnosticError(
-        CODE, f"{h!r}.{_read(name)} is read after a play, and {_placed_why(h, x)}, so no line of the script knows "
+        CODE, f"{h!r}.{_read(name)} is read after a play, and {why and f'{x!r} {why}' or _placed_why(h, x)}, so no line of the script knows "
               f"where it stands.{left} {_remedy(h, name)}.", file, line)
 
 

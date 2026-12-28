@@ -366,7 +366,7 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
   const auto rested = [&](std::uint32_t n) { return n > 1 && names_.given[n] == names_.given[n - 1]; };
   const auto still_at = [&](std::uint32_t n) {  // by the list
     std::uint32_t k = 0;
-    while (n > k + 1 && k < second) {
+    while (plan_.rests && n > k + 1 && k < second) {
       const Entry &a = *list.find(names_.names[n - k - 1]), &b = *list.find(names_.names[n - k - 2]);
       if (a.samples.empty() || a.samples != b.samples || !rested(n - k - 1)) break;
       ++k;

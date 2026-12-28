@@ -81,7 +81,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
 
     if (b->with() != kNone) {
       const S::Bake* w = b->with() < count ? nodes->Get(b->with())->kind_as_Bake() : nullptr;
-      if (!b->solver_as_ClothSolver() || !w || !w->solver_as_StiffSolver()) wrong("is worked out with " + called(b->with()) + ", and only a cloth is, with stiff bodies");
+      if ((!b->solver_as_ClothSolver() && !b->solver_as_LiquidSolver()) || !w || !w->solver_as_StiffSolver()) wrong("is worked out with " + called(b->with()) + ", and only a cloth or a liquid is, with stiff bodies");
       else if (w->step() != b->step() || w->steps() != b->steps() || w->begin() != b->begin() || w->moments() != b->moments() || w->metres() != b->metres())
         wrong("is worked out with " + called(b->with()) + ", which goes in other steps");
     }
@@ -135,6 +135,11 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         continue;
       }
       alike(s->sample_step(), s->samples() ? s->samples()->size() : 0);
+      if (b->solver_as_LiquidSolver()) {
+        if (s->mesh()) wrong("gives " + called(to) + " its samples, and those of a liquid have faces of their own");
+        continue;
+      }
+      if (!s->mesh()) wrong("gives " + called(to) + " its samples, which has no mesh");
       if (s->between() != S::ShapeBetween::Carried) wrong("gives " + called(to) + " its samples, whose points must be carried from one to the next");
     }
 
@@ -161,6 +166,18 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           !not_below(gas->viscosity()) || gas->bricks() < 1000)
         wrong("is of no smoke there is: its cells, how dark and rough it is and the air's warmth are above 0, what it keeps of its heat is over 0 and up to 1, and the rest not below 0");
       if (!b->reads() || std::ranges::none_of(*b->reads(), [](const S::BakeRead* r) { return r->what_as_BakeVent() != nullptr; })) wrong("is of a smoke that comes out of nothing");
+    } else if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver()) {
+      if (b->space() != kNone) wrong("is of a liquid in the space of " + called(b->space()) + ", and a liquid lies in the scene");
+      if (gives > 1) wrong("is of one liquid, and gives " + std::to_string(gives) + " things");
+      if (!over(liquid->cell()) || !over(liquid->weight()) || !not_below(liquid->tension()) || !not_below(liquid->thick()) || !(std::abs(liquid->wets()) <= 1)) wrong("is of no liquid there is: its cells and its weight are above 0, its tension and its thickness not below 0, and what it wets lies between -1 and 1");
+      if ((!liquid->fills() || !liquid->fills()->size()) && (!b->reads() || std::ranges::none_of(*b->reads(), [](const S::BakeRead* r) { return r->what_as_BakeVent() != nullptr; }))) wrong("is of a liquid that is nowhere as it begins");
+      for (std::uint32_t k = 0; liquid->fills() && k < liquid->fills()->size(); ++k) {
+        const S::LiquidFill& f = *liquid->fills()->Get(k);
+        if (!f.of() || !f.of()->size()) wrong("fills nothing");
+        for (std::uint32_t i = 0; f.of() && i < f.of()->size(); ++i)
+          if (const std::uint32_t of = f.of()->Get(i); of >= count || !nodes->Get(of)->kind_as_Surface() || own.contains(of)) wrong("fills " + called(of) + ", which is no surface that holds something");
+        if (!not_below(f.litres()) || !(f.level() >= 0 && f.level() <= 1)) wrong("fills something with no amount there is: litres not below 0, or a level from 0 to 1");
+      }
     } else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) {
       std::vector<std::vector<char>> had(gives);
       for (std::uint32_t k = 0; k < gives; ++k)
@@ -226,7 +243,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
         if (v->node() >= count || !nodes->Get(v->node())->kind_as_Vent()) wrong(which + called(v->node()) + " as a vent");
         if (!not_below(v->ahead())) wrong(which + "a vent that begins no such time ahead as it says");
-        if (!b->solver_as_GasSolver()) wrong(which + "a vent, out of which only smoke comes");
+        if (!b->solver_as_GasSolver() && !b->solver_as_LiquidSolver()) wrong(which + "a vent, out of which only smoke comes, or a liquid");
         for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j)
           if (v->of()->Get(j) >= count || !nodes->Get(v->of()->Get(j))->kind_as_Surface()) wrong(which + called(v->of()->Get(j)) + " as what smoke comes out of, which is no surface");
       } else if (const S::BakePin* p = r.what_as_BakePin()) {
@@ -554,6 +571,10 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j) surface(v->of()->Get(j));
       }
     }
+    if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver())
+      for (std::uint32_t k = 0; liquid->fills() && k < liquid->fills()->size(); ++k)
+        for (const std::uint32_t of : *liquid->fills()->Get(k)->of())
+          if (!has(beside, of)) surface(of);
     if (!refused(rows)) refused(walk.go());
   }
   // What takes steps, or springs, is worked out before any run is.

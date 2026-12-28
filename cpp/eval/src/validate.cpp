@@ -1649,7 +1649,6 @@ bool check_shapes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       locate(d.add(ir::code("SURFACE_MESH_INVALID"), "node " + std::to_string(i) + ", a mesh whose points are given over time, " + what), pkg, ctx);
       ok = false;
     };
-    if (!s->mesh()) refuse("names no mesh");
     if (!s->samples() || !s->samples()->size()) refuse("has no sample");
     if (s->sample_step() <= 0) refuse("has samples " + std::to_string(s->sample_step()) + " flicks apart");
     if (s->between() > schema::ShapeBetween::MAX) refuse("goes from one sample to the next in no way there is");
@@ -1664,6 +1663,11 @@ bool check_shapes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     for (std::uint32_t k = 0; s->samples() && k < s->samples()->size(); ++k) {
       const schema::ShapeSample& at = *s->samples()->Get(k);
       const std::string which = "sample " + std::to_string(k) + " ";
+      if (s->mesh() ? at.mesh() != kNone || at.count() || at.triangles() : !at.count() || !at.triangles()) refuse(which + (s->mesh() ? "has faces of its own beside those of all" : "has no points or no faces"));
+      if (!s->mesh()) {
+        if (!pkg.blobs() || at.mesh() >= pkg.blobs()->size()) refuse(which + "has faces that are not in the package's blob table");
+        else if (const auto* role = pkg.blobs()->Get(at.mesh())->role(); !role || role->string_view() != "faces") refuse(which + "has faces in a blob of another role than \"faces\"");
+      }
       if (!pkg.blobs() || at.points() >= pkg.blobs()->size()) refuse(which + "is not in the package's blob table");
       else if (const auto* role = pkg.blobs()->Get(at.points())->role(); !role || role->string_view() != "shape") refuse(which + "is a blob of another role than \"shape\"");
       const auto below = [](double low, double high) { return std::isfinite(low) && std::isfinite(high) && low <= high; };
@@ -1786,6 +1790,38 @@ bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (kind == K::Path2D || kind == K::Text || kind == K::Equation || kind == K::Glyph || kind == K::VolumeField || kind == K::Lines)
       refuse(i, std::string(" is ") + (kind == K::VolumeField ? "a density" : kind == K::Lines ? "of lines in space" : "drawn in 2D") + " below a node that is cut, and only solids can be cut yet",
              ir::code("CUT_UNSUPPORTED"));
+  }
+  return ok;
+}
+
+/// What a clear solid is (package.fbs ClearBody). What its mesh must not bring is its resource's (scene.cpp).
+bool check_clear(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  std::vector<std::uint8_t> below(nodes ? nodes->size() : 0);  // 1: a Copies stands above it, 2: something that is cut
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.parent() >= 0 && std::uint32_t(n.parent()) < i) below[i] = below[std::uint32_t(n.parent())];
+    below[i] |= (n.kind_as_Copies() ? 1 : 0) | (n.cut_by() && n.cut_by()->size() ? 2 : 0);
+    const schema::Surface* s = n.kind_as_Surface();
+    const schema::ClearBody* c = s ? s->clear() : nullptr;
+    if (!c) continue;
+    const auto refuse = [&](const std::string& what) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(ir::code("SURFACE_CLEAR_INVALID"), "node " + std::to_string(i) + " is a clear solid " + what), pkg, ctx);
+      ok = false;
+    };
+    if (!(c->ior() >= 1 && c->ior() <= 4)) refuse("that bends light by " + shortest(c->ior()) + "; an index is from 1, air's, to 4");
+    if (!(c->depth() >= 0) || !std::isfinite(c->depth())) refuse("with a depth of " + shortest(c->depth()) + "; one is over 0, or 0 for the body's own");
+    if (c->depth() == 0 && !c->thin() && (s->source_as_ParametricSurface() || s->source_as_SampledMesh()))
+      refuse(std::string(s->source_as_SampledMesh() ? "whose points are given over time" : "given by a formula") + " and without a depth: only a mesh has a mean thickness of its own");
+    const char* beside = s->color_by() ? "a colour by value" : s->lines() ? "lines" : s->maps() && s->maps()->size() ? "images" :
+                         s->shader() != 0xFFFFFFFFu ? "a shader's material" : nullptr;
+    // What follows light through a body knows where each stands and that its skin is whole.
+    if (!c->thin() && (below[i] & 1)) refuse("below a Copies, and one of those can't be copied yet");
+    if (!c->thin() && (below[i] & 2)) refuse("below a node that is cut, and one of those can't be cut yet");
+    if (beside) refuse(std::string("with ") + beside + " on it: it has one colour all through, and nothing on it");
   }
   return ok;
 }
@@ -3456,6 +3492,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_rigs(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
   members = check_cuts(pkg, diagnostics) && members;
+  members = check_clear(pkg, diagnostics) && members;
   members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;

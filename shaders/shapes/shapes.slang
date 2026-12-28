@@ -4,7 +4,7 @@
 // of units of 64 vertices that goes through the records one after another.
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu;
-static const uint kCarried = 1, kPoints = 2;  // Posed.way
+static const uint kCarried = 1, kPoints = 2, kSlides = 3;  // Posed.way
 
 // A mesh at one step.
 struct Posed {
@@ -12,11 +12,11 @@ struct Posed {
     uint* to;      // and what shares each of the mesh's points has of those; null where they are its own
     uint* faces;   // what holds at every moment (faces.h)
     uint* out;     // six words a vertex: its place and its normal; then a number a vertex
-    float share, seconds;  // of the way between them, and how long that is
+    float share, seconds;  // of the way between them, and how long that is; of kSlides, how long after the one sample it is
     uint vertices, first;  // how many; and its first unit
     uint ofPoint, ofShare, starts, corners;  // words in `faces`, 0 for none
     uint value;    // which of the samples' numbers follows, kNone for none; of kPoints, how many points have shares
-    uint way;      // between samples: straight, or along the curve of both samples' speeds
+    uint way;      // between samples: straight, or along the curve of both samples' speeds; or from one, along its speeds
 };
 struct Pass {
     Posed* records;
@@ -108,7 +108,8 @@ void shapesPlaces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const float w = m.share;
     const Place a = placeIn(m.from, point);
     precise float3 at = a.low + a.off;
-    if (w != 0) {
+    if (m.way == kSlides) at = a.low + (a.off + speedIn(m.from, point) * w);
+    else if (w != 0) {
         const Place b = placeIn(m.to, point);
         const float3 way = (b.low - a.low) + (b.off - a.off);
         float3 gone = way * w;
@@ -120,14 +121,14 @@ void shapesPlaces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     to[0] = asuint(at.x), to[1] = asuint(at.y), to[2] = asuint(at.z);
     if (m.from[kNormals] != 0) {
         const float3 from = normalIn(m.from, point);
-        float3 n = w != 0 ? lerp(from, normalIn(m.to, point), w) : from;
+        float3 n = w != 0 && m.way != kSlides ? lerp(from, normalIn(m.to, point), w) : from;
         const float size = length(n);
         n = size > 1e-6 ? n / size : from;
         to[3] = asuint(n.x), to[4] = asuint(n.y), to[5] = asuint(n.z);
     }
     if (m.value != kNone) {
         float v = valueIn(m.from, point, m.value);
-        if (w != 0) v += (valueIn(m.to, point, m.value) - v) * w;
+        if (w != 0 && m.way != kSlides) v += (valueIn(m.to, point, m.value) - v) * w;
         m.out[6 * m.vertices + vertex] = asuint(v);
     }
 }

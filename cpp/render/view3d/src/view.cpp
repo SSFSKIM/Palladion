@@ -102,7 +102,7 @@ std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t
   for (std::uint32_t r = 0; r < s.runs.size(); ++r) std::fill_n(run_of.begin() + s.runs[r].first, s.runs[r].run->draws.size(), r);
   std::vector<abi::Chunk>& chunks = out->chunks;
   chunks.reserve(ids.chunks);
-  const std::array starts{list->fading, list->films, list->glass, list->films_end, list->others, list->other_films};
+  const std::array starts{list->fading, list->films, list->glass, list->films_end, list->clear, list->others, list->other_films};
   std::size_t part = 0;
   for (std::uint32_t k = 0; k < list->order.size(); ++k) {
     for (; part < starts.size() && k == starts[part]; ++part) out->parts[1 + part] = std::uint32_t(chunks.size());
@@ -308,10 +308,10 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
   return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
-// `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
+// `also`, which has the faces of samples with their own, and after it those of its other meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
 std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
-  if (auto faces = shapes::faces_named(s); !faces.empty()) also.push_back(shapes::faces_request(std::move(faces), resources));
+  if (auto faces = shapes::faces_named(s, shapes::Named::Lasting); !faces.empty()) also.push_back(shapes::faces_request(std::move(faces), resources, nullptr));
   std::map<ImageRead, std::vector<ir::Hash>> shown;
   for (const auto& placed : s.runs)
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
@@ -2358,14 +2358,14 @@ static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std:
   if (draw_chunks(c, *e, pipelines, push, f, std::span(chunks.begin(), chunks.size()), which, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::optional<bool> front, bool keep_depth, gpu::Pipeline* open) {
+void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::optional<U> front, bool keep_depth, gpu::Pipeline* open) {
   const auto& f = frame(c.frame);
-  draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front ? Copied::None : *front ? Copied::Glass : Copied::Fading), open, keep_depth, false);
+  draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front || *front == kFrontClear ? Copied::None : *front == kFrontGlass ? Copied::Glass : Copied::Fading), open, keep_depth, false);
 }
 void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, Copied::Solid, open, false, true); }
 
-void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, bool glass) {
-  draw(c, pipelines, {frame(c.frame).front(glass)}, glass ? Copied::Glass : Copied::Fading, nullptr, false, true);
+void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, U front) {
+  draw(c, pipelines, {frame(c.frame).front(front)}, front == kFrontClear ? Copied::None : front == kFrontGlass ? Copied::Glass : Copied::Fading, nullptr, false, true);
 }
 
 }  // namespace id_step
@@ -2662,7 +2662,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   coverage2d::ensure_layer_form(r), ensure_bodies_form(r);
   if (lit)
     i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
-                                                 {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}});
+                                                 {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
@@ -2845,7 +2845,7 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
     wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
     wide.forms.ids.clear();
-    wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Front));
+    wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Materials));
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);

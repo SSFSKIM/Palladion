@@ -58,6 +58,7 @@ table ShapeMesh {
   numbers:[uint] (id: 4);       // per point the author's number of it, unique; empty: the same
   uvs:[float] (id: 5);          // u, v per vertex, or empty
   colors:[float] (id: 6);       // MeshData's
+  bare:bool (id: 7);            // its points always bring their normals, so nobody asks which triangles meet at one
 }
 
 /// A figure's rig (package.fbs Rig): steps over one row of binary64. First the numbers that are known, then the inputs as they
