@@ -14,6 +14,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -282,7 +283,7 @@ static void register_glass(Registry& r, bool materials) {
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}, {kStoredView}}};
+  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm, kSentGridForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}, {kStoredView}}};
   if (materials) i.forms.inputs.push_back({kThroughForm});
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
