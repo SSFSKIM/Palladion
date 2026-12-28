@@ -217,20 +217,20 @@ def cap_for(request: Mapping[str, Any], tier: str) -> int:
     cap = request.get("attempt_cap")
     if request["kind"] == made.KIND:
         return UNCAPPED
-    if request["kind"] == "speech":
-        return cap if isinstance(cap, int) else DEFAULT_CAP["speech"]
+    if request["kind"] not in caps.TIERED:
+        return cap if isinstance(cap, int) else DEFAULT_CAP["one"]
     return (cap or {}).get(tier, DEFAULT_CAP[tier])
 
 
 def _policy(row: L.Row) -> str | None:
     """Who approves an attempt's result as it comes: speech, and a step of a thing that says so; ``None``: a person."""
-    if row.kind == "speech":
+    if row.kind in caps.ON_DELIVERY:
         return SPEECH_APPROVER
     return ON_DELIVERY if (row.extra or {}).get("approve") == "on-delivery" else None
 
 
 def _called(row: L.Row) -> str:
-    return row.asset + (f", take {row.ordinal}" if row.kind == "image" or row.ordinal > 1 else "")
+    return row.asset + (f", take {row.ordinal}" if row.kind in ("image", "sound") or row.ordinal > 1 else "")
 
 
 def long(seconds: float) -> str:
@@ -557,7 +557,8 @@ class Materializer:
             if isinstance(rec, NotCreated):
                 self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}", not_created=1)
                 return False, ""
-            return False, f"{adapter.lost(view)}. As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "lost") else ""
+            typed = f". As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "named") else ""
+            return False, adapter.lost(view) + typed if hasattr(adapter, "lost") else ""
         raise AssertionError(s)
 
     def _contest(self, row: L.Row, job: str, why: str) -> L.Row:
@@ -1062,7 +1063,7 @@ class Materializer:
             floor=entry["provenance"].get("attempts", entry["provenance"]["attempt"]) if entry is not None and entry["tier"] == tier else 0,
             estimate=(est.amount, est.unit), lock_dir=str(lock.path.resolve()),
             lock_base=st.base,
-            needs_go_ahead=kind not in ("speech", made.KIND) and tier == "final",
+            needs_go_ahead=kind in caps.TIERED and tier == "final",
             takes=request.get("takes", 1), extra=extra or None,
             max_in_flight=model.max_in_flight, one_by_one=model.one_by_one, regenerate=anew, max_processing_s=model.max_processing_s,
             refused=refused,
@@ -1579,10 +1580,10 @@ class Materializer:
     def go_ahead(self, manifest: Mapping[str, Any], asset: str, by: str) -> dict:
         """Record a go-ahead for the request's final tier, bound to its request hash and final rendition."""
         request = self._request(manifest, asset)
-        if request["kind"] == "speech":
-            raise UsageError("speech needs no go-ahead (C6-D1)")
         if request["kind"] == made.KIND:
             raise UsageError("a made step buys nothing and needs no go-ahead; its steps that are bought do")
+        if request["kind"] not in caps.TIERED:
+            raise UsageError(f"{request['kind']} needs no go-ahead (C6-D1)")
         model_caps = self._caps(request)
         rendition = caps.effective_rendition(model_caps, request, "final")
         rec = self.ledger.add_go_ahead(manifest["project"], manifest["scene"], asset, request_hash(request), rendition, by)
@@ -1765,7 +1766,7 @@ class Materializer:
             raise UsageError(str(e)) from None
 
     def accept(self, manifest: Mapping[str, Any], asset: str, by: str, lock_dir: str | os.PathLike[str]) -> Outcome:
-        """Re-pin a stale image or video entry to the current conditioning; no attempt, no spend."""
+        """Re-pin a stale entry (an image, a video, a sound) to what is asked now; no attempt, no spend."""
         request = self._request(manifest, asset)
         if request["kind"] == "speech":
             raise UsageError("accept refuses speech: an edited utterance is UNBOUND and is synthesized again under the cap")

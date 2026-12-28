@@ -17477,8 +17477,77 @@ class SoundClip(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Where it is over, if its file isn't before that: the solved start of an interval, or its solved end, plus Flicks. Absent:
+    # with the file; one that goes round, with the last picture of its scene that is shown.
+    # SoundClip
+    def Until(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = SoundEnd()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # The file goes round until then, each round beginning `overlap` before the one before it ends, the two crossing at equal
+    # power; at 0 the file's last sample is followed by its first. An overlap is no longer than half the file.
+    # SoundClip
+    def Loops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # SoundClip
+    def Overlap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def FadeIn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def FadeOut(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # A Tracker whose Value is how loud it is at each moment, in decibels on top of `gain_db`; 100 below and less is silence.
+    # 0xFFFFFFFF: none. The build bakes it (Baked.sound_gains), so whoever mixes evaluates nothing.
+    # SoundClip
+    def GainOf(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # LU that it stays quieter than speech while speech is heard, at least: the mix lowers it by what is missing, together with the
+    # other sounds and music that say as many. From 0 to 60; -1: it goes its own way.
+    # SoundClip
+    def UnderSpeech(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return -1.0
+
+    # It is somebody speaking, as a narration is: what stays under speech stays under it, and it counts for the loudness that the mix
+    # is brought to.
+    # SoundClip
+    def Speech(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SoundClipStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(19)
 
 def SoundClipAddBlob(builder, blob):
     builder.PrependUint32Slot(0, blob, 0)
@@ -17516,9 +17585,60 @@ def SoundClipStartLevelsVector(builder, numElems):
 def SoundClipAddWithPicture(builder, withPicture):
     builder.PrependBoolSlot(10, withPicture, 0)
 
+def SoundClipAddUntil(builder, until):
+    builder.PrependStructSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(until), 0)
+
+def SoundClipAddLoops(builder, loops):
+    builder.PrependBoolSlot(12, loops, 0)
+
+def SoundClipAddOverlap(builder, overlap):
+    builder.PrependInt64Slot(13, overlap, 0)
+
+def SoundClipAddFadeIn(builder, fadeIn):
+    builder.PrependInt64Slot(14, fadeIn, 0)
+
+def SoundClipAddFadeOut(builder, fadeOut):
+    builder.PrependInt64Slot(15, fadeOut, 0)
+
+def SoundClipAddGainOf(builder, gainOf):
+    builder.PrependUint32Slot(16, gainOf, 4294967295)
+
+def SoundClipAddUnderSpeech(builder, underSpeech):
+    builder.PrependFloat64Slot(17, underSpeech, -1.0)
+
+def SoundClipAddSpeech(builder, speech):
+    builder.PrependBoolSlot(18, speech, 0)
+
 def SoundClipEnd(builder):
     return builder.EndObject()
 
+
+
+class SoundEnd(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # SoundEnd
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SoundEnd
+    def Interval(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # SoundEnd
+    def AtEnd(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # SoundEnd
+    def Offset(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+
+def CreateSoundEnd(builder, interval, atEnd, offset):
+    builder.Prep(8, 16)
+    builder.PrependInt64(offset)
+    builder.Pad(3)
+    builder.PrependBool(atEnd)
+    builder.PrependUint32(interval)
+    return builder.Offset()
 
 
 # One assignment of a pose: on `node`, the members of `state` named in `fields` take
@@ -21314,8 +21434,32 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
         return o == 0
 
+    # Baked
+    def SoundGains(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = SoundGain()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Baked
+    def SoundGainsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def SoundGainsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        return o == 0
+
 def BakedStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -21395,7 +21539,98 @@ def BakedAddJumps(builder, jumps):
 def BakedStartJumpsVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
 
+def BakedAddSoundGains(builder, soundGains):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(soundGains), 0)
+
+def BakedStartSoundGainsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
 def BakedEnd(builder):
+    return builder.EndObject()
+
+
+
+# How loud a sound is by its `gain_of` while it can be heard: a factor for each frame from `first` on, at its start; straight
+# between two frames, the first's before them and the last's after them.
+class SoundGain(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SoundGain()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSoundGain(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SoundGainBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SoundGain
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SoundGain
+    def Sound(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundGain
+    def First(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundGain
+    def Factors(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SoundGain
+    def FactorsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SoundGain
+    def FactorsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SoundGain
+    def FactorsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def SoundGainStart(builder):
+    builder.StartObject(3)
+
+def SoundGainAddSound(builder, sound):
+    builder.PrependUint32Slot(0, sound, 0)
+
+def SoundGainAddFirst(builder, first):
+    builder.PrependInt64Slot(1, first, 0)
+
+def SoundGainAddFactors(builder, factors):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(factors), 0)
+
+def SoundGainStartFactorsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SoundGainEnd(builder):
     return builder.EndObject()
 
 

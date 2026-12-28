@@ -3013,7 +3013,27 @@ table SoundClip {
   duration:long (id: 8);    // Flicks of it to play, 0 for all that is left
   levels:[SoundLevel] (id: 9);  // ascending in `at`; the first's before it, the last's after it. None: 1 throughout
   with_picture:bool (id: 10);
+  /// Where it is over, if its file isn't before that: the solved start of an interval, or its solved end, plus Flicks. Absent:
+  /// with the file; one that goes round, with the last picture of its scene that is shown.
+  until:SoundEnd (id: 11);
+  /// The file goes round until then, each round beginning `overlap` before the one before it ends, the two crossing at equal
+  /// power; at 0 the file's last sample is followed by its first. An overlap is no longer than half the file.
+  loops:bool (id: 12);
+  overlap:long (id: 13);
+  fade_in:long (id: 14);    // Flicks over which it comes from nothing, and goes to nothing at its end; straight
+  fade_out:long (id: 15);
+  /// A Tracker whose Value is how loud it is at each moment, in decibels on top of `gain_db`; 100 below and less is silence.
+  /// 0xFFFFFFFF: none. The build bakes it (Baked.sound_gains), so whoever mixes evaluates nothing.
+  gain_of:uint = 4294967295 (id: 16);
+  /// LU that it stays quieter than speech while speech is heard, at least: the mix lowers it by what is missing, together with the
+  /// other sounds and music that say as many. From 0 to 60; -1: it goes its own way.
+  under_speech:double = -1 (id: 17);
+  /// It is somebody speaking, as a narration is: what stays under speech stays under it, and it counts for the loudness that the mix
+  /// is brought to.
+  speech:bool (id: 18);
 }
+
+struct SoundEnd { interval:uint; at_end:bool; offset:long; }
 
 // ---------------------------------------------------------------- layout poses
 
@@ -3543,6 +3563,15 @@ table Baked {
   /// Of a scene with a Camera and Surfaces, the frames at whose start something of it is not where it would be by going on evenly
   /// from the frame before: it comes or goes, it steps, the camera cuts, a lamp is switched (cpp/eval watch.h). Ascending.
   jumps:[long] (id: 13);
+  sound_gains:[SoundGain] (id: 14);      // by sound, ascending: of each with a `gain_of`
+}
+
+/// How loud a sound is by its `gain_of` while it can be heard: a factor for each frame from `first` on, at its start; straight
+/// between two frames, the first's before them and the last's after them.
+table SoundGain {
+  sound:uint (id: 0);    // an index into Composition.sounds
+  first:long (id: 1);    // a frame of the scene
+  factors:[float] (id: 2);  // at least one, finite, from 0 to 100
 }
 
 table BuildInfo {

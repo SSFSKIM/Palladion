@@ -1,7 +1,7 @@
 """The deterministic mock provider: one more adapter, with its provider's state on disk.
 
 Provider ``mock``, models ``recoverable/<kind>`` and ``unrecoverable/<kind>`` for
-``speech``, ``image``, ``video``, ``mesh``, ``skeleton`` and ``texture``:
+``speech``, ``sound``, ``image``, ``video``, ``mesh``, ``skeleton`` and ``texture``:
 
 - ``recoverable/*`` behaves like OpenRouter video behind the relay: asynchronous (a
   job id first), and a lost reply is found again by the client request id.
@@ -29,6 +29,7 @@ import base64
 import fcntl
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -44,6 +45,8 @@ from ..durable import full_fsync, write_atomic
 from ..formats.capabilities import (
     IMAGE_ALLOWED,
     IMAGE_RENDITIONS,
+    SOUND_ALLOWED,
+    SOUND_RENDITIONS,
     SPEECH_ALLOWED,
     SOLID_KINDS,
     SPEECH_RENDITIONS,
@@ -54,7 +57,7 @@ from ..formats.capabilities import (
     output_size,
 )
 from ..formats.speech import pcm_to_wav, speech_media, words_from_alignment
-from ..ingest import probe_image, probe_video
+from ..ingest import probe_image, probe_sound, probe_video
 from ..recipes.measure import measure
 from ..pngio import pattern
 from ..standins import Box, boxes_glb
@@ -81,6 +84,7 @@ SAMPLE_RATE = 24000
 
 _CAPS = {
     "speech": ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED),
+    "sound": ModelCapabilities(kind="sound", renditions=SOUND_RENDITIONS, allowed_renditions=SOUND_ALLOWED),
     "image": ModelCapabilities(
         kind="image", max_inputs={"reference": 16, "base": 1}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED
     ),
@@ -129,6 +133,8 @@ def _faults() -> dict[str, str]:
 def _price(call: Call) -> Cost:
     if call.kind == "speech":
         return Cost(str(len(call.spec["text"])), "credits")
+    if call.kind == "sound":
+        return Cost(str(40 * math.ceil(call.spec["duration_ms"] / 1000)), "credits")
     if call.kind == "image":
         return Cost("0.01" if call.tier == "draft" else "0.04", "USD")
     if call.kind in SOLID_KINDS:
@@ -271,6 +277,10 @@ class MockAdapter:
                 alignment=json.dumps(al, sort_keys=True).encode(),
                 speech={"timestamps": {"source": "provider", "trust": "cue", "aligner": None, "lexicon": None}, "words": words},
             )
+        if call.kind == "sound":
+            with tempfile.TemporaryDirectory(prefix="mock-sound-") as d:
+                (at := Path(d) / "s").write_bytes(data)
+                return Delivery(media=probe_sound(at), cost=cost, provider_ids=ids, data=data)
         if call.kind == "image":
             return Delivery(media=probe_image(data), cost=cost, provider_ids=ids, data=data)
         if call.kind in SOLID_KINDS:
@@ -329,6 +339,11 @@ class MockAdapter:
         if "gives" in call.spec:  # blobs of the store, one for each call of its kind in turn, and the last from then on
             mine = [c["client_request_id"] for c in self.calls() if c["kind"] == call.kind]
             return self.store.get(call.spec["gives"][min(mine.index(call.client_request_id), len(call.spec["gives"]) - 1)]).read_bytes(), {}
+        if call.kind == "sound":  # half waves, each as loud as its byte of the seed says; ``off_ms`` longer than it was asked for
+            samples = (call.spec["duration_ms"] + call.spec.get("off_ms", 0)) * SAMPLE_RATE // 1000
+            halves = [int(way * 30 * (20 + b)).to_bytes(2, "little", signed=True) * 40 for b in seed for way in (1, -1)]
+            whole = b"".join(halves)
+            return pcm_to_wav((whole * (2 * samples // len(whole) + 1))[:2 * samples], SAMPLE_RATE), {}
         if call.kind in SOLID_KINDS:  # a box of its own for each call
             x, y, z = (1 + b / 256 for b in seed[:3])
             return boxes_glb([Box(call.spec.get("part", "mock"), (0, 0, 0), (x, y, z), tuple(b / 255 for b in seed[3:6]))]), {}

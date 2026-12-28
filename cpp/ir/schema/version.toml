@@ -141,5 +141,8 @@
 #     And clear solids: Surface.clear (ClearBody).
 #     And a window far away: Light.width and Light.height of a Directional, in radians.
 #     A line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
+#     And a sound as a stretch of the timeline: SoundClip.until (SoundEnd), loops, overlap, fade_in, fade_out and gain_of, whose
+#     values the build bakes: Baked.sound_gains (SoundGain).
+#     And what makes way for speech: SoundClip.under_speech, speech.
 version = 87
-fingerprint = "480cf925c3b0e8fabed0a2bd5470173abb6c7b4c3622c25ec611d986213a1a98"
+fingerprint = "38e870190db09c112cefa3e3d480d623704d7c3d21a84bd387f212fa77fcdece"

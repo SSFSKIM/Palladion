@@ -4,6 +4,7 @@
 #include "palladion/ir/schema.h"
 #include "palladion/media/clip.h"
 #include "palladion/media/placed_clip.h"
+#include "spare.h"
 
 #include <algorithm>
 #include <cstring>
@@ -111,16 +112,17 @@ public:
             f.planes.alphaBits = m.planes.bits, f.planes.alphaFull = placed_.matte->colour.fullRange;
         }
         f.planes.premultiplied = placed_.premultiplied;
-        auto out = std::make_shared<std::vector<uint8_t>>(size_t(width()) * height() * 4);
+        const std::shared_ptr<Spare::Bytes> out = spare_.take(size_t(width()) * height() * 4);
         toRgba(f.planes, placed_.colour, match_, out->data());
-        return placed_.turned ? upright(*out) : out;
+        if (placed_.turned) return upright(*out);
+        return out;
     }
 
 private:
     // The picture after its quarter turns, block by block, since a turned row goes down the other's columns.
-    std::shared_ptr<const std::vector<uint8_t>> upright(const std::vector<uint8_t>& from) const {
+    std::shared_ptr<const std::vector<uint8_t>> upright(const std::vector<uint8_t>& from) {
         const size_t w = placed_.width, h = placed_.height, to = width();
-        auto out = std::make_shared<std::vector<uint8_t>>(from.size());
+        const std::shared_ptr<Spare::Bytes> out = spare_.take(from.size());
         constexpr size_t kBlock = 32;
         for (size_t top = 0; top < h; top += kBlock)
             for (size_t left = 0; left < w; left += kBlock)
@@ -149,6 +151,7 @@ private:
     std::optional<Reading> picture_, matte_;  // the first once all is open
     std::string error_;
     ColourMatch match_ = kNoMatch;
+    Spare spare_{4};  // of finished pictures
 };
 
 class Footage final : public ir::PictureSource {

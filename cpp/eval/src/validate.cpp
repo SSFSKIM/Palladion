@@ -4195,6 +4195,24 @@ bool check_sounds(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics)
       fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
     if (c->interval() >= under.size() || !under[c->interval()])
       fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
+    if (const auto* until = c->until()) {
+      if (until->interval() >= under.size() || !under[until->interval()])
+        fail("the interval it goes on until, " + std::to_string(until->interval()) + ", is not an interval under the timing's root");
+      if (until->offset() < -kMostOffset || until->offset() > kMostOffset) fail("where it ends is later or earlier than any video");
+    }
+    for (const std::int64_t t : {c->overlap(), c->fade_in(), c->fade_out()})
+      if (t < 0 || t > kMostOffset) fail("a fade of it, or how long its rounds overlap, is negative or longer than any video");
+    if (c->overlap() && !c->loops()) fail("its rounds overlap, and it doesn't go round");
+    if (c->loops() && c->duration()) fail("it goes round, and has a duration: its end is where it goes on until");
+    if (c->with_picture() && (c->until() || c->loops() || c->fade_in() || c->fade_out() || c->gain_of() != 0xFFFFFFFFu))
+      fail("a video's own sound ends, fades and goes round with its picture alone");
+    if (c->under_speech() != -1 && !(c->under_speech() >= 0 && c->under_speech() <= 60)) fail("how far it stays under speech is not from 0 to 60 LU");
+    if (c->under_speech() >= 0 && c->speech()) fail("it is speech, and makes way for speech");
+    if (c->gain_of() != 0xFFFFFFFFu) {
+      if (!comp->nodes() || c->gain_of() >= comp->nodes()->size() || !comp->nodes()->Get(c->gain_of())->kind_as_Tracker())
+        fail("its gain is that of node " + std::to_string(c->gain_of()) + ", which is no Tracker");
+      if (c->levels() && c->levels()->size()) fail("it has levels of its own and a node that says how loud it is");
+    }
     for (const std::int64_t t : {c->offset(), c->delay()})
       if (t < -kMostOffset || t > kMostOffset) fail("its offset or its delay is longer than any video");
     if (!(c->gain_db() >= -100 && c->gain_db() <= 40)) fail("its gain is not a number of decibels from -100 to 40");

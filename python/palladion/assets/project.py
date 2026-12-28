@@ -82,8 +82,8 @@ def _readers() -> set[str | None]:
 
 
 class Project:
-    """The film's own assets: `P.project["nurse"]` in a scene; in the assets script `person`, `creature`, `thing` and `image`
-    declare them, with the arguments of a scene's."""
+    """The film's own assets: `P.project["nurse"]` in a scene; in the assets script `person`, `creature`, `thing`, `image`,
+    `sound` and `music` declare them, with the arguments of a scene's."""
 
     def __init__(self):
         self._books: dict[str, Book] = {}
@@ -159,6 +159,18 @@ class Project:
         from palladion.generation.generation import GeneratedImage
 
         return self._once(asset_id) or GeneratedImage(self._declares(), asset_id, prompt, model=model, **more)
+
+    def sound(self, asset_id: str, words: str, **more):
+        """A sound that several scenes play: `scene.sound`'s arguments."""
+        from palladion.timeline import Scene
+
+        return self._once(asset_id) or Scene.sound(self._declares(), asset_id, words, **more)
+
+    def music(self, asset_id: str, words, **more):
+        """Music for the film, `P.Music(P.project["theme"])`: `scene.music`'s arguments."""
+        from palladion.timeline import Scene
+
+        return self._once(asset_id) or Scene.music(self._declares(), asset_id, words, **more)
 
     def _declared_as(self, kind, asset_id, words, more):
         from .asset import Asset
