@@ -248,6 +248,8 @@ uint splatsOf(uint k, uint n) {
     }
     return n;
 }
+// lines_halo_splats.slang has the two entries that draw, for Metal lets no vertex or fragment function stand beside `groupshared`.
+#ifndef HALO_SPLATS
 // Points go by blocks of 1024, sixteen for each lane, and blocks likewise: as many as a frame's lines may have points (2^20).
 static const uint kBlock = 1024u, kEach = 16u;
 [shader("compute")]
@@ -288,6 +290,7 @@ void csBegins(uint lane : SV_GroupIndex) {
     const uint all = summed(g.begins, (g.head->points + kBlock - 1u) / kBlock, lane);
     if (lane == 0u) g.args->splats = all;
 }
+#endif
 
 struct SplatSeen {
     float4 at : SV_Position;
@@ -299,6 +302,7 @@ struct SplatSeen {
     nointerpolation float4 inside : A5;  // its grid's cells
     nointerpolation float other : A6;    // whether what it sweeps is its way and not its length
 };
+#ifdef HALO_SPLATS
 [shader("vertex")]
 SplatSeen vsSplat(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     SplatSeen o = (SplatSeen)0;
@@ -327,6 +331,7 @@ SplatSeen vsSplat(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.inside = float4(float2(of.at), float2(of.at + of.size));
     return o;
 }
+#endif
 float bell(float x, float s) { return exp(-0.5 * x * x / (s * s)) / (kRootPi2 * s); }
 float under(float x, float s) { return 0.5 + 0.5 * erfOf(x / (1.4142136 * s)); }
 // A ramp from 0 on, blurred: exact far from its foot.
@@ -348,6 +353,7 @@ struct SplatOut {
                                 // cell it comes from, cells
 };
 static const float kDown = 48.0;
+#ifdef HALO_SPLATS
 [shader("fragment")]
 SplatOut fsSplat(SplatSeen i) {
     SplatOut o;
@@ -383,6 +389,7 @@ SplatOut fsSplat(SplatSeen i) {
     o.where = weighs * float4(1.0, at.w, at.w * at.w + soft * soft, from.x);
     return o;
 }
+#else
 
 // Across all grids, and then down.
 [shader("compute")]
@@ -442,3 +449,4 @@ void csGather(uint3 id : SV_DispatchThreadID) {
     }
     g.light[id.xy] = float4(min(light, 65024.0), 0.0), g.where[id.xy] = o;
 }
+#endif
