@@ -565,6 +565,22 @@ Still to do: times of this; see-through fragments, which have no neighbours to b
 
 `Tex2D`, `Tex2DUint` and `Sampler` are names for bare handles, and authors call `SampleLevel` and `Load` on them. Phase 2 needs a place of its own in every read (textures larger than the card's memory, loaded in parts; perhaps a path tracer in CUDA). So before `X1` and `X6` are published: a struct with the handle and methods of the same names, which compiles as a field of `Params` (tried by them for SPIR-V and CUDA); `cpp/shaderc` learns it as a field's type; authors' text stays. To decide with it: which other methods (`SampleGrad` with an author's own widths, `Gather`, `GetDimensions`); what isn't offered can come later, what is offered has to stay.
 
+### M18: on a Mac (2026-12-28, `c12/n6-metal`)
+
+*The goal:* a surface that wears an author's shader, and a shader that draws in space, look on a Mac as on Vulkan. Until then a Mac gave each such surface one plain colour and said `SHADER_LOOKS_NOT_DRAWN`.
+
+**What was found before anything was built.** Nothing in the design is Vulkan's. The lit view shades from triangle numbers in kernels there too (`lit.surfaces.metal`), rays and lamps' shares run, and the authors' kernels have had Metal text in every package since M7; only the nodes were registered for one class. So no second design, and each stage is the same nodes with a Mac's limits told:
+
+| Stage | What kept it from a Mac | What changes | What shows it |
+|---|---|---|---|
+| 1. Materials on solids and copies, sharp and stepped | `add_materials` and `engine.lit3d.materials` were Vulkan's; the raster of see-through surfaces that wear one writes with atomics, which a Mac runs once for each sample | registered for both; a form of that raster whose first covered sample alone writes (`fsWornGated`), and one of the lit view's fragments (`view_lit_materials_see_metal`); guesses of prices ten times an L4's, as `engine.surfaces` has them | `pld_materials_gpu_test`, whose fixture skipped a Mac |
+| 2. Painted surfaces, light at places | the rays to places (`placed.slang`) had no Metal text and took the address of a struct's member; their lists are one dispatch each, which may outlast what a Mac gives one | both mended; the two passes are cut into parts of their groups (`rays/parts.h`), told their first by a word that no other device reads | the same suite's painted tests |
+| 3. `Matter`, cut faces, insides; light sent on | nothing of its own: the first are the kernels of stage 1, the second is measured on the processor as the package is built | | the same suite's carved bodies |
+| 4. Shaders in space | registered for one class; a row of 64 tiles whose rays go their longest way outlasts a dispatch | registered for both; a Mac cuts it by tiles | the same suite's tests of space |
+| 5. Edges asked again (M13) | nothing: the same kernels | the presets' groups (`Often`) hold there too | times on an M2 Pro |
+
+**What a Mac doesn't have, and why:** the kinds of a shutter's two views (`engine.materials.wide` and its kin), since a blurred frame is drawn step by step there and a shader is asked in each; flat copies' tiles (`engine.materials.tiles`), which no graph makes yet; all the light by paths. A Mac that traces no rays has no lit view, so it keeps the plain look and the warning.
+
 ## Shaders and measured light
 
 What surfaces send on to each other is measured as a package is built, on the processor (`cpp/eval/src/sent_light.cpp`, 3d-light's). Of a surface that wears a shader it now has what the shader answers (`c12/n6-shader-colours`, 2026-12-26). This replaces M7's "the fill sees one plain colour" wherever light is measured; what a ray meets in a frame, and a fill that is not measured, see `BaseColor` as before.
