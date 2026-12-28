@@ -19,6 +19,8 @@ BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, 1.3
 EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, (.15, .40), .9
 #: That an upper arm goes further behind its shoulder than one does: by the square of what it is over a share of its length, one where it is level and as much more as it hangs, and less by how much it goes to the other side.
 BEHIND, BEHIND_TO = 6.0, (.45, .40, 1.2)
+#: That a lower arm goes across before its own body, by the square of what it is past where one goes with the upper arm at ease: that is turned in as far as it goes then, and nobody hits or stirs from there.
+ACROSS, ACROSS_TO = 3.0, .5
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
 OUT_OF_REACH, IN_WAY, HIDES = 6.0, 2.5, 1.2
 #: And by the square, that it is so deep in a body that this shows; and how much thicker it is there than where it hides something.
@@ -123,6 +125,7 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
         level, on, over_ = BEHIND_TO
         far_back = (u * behind[:, :, None]).sum(-1) - level - on * np.maximum(-(u * up[:, :, None]).sum(-1), 0.0) + over_ * np.maximum((u * across[:, :, None]).sum(-1), 0.0)
         cost = cost + BEHIND * np.maximum(far_back, 0.0) ** 2 * (np.abs(places.back).sum(1) > 0)[:, None]
+        cost = cost + ACROSS * np.maximum((v * across[:, :, None]).sum(-1) - ACROSS_TO, 0.0) ** 2
         cost = cost + RAISED * np.maximum((u * up[:, :, None]).sum(-1) + .5, 0.0) + ROUND * by * by
     else:
         cost = BENT * np.maximum(np.arccos(np.clip(v[..., 0], -1, 1)) - EASY_BENT, 0.0) ** 2

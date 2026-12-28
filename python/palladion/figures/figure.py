@@ -15,7 +15,7 @@ from typing import Mapping
 import numpy
 
 from palladion import expr as X
-from palladion.rig import breath, feels, looks
+from palladion.rig import breath, feels, looks, people
 from palladion.rig.pose import Pose, Way, _slopes, act
 from palladion.rig.spring import Spring
 
@@ -3184,7 +3184,7 @@ def breathing(told: dict, own, seed) -> None:
 
 def sways(t, seed):
     """How far a held head turns, nods and tilts: it drifts, now and then it settles another way, and it stays upright over a weight that goes to the other leg."""
-    stirs = standing.stirs(t, seed, "head")
+    stirs = people.stirs(t, seed, "head")
     turn, nod = (by + b * settles(t, seed + at, g) for by, (b, at, g) in zip(stirs, ((.055, 67, .9), (.030, 71, 1.0))))
     return [turn, nod, stirs[2] - .034 * standing.stands(t - .22, seed, ["weight"])["weight"]]
 
@@ -3201,7 +3201,7 @@ _FOUR = ("index", "middle", "ring", "pinky")
 def shifts(t, figure):
     """How the rest of it is never quite still: the chest turns, nods and tilts by it, a hand held up drifts by hundredths of an arm, and brows, lower lids and lips give a little, by the names of what does."""
     seed = figure.seed
-    hands = {("gaze", ("hand sway", h.split(" ")[0], k)): v for h in figure._controls.hands for k, v in enumerate(standing.stirs(t, seed, h))}
+    hands = {("gaze", ("hand sway", h.split(" ")[0], k)): v for h in figure._controls.hands for k, v in enumerate(people.stirs(t, seed, h))}
     for i, h in enumerate(figure._controls.hands):  # now and then the fingers lift, one after the other, and lie down again
         for k in range(4):
             lifts = np.minimum(np.maximum(looks.sway(t - .07 * (k if i else 3 - k), seed + 43 + i, 1.1) - .42, 0.0) / .3, 1.0)
@@ -3209,12 +3209,12 @@ def shifts(t, figure):
     how = standing.stands(t, seed)
     if {"leg", "foot", "hips"} <= set(figure.card.body):
         hands["gaze", ("hips sway", 0)] = how["weight"] * .9 + .16 * looks.sway(t, seed + 61, 1.1)
-        hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.FEET} | {("gaze", ("hips stir", k)): v for k, v in enumerate(standing.stirs(t, seed, "hips"))}
+        hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.FEET} | {("gaze", ("hips stir", k)): v for k, v in enumerate(people.stirs(t, seed, "hips"))}
     elif "hips" in figure.card.body and len(figure.legs) > 2:  # on four it leans over to one side
         hands["gaze", ("hips sway", 0)] = .9 * how["weight"]
     if figure._controls.hands:
         hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.HANDS}
-    return hands | {("gaze", ("chest sway", k)): by + (b * settles(t - .1, seed + at, g) if b else 0.0) for k, (by, (b, at, g)) in enumerate(zip(standing.stirs(t, seed, "chest"), ((.014, 67, .8), (.010, 73, .6), (.0, 61, 1.0))))} | {
+    return hands | {("gaze", ("chest sway", k)): by + (b * settles(t - .1, seed + at, g) if b else 0.0) for k, (by, (b, at, g)) in enumerate(zip(people.stirs(t, seed, "chest"), ((.014, 67, .8), (.010, 73, .6), (.0, 61, 1.0))))} | {
         ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .10), ("browInnerLiftRight", .08), ("browOuterUpLeft", .06), ("mouthPressLeft", .07), ("eyeSquintLeft", .06), ("eyeSquintRight", .05))) if not figure._controls.lacks(n)}
 
 

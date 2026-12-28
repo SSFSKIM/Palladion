@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.figures import standing
 from palladion.figures import turns as T
 from palladion.figures.figure import Figure
+from palladion.rig import people
 
 from .test_stage import file  # noqa: F401  (a fixture)
 
@@ -44,10 +44,10 @@ def test_who_does_nothing_is_never_still_and_stands_where_it_stood(file):  # noq
 
 
 def test_it_comes_round_without_a_seam_and_no_two_stir_alike():
-    for part, ways in standing.STIRS.items():
-        a, b = standing.stirs(np.array([0.0]), 3, part), standing.stirs(np.array([standing.STIRRED]), 3, part)
+    for part, ways in people.STIRS.items():
+        a, b = people.stirs(np.array([0.0]), 3, part), people.stirs(np.array([people.STIRRED]), 3, part)
         assert len(a) == len(ways) and np.allclose(a, b, atol=1e-9)
-        assert not np.allclose(a, standing.stirs(np.array([0.0]), 4, part))
+        assert not np.allclose(a, people.stirs(np.array([0.0]), 4, part))
 
 
 def test_a_hand_in_the_air_drifts_and_fingers_on_a_place_stay_there(file):  # noqa: F811

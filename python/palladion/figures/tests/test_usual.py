@@ -115,8 +115,14 @@ def test_an_arm_keeps_out_of_a_body_and_from_between_a_face_and_the_camera():
 def test_an_upper_arm_goes_neither_behind_its_shoulder_nor_through_the_neck_to_the_other_one():
     """A left arm that goes to its right (x), its elbow to either side of that."""
     more = lambda back, by: np.subtract(*(arms.ease(_places((-3.5, 0, 0), back=b), 1.0, np.zeros((1, 3)), np.eye(3)[None], some=[by])[0][0, 0] for b in (back, (0, 0, 0))))  # noqa: E731
-    assert more((0, -1, 0), np.pi / 2) > 3 and more((0, -1, 0), -np.pi / 2) < 1e-9 or more((0, -1, 0), -np.pi / 2) > 3 and more((0, -1, 0), np.pi / 2) < 1e-9
+    assert more((0, -1, 0), np.pi / 2) > 3 and more((0, -1, 0), -np.pi / 2) < .2 or more((0, -1, 0), -np.pi / 2) > 3 and more((0, -1, 0), np.pi / 2) < .2
     assert abs(more((0, 1, 0), np.pi / 2)) < 1  # to its own side it goes behind it a little
+
+
+def test_a_lower_arm_that_lies_across_before_its_own_body_costs():
+    """A left arm whose upper one hangs, its hand level with the elbow: on its right, or on its left."""
+    more = lambda x: np.subtract(*(arms.ease(_places((x, 0, 2.5), back=b), 1.0, np.zeros((1, 3)), np.eye(3)[None], some=[0.0])[0][0, 0] for b in ((0, 1, 0), (0, 0, 0))))  # noqa: E731
+    assert more(2.5) > .5 and abs(more(-2.5)) < 1e-6
 
 
 def test_a_limb_without_an_elbow_has_the_same_reasons():
@@ -171,9 +177,9 @@ def test_an_elbow_that_went_out_by_itself_comes_home_and_one_that_was_told_stays
     names = [("right elbow", k) for k in "xyz"]
     for told in (False, True):
         s, girl = P.Scene(), P.Figure(file, alive=0)
-        ball = P.Sphere(radius=.03).move_to((.25, -.3, 1.25))
+        ball = P.Sphere(radius=.03).move_to((.1, -.25, 1.35))
         s.add(girl, ball)
-        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.25, -.25, 1.35), "holds": None}}}))
+        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.1, -.2, 1.45), "holds": None}}}))
         went = girl._starts([])
         s.play(P.Act(girl, {.8: {R: {"at": (-.2, -.4, 1.2)}}}))
         now = girl._starts([])

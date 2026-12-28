@@ -621,3 +621,19 @@ def test_a_hammer_goes_up_all_the_way_from_one_blow_to_the_next(file, pld_ir, tm
     top = int(np.argmax(high))
     rises = np.diff(high[round(.25 * FPS):top - round(.1 * FPS)])
     assert high[top] > high[0] + .1 and (rises > 1e-4).all(), rises
+
+
+def test_the_head_stays_over_the_work_as_a_hammer_goes_up_and_down(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    head = P.Box(.036, .085, .032, key="head").shift((-.18, -.45, 1.0))
+    hammer = P.Group(P.Cylinder(radius=.011, height=.25, direction=(1, 0, 0)).shift((-.31, -.45, 1.0)), head)
+    s.add(girl, hammer)
+    peg = (-.03, -.44, 1.08)
+    hit = {R: {"at": peg, "with": (-.18, -.49, 1.0), "aims": "down", "hits": 1}}
+    s.play(P.Act(girl, {.2: {"gaze": {"at": peg, "head": .3}}, .8: {R: {"at": hammer, "holds": hammer}}, 2.0: hit, 2.9: hit}))
+    girl["head"]
+    girl[R]
+    r = values(s, tmp_path, pld_ir)
+    high = spots(r, girl, "head")[round(2.0 * FPS):round(2.95 * FPS), 2]
+    hand = spots(r, girl, R)[round(2.0 * FPS):round(2.95 * FPS), 2]
+    assert np.ptp(high) < .025 < .1 < np.ptp(hand), (np.ptp(high), np.ptp(hand))

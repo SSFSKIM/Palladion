@@ -863,3 +863,22 @@ def test_one_who_walks_looks_back_over_its_shoulder(figure, deg):  # noqa: F811
     way = figure.middle(S)[1] @ [0.0, -1.0, 0.0]
     head = S.matrix(figure.card.body["head"][-1][0])[0, :3, :3] @ figure.rig.bones[figure.card.body["head"][-1][0]]["rest"][:3, :3].T @ [0.0, -1.0, 0.0]
     assert math.degrees(math.atan2(way[0, 0], -way[0, 1])) > 30 and math.degrees(math.atan2(head[0], -head[1])) > .6 * deg
+
+
+def test_an_elbow_keeps_out_of_its_own_trunk_whatever_a_pose_says_of_it(figure, monkeypatch):
+    F, t = figure, np.linspace(0, 2, 41)
+    a, low = (np.asarray(F.rig.bones[k]["rest"], float)[:3, 3] for k in (F.card.side(F.card.body["arm"], "left"), F.card.body["hips"]))
+    middle, span, there, more = np.array([0.0, a[1], (a[2] + low[2]) / 2]), ((low[2] - a[2]) / 2, (a[2] - low[2]) / 2), np.array([.95 * abs(a[0]), .8 * abs(a[0]), 0.0]), np.zeros(3)  # it has too little skin to be measured on
+    monkeypatch.setitem(F.__dict__, "_girth", (middle, span, there, more))
+    chest = F.card.body["chest"]
+    for side, x in (("left", 1.0), ("right", -1.0)):
+        shoulder = np.asarray(F.rig.bones[F.card.side(F.card.body["arm"], side)]["rest"], float)[:3, 3]
+        long = float(np.linalg.norm(np.asarray(F.rig.bones[F.card.side(F.card.body["hand"], side)]["rest"], float)[:3, 3] - shoulder))
+        at = lambda a, b, c: tuple(float(v) for v in shoulder + long * np.array([a * x, b, c]))  # noqa: B023, E731
+        S = F.act({0: {f"{side} hand": {"at": at(-.35, -.45, -.3)}, f"{side} elbow": "in"}, 1.6: {f"{side} hand": {"at": at(-.6, -.45, .1)}, f"{side} elbow": "out"}}, alive=0, seconds=2).state(t)
+        M = np.asarray(S.matrix(chest)) @ F.rig.bones[chest]["back"]
+        elbow = np.asarray(S.matrix(F.card.side(F.card.body["forearm"], side)))[:, :3, 3]
+        p = np.einsum("nji,nj->ni", M[:, :3, :3], elbow - M[:, :3, 3]) - middle
+        wide, deep, behind = (there[k] + more[k] * np.clip(p[:, 2], *span) for k in range(3))
+        q = np.hypot(p[:, 0] / wide, (p[:, 1] - behind) / deep)
+        assert q[p[:, 2] < span[1] - .05].min() > .9, (side, q.min())

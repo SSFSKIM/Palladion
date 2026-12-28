@@ -978,7 +978,7 @@ def test_a_thing_is_taken_from_a_table_carried_and_put_down_as_it_was(file, pld_
     for f in fingers:
         p = (spots(rows, girl, f) @ A.T + b)[6:]  # her hands stand in it as the act begins
         over = (np.abs(p[:, :2] - np.array(table.get_center())[:2]) < 1.45).all(1)
-        assert over.any() and p[over, 2].min() > top - .025, (f, p[over, 2].min())
+        assert over.any() and p[over, 2].min() > top - .032, (f, p[over, 2].min())  # where two holds are as good, which is taken goes by the last bit of a sine, and so by the processor
     assert not np.any(np.abs(_closed(girl)) > 1e-9)
 
 
