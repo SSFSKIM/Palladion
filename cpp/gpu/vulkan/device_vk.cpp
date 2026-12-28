@@ -469,6 +469,8 @@ struct VkBuf {
 // Memory that products' textures lie in side by side. The driver takes a third of a millisecond to allocate and as long to
 // free, whatever the size, and one at a time for the whole process (an L4), and a film with a lens makes a handful of
 // textures a frame. A block goes back with the last of its textures, so nothing is held for later.
+inline VkResult tAlloc(VkDevice d, const VkMemoryAllocateInfo* i, const VkAllocationCallbacks* c, VkDeviceMemory* m) { plog::Timed t; return vkAllocateMemory(d, i, c, m); }
+inline void tFree(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks* c) { plog::Timed t; vkFreeMemory(d, m, c); }
 struct TexBlock {
     static constexpr uint64_t kBytes = 32ull << 20, kLargest = kBytes / 4;  // larger textures have memory of their own
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -1794,7 +1796,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
             mai.allocationSize = std::min(out.pieceBytes, size - at);
             VkDeviceMemory piece = VK_NULL_HANDLE;
             countDriver(DriverOp::Made, DriverClass::Memory);
-            if (vkAllocateMemory(dev, &mai, nullptr, &piece) != VK_SUCCESS) {  // the arena refused whole
+            if (tAlloc(dev, &mai, nullptr, &piece) != VK_SUCCESS) {  // the arena refused whole
                 undoPieces(out.pieces);
                 return false;
             }
@@ -1849,7 +1851,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
             std::lock_guard<std::mutex> l(moat.m);
             place.opaqueCaptureAddress = takePlace(whole.allocationSize);
             if (place.opaqueCaptureAddress) {
-                const VkResult r = vkAllocateMemory(dev, &whole, nullptr, &out.memory);
+                const VkResult r = tAlloc(dev, &whole, nullptr, &out.memory);
                 if (r == VK_SUCCESS) {
                     out.placeAt = place.opaqueCaptureAddress, out.placeBytes = whole.allocationSize;
                     return true;
@@ -1860,7 +1862,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
             std::fprintf(stderr, "palladion gpu: %llu KiB of a buffer lie outside the moat: %s\n", (unsigned long long)whole.allocationSize >> 10,
                          place.opaqueCaptureAddress ? "the driver refused the place" : "it is full");
         }
-        return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
+        return tAlloc(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
     };
     if (!allocated()) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
@@ -1900,11 +1902,11 @@ void VkBackend::destroyBuffer(VkBuf& b) {
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.placeBytes) {
         std::lock_guard<std::mutex> l(moat.m);
-        vkFreeMemory(dev, b.memory, nullptr), givePlace(b.placeAt, b.placeBytes);
+        tFree(dev, b.memory, nullptr), givePlace(b.placeAt, b.placeBytes);
     } else if (b.memory) {
-        vkFreeMemory(dev, b.memory, nullptr);
+        tFree(dev, b.memory, nullptr);
     }
-    for (VkDeviceMemory piece : b.pieces) vkFreeMemory(dev, piece, nullptr);
+    for (VkDeviceMemory piece : b.pieces) tFree(dev, piece, nullptr);
     b = {};
 }
 
@@ -2073,7 +2075,8 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
 
 // Without `m`: the driver's calls; tableM for the table, `m` for the image's first-use list.
 bool VkBackend::takeShare(const VkMemoryRequirements& req, uint32_t type, VkTex& t) {
-    if (type == ~0u || req.size > TexBlock::kLargest) return false;
+    static const bool none = std::getenv("PALLADION_NO_TEXBLOCK") != nullptr;
+    if (none || type == ~0u || req.size > TexBlock::kLargest) return false;
     HeldMessages held(*this);  // raised after blocksM is let go
     std::lock_guard<std::mutex> l(blocksM);
     const auto from = [&](TexBlock& b) {
@@ -2098,7 +2101,7 @@ bool VkBackend::takeShare(const VkMemoryRequirements& req, uint32_t type, VkTex&
     TexBlock made;
     made.type = type;
     countDriver(DriverOp::Made, DriverClass::Memory);
-    if (vkAllocateMemory(dev, &mai, nullptr, &made.memory) != VK_SUCCESS) return false;  // one of its own may still fit
+    if (tAlloc(dev, &mai, nullptr, &made.memory) != VK_SUCCESS) return false;  // one of its own may still fit
     return from(blocks.emplace_back(std::move(made)));
 }
 
@@ -2117,7 +2120,7 @@ void VkBackend::giveShare(VkTex& t) {
     }
     if (!empty) return;
     countDriver(DriverOp::Released, DriverClass::Memory);
-    vkFreeMemory(dev, empty, nullptr);
+    tFree(dev, empty, nullptr);
 }
 
 bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t, bool shares) {
@@ -2139,7 +2142,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
         if (!shares || !takeShare(req, mai.memoryTypeIndex, t)) {
             countDriver(DriverOp::Made, DriverClass::Memory);
-            if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
+            if (mai.memoryTypeIndex == ~0u || tAlloc(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
                 vkDestroyImage(dev, t.image, nullptr);
                 t.image = VK_NULL_HANDLE;
                 return false;
@@ -2214,7 +2217,7 @@ void VkBackend::undoMade(VkTex& t) {
     countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
     if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
     vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
-    if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+    if (t.own) tFree(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
     giveShare(t);
     t.bound = VK_NULL_HANDLE;
 }
@@ -2225,7 +2228,7 @@ void VkBackend::undoPieces(std::vector<VkDeviceMemory>& pieces) {
         piecesLater.insert(piecesLater.end(), pieces.begin(), pieces.end());
     } else {
         countDriver(DriverOp::Released, DriverClass::Memory, pieces.size());
-        for (VkDeviceMemory piece : pieces) vkFreeMemory(dev, piece, nullptr);
+        for (VkDeviceMemory piece : pieces) tFree(dev, piece, nullptr);
     }
     pieces.clear();
 }
@@ -2259,7 +2262,7 @@ void VkBackend::destroyTexture(VkTex& t) {
         std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t.image; });
     }
     if (t.image) vkDestroyImage(dev, t.image, nullptr);
-    if (t.own) vkFreeMemory(dev, t.own, nullptr);
+    if (t.own) tFree(dev, t.own, nullptr);
     giveShare(t);
     t = {};
 }

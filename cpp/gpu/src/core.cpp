@@ -5017,6 +5017,7 @@ OwnedAlloc::~OwnedAlloc() {
     Deferred d;
     {
         DeviceLock l(dev->m_);
+        if (std::FILE* f = plog::file(); f && a.id) std::fprintf(f, "D,%llu,%llu,%llu\n", (unsigned long long)a.id, (unsigned long long)plog::frames.load(), (unsigned long long)plog::now()), std::fflush(f);
         if (budget) dev->letGo(a, kNoTableIndex, budget->root(), charged), budget->credit(charged);
         else dev->freeAlloc(a);
     }
@@ -7249,7 +7250,10 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         if (gives) submits_.yield(r.aged);
         parkAt(ParkPoint::Freeing);  // testing: past the submits, its free not yet asked
         const uint64_t before = backend_->releasedHereSoFar();
+        const uint64_t pt0 = plog::now(), pid = r.alloc.id;
+        plog::memNs = 0;
         const Serial s = backend_->free(r.alloc);
+        if (std::FILE* f = plog::file(); f && kind == MemKind::Product && !s) std::fprintf(f, "F,%llu,%llu,%llu,%llu,%llu\n", (unsigned long long)pid, (unsigned long long)plog::frames.load(), (unsigned long long)plog::now(), (unsigned long long)(plog::now() - pt0), (unsigned long long)plog::memNs), std::fflush(f);
         r.after = std::max(r.after, s);
         if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
         // A first ask answered 0 is released in this step on this thread (at once, or, on Metal, at the step's
@@ -8240,6 +8244,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     f->inFlight = true;
     leavingIdle();
     ++framesInFlight_;
+    ++plog::frames;
     c.frame = f;
     c.marks = b->marksLocked();
     if (!c.growing) {
@@ -9938,7 +9943,15 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     for (size_t i = 0; i < p->comps_.size(); ++i) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
     for (const ComponentDesc& c : p->comps_) {
         Allocation a;
+        const uint64_t t0 = plog::now();
+        plog::memNs = 0;
         if (!create(MemKind::Product, c.kind, memoryFor(c.bytes), c.texture, a)) break;
+        if (std::FILE* f = plog::file()) {
+            const uint64_t t1 = plog::now();
+            const TextureFootprint fp = c.kind == SlotKind::Texture ? backend_->footprint(c.texture) : TextureFootprint{a.bytes, 256};
+            std::fprintf(f, "M,%llu,%llu,%llu,%s,%llu,%llu,%llu,%u,%u,%d,%u,%llu,%llu,%zu,%s|%s\n", (unsigned long long)a.id, (unsigned long long)plog::frames.load(), (unsigned long long)t1, c.kind == SlotKind::Texture ? "tex" : c.kind == SlotKind::Bytes ? "buf" : "as",
+                         (unsigned long long)(c.kind == SlotKind::Texture ? textureBytes(c.texture) : c.bytes), (unsigned long long)fp.bytes, (unsigned long long)fp.align, c.texture.width, c.texture.height, int(c.texture.format), c.texture.usage, (unsigned long long)(t1 - t0), (unsigned long long)plog::memNs, p->comps_.size(), p->label_.c_str(), c.label.c_str());
+        }
         made.push_back(a);
     }
     DeviceLock l(m_);
@@ -10011,6 +10024,8 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         while (p->mem.size() < p->comps_.size()) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
         for (size_t i = 0; i < p->comps_.size(); ++i) {  // nothing here throws: each has its owner as it is taken
             (void)kept_.take(MemKind::Product, memoryFor(p->comps_[i].bytes), p->mem[i]->a);
+            if (std::FILE* f = plog::file())
+                std::fprintf(f, "R,%llu,%llu,%llu,%s,%llu,%llu,0,0,0,0,0,0,0,%zu,%s|%s\n", (unsigned long long)p->mem[i]->a.id, (unsigned long long)plog::frames.load(), (unsigned long long)plog::now(), p->comps_[i].kind == SlotKind::Bytes ? "buf" : "as", (unsigned long long)p->comps_[i].bytes, (unsigned long long)p->mem[i]->a.bytes, p->comps_.size(), p->label_.c_str(), p->comps_[i].label.c_str());
             p->mem[i]->budget = b, p->mem[i]->charged = charged(p->comps_[i]);
             p->memIds[i] = nextMemId();
         }

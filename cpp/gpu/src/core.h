@@ -18,12 +18,26 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace palladion::gpu::detail {
+namespace plog {
+inline std::FILE* file() {
+    static std::FILE* f = [] { const char* p = std::getenv("PALLADION_PRODUCT_LOG"); std::FILE* o = p ? std::fopen(p, "a") : nullptr; if (o) std::setvbuf(o, nullptr, _IOFBF, 1 << 16); return o; }();
+    return f;
+}
+inline std::atomic<uint64_t> frames{0};
+inline thread_local uint64_t memNs = 0;  // in the driver's memory calls on this thread
+inline uint64_t now() { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
+struct Timed { uint64_t t = now(); ~Timed() { memNs += now() - t; } };
+}
 
 // Every piece of memory a slot, a stream region, a staging copy or a product component takes is rounded up to this.
 constexpr uint64_t kAlign = 256;
