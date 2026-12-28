@@ -695,25 +695,79 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
 // Nearer than this, px of disc, stands what may hide some of it: not what it lies on.
 float untilOf(Lamp x) { return x.disc[1] + max(0.5 + 0.06 * abs(x.disc[1]), x.before + 0.4); }
 float2 onSegment(float2 a, float2 b, float2 p) { const float2 d = b - a; return a + d * saturate(dot(p - a, d) / max(dot(d, d), 1e-6)); }
-static const uint kOpenTo = 1u << 31u;  // of an entry: nothing stands between the tile and the lamp
-// Whether nothing nearer than `until` may stand before a lamp at `lamp`, of the disc c, for any pixel of a tile of the picture: by the nearest disc of all the cells
-// of the view where a line from it to there can pass, which goes on beyond the pixel to what stands before the focus.
-bool openTo(uint tile, float2 middle, float2 lamp, float c, float until) {
-    Refs* r = refs();
-    Come* come = r->come + tile;
-    const uint n = min(setsIn(come->n), kFew);
-    if ((r->panes & 1u) != 0u && setsIn(r->paneCome[tile].n) != 0u) return false;
-    if (n == 0u || come->its[0].first <= until) return true;
-    float moves = 0.0;
-    for (uint j = 0; j < n && come->its[j].first > until; ++j) moves = max(moves, come->its[j].moves);
-    const float2 way = (lamp - middle) / (abs(c) < 0.5 ? 0.5 : c), a = middle + way * until, b = middle + way * come->its[0].first;
-    const float2 low = min(a, b) - moves - 9.0, high = max(a, b) + moves + 9.0;
-    uint l = 3u;
-    while (l < kLevels - 1u && any(int2(high) >> l > (int2(low) >> l) + 3)) ++l;
-    const int2 from = max(int2(floor(low)) >> l, int2(0)), to = min(int2(floor(high)) >> l, int2(whole() >> l) - 1);
-    if (any(to - from > 7)) return false;
-    [loop] for (int y = from.y; y <= to.y; ++y) [loop] for (int x = from.x; x <= to.x; ++x) if (r->bounds.Load(int3(boundsAt(l) + int2(x, y), 0)).x > until) return false;
+// The lines from a square of the view to a lamp of the disc `c`, px: the square's middle and half of it, and the same of where the lamp is.
+struct ToLamp {
+    float2 middle, half_, lamp, wide;
+    float c;
+    // The square over the view that they pass at the disc d.
+    float2 at(float d, out float2 half) {
+        const float s = d / (abs(c) < 0.5 ? (c < 0.0 ? -0.5 : 0.5) : c);
+        half = half_ * abs(1.0 - s) + wide * abs(s);
+        return middle + (lamp - middle) * s;
+    }
+};
+// The level of the view where these squares of it lie in four cells each way, and those.
+uint cellsOf(float2 low, float2 high, uint most, out int2 from, out int2 to) {
+    const float2 size = max(high - low, 1.0);
+    const uint l = clamp(uint(ceil(log2(max(size.x, size.y) / 3.0))), 1u, most);
+    from = max(int2(floor(low)) >> l, int2(0)); to = min(int2(floor(high)) >> l, int2(whole() >> l) - 1);
+    return l;
+}
+// Whether nothing nearer than the disc `until` is met by any of them. `first`: the nearest that there is; `moves`: how far it goes over the view meanwhile, px.
+// They come from there step by step, and meet what is about as near as they are, or farther: what is nearer they have passed.
+bool openTo(ToLamp to, float first, float until, float moves) {
+    static const uint kSteps = 4u;
+    [loop] for (uint k = 0; k < kSteps; ++k) {
+        const float a = lerp(first, until, float(k) / float(kSteps)), b = lerp(first, until, float(k + 1u) / float(kSteps));
+        float2 ha, hb;
+        const float2 pa = to.at(a, ha), pb = to.at(b, hb);
+        int2 from, last;
+        const uint l = cellsOf(min(pa - ha, pb - hb) - moves - 1.0, max(pa + ha, pb + hb) + moves + 1.0, kLevels - 1u, from, last);
+        if (any(last - from > 7)) return false;
+        const float nearer = max(b - 1.0, until);
+        [loop] for (int y = from.y; y <= last.y; ++y) [loop] for (int x = from.x; x <= last.x; ++x) if (refs()->bounds.Load(int3(boundsAt(l) + int2(x, y), 0)).x > nearer) return false;
+    }
     return true;
+}
+// Whether they all end at a surface nearer than that: from where it lies behind all of them to where it lies before all of them it goes on over the
+// view that they pass. A step in it that is as small as what isn't told of between two things that touch, a lid and its eye, is no gap there; nor is a
+// greater one where all that is known to lie behind it is nearer than that, too.
+bool hiddenFrom(ToLamp to, float until, float moves) {
+    float before = 0.0, behind = 1e9;  // the two discs
+    bool found = false;
+    [loop] for (uint k = 0; k < 7u; ++k) {
+        float2 ha, hb;
+        const float2 pa = to.at(before, ha), pb = found ? to.at(behind, hb) : pa;
+        if (!found) hb = ha;
+        const float2 low = min(pa - ha, pb - hb) - moves - 1.0, high = max(pa + ha, pb + hb) + moves + 1.0;
+        if (any(low < 0.0) || any(high >= float2(lens()->size))) return false;
+        int2 from, last;
+        const uint l = cellsOf(low, high, kLevels - 2u, from, last);
+        if (any(last - from > 7)) return false;
+        float nearest = -1e9, farthest = 1e9, above[8];
+        bool even = true, deep = true;
+        [loop] for (int y = from.y; y <= last.y; ++y) {
+            float beside = 0.0;
+            [loop] for (int x = from.x; x <= last.x; ++x) {
+                const float4 b = refs()->bounds.Load(int3(boundsAt(l) + int2(x, y), 0));
+                nearest = max(nearest, b.x);
+                if (!found) continue;
+                const bool full = refs()->discs.Load(int3(levelAt(l) + int2(x, y), 0)).z > 0.996;
+                farthest = min(farthest, full ? b.y : b.w); deep = deep && b.w > until;
+                const float step = 2.5 + 0.06 * abs(b.y);
+                even = even && full && b.x - b.y < step && (x == from.x || abs(b.y - beside) < step) && (y == from.y || abs(b.y - above[x - from.x]) < step);
+                beside = above[x - from.x] = b.y;
+            }
+        }
+        if (!even && !deep || nearest <= until) return false;
+        if (!found) {
+            found = k > 0u && nearest <= before + 0.1;
+            if (!found) before = nearest; else behind = farthest - 0.05;
+            if (!found && k > 3u) return false;
+        } else if (farthest > behind) return behind > until;
+        else behind = farthest - 0.05;
+    }
+    return false;
 }
 KERNEL
 [numthreads(64, 1, 1)]
@@ -725,7 +779,6 @@ void csLampTiles(uint3 i : SV_DispatchThreadID) {
     const int2 tiles_ = int2(tilesOfPicture());
     const int2 low = clamp(int2(floor((min(min(x.at[0], x.at[1]), x.at[2]) - x.reach - margin) / 16.0)), int2(0), tiles_);
     const int2 high = clamp(int2(floor((max(max(x.at[0], x.at[1]), x.at[2]) + x.reach - margin) / 16.0)), int2(-1), tiles_ - 1);
-    const bool still = length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]) < 32.0;
     uint* heads = lampsOfTiles();
     uint2* nodes = lampEntries();
     [loop] for (int y = low.y; y <= high.y; ++y) [loop] for (int c = low.x; c <= high.x; ++c) {
@@ -737,7 +790,7 @@ void csLampTiles(uint3 i : SV_DispatchThreadID) {
         InterlockedAdd(to_->used, 1u, node);
         if (node >= kLampTiles) return;
         InterlockedExchange(heads[tile], node + 1u, before);
-        nodes[node] = uint2(i.x | (still && openTo(tile, middle, x.at[1], x.disc[1], untilOf(x)) ? kOpenTo : 0u), before);
+        nodes[node] = uint2(i.x, before);
         if (before == 0u) {
             uint to;
             InterlockedAdd(to_->tiles[0], 1u, to);
@@ -1303,7 +1356,7 @@ uint2 pixelOf<let step : uint>(uint list, uint group, uint thread, out uint2 til
 struct Way { float2 px, o, per; float spread, sweeps, eps, near; };
 float sweepsOf(float spread, float moves) { return moves * spread * spread * ((moves > kFar ? 8.0 : 2.0) / kPi); }
 float widthOf(float spread, float sweeps, float c) { return sqrt(spread * spread * c * c + sweeps * abs(c)); }
-struct Met { int2 at; uint l; bool near; float hit, a, end; };
+struct Met { int2 at; uint l; bool near; float hit, a, end, behind; };  // `behind`: with a near part the far one where the line meets that in the same cell too, else 1e9
 Way wayOf(Line n, float spread, float moves, out float in, out float out_) {  // from `in` down to `out_` it lies over the view
     Way w;
     const float2 b = select(abs(n.b) < 1e-3, float2(1e-3), n.b);
@@ -1337,7 +1390,7 @@ bool next(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float gone,
         const float4 x = leaf ? discs.Load(int3(levelAt(l) + at, 0)) : bounds.Load(int3(boundsAt(l) + at, 0)), b = leaf ? x.xxyy : x;
         const bool near = (!leaf || x.z > kLeastShare) && b.x >= end && b.y <= min(c, gone - 2.0 * slack) + slack, far = b.z >= end && b.w <= c + slack;
         if (near || far) {
-            if (leaf) { m = { at, l, near, near ? b.x : b.z, near ? x.z : 1.0, end }; return true; }
+            if (leaf) { m = { at, l, near, near ? b.x : b.z, near ? x.z : 1.0, end, near && far ? b.z : 1e9 }; return true; }
             parent = at; --l; held = l; went = false;
             continue;
         }
@@ -1564,17 +1617,24 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
         Met m;
         for (uint turns = 0; turns < 8u; ++turns) {
             if (!next(discs, bounds, w, c, l, has(its.marks, whom) ? gone : 1e9, stop, m)) { if (c < stop) break; continue; }  // a long way goes on in the next turn
-            float2 on = w.px + w.o * m.hit;
+            float2 on = 0.0;
             bool there = true;
             uint set = its.set;
-            if (several || (its.marks & (its.marks - 1u)) != 0u) {
-                const uint2 of = sets.Load(int3(levelAt(m.l) + m.at, 0));
-                set = m.near ? of.x : of.y;
-                there = any || has(its.marks, set);
-                best.other = best.other || !there;
-                if (there && set != its.set && !bends(set)) there = byItsOwn<step>(set, px, place, about, m, on);
+            [loop] for (uint part = 0; part < 2u; ++part) {  // the cell's near part, and where that goes another way its far one
+                on = w.px + w.o * m.hit;
+                there = true;
+                set = its.set;
+                if (several || (its.marks & (its.marks - 1u)) != 0u) {
+                    const uint2 of = sets.Load(int3(levelAt(m.l) + m.at, 0));
+                    set = m.near ? of.x : of.y;
+                    there = any || has(its.marks, set);
+                    best.other = best.other || !there;
+                    if (there && set != its.set && !bends(set)) there = byItsOwn<step>(set, px, place, about, m, on);
+                }
+                if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, last);
+                if (there || !m.near || m.behind > 1e8) break;
+                m.near = false; m.hit = m.behind; m.a = 1.0;
             }
-            if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, last);
             if (there && m.hit < best.c) break;  // behind what another way has met
             if (there) {
                 best.c = m.hit; best.moves = its.moves; best.a = m.a > 0.98 ? 1.0 : m.a; best.cell = m.at; best.l = m.l; best.near = m.near; best.set = set; best.whose = its.whose; best.steep = length(w.o); best.some = true;
@@ -2282,60 +2342,140 @@ float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float
 }
 // The lens's point from which a pixel sees what is this far aside in a disc of c px.
 float2 pointTo(float2 aside, float c) { const float2 o = aside / (abs(c) < 0.5 ? 0.5 : c); return o / max(length(o), 1.0); }
+// A tile's lamps, so many at a time: first it is asked for all of the tile whether a lamp is open to it or hidden from it, at each moment that is asked
+// for; then for each 4 x 4 pixels, where that is neither; and what is neither there each pixel asks for itself.
+static const uint kLampsAtOnce = 16u, kMoments = 8u;
+groupshared uint groupLamps[kLampsAtOnce], groupHave, groupNext;
+groupshared uint groupMoments[kLampsAtOnce];  // of each: how many, and from bits 8 and 16 on at which it is open and hidden
+groupshared uint groupOf4[kLampsAtOnce * kMoments];  // of those left, one after another: of each 4 x 4 pixels, 16 bits of open and 16 of hidden
+// How often it is asked for: where what stands before the lamp moves it is hidden for a part of the shutter.
+float beforeOf(Come* come, uint poses, float until) {
+    float before = 0.0;
+    for (uint j = 0; j < poses && come->its[j].first > until; ++j) before = max(before, come->its[j].moves);
+    return before;
+}
+float wayOfLamp(Lamp x) { return length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]); }
+uint momentsOf(float before, float way) { return before < 1.0 ? 1u : clamp(uint(ceil(max(before, way) / 3.0)), 1u, kMoments); }
+void lampAtMoment(Lamp x, float t, out float2 at, out float c) {
+    const float on = 2.0 * t;
+    at = on < 1.0 ? lerp(x.at[0], x.at[1], on) : lerp(x.at[1], x.at[2], on - 1.0);
+    c = on < 1.0 ? lerp(x.disc[0], x.disc[1], on) : lerp(x.disc[1], x.disc[2], on - 1.0);
+}
+// Whether a lamp is open to a square of the view at the k-th moment, or, `hides`, hidden from all of it.
+bool saysOf(Lamp x, uint moments, uint k, float2 middle, float half_, Come* come, float before, bool panes, bool hides) {
+    const float until = untilOf(x), first = come->its[0].first;
+    if (first <= until) return !hides && !panes;
+    if (!hides && panes) return false;
+    ToLamp to;
+    float2 low, high;
+    if (moments > 1u) {
+        float2 at;
+        lampAtMoment(x, (float(k) + 0.5) / float(moments), at, to.c);
+        low = high = at;
+    } else {
+        to.c = x.disc[1];
+        low = min(min(x.at[0], x.at[1]), x.at[2]); high = max(max(x.at[0], x.at[1]), x.at[2]);
+    }
+    to.lamp = 0.5 * (low + high); to.wide = 0.5 * (high - low) + x.half_;
+    // Of the square what lies on its disc.
+    const float reach = abs(to.c) + max(x.half_, 0.5 * wayOfLamp(x) / float(moments)) + 1.0;
+    const float2 a = max(middle - half_, low - reach), b = min(middle + half_, high + reach);
+    if (any(a >= b)) return hides;  // nothing does
+    to.middle = 0.5 * (a + b); to.half_ = 0.5 * (b - a);
+    return hides ? hiddenFrom(to, until, before) : openTo(to, first, until, before);
+}
 KERNEL
 [numthreads(16, 16, 1)]
-void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
+void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     Refs* r = refs();
     const uint word = tilesWithLamps()[group.x];
     const uint2 tile = uint2(word & 0xffffu, word >> 16u), at = tile * kTile + in.xy;
-    if (any(at >= lens()->picture)) return;
     const uint index = tileIndex(tile);
-    const uint poses = setsIn(r->come[index].n), groups = groupsIn(r->come[index].n);
-    const float2 px = float2(at) + 0.5 + float(lens()->margin);
+    Come* come = r->come + index;
+    const uint poses = setsIn(come->n), groups = groupsIn(come->n);
+    const bool panes = (r->panes & 1u) != 0u && setsIn(r->paneCome[index].n) != 0u;
+    const float2 px = float2(at) + 0.5 + float(lens()->margin), low = float2(tile * kTile) + float(lens()->margin);
+    const uint block = (in.y >> 2u) * 4u + (in.x >> 2u);
     uint2* nodes = lampEntries();
     float3 sum = 0.0;
-    [loop] for (uint node = lampsOfTiles()[index]; node != 0u;) {
-        const uint2 its = nodes[node - 1u];
-        node = its.y;
-        const Lamp x = *lampAt(its.x & ~kOpenTo);
-        const bool clear = (its.x & kOpenTo) != 0u;
-        const float until = untilOf(x);
-        const float way = length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]);
-        // Where what stands before it moves, it is hidden for a part of the shutter: that is asked at several moments.
-        float before = 0.0;
-        for (uint j = 0; j < poses && !clear && r->come[index].its[j].first > until; ++j) before = max(before, r->come[index].its[j].moves);
-        const uint moments = clamp(uint(ceil(max(before, way) / 3.0)), 1u, 8u);
-        if (before >= 1.0 && moments > 1u) {
-            float share = 0.0;
-            const float half_ = max(x.half_, 0.5 * way / float(moments));
+    if (lane == 0u) groupNext = lampsOfTiles()[index];
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (uint round = 0; round < kLampTiles / kLampsAtOnce; ++round) {
+        if (lane == 0u) {
+            uint n = 0u, node = groupNext;
+            for (; n < kLampsAtOnce && node != 0u; ++n) { const uint2 its = nodes[node - 1u]; node = its.y; groupLamps[n] = its.x; }
+            groupHave = n; groupNext = node;
+        }
+        if (lane < kLampsAtOnce) groupMoments[lane] = 0u;
+        if (lane < kLampsAtOnce * kMoments) groupOf4[lane] = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        const uint have = groupHave;
+        {
+            const uint e = lane >> 4u, k = lane & 7u;
+            if (e < have) {
+                const Lamp x = *lampAt(groupLamps[e]);
+                const float before = beforeOf(come, poses, untilOf(x));
+                const uint moments = momentsOf(before, wayOfLamp(x));
+                if ((lane & 15u) == 0u) InterlockedOr(groupMoments[e], moments);
+                const bool hides = (lane & 8u) != 0u;
+                if (k < moments && saysOf(x, moments, k, low + 8.0, 8.0, come, before, panes, hides)) InterlockedOr(groupMoments[e], 1u << (k + (hides ? 16u : 8u)));
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        uint left[kLampsAtOnce], from[kLampsAtOnce], all = 0u;  // of each lamp the moments that are neither, and which of all of those is its first
+        for (uint e = 0; e < kLampsAtOnce; ++e) {
+            const uint its = groupMoments[e];
+            left[e] = e < have ? (1u << (its & 15u)) - 1u & ~(its >> 8u | its >> 16u) : 0u;
+            from[e] = all; all += countbits(left[e]);
+        }
+        [loop] for (uint task = lane; task < 32u * all; task += 256u) {
+            const uint pair = task >> 5u, of = task & 15u;
+            const bool hides = (task & 16u) != 0u;
+            uint e = 0u;
+            while (e + 1u < have && from[e + 1u] <= pair) ++e;
+            uint k = 0u, bits = left[e];
+            for (uint n = from[e]; n < pair; ++n) bits &= bits - 1u;
+            k = firstbitlow(bits);
+            const Lamp x = *lampAt(groupLamps[e]);
+            const float2 middle = low + float2(of & 3u, of >> 2u) * 4.0 + 2.0;
+            if (saysOf(x, groupMoments[e] & 15u, k, middle, 2.0, come, beforeOf(come, poses, untilOf(x)), panes, hides)) InterlockedOr(groupOf4[pair], 1u << (of + (hides ? 16u : 0u)));
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [loop] for (uint e = 0; e < have; ++e) {
+            const uint its = groupMoments[e], moments = its & 15u;
+            if ((its >> 16u) == (1u << moments) - 1u) continue;
+            const Lamp x = *lampAt(groupLamps[e]);
+            const float until = untilOf(x), way = wayOfLamp(x), cut = cutOf(x), half_ = moments > 1u ? max(x.half_, 0.5 * way / float(moments)) : x.half_;
+            float light = 0.0;
+            uint pair = from[e];
             [loop] for (uint k = 0; k < moments; ++k) {
-                const float t = (float(k) + 0.5) / float(moments), on = 2.0 * t;
-                const float2 from = on < 1.0 ? lerp(x.at[0], x.at[1], on) : lerp(x.at[1], x.at[2], on - 1.0);
-                const float c = on < 1.0 ? lerp(x.disc[0], x.disc[1], on) : lerp(x.disc[1], x.disc[2], on - 1.0), has_ = saturate(0.5 + 0.5 * (abs(c) - length(px - from)) / half_);
-                if (has_ > 0.002) share += has_ * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until, cutOf(x));
-            }
-            sum += x.light * (share / float(moments));
-            continue;
-        }
-        float share = 0.0, t = 0.5, c = x.disc[1];
-        float2 from = x.at[1];
-        if (way < 1.0) share = saturate(0.5 + 0.5 * (abs(c) - length(px - from)) / x.half_);
-        else {
-            float most = 0.0;
-            for (uint e = 0; e < 2u; ++e) {
-                const float size = 0.5 * (abs(x.disc[e]) + abs(x.disc[e + 1u]));
-                for (int k = -2; k < 2; ++k) {
-                    const float2 when = inCircle(x.at[e], x.at[e + 1u], px, size + (0.5 * float(k) + 0.25) * x.half_);
-                    const float has_ = 0.125 * (when.y - when.x);
-                    share += has_;
-                    if (has_ > most) { most = has_; const float on = 0.5 * (when.x + when.y); t = 0.5 * (float(e) + on); from = lerp(x.at[e], x.at[e + 1u], on); c = lerp(x.disc[e], x.disc[e + 1u], on); }
+                bool open = (its >> (8u + k) & 1u) != 0u, hidden = (its >> (16u + k) & 1u) != 0u;
+                if (!open && !hidden) { const uint of4 = groupOf4[pair++]; open = (of4 >> block & 1u) != 0u; hidden = (of4 >> (16u + block) & 1u) != 0u; }
+                if (hidden) continue;
+                float share = 0.0, t = (float(k) + 0.5) / float(moments), c;
+                float2 to;
+                lampAtMoment(x, t, to, c);
+                if (moments > 1u || way < 1.0) share = saturate(0.5 + 0.5 * (abs(c) - length(px - to)) / half_);
+                else {  // what stands before it doesn't move: all of its way at once
+                    float most = 0.0;
+                    for (uint part = 0; part < 2u; ++part) {
+                        const float size = 0.5 * (abs(x.disc[part]) + abs(x.disc[part + 1u]));
+                        for (int j = -2; j < 2; ++j) {
+                            const float2 when = inCircle(x.at[part], x.at[part + 1u], px, size + (0.5 * float(j) + 0.25) * x.half_);
+                            const float has_ = 0.125 * (when.y - when.x);
+                            share += has_;
+                            if (has_ > most) { most = has_; t = 0.5 * (float(part) + 0.5 * (when.x + when.y)); lampAtMoment(x, t, to, c); }
+                        }
+                    }
                 }
+                if (share > 0.002) light += share * (open ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(to - px, c), t, until, cut));
             }
+            sum += x.light * (light / float(moments));
         }
-        if (share <= 0.002) continue;
-        sum += x.light * share * (clear ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until, cutOf(x)));
+        if (groupNext == 0u) break;
+        GroupMemoryBarrierWithGroupSync();
     }
-    written()->glow.Store(at, float4(sum, 0.0));
+    if (all(at < lens()->picture)) written()->glow.Store(at, float4(sum, 0.0));
 }
 
 // ---- together ----

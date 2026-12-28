@@ -86,7 +86,7 @@ struct EdgeKept {
     uint base;  // of the record, in words; ~0: the pool refused it
 };
 EdgeKept* keptOf(EdgeList* list) { return (EdgeKept*)(list + 1); }
-// Their surfaces that none of their samples sees, after their list:
+// Their surfaces that none of their samples sees, and those that are narrower than a pixel in a view that a lens looks through, after their list:
 struct EdgeBorrow {
     uint2 places;  // of the pixel
     uint at;
@@ -95,10 +95,20 @@ struct EdgeBorrow {
     uint draw;
     uint way;      // and its normal in 28 bits
     uint base;
-    uint k;        // which of the pixel's
-    uint own;      // the nearest of the pixel's own samples that sees another surface of the draw, and one, or 0
+    uint k;        // which of the pixel's, three bits; from kBorrowSeen on which of its samples see it, a bit each; and whether it is shaded anew
+    uint own;      // the nearest of the pixel's own samples that sees it, or else another surface of the draw, and one, or 0
 };
 EdgeBorrow* borrowsOf(EdgeList* list) { return (EdgeBorrow*)(list + 1); }
+static const uint kBorrowK = 7u, kBorrowSeen = 4u, kBorrowAnew = 1u << 8u;
+// Those that are shaded anew (edges_shade.slang), after their list:
+struct EdgeAnew {
+    uint borrow;  // which of the borrows
+    uint whose;   // the sample that tells what arrives there: how far its pixel lies aside and two more, three bits each; and which it is
+    int2 aside() { return int2(whose & 7u, whose >> 3u & 7u) - 2; }
+    uint sample() { return whose >> 6u; }
+};
+EdgeAnew anewBy(uint borrow, int2 aside, uint sample) { const uint2 q = uint2(aside + 2); const EdgeAnew it = { borrow, q.x | q.y << 3u | sample << 6u }; return it; }
+EdgeAnew* anewOf(EdgeList* list) { return (EdgeAnew*)(list + 1); }
 
 // The four words of each sample of a pixel that has no record of them: O.r O.g, O.b W, S.r S.g, S.b C (place_picture.slang).
 uint4 wordsOfPixel(float4 ow, float4 s) { return uint4(packHalf2(ow.r, ow.g), packHalf2(ow.b, ow.w), packHalf2(s.r, s.g), packHalf2(s.b, max(-s.a, 0.0))); }

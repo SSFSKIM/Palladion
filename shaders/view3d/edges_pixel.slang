@@ -215,8 +215,50 @@ struct Whose {
     uint4 places[2];
     uint bits;
     uint2 behind;  // the places of what lies behind all
-    uint borrows;  // a bit for each slot whose surface no sample sees, and the last for what lies behind all
+    uint borrows;  // a bit for each slot whose surface no sample sees or that is shaded anew, and the last for what lies behind all
+    uint thin;     // those that are shaded anew
+    uint seen;     // `seen`
 };
+// Whether a surface is narrower than a pixel, or nearly, as a thing's bevel is that lies far off. A sample meets such a one at one height, or
+// passes it by, and where it bends it shows another light at another height: along an edge the samples would show a dotted line, and a lens
+// makes a string of discs of it. So it is shaded anew, at its own places (edges_shade.slang). How wide it is: across the strip of triangles
+// that this one is of, which goes over the one of its two longest sides behind which the surface turns less.
+static const float kNarrow = 1.0;  // px
+float3 flatOf(uint id) {
+    const TriangleRead r = readOf(id);
+    if (!hasSides(r.n.chunk)) return 0.0;
+    const float3 flat = r.place.normal(cross(r.p[1] - r.p[0], r.p[2] - r.p[0]));
+    return flat / max(length(flat), 1e-30);
+}
+bool narrow(int2 p, Slot e) {
+    const TriangleRead r = readOf(e.id);
+    if (!hasSides(r.n.chunk)) return false;
+    const Tri t = over(e.id, r, p);
+    const float all3 = dot(t.a + t.b + t.c, float3(middleOf(e.places), 1.0));
+    // How much of each corner a pixel to the right and one down have more.
+    const float2 to[3] = { t.a.xy / all3, t.b.xy / all3, t.c.xy / all3 };
+    const float3 size = float3(dot(to[0], to[0]), dot(to[1], to[1]), dot(to[2], to[2])) * (kNarrow * kNarrow);
+    if (max(size.x, max(size.y, size.z)) < 1.0) return false;
+    const uint3 next = r.beside.yzx;  // across the side that lies over against each corner
+    const uint first = size.x >= size.y && size.x >= size.z ? 0u : size.y >= size.z ? 1u : 2u;
+    const uint a = (first + 1u) % 3u, b = (first + 2u) % 3u, second = size[a] >= size[b] ? a : b;
+    const float3 way = wayOf(e);
+    const float one = next[first] == e.id ? -1.0 : dot(flatOf(next[first]), way), two = next[second] == e.id ? -1.0 : dot(flatOf(next[second]), way);
+    return size[one <= two ? first : second] >= 1.0;
+}
+uint thinOf(int2 p, Laid a, uint by) {
+    uint thin = 0u;
+    [loop] for (uint j = 0; j < kSlots; ++j) {
+        Slot its = a.e[0];
+        [ForceUnroll] for (uint i = 1; i < kSlots; ++i) if (i == j) its = a.e[i];
+        if (any(its.places != 0u) && its.id != 0u && narrow(p, its)) thin |= 1u << j;
+    }
+    // What a sample beside a narrow one's shows may be a light of both: engine.surfaces takes the two for one where their normals agree.
+    const uint first = thin;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if ((first >> j & 1u) == 0u && (by >> (4u * j) & 15u) != 0u)
+        [ForceUnroll] for (uint i = 0; i < kSlots; ++i) if ((first >> i & 1u) != 0u && (by >> (4u * i) & 15u) != 0u && a.e[i].draw == a.e[j].draw) thin |= 1u << j;
+    return thin;
+}
 Whose whose(int2 p, inout Laid a, Own own) {
     Whose to = {};
     // What none covers is the background's, if a sample round the pixel sees that; else a crack, and the largest's.
@@ -240,20 +282,21 @@ Whose whose(int2 p, inout Laid a, Own own) {
     }
     const uint by = seen(own, a, to.behind);
     if (lacks(own, a, by, to.behind)) return to;
+    to.seen = by;
+    if (g.frame->lens()) to.thin = thinOf(p, a, by);
     uint surface = 1u << 2u | 2u << 4u | 3u << 6u, most = 0u, largest = 0u;
     [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
         const uint2 its = j < kSlots ? a.e[min(j, kSlots - 1u)].places : to.behind;
         const uint n = count2(its), see = by >> (4u * j) & 15u;
         if (n == 0u) continue;
-        if (see == 0u) {
-            to.borrows |= 1u << j;
-            continue;
-        }
+        if (see == 0u || (to.thin >> j & 1u) != 0u) to.borrows |= 1u << j;
+        if (see == 0u) continue;
         const uint first = firstbitlow(see);
         put(to.places, first, its);
         if (n > most) most = n, largest = first;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) if ((see >> s & 1u) != 0u) surface = (surface & ~(3u << (2u * s))) | first << (2u * s);
     }
+    if (countbits(to.borrows) > 5u) to.borrows &= ~(1u << firstbitlow(to.thin));  // the record has no more room, and one of them is seen
     to.bits = surface | largest << kAreaLargest;
     // One surface that all the samples see is as they have it, and so are four that are alike.
     const AreaShares shares = sharesOf(to.places[0], to.places[1], to.bits);
@@ -267,7 +310,7 @@ void list(int2 p, Laid a, Own own, Whose to, uint base, uint n, uint m) {
     const bool refused = bumpRefused(base);  // the frame is drawn again
     if (n < g.frame->pixels) keptOf(g.kept)[n] = { where, base };
     uint4* record = (uint4*)(g.store + (refused ? 0u : base));
-    uint most = 0u, k = 0u, second = 0u;
+    uint most = 0u, k = 0u, second = 0u, by = 0u, unseen = 0u;
     uint4 counts = 0u;
     uint2 of_[5] = { uint2(0u), uint2(0u), uint2(0u), uint2(0u), uint2(0u) }, fifth = 0u, other = 0u;  // of each its draw and one, and its depth
     [loop] for (uint left = to.borrows; left != 0u; left &= left - 1u, ++k) {
@@ -276,28 +319,32 @@ void list(int2 p, Laid a, Own own, Whose to, uint base, uint n, uint m) {
         its.places = to.behind, its.draw = kNone;
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == of) its = a.e[j];
         const uint its_ = count2(its.places);
-        if (k < 4u) counts[k] = its_;
-        else counts.x |= its_ << 8u;
+        const uint see = to.seen >> (4u * of) & 15u;
+        by |= see << (4u * k);
+        if (see == 0u) {
+            if (k < 4u) counts[k] = its_;
+            else counts.x |= its_ << 8u;
+        }
         const float2 middle = middleOf(its.places);
         const uint2 whose_ = uint2(its.draw + 1u, of == kSlots ? 0u : asuint(depthAt(its.z, middle)));
-        [ForceUnroll] for (uint j = 0; j < 5u; ++j) if (j == k) of_[j] = whose_;
-        if (its_ > most) most = its_, fifth = whose_, to.bits = (to.bits & ~(3u << kAreaNearest)) | nearestTo(its.places) << kAreaNearest;
+        [ForceUnroll] for (uint j = 0; j < 5u; ++j) if (j == k && see == 0u) of_[j] = whose_, unseen |= 1u << j;
+        if (see == 0u && its_ > most) most = its_, fifth = whose_, to.bits = (to.bits & ~(3u << kAreaNearest)) | nearestTo(its.places) << kAreaNearest;
         uint same = 0u;
         float least = 1e9;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             const float far = distance(kEdgeSamples[s], middle);
-            if (own.draw[s] == its.draw && far < least) least = far, same = s + 1u;
+            if ((see == 0u ? own.draw[s] == its.draw : (see >> s & 1u) != 0u) && far < least) least = far, same = s + 1u;
         }
-        if (m + k < g.frame->pixels) borrowsOf(g.borrows)[m + k] = { its.places, where, its.id, its.z, its.draw, its.way, base, k, same };
+        if (m + k < g.frame->pixels) borrowsOf(g.borrows)[m + k] = { its.places, where, its.id, its.z, its.draw, its.way, base, k | see << kBorrowSeen | (to.thin >> of & 1u) * kBorrowAnew, same };
     }
     if (refused) return;
     // Which of them lie nearer to the one that is farthest from the largest than to that.
     float far = 0.0;
-    [ForceUnroll] for (uint j = 0; j < 5u; ++j) if (j < k && abs(asfloat(of_[j].y) - asfloat(fifth.y)) > far) far = abs(asfloat(of_[j].y) - asfloat(fifth.y)), other = of_[j];
-    if (far > 0.0) [ForceUnroll] for (uint j = 0; j < 5u; ++j) if (j < k && abs(asfloat(of_[j].y) - asfloat(other.y)) < abs(asfloat(of_[j].y) - asfloat(fifth.y))) second |= 1u << j;
+    [ForceUnroll] for (uint j = 0; j < 5u; ++j) if ((unseen >> j & 1u) != 0u && abs(asfloat(of_[j].y) - asfloat(fifth.y)) > far) far = abs(asfloat(of_[j].y) - asfloat(fifth.y)), other = of_[j];
+    if (far > 0.0) [ForceUnroll] for (uint j = 0; j < 5u; ++j) if ((unseen >> j & 1u) != 0u && abs(asfloat(of_[j].y) - asfloat(other.y)) < abs(asfloat(of_[j].y) - asfloat(fifth.y))) second |= 1u << j;
     to.bits |= second << kAreaSecond;
     record[kAreaPlaces] = to.places[0], record[kAreaPlaces + 1u] = to.places[1];
-    record[kAreaGap] = uint4(counts.x | counts.y << 16u | counts.z << 24u, counts.w, 0u, to.bits);  // for csKeep, which has the lights then
+    record[kAreaGap] = uint4(counts.x | counts.y << 16u | counts.z << 24u, counts.w, by, to.bits);  // for csKeep, which has the lights then
     record[kAreaDraws] = uint4(own.draw[0], own.draw[1], own.draw[2], own.draw[3]) + 1u;
     record[kAreaDepths] = asuint(float4(own.z[0], own.z[1], own.z[2], own.z[3]));
     record[kAreaFifthOf] = uint4(fifth, other), record[kAreaLent] = 0u;

@@ -20,7 +20,7 @@ static const uint kAreaGap = 7u, kAreaNearest = 8u, kHasGap = 1u << 10u;
 // surfaces that lie far apart, a wire and the lamp behind it: then `kAreaAlone` has the light of the darker one, in their form, and the third and
 // the fourth of `kAreaFifthOf` its draw and depth; the word of bits says from kAreaAloneHas on how many of the 64 places it has. The rest is the other's.
 static const uint kAreaDraws = 8u, kAreaDepths = 9u, kAreaFifthOf = 10u, kAreaAlone = 11u, kAreaAloneHas = 11u;
-// While it is made: which of its samples' surfaces has most, which of what none sees goes with the second of the two, five bits; and which lights
+// While it is made: of each of what is lent or shaded anew which samples see it, four bits each, in the third word of kAreaGap; which of its samples' surfaces has most, which of what none sees goes with the second of the two, five bits; and which lights
 // have been lent (view3d/edges_pixel.slang, `list`).
 static const uint kAreaLargest = 11u, kAreaSecond = 13u, kAreaLent = 11u;
 uint placesAlone(uint4* record) { return record[kAreaGap].w >> kAreaAloneHas & 127u; }

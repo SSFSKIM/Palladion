@@ -20,7 +20,7 @@ SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", 
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 # Those that light a surface in light from all round, for frames in which one has something over it or its gloss drawn out
-# (images.slang's SurfaceLayers): CMakeLists.txt and layers_step.cpp list them too.
+# (images.slang's SurfaceLayers): CMakeLists.txt and layers_step.cpp list them too, and edges_shade_lit_layers.
 LAYERED = ["lit_around", "opaque_lit_around", "lit_left_around", "lit_materials_around", "opaque_lit_materials_around", "lit_left_materials_around", "lit_see",
            "lit_around_air", "opaque_lit_around_air", "lit_materials_around_air", "opaque_lit_materials_around_air", "lit_see_air"]
 
@@ -463,9 +463,12 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("sample_layout", pattern + "".join(f"static const uint2 kPlaceQuarter{q} = uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u);\n" for q, m in enumerate(quarters)) + "".join(
         f"static const uint2 kPlace{axis}[7] = {{{', '.join(f'uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u)' for m in (sum(1 << k for k in range(64) if at[k] >> b & 1) for b in range(7)))}}};  // whose position there has bit b\n"
         for axis, at in (("X", xs), ("Y", ys))) + f"static const uint kPlaceAt[64] = {{{', '.join(f'{alone[c]}u' for c in range(64))}}};  // the place in each of a pixel's 64 squares, row after row\n")
-    for name in ("pick", "lend", "keep"):
+    for name in ("pick", "lend", "shade", "keep"):
         emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
     emit("edges_lend_shades", "#define EDGES_SHADES\n" + (here / "edges_lend.slang").read_text())
+    for name, defines in (("images", "#define VIEW_IMAGES\n"), ("lit", "#define EDGES_LIT\n"), ("lit_images", "#define EDGES_LIT\n#define VIEW_IMAGES\n"),
+                          ("lit_layers", "//! targets spirv\n#define VIEW_LAYERS\n#define EDGES_LIT\n#define VIEW_IMAGES\n")):
+        emit(f"edges_shade_{name}", defines + '#include "edges_shade.slang"\n')
     for name, crowded in (("each", ""), ("crowded", "#define EDGES_CROWDED\n")):
         emit(f"edges_{name}", crowded + (here / "edges_pixel.slang").read_text())
     # What a lens sees in polished surfaces (lens_mirrors.slang), with images on them.

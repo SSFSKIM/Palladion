@@ -55,7 +55,7 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint given = 0u;
     float near = 0.0;  // of a view that leaves the air out: its lights keep how near their things are in C's place, and so does the fifth
     [ForceUnroll] for (uint k = 0; k < 5; ++k) {
-        if ((known >> k & 1u) == 0u) continue;
+        if ((known >> k & 1u) == 0u || (told.z >> (4u * k) & 15u) != 0u) continue;
         const Parts v = partsOfWords(lights[k]);
         sent = sent || abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0;
         [ForceUnroll] for (uint j = 0; j < 2; ++j) if ((told.w >> (kAreaSecond + k) & 1u) == j) gather(two[j], v, float(n[k])), has[j] += n[k];
@@ -73,6 +73,9 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (bareLight()) whole.w |= packHalf2(0.0, s0.w);
         [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = whole;
     }
+    // Of those that see one that was shaded anew.
+    [ForceUnroll] for (uint k = 0; k < 5; ++k)
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) if ((known >> k & told.z >> (4u * k + s) & 1u) != 0u) words[s] = lights[k];
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const Parts v = partsOfWords(words[s]);
         sent = sent || (areas.own[s] > 0.0 && abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0);

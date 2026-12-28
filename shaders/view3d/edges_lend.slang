@@ -106,15 +106,16 @@ bool shadedThere(int2 p, uint2 places, uint id, out uint4 words) {
     return true;
 }
 #endif
-// The light of a surface that the pixel's samples don't see, in their form. False where nobody knows it.
-bool lent(int2 p, EdgeBorrow its, bool sky, out uint4 words) {
+// The light of a surface that the pixel's samples don't see, in their form. False where nobody knows it. `by`: whose it is: a pixel round it
+// and its sample, as `among` has them, 96 on the pixel's own, or ~0.
+bool lent(int2 p, EdgeBorrow its, bool sky, out uint4 words, out uint by) {
     const float2 middle = middleOf(its.places);
     uint2 turned = ~0u;
     uint whom = among<0, 8>(p, its, sky, middle, turned);
     if (whom == ~0u) whom = among<8, 16>(p, its, sky, middle, turned);
     if (whom == ~0u) whom = turned.x;
     float4 film = 0.0;
-    words = 0u;
+    words = 0u, by = ~0u;
     bool known = false;
 #ifdef EDGES_SHADES
     if (whom == ~0u) known = shadedThere(p, its.places, sky ? 0u : its.id, words);
@@ -125,6 +126,7 @@ bool lent(int2 p, EdgeBorrow its, bool sky, out uint4 words) {
         const int2 q = whom != ~0u ? p + ringed(whom / 4u) : p;
         const uint s = whom != ~0u ? whom % 4u : its.own - 1u;
         words = storedWords(q, s), film = filmAt(q, s);
+        by = whom != ~0u ? whom : 96u + s;
     }
     const float4 here = filmAt(p, nearestTo(its.places));
     if (any(film != here)) words = filmOver(fromUnder(words, film), here);
@@ -138,10 +140,16 @@ void csLend(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (entry >= min(count, g.frame->pixels)) return;
     const EdgeBorrow its = borrowsOf(g.read)[entry];
     if (its.base == ~0u) return;  // the pool refused its record
-    uint4 words;
-    if (!lent(int2(its.at & 0xffffu, its.at >> 16u), its, its.id == 0u, words)) return;
+    const int2 p = int2(its.at & 0xffffu, its.at >> 16u);
     uint4* record = (uint4*)(g.store + its.base);
-    record[its.k] = words;
-    uint* known = (uint*)(record + kAreaLent);
-    InterlockedOr(known[0], 1u << its.k);
+    uint4 words;
+    uint by = 96u + (max(its.own, 1u) - 1u);
+    if ((its.k >> kBorrowSeen & 15u) != 0u) record[its.k & kBorrowK] = storedWords(p, by & 3u);  // which stays the samples' if it can't be shaded
+    else {
+        if (!lent(p, its, its.id == 0u, words, by)) return;
+        record[its.k & kBorrowK] = words;
+        uint* known = (uint*)(record + kAreaLent);
+        InterlockedOr(known[0], 1u << (its.k & kBorrowK));
+    }
+    if ((its.k & kBorrowAnew) != 0u && by != ~0u) anewOf(g.write)[listed(g.write, 1u, 64u)] = anewBy(entry, by < 96u ? ringed(by / 4u) : int2(0), by & 3u);
 }

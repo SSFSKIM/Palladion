@@ -2848,7 +2848,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       line.colors = {2, {gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
       exec.modules.push_back(line.module), exec.pipelines.push_back(line);
     }
-    images_step::with_images(exec);
+    images_step::with_images(exec, clean ? edge_step::image_modules() : std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>>());
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
   if (pictures_only) {
