@@ -472,6 +472,7 @@ class Preparer {
   SceneEvaluator::Impl& e_;
   ir::Diagnostics& d_;
   bool unmasked_;
+  const SceneEvaluator::Impl* scene_;  // EvaluatorOptions::scene, or null
   const S::Composition* comp_ = nullptr;
   const std::vector<NodeFacts>& facts_ = e_.facts;
   using ProgramKey = std::pair<std::uint32_t, std::vector<std::uint32_t>>;  // parameters and outputs
