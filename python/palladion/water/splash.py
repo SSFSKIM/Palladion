@@ -183,14 +183,15 @@ def _turns(thing) -> bool:
 
 def put(sea, parts: list, looks: list, records: list, clear: bool) -> None:
     """Gives each part's liquid its record and its look; `taken` gives back what it had. What is thin is clear water, unless the sea has a look of its own."""
-    sea.__dict__["_splashed"] = [(liquid.node, liquid.node.liquid, liquid.node.shader, part.thin, part.thin.shader, part.thin.clear) for liquid, part in parts]
+    sea.__dict__["_splashed"] = [(liquid.node, liquid.node.liquid, liquid.node.shader, liquid.node.base("base_color"), part.thin, part.thin.shader, part.thin.clear) for liquid, part in parts]
     for (liquid, part), look, record in zip(parts, looks, records, strict=True):
         if not clear:
             part.thin.shader, part.thin.clear = look, None
         liquid.node.liquid = replace(liquid.node.liquid, sea=record, cell=record.top.axes[0].step)
         liquid.node.shader = look
+        liquid.node.base_color = tuple(sea.node.read("base_color", k) for k in range(3))  # what is seen of it in clear water and in mirrors
 
 
 def taken(sea) -> None:
-    for node, liquid, shader, thin, its, clear in sea.__dict__.pop("_splashed", ()):
-        node.liquid, node.shader, thin.shader, thin.clear = liquid, shader, its, clear
+    for node, liquid, shader, color, thin, its, clear in sea.__dict__.pop("_splashed", ()):
+        node.liquid, node.shader, node.base_color, thin.shader, thin.clear = liquid, shader, color, its, clear

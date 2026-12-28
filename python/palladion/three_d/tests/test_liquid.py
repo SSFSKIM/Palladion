@@ -167,7 +167,10 @@ def test_a_part_of_a_sea_goes_with_what_splashes():
     solver = p.table(fb.LiquidSolver, bake.Solver())
     of = solver.Sea()
     assert solver.FillsLength() == 0 and [of.Wide().X(), of.Wide().Y(), of.Wide().Z()] == [1.5, 1.2, .9] and of.High() > 0
-    assert bake.GivesLength() == 2 and bake.Gives(1) == of.Top()
+    assert bake.GivesLength() == 3 and bake.Gives(1) == of.Top()
+    dark, thin = (p.table(fb.Surface, p.nodes[bake.Gives(k)].Kind()) for k in (0, 2))
+    assert dark.Clear() is None and dark.Shader() != 0xFFFFFFFF, "the sea's own look"
+    assert thin.Clear().Ior() == pytest.approx(1.333) and thin.Clear().Depth() == 1 and thin.Shader() == 0xFFFFFFFF, "what is thin is seen through"
     top = p.table(fb.SampledField, p.nodes[of.Top()].Kind())
     assert [(top.Axes(k).Count(), top.Axes(k).Past(), top.Axes(k).Step()) for k in range(2)] == [(50, fb.Spread.Repeat, .03), (40, fb.Spread.Repeat, .03)]
     assert top.Axes(0).First() == pytest.approx(.015) and top.SampleStep() == bake.Step() and top.Columns(0).Width() == 3
