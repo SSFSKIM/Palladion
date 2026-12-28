@@ -563,6 +563,8 @@ TEST(HardCeiling, IsTheClassesFigureOrTheMeasuredAdapters) {
     EXPECT_EQ(hard_dispatch_ns(kApple, f), 25'000'000u);
     EXPECT_EQ(hard_dispatch_ns(kVulkan, f), 0u);
   }
+  EXPECT_EQ(hard_dispatch_twice_ns(kApple), 150'000'000u);
+  EXPECT_EQ(hard_dispatch_twice_ns(kVulkan), 0u);
   const std::vector<MeasuredCeiling> measured{{"Card B", "1", 40'000'000}, {"Card A", "1", 60'000'000}};
   EXPECT_EQ(hard_dispatch_ns(kVulkan, l4, measured), 60'000'000u) << "another driver than it was measured under";
   EXPECT_EQ(hard_dispatch_ns(kApple, l4, measured), 25'000'000u) << "a measured Vulkan device lifts no apple_tile limit";

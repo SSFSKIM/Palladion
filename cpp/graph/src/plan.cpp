@@ -12,6 +12,20 @@
 
 namespace palladion::graph {
 
+bool Cost::covers_twice() const {
+  bool any = false, all = true;
+  const auto see = [&](const Fs& f) {
+    if (f.value()) (f.covers_twice() ? any : all) = f.covers_twice();
+  };
+  const auto terms = [&](const auto& t) {
+    see(t.fixed), see(t.unit);
+    for (const CountPrice& c : t.counts) see(c.price);
+  };
+  terms(*this);
+  if (provisional) terms(*provisional);
+  return any && all;
+}
+
 namespace {
 
 // ---- Encoding -------------------------------------------------------------------------------------------------
@@ -158,6 +172,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     if (p.cost) {
       o += " cost fs " + std::to_string(p.cost->fixed.value()) + "+" + std::to_string(p.cost->unit.value()) + "/unit";
       for (const auto& [count, price] : p.cost->counts) o += "+" + std::to_string(price.value()) + "/" + count;
+      if (p.cost->covers_twice()) o += " covering twice the time";  // only where claimed
       if (p.cost->dispatches != 1) o += " x" + std::to_string(p.cost->dispatches) + " dispatches";  // only where not 1
       // A Calibrated Cost's swept ranges, its run range and its provisional figure (none on a Provisional one).
       for (const Cost::Range& r : p.cost->swept)

@@ -186,10 +186,8 @@ class Registry : public RegistryContent {
 /// time (exec.h, Cost and CutAxis), 0 holding none: it changes the plan (through the tuning's hash) and no byte.
 void register_graph_tuning(Registry& r);
 
-/// `dispatch_ns`'s default on apple_tile (8 ms) and its ceiling there (25 ms, provisional: a quarter of the shortest
-/// dispatch Metal's watchdog has been seen to end, about 0.09 s, until that early end is diagnosed and graph-check's
-/// timestamp case has run on the mini). Resolution on apple_tile refuses a value of 0 (no bound) or above the ceiling,
-/// by name.
+/// `dispatch_ns`'s default on apple_tile (8 ms) and the most it may be set to there (25 ms, provisional). Resolution on
+/// apple_tile refuses a value of 0 (no bound) or above that, by name.
 inline constexpr std::uint64_t kAppleTileDispatchNs = 8'000'000;
 inline constexpr std::uint64_t kDispatchNsCeiling = 25'000'000;
 
@@ -199,9 +197,19 @@ inline constexpr std::uint64_t kDispatchNsCeiling = 25'000'000;
 /// Instance::over_bound_chunks, the instance print and a named line of Instance::reports); a compute pass above its
 /// class's hard ceiling is refused (Refusal::Kind::DispatchBound), whose remedy is a finer cut axis in the kind (CutAxis).
 /// A render pass has none on any class: it is lowered and reported.
-///   apple_tile: 25 ms, provisional, raised by measurement once rows are fitted. The mini completed 360 of 360 single
-///     dispatches up to about 150 ms; KosmicKrisp (Vulkan on Metal) was fine at 0.2 s and lost the device at 0.5 s; the
-///     earliest watchdog kill seen was about 0.1 s.
+///   apple_tile: 25 ms, provisional, for a price that says nothing of its margin: some lie within a few hundredths of the
+///     time measured, and reads far apart can take 2.3 times theirs (cpp/render/package/src/node.cpp). 150 ms for a price
+///     that covers twice the time (kAppleTileHardDispatchTwiceNs). What is known of when Metal ends a dispatch, all on one
+///     M2 Pro (C12 N2's plan, 2026-12-14):
+///     - The limit is on one dispatch and not on a submission: dispatches of a few ms never failed in submissions of up
+///       to about 0.9 s.
+///     - Single dispatches of up to about 150 ms ended well 360 times of 360, and under API validation all did up to
+///       about 0.5 s; of about 1 s, three in ten were ended. With the shaders validated too, one in 20 was at 0.5 s.
+///       KosmicKrisp (Vulkan on Metal) was fine at 0.2 s, 20 times of 20, and lost the device at 0.5 s.
+///     - It has no fixed length: a dispatch of about 5 s was ended after about 0.1 s of its time, and another time ran to
+///       its end. That 0.1 s was once read as the shortest dispatch that Metal ends, and the 25 ms set from it.
+///     Not covered: a dispatch after a pause, or beside other work on the GPU; 0.5 s and more without validation; other
+///     Apple GPUs; and #341's rare timeouts of short work, unexplained.
 ///   vulkan_core: none. dispatch_ns defaults to 0 there, so the cut checks no bound; no per-dispatch limit is measured
 ///     on the L4, today's lowering never refuses there, and the gate's NVIDIA hosts drive no display; if a
 ///     display-driving Vulkan host ever joins the gate, its ceiling is measured then.
@@ -212,6 +220,14 @@ constexpr std::uint64_t hard_dispatch_ns(gpu::DeviceClass c) {
     case gpu::DeviceClass::VulkanCore: return 0;
   }
   return 0;
+}
+
+/// The hard ceiling of a price that covers twice the time (Cost::Fs::covering_twice), per class, in ns; 0: the class's own
+/// stands. On apple_tile 150 ms, provisional: such a price is at least twice the median lap of every chunk it was timed at,
+/// so that is about 75 ms of the GPU's time, half of the longest dispatch that never failed there.
+inline constexpr std::uint64_t kAppleTileHardDispatchTwiceNs = 150'000'000;
+constexpr std::uint64_t hard_dispatch_twice_ns(gpu::DeviceClass c) {
+  return c == gpu::DeviceClass::AppleTile ? kAppleTileHardDispatchTwiceNs : 0;
 }
 
 /// A Vulkan device whose hard ceiling was measured: the adapter it is named by (DeviceFacts::adapter, exactly), the

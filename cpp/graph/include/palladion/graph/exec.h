@@ -323,13 +323,24 @@ struct Cost {
   struct Fs {
     constexpr Fs() = default;
     static constexpr Fs fs(std::uint64_t v) { return Fs(v); }
+    /// A price that claims to cover twice the time: with the Cost's other terms it comes to at least twice the median lap of every
+    /// chunk it was timed at, the device kept awake and the chunks cut as the engine cuts them. The figures it rests on (the machine,
+    /// the medians, the slowest laps) stand beside it, and whoever changes the kernel times it again. The claim is the term's own: a
+    /// price worked out from this one (fs(price.value() + more)) makes none, until the sum itself has been timed.
+    static constexpr Fs covering_twice(std::uint64_t v) {
+      Fs f(v);
+      f.twice_ = true;
+      return f;
+    }
     constexpr std::uint64_t value() const { return value_; }
+    constexpr bool covers_twice() const { return twice_; }
     bool operator==(const Fs&) const = default;
 
    private:
     // Even .fixed{5} calls an explicit constructor; only the named factory may use it.
     constexpr explicit Fs(std::uint64_t v) : value_(v) {}
     std::uint64_t value_ = 0;
+    bool twice_ = false;
   };
   /// A named count and its price per counted unit, including in the provisional figure.
   struct CountPrice {
@@ -392,6 +403,9 @@ struct Cost {
     bool operator==(const Terms&) const = default;
   };
   std::optional<Terms> provisional;
+  /// Whether every term that charges anything covers twice the time (Fs::covering_twice), `provisional`'s too: one that doesn't
+  /// takes the claim from the whole. Such a pass is held to a longer hard ceiling (hard_ceiling_ps).
+  bool covers_twice() const;
   bool operator==(const Cost&) const = default;
 };
 
@@ -685,6 +699,11 @@ struct Misfit {
                         // no and records nothing
 };
 
+/// The hard ceiling that a pass's single dispatch is held to, in ps, 0 for none: the device's (`hard`, hard_dispatch_ns), or, where its
+/// price covers twice the time (Cost::covers_twice), the longer one of such prices (`twice`, hard_dispatch_twice_ns; 0 for none). The
+/// lowering's refusal and a fit check both ask here.
+std::uint64_t hard_ceiling_ps(const Cost& cost, std::uint64_t hard, std::uint64_t twice);
+
 /// What an executable's check sees (Executable::fits): what is known of the frame before the resolver is asked. It holds
 /// no learned capacity and no demand, so its answer is a function of the frame and the device, the same in every attempt.
 struct FitContext {
@@ -695,12 +714,14 @@ struct FitContext {
   std::uint64_t dispatch_bound_ps = 0;    // as SizeContext's; between it and the ceiling a pass is lowered and reported
   std::uint64_t hard_ceiling_ps = 0;      // the device's hard ceiling (hard_dispatch_ns), in ps; 0: none
   bool by_rows = false;                   // the work would be cut by rows (finest_dispatches)
+  std::uint64_t twice_ceiling_ps = 0;     // of a price that covers twice the time (hard_dispatch_twice_ns); 0: hard_ceiling_ps
   /// The fragment priced for the counts promised: upper bounds of what `sizes` will give, in every attempt. `absent`: the
   /// own slots `sizes` will say this frame has none of (Sizes::absent), or fewer.
   FinestDispatches finest(std::span<const Count> promised, std::span<const std::uint32_t> absent = {}) const {
     return finest_dispatches(fragment, promised, width, height, by_rows, absent);
   }
-  /// Whether no compute pass of it is above the hard ceiling at its finest chunk; the first that is, is recorded.
+  /// Whether no compute pass of it is above its hard ceiling (graph::hard_ceiling_ps) at its finest chunk; the first that is, is
+  /// recorded.
   bool within(std::span<const Count> promised, std::span<const std::uint32_t> absent = {}) const;
   /// Whether a figure of the executable's own is within its own limit; recorded, by the figure's name, where it is not.
   /// Any figure and any limit: work on a device whose class holds no ceiling, or, at a limit of 0, content it is not
