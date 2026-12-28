@@ -7,6 +7,7 @@ pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_render_sky pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter pld_daemon_build)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 pld_test_memory(pld_package_source_test 2 3)
+pld_test(pld_sums_source_test SOURCES tests/sums_test.cpp DEPS pld_package_source pld_render_traced pld_loop_engine)
 pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
@@ -122,3 +123,6 @@ target_link_libraries(pld-mixes PRIVATE pld_package_source pld_exprnodes pld_loo
   pld_coverage2d_node pld_view3d pld_gpu_trace pld_daemon_build)
 target_compile_options(pld-mixes PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 set_target_properties(pld-mixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Once more with no GPU, for what the layer refuses to push.
+pld_pushes_test(pld_materials)
+pld_pushes_test(pld_lines)
