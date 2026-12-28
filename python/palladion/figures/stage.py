@@ -27,7 +27,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
 from palladion.rig import breath, feels, holding, looks
 from palladion.rig.holding import Hands
-from palladion.rig.misses import ReachWarning
+from palladion.rig.misses import LATER, SEEN, ReachWarning
 from palladion.rig.pose import Pose, Way
 from palladion.rig.posed import Posable
 from palladion.rig.reads import NONE3, _script, as_it_begins, at_one_line, current_value, now, on_stage, once, write
@@ -839,6 +839,31 @@ class Figure(Hands, Posable, SpaceHandle):
             if (off := leaning.short(F, name, as_, stands[1], {**stands[0], (name, ("against", as_)): 1.0}, tris)) > SHORT * F._leg:
                 warnings.warn(ReachWarning(f"{self._itself!r}: its {name} stop{'' if name == 'hips' else 's'} {off * size:.2g} short of {goal.at.of!r}, which it is to rest against at {t:g} s: its feet, or its seat, stay where they are, so have it stand or sit nearer" + (", with the edge of that under the elbow" if name.endswith(" elbow") else "")), stacklevel=2)
         return flat
+
+    def _short_of(self, act, only=None) -> dict:
+        """How far each hand and limb stops short of where a pose of an act has it, all else being as it is at this line of the script (`rig.misses`). One that goes on having what it has is there."""
+        F, out, moments = self.plain, {}, sorted(act._poses)
+        ways, late = {**act._stay, **act._ways}, self._late(act._how.get("overlap"))
+        ahead = _Ahead(self, act._poses, act._start, lambda keys: ways)
+        for hand in (*self._controls.hands, *F.chains):
+            goal_of = lambda p: next((c[1][1] for c, v in p.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v == 1), None)  # noqa: B023, E731
+            its = [(t, g) for t in moments if (g := goal_of(act._poses[t])) is not None and not isinstance(g.at, (str, Meets)) and not g.passes]
+            if not its or hand in F.chains and F.chains[hand].limb.stands:
+                continue
+            long = self._arm_reach(hand)
+            for t, g in its:
+                if only is not None and (hand, t) not in only:
+                    continue
+                until = next((u for u in moments if u > t and any(c[0] == hand for c in act._poses[u])), math.inf)
+                offs = []
+                for u in dict.fromkeys((late(hand, t), min(late(hand, t) + LATER, .5 * (late(hand, t) + until)))):
+                    _, S, wants = stands = ahead.then(u)
+                    if hand in wants:
+                        at = F._goes(S, F.chains[hand].limb.bones[-1], F.chains[hand].end)[0] if hand in F.chains else S.matrix(F.card.side(F.card.body["hand"], hand.split(" ")[0]))[0, :3, 3]
+                        offs.append(float(np.linalg.norm(at - np.asarray(wants[hand], float)[0]) * np.linalg.norm(stands.at[0][:, 0])))
+                if offs and min(offs) > SEEN * long:
+                    out[hand, t] = min(offs), long
+        return out
 
     def _hand_in(self, S, hand: str) -> np.ndarray:
         """Where a hand is of a rig that stands so, in the figure's own space."""

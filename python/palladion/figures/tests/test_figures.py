@@ -312,6 +312,7 @@ def test_a_limb_of_any_number_of_joints_gets_there(joints):
     ways = rng.normal(size=(40, 3))
     to = points[0] + ways / np.linalg.norm(ways, axis=1, keepdims=True) * np.linspace(near * 1.001 + 1e-3, long * .9999, 40)[:, None]
     assert np.allclose(end(to)[1], to, atol=1e-6)
+    assert joints < limbs.CURLS or near < .2 * long  # a long one curls up
     R, _ = end(points[-1:])
     if np.ptp(chain.first) >= .5:
         assert np.allclose(np.stack(R), np.eye(3), atol=1e-7)

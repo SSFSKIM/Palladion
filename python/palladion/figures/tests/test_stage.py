@@ -1,5 +1,6 @@
 """A figure in a scene: what the engine works out for it against its plain form, and what a script may do with it."""
 import shutil
+import warnings
 
 import numpy as np
 import pytest
@@ -7,7 +8,9 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import stage, vrm
+from palladion.figures.bones import Row
 from palladion.figures.words import HANDS
+from palladion.rig.misses import ReachWarning
 from palladion.rig.reads import current_value, now
 from palladion.rig.tests.test_figure import girl as drawn_girl
 from palladion.rig.tests.test_figure import values
@@ -1072,3 +1075,26 @@ def test_who_walks_and_takes_in_one_play_has_the_hold_of_where_it_then_stands(fi
         assert np.allclose(p[-1], (-.1, -.35, 1.25), atol=1e-2) and np.linalg.norm(np.diff(p, axis=0), axis=1).max() < .06
     for a, b in zip(*made):
         assert np.allclose(a, b, atol=.03), (a, b)
+
+
+def test_one_moment_of_many_is_as_it_is_by_itself(file):
+    F = P.Figure(file).plain
+    act = F.act({0: {"head": {"turn": .2}}, 1: {"right hand": {"at": (-.2, -.3, 1.2)}, "chest": {"nod": .2}}})
+    t = np.array([0.0, .4, 1.0])
+    many = act.state(t)
+    for k, at in enumerate(t):
+        one, row = act.state(np.array([at])), Row(many, k)
+        assert all(np.allclose(row.matrix(b), one.matrix(b), atol=1e-9) and row.matrix(b).shape == (1, 4, 4) for b in F.rig.bones)
+
+
+@pytest.mark.parametrize("far, says", [(.35, False), (1.6, True)])
+def test_a_hand_that_stops_short_says_so(file, far, says):
+    s, girl, ball = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-.2, -far, 1.1))
+    s.add(girl, ball)
+    with warnings.catch_warnings(record=True) as told:
+        warnings.simplefilter("always", ReachWarning)
+        s.play(P.Act(girl, {.8: {"right hand": {"at": ball}}, 1.6: {"right hand": {"at": "right side"}}}))
+        s.wait(.2)
+        s.to_wire()
+    told = [str(w.message) for w in told if issubclass(w.category, ReachWarning)]
+    assert bool(told) == says and all("'right hand' at 0.8 s stops" in m for m in told)

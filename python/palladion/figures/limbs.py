@@ -10,8 +10,8 @@ from . import turns as T
 from .tape import np
 
 SIDES = ("left", "right")
-#: A limb of so many segments and more, a trunk, a tail, a neck, curls up: as its ends come nearer than so much of its length, it goes over from how it is built to one even round, at most so much of a whole turn.
-CURLS, FROM, ROUND = 5, (.66, .50), .84
+#: A limb of so many segments and more, a trunk, a tail, a neck, curls up: as its ends come nearer than so much of its length, it goes over from how it is built to one even round, at most so much of the one that closes.
+CURLS, FROM, ROUND = 5, (.66, .50), .92
 
 
 @dataclass(frozen=True)
@@ -141,8 +141,9 @@ class Chain:
             self.near = float(abs((self.longs * numpy.exp(1j * numpy.sqrt(self.most) * angles)).sum()))
             self.even = None
             if m >= CURLS:
+                self.round = 2 * ROUND * (m - 1) / m
                 self.even = numpy.sign(angles[0] - angles[-1]) * wide / 2 * (1 - 2 * numpy.arange(m) / (m - 1))
-                self.near = float(abs((self.longs * numpy.exp(2j * numpy.pi * ROUND / wide * self.even)).sum()))
+                self.near = float(abs((self.longs * numpy.exp(1j * numpy.sqrt(self.most) * self.round * self.even)).sum()))
         self.angles, self.long = angles, float(self.longs.sum())
 
     def _curls(self, far):
@@ -165,10 +166,10 @@ class Chain:
             c = (far * far - L[0] ** 2 - L[1] ** 2) / (2 * L[0] * L[1])
             return np.arccos(np.clip(c, -1.0, 1.0)) / abs(float(a[1] - a[0]))
         if self.even is not None:
-            most = most * (1.0 + (2 * ROUND - 1.0) * self._curls(far)) ** 2
+            most = most * (1.0 + (self.round - 1.0) * self._curls(far)) ** 2
         pairs = [(2 * L[i] * L[j], (a[i] - a[j]) ** 2) for i in range(len(a)) for j in range(i) if self.even is not None or abs(a[i] - a[j]) > 1e-9]
         q = (self.long ** 2 - far * far) / sum(k * w / 2 for k, w in pairs)
-        for _ in range(7):
+        for _ in range(7 if self.even is None else 9):
             q = np.clip(q, 1e-12, most)
             s = np.sqrt(q)
             x, y = sum(l * np.cos(b * s) for l, b in zip(L, a)), sum(l * np.sin(b * s) for l, b in zip(L, a))

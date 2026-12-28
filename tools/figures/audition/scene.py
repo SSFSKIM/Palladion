@@ -83,7 +83,7 @@ else:
     poses = {0: {"gaze": view} if who.plain.sees else {}, sets_out - .7: {"gaze": food} if who.plain.sees else {}}
     looks = {"gaze": view} if who.plain.sees else {}
     if takes is not None:
-        poses |= {there + 1.0: {takes: {"at": food, "holds": food}}, there + 2.0: {takes: {"at": mouth or (0, -ahead, .8 * tall)}} | looks, there + 3.6: {takes: {"at": food.get_center(), "holds": None}}, there + 4.4: {takes: None}}
+        poses |= {there + 1.0: {takes: {"at": food, "holds": food}}, there + 2.0: {takes: {"at": mouth or (0, -ahead, .8 * tall)}} | looks, there + 3.0: poses[sets_out - .7], there + 3.6: {takes: {"at": food.get_center(), "holds": None}}, there + 4.4: {takes: None} | looks}
     elif mouth:
         poses |= {there + 1.0: {"head": {"at": food, "with": mouth}}, there + 2.0: {"head": None} | looks}
     begins = there + (3.0 if takes is None else 4.9)
