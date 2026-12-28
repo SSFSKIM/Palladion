@@ -50,6 +50,16 @@ def test_how_much_and_of_what():
     assert P.Liquid(cup(), "juice").clear is None and P.Liquid(cup(), color=P.RED).clear is None
 
 
+def test_what_is_liquid_as_a_whole_need_not_be_added_and_is_not_seen_then():
+    p = poured(P.Liquid(hidden := P.Box(1, 1, 1).shift((0, 0, 2)), whole=True))
+    f = p.table(fb.LiquidSolver, p.of("Bake")[1].Solver()).Fills(0)
+    assert p.nodes[f.Of(0)].TypeName() == b"Box" and hidden.node.visible == 0
+    s = P.Scene()
+    s.add(P.Liquid(block := P.Box(1, 1, 1), whole=True), block)
+    s.wait(1)
+    assert Package(s).of("Bake") and block.node.visible != 0 and len(s._handles) == 2
+
+
 def test_it_comes_out_of_a_tap_that_is_opened_moved_and_turned():
     s, basin = P.Scene(), cup()
     tap = P.Tap((0, 0, .3), radius=.004, speed=.8, open=0)

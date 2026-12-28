@@ -735,7 +735,7 @@ scene.wait(1)
 P.run(scene)
 ```
 
-- **How much:** `level` from 0, the bottom of the hollow, to 1, its brim, or `litres=.3`. The vessel is any closed solid, mesh or model with a hollow that holds it as it stands when the scene begins, a wall and all, not a bare sheet. `P.Liquid(block, whole=True)` is all of the block, which falls as the scene begins: a wave from behind a dam, a drop from a ball. Hide the block itself.
+- **How much:** `level` from 0, the bottom of the hollow, to 1, its brim, or `litres=.3`. The vessel is any closed solid, mesh or model with a hollow that holds it as it stands when the scene begins, a wall and all, not a bare sheet. `P.Liquid(block, whole=True)` is all of the block, which falls as the scene begins: a wave from behind a dam, a drop from a ball. The block itself is seen only if you add it.
 - **`touches`** names all it meets besides, as they move: the glass, the table, the floor. What isn't named lets it through, and what falls past everything is lost far below.
 - **Kinds:** water, tea, coffee, wine, white wine, beer, whisky and oil are clear, syrup and honey clear and thick; milk, cream, juice, ink, blood, chocolate and paint are not. `color=` and `clear=` give another look, `thick=` another thickness, pascal seconds: water .001, honey 8. Thick ones run slowly, pile up and coil.
 - **`finest`** is how small the smallest is that it shows, in metres; a fortieth of its vessel if left out. A thin stream wants three or four of that across it. Half of it takes about ten times as long, so set the shot up with `--draft`.

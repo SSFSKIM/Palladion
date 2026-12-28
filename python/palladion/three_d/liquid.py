@@ -14,8 +14,10 @@ from palladion import expr as X
 from palladion.core import Node, Surface, bakes, invocation, shapes
 from palladion.mobject.frame import is_live
 from palladion.mobject.handle import Mobject
+from palladion.mobject.membership import reachable
 from palladion.mobject.values import fold, is_expr
 from palladion.theme.colors import WHITE
+from palladion.timeline import whole as whole_scene
 
 from .clear import ROUGHNESS, Clear, clear_of
 from .cloth import _nodes
@@ -58,8 +60,8 @@ class Liquid(SurfaceHandle):
     other words of a solid's look work as they do there.
 
     How much of it there is: `level`, from 0, the hollow's bottom, to 1, its brim, .8 if you say nothing; or `litres`. With `whole=True` it has no
-    vessel: all that lies in the skin of the thing is liquid as the scene begins, and falls, `P.Liquid(block, whole=True, touches=floor)`; hide
-    the thing itself then, or leave it as the stone of that shape. Several things in a list are filled each to that level.
+    vessel: all that lies in the skin of the thing is liquid as the scene begins, and falls, `P.Liquid(block, whole=True, touches=floor)`. The
+    thing itself is seen only if you add it to the scene. Several things in a list are filled each to that level.
 
     Or it comes out of a `P.Tap`, for as long as that is open: `P.Liquid(tap, "water", touches=basin)`, `P.Liquid([basin, tap], level=.3, touches=floor)`.
 
@@ -122,7 +124,7 @@ class Liquid(SurfaceHandle):
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)
-        self._filled = first
+        self._filled, self._stuff = first, [t for t in things if isinstance(t, Mobject)] if whole else []
 
     def get_critical_point(self, direction):
         """Of what it fills, the first of several, wherever that goes: nobody knows where the liquid itself will be."""
@@ -136,6 +138,30 @@ class Liquid(SurfaceHandle):
 
     def _points(self) -> np.ndarray:
         return np.zeros((0, 3))
+
+
+class _Stuff:
+    """What is liquid as a scene begins is said by a thing that a script needn't add: it is there, and not seen."""
+
+    @staticmethod
+    def begin(scene) -> None:
+        there = {id(m) for m in reachable([*scene._handles, *scene._timeline_handles()])}
+        for liquid in [m for m in reachable([*scene._handles, *scene._timeline_handles()]) if isinstance(m, Liquid)]:
+            for thing in liquid._stuff:
+                if id(thing) in there or thing.node is not None and thing.node.parent is not None:
+                    continue
+                for n in _nodes(thing):
+                    n.visible = 0.
+                there.add(id(thing))
+                scene._handles.append(thing)
+
+    @staticmethod
+    def place(scene) -> None: ...
+
+    settle = done = place
+
+
+whole_scene.MAKERS.append(_Stuff)
 
 
 def _size(what: str, things) -> float:
