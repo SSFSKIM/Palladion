@@ -13,7 +13,7 @@ from palladion.shader import ShaderMaterial
 from . import forms
 from .forms import Form
 from .mesh import Mesh
-from .modelled import _look, _Modelled, _surfaces
+from .modelled import _Modelled
 
 _SHADER = Path(__file__).parents[1] / "shader" / "weathered.slang"
 _DENSE = 20_000  # triangles from which on a mesh is taken as it is
@@ -74,7 +74,7 @@ class Weathered(_Modelled):
     hollows and runs down from them, dust on what faces up, and nothing on it has one colour or one gloss.
 
     What it is made of: "painted metal", "painted wood", "steel", "rusty iron", "bronze", "copper", "stone", "concrete", "terracotta", "plaster",
-    "wood" (planed and waxed: hands make its edges darker and smoother), "rough wood" (sawn, left outside), "leather" or "plastic". `color` is its own, else one that such a thing has. `wear`, `dirt`, `dust` and `growth` (rust, patina,
+    "wood" (planed and waxed: hands make its edges darker and smoother), "rough wood" (sawn, left outside), "leather" or "plastic". `color` is its own, else one that such a thing has: what colour the solid had is not asked. `wear`, `dirt`, `dust` and `growth` (rust, patina,
     lichen) say how much, from 0, none, to 1; unsaid, as is usual for the kind. `size` is how large the largest patches are, in metres, and
     `seed` lays them otherwise. `under="#b5794a"` and the other colours of the look, `tint`, `rim`, `grime`, `dust_color`, `growth_color`, replace the kind's. It ages
     as the film goes: `crate.animate.set(wear=.9, dirt=.8)`; the rest of its look are fields of its `material`, `crate.material.animate.set(rim="#8a3b1c")`.
@@ -86,16 +86,17 @@ class Weathered(_Modelled):
                  dust_color=None, growth_color=None, roughness: float | None = None, grain=None, **look):
         if kind not in KINDS:
             raise ValueError(f"P.Weathered({kind!r}): one of {', '.join(map(repr, KINDS))}")
-        found = _surfaces(solid) if hasattr(solid, "get_family") else []
-        if len(found) == 1 and found[0] is solid and solid.node.mesh is not None and len(solid.node.mesh[1]) // 3 >= _DENSE and finest is None:
-            placed = forms._placed(solid)
-            p, n, t = forms._drawn(solid, "P.Weathered(...)")
-            points, normals, faces = p @ placed[:3, :3].T + placed[:3, 3], forms.unit(n @ np.linalg.inv(placed[:3, :3])), t
+        found = forms.bodies_of(solid, "P.Weathered(...)") if hasattr(solid, "get_family") else []
+        if len(found) == 1 and found[0][0].node.mesh is not None and len(found[0][0].node.mesh[1]) // 3 >= _DENSE and finest is None:
+            points, normals, faces = forms.drawn(*found[0], "P.Weathered(...)")
             form = forms.of_triangles(points, normals, faces)
         else:
             form = forms.form_of(solid, "P.Weathered(...)")
             step = forms.step_of(form, finest, "P.Weathered", form.size / 260)
             points, faces, normals, _ = forms.meshed(form, step)
+            if not len(faces):
+                forms.refuse("P.Weathered(...): the solid is lost in its mesh", f"a smaller finest= than {step:.2g}")
+            forms.tell_lost(form, step, "P.Weathered(...)")
         wide = form.high - form.low
         s = float(np.prod(np.maximum(wide, .15 * wide.max())) ** (1 / 3))
         edge, hollow, open_ = masks(form, points, normals, min(s, 5 * float(wide.min())))  # of a board its edges, and not all of its front
@@ -127,7 +128,6 @@ class Weathered(_Modelled):
             pith[out] -= (.055 + .5 * wide[out] + .03 * chance[0]) * (1 if seed % 2 else -1)
             pith[side] += .3 * wide[side] * chance[1]
         material = ShaderMaterial(_SHADER, "Weathered", values=dict(values, size=z, grain=tuple(lean), pith=tuple(pith), draw=(int(seed) * 16) & 0xFFFF))
-        look = {k: v for k, v in _look(solid, look).items() if k not in ("roughness", "metalness", "specular", "material", "color", "vertex_colors")}
         Mesh.__init__(self, points, faces, normals=normals, closed=True, color=own if color is None else color, material=material,
                       vertex_colors=np.stack([_shown(edge), _shown(hollow), _shown(open_)], 1), **look)
 
@@ -151,6 +151,4 @@ for _name, _what in dict(wear="How far its edges are rubbed bare, 0 to 1.", dirt
 
 def _shown(v: np.ndarray) -> np.ndarray:
     """A number from 0 to 1 as a colour is written, so that it arrives as it is."""
-    from .modelled import _encoded
-
-    return _encoded(v)
+    return forms.encoded(v)

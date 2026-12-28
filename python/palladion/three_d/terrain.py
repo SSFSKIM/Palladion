@@ -11,7 +11,7 @@ import numpy as np
 
 from palladion.shader import ShaderMaterial
 
-from .forms import compiled, noise
+from .forms import compiled, encoded, noise
 from .mesh import Mesh
 
 _SHADER = Path(__file__).parents[1] / "shader" / "terrain.slang"
@@ -66,12 +66,13 @@ def _over(a, b, x):
 
 
 class _Land:
-    """One lattice of it: places in shares of its longer side, heights in the same."""
+    """One lattice of it: places in shares of its longer side, heights in the same. Water runs on square cells; the shorter side seldom has a
+    whole number of them, and the places are drawn to its true length."""
 
     def __init__(self, wide: float, deep: float, cells: int):
         self.cell = 1 / cells
         self.nx, self.ny = max(8, round(wide * cells)) + 1, max(8, round(deep * cells)) + 1
-        self.x, self.y = np.meshgrid((np.arange(self.nx) - (self.nx - 1) / 2) * self.cell, (np.arange(self.ny) - (self.ny - 1) / 2) * self.cell)
+        self.x, self.y = np.meshgrid(np.linspace(-wide / 2, wide / 2, self.nx), np.linspace(-deep / 2, deep / 2, self.ny))
         self.wide, self.deep = wide, deep
 
     def noise(self, size, kind="soft", by=(0.0, 0.0), **of) -> np.ndarray:
@@ -211,7 +212,7 @@ class Terrain(Mesh):
     without it a five hundredth of the longer side; the stones in the foreground are not in it: strew some."""
 
     def __init__(self, width: float = 100, depth: float = 100, height: float | None = None, kind: str = "mountains", *, rain: float = .7, seed: int = 0, ground=None,
-                 finest: float | None = None, color=None, material=None, roughness: float = .9, **look):
+                 finest: float | None = None, color=None, material=None, roughness: float | None = None, **look):
         if kind not in KINDS:
             raise ValueError(f"P.Terrain(kind={kind!r}): one of {', '.join(map(repr, KINDS))}")
         w, d = float(width), float(depth)
@@ -223,6 +224,12 @@ class Terrain(Mesh):
         cells = 500 if finest is None else round(long / float(finest)) if finest > 0 else 0
         if not 16 <= cells <= _MOST:
             raise ValueError(f"P.Terrain(finest={finest!r}): from {long / _MOST:.3g} to {long / 16:.3g} metres, so that its longer side has 16 to {_MOST} cells")
+        if round(min(w, d) / long * cells) < 8:
+            raise ValueError(f"P.Terrain({width!r}, {depth!r}): its shorter side has to be at least 8 cells wide: finest={min(w, d) / 8:.3g} or less" if
+                             min(w, d) / long * _MOST >= 8 else f"P.Terrain({width!r}, {depth!r}): a strip this narrow is no land that water can shape: "
+                             "a P.ParametricSurface, or a wider one that goes on beyond the picture")
+        if roughness is not None and color is None and material is None:
+            raise ValueError("P.Terrain(roughness=...) goes with color=: its own look says how rough each thing on it is")
         start = None
         if ground is not None:
             def start(land):
@@ -246,35 +253,37 @@ class Terrain(Mesh):
         h = made["height"]
         if ground is not None and height is not None:
             h = h * (float(height) / long / max(np.ptp(h), 1e-12))
-        self._land = np.array([land.x[0, 0] * long, land.y[0, 0] * long]), land.cell * long, h * long
-        gy, gx = np.gradient(h, land.cell)
+        gy, gx = np.gradient(h, land.y[:, 0], land.x[0])
         normals = np.stack([-gx, -gy, np.ones(h.shape)], -1)
         normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
         i = (np.arange(land.ny - 1)[:, None] * land.nx + np.arange(land.nx - 1)).ravel()
         # Each cell in two along the diagonal that bends less, so that no ridge is a saw.
         a, b, c, e = h.ravel()[i], h.ravel()[i + 1], h.ravel()[i + land.nx], h.ravel()[i + land.nx + 1]
         other = (np.abs(b - c) < np.abs(a - e))[:, None]
+        self._land = land.x[0] * long, land.y[:, 0] * long, h * long, other.reshape(land.ny - 1, land.nx - 1)
         faces = np.where(np.tile(other, 6), np.stack([i, i + 1, i + land.nx, i + 1, i + land.nx + 1, i + land.nx], 1),
                          np.stack([i, i + 1, i + land.nx + 1, i, i + land.nx + 1, i + land.nx], 1)).reshape(-1, 3)
         flow = np.clip(np.log(made["flow"]) / np.log(max(made["flow"].max(), 2.0)), 0, 1)
         masks = np.stack([flow, _over(0, 1.2 * land.cell, made["soil"]), _open(land, h)], -1).reshape(-1, 3)
         if material is None and color is None:
-            tall = float(np.ptp(h)) * long
+            tall = max(float(np.ptp(h)), .02) * long  # of what is as good as flat, its layers have a size all the same
             own = {**_LOOK, **KINDS[kind].look}
             own.update(size=long / 9, low=float(h.min() * long) if kind != "island" else 0.0, tall=tall, cell=land.cell * long, draw=(int(seed) * 16) & 0xFFFF)
             material = ShaderMaterial(_SHADER, "Terrain", values=own)
-        from .modelled import _encoded
-
-        look = dict(vertex_colors=_encoded(masks), material=material) if material is not None else dict(color=color, roughness=roughness) | look
+        look = {**(dict(vertex_colors=encoded(masks), material=material) if material is not None else dict(color=color, roughness=.9)),
+                **({} if roughness is None else dict(roughness=roughness)), **look}
         Mesh.__init__(self, np.stack([land.x * long, land.y * long, h * long], -1).reshape(-1, 3), faces, normals=normals.reshape(-1, 3), closed=False, **look)
 
     def __call__(self, x, y):
         """How high it lies at x and y, numbers or arrays, as it was made; at its side where they are beyond it."""
-        (x0, y0), cell, h = self._land
-        u, v = np.clip((np.asarray(x, float) - x0) / cell, 0, h.shape[1] - 1.000001), np.clip((np.asarray(y, float) - y0) / cell, 0, h.shape[0] - 1.000001)
-        i, j = u.astype(int), v.astype(int)
+        xs, ys, h, other = self._land
+        u, v = (np.clip((np.asarray(p, float) - of[0]) / (of[-1] - of[0]) * (len(of) - 1), 0, len(of) - 1) for p, of in ((x, xs), (y, ys)))
+        i, j = np.minimum(u.astype(int), len(xs) - 2), np.minimum(v.astype(int), len(ys) - 2)
         s, t = u - i, v - j
-        found = (h[j, i] * (1 - s) + h[j, i + 1] * s) * (1 - t) + (h[j + 1, i] * (1 - s) + h[j + 1, i + 1] * s) * t
+        a, b, c, e = h[j, i], h[j, i + 1], h[j + 1, i], h[j + 1, i + 1]
+        # On the one of the cell's two triangles that is drawn there.
+        found = np.where(other[j, i], np.where(s + t <= 1, a + s * (b - a) + t * (c - a), e + (1 - s) * (c - e) + (1 - t) * (b - e)),
+                         np.where(s >= t, a + s * (b - a) + t * (e - b), a + t * (c - a) + s * (e - c)))
         return float(found) if np.ndim(found) == 0 else found
 
     def point_at(self, x, y):

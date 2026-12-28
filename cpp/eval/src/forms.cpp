@@ -191,8 +191,8 @@ void tube(std::span<const double> way, std::span<const double> places, std::span
       }
       away[of] = far - radius;
       if (out.empty()) continue;
-      Point way_out = (p - middle) * (1 / std::max(far, 1e-300));
-      if (where > 0 && where < double(pieces)) way_out = way_out - ahead * (more / std::max(dot(ahead, ahead), 1e-300));
+      // Where the distance is least it changes with the place alone: a side that narrows needs nothing more.
+      const Point way_out = (p - middle) * (1 / std::max(far, 1e-300));
       const double size = std::sqrt(std::max(dot(way_out, way_out), 1e-300));
       for (std::size_t c = 0; c < 3; ++c) out[3 * of + c] = way_out[c] / size;
     }

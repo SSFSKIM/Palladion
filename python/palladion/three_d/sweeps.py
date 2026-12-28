@@ -155,16 +155,35 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
     if vary[1]:
         turns = np.abs(np.diff(_over(turn, np.linspace(0, 1, 257), "turn"))).sum()
     at, comes, goes, gone = _stations(line, closed, any(vary), whole / max(_FINE, math.ceil(turns / _TURN)), crease)
+    corner = (comes * goes).sum(1) < math.cos(crease) - 1e-9
+    if not closed:
+        corner[[0, -1]] = False
     share = gone / gone[-1]
+    if any(vary) and corner.any():
+        # At a corner what changes along the way holds still as far as the shape reaches: the mitre is flat, and both sides end on it alike.
+        i = np.nonzero(corner)[0]
+        half = np.arccos(np.clip((comes[i] * goes[i]).sum(1), -1, 1)) / 2
+        wide = max(float(np.linalg.norm(one.points, axis=1).max()) for piece in pieces for one in piece) * float(np.max(_over(size, np.linspace(0, 1, 257), "size")))
+        room = np.diff(np.concatenate([[0], gone[i], gone[-1:]]))
+        reach = np.minimum(1.05 * wide * np.tan(np.minimum(half, 1.5)), .45 * np.minimum(np.where(room[:-1] > 0, room[:-1], np.inf), np.where(room[1:] > 0, room[1:], np.inf)))
+        knots, held = np.stack([gone[i] - reach, gone[i] + reach], 1).ravel(), np.repeat(gone[i], 2)
+        inner = (knots > 0) & (knots < gone[-1])
+        share = np.interp(gone, np.concatenate([[0], knots[inner], gone[-1:]]), np.concatenate([[0], held[inner], gone[-1:]])) / gone[-1]
     s, by = _over(size, share, "size"), _over(turn, share, "turn")
     if not (s >= 0).all() or not (s > 0).any():
         raise ValueError("size: numbers from 0, not all of them 0")
     if closed and (abs(s[-1] - s[0]) > 1e-6 * s.max() or abs(math.remainder(by[-1] - by[0], shapes.TAU)) > 1e-6):
         raise ValueError("a closed way ends as it begins: its size too, and its turn, up to whole turns")
     ups = _ups(at, comes, goes, gone, closed, np.array([0.0, 0.0, 1.0]) if up is None else np.asarray(up, float), up is not None)
-    corner = (comes * goes).sum(1) < math.cos(crease) - 1e-9
-    if not closed:
-        corner[[0, -1]] = False
+    if up is not None and corner.any():
+        # As a mitre joins them, what is up before a corner turns with the way into what is up after it.
+        a, b, u = comes[corner], goes[corner], ups[0][corner]
+        axis, c = np.cross(a, b), (a * b).sum(1)[:, None]
+        met = c * u + np.cross(axis, u) + axis * (axis * u).sum(1)[:, None] / np.maximum(1 + c, 1e-9)
+        if (off := np.linalg.norm(met - ups[1][corner], axis=1)).max() > .02:
+            where = at[np.nonzero(corner)[0][off.argmax()]]
+            raise ValueError(f"at ({', '.join(f'{v:.3g}' for v in where)}) the way turns and climbs in one corner, where two pieces that both keep `up` don't "
+                             "meet: turn on the level and climb a little later, or leave up= out")
     slope = np.gradient(s, gone, edge_order=1) if vary[0] else np.zeros(len(s)), np.gradient(by, gone, edge_order=1) if vary[1] else np.zeros(len(s))
 
     # Each ring once, and twice where the way has a corner: as it comes, and as it goes.
@@ -198,6 +217,7 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
                     over = np.maximum(side * ((p[near] - at[i]) @ plane), 0) / np.maximum(way[near] @ plane, .1)[:, None]
                     p[near] -= side * over[..., None] * way[near][:, None]
                     held[near] += over > 1e-9 * whole
+        p[1:][second[1:]] = p[:-1][second[1:]]  # both sides of a mitre are one ring
         if (held > 1).any() or not closed and held[[0, -1]].any():
             raise Folds(at[ring[np.nonzero((held > 1).any(1) | held.any(1) & ((ring == 0) | (ring == ring[-1])))[0][0]]])  # two corners, or one and an end, are nearer to each other than the shape is wide
         return p, held > 0
@@ -235,11 +255,12 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
             p, held = placed(q)
             # Where the way bends more sharply than the shape is wide its inner side would run back through itself: it stays where it is instead.
             for r, ahead in zip(joins, middle):
-                back = np.minimum((p[r + 1] - p[r]) @ ahead, 0)
-                if back.any():
-                    if -back.min() > .5 * np.ptp(q, 0).max() * s[ring[r]]:
+                back = np.where(held[r] | held[r + 1], 0, np.minimum((p[r + 1] - p[r]) @ ahead, 0))
+                if back.min() < -1e-9 * whole:
+                    fixed = corner[ring[r + 1]] or ring[r + 1] == ring[-1]  # a mitre and an end stay where they are
+                    if fixed or -back.min() > .5 * np.ptp(q, 0).max() * s[ring[r]]:
                         raise Folds(at[ring[r]])
-                    p[r + 1] -= np.where(held[r] | held[r + 1], 0, back)[:, None] * ahead
+                    p[r + 1] -= back[:, None] * ahead
             # As it grows or turns along the way its skin leans.
             lean = slope[0][ring][:, None, None] * q[None] + (s * slope[1])[ring][:, None, None] * np.stack([-q[:, 1], q[:, 0]], 1)[None]
             n = normal[None, :, :1] * right[:, None] + normal[None, :, 1:] * u[:, None] - (lean * normal[None]).sum(2)[..., None] * way[:, None]
@@ -247,8 +268,12 @@ def swept(pieces: list, line: np.ndarray, closed: bool, *, size=1.0, turn=0.0, u
             i = joins[:, None] * m
             a, b = (i + pairs[:, 0]).ravel(), (i + pairs[:, 1]).ravel()
             t = np.stack([a, b + m, b, a, a + m, b + m], -1).reshape(-1, 3)
-            p = p.reshape(-1, 3)
-            parts.append((p, shapes._solid_triangles(p, t), _unit(n.reshape(-1, 3))))
+            p, n, t = p.reshape(-1, 3), _unit(n.reshape(-1, 3)), shapes._solid_triangles(p.reshape(-1, 3), t)
+            face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+            wrong = (face * n[t].sum(1)).sum(1) < 0
+            if (area := np.linalg.norm(face, axis=1))[wrong].sum() > 1e-3 * area.sum():
+                raise Folds(p[t[wrong][area[wrong].argmax(), 0]])
+            parts.append((p, t, n))
             around = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))])
             uvs.append(np.stack([np.repeat(gone[ring], m), np.tile(around, k)], 1))
     return Shape(*join(*parts), np.vstack(uvs), (True, True))

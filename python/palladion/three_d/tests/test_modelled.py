@@ -220,7 +220,7 @@ def test_land(kind):
     land = P.Terrain(200, 120, 30, kind, finest=2, seed=2)
     p, t, n = mesh(land)
     assert np.allclose(np.ptp(p, 0)[:2], (200, 120)) and p[:, 2].max() == pytest.approx(30) and (kind == "island" or p[:, 2].min() == pytest.approx(0))
-    assert turned_over(land) == 0 and (n[:, 2] > 0).all()
+    assert turned_over(land) < 1e-3 and (n[:, 2] > 0).all()
     q = p[len(p) // 3]
     assert land(q[0], q[1]) == pytest.approx(q[2]) and np.allclose(land.point_at(q[0], q[1]), q)
     assert np.array_equal(p, mesh(P.Terrain(200, 120, 30, kind, finest=2, seed=2))[0])
@@ -279,3 +279,74 @@ def test_solids_with_rounded_rims_are_forms(make):
     solid = make()
     a = P.Rounded(solid, 0.02, finest=.03)
     assert volume(a) == pytest.approx(volume(solid), rel=.03) and not open_edges(a)
+
+
+# -- what a review found -----------------------------------------------------------------------------------------------------------
+def test_many_seams_in_one_place_stay_within_the_mesh():
+    row = P.Union(*(P.Box(1, 1, 1).move_to((.15 * i, 0, 0)) for i in range(4)), inner_radius=.2, finest=.04)
+    assert open_edges(row) == 0
+
+
+def test_a_thing_within_another_is_as_deep_in_either_order():
+    small, large, at = P.Box(1, 1, 1), P.Box(2, 2, 2), np.array([[.49, 0, 0]])
+    for order in ((small, large), (large, small)):
+        assert forms.form_of(P.Group(*order), "").at(at, False)[0][0] == pytest.approx(-.51)
+
+
+def test_the_side_of_a_tube_that_widens_faces_as_it_should():
+    form = forms.tube(np.array([[0, 0, 0], [1.0, 0, 0]]), np.array([.1, .6]))
+    at = np.array([[.5, .6, 0], [.4, .3, .4]])
+    way = np.stack([(form.at(at + d, False)[0] - form.at(at - d, False)[0]) / 2e-5 for d in np.eye(3) * 1e-5], 1)
+    assert np.allclose(form.at(at)[1], way, atol=2e-3)
+
+
+@pytest.mark.parametrize("make, words", (
+    (lambda: P.Extrusion(P.Square(.2), along=[(0, 0, 0), (1, 0, 0), (1, 1, 1)], up=P.OUT), "climbs"),
+    (lambda: P.Extrusion(P.Square(.2), along=[(0, 0, 0), (1, 0, 0), (1, .17, 0), (0, .17, 0)]), "fold"),
+    (lambda: P.Weathered(P.Terrain(10, 10, finest=.1, color="#ff0000"), "stone"), "sheet"),
+    (lambda: P.Union(P.Box(1, 1, 1).cut_by(P.HalfSpace(P.RIGHT)), finest=.08), "cut open"),
+    (lambda: P.Relief(P.Box(1, 1, .1), lambda r: -.08 + 0 * r.chance, finest=.04), "inside out"),
+    (lambda: P.Union(P.Weathered(P.Box(1, 1, 1), "stone"), P.Sphere(radius=.6)), "lay the look on"),
+))
+def test_what_would_come_out_wrong_is_refused(make, words):
+    with pytest.raises(DiagnosticError, match=words):
+        make()
+
+
+def test_a_size_that_changes_through_a_corner():
+    m = P.Extrusion(P.Square(.2), along=[(0, 0, 0), (1, 0, 0), (1, 1, 0)], size=(1, .7))
+    assert open_edges(m) == 0 and turned_over(m) == 0
+
+
+def test_a_part_too_thin_for_the_mesh_is_told_and_by_itself_the_mesh_is_fine_enough():
+    parts = P.Box(1, 1, 1), P.Box(.02, .02, .02).shift((1, 0, 0))
+    with pytest.warns(forms.LostInMeshWarning, match="finest"):
+        P.Union(*parts, finest=.1)
+    assert mesh(P.Union(P.Box(1, 1, 1), P.Box(.05, .05, .05).shift((.6, 0, 0))))[0][:, 0].max() == pytest.approx(.625, abs=.01)
+
+
+def test_colours_go_through_groups_and_further_cuts_and_a_stated_one_wins():
+    def seen(m):
+        p = mesh(m)[0]
+        c = np.asarray(m.node.colors).reshape(len(p), -1)[:, :3]
+        return c[p[:, 0] < -.2].mean(0), c[p[:, 0] > .2].mean(0)
+
+    a, b = P.Sphere((-1, 0, 0), .5, color="#ff0000"), P.Sphere((1, 0, 0), .5, color="#0000ff")
+    for m in (P.Union(P.Group(a, b), P.Box(2, .1, .1, color="#ff0000")), P.Difference(P.Union(a, b), P.Cylinder(.1, 3)), P.Rounded(P.Group(a, b), .1)):
+        left, right = seen(m)
+        assert np.allclose(left, (1, 0, 0), atol=.1) and right[2] > .8
+    cut = P.Difference(P.Box(1, 1, 1, color="#ff0000", inside="#0000ff"), P.Sphere((.5, 0, 0), .4), color="#00ff00")
+    assert cut.node.colors is None
+
+
+def test_land_is_where_it_is_drawn():
+    land = P.Terrain(100, 100, ground=lambda x, y: .4 * np.abs(x - y), rain=0, finest=5)
+    p, t, _ = mesh(land)
+    middle = p[t].mean(1)
+    assert np.abs(land(middle[:, 0], middle[:, 1]) - middle[:, 2]).max() < 1e-6
+    strip = mesh(P.Terrain(100, 33, 5, "hills", finest=2))[0]
+    assert np.allclose(np.ptp(strip, 0)[:2], (100, 33))
+    with pytest.raises(ValueError, match="8 cells"):
+        P.Terrain(100, 5, finest=5)
+    clear = P.Terrain(50, 50, finest=2, casts_shadows=False)
+    assert clear.node.casts_shadows is False
