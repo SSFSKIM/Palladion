@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from typing import Callable, Mapping
 
-from .places import is_place
+from .places import is_place, is_rest
 from .skeleton import SIDES, Skeleton
 
 #: A limb takes so many seconds, and so many more for each radian, or length of the limb, that its end goes: no more than `MOST` of them count.
@@ -53,7 +53,7 @@ def takes(of: Skeleton, keys: Mapping[float, Mapping], start: Mapping, at_rest: 
             was[c] = v
         turns: dict[str, float] = {}  # how far a limb's joints take its end between them
         for (name, what), d in moved.items():
-            if name not in chain or name in carries:
+            if name not in chain or name in carries or is_rest(what):
                 continue
             if is_place(what):
                 x, y = (moved.get((name, k), 0.0) for k in ("at x", "at y"))
@@ -67,6 +67,8 @@ def takes(of: Skeleton, keys: Mapping[float, Mapping], start: Mapping, at_rest: 
 
     def long(c, t: float) -> float:
         name = c[0]
+        if is_rest(c[1]):  # the body takes it there
+            return BODY
         if name not in chain or c[1] == "view":  # all that turns to another side takes one time, so that a foot that is turned back by as much as the figure turns stands
             return OTHER
         if name in carries or of.parent[name] is None:

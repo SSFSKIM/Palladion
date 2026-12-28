@@ -1,5 +1,5 @@
 """A hand or a foot that is told to be where its limb does not reach: it goes nearly straight towards it and stops, and no still says that this was not
-meant. So an act says it, by the hand, the moment and how far off it is.
+meant. So an act says it, by the hand, the moment and how far off it is, and so it does of a part that is told to rest on what it doesn't come to (`against`).
 
 What an act takes a hand to is known only as the film goes, for a cup may come nearer while the arm goes out. It is looked at twice, with all else as it is
 before the act's play and as it is after that (`Act._starts_here`, `Act._has_played`), and said where the hand falls short by both."""
@@ -46,7 +46,17 @@ def misses(act, only: Mapping | None = None) -> dict:
             off = min((_off(figure, hand, ways, u) for u in dict.fromkeys((t, min(t + LATER, .5 * (t + until))))), key=lambda o: o[0])
             if off[0] > SEEN * off[1]:
                 out[hand, t] = off
+    for name in dict.fromkeys(c[0] for p in act._poses.values() for c, v in p.items() if c[1] == "rests" and v == 1):
+        for t in (t for t in moments if act._poses[t].get((name, "rests")) == 1 and (only is None or (name, t) in only)):
+            far, long = figure._short_of(name, _instead(figure, ways, t))
+            if far > SEEN * long:
+                out[name, t] = far, long
     return out
+
+
+def _instead(figure, ways: Mapping, t: float) -> dict:
+    """What the figure's values are at a second of an act."""
+    return {figure._said[k].node.read("value", 0).owner: float(w(np.array([t]))[0]) for k, w in ways.items() if k in figure._said}
 
 
 def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
@@ -58,8 +68,7 @@ def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
     turn, part = node.read("angle"), figure._reaching(hand).get("part", (0.0, 0.0))
     c, d = X.cos(turn), X.sin(turn)
     at = [node.read("translation", i) + v for i, v in enumerate((c * part[0] - d * part[1], d * part[0] + c * part[1]))]
-    instead = {figure._said[k].node.read("value", 0).owner: float(w(np.array([t]))[0]) for k, w in ways.items() if k in figure._said}
-    x, y, tx, ty, much, a, b, m, n = now([*at, *to, much, *world], "where a hand is", instead=instead).tolist()
+    x, y, tx, ty, much, a, b, m, n = now([*at, *to, much, *world], "where a hand is", instead=_instead(figure, ways, t)).tolist()
     figure._unsettled = unsettled
     long = sum(math.hypot(*s.bone(j)) for j in (hand, s.parent[hand]))
     dx, dy = tx - x, ty - y
@@ -69,14 +78,17 @@ def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
 def warn(act, found: Mapping) -> None:
     from palladion.timeline.presence import _site
 
-    who, says = act._rig._itself, []
+    who, says, its = act._rig._itself, [], None
     for (hand, t), (off, long) in found.items():
-        says.append(f"{hand!r} at {t:g} s stops {off:.2g} short of its place ({off / long:.0%} of its limb)")
+        if act._poses[t].get((hand, "rests")) == 1:
+            says.append(f"{hand!r} at {t:g} s stops {off:.2g} short of what it is against ({off / long:.0%} of its legs): from so far it doesn't lean there")
+        else:
+            its = its or hand
+            says.append(f"{hand!r} at {t:g} s stops {off:.2g} short of its place ({off / long:.0%} of its limb)")
     if says:
-        its = next(iter(found))[0]
         warnings.warn_explicit(ReachWarning(
-            f"{who!r}: {'; '.join(says)}. Take the figure nearer, lean it or shift its hips, or have the thing go by the hand, "
-            f"`figure[{its!r}].live.get_center()`"), ReachWarning, *_site(act))
+            f"{who!r}: {'; '.join(says)}. Take the figure nearer, lean it or shift its hips" + (f", or have the thing go by the hand, `figure[{its!r}].live.get_center()`" if its else "")),
+            ReachWarning, *_site(act))
 
 
 __all__ = ["ReachWarning", "misses", "warn"]

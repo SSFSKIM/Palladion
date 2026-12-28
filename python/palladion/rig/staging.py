@@ -882,6 +882,12 @@ class Stages:
         """How much is seen of what goes sideways in the plane in which it is posed, with what hangs from a joint."""
         return self.skeleton.profile * self._faces(self._frame_of(j))[0]
 
+    def _gone_as_seen(self) -> tuple | None:
+        """What keeps how far it has gone over the paper, of one that poses turn: it goes to where it is turned just then; and how far on its feet alone."""
+        if self._went is None and (TURN, "view") in self._said:
+            self._went = self._own(Pair()), self._own(Pair())
+        return self._went
+
     def _seen_from(self, placed: Mapping[str, Placed], at: Sequence, put) -> dict:
         """Where the joints are seen that are at `placed` in the plane in which the figure is posed, and has gone `at` in it."""
         s, v = self.skeleton, self._views
@@ -893,10 +899,8 @@ class Stages:
             self._among(frame).write(self, view=turn)
         sine, cosine = self._faces(())
         gone = at
-        if (TURN, "view") in self._said:  # it goes to where it is turned just then
-            if self._went is None:
-                self._went = self._own(Pair()), self._own(Pair())
-            went, had = (t.node for t in self._went)
+        if (TURN, "view") in self._said:
+            went, had = (t.node for t in self._gone_as_seen())
             on = s.profile * (at[0] - had.read("value", 0))
             step = Stepped(lambda dt: [(went, lambda n: (n.value[0] + on * sine, n.value[1] - DOWN * on * cosine)), (had, lambda n: (at[0], 0.0))])
             went._stepped = had._stepped = step

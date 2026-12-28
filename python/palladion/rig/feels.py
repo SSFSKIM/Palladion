@@ -280,6 +280,7 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
     out_begins: dict = {}
     moments = sorted(plain)
     said = {t: _taken(plain[t]) for t in moments}
+    felt: dict = {}  # what it feels since the last word for it
     leaves = lambda t: begins.get(t, t)  # noqa: E731
     changes = [leaves(t) for t in moments if said[t][0]]
 
@@ -325,13 +326,16 @@ def spelled(plain: Mapping[float, dict], begins: Mapping, start: Mapping, pose: 
                     if breathes:
                         plain[t] |= {c: 1.0 for c in _PACE if c not in plain[t]}
                         by_itself(t, 0.0)
-                    feels_ = breathes = False
+                    feels_, breathes, felt = False, False, {}
             if more.get("swallows"):
                 swallow(leaves(t), more["swallows"])
             if "trembles" in more:
                 goes(("trembles",), [(max(leaves(t) - .2, 0.0), None), (max(t, .1), more["trembles"])])
             continue
         h, hides = how(mix), min(max(more.get("hides", 0.0), 0.0), 1.0)
+        if mix == felt:  # nothing strikes it: more of what it feels already shows, or less
+            h = replace(h, flash=0.0, stares=0.0, takes=.6 * h.takes)
+        felt = mix
         feels_, breathes = True, not any(c[0] == breath.BREATH for c in plain[t])
         by_itself(leaves(t), float(breathes))
         face = dict(pose({"face": mix}))

@@ -28,10 +28,10 @@ from palladion.mobject.vmobject import VMobject
 from palladion.timeline.presence import _read_targets
 
 from .bend import Bendable, four_of, widths_cut
-from .edge import Edge
+from .edge import Edge, may_be_ears
 from .ending import CAME, ENDS, Ending, ended, ending
 from .face import LOWER, OPENING, OPENS, Run
-from .form import Form, Turn, _none
+from .form import Form, Turn, _none, _one
 from .head import MOST, POSES, Does, Face, _line, _ring
 from .meets import Returning, in_order, rows
 from .neck import UnderJaw
@@ -84,7 +84,8 @@ class Own:
                 drawings.setdefault(drawn.part, []).append((h, drawn, M, t))
         # All of a drawing counts or nothing, as all of it goes one way.
         if them := [a for of in drawings.values() if stand is None or not face._is_body(np.concatenate([drawn.points for _, drawn, *_ in of])) for a in of]:
-            self.edge = Edge(them, self.form, face._hair() if alone else ())
+            hair, skin_ = face._hair(), max(them, key=lambda a: float(np.prod(np.ptp(a[1].points, axis=0))))[0]
+            self.edge = Edge(them, self.form, hair if alone else (), may_be_ears(hair, skin_, self.form))
             self._sit(face._in_sight, edged := self.form.edged(self.edge.deep))
         else:
             edged = self.form.edged(lambda q: np.broadcast_to((1.0, 0.0), (len(q), 2)))
@@ -558,7 +559,7 @@ class View:
         if self.face._lips is not None:
             return Swung(*self._chin(self.own.opening.moves(Swung(0.0, 0.0, low, up))), low, up)
         down = self.features.jaw(pose)
-        if tall != 1 and not _none(down):
+        if not _one(tall) and not _none(down):
             down = down * tall
         if _none(down) or _none(roll):
             return Swung(0.0, fold(-1.0 * X.lift(down)), low, up)

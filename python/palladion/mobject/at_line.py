@@ -602,6 +602,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.timeline.mapped import _apart, _numbers, _Some
     from palladion.timeline.presence import _subtree
 
+    from .animate import NODE_ONLY
     from .spin import lie_flat
 
     if name == "set_value" and isinstance(h, DecimalNumber):  # it goes by its tracker
@@ -668,12 +669,18 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
             setattr(x, name, args[0])
         else:
             getattr(x.always if always else x, name)(*args, **kwargs)
+    # What a figure draws goes by values of its own, which each copy has again: placed as a whole, it is its own node that goes by the value.
+    figures = [x for x in families[0] if getattr(x, "_SAYS_ITS_SHAPE", False)] if name in NODE_ONLY else []
+    drawn = {id(m) for x in figures for m in x.get_family()} - {*map(id, figures)}
     for a, b in zip(*families[1:], strict=True) if holders else ():
         if a.node is not None:
             _hold_points(a, b, h, name)
     pairs, seen = [], set()
     for real, a, b in zip(*inside, strict=True):
-        if real.node is None:
+        if real.node is None or id(real) in drawn:
+            continue
+        if any(real is x for x in figures):
+            pairs.append((real, real.node, a.node, b.node))
             continue
         trees = [_subtree(x.node) for x in (real, a, b)]
         if len({len(t) for t in trees}) > 1:
@@ -720,7 +727,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
                                           else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
-    item._unknown, item._unplaced = unknown, kept
+    item._unknown, item._unplaced, item._figures = unknown, kept, figures
     if holders:
         item._over_others = frozenset(id(real.node) for real, a, _ in zip(*inside, strict=True)
                                       if real.node is not None and not _same_points(real, a))

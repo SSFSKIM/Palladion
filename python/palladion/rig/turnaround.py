@@ -33,7 +33,8 @@ from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
 from .drawn import One
-from .face import ACROSS, AHEAD
+from .edge import NEAR, fair
+from .face import ACROSS, AHEAD, CORNERS
 from .form import Turn, leaning
 from .head import ASLANT, LAGS, Acting, Does, Face, Spot, held_to
 from .meets import Lies, Painted, Whole, drawn_back, met, out_of_sight, painted, returning, toward
@@ -42,7 +43,7 @@ from .points import Place
 from .reads import Pair, held, hold, place_of, write
 from .skeleton import SIDES, _list
 from .spring import Spring
-from .twins import back, large, onto, pairs
+from .twins import Along, back, large, nearest, onto, pairs
 from .uncovers import drawn, uncovers
 from .view import Beside, Kept, Own, View, from_there
 
@@ -277,14 +278,14 @@ class Head(Acting):
         return tuple(node.read("value", i) if isinstance(v, X.Expr) else v for i, v in enumerate(values))
 
     def _write_out(self) -> None:
-        turn, look, blink, *_ = self._decide()
+        turn, look, blink, _, opens, _ = self._decide()
         yaw, pitch, roll = turn[:3]
         (yaw, pitch), (roll, blink) = self._kept("turn", yaw, pitch), self._kept("tilt", roll, blink)
         own, from_ = Turn(yaw, pitch, roll), (0.0, 0.0)  # what hangs on it and the body come after its own turn: the camera swings nothing
         if self._seen_from is not None:
             (yaw, pitch, roll, *_), from_ = self._as_seen(own)
             (yaw, pitch), (roll,) = self._kept("seen", yaw, pitch), self._kept("seen tilt", roll)
-        pose = {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}
+        pose = self._shapes()
         round_, = self._kept("round", X.mod(yaw + math.pi, 2 * math.pi) - math.pi if isinstance(yaw, X.Expr) else _round(yaw))
         # The one whose side is nearest, the same for all of a frame's exposure.
         which = self._edges[-1][1] if self._edges else 0.0
@@ -316,10 +317,12 @@ class Head(Acting):
                 return Turn(turn.yaw + s.other_way(aside), turn.pitch + up, turn.roll + s.other_way(tilt), turn.x + x, turn.y + y)
 
             v._unsettled = False
-            does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), self._tall[i],
+            does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), fold(opens * self._tall[i]),
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if whole and s.shoulders else s.other_way(stands[1])))
             v._as.seen_from = s.other_way(from_[0]), from_[1]
-            v._as.lay(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
+            its = {(s.own(part), s.own_shape(what)): w for (part, what), w in pose.items()}
+            v._choose(its, does.blink)
+            v._as.lay(does, its, later)
             doing.append(does)
         for s, much, does in zip(self._sides, near, doing):
             s.view._as.bend_features()
@@ -363,6 +366,10 @@ class Head(Acting):
 
     def _nearness(self, row: np.ndarray, yaw):
         return X.sampled(X.SampledTable(-math.pi, math.pi, row[:, None]), yaw, 0) if isinstance(yaw, X.Expr) else float(np.interp(yaw, ROUND, row))
+
+    def _nearest_to(self, yaw: float) -> Face:
+        """The view that one sees of the head turned so."""
+        return self.views[int(next((v for edge, v in reversed(self._edges) if _round(yaw) >= edge), self._edges[-1][1] if self._edges else 0))]
 
     def _goes_over(self, yaw) -> None:
         """Which change of view the head is in, and how far that is: twice its number, and 0 to 1 from the view before it to the one after; -1 in none.
@@ -445,6 +452,10 @@ class _Seen(NamedTuple):
         """What the view calls a feature: a mirrored one's left eye is the head's right one."""
         side, _, rest = name.partition(" ")
         return f"{SIDES[1 - SIDES.index(side)]} {rest}" if self.way < 0 and side in SIDES else name
+
+    def own_shape(self, what: tuple) -> tuple:
+        """And a shape of one: a mirrored one's left corner of the mouth is the head's right one."""
+        return (what[0], self.own(what[1])) if what[1] in CORNERS else what
 
     @property
     def shoulders(self) -> bool:
@@ -548,8 +559,11 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
     paths = {k: {what: [(how, n, (lies[k][how], h, shape)) for how in lies[k] if _part(how) == what for n, (h, shape, *_) in enumerate(seen[k].view._as.art[how])
                         if not seen[k].view._inside(h)] for what in ("head", "hair")} for k in (i, j)}
     twins = {k: {what: pairs(*([p for *_, p in paths[n][what]] for n in (k, other)), LIKE * float(seen[k].view.form.radii[0])) for what in paths[k]} for k, other in ((i, j), (j, i))}
+    # An ear on the far side goes in behind the cheek, however far over the head it lies.
+    skins = {k: _skin(paths[k]["head"]) for k in (i, j)}
+    aside = {k: {what: [] if skins[k] is None else _ears_there(ears[k], paths[k], what, twins[k][what], skins[k]) for what in paths[k]} for k in (i, j)}
     # What both draw by itself goes from the one to the other by itself, and the rest is laid on the rest without it.
-    own = {id(paths[k][what][n][2][1]) for k in twins for what, them in twins[k].items() for n in them}
+    own = {id(paths[k][what][n][2][1]) for k in twins for what, them in twins[k].items() for n in (*them, *aside[k][what])}
     parts = {k: {what: [(lies[k][how], seen_(k, what, p)) for how, p in shown[k] if _part(how) == what and id(p.h) not in own] for what in PARTS} for k in (i, j)}
     both = [what for what in PARTS if parts[i][what] and parts[j][what]]
     if (nose := _nose(seen, lies, parts, i, j)) is not None:
@@ -571,7 +585,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                     those = [(lies[k][how], p) for h, p in shown[k] if h == how]
                     whole = any(p.use is not None for _, p in those)  # what has a picture in it goes as one, else each path by itself
                     hidden = drawn_back(head.half(painted(those), way), head.laid.outline) if whole else None
-                    on = [min((h for h in lies[n] if _part(h) == "head"), key=lambda h: (h[2] == "body", abs(h[0] - 1), h[2] is not None)) for n in (k, other)]
+                    on = [_skin_of(lies[n]) for n in (k, other)]
                     skins = [lies[n][h] for n, h in zip((k, other), on)]
                     out[k == i][how] = goes, _ = returning(lies[k][how], skins, head, way, about, hidden), ((False, how), (False, on[0]), (True, on[1]))
                     if not whole:
@@ -598,11 +612,21 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                 by = nth, lie, lies[other][there], *own.onto(its)
                 goes.put(*by)
                 puts[k, (how, nth)] = goes, *by
-            for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
+            for n, by in onto([p for *_, p in paths[k][what]], {*twins[k][what], *aside[k][what]}, founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
                 if what == "hair":
                     out[k == i][how][0].goes.add(nth)
+    if (head := founds["head"]) is not None:
+        for k, other, way in ((i, j, 1), (j, i, -1)):
+            for how, nth, (lie, _, shape) in (paths[k][what][n] for what, them in aside[k].items() for n in them):
+                (_, _, (on, *_)), (goes, ((_, there), *_)) = paths[k]["head"][skins[k]], out[k == i][how]
+                behind = on.there(ears[k].flat(shape.points))
+                if (like := twins[k]["head"].get(skins[k])) is not None:  # the skin goes by itself, and its edge with it
+                    to = Along((mine := like[0]).line, (mine.line + mine.along(like[1])[0]) / 2)(behind)
+                else:
+                    to = nearest(head.laid.outline, head.half(behind, way))
+                goes.comes(nth, shape.points, lie, lies[other][there], to, head, way)
     # What lies behind the cheek in the one and before it in the other comes out from behind it.
     if both := [((i, paths[i][what][n][:2]), (j, paths[j][what][m][:2])) for what, them in twins[i].items() for n, (*_, m) in them.items()]:
         alike, order = {key: n for n, pair in enumerate(both) for key in pair}, {i: [], j: []}
@@ -657,13 +681,37 @@ def _tip(s: _Seen, painted: Sequence[Painted]) -> np.ndarray | None:
     return np.array([x + (end - x) * max(out) / 60, out[max(out)]])
 
 
+def _skin_of(lies: Mapping[tuple, Lies]) -> tuple:
+    """In which way what lies on the head itself is bent."""
+    return min((h for h in lies if _part(h) == "head"), key=lambda h: (h[2] == "body", abs(h[0] - 1), h[2] is not None))
+
+
+def _skin(them: Sequence) -> int | None:
+    """Which of the drawings on a head is that of its skin: the largest on the head itself. Hair that lies close may be larger."""
+    own = [n for n, (how, *_) in enumerate(them) if how == (1.0, False, None)]
+    return own[large([them[n][2] for n in own])] if own else None
+
+
+def _ears_there(ear, paths: Mapping[str, Sequence], what: str, both: Mapping, skin: int) -> list[int]:
+    """Which of the drawings of a view, of those that the next one has nothing like, are the `ear` that goes out of sight there: over the skin, or as far out as its hair, and what is
+    drawn on that. An ear under the head's own drawing goes in behind it whole (`edge.Ear.out`)."""
+    if ear is None:
+        return []
+    them = [n for n, (_, _, (_, _, shape)) in enumerate(paths[what]) if n not in both and (what == "hair" or n > skin) and ear.holds(shape.points)]
+    if what == "hair":
+        box = {n: np.r_[(p := paths[what][n][2][2].points).min(0), -p.max(0)] for n in them}
+        ears = [n for n in them if fair(paths[what][n][2][1], paths["head"][skin][2][1])]
+        them = [n for n in them if any((box[n] >= box[m]).all() for m in ears)]
+    return them
+
+
 def _far_ear(s: _Seen, way: int):
     """The ear that goes out of sight behind the cheek as the head turns on, `way` 1 to positive x; None where a view has none there."""
     return None if s.its.edge is None else s.its.edge.ears.get(way * s.way)
 
 
 def _part(how: tuple) -> str:
-    return "stiff" if isinstance(how[2], tuple) else "behind" if how[1] else "hair" if how[0] > 1.1 else "head"
+    return "stiff" if isinstance(how[2], tuple) else "behind" if how[1] else "hair" if how[0] > NEAR else "head"
 
 
 def _shown(view: Face) -> list[tuple]:
@@ -744,7 +792,9 @@ def _check(views, body, back) -> None:
         raise ValueError("back: the same neck and shoulders as `body`, drawn from behind: `P.Head(front, side, behind, body=bust, back=from_behind, collar=...)`")
     if odd := next((v for v in views if not isinstance(v, Face)), None):
         raise TypeError(f"a head is made of `P.Face`s, one for each side it is drawn from, not of {odd!r}")
+    own = {part: tuple(n for n in dict.fromkeys(n for v in views for n in v.features.drawings[part]) if any(n in v._own_marks.get(part, ()) for v in views)) for v in views for part in v._own_marks}
     for i, v in enumerate(views):
+        v.features.wear({part: names for part, names in own.items() if part in v._own_marks}, also=own)
         v._alone()
         if v._body is not None:
             raise ValueError("the body is the head's, the same under every view: `P.Head(front, side, body=bust, collar=...)`")

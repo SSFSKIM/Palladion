@@ -36,6 +36,7 @@ class Follows(ManimAnimation):
         self._sets, self.target_mobject, self._comes_out_as, self._method = sets, now, pairs, method
         self._notes: dict = {}  # id of a node -> what `mobject.together.follows` noted of what it draws
 
+    _figures = ()  # those of the family that are placed whole, and draw what their own values say
     _unplaced = ()  # the axes on which it goes by where it stands, which the script does not know
     _over_others = frozenset()  # the ids of nodes whose copies stand over other points: they lay in a layer when copied
 
