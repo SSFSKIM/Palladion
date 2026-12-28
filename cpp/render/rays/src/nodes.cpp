@@ -31,7 +31,7 @@ struct PlacePush {
   std::uint32_t count, pad = 0;
 };
 struct CopiesPush {
-  std::uint64_t of, rows, structures, records;
+  std::uint64_t of, rows, structures, records, required;
   std::uint32_t absent, count;
 };
 struct CornersPush {
@@ -681,7 +681,12 @@ void record(RecordContext& c) {
 
 namespace whole {
 
-enum Slot : std::uint32_t { PlacedAt, Named, Records, Scratch };
+struct Required {
+  std::uint64_t words;
+  std::uint32_t first, width;
+};
+static_assert(sizeof(Required) == 16);
+enum Slot : std::uint32_t { PlacedAt, Named, Records, Scratch, Numbers };
 enum Pass : std::uint32_t { Name, Place, Build };
 
 gpu::StructureDesc description(const Node& n) {
@@ -707,6 +712,9 @@ Fragment plan(const NodeShape& n, const PlanContext& pc) {
                    {use(SlotRef::own(PlacedAt), Read, kernel), use(SlotRef::own(Named), Read, kernel), use(SlotRef::own(Records), Write, kernel)}),
               pass("scene_rays.build", kBuild, std::move(build))};
   for (std::uint32_t k = 0; k < n.inputs[1].size(); ++k) f.passes[Place].uses.push_back(use(SlotRef::input(1, std::int32_t(k)), Read, kernel));  // no two alike
+  f.slots.push_back({"numbers", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  f.passes[Place].table = Numbers;
+  f.passes[Place].uses.push_back(use(SlotRef::own(Numbers), Read, kernel));
   f.passes[Place].cost = cost(pc.device_class, "instances");
   return f;
 }
@@ -726,6 +734,8 @@ Sizes sizes(const SizeContext& c) {
     if (c.dispatch_limit && (std::uint64_t(most) + kGroup - 1) / kGroup > c.dispatch_limit)
       throw std::invalid_argument("rays: a table of " + std::to_string(most) + " rows, past what one dispatch places");
     s.slots = {copies_at(k) + k.copies.size() * sizeof(CopiesOf), k.structures.size() * 8, k.instances * c.device->facts().rays.instanceBytes, z.build};
+    s.slots.push_back(k.required.size() * sizeof(Required));
+    if (k.required.empty()) s.absent.push_back(Numbers);
     s.counts = {{.name = "instances", .total = k.instances}};
   });
 }
@@ -767,9 +777,20 @@ void record(RecordContext& c) {
       p.records = e->address(at(2));
       p.count = std::uint32_t(k.placed.size());
       if (p.count) e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
+      std::uint64_t required = 0;
+      if (!k.required.empty()) {
+        const TableRow table = c.table(*e);
+        if (table.bytes.empty()) return;
+        required = table.address;
+        for (std::size_t j = 0; j < k.required.size(); ++j) {
+          const auto& r = k.required[j];
+          const Required entry{e->address(c.uses[3 + r.work][0]), r.word, r.width};
+          std::memcpy(table.bytes.data() + j * sizeof entry, &entry, sizeof entry);
+        }
+      }
       for (std::size_t j = 0, end; j < k.copies.size(); j = end) {  // those that share their places at once
         for (end = j + 1; end < k.copies.size() && k.copies[end].first == k.copies[j].first;) ++end;
-        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), p.structures, p.records, c.device.facts().rays.absentInstances, std::uint32_t(end - j)};
+        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), p.structures, p.records, required, c.device.facts().rays.absentInstances, std::uint32_t(end - j)};
         e->dispatch(c.pipelines[1], &q, sizeof q, (k.copies[j].rows + kGroup - 1) / kGroup);
       }
       break;

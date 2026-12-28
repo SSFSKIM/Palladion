@@ -313,10 +313,20 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       const rows::Layout l = rows::layout_of(*c.places);
       if (!l.rows || !mesh) continue;
       name();
-      const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
-      if (work == out->works.size()) out->works.push_back(c.places);
+      const auto input = [&](const auto& rows) {
+        const auto at = std::ranges::find(out->works, rows->hash, [](const auto& w) { return w->hash; });
+        const auto index = std::uint32_t(at - out->works.begin());
+        if (at == out->works.end()) out->works.push_back(rows);
+        return index;
+      };
+      const std::uint32_t work = input(c.places);
+      // An off-camera caster cannot use the culled copies of the view. Read the same row products instead.
+      const bool tests = c.numbers && c.requires_numbers();
+      const auto numbers = tests ? input(c.numbers) : 0u;
+      const auto values = tests ? rows::layout_of(*c.numbers) : rows::Layout{};
+      if (tests && (values.rows != l.rows || values.words > UINT32_MAX)) throw std::length_error("rays: the copies' numbers do not fit their rows");
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
-      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
+      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size()), step(m, values.steps)}; };
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
         std::uint32_t mask = 0;
@@ -327,6 +337,18 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
         p.rows = l.rows, p.child = c.child, p.work = work;
+        if (tests) {
+          const auto& plan = c.numbers->ask->plan;
+          p.begin = std::uint32_t(out->required.size());
+          for (const auto& param : c.params) {
+            if (!param.required_at_hit()) continue;
+            const auto width = plan.values.at(plan.wanted.at(param.value)).width;
+            const auto word = values.kept.at(param.value) + param.component + std::uint64_t(now[3]) * l.rows * width;
+            if (param.component >= width || out->required.size() >= UINT32_MAX) throw std::length_error("rays: invalid required component of a copy");
+            out->required.push_back({numbers, std::uint32_t(word), width});
+            ++p.count;
+          }
+        }
         p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
       }
@@ -420,10 +442,15 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     n.hash = e.done();
   }
   // Which structure of which part each place in `structures` is, and then every instance.
-  scene::Encoder e("palladion.rays.placed.v1");
+  scene::Encoder e(out->copies.empty() ? "palladion.rays.placed.v1" : "palladion.rays.placed.v2");
   e.u64(out->structures.size());
   for (const Casters::Structure& s : out->structures) e.u32(s.part).u32(s.ordinal);
   e.u64(out->placed.size()).raw(out->placed.data(), out->placed.size() * sizeof(Placed));
+  if (!out->copies.empty()) {
+    e.count(out->required);
+    for (const Required& r : out->required) e.u32(r.work).u32(r.word).u32(r.width);
+    e.count(out->works).count(out->copies);
+  }
   for (const auto& w : out->works) e.hash(w->hash);
   for (const CopiesOf& c : out->copies) e.raw(&c, sizeof c);
   out->key = e.done();

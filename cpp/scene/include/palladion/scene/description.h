@@ -664,6 +664,7 @@ struct Copied {
     std::uint32_t word = 0, value = 0, component = 0;
     At at = At::Opening;
     std::uint32_t bare = 0;
+    bool required_at_hit() const { return at == At::Hit && !bare; }
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
@@ -1346,7 +1347,7 @@ bool lit(const Scene3& s);
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
 /// each layer in the world from back to front, each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
-/// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
+/// Whether the copies of a draw move or come and go over the shutter otherwise than with the draw's own model, so that no one matrix says where its
 /// surface went; not of one that is no copy.
 bool rows_move(const Draw3& d);
 /// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change,
