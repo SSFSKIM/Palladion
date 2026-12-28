@@ -597,7 +597,7 @@ class Rig(Elbows, DrawnHands, Drapes, Breathes, InPicture, Stages, Feels, Sees, 
             raise ValueError(f"round: what lies on {chain!r} bends at {_list(names[1:-1])}: give one number, or {len(names) - 2} of them")
         asked = None if round is None else tuple(np.broadcast_to(np.asarray(round, float), (len(names) - 2,)).tolist())
         drawn, had = [d for _, d in paths] + [d for _, of in sets for d in of], self._laid.get(key := (chain, asked) if own is None else (chain, asked, st.name, own))
-        takes = _Takes.of(Chain([rest(j) for j in names], round=round), names, drawn, chain.startswith(SIDES) or st is not None and names[-1].startswith(SIDES))
+        takes = _Takes.of(Chain([rest(j) for j in names], round=round), names, drawn, chain.startswith(SIDES) or st is not None and names[-1].startswith(SIDES), len(names) < len(self._along(chain)))
         before, all_sets = ([], sets) if had is None else (had.paths, [*had.sets, *sets])
         if had is None or not had.takes.does(takes):
             takes = takes if had is None else had.takes.and_(takes)
@@ -927,6 +927,10 @@ class Rig(Elbows, DrawnHands, Drapes, Breathes, InPicture, Stages, Feels, Sees, 
         if not real._unsettled and real._gives_way() and real._holds != real._bears():
             real._unsettled = True  # what it holds has come to go by the figure since, or no longer does
         super()._hand_over()
+
+    def _settle(self) -> None:
+        super()._settle()
+        self._settles_others()
 
     def _write_out(self) -> None:
         """The joints follow what has been said of the figure so far."""
@@ -1489,7 +1493,8 @@ class _Takes:
     edges: tuple[tuple[float, float], ...]  #: how far to the left and to the right the drawings themselves go there
 
     @staticmethod
-    def of(plain: Chain, names: Sequence[str], laid: Sequence[_Drawn], limb: bool) -> "_Takes":
+    def of(plain: Chain, names: Sequence[str], laid: Sequence[_Drawn], limb: bool, foot: bool = False) -> "_Takes":
+        """`foot`: past the last joint there is a foot (`Stages._to_foot`), which turns about that however short it is there."""
         bends = tuple(j.split()[-1] in HINGES and plain.asked is None for j in names[1:])
         near = [NEAR * min(plain.lengths[k:k + 2]) if on else h for k, (on, h) in enumerate(zip(bends, [*plain.round, .5 * plain.lengths[-1]]))]
         wide, edges, past = {False: np.zeros(len(near)), True: np.zeros(len(near))}, np.zeros((len(near), 2)), 0.0
@@ -1512,7 +1517,7 @@ class _Takes:
                 for i, side in enumerate((1, -1)):
                     far = np.maximum(side * d[here], 0)
                     edges[k, i] = max(edges[k, i], min((far[part == b].max() for b in np.unique(part)), default=0.0))
-        return _Takes(tuple(wide[False]), tuple(wide[True]), past if limb and past > END * plain.lengths[-1] else 0.0, bends, tuple(map(tuple, edges.tolist())))
+        return _Takes(tuple(wide[False]), tuple(wide[True]), past if limb and past > (.02 if foot else END) * plain.lengths[-1] else 0.0, bends, tuple(map(tuple, edges.tolist())))
 
     @property
     def across(self) -> tuple[float, ...]:

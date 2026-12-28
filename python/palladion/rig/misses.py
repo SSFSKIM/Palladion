@@ -58,13 +58,13 @@ def misses(act, only: Mapping | None = None) -> dict:
                 out[hand, t] = off
     for name in dict.fromkeys(c[0] for p in act._poses.values() for c, v in p.items() if c[1] == "rests" and v == 1):
         for t in (t for t in moments if act._poses[t].get((name, "rests")) == 1 and (only is None or (name, t) in only)):
-            far, long = figure._short_of(name, _instead(figure, ways, t) | act._beside(t))
+            far, long = figure._short_of(name, instead(figure, ways, t) | act._beside(t))
             if far > SEEN * long:
                 out[name, t] = Short(far, long)
     return out
 
 
-def _instead(figure, ways: Mapping, t: float) -> dict:
+def instead(figure, ways: Mapping, t: float) -> dict:
     """What the figure's values are at a second of an act."""
     return {figure._said[k].node.read("value", 0).owner: float(w(np.array([t]))[0]) for k, w in ways.items() if k in figure._said}
 
@@ -80,11 +80,11 @@ class _Looks:
     def off(self, figure, hand: str, ways: Mapping, t: float) -> Short:
         """How far a hand is off at a second."""
         if not self.act.__dict__.get("_others"):
-            return Short(*_far(figure, *_placed(figure, hand), _instead(figure, ways, t)))
+            return Short(*_far(figure, *_placed(figure, hand), instead(figure, ways, t)))
         values = _placed(figure, hand)
         state, seconds, of = _script(), self.act._how["when"].seconds(t), _by_what(values[0])
         with state.meanwhile(seconds, {*of}) if self.edits else contextlib.nullcontext([]) as moves:
-            got = _far(figure, *values, _instead(figure, ways, t) | self.act._beside(t))
+            got = _far(figure, *values, instead(figure, ways, t) | self.act._beside(t))
         moved = {id(h.node) for h in state.with_updaters()} & {*of} or any(h == hand for h, _ in figure._on_held)  # or goes with another hand
         return Short(*got, self.all_known and "unknown" not in moves and not moved)
 
@@ -117,9 +117,9 @@ def _placed(figure, hand: str) -> tuple:
     return [*at, *to[-2:], much, *world], long
 
 
-def _far(figure, values, long: float, instead: Mapping) -> tuple[float, float]:
+def _far(figure, values, long: float, said: Mapping) -> tuple[float, float]:
     """How far a hand is from where it is told to be, and the length of its limb, in the scene's units."""
-    x, y, tx, ty, much, a, b, m, n = now(values, "where a hand is", instead=instead).tolist()
+    x, y, tx, ty, much, a, b, m, n = now(values, "where a hand is", instead=said).tolist()
     dx, dy = tx - x, ty - y
     return much * math.hypot(a * dx + m * dy, b * dx + n * dy), long * math.sqrt(abs(a * n - b * m))
 

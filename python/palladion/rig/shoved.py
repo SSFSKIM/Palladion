@@ -85,8 +85,10 @@ class Shoved:
         was, self.bare = self.bare, True
         try:
             them = [p for p in self.pushers.values()]
-            v = now([x for p in them for x in (p.deep, p.there)], f"how far {self.thing()!r} has gone", instead=instead).reshape(-1, 2) if them else ()
-            return [(p, float(d), t > THERE) for p, (d, t) in zip(them, v)]
+            what = f"how far {self.thing()!r} has gone"
+            there = [bool(t > THERE) for t in now([p.there for p in them], what, instead=instead)] if them else []
+            deep = iter(now([p.deep for p, on in zip(them, there) if on], what, instead=instead) if any(there) else ())  # which takes long, all of the figure's pose
+            return [(p, float(next(deep)) if on else 0.0, on) for p, on in zip(them, there)]
         finally:
             self.bare = was
 
@@ -153,10 +155,10 @@ def comes_past(act) -> None:
     them = figure.__dict__.get("_shoves")
     if not them:
         return
-    from .misses import _instead
+    from .misses import instead
 
     times = np.linspace(0.0, act.seconds, max(math.ceil(act.seconds * RATE), 1) + 1)
-    stands = [_instead(figure, act._ways, float(t)) for t in times]
+    stands = [instead(figure, act._ways, float(t)) for t in times]
     for of in them.values():
         of.passes(stands)
 
