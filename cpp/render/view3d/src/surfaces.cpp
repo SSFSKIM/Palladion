@@ -96,9 +96,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 // What a node of engine.surfaces.front looks for.
 template <class Context>
-bool glass_of(const Context& c) { return c.nodes.front()->params.back().u != 0; }
+U class_of(const Context& c) { return c.nodes.front()->params.back().u; }
 template <class Context>
-ChunkRange front_of(const Context& c) { return data_of(c.frame).front(glass_of(c)); }
+ChunkRange front_of(const Context& c) { return data_of(c.frame).front(class_of(c)); }
 
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
@@ -149,9 +149,9 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
       if (leaves_out(of)) return id_step::record_under(c, pipelines, c.pipelines[4], of == Of::Behind ? std::optional(c.nodes.front()->params.back().f[0]) : std::nullopt);
       if (given(*c.nodes.front(), of == Of::Front)) {
         const auto over = c.pipelines.first(own).last(3);
-        return id_step::record_over(c, {over[0], over[1], over[0]}, glass_of(c));
+        return id_step::record_over(c, {over[0], over[1], over[0]}, class_of(c));
       }
-      return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
+      return id_step::record(c, pipelines, of == Of::Front ? std::optional(class_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
@@ -172,7 +172,7 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
     const U bits = f.triangle_ids().bits;
     from = front_of(c).count ? (front_of(c).first << bits) + 1 : UINT32_MAX;
     using Kind = DrawList::Copied::Kind;
-    copies = f.front_copies(glass_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(glass_of(c) ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
+    copies = f.front_copies(class_of(c)) ? ((f.chunk_count() + Copies::of_frame(c.frame, f).head.first_chunk[U(class_of(c) == kFrontGlass ? Kind::Glass : Kind::Fading)]) << bits) + 1 : UINT32_MAX;
   }
   const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
@@ -207,6 +207,12 @@ std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
   return out;
 }
 
+static double box_reach(const regions::Box& b) {
+  double out = 0;
+  for (int k = 0; k < 3; ++k) out = std::max({out, std::abs(double(b.lo[k])), std::abs(double(b.hi[k]))});
+  return out;
+}
+
 std::vector<float> draw_starts(const FrameData& f, const SurfaceCamera& c, U step) {
   constexpr double kBits = 4. / (1 << 23), kAside = .1;  // surfaces.slang's rayBegins has the second
   const scene::Scene3& s = *f.source->scene3;
@@ -229,7 +235,7 @@ std::vector<float> draw_starts(const FrameData& f, const SurfaceCamera& c, U ste
       away += off * off;
     }
     const bool unknown = d.kind != scene::Draw3::Kind::Mesh || d.copied;
-    if (worth > kAside * c.pixel * (c.perspective == 0 ? 1 : unknown ? 0 : std::sqrt(away))) of[i] = float(worth), some = true;
+    if (worth > kAside * c.pixel * (c.perspective == 0 ? 1 : unknown ? 0 : std::sqrt(away))) of[i] = float(reaches(d, box_reach(local)) >= kFarReaching ? -worth : worth), some = true;
   });
   if (!some) of.clear();
   return of;
@@ -240,7 +246,9 @@ std::vector<std::uint32_t> chunk_starts(const FrameData& f, const SurfaceCamera&
   if (of.empty()) return {};
   of.push_back(0);  // a copies' chunk's
   std::vector<U> out = chunk_draws(f);
+  const std::vector<U> draws = out;
   for (std::size_t k = 1; k < out.size(); ++k) out[k] = std::bit_cast<U>(of[out[k]]);
+  out.insert(out.end(), draws.begin(), draws.end());
   return out;
 }
 
@@ -316,6 +324,7 @@ void register_surfaces_kind(Registry& r) {
   require(r.add_form({kOpenForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint)}, "", false}, &error));
   require(r.add_form({kShutterForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint), cleared("motion", gpu::Format::RG16Float), cleared("glass", gpu::Format::RG16Float),
                                      words("lists", 40), words("kinds", 4), words("queue", 4)}, "", false}, &error));
+  require(r.add_form({kHiddenForm, {words("bits", 4)}, "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
   add_kind(r, kDrawnSurfaces, Grid::frame(), Reuse::Frame);
   add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);

@@ -232,7 +232,7 @@ constexpr bool takes_low(const scene::Draw3& d) { return d.apart() && d.flat->so
 
 std::shared_ptr<const scene::FlatPicture> FlatPictures::of(const scene::Draw3& d, const ResourceFn& resources) {
   using Kind = schema::SurfaceMapKind;
-  if (d.kind != scene::Draw3::Kind::Mesh || !d.copied || d.shader || d.color_by || d.lines || d.layers || !d.cut_by.empty() || d.vertex_colors) return nullptr;
+  if (d.kind != scene::Draw3::Kind::Mesh || !d.copied || d.shader || d.color_by || d.lines || d.layers || d.clear || !d.cut_by.empty() || d.vertex_colors) return nullptr;
   const scene::SurfaceMap *colour = nullptr, *glow = nullptr;
   for (const scene::SurfaceMap& m : d.maps) {
     if (m.kind == Kind::Color && m.alpha == d.translucent && !colour) colour = &m;

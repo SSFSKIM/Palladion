@@ -21,6 +21,7 @@
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/media/pictures.h"
+#include "palladion/render/clear/clear.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -377,6 +378,11 @@ static double turns_aslant(const scene::FrameDescription& two, std::uint32_t hei
   return 0;
 }
 
+// Whether it shows something clear, which only a lit view does (clear.h).
+static bool clears(const scene::FrameDescription& d) {
+  return std::ranges::any_of(d.scene3->runs, [](const auto& p) { return p.run->clear; });
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur, std::string& why) {
   const auto no = [&](std::string reason) { return why = std::move(reason), nullptr; };
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return no("its shutter has another number of steps than a film's");
@@ -389,6 +395,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // Why the views are still two where one is asked for.
   std::string pair;
   if (two->scene3 && !two->scene3->lines.empty()) pair = "it has lines in space, which ask two views what hides them";
+  else if (two->scene3 && clears(*two)) pair = "it has clear solids, through which rays go from two views alone";
   // Between two moments of what a shader makes nothing is known, and a middle would be between them.
   else if (two->scene3 && std::ranges::any_of(two->scene3->runs, [](const auto& placed) {
              return placed.run->formula && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) { return w.kernel.texture_count && w.kernel.steps() > 1; });
@@ -421,13 +428,13 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (const std::uint64_t rows = copied && middle ? moving_copies(*two->scene3) : 0; rows > std::uint64_t(blur.size[0]) * blur.size[1] / kCrowded)
     return no(std::to_string(rows) + " copies move in it, and one view has to look for each of so many longer than eight steps take to draw them");
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
-  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
+  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3) || clears(*two)))) {
     const std::uint64_t points = changing_points(*two);
     if (!blur.lit || (points && points < kDense)) return no("a small surface that the light's rays meet changes its shape");
     if (!points && changes && !middle) return no(std::move(pair));  // one view has the light's mean itself (with_middle)
     if (points) {
-      const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur), blur.cards);
-      if (!every || later.has_errors() || !scene::same_lights(*two, *every)) return no("some light shines between its moments alone");
+      const auto every = worker_.lights(*two, frame, blur.shutter);  // the things needn't stand at each step for that
+      if (!every || !scene::same_lights(*two, *every)) return no("some light shines between its moments alone");
       two = scene::with_still_light(*two, *every);
     }
   }
@@ -965,6 +972,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool effects = !description->effects.empty() && !roots.ids_alone;  // nor any frame filter
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+  const auto mesh_reach = [&](const ir::Hash& mesh) {
+    const MeshSpreads::Spread of = spreads_->of(mesh, 0, resources);
+    double out = 0;
+    for (std::size_t k = 0; k < 3; ++k) out = std::max({out, std::fabs(of.lo[k]), std::fabs(of.hi[k])});
+    return out;
+  };
   std::vector<rays::Scenes> casters;  // of each node of the lamps' shares
   std::vector<shadows::CastScenes> scenes;
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
@@ -994,7 +1007,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!roots.sums && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
-      lit = sky::Lit::of(description, preset, mesh_bytes);
+      lit = sky::Lit::of(description, preset, mesh_bytes, mesh_reach);
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }
@@ -1002,10 +1015,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
     if (registry_->kind(sky::kSkyMirror))
       roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
-                           const std::vector<graph::Input>& sent, const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+                           const std::vector<graph::Input>& sent, const std::vector<graph::Input>& materials, const std::vector<graph::Input>& hidden, std::uint32_t step, std::uint32_t light, bool whole) {
         std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
         for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
-        return lit->mirror(b, formulas, surfaces, shares, around, sent, materials, step, light, whole, by_node);
+        return lit->mirror(b, formulas, surfaces, shares, around, sent, materials, hidden, step, light, whole, by_node);
       };
   }
   if (!roots.sums && description->scene3 && view3d::sends(*description->scene3) && registry_->kind(view3d::kSentGrid))
@@ -1017,7 +1030,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
-      choice.bytes = mesh_bytes;
+      choice.bytes = mesh_bytes, choice.reach = mesh_reach;
       choice.between = two;  // each view asks at every moment; one of a step's own asks at that
       casters = shadows::scenes_of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
       if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();
@@ -1043,6 +1056,21 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         for (const graph::Input& i : shares) of.push_back(i.node);
         return shadows::add_changes(b, *description, surfaces, unclouded(of), scenes, step);
       };
+  }
+  std::shared_ptr<const clear::Solids> solids;
+  if (!roots.sums && !roots.ids_alone && registry_->kind(clear::kClear)) {
+    try {
+      solids = clear::Solids::of(description, resources, mesh_bytes);
+    } catch (const std::invalid_argument& e) {
+      return refuse(e.what());
+    }
+    if (solids) {
+      roots.lit = true, roots.hides = solids->whole;
+      roots.clear = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef front, graph::NodeRef seen, const std::vector<graph::Input>& shares, const std::vector<graph::Input>& around,
+                        const std::vector<graph::Input>& mirrored, const std::vector<graph::Input>& thrown, std::uint32_t step, std::uint32_t light, bool whole) { return solids->add(b, *description, formulas, front, seen, shares, around, mirrored, thrown, step, light, whole); };
+      if (solids->throws)
+        roots.thrown = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef seen, std::uint32_t step, std::uint32_t light) { return solids->add_thrown(b, *description, formulas, seen, step, light); };
+    }
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   const bool painted = !scene::paint_calls(*description).empty();
@@ -1100,7 +1128,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // each, too.
   std::shared_ptr<const shapes::Residents> samples;
   if (description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->sampled; })) {
-    const bool asked = lit || things || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
+    const bool asked = lit || solids || things || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
     if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
     std::vector<const scene::Scene3*> scenes{description->scene3.get()};
     if (description->around)
@@ -1376,17 +1404,19 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       const coverage2d::LayerResidents lie{*store_, room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside), parts};
       data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_, laid_out, &lie);
     }
-    if (things || !casters.empty()) {
+    if (things || !casters.empty() || solids) {
       std::vector<std::shared_ptr<const rays::Casters>> all;
       if (things) all = things->all();
       for (const rays::Scenes& s : casters)
         for (const auto& c : s.all())
           if (std::ranges::find(all, c) == all.end()) all.push_back(c);
+      if (solids) all.push_back(solids->seen);
       data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
     }
+    data.clear = solids;
     if (lit) data.around = lit->around(data.view);
     if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,

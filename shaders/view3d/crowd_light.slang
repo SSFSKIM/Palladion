@@ -31,6 +31,7 @@ struct ComesToCopy : IArriving {
         const uint j = (place - 1u) % 3u;
         return float(gPush.of->shares[(place - 1u) / 3u][2u * copy + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
     }
+    float3 thrown(Lit* lit) { return 0.0; }  // a frame with clear solids keeps its two views
     bool own(out float3 normal) { normal = 0.0; return false; }  // none leans
     Round around(Lit* lit, float up) { return allArrives(up); }  // what stands round it is not asked of the sky
     float4 mirrored(Lit* lit) { return 0.0; }
