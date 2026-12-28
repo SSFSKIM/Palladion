@@ -248,7 +248,7 @@ def at_distance(h, distance, seen_at=None, motion_blur=None, **leaning):
     else:
         h._distance.set_value(distance)
     if (painting := vars(h).get("_of_painting")) is not None:
-        painting._laid(h)
+        painting._laid()
     return h
 
 

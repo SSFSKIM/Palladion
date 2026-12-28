@@ -16,6 +16,7 @@ import numpy as np
 from palladion import claims
 from palladion import expr as X
 from palladion.core import ImagePaint as Node
+from palladion.core.pictures import Later
 from palladion.expr import Expr, call_site
 from palladion.theme.colors import color as _color
 from palladion.theme.colors import interpolate_color
@@ -163,9 +164,29 @@ class ImagePaint(Paint):
         if any(isinstance(c, Expr) for c in (*to, share)):
             raise NotImplementedError(f"fade_to: {self!r} fades to a colour and by a share that are numbers, for its pixels are made once")
         of = np.array([float(c) for c in to]) * 255
-        out.pixels = np.dstack([np.rint(self.pixels[:, :, :3] * (1 - share) + of * share).clip(0, 255).astype(np.uint8), self.pixels[:, :, 3]])
+
+        def fade(pixels: np.ndarray) -> np.ndarray:
+            return np.dstack([np.rint(pixels[:, :, :3] * (1 - share) + of * share).clip(0, 255).astype(np.uint8), pixels[:, :, 3]])
+
+        if isinstance(self._shown, Later):
+            out.pixels = self._shown.through(fade)
+            return out
+        out.pixels = fade(self.pixels)
         out.pixels.flags.writeable = False
         return out
+
+    @property
+    def pixels(self) -> np.ndarray:
+        """Height by width by 4. Of one that shows `Later` pixels, as they are by what the script has said so far."""
+        return self._shown.pixels if isinstance(self._shown, Later) else self._shown
+
+    def known(self) -> np.ndarray:
+        """Pixels of its colours that no later line of the script changes."""
+        return self._shown.like if isinstance(self._shown, Later) else self._shown
+
+    @pixels.setter
+    def pixels(self, pixels) -> None:
+        self._shown = pixels
 
     def _take(self, image) -> None:
         """What it shows: its `pixels`, height by width by 4, and its `name`."""
@@ -177,7 +198,7 @@ class ImagePaint(Paint):
 
     def node(self, pixels=None, **how):
         """A paint of the package that shows it, or `pixels` made of it."""
-        return Node(self.pixels if pixels is None else pixels, **how)
+        return Node(self._shown if pixels is None else pixels, **how)
 
     def on_a_shape(self) -> None:
         """Refuses what only a surface can do with it."""
@@ -207,7 +228,7 @@ class ImagePaint(Paint):
 
     def differs(self, other: ImagePaint) -> str | None:
         """What keeps a paint from turning into another: all but its numbers is fixed for a scene."""
-        if self.pixels is not other.pixels and not np.array_equal(self.pixels, other.pixels):
+        if self._shown is not other._shown and not np.array_equal(self.pixels, other.pixels):
             return "are different pictures"
         if (self.color is None) != (other.color is None):
             return "are a picture in its own colours and one in a colour"

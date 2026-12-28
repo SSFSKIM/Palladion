@@ -220,19 +220,35 @@ def pictures(high=90) -> tuple:
     return both, post, empty, mask
 
 
+def pixels(piece) -> np.ndarray:
+    return piece.node.fill_paint.node.pixels
+
+
 def test_what_was_taken_out_shows_what_is_behind_it_in_every_cut(shapes) -> None:
     both, post, empty, (at_post, at_cart) = pictures()
     view = P.Painting(both, behind=P.Painting(post, behind=empty), horizon=.8, below=1.6)
     before = view.cut()
+    assert np.array_equal(pixels(before)[..., :3], both)
     cart = view.take_out(at_cart)
-    assert np.array_equal(before.node.fill_paint.node.pixels[..., :3], view.rest[..., :3])  # one cut before as well
     there = at_cart[..., 0] > 0
-    assert np.abs(view.rest[there][:, :3].astype(int) - post[there]).max() <= 1 and np.abs(view.rest[~there][:, :3].astype(int) - both[~there]).max() <= 1
+    for now in (view.rest, pixels(before), pixels(view.cut()), pixels(view.behind.cut())):  # one cut before as well, and one of the painting behind
+        assert np.abs(now[there][:, :3].astype(int) - post[there]).max() <= 1 and np.abs(now[~there][:, :3].astype(int) - both[~there]).max() <= 1
     pole = view.behind.take_out(at_post)
-    assert np.abs(view.rest[..., :3].astype(int) - empty).max() <= 1  # and what is taken out behind it later is gone here too
-    own = pole.node.fill_paint.node.pixels
+    assert np.abs(pixels(before)[..., :3].astype(int) - empty).max() <= 1  # and what is taken out behind it later is gone here too
+    own = pixels(pole)
     assert own[own[..., 3] == 255][:, :3] == pytest.approx(np.broadcast_to((20, 30, 40), (int((own[..., 3] == 255).sum()), 3)))  # whole, where the cart hid it
     assert isinstance(cart.copy(), type(cart)) and cart.copy()._of_painting is view and view.at_pixel(80, 45) == pytest.approx((0, 0))
+    assert all(np.array_equal(v.picture[..., :3], given) for v, given in zip(view._stack(), (both, post, empty)))  # nothing is written into what was given
+
+
+def test_a_look_before_the_end_is_of_what_was_said_so_far(shapes) -> None:
+    """A colour that is faded, a copy and a part that was cut follow what is taken out after them."""
+    both, post, _, (_, at_cart) = pictures()
+    view = P.Painting(both, behind=post)
+    night, copy = view.cut().fade_to("#000000", .5), view.cut().copy()
+    assert pixels(night)[60, 100, 0] == 100
+    view.take_out(at_cart)
+    assert abs(int(pixels(night)[60, 100, 0]) - post[60, 100, 0] / 2) <= 1 and np.array_equal(pixels(copy), view.rest)
 
 
 def test_a_painting_is_as_large_as_said_and_its_parts_lie_where_they_are_painted(shapes) -> None:
@@ -251,45 +267,116 @@ def laid_together(view) -> np.ndarray:
     """What a stack of paintings shows from its painter's eye: all that is left, and over it what was taken out, the farthest first."""
     out = _light(view.rest[..., :3] / 255)
     for it in reversed(view._stack()):
-        for about, own in it._things:
+        for t in it._things:
+            own = view._solved().things[id(t)]
             a = own[..., 3:] / 255
-            out[about] = _light(own[..., :3] / 255) * a + out[about] * (1 - a)
+            out[t.about] = _light(own[..., :3] / 255) * a + out[t.about] * (1 - a)
     return np.rint(_code(out) * 255)
 
 
-@pytest.mark.parametrize("seed", range(24))
-def test_whatever_is_taken_out_in_whatever_order_the_first_frame_is_the_painting(shapes, seed) -> None:
-    """Random pictures and random outlines, soft, thin and faint ones, out of any level of a chain, before and after what stands nearer."""
-    rng = np.random.default_rng(seed)
-    high, wide, deep = 60, 80, int(rng.integers(2, 5))
+def chain_of(rng, seed: int, high=60, wide=80, deep=4) -> tuple[list, list]:
+    """Pictures of which each has a thing more than the one before it, and those things: soft, thin and faint ones."""
     base = rng.random((high // 6 + 1, wide // 6 + 1, 3)).repeat(6, 0).repeat(6, 1)[:high, :wide]
-    chain = [np.rint((base * .6 + .4 * rng.random((high, wide, 3)) * (seed % 3)).clip(0, 1) * 255).astype(np.uint8)]
-    covers = []
-    for _ in range(deep - 1):  # each with one thing more, painted over what is behind it, and the painter's hand is never twice the same
+    chain, covers = [np.rint((base * .6 + .4 * rng.random((high, wide, 3)) * (seed % 3)).clip(0, 1) * 255).astype(np.uint8)], []
+    for _ in range(deep - 1):  # painted over what is behind it, and the painter's hand is never twice the same
         soft, mask = rng.choice([1, 5, 12]), disc(80, rng.choice([1.2, 6, 15]), 1.0)[10:70]
         mask = np.maximum(mask, disc(80, 18, soft, rng.integers(-20, 20, 2))[10:70] * rng.choice([.3, 1]))
         again = np.clip(chain[-1] / 255 + rng.normal(0, .004 * (seed % 2), (high, wide, 3)), 0, 1)
         chain.append(np.rint(scene_of(mask, np.full((high, wide, 3), rng.random(3)), again, bool(rng.integers(2))) * 255).astype(np.uint8))
-        covers.append(mask)
-    views = [P.Painting(chain[0])]
-    for picture in chain[1:]:
-        views.append(P.Painting(picture, behind=views[-1]))
-    front, taken_out = views[-1], 0
-    for k in rng.permutation(deep - 1) if seed % 2 else range(deep - 2, -1, -1):
-        for edge in rng.choice([0, 3], 2):
-            before = [(v.picture.copy(), v.rest.copy(), v._went.copy(), len(v._things)) for v in views]
-            try:
-                piece = views[k + 1].take_out(np.rint(covers[k][..., None].repeat(3, 2) * 255).astype(np.uint8), edge=int(edge))
-            except ValueError as e:  # it was taken, or something stands before it: then nothing has changed
-                assert "nothing of it is seen" in str(e) or "Take out first" in str(e)
-                assert all(np.array_equal(v.picture, a) and np.array_equal(v.rest, b) and np.array_equal(v._went, c) and len(v._things) == n for v, (a, b, c, n) in zip(views, before))
-                continue
-            taken_out += 1
-            y, x = np.nonzero(piece._picture[0][..., 3])  # its shape goes round all of it, faint as it may be
-            inside = _covered([(piece.node.verbs, piece.node.points)], (-front.width / 2, -4, front.width / 2, 4), (high, wide))
-            assert inside[y + piece._where[0].start, x + piece._where[1].start].min() > .99
-            assert np.abs(laid_together(front) - chain[-1]).max() <= 2, (k, edge)
-    assert taken_out
+        covers.append(np.rint(mask[..., None].repeat(3, 2) * 255).astype(np.uint8))
+    return chain, covers
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_whatever_is_taken_out_the_first_frame_is_the_painting(shapes, seed) -> None:
+    """Random pictures and random outlines, out of any levels of a chain."""
+    rng = np.random.default_rng(seed)
+    chain, covers = chain_of(rng, seed, deep=int(rng.integers(2, 5)))
+    view = None
+    for picture in chain:
+        view = P.Painting(picture, behind=view)
+    for k, it in enumerate(view._stack()[:-1]):
+        for _ in range(rng.integers(3)):
+            piece = it.take_out(covers[-1 - k], edge=int(rng.choice([0, 3])))
+            thing = piece._thing  # its shape goes round all of it, faint as it may be
+            inside = _covered([(piece.node.verbs, piece.node.points)], (-view.width / 2, -4, view.width / 2, 4), chain[0].shape[:2])
+            assert inside[thing.about][pixels(piece)[..., 3] > 0].min(initial=1) > .99
+            assert np.abs(laid_together(view) - chain[-1]).max() <= 2, k
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_the_order_in_which_it_is_said_makes_no_difference(shapes, seed) -> None:
+    """Every order of a script's lines, as far as what one names is there, gives one and the same package: two things out of the first of three paintings, one out of
+    the second, a cut of each, taken before or after the paintings before them are made; and lines between that are refused."""
+    both, post, empty, (at_post, at_cart) = pictures()
+    first = np.zeros_like(both)
+    first[50:75, 10:30], both[50:75, 10:30] = 255, (30, 160, 60)
+    first[20:30, 120:140], both[20:30, 120:140] = 90 * seed, (250, 250, 240)
+    wall, road = [(-7, 0), (7, 0), (7, 3), (-7, 3)], [(-7, -4), (7, -4), (7, -.5), (-7, -.5)]
+    eye = dict(horizon=HORIZON, below=BELOW, eye=EYE)
+    on = lambda x, ground, lies=False: x.at_distance(on=ground) if lies else x.stand_on(ground)  # noqa: E731  at one line: the package says which named the ground first
+    does = {  # by what they need
+        "plate": ((), lambda v: P.Painting(empty)), "middle": (("plate",), lambda v: P.Painting(post, height=8, behind=v["plate"], **eye)), "front": (("middle",), lambda v: P.Painting(both, behind=v["middle"])),
+        "cart": (("front",), lambda v: on(v["front"].take_out(at_cart), v["front"].ground)), "bush": (("front",), lambda v: on(v["front"].take_out(first, edge=0), v["front"].ground)),
+        "post": (("middle",), lambda v: on(v["middle"].take_out(at_post), v["middle"].ground)), "road": (("middle",), lambda v: on(v["middle"].cut(road), v["middle"].ground, True)),
+        "wall": (("front",), lambda v: v["front"].cut(wall).at_distance(on=v["front"].ground.backdrop(40))),
+        "wrong": (("middle",), lambda v: refused(lambda: P.Painting(both, height=9, behind=v["middle"]), lambda: v["middle"].take_out(at_post[:9]), lambda: v["plate"].take_out(at_post)))}
+
+    def refused(*what) -> None:
+        for one in what:
+            with pytest.raises(ValueError):
+                one()
+
+    def orders(done: tuple):
+        if len(done) == len(does):
+            yield done
+        for name, (needs, _) in does.items():
+            if name not in done and set(needs) <= set(done):
+                yield from orders((*done, name))
+
+    every, wires = list(orders(())), set()
+    assert len(every) > 1000
+    for order in [every[0], every[-1], *(every[k] for k in np.random.default_rng(seed).permutation(len(every))[:60])]:
+        v = {}
+        for name in order:
+            v[name] = does[name][1](v)
+        scene = P.Scene()
+        scene.camera.stand_where_painted(v["front"])
+        scene.add(*(v[k] for k in ("wall", "road", "post", "bush", "cart")))
+        wires.add(scene.to_wire())
+        assert np.abs(laid_together(v["front"]) - both).max() <= 2
+    assert len(wires) == 1
+
+
+def test_what_is_nearer_is_no_part_of_what_is_behind_it(shapes) -> None:
+    """A cart covers a twentieth of a post that is taken out of the painting without the cart: nothing red stays on the post, whichever was said first."""
+    _, post, empty, (at_post, _) = pictures()
+    both, at_cart = post.copy(), np.zeros_like(post)
+    both[60:70, 85:140], at_cart[60:70, 85:140] = (220, 30, 20), 255
+    for first in (True, False):
+        view = P.Painting(both, behind=P.Painting(post, behind=empty))
+        pole = view.behind.take_out(at_post) if first else None
+        cart = view.take_out(at_cart)
+        own = pixels(pole or view.behind.take_out(at_post))
+        assert np.abs(own[own[..., 3] > 0][:, :3].astype(int) - (20, 30, 40)).max() <= 12 and (pixels(cart)[..., 3] > 0).sum() > 500
+
+
+def test_what_is_faint_is_taken_whole_or_not_at_all(shapes) -> None:
+    """Smoke, all of it under half: with its outline as it is said and with its edge looked for, nothing of it is lost; a thing of which nothing is there is refused."""
+    empty = np.full((90, 160, 3), 90, np.uint8)
+    smoke = disc(160, 30, 40)[35:125] * .4
+    both = np.rint(scene_of(smoke, np.ones((90, 160, 3)), empty / 255) * 255).astype(np.uint8)
+    mask = np.rint(smoke[..., None].repeat(3, 2) * 255).astype(np.uint8)
+    for edge in (0, 3):
+        view = P.Painting(both, behind=empty)
+        plume = view.take_out(mask, edge=edge)
+        assert np.abs(laid_together(view) - both).max() <= 2 and plume.width > 6 * view.width / 16
+    view.take_out(mask, edge=3)  # the same once more
+    scene = P.Scene()
+    scene.add(view.cut())
+    with pytest.raises(Exception, match="nothing of it is seen there: .* has all of it") as e:
+        scene.to_wire()
+    assert "test_painting.py" in str(e.value)
 
 
 def test_two_wires_a_pixel_apart_carry_nothing_between_them(shapes) -> None:
@@ -299,24 +386,8 @@ def test_two_wires_a_pixel_apart_carry_nothing_between_them(shapes) -> None:
         wires[10:80, x], mask[10:80, x] = (20, 20, 30), 255
     for edge in (0, 3):
         view = P.Painting(wires, behind=back)
-        about, own = (view.take_out(mask, edge=edge), view._things[0])[1]
+        own, about = (lambda p: (pixels(p), p._thing.about))(view.take_out(mask, edge=edge))
         assert own[20:70, 81 - about[1].start, 3].max() == 0 and own[20:70, 80 - about[1].start, 3].min() == 255, edge
-
-
-def test_what_is_faint_is_taken_whole_or_not_at_all(shapes) -> None:
-    """Smoke, all of it under half: with its outline as it is said and with its edge looked for, nothing of it is lost; where there is nothing, nothing changes."""
-    empty = np.full((90, 160, 3), 90, np.uint8)
-    smoke = disc(160, 30, 40)[35:125] * .4
-    both = np.rint(scene_of(smoke, np.ones((90, 160, 3)), empty / 255) * 255).astype(np.uint8)
-    mask = np.rint(smoke[..., None].repeat(3, 2) * 255).astype(np.uint8)
-    for edge in (0, 3):
-        view = P.Painting(both, behind=empty)
-        plume = view.take_out(mask, edge=edge)
-        assert np.abs(laid_together(view) - both).max() <= 2 and plume.width > 6 * view.width / 16
-    was, went = view.rest.copy(), len(view._cuts)
-    with pytest.raises(ValueError, match="it was taken out before"):
-        view.take_out(np.where(mask > 80, mask, 0).astype(np.uint8), edge=0)
-    assert np.array_equal(view.rest, was) and len(view._cuts) == went and len(view._things) == 1
 
 
 def test_paintings_behind_one_another_are_one_picture(shapes) -> None:
@@ -327,12 +398,21 @@ def test_paintings_behind_one_another_are_one_picture(shapes) -> None:
     glass = np.dstack([post, np.full(post.shape[:2], 128, np.uint8)])
     for wrong, match in ((lambda: P.Painting(both, behind=P.Painting(post, height=9)), "one picture"), (lambda: P.Painting(both, behind=glass), "see-through"), (lambda: P.Painting(glass, behind=empty), "see-through"),
                          (lambda: P.Painting(both, behind=plate), "already"), (lambda: P.Painting(both, horizon=1, below=2, behind=P.Painting(post, horizon=.5, below=2)), "One eye"),
-                         (lambda: P.Painting(both, behind=P.Painting(post, behind=empty)).behind.take_out(at_post), "Take out first")):
+                         (lambda: P.Painting(both, height=9, behind=P.Painting(post, height=8)), "one picture")):
         with pytest.raises(ValueError, match=match):
             wrong()
-    first = P.Painting(both, behind=P.Painting(post, behind=empty))
+    alone = P.Painting(post, behind=empty)
+    with pytest.raises(ValueError, match="9 high at|8 high at"):
+        alone.cut(), P.Painting(both, height=9, behind=alone)
+    assert alone.height == 8 and not alone._fronts  # what was refused has changed nothing
+    first, scene = P.Painting(both, behind=P.Painting(post, behind=empty)), P.Scene()
+    pole = first.behind.take_out(at_post)
+    scene.add(first.cut(), pole)
+    with pytest.raises(Exception, match="Take out what stands before it"):
+        scene.to_wire()
     first.take_out(at_cart)
-    assert first.behind.take_out(at_post)._holds(np.array([first.at_pixel(75, 30), first.at_pixel(85, 60), first.at_pixel(60, 30)])).tolist() == [True, True, False]
+    assert pole._holds(np.array([first.at_pixel(75, 30), first.at_pixel(85, 60), first.at_pixel(60, 30)])).tolist() == [True, True, False]
+    scene.to_wire()
 
 
 def test_a_part_of_a_part_is_inside_it(shapes) -> None:
@@ -417,6 +497,25 @@ def test_a_film_that_is_no_longer_the_painting_from_its_eye_is_refused(shapes) -
         film(lambda v, cart, below: [v.cut().at_distance(on=v.ground.backdrop(6)), cart.cut([(-7, -4), (1, -4), (1, 4), (-7, 4)]).at_distance(9)])
     with pytest.raises(Exception, match="is behind that"):  # a strip of a few pixels across it, a thousandth of it
         film(lambda v, cart, below: [v.cut([(-7, -2), (7, -2), (7, -1.8), (-7, -1.8)]).at_distance(on=v.ground.backdrop(6)), cart.at_distance(9)])
+    with pytest.raises(Exception, match="is behind that"):  # and one thinner than half a pixel
+        film(lambda v, cart, below: [v.cut([(-7, -2), (7, -2), (7, -1.97), (-7, -1.97)], over=0).at_distance(on=v.ground.backdrop(6)), cart.at_distance(9)])
+    other = P.Painting(np.full((200, 300, 3), 40, np.uint8), height=6, at=(1, 1))  # one that has nothing to do with it
+    assert film(lambda v, cart, below: [other.cut().at_distance(7), v.cut(below).at_distance(on=v.ground), cart.stand_on(v.ground)])
+    mark = np.zeros_like(both)
+    row = int(np.ceil((4 - HORIZON[1]) / 8 * 90 + .02))
+    mark[row:row + 6, 20:60] = 255
+
+    def marked(near):  # a mark on the road that reaches to a row under the horizon
+        lit, scene = both.copy(), P.Scene()
+        lit[mark[..., 0] > 0] = (250, 250, 250)
+        view = P.Painting(lit, behind=both, horizon=HORIZON, below=BELOW, eye=EYE)
+        scene.camera.stand_where_painted(view)
+        scene.add(view.take_out(mark if near else np.roll(mark, -4, 0)).at_distance(on=view.ground))
+        return scene.to_wire()
+
+    assert marked(True)
+    with pytest.raises(Exception, match="past its horizon there"):
+        marked(False)
     assert film(lambda v, cart, below: [v.cut(below).at_distance(on=v.ground), cart.stand_on(v.ground, foot=(1, -2.5))])  # a floor doesn't cut what stands on it
     scene, view = P.Scene(), P.Painting(both, behind=post, horizon=HORIZON, below=BELOW, eye=EYE)
     scene.camera.stand_where_painted(view)

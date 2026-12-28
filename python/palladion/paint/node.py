@@ -1046,8 +1046,9 @@ def middle(gradient: Paint):
     if isinstance(gradient, ImagePaint):
         if gradient.color is not None:
             return gradient.color
-        weights = gradient.pixels[:, :, 3].astype(float)
-        mean = np.einsum("ijk,ij->k", gradient.pixels[:, :, :3].astype(float), weights) / max(weights.sum(), 1.0)
+        pixels = gradient.known()
+        weights = pixels[:, :, 3].astype(float)
+        mean = np.einsum("ijk,ij->k", pixels[:, :, :3].astype(float), weights) / max(weights.sum(), 1.0)
         return Color([float(v) / 255 for v in mean])
     stops = gradient.stops
     if not any(isinstance(x, Expr) for x in gradient._numbers()):

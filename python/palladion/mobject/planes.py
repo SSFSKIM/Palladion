@@ -175,7 +175,7 @@ def _lay(h, said: OnPlane, motion_blur, word: str) -> Mobject:
     for n in family_nodes([h], word):
         n.__dict__.pop("stood", None)  # where it stood in a flat picture
     if (painting := vars(h).get("_of_painting")) is not None:
-        painting._laid(h)
+        painting._laid()
     return h
 
 
