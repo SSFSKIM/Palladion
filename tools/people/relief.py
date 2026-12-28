@@ -274,6 +274,8 @@ def light(meshes, much=1.0, size=2048, log=print):
         n = len(S.triangles(m)[0])
         to = SHARE.get(k, n)
         to = int(much * (to if np.isscalar(to) else np.clip(to[0] * n, *to[1:])))
+        if getattr(m, "lock", None) is not None:
+            to += 2 * int(m.lock.sum())
         if k in SHARE and n > to:
             new = k in ("head", "figure")
             thin = thinned(m, to, MOVES if k == "face" else (), lock=getattr(m, "lock", None), picture=not new)

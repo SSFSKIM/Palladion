@@ -101,7 +101,7 @@ def unstained(c, X, flesh, tall):
     inn = near[at, best] & ok
     usual = np.einsum("nk,nkj->nj", inn, u[i]) / np.maximum(inn.sum(1), 1)[:, None]
     most = inn.sum(1) / np.maximum(ok.sum(1), 1)
-    usual, most = usual[back], most[back]
+    usual, most, bright = usual[back], most[back], (np.einsum("nk,nk->n", inn, light[i]) / np.maximum(inn.sum(1), 1))[back]
     way = to - usual
     far = np.maximum((way ** 2).sum(1), 1e-6)
     t = ((q - usual) * way).sum(1) / far
@@ -109,6 +109,8 @@ def unstained(c, X, flesh, tall):
     k = ease((t - .06) / .08) * ease((.85 - t) / .15) * ease((.6 - off) / .25) * ease((most - .45) / .15) * ease((np.sqrt(far) - .12) / .08) * (light[back] > .012)
     new = q - (t * k)[:, None] * way
     y = lin @ np.array([.2126, .7152, .0722])
+    dark = np.minimum(lin.mean(1) / np.maximum(bright, 1e-4), 1)  # what was mostly skin's is as light as the cloth about it too, or a brown fleck stays as a dark one
+    y = y * (1 + ease((t * k - .12) / .3) * (1 / np.maximum(dark, .25) - 1))
     out = np.stack([np.exp(new[:, 0]), np.ones(len(new)), np.exp(new[:, 1])], 1)
     return encoded(np.where(k[:, None] > 0, out * (y / (out @ np.array([.2126, .7152, .0722])))[:, None], lin))
 
@@ -134,8 +136,8 @@ def main():
     front, body = faced(old, F)
     lo, hi = front.min(0), front.max(0)
     low, high = min(m.P[:, 2].min() for m in shown_), max(m.P[:, 2].max() for m in shown_)
-    tall, wide_, size, mid = high - low, hi[0] - lo[0], 1400, (lo + hi) / 2
-    v = S.View(shown_, mid, 1.25 * max(hi[0] - lo[0], hi[2] - lo[2]), size=size)
+    tall, wide_, size, mid = high - low, hi[0] - lo[0], 1900, (lo + hi) / 2
+    v = S.View(shown_, mid, 1.7 * max(hi[0] - lo[0], hi[2] - lo[2]), size=size)
     pic = {k: np.asarray(Image.open(f"{anew}{k}.png").convert("RGB")).astype(np.float32) for k in ("", "-albedo", "-normal")}
     a, b = S.found(v.picture, "face"), S.found(pic[""].astype(np.uint8), "face")
     to, off = bent(a, b, size)
@@ -209,8 +211,9 @@ def main():
         """Where the picture shows these places, and how well."""
         px = v.pixels(X)
         grid = np.clip(px[:, :2].astype(int), 0, size - 1)
-        ok = (px[:, 2] < v.depth[grid[:, 1] * size + grid[:, 0]] + .004) & (px[:, :2] > 0).all(1) & (px[:, :2] < size).all(1)
-        return to(px[:, :2]), np.where(ok, ease((-n[:, 1] - .15) / .35), 0)
+        ok = px[:, 2] < v.depth[grid[:, 1] * size + grid[:, 0]] + .004
+        inside_ = ease(np.minimum(px[:, :2], size - px[:, :2]).min(1) / (.05 * size))  # where the view ends there is no line
+        return to(px[:, :2]), np.where(ok, ease((-n[:, 1] - .15) / .35), 0) * inside_
 
     # The relief finer than what the mesh has: the picture's normals against a soft copy of themselves turn ours. Its axes are found by comparing.
     N0 = pic["-normal"] / 127.5 - 1
@@ -318,9 +321,13 @@ def main():
         G = G[ok[G].all(1)]
         of = connected_components(coo_matrix((np.ones(2 * len(G)), (G[:, [0, 1]].ravel(), G[:, [1, 2]].ravel())), (len(i),) * 2), directed=False)[1]
         inner[i] = ok & (of == np.bincount(of[ok & (cKDTree(teeth).query(F.P[i])[0] < .06 * wide_)]).argmax())
-        inner = (inner[T[t]] * sh).sum(1)[:, None]
-        x = ease((X[:, 1] - teeth[:, 1].min()) / (.11 * wide_))[:, None]
-        write("face/color", at, c0 * (1 - inner) + inner * ((.55 * c0 + .45 * np.array([150, 66, 60])) * (1 - x) + np.array([46, 13, 12]) * x))
+        # Behind the lips it begins, where a look between them still falls on it.
+        px, close_ = v.pixels(X), cKDTree(teeth).query(X, workers=8)[0] < .08 * wide_
+        grid = np.clip(px[:, :2].astype(int), 0, size - 1)
+        behind = ease((px[:, 2] - v.depth[grid[:, 1] * size + grid[:, 0]] - .0012) / .0015) * close_ * (px[:, 1] > a[[2, 0], 1].mean())  # and below the nostrils
+        inner = np.maximum((inner[T[t]] * sh).sum(1), behind)[:, None]
+        x = ease((X[:, 1] - teeth[:, 1].min()) / (.25 * wide_))[:, None]
+        write("face/color", at, c0 * (1 - inner) + inner * ((.2 * c0 + .8 * np.array([158, 74, 70])) * (1 - x) + np.array([92, 28, 27]) * x))
 
     for name in SKIN[1:]:
         if (was := L.get(f"{name}/color")) is None:

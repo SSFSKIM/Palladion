@@ -161,6 +161,17 @@ class Bare:
             hair = is_[:, 1] if self.hairs is None else np.maximum(is_[:, 1], ease((.9 - by(self.hairs)) / .4) * ease((.7 - is_[:, 3:].sum(1)) / .3))
             self.cloth = self.cloth * ease((.6 - hair) / .3) * ease((near - m.P[:, 2]) / (.012 * self.tall))
         out *= ease(((.6 if near is None else .8) - self.cloth) / .3)  # a net that knows clothes knows better what is none
+        if near is None:  # but an arm's shaded side just out of a sleeve is no tongue of the sleeve, where that has another colour
+            like, sure, cloth = ease((1.1 - far) / .4) * ease((full - .4) / .2), out > .7, self.cloth > .7
+            q = np.nonzero((like > .5) & (out < .7))[0]
+            if len(q) and sure.any() and (cloth & (like < .1)).sum() > 24:
+                q = q[cKDTree(m.P[sure]).query(m.P[q], workers=8)[0] < .018 * self.tall]
+                c = np.nonzero(cloth & (like < .1))[0]
+                d, i = cKDTree(m.P[c]).query(m.P[q], 24, workers=8)
+                its = np.linalg.norm((lit[q] - np.median(lit[c[i]], 1)) / (60, 18, 22), axis=1)
+                own = np.linalg.norm((lit[q] - self.flesh) / (60, 18, 22), axis=1)
+                q = q[(own < .6 * its) & (d[:, 0] < .06 * self.tall)]
+                out[q] = np.maximum(out[q], like[q])
         locks = [w for k, w in m.W.items() if k.startswith("lock.")]
         if locks:  # what swings on a braid's bones is that braid
             free = 1 - ease(np.sum(locks, 0) / .3)
@@ -324,13 +335,16 @@ class One:
     def _fitted(self):
         """The rest onto the generated skin and into what is worn over it: first the large shape by the old points, as a thin plate, then the small one."""
         T = {k: S.triangles(self.meshes[k])[0] for k in ("head", "figure")}
-        self.skins = [some(self.meshes[k], (self.told[k][0] > .5)[T[k]].all(1)) for k in T] + self.hands
+        skin = {k: self.told[k][0] > .5 for k in T}
+        if self.hands:  # where our hand lies over the arm that it was set on there is one skin to follow, not two in turn
+            skin["figure"] = skin["figure"] & (cKDTree(np.concatenate([m.P for m in self.hands])).query(self.meshes["figure"].P, workers=8)[0] > .012 * self.tall)
+        self.skins = [some(self.meshes[k], skin[k][T[k]].all(1)) for k in T] + self.hands
         self.others = [some(self.meshes[k], (np.maximum(self.told[k][0], self.cloth[k])[T[k]] < .5).any(1)) for k in T]
         self.skins = [m for m in self.skins if len(m.F) > 60]  # not a crumb
         to, over, tall, n0 = all_of(self.skins), all_of(self.others), self.tall, len(self.used)
         TO = S.triangles(over)[0]
         ends = np.concatenate([m.P[np.unique(sewn.rims(S.triangles(m)[0]))] for m in self.hands] or [np.full((1, 3), 1e3)])
-        self.seam = lambda X: ease(1.6 - cKDTree(ends).query(X)[0] / (.007 * tall))  # where a hand of ours was set on an arm neither is right
+        self.seam = lambda X: ease(1.6 - cKDTree(ends).query(X)[0] / (.010 * tall))  # where a hand of ours was set on an arm neither is right
         free = np.nonzero(~self.fixed & ~self.hidden)[0]
         K = identity(n0) - self.AF
         K = kron((K.T @ K).tocsr(), identity(3)).tocsr()
@@ -483,7 +497,10 @@ class One:
         self.stay[f[mine < 0]] = False
         k, b = f[mine >= 0], mine[mine >= 0]
         turn = (face.F[b][:, :, None] == here[G[k]][:, None, :]).argmax(1)  # which corner of the face's own face each is
-        q[k] = face.uv[b][np.arange(len(k))[:, None], turn] * (.5, 1)
+        q[k] = face.uv[b][np.arange(len(k))[:, None], turn]
+        # MakeHuman's layout has the face as a narrow strip; here it fills the left half, as fine down the face as across it.
+        self.strip = q[k].min((0, 1)), np.ptp(q[k], axis=(0, 1))
+        q[k] = ((q[k] - self.strip[0]) / self.strip[1] * .99 + .005) * (.5, 1)
         rest = self.stay & ~in_face
         near, finger = ((x > .3)[G].mean(1) > .5 for x in (self.of("head", "neck"), self.of("wrist", "finger")))
         new, scale = islands(G, self.uv, self.X, rest, lambda f: 1.5 if near[f].mean() > .5 else 1.15 if finger[f].mean() > .5 else 1.0)
@@ -558,14 +575,15 @@ class One:
         im[at[rest]], lean[at[rest]] = np.clip(col + .5, 0, 255).astype(np.uint8), up
         im = im.reshape(h, w, 3)
         j, i = np.divmod(at[~rest], w)
-        im[j, i] = relief.halved(face.pictures[face.look["picture"]][..., :3], self.size)[j, i]
+        was = lambda at: S.looked_up(at[0], (at[1] - .005) / .99 * self.strip[1] + self.strip[0])  # noqa: E731
+        im[j, i] = np.clip(was((face.pictures[face.look["picture"]][..., :3], np.stack([(i + .5) / h, (j + .5) / h], 1))) + .5, 0, 255).astype(np.uint8)
         to = distance_transform_edt(~on.reshape(h, w), return_distances=False, return_indices=True)
         m.pictures, m.upright = {m.look["picture"]: im[to[0], to[1]], "flesh": np.full((8, 8), 255, np.uint8)}, lean.reshape(h, w, 3)[to[0], to[1]]
         paint.rough(m, np.full(len(m.P), .5))
         if "rough" in face.pictures:  # the lips' and the nose's own
             r, half = m.pictures["rough"], m.pictures["rough"].shape[1] // 2
             place = np.stack(np.meshgrid((np.arange(half) + .5) / half, (np.arange(len(r)) + .5) / len(r)), -1)
-            r[:, :half] = S.looked_up(np.repeat(face.pictures["rough"][..., None], 3, 2), place)[..., 0]
+            r[:, :half] = np.clip(was((np.repeat(face.pictures["rough"][..., None], 3, 2), place))[..., 0] + .5, 0, 255).astype(r.dtype)
 
     def _islands(self, m, on, least):
         """The points where a mesh is not `on` in pieces smaller than so many square metres of a tall man's, and those where it is on in such pieces."""
@@ -633,4 +651,9 @@ def one(meshes, st, sliced, pieces, wear="", log=print):
     for k in ("head", "figure"):
         out[k] = o.stripped(k, sliced, pieces)
     out["figure"] = sewn.Sewn(out["figure"], o, net, wear, sliced, log).figure
+    # What is grown keeps its border when it is thinned, and the skin a row of its points beneath all borders: it goes in there and not a finger's breadth before.
+    ends = {k: np.unique(sewn.rims(S.triangles(out[k])[0])) for k in ("head", "figure")}
+    out["head"].lock[ends["head"]] = True
+    o.skin.lock = cKDTree(np.concatenate([out[k].P[i] for k, i in ends.items()])).query(o.skin.P, workers=8)[0] < .0020 * o.tall
+    log(f"borders kept: {int(o.skin.lock.sum())} points of the skin, {len(ends['head'])} of the head")
     return out
