@@ -15,6 +15,11 @@ float coneOf(StrandLamp l, float3 way) {  // lamps.slang's coneLets, at a point
     const float in = l.y.x - dot(off, off), t = saturate(in / max(l.y.y, 1e-9));
     return l.y.y > 0.0 ? t * t * (3.0 - 2.0 * t) : in >= 0.0 ? 1.0 : 0.0;
 }
+// The way to a lamp from where it is itself is one like any other.
+float3 toLamp(float3 at, float3 from) {
+    const float3 to = at - from;
+    return dot(to, to) > 1e-12 ? to : float3(0.0, 0.0, 1e-6);
+}
 void aside(float3 n, float r, out float3 x, out float3 y) {
     const float3x3 a = axesOf(n);
     x = a[0] * r, y = a[1] * r;
@@ -23,7 +28,7 @@ LampSeen lampSeen(StrandLamp l, float3 at) {
     LampSeen o;
     o.x = o.y = 0.0, o.round = 0.25;
     if (l.kind == STRAND_RECTANGLE) {
-        const float3 to = l.at - at, n = cross(l.x, l.y);
+        const float3 to = toLamp(l.at, at), n = cross(l.x, l.y);
         o.far = max(length(to), 1e-6), o.way = to / o.far, o.round = 1.0 / 3.0;
         o.x = (l.x - o.way * dot(l.x, o.way)) / o.far, o.y = (l.y - o.way * dot(l.y, o.way)) / o.far;
         // By three places of Gauss along each side.
@@ -38,7 +43,7 @@ LampSeen lampSeen(StrandLamp l, float3 at) {
         return o;
     }
     if (l.kind == STRAND_BALL) {
-        const float3 to = l.at - at;
+        const float3 to = toLamp(l.at, at);
         const float r2 = dot(to, to), one2 = 1.0 / max(r2, l.size * l.size * 1.0001);
         o.far = sqrt(max(r2, 1e-12)), o.way = to / o.far;
         aside(o.way, l.size / max(o.far, l.size), o.x, o.y);

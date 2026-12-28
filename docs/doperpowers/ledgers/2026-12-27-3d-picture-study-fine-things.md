@@ -141,36 +141,45 @@ instead of .2) the stage's rabbit differs by .011 a pixel at middle distance and
 
 ## Where its structure ends
 
-- **A body keeps its shape.** It may be moved, turned and scaled, and its look may change, each at no cost beyond the frame's own. Strands whose rows move are refused by name.
+- **A body keeps its shape.** It may be moved, turned, scaled and faded at no cost beyond the frame's own. Strands whose rows move are refused by name.
   This is the one limit that matters for the films we want.
+- **Its look is made with it.** The kept light depends on colour, roughness, specular and width, so where one of these is animated the body is made again in every frame, for the seconds that it takes.
 - **88 cells along the longest side.** Light is told apart by cell, and the rabbit's coat is two cells deep. So its light is softer than the exact one: where a lamp stands behind the rabbit, strands
   just past the edge of the shade still glow, and the lit edge itself has two thirds of its light. With 120 cells a side the squares of 12 pixels are off by .45 instead of .50 and the sum is .91
   instead of .85, for 2.5 times the time and the room of making a body; a head of hair, whose hair is many cells deep, gains next to nothing (.27 instead of .28). A coat thinner than a cell (a
   mouse's on a body a hundred times as long) has its light by the rays that know what is near alone. Two bodies help: a tail, an ear of its own.
 - **Two bodies do not shade each other**, nor does one take the other's light.
-- **Eight lamps** light a body, those that give it the most. A lamp's shade is a picture of 128 pixels a side for each body, so beside a rug of 1.2 metres the edge of the pile's shade is lumpy.
+- **Eight lamps** light a body, those that give it the most. In a scene of more than eight, or with a ball for a lamp, the surfaces' light is worked out another way (`view3d::many_lamps`), and there the
+  strands throw no shade on skin and ground and send no light to them; among themselves they do. A lamp's shade is a picture of 128 pixels a side for each body, so beside a rug of 1.2 metres the edge of the pile's shade is lumpy.
+- **A lamp among the strands** or close over them looks one way, towards the body's middle. Past what it sees, cells go through the others towards it, so the strands have their shade on every side; ground and
+  skin have none there. And a lamp that leaves a thing out (`exclude=`), or stands in a bulb, still has that thing in its way to the strands: all opaque casters are one scene for them.
 - **Skin and ground take the strands' light as brightness alone**, not as colour: beside a red carpet a white wall stays white.
 - **A strand is round.** A blade of grass near enough to show its face, a ribbon, a leaf is a mesh and `P.Copies`.
 - **Vulkan with rays alone.** On a Mac a film with strands is refused by name. So are entity ids and pictures by paths of light (`--light all`), mist in the same frame, and shutters of 3, 5, 6 or
   7 steps, because strands are laid over what is looked up in two views.
+- **A clear solid that bends light shows no strands behind it**, as it shows no lines: its rays know meshes. Through a thin pane they are seen.
 - **Thinning keeps the mean and not each strand.** Of strands .05 pixels wide a quarter is drawn, four times as wide. A strand's width for that is read at its root and its middle.
-- At most 2^22 rows in a frame.
+- At most 2^22 rows in a frame, and 2^16 in one strand.
 
 ## Next steps
 
 In the order in which I would take them.
 
-1. **Strands that go with a skin.** The body stays the one of the coat at rest. For each frame a second grid of cells is made from about an eighth of the posed strands (they are an even thinning
+1. **The branch goes into the 56th landing.** Merge `c12/fine-things` once, onto what the 55th has brought to `main`: they meet in some 21 files, most of them where lines, their glow and the cards' light are laid over the
+   shutter's picture (`today.cpp`, `lines_tiles.cpp`, `lined.slang`, `source/src/package.cpp`). `Lines.strand`, `scale_tilt` and `ground` are 18, 19 and 20 and are kept for this; the schema's fingerprint is made anew. Then its
+   suites once, on a card too. The price of close and of far, whose bars it misses, comes after: step 7 is the first cure, and would not reach either bar alone; close, laying and sorting the pieces are half of all.
+2. **Strands that go with a skin.** The body stays the one of the coat at rest. For each frame a second grid of cells is made from about an eighth of the posed strands (they are an even thinning
    already), and each cell at rest gets a place and a turn from the moments of its strands at rest and posed. Answers and light stay with the cells at rest, and the lamps are turned back for each. I
    expect 1.5 to 2 ms for a moving body, which is a guess. First pictures: study 17's hopping rabbit, then a head of long hair for the study of people. It needs a second column for the rows at rest.
-2. **Hand-over between strands and blades.** `docs/doperpowers/specs/2026-12-28-copies-with-forms-of-their-own.md` has forms by distance for copies: a blade under about 2 pixels is a strand's.
-3. **More cells where a coat is thin.** The answers are kept for the cells that have strands alone; the pictures they are read from are whole cubes. Bricks of 8 cells, only where strands are, would
+3. **Hand-over between strands and blades.** `docs/doperpowers/specs/2026-12-28-copies-with-forms-of-their-own.md` has forms by distance for copies: a blade under about 2 pixels is a strand's.
+4. **More cells where a coat is thin.** The answers are kept for the cells that have strands alone; the pictures they are read from are whole cubes. Bricks of 8 cells, only where strands are, would
    give a coat like the rabbit's four times the cells across its depth for about the room it takes now.
-4. **Skin under a coat need not be lit.** The engine lights every pixel of the rabbit's skin before the coat hides it.
-5. **Shade between bodies**, and strands' colour on skin and ground.
-6. **`engine.strands.shares` and `.around` write in place**: each copies whole pictures now, about .5 ms of a frame far away.
-7. The undercoat as study 17's default, at the price above.
-8. `P.Create` of strands (they grow), copies of a body, strands of which a part shows.
+5. **Skin under a coat need not be lit.** The engine lights every pixel of the rabbit's skin before the coat hides it.
+6. **Shade between bodies**, strands' colour on skin and ground, and their shade there from more than eight lamps, from balls and from a lamp that stands among them; and a scene of casters for each group of lamps, as the
+   surfaces have it, for what a lamp leaves out.
+7. **`engine.strands.shares` and `.around` write in place**: each copies whole pictures now, .85 ms together at any distance.
+8. The undercoat as study 17's default, at the price above.
+9. `P.Create` of strands (they grow), copies of a body, strands of which a part shows.
 
 ## Where things are
 

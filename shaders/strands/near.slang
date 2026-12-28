@@ -89,8 +89,12 @@ bool gone(Piece p, float3 per) {
     if (n <= 256.0) return true;
     uint before;
     Counts* c = (Counts*)g.counts;
+    if (n > 524288.0) {  // a tenth of all there are: no thin thing among so many, and each such one would hold a lane up
+        InterlockedOr(c->wide, 1u << 31, before);
+        return false;
+    }
     InterlockedOr(c->wide, 0u, before);
-    if (before <= kMostWide) InterlockedAdd(c->wide, uint(min(n / 16.0, 32768.0)), before);
+    if (before <= kMostWide) InterlockedAdd(c->wide, uint(n / 16.0), before);
     return before <= kMostWide;
 }
 uint pieceAt(uint i) { const uint pieces = g.ask->each - 1u; return i / pieces * g.ask->each + i % pieces; }  // the row it begins with

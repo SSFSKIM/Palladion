@@ -106,6 +106,7 @@ TEST(SpaceLines, WhatStrandsMayNotHaveIsRefusedOnce) {
   };
   const Case cases[] = {
       {"strands of 1 row each", [](Coat& s) { s.of().strand = 1; }},
+      {"has strands of 65537 rows each, and one can have 65536", [](Coat& s) { s.of().strand = 65537; }},
       {"has strands of 3 rows each, and Table (node 2) has 4 rows", [](Coat& s) { s.of().strand = 3; }},
       {"is of strands, and has dots", [](Coat& s) { s.of().dots = true; }},
       {"is of strands, and is closed", [](Coat& s) { s.of().closed = true; }},
@@ -136,6 +137,9 @@ TEST(SpaceLines, WhatStrandsMayNotHaveIsRefusedOnce) {
 }
 
 TEST(SpaceLines, StrandsOfWhichAPartShowsAreNotDrawnYet) {
+  Coat smeared;
+  smeared.of().most_smear = 2;
+  EXPECT_TRUE(has(refusal(smeared), "NOT_DRAWN_YET", "is of strands, and has a most_smear"));
   for (std::uint32_t S::LinesT::* const what : {&S::LinesT::shown, &S::LinesT::start, &S::LinesT::end}) {
     Coat s;
     s.of().*what = Threads::kWide;

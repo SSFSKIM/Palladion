@@ -39,7 +39,9 @@ bool states(const S::Composition& comp, std::uint32_t node, S::PropertyId id) {
 void check_strands(const S::Composition& comp, std::uint32_t i, const S::Lines& l, bool drawn, RowChecks& check) {
   const ir::DiagnosticCode& kInvalid = ir::code("LINES_INVALID");
   if (l.strand() == 1) check.refuse(kInvalid, i, "has strands of 1 row each, and a strand goes from a root to a tip: 2 rows at least");
-  if (const S::Table* t = l.table() < comp.nodes()->size() ? comp.nodes()->Get(l.table())->kind_as_Table() : nullptr; t && t->rows() % l.strand())
+  if (l.strand() > kMostRowsOfAStrand)
+    check.refuse(kInvalid, i, "has strands of " + std::to_string(l.strand()) + " rows each, and one can have " + std::to_string(kMostRowsOfAStrand) + ": cut it in several, each from where the one before it ends");
+  else if (const S::Table* t = l.table() < comp.nodes()->size() ? comp.nodes()->Get(l.table())->kind_as_Table() : nullptr; t && t->rows() % l.strand())
     check.refuse(kInvalid, i, "has strands of " + std::to_string(l.strand()) + " rows each, and " + check.named(l.table()) + " has " + std::to_string(t->rows()) +
                                   " rows, which are not a whole number of them");
   const auto not_theirs = [&](bool stated, const char* what) {
@@ -58,6 +60,7 @@ void check_strands(const S::Composition& comp, std::uint32_t i, const S::Lines& 
     check.refuse(kInvalid, i, "has a scale_tilt of " + std::to_string(l.scale_tilt()) + ", which is no angle of less than a quarter turn, in radians");
   if (l.shown() != kNone || l.start() != kNone || l.end() != kNone)
     check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of strands, and names a column for which rows show or for a part of each line: that is not drawn yet. Leave out the rows that don't show");
+  if (l.most_smear() > 0) check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of strands, and has a most_smear, a limit to how far motion draws them out: that is not drawn yet. Leave it out");
 }
 
 }  // namespace

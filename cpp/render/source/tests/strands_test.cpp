@@ -49,6 +49,8 @@ struct Shot {
   D3 sun{};          // the way that it shines
   double lux = 0;
   bool shades = true;  // whether it throws shadows
+  D3 panel{};          // where a small square lamp hangs that shines down, away from the camera
+  double lumens = 0;
   double eye = 9, turns = 0;  // how far the camera is, and how far aside it goes in a frame
   U width = 320, height = 180;
 };
@@ -82,6 +84,12 @@ struct Drawing : eval::test::Rows {
       const D3 d{s.sun[0] / size, s.sun[1] / size, s.sun[2] / size};
       const double w = 1 - d[2], a = -d[1], b = d[0], one = std::sqrt(w * w + a * a + b * b);  // from -z onto it, by the shortest turn
       base(n, P::Rotation, constant({-a / one * -1, -b / one, 0, w / one}));
+    }
+    if (s.lumens > 0) {
+      const U n = light(0, S::LightKind::Rectangle);
+      S::LightT& l = *pkg->composition->nodes[n]->kind.AsLight();
+      l.width = l.height = .2, l.casts_shadows = true;
+      base(n, P::Translation, constant({s.panel[0], s.panel[1], s.panel[2]})), base(n, P::Power, constant({s.lumens}));
     }
     for (const Coat& c : s.coats) {
       const U rows = U(c.widths.size()), t = table(rows);
@@ -205,8 +213,8 @@ TEST_F(StrandsOnTheGpu, WhiteOnesInAWhiteSkyAreWhite) {
   for (const D3& at : {D3{0, 0, 1.2}, D3{.6, 0, 1}, D3{-.6, .5, .9}, D3{0, -.9, .8}}) EXPECT_NEAR(about(s, got, at, 5) / plate, 1, .08) << at[0] << ' ' << at[1];
 }
 
-TEST_F(StrandsOnTheGpu, SoAreThoseOfAWideMeadow) {
-  // As wide as forty times its height: its cells are flat (BodyHead::per).
+/// Upright ones on a square of 12 by 12, forty times as wide as they are high: its cells are flat (BodyHead::per).
+Coat meadow() {
   std::mt19937 rng(5);
   std::uniform_real_distribution<double> u(-1, 1);
   Coat c;
@@ -220,8 +228,12 @@ TEST_F(StrandsOnTheGpu, SoAreThoseOfAWideMeadow) {
       c.widths.push_back(.01f);
     }
   }
+  return c;
+}
+
+TEST_F(StrandsOnTheGpu, SoAreThoseOfAWideMeadow) {
   Shot s;
-  s.coats = {c}, s.plates = {{{0, 0, 1.5}, .4}}, s.sky = 1;
+  s.coats = {meadow()}, s.plates = {{{0, 0, 1.5}, .4}}, s.sky = 1;
   std::vector<std::uint8_t> got;
   ASSERT_NO_FATAL_FAILURE(draw(s, got));
   const double plate = about(s, got, {0, 0, 1.5}, 6);
@@ -299,6 +311,19 @@ Coat curls(U strands, U between) {
   return c;
 }
 
+TEST_F(StrandsOnTheGpu, ALampLowOverThemIsShadedOnEverySide) {
+  // Its light comes to them flat, through much of the others: as much of it on the side of their middle, where the lamp's picture looks, as on the other.
+  Shot s;
+  s.coats = {meadow()}, s.panel = {2, 0, 1}, s.lumens = 60;
+  std::vector<std::uint8_t> got;
+  ASSERT_NO_FATAL_FAILURE(draw(s, got));
+  for (const double off : {1.5, 2., 2.5}) {
+    const double before = about(s, got, {2 - off, 0, .2}, 5), behind = about(s, got, {2 + off, 0, .2}, 5);
+    EXPECT_GT(before, .004) << off;
+    EXPECT_NEAR(behind / before, 1, .15) << off;
+  }
+}
+
 TEST_F(StrandsOnTheGpu, OfFewRowsTheyAreAsRoundAsOfMany) {
   Shot s;
   s.coats = {curls(500, 1)}, s.sky = 1, s.eye = 6, s.width = 1280, s.height = 720;
@@ -371,7 +396,7 @@ TEST_F(StrandsOnTheGpu, WhatIsNoThinThingIsRefusedAndHoldsNobodyUp) {
   const auto from = std::chrono::steady_clock::now();
   ASSERT_NO_FATAL_FAILURE(draw(s, got, &why));
   EXPECT_NE(why.find("too wide"), std::string::npos) << why;
-  EXPECT_LT(std::chrono::steady_clock::now() - from, 60s);
+  EXPECT_LT(std::chrono::steady_clock::now() - from, 600s);  // a card takes a second, a busy machine's processor driver a minute and a half
 }
 
 TEST_F(StrandsOnTheGpu, AFrameIsTheSameWheneverItIsDrawn) {

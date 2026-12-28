@@ -15,6 +15,8 @@ namespace palladion::eval {
 
 /// The most rows that lines are drawn of, and a body of strands (Lines.strand).
 inline constexpr std::uint32_t kMostLineRows = 1u << 20, kMostStrandRows = 1u << 22;
+/// And of one strand: its rows are gone through one after the other.
+inline constexpr std::uint32_t kMostRowsOfAStrand = 1u << 16;
 
 /// What a row says of a line, by the column that a Lines names for it: those before Line at every step of a shutter, the
 /// others at the frame's instant. The order of scene::Lines::Of, which reads them.

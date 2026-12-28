@@ -141,26 +141,58 @@ class _Skin:
 
     def places(self, many: int, share, rng) -> tuple:
         """So many places on it, in no order and evenly spread, by `share` of how densely: where, the normals there, and what tells the rest (`_told`)."""
-        roots, normals, whose, inside = [], [], [], []
+        roots, normals, whose, inside, when = [], [], [], [], []
         need, tries = many, 0
         while need > 0:
-            # Evenly: by the sequence of Roberts, whose first part is as even as all of it, and in the order of the triangles.
-            i = np.arange(max(need, 64) if share is None else max(2 * need, 4096)) + 1
-            u, v, w = ((rng.random() + i * g) % 1 for g in (0.8191725133961645, 0.6710436067037893, 0.5497004779019703))
-            tri = np.searchsorted(np.cumsum(self.area) / self.area.sum(), u, side="right").clip(max=len(self.area) - 1)
-            r = np.sqrt(v)
-            b = np.stack([1 - r, r * (1 - w), r * w], 1)
+            # Evenly: one on each of as many equal pieces of a way that goes through all of it and is nowhere twice.
+            n = max(need, 64) if share is None else max(2 * need, 4096)
+            u = (np.arange(n) + rng.random(n)) / n
+            tri, b = self._along(u, rng)
             at = np.einsum("nk,nkx->nx", b, self.tris[tri])
             if share is not None:
                 held = rng.random(len(at)) < share(_Told(self, at, tri, b))
-                at, tri, b = at[held], tri[held], b[held]
-            roots.append(at), normals.append(self.normals[tri]), whose.append(tri), inside.append(b)
+                at, tri, b, u = at[held], tri[held], b[held], u[held]
+            roots.append(at), normals.append(self.normals[tri]), whose.append(tri), inside.append(b), when.append(u)
             need, tries = need - len(at), tries + 1
             if tries > 200:
                 _refuse("Fur(where=...): it lets nearly none of them grow", "It is a share from 0 to 1 at each place, 1 where they stand densest.")
-        order = rng.permutation(sum(map(len, roots)))[:many]
+        # The first of them are far from one another on that way, whatever part of all they are: its places by their number read backwards.
+        order = np.argsort(np.concatenate(when), kind="stable")
+        order = order[np.argsort(_backwards(len(order)), kind="stable")][:many]
         at, normal, tri, b = (np.concatenate(a)[order] for a in (roots, normals, whose, inside))
         return at, normal, _Told(self, at, tri, b)
+
+    def _along(self, u: np.ndarray, rng) -> tuple:
+        """Places on it by how far they are, 0 to 1 of its area, along a way through it: near one another there, they are near on it. Their triangles, and where
+        in them they lie by their corners. From triangle to triangle it goes by the bits of where their middles are, and in each by its halves and theirs."""
+        mid, whole = self.tris.mean(1), self.area.sum()
+        low = mid.min(0)
+        cell = ((mid - low) / max((mid - low).max(), 1e-300) * 1023).astype(np.int64)
+        code = sum((cell[:, k] >> bit & 1) << 3 * bit + k for k in range(3) for bit in range(10))
+        along = np.argsort(code, kind="stable")
+        upto = np.cumsum(self.area[along]) / whole
+        place = np.searchsorted(upto, u, side="right").clip(max=len(along) - 1)
+        tri = along[place]
+        share = self.area[tri] / whole
+        left = ((u - np.where(place > 0, upto[place - 1], 0)) / np.maximum(share, 1e-300)).clip(0, 1 - 1e-12)
+        across = np.stack([np.linalg.norm(self.tris[:, (k + 1) % 3] - self.tris[:, (k + 2) % 3], axis=1) for k in range(3)], 1)
+        top = across.argmax(1)[tri]  # the corner that its longest side lies across from
+        corner = np.eye(3)
+        a, m, b = corner[(top + 1) % 3], corner[top], corner[(top + 2) % 3]
+        for _ in range(max(math.ceil(math.log2(4 * len(u) * float(self.area.max() / whole) + 1)), 0)):
+            late = left >= .5
+            a, m, b = np.where(late[:, None], m, a), (a + b) / 2, np.where(late[:, None], b, m)
+            left = 2 * left - late
+        r, w = np.sqrt(rng.random(len(u)))[:, None], rng.random(len(u))[:, None]
+        return tri, (1 - r) * a + r * (1 - w) * m + r * w * b
+
+
+def _backwards(n: int) -> np.ndarray:
+    """The numbers from 0 to n - 1, each by its bits from the last to the first."""
+    i, out = np.arange(n, dtype=np.int64), np.zeros(n, np.int64)
+    for _ in range(max(n - 1, 1).bit_length()):
+        out, i = out << 1 | i & 1, i >> 1
+    return out
 
 
 class _Told:

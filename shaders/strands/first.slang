@@ -136,7 +136,10 @@ void csFirst(uint3 t : SV_DispatchThreadID) {
         // lamp: two that lie across from each other, and the others where those don't agree.
         static const float2 places[4] = { float2(-0.5, -0.4), float2(0.4, 0.4), float2(0.5, -0.6), float2(-0.4, 0.6) };
         const Going to = goingOf(c.per, normalize(turned3(b->own, s.way)));
-        sum = shadesAt(g.shades[g.body * kStrandLamps + g.lamp], g.shade, g.smooth, g.perTexel, g.which - 1u, fromCells(c, at + to.on * kNear)).y;
+        const StrandShade shade = g.shades[g.body * kStrandLamps + g.lamp];
+        const float3 row = fromCells(c, at + to.on * kNear);
+        sum = pastShade(shade, row) ? through(c, at, normalize(turned3(b->own, s.way)), kNear, s.far * to.many / (c.cell * b->scale))
+                                    : shadesAt(shade, g.shade, g.smooth, g.perTexel, g.which - 1u, row).y;
         uint open = 0u, asked = 0u;
         [loop] for (uint k = 0; k < 4u && sum > 1e-3 && (k < 2u || open == 1u || k == 3u); ++k) {
             float far;

@@ -32,6 +32,16 @@ def test_they_stand_evenly_and_in_any_order():
     assert lit.std() < .6 * np.sqrt(lit.mean())  # evener than by chance
 
 
+@pytest.mark.parametrize("on, area", [(lambda: P.Sphere(radius=.1), .04 * np.pi), (lambda: P.Box(1, 1, 1), 6)])
+def test_no_two_stand_together_whatever_the_triangles_are(on, area):
+    """On a ball of some thousand triangles they stood in one place of each, and the skin showed between in rows."""
+    p = grown(P.Fur(on(), 4_000, length=.01, uneven=0, messy=0))[:, 0]
+    for part in (p, p[:400]):
+        apart = np.linalg.norm(part[:, None] - part[None], axis=2)
+        nearest = np.partition(apart, 1, axis=1)[:, 1]
+        assert nearest.mean() > 1.1 * .5 * np.sqrt(area / len(part))  # as far as by chance, and a tenth more
+
+
 def test_a_share_says_where():
     p = grown(P.Fur(floor(), 20_000, length=.01, where=lambda at: at[:, 0]))
     assert len(p) == 20_000

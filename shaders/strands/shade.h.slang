@@ -67,6 +67,12 @@ StrandShade shadeOf(StrandsBody* b, BodyOf c, StrandLamp l) {
 }
 // How far aside the light of the lamp's rim crossed the depth `before`, for each of `wide`, of what comes to a place at the depth `at`.
 float asideBetween(StrandShade s, float before, float at) { return s.deep != 0.0 ? 1.0 / max(before, 1e-6) - 1.0 / max(at, 1e-6) : at - before; }
+// Whether a place lies past what the lamp's picture shows: beside it or behind a lamp that stands among the strands or close over them, which looks one way.
+bool pastShade(StrandShade s, float3 row) {
+    const float4 p = float4((row - s.cells.xyz) * s.cells.w, 1.0);
+    const float depth = dot(s.z, p);
+    return s.on != 0u && s.deep != 0.0 && (depth <= s.from || any(abs(float2(dot(s.x, p), dot(s.y, p))) >= depth));
+}
 // To be read, between slices, at a place in the rows' space: after the strands before it, and after what is solid under them too.
 float2 shadesAt(StrandShade s, DescriptorHandle<Texture2D<float2>> t, DescriptorHandle<SamplerState> smooth, float2 perTexel, uint which, float3 row) {
     const float4 p = float4((row - s.cells.xyz) * s.cells.w, 1.0);
