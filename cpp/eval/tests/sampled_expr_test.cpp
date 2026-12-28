@@ -59,6 +59,48 @@ Dual dual_at(const Program& p, double x) {
 double up(double x) { return std::nextafter(x, INFINITY); }
 double down(double x) { return std::nextafter(x, -INFINITY); }
 
+TEST(SampledExpr, ALevelStepIsAHoldUnlessTheNumbersTurnBack) {
+  for (const double last : {0., 2.}) {
+    const auto t = table(0, 5, 1, {0, 0, 1, 1, last, last});
+    t->between = schema::SamplesBetween::Curve;
+    const auto p = program(t);
+    EXPECT_DOUBLE_EQ(at(p.p, 2.5), last == 0 ? 1.125 : 1.);
+    EXPECT_DOUBLE_EQ(dual_at(p.p, 2).d[0], last == 0 ? .5 : 0.);
+    EXPECT_DOUBLE_EQ(dual_at(p.p, 3).d[0], last == 0 ? -.5 : 0.);
+    EXPECT_DOUBLE_EQ(at(p.p, .5), 0);
+  }
+  const auto t = table(0, 4, 1, {1, 2, NAN, 7, 8});
+  t->between = schema::SamplesBetween::Curve;
+  const auto p = program(t);
+  EXPECT_DOUBLE_EQ(at(p.p, 1), 2);
+  EXPECT_DOUBLE_EQ(dual_at(p.p, 1).d[0], 1);
+  EXPECT_TRUE(std::isnan(at(p.p, 1.5)));
+  EXPECT_TRUE(std::isnan(at(p.p, 2.5)));
+  EXPECT_DOUBLE_EQ(at(p.p, 3), 7);
+}
+
+TEST(SampledExpr, DerivativesAndValuesStayInsideTheCurvesControls) {
+  std::mt19937 rng(47);
+  std::vector<double> v(591);
+  for (auto& x : v) x = int(rng() % 11) - 5;
+  const auto t = table(0, 590, 1, v);
+  t->between = schema::SamplesBetween::Curve;
+  t->find_ranges();
+  const One o = program(t);
+  for (int i = 0; i < 300; ++i) {
+    const double lo = int(rng() % 600) - 5 + double(rng() % 16) / 16;
+    const double hi = lo + double(rng() % (i % 2 ? 16 : 2600)) / 16;
+    const Interval box[]{Interval::of(lo, hi)};
+    std::vector<IntervalDual> iv(1);
+    o.p.evaluate(Box{Interval::point(0), box}, iv);
+    for (int k = 0; k <= 128; ++k) {
+      const auto d = dual_at(o.p, lo + (hi - lo) * k / 128);
+      ASSERT_TRUE(iv[0].v.contains(d.v)) << lo << " to " << hi << ", " << k;
+      ASSERT_TRUE(iv[0].d.contains(d.d[0])) << lo << " to " << hi << ", " << k;
+    }
+  }
+}
+
 TEST(SampledExpr, MissingOuterSamplesTakeTheOneSidedSlope) {
   // On the bare graph (packages refuse nonfinite data), the missing side contributes no slope.
   const auto t = table(0, 3, 1, {NAN, 1, 3, INFINITY});

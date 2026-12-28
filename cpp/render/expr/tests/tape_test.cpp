@@ -230,7 +230,7 @@ TEST(Tape, TablesWithinS5Tolerance) {
 TEST(Tape, BetweenTheSamples) {
   const auto check = [](palladion::schema::SamplesBetween by, float v, float slope) {
     auto t = std::make_shared<pe::SampledTable>();
-    t->values = {0, 1, 0}, t->domain_max = 2, t->between = by;
+    t->values = {0, 0, 1, 1, 2, 2}, t->domain_max = 5, t->between = by;
     pe::Builder b;
     const auto y = b.sampled(t, 0, b.param(0));
     std::string err;
@@ -239,11 +239,11 @@ TEST(Tape, BetweenTheSamples) {
     auto tape = compile_tape(*l, err);
     ASSERT_TRUE(tape) << err;
     put_samples(tape->words, tape->headers(), *l);
-    const TapeResult r = run_tape(tape->words, .5f, 0, {});
+    const TapeResult r = run_tape(tape->words, 2.25f, 0, {});
     EXPECT_EQ(r.p[0], v);
     EXPECT_EQ(r.du[0], slope);
   };
-  check(palladion::schema::SamplesBetween::Curve, .625f, 1.25f);
+  check(palladion::schema::SamplesBetween::Curve, 1, 0);
   check(palladion::schema::SamplesBetween::Nearest, 1, 0);
 }
 

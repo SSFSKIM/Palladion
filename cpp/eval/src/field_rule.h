@@ -1,7 +1,7 @@
 // The value of a field (fields.h GridField) as one rule over numbers of any sort: plain ones, ones with tangents, and series
 // of ranges (expr_jets.cpp). internal to cpp/eval. T has + - * with T and double, / by double, and:
 //   static T of(double);
-//   bool missing(const T&), at_start(const T&)  no neighbour; the inward derivative at the held upper end
+//   bool at_start(const T&)                 only the left sample and its own slope are asked
 //   std::optional<double> cell(const T&);      the whole number of the cell that all of it lies in, or none where it is in several
 //   T held(const T&)                           within kFar of 0, where a cell has a whole number
 //   std::optional<T> over(const T&, const T&)  the quotient, or none where the divisor may be 0 and is not
@@ -33,14 +33,38 @@ T across_axes(std::uint32_t axes, const Sample& sample, const Mix& mix) {
   return read(read, axes);
 }
 
+/// The four entries on an axis are a, m, b, n: the two corners and their slopes in the direction of travel.
+/// Reflect reverses every derivative that includes the reflected axis. Repeat never reverses one.
 struct CurveAxis {
-  std::array<std::uint32_t, 4> index{};
-  bool first = false, last = false, held = false;
+  std::array<std::uint32_t, 2> index{};
+  bool reverse = false, held = false, upper = false;
   void set(const GridField::Axis& x, double low) {
-    for (std::uint32_t k = 0; k < 4; ++k) index[k] = x.within(low + k - 1);
-    first = x.past == schema::Spread::Pad && low == 0;
-    last = x.past == schema::Spread::Pad && low == double(x.count) - 2;
-    held = index[1] == index[2];
+    index = {x.within(low), x.within(low + 1)};
+    reverse = x.past == schema::Spread::Reflect && index[1] < index[0];
+    held = index[0] == index[1];
+    upper = x.past == schema::Spread::Pad && low == x.count - 1;
+  }
+};
+
+struct CurveCell {
+  const GridField& field;
+  std::shared_ptr<const GridField::Curve> plane;
+  std::uint32_t width;
+  std::array<CurveAxis, 3> axis{};
+  CurveCell(const GridField& f, std::uint32_t column, std::uint32_t k, const std::array<double, 3>& low)
+      : field(f), plane(f.curve(column, k)), width(f.width(column)) {
+    for (std::uint32_t a = 0; a < f.axes(); ++a) axis[a].set(f.axis(a), low[a]);
+  }
+  double get(const std::array<std::uint32_t, 3>& at, std::uint32_t j) const {
+    std::size_t row = 0;
+    std::uint32_t mask = 0;
+    bool reverse = false;
+    for (std::uint32_t a = field.axes(); a-- > 0;) {
+      row = row * field.axis(a).count + axis[a].index[at[a] >> 1];
+      if (at[a] & 1) mask |= 1u << a, reverse ^= axis[a].reverse;
+    }
+    const double v = plane->at(mask, row * width + j);
+    return reverse ? -v : v;
   }
 };
 
@@ -65,28 +89,18 @@ struct FieldRule {
       if (!whole) way[a] = q[a] - low[a];
     }
     if (f.curved(column)) {
-      std::array<CurveAxis, 3> stencil;
-      for (std::uint32_t a = 0; a < axes; ++a) stencil[a].set(f.axis(a), low[a]);
-      const auto from = f.rows().sample(column, k);
-      const std::uint32_t nx = f.axis(0).count, ny = axes > 1 ? f.axis(1).count : 1;
+      CurveCell patch(f, column, k, low);
+      for (std::uint32_t a = 0; a < axes; ++a)
+        if (at_start(way[a])) patch.axis[a].index[1] = patch.axis[a].index[0];
       Values result{};
       for (std::uint32_t j = 0; j < width; ++j) {
-        const auto sample = [&](const auto& at) {
-          const auto i = [&](int a) { return stencil[a].index[at[a]]; };
-          return T::of(from[std::size_t(i(0) + nx * (i(1) + ny * i(2))) * width + j]);
-        };
+        const auto sample = [&](const auto& at) { return T::of(patch.get(at, j)); };
         const auto mix = [&](std::uint32_t a, const std::array<T, 4>& v) {
-          const auto& s = stencil[a];
-          if (s.held) {
-            // Exactly on the last sample the inward slope still belongs to it. Past it the value is held.
-            if (f.axis(a).past == schema::Spread::Pad && low[a] == f.axis(a).count - 1 && at_start(way[a]))
-              return v[1] + way[a] * (v[1] - v[0]);
-            return v[1];
-          }
-          const T d = v[2] - v[1];
-          const T m = s.first || missing(v[0]) ? d : (v[2] - v[0]) * 0.5;
-          const T n = s.last || missing(v[3]) ? d : (v[3] - v[1]) * 0.5;
-          return SampleCurve<T>(v[1], v[2], m, n).value(way[a]);
+          const auto& s = patch.axis[a];
+          if (s.held && !s.upper) return v[0];
+          if (at_start(way[a])) return v[0] + way[a] * v[1];
+          if (s.held) return v[0];
+          return SampleCurve<T>(v[0], v[2], v[1], v[3]).value(way[a]);
         };
         result[j] = across_axes<T>(axes, sample, mix);
       }

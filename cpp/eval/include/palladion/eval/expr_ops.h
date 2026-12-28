@@ -101,7 +101,9 @@ struct SampledTable {
   /// what a box that spans millions of samples reads in place of them. Empty: they are all read. sampled_table fills it.
   static constexpr std::uint32_t kBlock = 64;
   std::vector<double> ranges{};
+  std::vector<double> slopes{};  // for a Curve, by the same index as values; empty on a bare graph
   void find_ranges();
+  double slope(std::uint32_t i, std::uint32_t c) const;
   SampleCurve<double> curve(std::uint32_t i, std::uint32_t c) const;
   std::uint32_t count() const { return dims ? static_cast<std::uint32_t>(values.size() / dims) : 0; }
 };

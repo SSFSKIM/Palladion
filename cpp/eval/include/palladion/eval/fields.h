@@ -45,6 +45,15 @@ class GridField {
   /// Whether the column is mixed between its samples.
   bool moves(std::uint32_t column) const { return rows_.sampled(column) && columns_[column].kind != schema::ColumnKind::Whole; }
 
+  /// One moment. Plane m holds the derivative in the axes whose bits m sets (plane zero: the values).
+  /// Inside a plane, row then component, in the order of the original column.
+  struct Curve {
+    std::size_t size;
+    std::unique_ptr<double[]> data;
+    double at(std::uint32_t mask, std::size_t i) const { return data[mask * size + i]; }
+  };
+  std::shared_ptr<const Curve> curve(std::uint32_t column, std::uint32_t k) const;
+
   /// The value of a column at a place in the axes' units, as many numbers as it is wide; not a number where the place has a
   /// part that is none. A Color stays encoded. Of a Light with an alpha whose mix is 0 the colour is 0.
   void value(std::uint32_t column, std::span<const double> place, RowTable::Moment m, std::span<double> out) const;
@@ -83,6 +92,7 @@ class GridField {
   /// The last few samples whose bounds were asked for: a box of time or a film of plots goes from one to the next.
   struct Kept {
     std::mutex lock;
+    std::list<std::pair<std::array<std::uint32_t, 2>, std::shared_ptr<Curve>>> curves;
     std::list<std::pair<std::array<std::uint32_t, 2>, std::shared_ptr<const Bounds>>> blocks;
   };
   std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
