@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-import tomllib
+import sys
 
 import numpy as np
 import pytest
@@ -12,6 +12,11 @@ from palladion_materializer import bodies, resting, standin_figures
 from palladion_materializer.recipes import bones, legs
 
 from test_figures_made import form, rig, run
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # hosts with Python 3.10
+    import tomli as tomllib
 
 FOUR = "four-legged"
 #: Other builds than the stand-in's: short legs, a long back, high in front, thick.
