@@ -11,4 +11,7 @@ namespace palladion::daemon::jobs {
 /// path as it was.
 bool publish_in_order(std::uint64_t arrival, const std::filesystem::path& path, const std::function<void()>& publish);
 
+/// A name of this process's own for a file beside `out`, which is renamed to it when it's whole: so the rename stays on one file system.
+std::filesystem::path staging_path(const std::filesystem::path& out);
+
 }  // namespace palladion::daemon::jobs

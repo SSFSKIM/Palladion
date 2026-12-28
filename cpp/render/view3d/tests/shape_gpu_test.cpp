@@ -1,5 +1,6 @@
 // Motion of a face covering one sample, not the centre. Check what goes to the tile list before filtering.
 #include "../src/shutter_step.h"
+#include "palladion/scene/moments.h"
 #include "../../../gpu/tests/battery/battery.h"
 
 namespace palladion::render::view3d::shutter_step {
@@ -87,5 +88,92 @@ void edge(bool ways) {
 }
 TEST(ShutterShape, TheMotionOfAGrazingFaceIsBoundedByItsCorners) { edge(false); }
 TEST(ShutterShape, AStillEdgeStaysPutAtBothEnds) { edge(true); }
+// A point five pixels from the pivot. In each view its triangle covers the centre of pixel (1,1).
+// The two views must not get the same chord: each turns through its own half of the shutter.
+TEST(ShutterShape, TurningCopiesFollowTheSameArcAsAnOrdinaryMesh) {
+  using namespace gpu;
+  using enum Access;
+  PLD_GPU_OPEN(dev, testkit::options());
+  if (dev->deviceClass() != DeviceClass::VulkanCore) GTEST_SKIP() << "shutter is registered only on VulkanCore";
+  PLD_GPU_COMPARES_KERNEL_BYTES(*dev);
+  auto draw = dev->renderPipeline(shape_copies_pipeline());
+  auto load = battery::Kernels(*dev).compute(battery::msaa(), "csLoadColor");
+  ASSERT_TRUE(draw && load);
+  struct FaceOfCopy {
+    DrawEnds ends{};
+    abi::Place places[2]{};
+    abi::Mesh mesh{};
+    abi::Chunk chunk{};
+    float points[3][6]{{2, -3, .5f}, {8, -3, .5f}, {5, 3, .5f}};
+    U indices[3]{0, 1, 2};
+  };
+  gpu::testing::Builder b;
+  const U input = b.recorded(sizeof(FaceOfCopy)), result = b.readback(16);
+  const U color = b.texture(kTexColorTarget | kTexSampled, Format::RGBA16Float, 4, 4);
+  const U depth = b.texture(kTexDepthTarget, Format::Depth32Float, 4, 4);
+  b.slot(color).texture.samples = b.slot(depth).texture.samples = 4;
+  b.render({{input, Read, kStageVertex}, {color, Write, kStageColorTarget}, {depth, Write, kStageDepthTarget}});
+  b.compute({{result, Write, kStageCompute}, {color, Read, kStageCompute}});
+  const auto g = b.build();
+  for (const int degrees : {10, 60, 150})
+    for (const U view : {0u, 1u}) {
+      SCOPED_TRACE(degrees);
+      SCOPED_TRACE(view);
+      const double angle = degrees * std::acos(-1.) / 180;
+      FaceOfCopy f;
+      f.ends.extent = 4 | (4 << 16);
+      auto& clip = f.ends.clip;
+      clip[0] = .5f, clip[5] = -.5f, clip[10] = clip[13] = clip[15] = 1, clip[12] = -1;
+      for (auto& e : f.ends.end) e[0][0] = e[1][1] = e[2][3] = e[3][2] = 1;
+      f.chunk.triangles = 1, f.chunk.places = kFlagDoubleSided;
+      scene::Between::Place model[2]{};
+      for (U k = 0; k < 2; ++k) {
+        const double t = (double(k) - view) * angle;
+        const double c = std::cos(t), s = std::sin(t);
+        model[k] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, -3.5, 1.5, 0, 1};
+        for (U j = 0; j < 9; ++j) f.places[k].turn[j] = float(model[k][j / 3 * 4 + j % 3]);
+        f.places[k].high[0] = -3.5f, f.places[k].high[1] = 1.5f;
+      }
+      const auto out = battery::runGraph(*dev, g, [&](List& l, U pass, Frame&) {
+        if (!pass) {
+          const Attachment targets[] = {{.use = 1}, {.use = 2}};
+          auto* e = l.render(pass, targets);
+          if (!e) return false;
+          const Address a = e->address(0), first = a + offsetof(FaceOfCopy, places);
+          f.mesh = {a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, indices)};
+          std::memcpy(e->stream(0).data(), &f, sizeof f);
+          const ShapeCopiesPush push{a, a + offsetof(FaceOfCopy, chunk), a + offsetof(FaceOfCopy, mesh),
+                                     first + view * sizeof(abi::Place), first, first + sizeof(abi::Place), 0, 1, 1, 0, view ? -.5f : .5f, 0};
+          e->draw(draw.get(), &push, sizeof push, 3);
+          e->end();
+        } else {
+          auto* e = l.compute(pass);
+          if (!e) return false;
+          using Block = battery::push::msaa::gMsaa;
+          Address probe[Block::size / sizeof(Address)]{};
+          probe[Block::offset::dst / sizeof(Address)] = e->address(0);
+          probe[Block::offset::color / sizeof(Address)] = e->handle(1);
+          e->dispatch(load.get(), probe, sizeof probe, 1);
+          e->end();
+        }
+        return true;
+      }, {result});
+      ASSERT_EQ(out.size(), 1u);
+      float sample[4]{};
+      std::memcpy(sample, out[0].data(), sizeof sample);
+      const scene::Between turn(model[0], model[1]);
+      const auto from = turn.at(8 * view), to = turn.at(8 * view + 8);
+      for (U j = 0; j < 2; ++j) EXPECT_NEAR(sample[j], 5 * (to[j] - from[j]), .01);
+      // Integrate the point's velocity over this view's span independently of the two transforms.
+      double dx = 0, dy = 0;
+      for (int i = 0; i < 128; ++i) {
+        const double t = angle * ((i + .5) / 128 - .5);
+        dx -= 5 * angle * std::sin(t) / 128, dy += 5 * angle * std::cos(t) / 128;
+      }
+      EXPECT_NEAR(sample[0], dx, .01);
+      EXPECT_NEAR(sample[1], dy, .01);
+    }
+  EXPECT_TRUE(testkit::noErrors(*dev));
+}
 }  // namespace
 }  // namespace palladion::render::view3d::shutter_step
