@@ -227,8 +227,8 @@ def longer(c: np.ndarray, length: float, than: float) -> np.ndarray:
 
 
 def breaking(c: np.ndarray, length: float, turn: float, way: float) -> np.ndarray:
-    """The waves of a tile as they draw the water together along `way`, each by the square of how far it runs along it: water breaks
-    in lines across the way that its waves run, and not where some that cross stand up in a point."""
+    """The waves of a tile as they draw the water together along `way`, each by the square of how far it runs along it, as `Before` in
+    water.slang has them."""
     _, (wx, wy) = lattice(len(c), length, turn)
     return (c * np.cos(np.arctan2(wy, wx) - way) ** 2).astype(np.complex64)
 
@@ -267,13 +267,12 @@ def largest(c: np.ndarray, length: float, chop: float, in_step: bool = False) ->
             np.array([most(kx), most(ky), most(chop * kx * kx / k), most(chop * ky * ky / k)]))
 
 
-def figures(cs: list, lengths, chop: float, foamed: list, in_step: bool = False) -> dict:
-    """What a sea's shaders are told of its tiles, `foamed` being the waves that foam is found from: numbers of each tile, and of
-    those the longer waves."""
-    few = [small(c) for c in foamed]
+def figures(cs: list, lengths, chop: float, foamed: list, broken: list, in_step: bool = False) -> dict:
+    """What a sea's shaders are told of its tiles, `foamed` being the waves that foam is found from and `broken` the same as they
+    break (`breaking`): numbers of each tile, and of those the longer waves."""
     return dict(most=[largest(c, l, chop, in_step) for c, l in zip(cs, lengths)], lost=[slope_lost(c, l) for c, l in zip(cs, lengths)],
                 slopes=sum(slope_all(c, l) for c, l in zip(cs, lengths)), variance=sum(float((np.abs(c) ** 2).sum()) / 2 for c in cs),
-                small=few, small_lost=[slope_lost(c, l, 8) for c, l in zip(few, lengths)])
+                small=[small(c) for c in foamed], small_lost=[slope_lost(small(c), l, 8) for c, l in zip(broken, lengths)])
 
 
 def squeezed(cs: list, lengths, chop: float) -> np.ndarray:
