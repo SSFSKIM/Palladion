@@ -125,7 +125,7 @@ The whole wait, from the save to the picture, on a quiet L4 host in the 53rd (4d
 | earth and weather | 301 | 39 | 28 | 31 | 0 | 192 |
 | noon | 173 | 45 | 31 | 8 | 0 | 79 |
 
-- container_port's light took 0.6 s earlier in the 54th. 3d-light looks for the cause before that landing's gate.
+- container_port's light took 0.6 s earlier in the 54th, when the measured light didn't ask the surfaces' shaders yet. 3d-light's mend (230c46c336, for the 54th) finds the kept light again where an edit doesn't touch it: a changed background there 10.8 → 0.27 s on a shared build machine. A colour of something that stands in the light still has it all measured again, 6.4 s for this film.
 - *Buildings and cities* computes its statue anew because the colour that was changed is used inside the kept function. An edit elsewhere takes its script 0.2 s.
 - *Drawn and strange* was left out: its preview failed there. Why, I haven't looked.
 
