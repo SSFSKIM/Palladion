@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import math
+import zlib
 from typing import NamedTuple
 
 import numpy as np
@@ -614,7 +615,7 @@ class Walk(Animation):
         only = going.never_lands(f.plain)
         if only and (lands or flies is False):
             raise ValueError(going.aloft_for_good(f.plain.name))
-        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), True if lands is None else lands
+        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), not only if lands is None else lands
         if not self._lands and not (self._air or only):
             raise ValueError("lands: only one that walks and flies goes on in the air at the end of its way, and this walk is on the ground")
         self._own = self._air or going.of_its_own(f.plain)
@@ -741,12 +742,16 @@ class Walk(Animation):
         if self._own:
             much, points = 1.0, own[np.unique(np.searchsorted(far, np.linspace(0, far[-1], max(math.ceil(far[-1] / leg / 2), 1) + 1)).clip(0, len(far) - 1))] + (*going.guide(F, going.says(F, self._air)), 0.0)
             for _ in range(3):
-                way = going.Way(F, points if not back else points[:1], -float(far[-1]) if back else None, [h.but(pace=much * h.pace) for h in self._how], ends=float(ends), ground=ground, was=self._was, air=self._air, lands=self._lands, back=path if back else None)
+                way = going.Way(F, points if not back else points[:1], -float(far[-1]) if back else None, [h.but(pace=much * h.pace) for h in self._how], ends=float(ends), ground=ground, was=self._was, air=self._air, lands=self._lands, back=path if back else None, seed=self._seed(A, b))
                 much *= way.seconds / (whole + self._behind)
             way.in_time(far[here], times)
         else:
             way = Way(F, path, -path.long if back else path.long, [self._as_fast(h, fast, back) for h in self._how], ends=float(ends), first=g["first"], ground=ground, lies=self._lies, keeps=(far[here], times))
         self._comes(way, A, b)
+
+    def _seed(self, A, b) -> int:
+        """What tells the wingbeats of this walk from those of another of its kind: where it sets out."""
+        return zlib.crc32((np.round(np.concatenate([b, A[:, 1]]), 3) + 0.0).tobytes())
 
     def _level(self):
         """How high the ground is at a place of the scene, where that is told: of one who goes along with another, by that one unless it is told itself."""
@@ -796,7 +801,7 @@ class Walk(Animation):
         elif by is not None and by > 0:
             points.append(points[0] - (0.0, float(by) / size, np.nan if flies and g["ground"] is not None else 0.0))
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
-        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was, air=self._air, lands=self._lands)
+        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was, air=self._air, lands=self._lands, seed=self._seed(A, b))
         self._comes(way, A, b)
 
     def _left_by(self, walk) -> dict:

@@ -143,7 +143,7 @@ def _figure(scene, it, body: str) -> None:
             cell(dict(look_at=(x, y, ground + .55 * high), fov=20 * D, distance=2.9 * high, elevation=10 * D), -20, {"wings open": 0} if aloft else None)
             cell(wide | dict(elevation=40 * D), -70, {"wings open": 1})
             cell(wide | dict(elevation=3 * D), -130, {"flaps": .9, "in flight": 1})
-            cell(wide | dict(elevation=35 * D), 50, {"flaps": -.8, "wings bent": -.4}, {"wings open": 1 if aloft else 0, "flaps": 0, "wings bent": 0, "in flight": 0})
+            cell(wide | dict(elevation=35 * D), 50, {"flaps": -.8, "wings bent": -.4}, {"wings open": 1 if aloft else 0, "flaps": 0, "wings bent": 0, "in flight": 1 if aloft else 0})
         else:
             cell(whole, -40, {"head": {"turn": -.4, "nod": -.4}}, {"head": {"turn": 0, "nod": 0}})
         for word in () if winged else known.get("its own words", [])[:3]:
