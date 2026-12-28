@@ -3027,6 +3027,29 @@ TEST(DeviceDeathTest, MetalCountsAWaitForServiceApartFromAStallAfterServiceBegan
                 "submission 1 is waiting for the device to begin, with no delivery progress for 6\\.[0-9] s .*bound 6 s;");
 }
 
+// A mark reaches no GPU. The callback of the serial before it holds delivery after that serial was published.
+void stallBeforeMark() {
+    auto t = TraceDevice::create(DeviceClass::AppleTile);
+    t->watchDelivery(std::chrono::seconds(1));
+    Device& d = t->device();
+    Builder b;
+    b.fill(b.scratch());
+    const PassGraph g = b.build();
+    auto f = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(f, g);
+    Fixture::recordAll(*r, g);
+    const SegmentRef ref{r, 0};
+    const Serial s = d.submit({&ref, 1});
+    d.onComplete(s, [](const Completion&) { std::this_thread::sleep_for(std::chrono::seconds(10)); });
+    d.mark();
+    t->complete();
+}
+TEST(DeviceDeathTest, AMarkBehindAHeldCallbackIsNotWaitingForTheGpu) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(stallBeforeMark(), ::testing::KilledBySignal(SIGABRT),
+                "submission 2 is a mark awaiting delivery, with no delivery progress for (1|4)\\.[0-9] s");
+}
+
 // The spinning forms spin a CPU for seconds: they run only where asked (PALLADION_GPU_SCHED_TESTS=1), on a host whose
 // load allows it, never on one driving a display.
 bool schedTestsAsked() {

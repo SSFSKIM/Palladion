@@ -151,6 +151,7 @@ private:
 // What the core publishes for its backend's watchdog: stored by the core as it makes and delivers submissions, loaded by
 // the watchdog's thread with no lock (the completion thread, which delivers, may be the thread that is stuck).
 struct DeliveryProgress {
+    std::atomic<uint64_t> firstMark{0};  // the last mark to stand first in line: already finished, no GPU work
     std::atomic<uint64_t> made{0};       // the newest serial made (a submission or a mark)
     std::atomic<uint64_t> delivered{0};  // every serial up to it delivered (its hooks and waiters called)
     std::atomic<uint64_t> count{0};      // submissions delivered since the device opened (delivery's rate)

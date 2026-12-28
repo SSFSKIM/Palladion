@@ -8932,6 +8932,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
 
 SubmissionState& DeviceImpl::newSubmission(std::shared_ptr<SubmissionRec> rec) {
     rec->serial = nextSerial_++;
+    // A mark never reaches the backend. It can be first here, or become first when the pump delivers its predecessor.
+    if (rec->mark && subs_.empty()) backend_->delivery.firstMark.store(rec->serial, std::memory_order_relaxed);
     backend_->delivery.made.store(rec->serial, std::memory_order_release);
     auto s = std::make_unique<SubmissionState>();
     s->rec = rec;
@@ -9520,6 +9522,8 @@ void DeviceImpl::pump() {
             dueHeld_ = true;
             reclaimCv_.notify_all();
         }
+        if (!subs_.empty() && subs_.begin()->second->rec->mark)
+            backend_->delivery.firstMark.store(serial + 1, std::memory_order_relaxed);
         backend_->delivery.delivered.store(serial, std::memory_order_release);
         backend_->delivery.count.fetch_add(1, std::memory_order_relaxed);
         cv_.notify_all();

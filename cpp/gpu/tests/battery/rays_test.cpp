@@ -774,7 +774,6 @@ TEST(Rays, SmallBuildsKeepTheirTurnsWhenMetalIsLate) {
     auto hold = testkit::holdBuildQueue(*d);
     ASSERT_TRUE(hold);
     using Clock = std::chrono::steady_clock;
-    const auto before = Clock::now();
     const Serial s = recordAndSubmit(*d, r, graph, 0, *f, [&](List& l, uint32_t pass, Frame&) {
         if (graph.passes[pass].kind == PassKind::Fill) return l.fill(pass, 0, 256, pass);
         PassEncoder* e = l.build(pass);
@@ -786,16 +785,18 @@ TEST(Rays, SmallBuildsKeepTheirTurnsWhenMetalIsLate) {
         return true;
     });
     ASSERT_NE(s, 0u) << r->refusal();
-    std::this_thread::sleep_for(std::chrono::milliseconds(6250));
-    const double held = std::chrono::duration<double>(Clock::now() - before).count();
+    const auto submitted = Clock::now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(7500));
+    const double held = std::chrono::duration<double>(Clock::now() - submitted).count();
     hold.reset();
     EXPECT_EQ(outcomeSaying(*d, s, "two late builds"), Outcome::Completed);
     f->release();
     const auto times = testkit::commitTimes(*d, s);
     ASSERT_EQ(times.size(), 5u);
-    const double start = std::chrono::duration<double>(before.time_since_epoch()).count();
-    std::printf("[gpu-battery] build queue held %.3f s; first build began %.3f s after submit\n", held, times[1].first - start);
-    EXPECT_GT(times[1].first - start, 6.0);
+    const double gap = times[1].first - times[0].second;
+    std::printf("[gpu-battery] build queue held %.3f s after submit; first build began %.3f s after the first fill ended\n",
+                held, gap);
+    EXPECT_GT(gap, 6.0);
     for (size_t i = 0; i < times.size(); ++i) {
         const auto [a, z] = times[i];
         EXPECT_GT(a, 0);

@@ -151,7 +151,8 @@ bool DeliveryWatch::observe(const DeliveryProgress& p, uint64_t deviceEnded, Clo
     // An end is evidence of a start too: the counters are read separately, and a mark has no work to start.
     // The first sign of service restarts the clock, including the CPU and run-queue samples it judges a stall by.
     if (service) served_ = std::max({served_, service->began, service->moved, deviceEnded});
-    const bool waiting = made > delivered && service && served_ <= delivered;
+    const bool mark = service && p.firstMark.load(std::memory_order_relaxed) == delivered + 1;
+    const bool waiting = made > delivered && service && !mark && served_ <= delivered;
     if ((waiting_ && !waiting) || (service && service->moved == delivered + 1)) stall_ = {};
     if (!waiting_ || delivered != lastDelivered_) reportAt_ = bound;
     waiting_ = waiting;
@@ -169,7 +170,8 @@ bool DeliveryWatch::observe(const DeliveryProgress& p, uint64_t deviceEnded, Clo
         bound *= kStarvedBoundFactor;
         if (stall_.stalled() < bound) return false;
     }
-    const char* state = deviceEnded > delivered ? "finished on the device and not delivered"
+    const char* state = mark                    ? "a mark awaiting delivery"
+                        : deviceEnded > delivered ? "finished on the device and not delivered"
                         : waiting              ? "waiting for the device to begin"
                         : service              ? "begun on the device and not finished"
                                                : "outstanding on the device";

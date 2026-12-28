@@ -2678,8 +2678,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     }
     // MTL4CommitFeedback.h: GPUStartTime comes only after the commit ends. A single long commit gives the
     // watchdog nothing meanwhile. A one-thread dispatch on this queue, with the same residency set, gives it
-    // a sign of service before that end. Its allocator and command buffer go back with the head's. A mark still
-    // costs no GPU work.
+    // a sign of service before that end. Its allocator and command buffer go back with the head's.
     id<MTL4CommandBuffer> first = nil;
     if (!commits.empty()) {
         if (!f.headAllocator) f.headAllocator = takeAllocator();
