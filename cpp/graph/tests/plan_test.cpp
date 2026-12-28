@@ -1990,7 +1990,26 @@ TEST(OrderKey, OtherOrdersMeetAtTheShape) {
   EXPECT_EQ(*fresh.plan, *a.plan);
 }
 
-// One that a daemon keeps: what was asked for last stays, and what went is lowered anew, the same.
+// One plan met in more orders than the memo has room for: they are forgotten, and it isn't.
+TEST(OrderKey, OrdersOfOnePlanDoNotPileUp) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const auto reg = w.snapshot();
+  std::vector<Graph> orders;
+  for (std::uint32_t k = 0; k < 8; ++k) orders.push_back(built(test_graph(*reg, 40, k)));
+  const std::size_t nodes = canonical(orders[0]).shape.nodes.size();
+  PlanMemo memo(3 * nodes);
+  const ShapedPlan first = memo.get(orders[0], pr, *reg);
+  ASSERT_TRUE(first.plan) << first.error;
+  EXPECT_EQ(memo.get(orders[0], pr, *reg).plan, first.plan);
+  EXPECT_EQ(memo.order_hits(), 1u);
+  for (const Graph& g : orders) EXPECT_EQ(memo.get(g, pr, *reg).plan, first.plan);
+  const std::uint64_t hits = memo.order_hits();
+  EXPECT_EQ(memo.get(orders[1], pr, *reg).plan, first.plan);
+  EXPECT_EQ(memo.order_hits(), hits) << "held still";
+  EXPECT_EQ(memo.misses(), 1u);
+}
+
 /// Registers a kind whose fragment follows from `level`, which no shape, module or id says; `says`: its implementation does.
 void add_leveled(Registry& r, int level, bool says) {
   NodeKind k;
@@ -2046,6 +2065,10 @@ TEST(PlanMemo, TellsApartRegistriesByWhatTheirFragmentsRead) {
   EXPECT_EQ(memo.compared(), before + 1);
   EXPECT_TRUE(memo.get(canonical(leveled(*of_c)).shape, pr, *of_c).plan);
   EXPECT_EQ(memo.compared(), before + 2);
+  EXPECT_THROW((void)memo.get(leveled(*of_d), pr, *of_d), std::logic_error) << "again: one that differs has not been compared";
+  // One made where another lay is another.
+  for (int k = 0; k < 8; ++k) EXPECT_TRUE(memo.get(leveled(*of_c), pr, *c.r.freeze()).plan);
+  EXPECT_EQ(memo.compared(), before + 10);
   ir::set_self_check(was);
 }
 

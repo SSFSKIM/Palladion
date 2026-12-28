@@ -344,21 +344,26 @@ struct ShapedPlan {
 /// content hash made is lowered again, and std::logic_error names a hash that leaves out what the plan reads.
 class PlanMemo {
  public:
-  /// `most`: how many nodes its plans have together, or it lets go of those that were asked for longest ago; 0: it keeps all. For a memo
+  /// `most`: how many nodes its plans have together, or it lets go of those that were asked for longest ago; 0: it keeps all. The
+  /// graphs' orders by which it finds them have as many together, or are all forgotten: one costs a walk. For a memo
   /// that lives as long as a daemon, and for graphs that grow by a node at a time (render/source/sums.h). Who holds a plan that is let go
   /// keeps it.
   explicit PlanMemo(std::size_t most = 0) : most_(most) {}
   ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   std::size_t size() const;
-  std::uint64_t hits() const { return hits_; }  // by the shape's hash
-  std::uint64_t misses() const { return misses_; }
-  std::uint64_t order_hits() const { return order_hits_; }  // by the order key, with no walk
-  std::uint64_t compared() const { return compared_; }      // lowered again under ir::self_check()
+  std::uint64_t hits() const { return told(hits_); }  // by the shape's hash
+  std::uint64_t misses() const { return told(misses_); }
+  std::uint64_t order_hits() const { return told(order_hits_); }  // by the order key, with no walk
+  std::uint64_t compared() const { return told(compared_); }      // lowered again under ir::self_check(), and the same
 
  private:
   // Under ir::self_check(), of a plan that the memo held: lowered again where `registry` is another than asked for it last.
   void compare(const Plan& held, const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
+  std::uint64_t told(const std::uint64_t& count) const {
+    std::lock_guard<std::mutex> l(m_);
+    return count;
+  }
   void asked(const Plan*);  // these two under m_
   void let_go();
   const std::size_t most_;
@@ -366,9 +371,9 @@ class PlanMemo {
   std::map<PlanKey, std::shared_ptr<const Plan>> plans_;
   std::map<PlanKey, ShapedPlan> ordered_;  // PlanKey::shape holds the order key here
   std::map<const Plan*, std::uint64_t> asked_;  // where `most` is given, when each of plans_ was
-  std::map<const Plan*, const RegistrySnapshot*> by_;  // the registry that asked for each of plans_ last; never read through: it may be gone
+  std::map<const Plan*, std::weak_ptr<const RegistrySnapshot>> by_;  // the registry that asked for each of plans_ last
   std::uint64_t now_ = 0;
-  std::size_t nodes_ = 0;                  // of plans_
+  std::size_t nodes_ = 0, built_ = 0;      // of plans_; and of ordered_'s shapes, which several orders of one plan each have
   std::pair<PlanKey, std::shared_ptr<const Plan>> last_;  // the one lowered last
   std::uint64_t hits_ = 0, misses_ = 0, order_hits_ = 0, compared_ = 0;
 };

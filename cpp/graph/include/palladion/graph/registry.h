@@ -122,7 +122,7 @@ class RegistryContent {
 /// instantiation (InstanceContext::registry), so nothing on a frame's path can be handed the builder, which a package
 /// that opens changes. An instance holds the snapshot it was made against (Instance::registry), kept as long as the
 /// instance is (until every recording made from it is done: instance.h), and its retry uses that one, not the newest. Shared by const pointer across threads.
-class RegistrySnapshot final : public RegistryContent {
+class RegistrySnapshot final : public RegistryContent, public std::enable_shared_from_this<RegistrySnapshot> {
  private:
   friend class Registry;
   RegistrySnapshot() = default;

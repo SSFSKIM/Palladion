@@ -169,6 +169,7 @@ class Graph {
 
  private:
   friend class GraphBuilder;
+  friend class Splice;
   std::vector<Node> nodes_;
   std::uint32_t picture_ = 0;
   std::vector<Root> roots_;

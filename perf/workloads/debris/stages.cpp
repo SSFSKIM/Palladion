@@ -660,6 +660,7 @@ void described(const Given& g, gpu::Device& device, const std::string& package, 
   Jobs jobs(device);
   const auto workers = std::make_shared<source::SceneWorkers>(scene);
   const auto made = jobs.of(g, workers->brought, false, false);
+  if (!count) count = U(scene->duration()) - first;
   std::vector<std::int64_t> frames;
   for (U i = 0; i < count; ++i) frames.push_back(std::int64_t(first) + i);
   source::PackageSource from(workers, frames, made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface), source::ViewBounds::Whole,

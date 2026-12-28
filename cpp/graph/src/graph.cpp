@@ -9,6 +9,7 @@
 
 #include "palladion/graph/key.h"
 #include "palladion/scene/encoder.h"
+#include "splice.h"
 
 namespace palladion::graph {
 
@@ -114,6 +115,27 @@ void encode_order(scene::Encoder& e, const Node& n) {
   }
   text(n.place);
   e.u32(std::uint32_t(n.frame)).u8(n.place_read);
+}
+
+/// Graph::order_key, of the graph's nodes, its roots and its picture.
+ir::Hash order_of(const std::vector<Node>& nodes, const std::vector<Root>& roots, std::uint32_t picture) {
+  scene::Encoder order("palladion.graph.order.v1");
+  for (const Node& n : nodes) encode_order(order, n);
+  order.u64(roots.size());
+  for (const Root& r : roots) order.u8(std::uint8_t(r.kind)).u32(r.node);
+  order.u32(picture);
+  // Only where there are any, so that every other graph has the key it had.
+  if (const auto others = std::ranges::count_if(nodes, [](const Node& n) { return n.context != 0; })) {
+    order.u64(std::uint64_t(others));
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (nodes[i].context) order.u32(i).u32(nodes[i].context);
+  }
+  return order.done();
+}
+
+/// Of nodes of equal hash the one that stands for them is the nearest the host, then the earlier, then of the lowest context.
+std::tuple<std::int64_t, std::int32_t, std::uint32_t> far(std::int32_t frame, std::uint32_t context) {
+  return {frame < 0 ? -std::int64_t(frame) : frame, frame, context};
 }
 
 /// The node an element reads, as added: a producer of this frame or another frame's node; none when absent.
@@ -678,10 +700,7 @@ BuildResult GraphBuilder::build() const {
       // read if either's is. The two go together: data of another pair might not be there.
       index[i] = it->second;
       Node& kept = g.nodes_[it->second];
-      const auto far = [](const Node& x) {
-        return std::tuple(x.frame < 0 ? -std::int64_t(x.frame) : x.frame, x.frame, x.context);
-      };
-      if (far(n) < far(kept)) kept.frame = n.frame, kept.context = n.context, kept.was = n.was;
+      if (far(n.frame, n.context) < far(kept.frame, kept.context)) kept.frame = n.frame, kept.context = n.context, kept.was = n.was;
       kept.place_read |= n.place_read;
       continue;
     }
@@ -690,9 +709,6 @@ BuildResult GraphBuilder::build() const {
     by_hash.emplace(n.hash, index[i]);
     g.nodes_.push_back(std::move(n));
   }
-  part.reset(), part.emplace("g: order");
-  scene::Encoder order("palladion.graph.order.v1");
-  for (const Node& n : g.nodes_) encode_order(order, n);
   g.alias_.resize(added_.size());
   for (std::uint32_t i = 0; i < added_.size(); ++i) g.alias_[i] = index[alias[i]];
   g.picture_ = g.alias_[picture_->index];
@@ -700,16 +716,8 @@ BuildResult GraphBuilder::build() const {
     const Root mapped{r.kind, g.alias_[r.node]};
     if (std::find(g.roots_.begin(), g.roots_.end(), mapped) == g.roots_.end()) g.roots_.push_back(mapped);
   }
-  order.u64(g.roots_.size());
-  for (const Root& r : g.roots_) order.u8(std::uint8_t(r.kind)).u32(r.node);
-  order.u32(g.picture_);
-  // Only where there are any, so that every other graph has the key it had.
-  if (const auto others = std::ranges::count_if(g.nodes_, [](const Node& n) { return n.context != 0; })) {
-    order.u64(std::uint64_t(others));
-    for (std::uint32_t i = 0; i < g.nodes_.size(); ++i)
-      if (g.nodes_[i].context) order.u32(i).u32(g.nodes_[i].context);
-  }
-  g.order_key_ = order.done();
+  part.reset(), part.emplace("g: order");
+  g.order_key_ = order_of(g.nodes_, g.roots_, g.picture_);
   part.reset(), part.emplace("g: roots");
   // The roots hang off the picture, so that the frame key (the picture's hash) covers every byte a root can carry: the
   // picture is display-linear per pixel; an output root is on a node of an output kind (stage 7, an output encode)
@@ -759,6 +767,106 @@ BuildResult GraphBuilder::build() const {
   if (!errors.empty()) return result;
   result.graph = std::move(g);
   return result;
+}
+
+// ---- Of built graphs ------------------------------------------------------------------------------------------
+
+Splice::Splice(const Graph& g) : g_(g) {
+  out_.nodes_.reserve(g.nodes_.size() + g.nodes_.size() / 4);
+  by_hash_.reserve(2 * g.nodes_.size());
+}
+
+void Splice::met(std::uint32_t at, const std::string& place, std::int32_t frame, std::uint32_t context, const ir::Hash& was) {
+  Node& kept = out_.nodes_[at];
+  if (!place.empty() && (place != kept.place || context != kept.context)) also_.push_back({at, {place, context}});
+  if (far(frame, context) < far(kept.frame, kept.context)) {
+    if (!kept.place.empty() && context != kept.context) also_.push_back({at, {kept.place, kept.context}});
+    kept.frame = frame, kept.context = context, kept.was = was;
+  }
+}
+
+std::uint32_t Splice::put(Node n) {
+  if (const auto at = found(n.hash)) return met(*at, n.place, n.frame, n.context, n.was), *at;
+  const auto at = std::uint32_t(out_.nodes_.size());
+  by_hash_.emplace(n.hash, at);
+  out_.nodes_.push_back(std::move(n));
+  return at;
+}
+
+NodeRef Splice::again(const Node& n, Params params, std::vector<std::vector<Input>> inputs, std::string place) {
+  // Its hash is over its parameters and the hashes of what it reads.
+  const auto hash_of = [](const Input& in, const std::vector<Node>& nodes) { return producer(in) ? nodes[in.node.index].hash : ir::Hash{}; };
+  bool same = params == n.params;
+  for (std::size_t p = 0; p < inputs.size() && same; ++p) {
+    same = inputs[p].size() == n.inputs[p].size();
+    for (std::size_t e = 0; e < inputs[p].size() && same; ++e) {
+      const Input &a = inputs[p][e], &b = n.inputs[p][e];
+      same = a.from == b.from && a.offset == b.offset && a.present == b.present && hash_of(a, out_.nodes_) == hash_of(b, g_.nodes_);
+    }
+  }
+  for (const auto& port : inputs)
+    for (const Input& in : port)
+      if (std::pair of(in.place, n.context); in.from == Input::From::OtherFrame && std::ranges::find(read_, of) == read_.end()) read_.push_back(std::move(of));
+  Node made{n.kind, std::move(params), std::move(inputs), n.type, n.reach, std::move(place), n.frame, n.context, n.extent, false, n.hash, n.was};
+  if (!same) { const probe::Span h("g: hash"); made.hash = hash_node(made, out_.nodes_, nullptr); }
+  return {put(std::move(made))};
+}
+
+std::optional<NodeRef> Splice::graft(const Graph& from, const std::string& place, std::int32_t frame, std::uint32_t context, Params params) {
+  const auto root = std::ranges::find_if(from.nodes_, [&](const Node& n) { return n.frame == 0 && n.context == 0 && n.place == place; });
+  if (root == from.nodes_.end()) return std::nullopt;
+  const auto node = std::uint32_t(root - from.nodes_.begin());
+  // What it reads and isn't here, from the last to the first: inputs come before their reader. One that is here for this frame itself stands
+  // for that of every other frame, and so does all that it reads.
+  constexpr std::uint32_t kNot = ~0u, kRead = ~0u - 1;
+  std::vector<std::uint32_t> at(node + 1, kNot);
+  at[node] = kRead;
+  for (std::uint32_t i = node + 1; i-- > 0;) {
+    if (at[i] == kNot) continue;
+    const Node& n = from.nodes_[i];
+    if (i != node)
+      if (const auto here = found(n.hash); here && out_.nodes_[*here].frame == 0 && out_.nodes_[*here].context == 0) {
+        met(at[i] = *here, n.place, frame, context + n.context, n.hash);
+        continue;
+      }
+    for (const auto& port : n.inputs)
+      for (const Input& in : port)
+        if (producer(in) && at[in.node.index] == kNot) at[in.node.index] = kRead;
+  }
+  for (std::uint32_t i = 0; i <= node; ++i) {
+    if (at[i] != kRead) continue;
+    const Node& n = from.nodes_[i];
+    if (i != node)
+      if (const auto here = found(n.hash)) {
+        met(at[i] = *here, n.place, frame, context + n.context, n.hash);
+        continue;
+      }
+    Node made{n.kind, i == node ? std::move(params) : n.params, n.inputs, n.type, n.reach, n.place, frame, context + n.context, n.extent, false, n.hash, n.hash};
+    for (auto& port : made.inputs)
+      for (Input& in : port)
+        if (producer(in)) in.node.index = at[in.node.index];
+    if (i == node) { const probe::Span h("g: hash"); made.hash = hash_node(made, out_.nodes_, nullptr); }
+    at[i] = put(std::move(made));
+  }
+  return NodeRef{at[node]};
+}
+
+void Splice::root(RootKind kind, NodeRef n) {
+  if (const Root r{kind, n.index}; std::ranges::find(out_.roots_, r) == out_.roots_.end()) out_.roots_.push_back(r);
+}
+
+Graph Splice::done() {
+  const auto is_read = [&](const std::string& place, std::uint32_t context) {
+    return !place.empty() && std::ranges::any_of(read_, [&](const auto& r) { return r.first == place && r.second == context; });
+  };
+  if (!read_.empty()) {
+    for (Node& n : out_.nodes_) n.place_read = is_read(n.place, n.context);
+    for (const auto& [at, of] : also_) out_.nodes_[at].place_read |= is_read(of.first, of.second);
+  }
+  out_.order_key_ = order_of(out_.nodes_, out_.roots_, out_.picture_);
+  out_.alias_.resize(out_.nodes_.size());
+  for (std::uint32_t i = 0; i < out_.alias_.size(); ++i) out_.alias_[i] = i;
+  return std::move(out_);
 }
 
 }  // namespace palladion::graph
