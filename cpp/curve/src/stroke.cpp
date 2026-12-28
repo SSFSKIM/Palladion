@@ -1405,10 +1405,8 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
           const V2 t = last ? t_in : CurveFlattener::sample(cubic, 4, p.t1).t_in;
           poly.v.push_back(Vertex{p.p[3], t, t, true, false, false, {}, uint32_t(out.curves.size() + 1)});
           auto& made = out.curves.emplace_back(Contours::Curve{{point(p.p[0]), point(p.p[1]), point(p.p[2]), point(p.p[3])}, p.chords});
-          double far = 0;
-          for (const V2 q : p.p) far = std::max({far, std::fabs(q.x), std::fabs(q.y)});
-          if (far > 0x1p16 * double(tolerance))  // nearer, the rounding is less than any eye can tell
-            for (size_t k = 0; k < 4; ++k) {
+          for (size_t k = 0; k < 4; ++k)
+            if (std::max(std::fabs(p.p[k].x), std::fabs(p.p[k].y)) > 0x1p18 * double(tolerance)) {  // nearer, no eye can tell
               made.rest[k] = point(p.p[k] - v2(made.p[k]));
               out.rests = out.rests || made.rest[k].x != 0 || made.rest[k].y != 0;
             }
