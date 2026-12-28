@@ -84,10 +84,14 @@ const Shape::Tree& Shape::tree() const {
     std::vector<Box3> boxes(n);
     std::vector<V3> middles(n);
     tree_.order.reserve(n);
-    const double none = 1e-14 * box_.across() * box_.across();
+    const auto bare = [](const std::array<V3, 3>& t) {  // no more than what rounding leaves
+      const V3 x = t[1] - t[0], y = t[2] - t[0];
+      const double most = std::max(length(x), length(y));
+      return most <= 1e-14 * length(t[0]) || length(cross(x, y)) <= 1e-14 * most * most;
+    };
     for (std::uint32_t i = 0; i < n; ++i) {
       const auto t = triangle(i);
-      if (length(cross(t[1] - t[0], t[2] - t[0])) <= none) continue;
+      if (bare(t)) continue;
       for (const V3 p : t) boxes[i].add(p);
       const V3 m = (boxes[i].lo + boxes[i].hi) * .5;
       if (!std::isfinite(m.x + m.y + m.z)) continue;

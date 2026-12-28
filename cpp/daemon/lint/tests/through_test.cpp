@@ -91,6 +91,10 @@ TEST(Through, WhatHasNoAreaIsNotInTheTree) {
   EXPECT_EQ(plates.triangles(), 144u * 399 * 2);
   EXPECT_EQ(tree.order.size(), 144u * 4);  // two faces, and a rim of two to a side
   for (const auto& n : tree.nodes) EXPECT_LE(n.count, 4u);
+  // However small beside the whole: a point far off is nothing to the others.
+  const std::vector<double> points{0, 0, 0, 1, 0, 0, 0, 1, 0, 1e9, 0, 0};
+  const std::vector<std::uint32_t> corners{0, 1, 2};
+  EXPECT_EQ(lint::Shape(points, corners, false).tree().order.size(), 1u);
 }
 
 TEST(Through, APlateThatGoesThroughAWall) {

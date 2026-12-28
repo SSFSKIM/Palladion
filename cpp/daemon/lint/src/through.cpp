@@ -38,7 +38,8 @@ bool near_triangles(const Solid& a, const Solid& b, double within, F&& f) {
   if (x.nodes.empty() || y.nodes.empty() || !back) return false;
   const Mat4 into_a = times(*back, b.world);
   const Mat4& m = *back;
-  const double grow = within > 0 ? within * std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[8] * m[8] + m[9] * m[9] + m[10] * m[10]) : 0;
+  // and what rounding may take from a box that only touches
+  const double grow = 1e-12 * (x.nodes[0].box.across() + length(x.nodes[0].box.lo)) + within * std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
   const double scale_a = std::cbrt(std::fabs(volume_of(a.world))), scale_b = std::cbrt(std::fabs(volume_of(b.world)));
   std::vector<std::pair<std::uint32_t, std::uint32_t>> stack{{0, 0}};
   while (!stack.empty()) {
