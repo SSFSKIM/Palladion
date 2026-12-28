@@ -11,6 +11,7 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/shapes/faces.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/scene/cutting.h"
 
 namespace palladion::render::materials {
