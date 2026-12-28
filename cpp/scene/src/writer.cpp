@@ -546,7 +546,7 @@ static std::shared_ptr<const Shape> bent_at(const eval::NodePrep& p, std::span<c
   return std::make_shared<const Shape>(std::move(out));
 }
 
-Writer::Rest Writer::rest_of(const Scene& sc, std::uint32_t i) const {
+Writer::Nearby Writer::nearby(const Scene& sc, std::uint32_t i) const {
   const eval::NodePrep& p = prep(i);
   // Small ones are kept many in one product, which is made anew when any of them goes on: they go on together.
   const auto by = [](std::uint32_t triangles, std::uint32_t whose) { return triangles < kKeyAlone ? 0 : whose; };
@@ -588,7 +588,7 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
   for (Shape3& s : shapes3_) {
     const auto& g = node(sc, s.node).geometry;
     g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
-    if (moment == 0) s.rest = rest_of(sc, s.node);
+    if (moment == 0) s.rest = nearby(sc, s.node);
   }
   for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
@@ -3825,7 +3825,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       if (!d->cut_by.empty()) d->exact.push_back(exact_of(placed(sc, i)));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params, d->kernel.textures);
       // It stands as it is in every frame that shares it, whichever comes first: so one that a rig bends is its own rest.
-      if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}, g.bent) : shape_at(prep(i), {&g.along, 1}, rest_of(sc, i).sample);
+      if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}, g.bent) : shape_at(prep(i), {&g.along, 1}, nearby(sc, i).sample);
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {

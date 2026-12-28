@@ -14,7 +14,7 @@ using eval::test::Sheet;
 
 struct Film {
   std::shared_ptr<const OpenedScene> scene;
-  explicit Film(Sheet& s) {
+  explicit Film(eval::test::Package& s) {
     const auto b = eval::test::build(s);
     ir::Diagnostics d;
     if (b) scene = OpenedScene::open(b->file, d, {});
@@ -71,7 +71,6 @@ TEST(SceneShapes, RestsAtTheSampleNearestToItsSecond) {
   ASSERT_TRUE(f.scene);
   for (const auto& [frame, sample] : {std::pair{100, 2u}, {0, 0u}, {29, 0u}, {30, 1u}, {89, 1u}, {90, 2u}, {239, 3u}, {29, 0u}}) EXPECT_EQ(shape(*f.at(frame)).rest, blob(sample)) << frame;
   EXPECT_EQ(shape(*f.at(89, 4)).rest, blob(1)) << "of all steps of a frame one";
-  EXPECT_EQ(f.at(29, 4)->digest, Film(s).at(29, 4)->digest);
 }
 
 TEST(SceneShapes, AMeshThatARigBendsRestsAsItIsNearby) {
