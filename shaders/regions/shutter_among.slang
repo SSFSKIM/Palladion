@@ -363,7 +363,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
 #else
 #ifdef NO_LIGHT
 struct MeanLight { float3 all; };
-struct LightOfSteps { float3 at[kOverlays]; };
+struct LightOfSteps { float3 at[kOverlays]; uint steps; };
 #else
 struct MeanLight { Parts all; };
 struct LightOfSteps { Parts at[kOverlays]; };
