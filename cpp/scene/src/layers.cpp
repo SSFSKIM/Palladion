@@ -100,6 +100,12 @@ double LayerPictures::worth(std::span<const Draw> draws, double grown) {
   return out;
 }
 
+double LayerPictures::share(std::span<const Draw> draws, double grown) {
+  double out = 0;
+  for (const Draw& d : draws) out += double(d.area) * grown;
+  return std::min(1., out);
+}
+
 LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
   const EvalImpl& e = *o.e;
   StillFinder finder(e, *o.varies);
@@ -663,7 +669,7 @@ void LayerRule::find_among(std::span<const Listed> all, std::size_t first, std::
 
 double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame, std::size_t deep) {
   constexpr double kNever = std::numeric_limits<double>::infinity();
-  const double stretch = least_ / 3, layer = least_ / 3;
+  const double stretch = run_costs();
   struct Item {
     double drawn, kept;
     std::size_t first, end;  // of the runs
@@ -686,7 +692,7 @@ double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std
       items.push_back({0, kNever, run, run});
     } else if (s.kind == Step::Run) {
       const Found& r = memo_.runs[run++];
-      items.push_back({r.worth, keep_[first] ? layer * double(many_[first]) : kNever, first, run});
+      items.push_back({r.worth, keep_[first] ? least_ / 9 * (1 + 2 * r.share) * double(many_[first]) : kNever, first, run});
     } else if (const Does what = does(s.group, sc, frame); what == Does::Nothing) {
       ++open;
     } else {
@@ -753,14 +759,14 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     places[k] = eval::affine2(turned);
     const Affine2d shown = in_view ? composed_affine(step->header->transform, places[k]) : places[k];
     if (!reads_kept(shown) || (leans(turned) && std::ranges::any_of(nodes, [&](const Listed& l) { return deep(relative(sc, l.node, space)); }))) {
-      r.grown = r.worth = 0;  // whatever a frame before asked
+      r.grown = r.worth = r.share = 0;  // whatever a frame before asked
       continue;
     }
     may[k] = 1;
     // In steps, so that a slow zoom sums what they take in few of its frames, and each frame the same alone.
     const double part = std::fabs(shown[0] * shown[3] - shown[1] * shown[2]) / frame_area, grown = std::exp2(std::ceil(8 * std::log2(part)) / 8);
     if (r.draws.empty()) r.draws = lay(nodes, space, widths(space, in_view), *step, sc, false).draws;
-    if (r.grown != grown) r.grown = grown, r.worth = LayerPictures::worth(r.draws, grown);
+    if (r.grown != grown) r.grown = grown, r.worth = LayerPictures::worth(r.draws, grown), r.share = LayerPictures::share(r.draws, grown);
   }
   // One that can't be kept after all is known once its pictures are made, as is how many it is: then all are chosen again.
   // What a frame before knew of that isn't used, though it would choose the same.
@@ -787,7 +793,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     keep_ = may;
     std::size_t at = 0, next = 0;
     const double takes = choose(at, next, sc, frame, 0) + least_ / 3;
-    double worth = 0, drawn = least_ / 3;
+    double worth = 0, drawn = run_costs();
     for (std::size_t k = 0; k < runs.size(); ++k) drawn += runs[k].worth, worth += keep_[k] ? runs[k].worth : 0;
     if (worth < least_ || drawn <= takes) return nullptr;  // a frame that takes little is drawn as exactly as it can be
     for (std::size_t k = 0; k < runs.size(); ++k)

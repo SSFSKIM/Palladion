@@ -72,6 +72,7 @@ struct LayerPictures {
   std::vector<SoftPaint> paints;
   std::vector<Draw> draws;  // of all of them
   static double worth(std::span<const Draw> draws, double grown);  // `grown`: what a unit's square covers of the frame
+  static double share(std::span<const Draw> draws, double grown);  // of the frame that they cover, at most
 };
 
 /// Those made for a scene's frames lately, by what they are made from. Any thread.
@@ -187,7 +188,7 @@ class LayerRule {
     schema::BlendMode blend = schema::BlendMode::Normal;  // the draw's, and no part of the picture
     std::vector<LayerPictures::Draw> draws;         // what they take, from the first frame that asks
     std::shared_ptr<const LayerPictures> pictures;  // made for the first that may read them
-    double grown = 0, worth = 0;                    // LayerPictures::worth, and of which size
+    double grown = 0, worth = 0, share = 0;         // LayerPictures::worth and share, and of which size
   };
   /// What the list is made of, in paint order: runs that may be layers; draws that are none; and a group that isn't whole,
   /// from where it starts to where it ends, with a step for its clip and one for its mask.
@@ -219,7 +220,7 @@ class LayerRule {
   /// Of draws [first, last) of the list, all that group `around` holds.
   void find_among(std::span<const Listed> all, std::size_t first, std::size_t last, std::int32_t around, const OverlayStep& step, std::int64_t frame);
   /// Which of the runs are kept (`keep_`), so that the frame takes least: reading what is kept, drawing what isn't, and what
-  /// each stretch of draws between two that are kept takes besides, whatever it holds. Of the steps from `at` on, to the end
+  /// each stretch of draws between two that are kept takes besides (run_costs), whatever it holds. Of the steps from `at` on, to the end
   /// of the group they are in; what they take. `run`: the next run, that is moved on as well.
   /// `deep`: how many groups they lie in.
   double choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame, std::size_t deep);
@@ -277,6 +278,7 @@ class LayerRule {
   const LayerTimes& times() { return times_ ? *times_ : (o_.make_layers(), *(times_ = o_.layer_times_made.get())); }
   const LayerTimes* times_ = nullptr;
   double least_;
+  double run_costs() const { return least_ * 2 / 3; }  // a run of draws, its passes alone, where a layer has to be worth `least_`
   eval::Shutter shutter_;
   std::span<const Hash> drawn_;
   std::vector<Held> links_, sizes_, masks_, owns_;
