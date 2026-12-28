@@ -85,7 +85,7 @@ def test_a_question_before_any_edit_changes_nothing(film, pld_ir, tmp_path) -> N
 
 
 def test_an_authors_question_changes_nothing(pld_ir, tmp_path) -> None:  # noqa: F811
-    def film(asks: bool):
+    def film(asks: bool, looks: bool = True):
         s = P.Scene(fps=own.FPS)
         things, play = own.turned(s)
         ask = lambda: [h.get_center() for h in things] if asks else None  # noqa: E731
@@ -94,13 +94,16 @@ def test_an_authors_question_changes_nothing(pld_ir, tmp_path) -> None:  # noqa:
         ask()
         play(s)
         ask()
-        things[0].look_at((3, 1, 0), head=.8)
+        if looks:
+            things[0].look_at((3, 1, 0), head=.8)
         ask()
         s.play(things[0].animate.set("sad"), run_time=.5)
         s.wait(.5)
         return described(pld_ir, tmp_path, s)
 
-    assert film(True) == film(False)
+    assert film(True) == (usual := film(False))
+    without = film(False, looks=False)  # a look that a line says plainly after a play is there from that line on
+    assert [a == b for a, b in zip(usual, without)] == [k < 5 for k in range(len(usual))]
 
 
 def test_what_an_earlier_scene_leaves_changes_nothing(pld_ir, tmp_path) -> None:  # noqa: F811
