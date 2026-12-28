@@ -10,7 +10,12 @@ namespace palladion::render::world2d::parts {
 inline constexpr std::uint64_t kAppleGuess = 8;
 
 const FrameWorld& world_of(const void* frame);
-/// The addresses of the pass's uses from `first` on, in its table (graph::PassTemplate::table); where that is.
-std::uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&, std::size_t first);
+
+/// The addresses of the pass's uses from `first` on, or the handles of those that are copies, in its table
+/// (graph::PassTemplate::table); where that is.
+struct Copies {
+  std::size_t from = 0, count = 0;  // from `first` on
+};
+std::uint64_t write_products(const graph::RecordContext&, const gpu::PassEncoder&, std::size_t first, Copies = {});
 
 }  // namespace palladion::render::world2d::parts
