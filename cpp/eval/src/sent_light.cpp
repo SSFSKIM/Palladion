@@ -243,7 +243,16 @@ struct Pose {
   std::shared_ptr<const std::vector<float>> bent;  // or this
   std::vector<double> scale;                       // scale_now
 };
+// A copy's shader arguments enter the watch only as an equality test. Keep the rows that reached
+// the shader, and ask their values only if nothing else changed.
+struct WatchedShader {
+  std::uint32_t table, surface;
+  std::vector<std::uint32_t> columns, rows;
+};
 struct Instant {
+  std::vector<WatchedShader> deferred;
+  std::vector<double> reads;
+  std::optional<std::size_t> shader_stamp;
   std::int64_t frame = 0;
   std::vector<Look> looks;
   std::vector<Body> bodies;
@@ -349,7 +358,7 @@ class Gatherer {
       Instant before = watch.at(std::int64_t(from) - 1);
       for (std::size_t f = from; f < to; ++f) {
         Instant now = watch.at(std::int64_t(f));
-        changes.push_back(change(before, now)), before = std::move(now);
+        changes.push_back(watch.change(before, now)), before = std::move(now);
       }
       for (std::size_t f = first; f < end; ++f) {
         const std::size_t c = f - from;
@@ -590,7 +599,7 @@ class Gatherer {
       });
     }
   };
-  static Change change(const Instant& a, const Instant& b) {
+  Change change(Instant& a, Instant& b) {
     Change out;
     const auto size = [](V3 v) { return std::sqrt(dot(v, v)); };
     const auto part = [](float off, float of) { return off > 0 ? std::min(off / std::max(of, 1e-9f), 1.f) : 0.f; };
@@ -648,7 +657,7 @@ class Gatherer {
     if (a.cutters.size() != b.cutters.size() || a.cut_by != b.cut_by) put(Change::kCutter, 0, 1, true);
     else
       for (std::size_t c = 0; c < b.cutters.size(); ++c) put(Change::kCutter, std::uint32_t(c), moves(a.cutters[c].to_own, b.cutters[c].to_own), true);
-    out.moved = a.stamp == b.stamp ? 0 : std::max(out.moved, 1e-6f);
+    out.moved = a.stamp == b.stamp && same_arguments(a, b) ? 0 : std::max(out.moved, 1e-6f);
     return out;
   }
   struct Watching {};
@@ -1185,6 +1194,69 @@ class Gatherer {
     fresh_.clear();
   }
 
+  // One CPU column plan per use, kept through a stretch of frames. RowColumns works the dependency
+  // graph in lanes, reusing every column whose time, reads and samples are unchanged.
+  struct Batch {
+    std::vector<std::uint32_t> columns;
+    std::shared_ptr<const RowColumns> program;
+    RowColumns::Kept kept;
+    struct Source { const double* data; std::uint32_t width; };
+    std::map<std::uint32_t, Source> values;
+
+    void prepare(const SceneEvaluator::Impl& e, std::uint32_t table, const RowTables::Instant& at, const std::vector<std::uint32_t>& wanted) {
+      if (columns != wanted) {
+        columns = wanted;
+        values.clear();
+        kept = {};
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> inputs;
+        for (const auto c : columns) inputs.emplace_back(table, c);
+        std::string error;
+        program = RowColumns::make(e.rows, e.graph, inputs, kNone, error);
+      }
+      if (!program) return;
+      program->at(at, kept);
+      for (std::size_t k = 0; k < columns.size(); ++k) values[columns[k]] = {program->values(k, kept), program->width(k)};
+    }
+    bool read(const RowTables& tables, std::uint32_t table, const RowTables::Instant& at, std::uint32_t row, std::uint32_t column, std::span<double> to) const {
+      if (!program) return tables.value(table, column, row, at, to);
+      const auto [data, width] = values.at(column);
+      std::copy_n(data + std::size_t(row) * width, width, to.data());
+      return true;
+    }
+  };
+  std::map<std::uint32_t, Batch> batches_, arguments_;
+
+  RowTables::Instant moment(const Instant& in) const { return {evaluator_.grid().frame_start(in.frame), in.reads}; }
+  std::size_t arguments(Instant& in) {
+    if (in.shader_stamp) return *in.shader_stamp;
+    std::size_t h = 0;
+    const auto at = moment(in);
+    for (const auto& d : in.deferred) {
+      if (d.rows.empty()) continue;
+      Batch& batch = arguments_[d.surface];
+      batch.prepare(e_, d.table, at, d.columns);
+      for (const auto row : d.rows)
+        for (const auto c : d.columns) {
+          std::array<double, 4> v{};
+          batch.read(*e_.rows, d.table, at, row, c, v);
+          h = stir(h, c);
+          for (const double x : v) h = stir(h, std::bit_cast<std::uint64_t>(x));
+        }
+    }
+    in.shader_stamp = h;
+    return h;
+  }
+  bool same_arguments(Instant& a, Instant& b) {
+    // Equal inputs and the same selection of rows imply equal answers; the converse isn't true.
+    const auto same = [&](const WatchedShader& x, const WatchedShader& y) {
+      if (x.surface != y.surface || x.columns != y.columns || x.rows != y.rows) return false;
+      for (const auto c : x.columns)
+        if (e_.rows->key(x.table, c, moment(a)) != e_.rows->key(y.table, c, moment(b))) return false;
+      return true;
+    };
+    return std::ranges::equal(a.deferred, b.deferred, same) || arguments(a) == arguments(b);
+  }
+
   template <class Wear>
   void copies(std::uint32_t node, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const std::map<std::uint32_t, Shape*>& worn,
               const EvaluatedScene& now, Instant& out, Wear&& wear) {
@@ -1209,12 +1281,30 @@ class Gatherer {
         for (const std::uint32_t v : e_.nodes[std::size_t(e_.nodes[i].shader)].children)
           if (const std::uint32_t column = e_.rows->own(v, P::ShaderElement); column != kNone) parts.back().own.push_back({v, column});
     }
+    const std::size_t first = out.deferred.size();
+    std::vector<std::uint32_t> wanted;
+    for (const auto column : {c->place(), c->turn(), c->size(), c->shown(), c->which()})
+      if (column != kNone) wanted.push_back(column);
+    for (const Part& p : parts) {
+      for (const auto column : {p.color, p.glow, p.metal, p.rough, p.opacity})
+        if (column != kNone) wanted.push_back(column);
+      if (watching_) {
+        WatchedShader& d = out.deferred.emplace_back(WatchedShader{c->table(), p.surface, {}, {}});
+        for (const auto& field : p.own) d.columns.push_back(field.second);
+        if (!d.columns.empty() && out.reads.empty()) out.reads = now.reads;
+      } else {
+        for (const auto& field : p.own) wanted.push_back(field.second);
+      }
+    }
+    Batch& batch = batches_[node];
+    batch.prepare(e_, c->table(), at, wanted);
+    const auto sample = e_.rows->moment(c->table(), at);
     for (std::uint32_t row = 0; row < table->rows(); ++row) {
-      const auto value = [&](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
+      const auto value = [&](std::uint32_t column, std::span<double> to) { return column == kNone || batch.read(*e_.rows, c->table(), at, row, column, to); };
       double shown = 1, which = 0;
       std::array<double, 3> place{}, size{1, 1, 1};
       std::array<double, 4> turn{0, 0, 0, 1};
-      if (!table->there(row, e_.rows->moment(c->table(), at)) || !value(c->shown(), {&shown, 1}) || shown == 0 || !value(c->which(), {&which, 1})) continue;
+      if (!table->there(row, sample) || !value(c->shown(), {&shown, 1}) || shown == 0 || !value(c->which(), {&which, 1})) continue;
       const std::uint32_t wide = c->size() == kNone ? 3 : e_.rows->width(c->table(), c->size());
       if (!value(c->place(), place) || !value(c->turn(), turn) || !value(c->size(), std::span(size).first(wide))) continue;
       if (wide == 1) size[1] = size[2] = size[0];
@@ -1233,7 +1323,7 @@ class Gatherer {
         std::array<double, 3> own{};
         float opacity = out.looks[look].opacity;  // times its row's; one without a number isn't drawn (copies.slang looked)
         if (p.opacity != kNone) {
-          if (!e_.rows->value(c->table(), p.opacity, row, at, {own.data(), 1}) || !std::isfinite(own[0])) continue;
+          if (!value(p.opacity, {own.data(), 1}) || !std::isfinite(own[0])) continue;
           opacity *= std::clamp(float(own[0]), 0.f, 1.f);
           if (!opacity_shows(opacity)) continue;
         }
@@ -1242,16 +1332,18 @@ class Gatherer {
           return out.looks[look];
         };
         if (p.opacity != kNone) other().opacity = opacity;
-        if (p.color != kNone && e_.rows->value(c->table(), p.color, row, at, own)) other().color = {float(own[0]), float(own[1]), float(own[2])};
-        if (p.glow != kNone && e_.rows->value(c->table(), p.glow, row, at, own)) {
+        if (p.color != kNone && value(p.color, own)) other().color = {float(own[0]), float(own[1]), float(own[2])};
+        if (p.glow != kNone && value(p.glow, own)) {
           if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(to_light(out.looks[look].glow)));
         }
-        if (p.metal != kNone && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
-        if (p.rough != kNone && e_.rows->value(c->table(), p.rough, row, at, {own.data(), 1})) other().rough = std::clamp(float(own[0]), 0.f, 1.f);
-        if (!p.own.empty()) {
+        if (p.metal != kNone && value(p.metal, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
+        if (p.rough != kNone && value(p.rough, {own.data(), 1})) other().rough = std::clamp(float(own[0]), 0.f, 1.f);
+        if (watching_ && !p.own.empty()) {
+          out.deferred[first + std::size_t(&p - parts.data())].rows.push_back(row);
+        } else if (!p.own.empty()) {
           std::vector<SurfaceAnswers::Own> all;
           for (const auto& [node, column] : p.own)
-            if (std::array<double, 4> v{}; e_.rows->value(c->table(), column, row, at, std::span(v).first(e_.rows->width(c->table(), column)))) all.push_back({node, v});
+            if (std::array<double, 4> v{}; value(column, std::span(v).first(e_.rows->width(c->table(), column)))) all.push_back({node, v});
           other().own = std::make_shared<const std::vector<SurfaceAnswers::Own>>(std::move(all));
         }
         wear(worn.at(p.surface), look, p.surface, multiply(there, p.below));

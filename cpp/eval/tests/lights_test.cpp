@@ -500,6 +500,37 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   EXPECT_FALSE(jumps_between(at, 9, 12));
 }
 
+// A colour changes at a different instant for each copy, including the last one of a short group of rows.
+// Even at a boundary between stretches of frames the change belongs to just that row and frame.
+TEST(SceneWatch, EachCopyChangesColourWhenItsOwnColumnSays) {
+  Rows s;
+  s.t().root = s.frames(70);
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  constexpr std::uint32_t n = 131;
+  const auto table = s.table(n);
+  std::vector<float> when(n, 100);
+  when.front() = 7, when[65] = 32, when.back() = 65;
+  s.constants(table, "when", Kind::Number, 1, when);
+  s.formula(table, "place", {s.b.param(0), s.b.constant(0), s.b.constant(0)}, Kind::Place);
+  S::CopiesT c;
+  c.table = table, c.place = 1;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const auto tile = s.mesh(s.add(std::move(k), 0, "Copies"));
+  const E at = s.b.column(s.reads(table, 0));
+  const E red = select(lt(s.b.time() * 60.0 + .5, at), s.b.constant(.25), s.b.constant(.75));
+  s.base(tile, P::BaseColor, expr({red.id, s.b.constant(.25).id, s.b.constant(.5).id}));
+  const auto b = build(s);
+  ASSERT_TRUE(b) << refusal(s);
+  std::vector<float> changes(70);
+  changes[7] = changes[32] = changes[65] = .5f;
+  for (const unsigned workers : {1, 4}) {
+    const auto watched = watch_scene(*b->container, workers);
+    EXPECT_EQ(watched.jumps, (std::vector<std::int64_t>{7, 32, 65}));
+    EXPECT_EQ(watched.moved, changes);
+  }
+}
+
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.
 TEST(SceneWatch, AViewHasTheJumpsOfItsOwnCamera) {
   using Jumps = std::vector<std::int64_t>;
