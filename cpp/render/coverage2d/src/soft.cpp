@@ -813,7 +813,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const bool laid = leans && (!even || wide < ir::kSoftCells || std::min(sx, sy) / ir::kSoftCells < finest);  // no blur is not `even`
   const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
-  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0) | (laid && net->within ? PICTURE_SHEET : 0);
+  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0) | (laid ? PICTURE_SHEET : 0);
   w[PICTURE_SHARE] = real(share);
   p.what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
