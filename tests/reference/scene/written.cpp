@@ -122,6 +122,12 @@ constexpr const char* kGrid = R"(public struct FieldGrid {
         if (open) all.rgb /= all.a > 0.0 ? all.a : 1.0;
         return all;
     }
+    FieldCell cell(float2 place, float2 right, float2 down) {
+        FieldCell c;
+        c.place = place, c.right = right, c.down = down;
+        return c;
+    }
+    float4 mean(FieldCell c, Sampler s) { return mean<2>(c.place, c.right, c.down); }
 })";
 constexpr const char* kTexelCaller = R"(
 struct Told { uint2 xy, extent, before; uint index, count, seed, asks; };
