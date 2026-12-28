@@ -530,12 +530,13 @@ struct Water : ISurfaceMaterial {
         float2 foam;     // how much of the place it covers, and how thick it lies
         float2 covered;  // before it is drawn as lace, and how young
     };
-    static Here here(Params p, MaterialPoint at) {
-        const bool sheeted = p.own < 0, leans = !sheeted || p.shaped != 0;
+    // `kSheet`: of the sheet, else of the skin of a part that is worked out.
+    static Here here<let kSheet : bool>(Params p, MaterialPoint at) {
+        const bool sheeted = kSheet, leans = !kSheet || p.shaped != 0;
         float2 stands, right, below, across, on;
         int which = p.own;    // which of the parts this place is of,
         float much = 1.0;   // and how much
-        if (sheeted) {
+        if (kSheet) {
             Sheet sheet;
             sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
             stands = sheet.place(at.uv), right = sheet.place(at.uv + at.uvX) - stands, below = sheet.place(at.uv + at.uvY) - stands;
@@ -654,8 +655,9 @@ struct Water : ISurfaceMaterial {
         return o;
     }
 
-    static Material eval(Params p, MaterialPoint at) {
-        const Here w = here(p, at);
+    static Material eval(Params p, MaterialPoint at) { return of<true>(p, at); }
+    static Material of<let kSheet : bool>(Params p, MaterialPoint at) {
+        const Here w = here<kSheet>(p, at);
         // Light that comes through a crest before the sun.
         const float against = saturate(dot(-at.toEye, normalize(float3(p.sun.xy, p.sun.z * 0.3))));
         const float3 lit = p.through * p.sun_light * (0.09 * against * against * against * w.high * w.high * w.high * saturate(0.4 + 1.5 * length(w.n.xy)));
@@ -671,7 +673,7 @@ struct Water : ISurfaceMaterial {
 struct Splash : ISurfaceMaterial {
     typealias Params = Water.Params;
     static const uint reads = kAskedOnce;
-    static Material eval(Params p, MaterialPoint at) { return Water.eval(p, at); }
+    static Material eval(Params p, MaterialPoint at) { return Water.of<false>(p, at); }
 };
 
 // Water as a painter has it: his darkest colour where one looks into it, the lighter ones where it mirrors the sky or stands
@@ -681,8 +683,9 @@ struct PaintedWater : IPaintedSurface {
     static const uint reads = kReadsUv | kAskedOnce;
     static const uint lamps = 0u;
     static float3 mixed(float3 a, float3 b, float t) { return linear(lerp(encoded(max(a, 0.0)), encoded(max(b, 0.0)), t)); }
-    static Answer eval(Params p, MaterialPoint at, Arriving light) {
-        const Water.Here w = Water.here(p, at);
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return of<true>(p, at, light); }
+    static Answer of<let kSheet : bool>(Params p, MaterialPoint at, Arriving light) {
+        const Water.Here w = Water.here<kSheet>(p, at);
         const int n = clamp(p.count, 2, 8);
         const float into_ = 1.0 - saturate(dot(w.n, at.toEye)), mirrors = into_ * into_;
         const float s = 0.05 + 0.6 * mirrors + 0.2 * (w.high - 0.5) + 0.3 * saturate(light.together.value) * light.open.value;
@@ -698,5 +701,5 @@ struct PaintedSplash : IPaintedSurface {
     typealias Params = Water.Params;
     static const uint reads = kAskedOnce;
     static const uint lamps = 0u;
-    static Answer eval(Params p, MaterialPoint at, Arriving light) { return PaintedWater.eval(p, at, light); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return PaintedWater.of<false>(p, at, light); }
 };
