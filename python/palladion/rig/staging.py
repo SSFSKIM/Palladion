@@ -30,7 +30,7 @@ from .places import GROUND
 from .passing import Joined, Laid, Mixture, Over, Side, _painted, as_outline, cut, going_over
 from .posed import Posed
 from .pose import TURN
-from .reads import Pair, now, write
+from .reads import Pair, _script, now, write
 from .skeleton import SIDES, Moves, Placed, Reach, _near
 from .skin import Added, OnJoint
 from .stances import AROUND, Between, Chooser, Stance, _features, _round, _turned, halfway, of_stance, own_stance, pose_of, stance
@@ -131,6 +131,7 @@ class Stages:
         self._middles: dict[str, tuple] = {}  # where the middle of a part is, of those that have a drawing for each side
         self._pairs_of: list[tuple] = []  # what is on one of two limbs, whose place in the order of painting goes by that: its nodes, a joint of it, whether it is the left one, whether it is first as drawn, and the place of the other's
         self._went: tuple | None = None  # how far it has gone over the paper on its feet, and how far on these alone
+        self._walked: dict[tuple, tuple] = {}  # of each walk that the script has come past, the same: `{(the script's state, the walk): (across, up, on its feet)}`
         self._found: dict[tuple, Over] = {}  # of a part and two of its stances: how its drawings go over into one another
         self._ends: dict[tuple, Ending] = {}  # of a part that lies along a chain, and a stance: how that drawing ends at the last joint
         self._apart: dict[str, dict] = {}  # of a part whose drawings each have a way of their own, by the stance: that way, the paths, each with how it was drawn and its outline, and by which ways it goes toward the others
@@ -885,11 +886,20 @@ class Stages:
         """What keeps how far it has gone over the paper, of one that poses turn: it goes to where it is turned just then; and how far on its feet alone."""
         if self._went is None and (TURN, "view") in self._said:
             self._went = self._own(Pair()), self._own(Pair())
+        if self._went is not None:  # the film finds it frame by frame, and a line of the script by the walks that it has come past
+            for t, says in zip(self._went, (self._gone_now, lambda: (self._gone_now()[2], 0.0))):
+                t.node._says_now = says
         return self._went
 
-    def _seen_from(self, placed: Mapping[str, Placed], at: Sequence, put) -> dict:
-        """Where the joints are seen that are at `placed` in the plane in which the figure is posed, and has gone `at` in it."""
-        s, v = self.skeleton, self._views
+    def _gone_now(self) -> tuple:
+        """How far it has gone over the paper on its feet by this line of the script, across and up, and how far on these alone."""
+        state = _script()
+        over = [by for (of, _), by in self._walked.items() if of == id(state)]
+        return tuple(sum(by[i] for by in over) for i in (0, 1, 2))
+
+    def _seen_from(self, placed: Mapping[str, Placed], moves: Moves, put) -> dict:
+        """Where the joints are seen that are at `placed` in the plane in which the figure is posed, by `moves`."""
+        s, v, at = self.skeleton, self._views, moves.at
         frames = {j: self._frame_of(j) for j in s.order}
         for frame in dict.fromkeys(((), *frames.values())):
             turn = self._turned_to(frame)
@@ -907,10 +917,27 @@ class Stages:
         out, root = {}, s.rest[s.root][0]
         ahead = {j: s.profile * (p.x - at[0] - root) for j, p in placed.items()}
         seen = self._apart_seen(ahead, frames) if any(frames.values()) else {j: (f * sine + v.across[j] * cosine, (f - v.forward(j)) * cosine) for j, f in ahead.items()}
+        there, fix = {}, {}
         for j, p in placed.items():
             (aside, near), (x, y) = seen[j], self._by_stances("out", j, True, frames[j])
-            place = root + gone[0] + aside + x, p.y - at[1] + gone[1] - DOWN * near + y
-            out[j] = Placed(*put("place", j, place), *put("angle", j, (s.profile * p.turn * self._faces(frames[j])[0],)))
+            there[j] = root + gone[0] + aside + x, p.y - at[1] + gone[1] - DOWN * near + y
+        self._as_posed = (placed, there) if any(frames.values()) else None
+        hips = self._hips_aside()
+        for j, p in placed.items():
+            place, angle = there[j], s.profile * p.turn * self._faces(frames[j])[0]
+            if hips is not None and (much := self._goes_aside(j)):
+                place = place[0] + much * hips, place[1]
+            if (by := fix.get(j)) is not None:
+                place, angle = (place[0] + by[0], place[1] + by[1]), angle + by[2]
+            elif (up := s.parent[j]) in fix and up in self._told_at:  # what hangs from a hand goes and turns with it
+                by = fix[j] = fix[up]
+                (x, y), c, k = (a - b for a, b in zip(there[j], there[up])), X.cos(by[2]), X.sin(by[2])
+                place, angle = (out[up].x + c * x - k * y, out[up].y + k * x + c * y), angle + by[2]
+            place = put("place", j, place)
+            for limb in self._bent_in_picture(placed, moves, place, j, hips) if self._told_at else ():
+                angle = angle + limb.pop(j, 0.0)
+                fix |= limb
+            out[j] = Placed(*place, *put("angle", j, (angle,)))
         return out
 
     def _apart_seen(self, ahead: Mapping[str, object], frames: Mapping[str, Frame]) -> dict:
@@ -988,14 +1015,26 @@ class Stages:
     def _turns_over(self) -> None:
         """What a joint carries whole, a hand or a buckle, is seen as in a mirror from the other side, as all that the figure does is there. A face has sides of its own, and a
         hat goes by it."""
+        for held, j in self._whole_things():
+            if j not in self._overs:
+                self._overs[j] = self._own(ValueTracker(1.0))
+            write(self._overs[j].node, "value", (X.where(self._sideways(j) < -1e-6, -1.0, 1.0), 0.0))
+            if held._over is None:
+                held.goes_over(self._overs[j], write)
+
+    def _whole_things(self) -> list[tuple]:
+        """What its joints carry whole, and which joint each."""
         faces = {held._joint.name for held in self._submobjects if isinstance(held, Carried) and any(isinstance(m, Acting) for m in held.get_family())}
-        for held in self._submobjects:
-            if isinstance(held, Carried) and held.alike and (j := self._joint_under(held._joint.name)) not in faces:
-                if j not in self._overs:
-                    self._overs[j] = self._own(ValueTracker(1.0))
-                write(self._overs[j].node, "value", (X.where(self._sideways(j) < -1e-6, -1.0, 1.0), 0.0))
-                if held._over is None:
-                    held.goes_over(self._overs[j], write)
+        return [(held, j) for held in self._submobjects if isinstance(held, Carried) and held.alike and (j := self._joint_under(held._joint.name)) not in faces]
+
+    def _shown(self, j: str):
+        """How what is on a joint is seen beside it: a hand that is drawn whole as it was drawn, 1, or as in a mirror, -1, however far the figure is turned, and so are its palm and any mark on it;
+        else as far as the plane is turned to the picture in which the figure is posed."""
+        return X.where(self._sideways(j) < -1e-6, -1.0, 1.0) if self._is_whole(j) else self._sideways(j)
+
+    def _is_whole(self, j: str) -> bool:
+        """Whether a joint is a hand or a foot that is drawn whole."""
+        return self._views is not None and j in self.skeleton.ends and any(j == on for _, on in self._whole_things())
 
     def _part_turned(self, name: str) -> Frame:
         """By which of its parts a drawing on it is turned: what lies on the body by where the middle of it is, what lies on a limb by the end of that, a leg by the foot that stands."""

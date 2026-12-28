@@ -29,7 +29,7 @@ from .bodies import Body, between, leans_on
 from .chain import Chain
 from .parts import Carried, all_along, edge_of, map_of, outlines
 from .passing import Joined
-from .places import GROUND, Follow
+from .places import GROUND, Against, Follow
 from .points import Place
 from .reads import NONE3, Pair, _script, goes_by, now, world_of, write
 from .skeleton import SIDES, Moves, Placed, _up_from
@@ -79,22 +79,6 @@ STRAIGHT = .8
 
 
 # -- what a pose says ------------------------------------------------------------------------------------------------------
-class Against:
-    """What a part rests on: an object, or a joint of another figure. `side`: which of the sides of it that the part has come to in the film (`Rests._sides_come_to`), counted as they came."""
-
-    def __init__(self, of, side: int = 0):
-        self.of, self.side = of.__dict__.get("_real", of), side
-
-    def __eq__(self, other) -> bool:
-        return isinstance(other, Against) and other.of is self.of and other.side == self.side
-
-    def __hash__(self) -> int:
-        return hash((id(self.of), self.side))
-
-    def __repr__(self) -> str:
-        return repr(self.of)
-
-
 #: The words of a pose that go with `against`.
 WORDS = ("against", "press", "pushes", "rubs", "moves")
 

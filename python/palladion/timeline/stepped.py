@@ -55,7 +55,8 @@ def clash(compiler) -> None:
                     "begin the second when the first has ended.")
 
 
-def emit(compiler) -> None:
+def emit(compiler, more=()) -> None:
+    """`more`: values that nothing in the scene reads yet."""
     core = compiler.core
     if core.timeline is None:
         return
@@ -65,7 +66,7 @@ def emit(compiler) -> None:
 
     dt = 1.0 / float(core.frame_rate)
     along = [] if (shoved := sys.modules.get("palladion.rig.shoved")) is None else shoved.trackers(compiler)  # they place groups that are only put round things after this
-    found, seen = [r.node for r in _reads_in_scene(core.root, (*compiler.extra_exprs, *followed(compiler)))] + [n for n, _ in compiler.touched.values()] + along, set()
+    found, seen = [r.node for r in _reads_in_scene(core.root, (*compiler.extra_exprs, *followed(compiler)))] + [n for n, _ in compiler.touched.values()] + [*more, *along], set()
     done = set()
     while found:
         n = found.pop()

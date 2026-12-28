@@ -413,14 +413,22 @@ class Posed(Posable, Layer):
     def _placed_at(self, name: str, on, by: tuple, read) -> tuple:
         """Where a hand that is put on something goes, in its own coordinates: so far `by` a point, or, `on` None, at that place of the scene."""
         if on is None:
-            return self._inwards(by, captured=False, live=True)
+            return self._told(name, self._inwards(by, captured=False, live=True))
         if on == GROUND:
-            return self._on_ground(name, tuple(a + b for a, b in zip(self._goes, by)))
+            return self._stood(name, self._on_ground(name, tuple(a + b for a, b in zip(self._goes, by))))
         if isinstance(on, Follow):
-            return self._inwards((on.point[0] + by[0], on.point[1] + by[1]), captured=False)
+            return self._told(name, self._inwards((on.point[0] + by[0], on.point[1] + by[1]), captured=False))
         node = self._places[on].node
         (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
-        return x + c * by[0] - s * by[1], y + s * by[0] + c * by[1]
+        return self._told(name, (x + c * by[0] - s * by[1], y + s * by[0] + c * by[1]))
+
+    def _told(self, name: str, p) -> tuple:
+        """A place that a point is told, for one that is posed otherwise than it is seen (`picture`)."""
+        return p
+
+    def _stood(self, name: str, p) -> tuple:
+        """The same of a place on the ground under it."""
+        return p
 
     def _gone_to(self, at) -> tuple:
         """Where another's hand goes that is put on one of its points."""
@@ -500,7 +508,7 @@ class Posed(Posable, Layer):
     def _goals(self, name: str) -> list[tuple]:
         """What a point reaches for, one goal after another: where, in its own coordinates as they stand on every frame, and
         its share."""
-        return [(self._inwards(there or tuple(at.node.read("value", i) for i in (0, 1)), captured=False), share.node.read("value", 0))
+        return [(self._told(name, self._inwards(there or tuple(at.node.read("value", i) for i in (0, 1)), captured=False)), share.node.read("value", 0))
                 for there, share, at in self._hands[name][1]]
 
     def _reached(self, name: str, at: Sequence) -> tuple:
