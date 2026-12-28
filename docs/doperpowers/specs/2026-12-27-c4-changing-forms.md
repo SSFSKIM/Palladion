@@ -1,6 +1,6 @@
 # Blur of flat drawings that move, pixel by pixel in time
 
-> C4, 2026-12-28. A proposal with a trial kernel on the card; nothing of it is in the engine yet. Trial: `shaders/coverage2d/coverage2d_moving_trial.slang` and `cpp/render/coverage2d/tests/moving_times.cpp` on `c4/changing-forms`; all figures: `docs/doperpowers/ledgers/2026-12-27-c4-changing-forms/`. This is the third form of the idea. The first two (points with a time each; more moments for a tile) were overturned by their timing (last section).
+> C4, 2026-12-28. **For a frame that is flat alone it is in the engine,** on `c4/pixel-times`: the node `engine.overlay2d.moving` (`cpp/render/coverage2d/include/palladion/render/coverage2d/moving.h`, `sweep.h`, and "Sweeps" in `bin_layout.h`). In front of 3D and along the way are worked out and not built. The first figures below are a trial kernel's (`shaders/coverage2d/coverage2d_moving_trial.slang` and `cpp/render/coverage2d/tests/moving_times.cpp` on `c4/changing-forms`); all of them: `docs/doperpowers/ledgers/2026-12-27-c4-changing-forms/`. This is the third form of the idea. The first two (points with a time each; more moments for a tile) were overturned by their timing (last section).
 
 ## The gap
 
