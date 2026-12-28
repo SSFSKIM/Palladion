@@ -627,11 +627,26 @@ Since then the pieces of a formula are met by the kernel's one walk too, which m
 
 **What is left**, in the order of what it would bring:
 
-- **The driver's own compile, which none of the above counts.** On an L4 without its cache, the first making of a kernel's pipeline in a process: 0.20 to 0.31 s for a material's first answers and 0.56 to 0.68 s for its loop over all places; 0.51 to 0.60 and 0.94 to 1.63 s for the sea of `saddle`. They are made side by side, so the loop's adds 0.3 to 0.5 s to an edit's first picture (a whole `--at` run: 2.15 s against 1.65 with one kernel, the sea 3.37 against 3.08). A first picture drawn with first answers alone, until the loop's pipeline is there, would give that back; the picture must then be made again, and not be kept as the one with smooth edges.
 - **The first edit of a kind** takes about a second once for each build of the engine, and again where a shader begins to read something else of its point (`reads`, a lamp, a light's part), as that is another engine's part. The usual ones could be compiled as the engine is built.
 - **A surface, a painted surface and a march** take 0.12 to 0.25 s. Most is Slang's own back end on the examined kernel (70 to 105 ms), which is the author's code with all it calls, twice: for reading, and without optimisation for its loops. One pass of Slang and our own optimiser (`libSPIRV-Tools-opt`, in the SDK) would make both.
 - **A text that calls a large function of its own from many places**, `noise` ten times and more: 7,000 to 11,000 words become 100,000 as they are put in line, and the optimiser takes 2 to 5 s (3 of the 167: `examples/relief`, and two of the engine's own water). Read function by function, without putting them in line, the examined kernel would cost what the author wrote; that is a change of the scan and the runner (`spirv.cpp`, `run.cpp`).
 - **On a Mac** a picture waits for Metal's text, 0.3 to 0.5 s for a surface, as the kernel is compiled whole there. Metal's libraries can be linked from two texts (`MTLLinkedFunctions`, or one text with the engine's part in a namespace), which would do for Metal what the joining does for SPIR-V.
+
+**Later: the driver's own compile** (`c12/n6-quick-driver`, not begun; nothing above counts it). It takes more of a surface's edit than all of ours. On an L4 that others used too, the driver's cache off, the first making of a kernel's pipeline in a process, the least and the most of five:
+
+| | First answers | The loop over all places | A whole `--at` run after an edit, both kernels / one |
+|---|---|---|---|
+| A material, veins of noise | 0.19 to 0.31 s | 0.56 to 0.68 s | 2.15 / 1.65 s |
+| The sea of `perf/c11/unseen/1-again/saddle` | 0.51 to 0.60 s | 0.94 to 1.63 s | 3.37 / 3.08 s |
+
+Pipelines are made side by side, so the loop's adds about the difference to an edit's first picture. (`shader-cost make` with `__GL_SHADER_DISK_CACHE=0 PALLADION_GPU_NO_VALIDATION=1`, on what `edit-times --keep` leaves; a second making in the same process takes 1 to 3 ms, as the driver knows the code by then.) First to be measured, for the veins, the sea, a paint and a small effect, the time to make the pipeline and the kernel's time in a frame:
+
+1. as it is now;
+2. with `VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT`;
+3. from SPIR-V over which our own optimiser has run less, or more, as what the driver puts in line and unrolls is its work;
+4. first answers alone. And beside these, what of it is the author's code and what the engine's around it: whether less of a frame round `eval` (the code that finds a point) shortens it.
+
+The shape that is expected: the first picture after an edit is drawn by the quickest pipeline (4, perhaps with 2), the full ones are made behind it, and the picture is drawn again and takes its place. The provisional picture is marked as one, is never kept under the key of the final one, and is never a film's or a `--out` render's; an agent that asks for one picture is told which of the two it holds and can ask to wait for the final one.
 
 **A doubling is seen the next time** by `pld_shaderc_test` (`ShadercEdits.AnEditMakesNoMoreCodeThanItDid`): it holds each of the nine to the words of SPIR-V that all stages make, for an edit and for the first of its kind. That is the same number on every machine, however busy, and the time goes by it.
 
