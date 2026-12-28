@@ -82,17 +82,38 @@ struct Contour {
 struct Box {
   double x0 = -HUGE_VAL, y0 = -HUGE_VAL, x1 = HUGE_VAL, y1 = HUGE_VAL;
 };
-/// The part of a line that lies in the box, as a share of it.
-double inside(const V& a, const V& b, const Box& box) {
-  double from = 0, to = 1;
-  const auto cut = [&](double p, double d, double lo, double hi) {
-    if (d == 0) return p >= lo && p <= hi;
-    double s = (lo - p) / d, e = (hi - p) / d;
-    if (s > e) std::swap(s, e);
-    from = std::max(from, s), to = std::min(to, e);
-    return from < to;
+/// A line whose way outside the box goes along its border instead: inside it is as it was, and so is what it goes round. How far out
+/// it goes changes by any amount from one step to the next, and nobody sees it.
+std::vector<V> held_in(const std::vector<V>& line, const Box& box) {
+  std::vector<V> out;
+  const auto put = [&](const V& p) {
+    const V q{std::clamp(p[0], box.x0, box.x1), std::clamp(p[1], box.y0, box.y1)};
+    if (!out.empty() && out.back() == q) return;
+    // Along one border only the last place counts.
+    const std::size_t n = out.size();
+    const auto along = [&](std::size_t c, double at) { return q[c] == at && out[n - 1][c] == at && out[n - 2][c] == at; };
+    if (n > 1 && (along(0, box.x0) || along(0, box.x1) || along(1, box.y0) || along(1, box.y1))) out.pop_back();
+    if (out.empty() || out.back() != q) out.push_back(q);
   };
-  return cut(a[0], b[0] - a[0], box.x0, box.x1) && cut(a[1], b[1] - a[1], box.y0, box.y1) ? to - from : 0;
+  put(line[0]);
+  for (std::size_t i = 1; i < line.size(); ++i) {
+    const V &a = line[i - 1], d{line[i][0] - a[0], line[i][1] - a[1]};
+    // Cut at the four borders, each piece lies in the box or on one side or corner of it.
+    std::array<std::pair<double, V>, 4> cuts;
+    std::size_t n = 0;
+    for (const std::size_t c : {0, 1})
+      for (const double at : {c ? box.y0 : box.x0, c ? box.y1 : box.x1}) {
+        const double s = (at - a[c]) / d[c];
+        if (!(s > 0 && s < 1)) continue;
+        V p{a[0] + s * d[0], a[1] + s * d[1]};
+        p[c] = at;
+        cuts[n++] = {s, p};
+      }
+    std::sort(cuts.begin(), cuts.begin() + std::ptrdiff_t(n));
+    for (std::size_t k = 0; k < n; ++k) put(cuts[k].second);
+    put(line[i]);
+  }
+  return out;
 }
 std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box& box) {
   std::vector<Contour> out;
@@ -102,7 +123,7 @@ std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box
     if (verb == schema::PathVerb::MoveTo) out.push_back({{wide(path.points[k])}, {}, false});
     else if (out.empty()) return {};
     else if (verb == schema::PathVerb::Close) {
-      if (out.back().points.back() != out.back().points.front()) out.back().points.push_back(out.back().points.front());
+      out.back().points.push_back(out.back().points.front());
       out.back().closed = true;
     } else {
       auto& to = out.back().points;
@@ -123,10 +144,12 @@ std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box
     k += points_of(verb);
   }
   for (Contour& c : out) {
+    c.points = held_in(c.points, box);
     c.share.push_back(0);
     for (std::size_t i = 1; i < c.points.size(); ++i) {
-      const double in = inside(c.points[i - 1], c.points[i], box);
-      c.share.push_back(c.share.back() + apart(c.points[i - 1], c.points[i]) * (in + (1 - in) * kOutside));
+      const V &a = c.points[i - 1], &b = c.points[i];
+      const bool on_border = (a[0] == b[0] && (a[0] == box.x0 || a[0] == box.x1)) || (a[1] == b[1] && (a[1] == box.y0 || a[1] == box.y1));
+      c.share.push_back(c.share.back() + apart(a, b) * (on_border ? kOutside : 1));
     }
     if (c.points.size() == 1) c.points.push_back(c.points[0]), c.share.push_back(0);
     if (const double all = c.share.back(); all > 0)
@@ -135,33 +158,55 @@ std::vector<Contour> contours_of(const Path32& path, double tolerance, const Box
   return out;
 }
 
-/// The points of `b`, cut as `a` is: a contour that `a` has alone stays as it is. None: they can't be told from each other. `to_a`,
-/// `to_b`: where a point of each lies among the other's.
+/// By contour of `a` which of `b`'s it is, or kNone: two are one where each is the other's nearest. `to_a`, `to_b`: a point on the
+/// screen. They are held against each other there or in the drawing's own space, wherever they lie nearer: a camera that goes nearer to
+/// a fine grid takes a line past where the next one was.
+constexpr std::size_t kNone = std::size_t(-1);
 template <class A, class B>
-std::optional<std::vector<V>> as_cut(const std::vector<Contour>& a, const std::vector<Contour>& b, const A& to_a, const B& to_b) {
-  if (a.empty() || b.empty() || a.size() > kMostContours || b.size() > kMostContours) return std::nullopt;
-  // Two contours are one where each is the other's nearest.
-  const auto far = [&](const Contour& x, const Contour& y) {
-    if (x.closed != y.closed) return HUGE_VAL;
-    double sum = 0;
-    for (const double s : {0., .25, .5, .75, 1.}) sum += apart(to_a(x.at(s)), to_b(y.at(s)));
-    return sum;
-  };
-  std::vector<std::size_t> nearest(a.size()), back(b.size());
-  std::vector<double> least(a.size(), HUGE_VAL), least_back(b.size(), HUGE_VAL);
-  for (std::size_t i = 0; i < a.size(); ++i)
-    for (std::size_t j = 0; j < b.size(); ++j) {
-      const double d = far(a[i], b[j]);
-      if (d < least[i]) least[i] = d, nearest[i] = j;
-      if (d < least_back[j]) least_back[j] = d, back[j] = i;
+std::vector<std::size_t> matched(const std::vector<Contour>& a, const std::vector<Contour>& b, const A& to_a, const B& to_b) {
+  std::vector<std::size_t> best(a.size(), kNone);
+  if (a.size() > kMostContours || b.size() > kMostContours) return best;
+  double apart_all = HUGE_VAL;
+  const auto hold = [&](const auto& to_other) {
+    std::vector<std::size_t> nearest(a.size(), kNone), back(b.size(), kNone);
+    std::vector<double> least(a.size(), HUGE_VAL), least_back(b.size(), HUGE_VAL);
+    for (std::size_t i = 0; i < a.size(); ++i)
+      for (std::size_t j = 0; j < b.size(); ++j) {
+        if (a[i].closed != b[j].closed) continue;
+        double d = 0;
+        if (a[i].points.size() == 2 && b[j].points.size() == 2) {
+          // One line: where it ends depends on what is in view, and says little.
+          const V p = to_a(a[i].points[0]), q = to_a(a[i].points[1]);
+          const double long_ = std::max(apart(p, q), 1e-30), u = (q[0] - p[0]) / long_, v = (q[1] - p[1]) / long_;
+          for (const std::size_t e : {0, 1}) {
+            const V is = to_other(b[j].points[e]), &from = e ? q : p;
+            const double x = is[0] - from[0], y = is[1] - from[1];
+            d += 2.5 * (std::fabs(u * y - v * x) + .1 * std::fabs(u * x + v * y));
+          }
+        } else {
+          for (const double s : {0., .25, .5, .75, 1.}) d += apart(to_a(a[i].at(s)), to_other(b[j].at(s)));
+        }
+        if (d < least[i]) least[i] = d, nearest[i] = j;
+        if (d < least_back[j]) least_back[j] = d, back[j] = i;
+      }
+    double all = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      if (nearest[i] != kNone) all += least[i];
+      if (nearest[i] != kNone && back[nearest[i]] != i) nearest[i] = kNone;
     }
+    if (all < apart_all) apart_all = all, best = std::move(nearest);
+  };
+  hold(to_a), hold(to_b);
+  return best;
+}
+/// The points of `b`, cut as `a` is: a contour that `a` has alone stays as it is. None: it has them all alone.
+std::optional<std::vector<V>> as_cut(const std::vector<Contour>& a, const std::vector<Contour>& b, const std::vector<std::size_t>& is) {
   std::vector<V> out;
   bool any = false;
   for (std::size_t i = 0; i < a.size(); ++i) {
-    const bool found = least[i] < HUGE_VAL && back[nearest[i]] == i;
-    any = any || found;
+    any = any || is[i] != kNone;
     const std::size_t n = a[i].points.size() - (a[i].closed ? 1 : 0);
-    for (std::size_t k = 0; k < n; ++k) out.push_back(found ? b[nearest[i]].at(a[i].share[k]) : a[i].points[k]);
+    for (std::size_t k = 0; k < n; ++k) out.push_back(is[i] != kNone ? b[is[i]].at(a[i].share[k]) : a[i].points[k]);
   }
   if (!any) return std::nullopt;
   return out;
@@ -188,6 +233,7 @@ struct Track {
   std::vector<Box> frame;              // in the outline's own space, with a border
   std::vector<bool> goes;              // from each step on to the next as one thing
   std::map<std::size_t, std::vector<Contour>> lines;
+  std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> links;
   double tolerance = 0;
 
   bool same_outline(std::size_t a, std::size_t b) const { return at[a]->geometry.hash == at[b]->geometry.hash; }
@@ -206,7 +252,22 @@ struct Track {
   /// None: they can't be told from each other.
   std::optional<std::vector<V>> as(std::size_t own, std::size_t other) {
     if (!at[own]->geometry.path || !at[other]->geometry.path || !at[own]->geometry.path->widths.empty() || !at[other]->geometry.path->widths.empty()) return std::nullopt;
-    return as_cut(cut(own), cut(other), [&](const V& v) { return on(place[own], v); }, [&](const V& v) { return on(place[other], v); });
+    // From step to step: over several a line of a grid has gone nearer to where another was.
+    std::vector<std::size_t> is(cut(own).size());
+    for (std::size_t i = 0; i < is.size(); ++i) is[i] = i;
+    for (std::size_t k = own; k != other;) {
+      const std::size_t to = k < other ? k + 1 : k - 1;
+      if (!at[to] || !at[to]->geometry.path) return std::nullopt;
+      const std::vector<std::size_t>& next = beside(k, to);
+      for (std::size_t& i : is) i = i == kNone ? kNone : next[i];
+      k = to;
+    }
+    return as_cut(cut(own), cut(other), is);
+  }
+  const std::vector<std::size_t>& beside(std::size_t k, std::size_t to) {
+    const auto [found, fresh] = links.try_emplace({k, to});
+    if (fresh) found->second = matched(cut(k), cut(to), [&](const V& v) { return on(place[k], v); }, [&](const V& v) { return on(place[to], v); });
+    return found->second;
   }
   /// The outline of `own` as those lines.
   std::vector<std::uint8_t> verbs(std::size_t own) { return verbs_of(cut(own)); }
@@ -223,7 +284,7 @@ class Motion {
       std::map<std::uint32_t, std::uint32_t> seen;
       for (const Draw2* d : steps_[k]->draws) {
         const auto [it, fresh] = known.try_emplace({d->entity, seen[d->entity]++}, tracks_.size());
-        if (fresh) tracks_.push_back({std::vector<const Draw2*>(n), std::vector<Affine2d>(n), std::vector<Box>(n), std::vector<bool>(n), {}, 0});
+        if (fresh) tracks_.push_back({std::vector<const Draw2*>(n), std::vector<Affine2d>(n), std::vector<Box>(n), std::vector<bool>(n), {}, {}, 0});
         tracks_[it->second].at[k] = d;
         of_[k].push_back(it->second);
       }
@@ -250,7 +311,9 @@ class Motion {
       const std::size_t each = n / count, own = p * each + each / 2;
       const double from = double(p * each), to = double((p + 1) * each);
       OverlayPart part;
-      for (std::size_t k = 0; k < 3; ++k) part.pose[k] = p && !k && each > 1 ? out.back().pose[2] : pose(own, k == 0 ? from : k == 2 ? to : (from + to) / 2);
+      // The poses of a part are cut alike.
+      const bool shared = p && each > 1 && uncut(own) && uncut(own - each);
+      for (std::size_t k = 0; k < 3; ++k) part.pose[k] = shared && !k ? out.back().pose[2] : pose(own, k == 0 ? from : k == 2 ? to : (from + to) / 2);
       out.push_back(std::move(part));
     }
     return out;
@@ -312,9 +375,16 @@ class Motion {
       const std::size_t n = c.points.size() - (c.closed ? 1 : 0), each = n / kSamples + 1;
       std::vector<V> line(c.points.size());
       std::ranges::transform(c.points, line.begin(), [&](const V& v) { return scaled(on(t.place[k], v)); });
-      for (std::size_t i = 0; i < n; i += each) {
-        const V u = scaled(on(t.place[a], (*p)[first + i])), v = scaled(on(t.place[b], (*q)[first + i])), is{wa * u[0] + wb * v[0], wa * u[1] + wb * v[1]};
-        if (is[0] < -.5 * border_x() || is[0] > .5 * border_x() || is[1] < -.5 * border_y() || is[1] > .5 * border_y()) continue;
+      const auto put = [&](const Affine2d& place, const std::vector<V>& of, std::size_t i, bool half) {
+        const V &x = of[first + i], &y = of[first + (half ? (i + 1) % n : i)];
+        return scaled(on(place, {(x[0] + y[0]) / 2, (x[1] + y[1]) / 2}));
+      };
+      // Of an edge its middle too: the ends alone can go along the outline while the edge crosses what it goes round.
+      for (std::size_t j = 0; j < 2 * n; j += j % 2 ? 2 * each - 1 : 1) {
+        const std::size_t i = j / 2;
+        if (j % 2 && i + 1 == n && !c.closed) continue;
+        const V u = put(t.place[a], *p, i, j % 2), v = put(t.place[b], *q, i, j % 2), is{wa * u[0] + wb * v[0], wa * u[1] + wb * v[1]};
+        if (!seen(is)) continue;  // a line that has left the frame needn't be there at the next step
         double least = HUGE_VAL;
         for (std::size_t s = 1; s < line.size(); ++s) {
           const V d{line[s][0] - line[s - 1][0], line[s][1] - line[s - 1][1]};
@@ -328,8 +398,7 @@ class Motion {
     }
     return true;
   }
-  double border_x() const { return 1.1 * px_ * double(frame_[0]); }
-  double border_y() const { return 1.1 * px_ * double(frame_[1]); }
+  bool seen(const V& p) const { return std::fabs(p[0]) <= .5 * px_ * double(frame_[0]) && std::fabs(p[1]) <= .5 * px_ * double(frame_[1]); }
 
   void look(Track& t) {
     const std::size_t n = t.at.size();
@@ -341,9 +410,10 @@ class Motion {
       const double by = 1 / (m[0] * m[3] - m[1] * m[2]);
       if (!std::isfinite(by)) continue;
       Box box{HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
-      for (const double x : {-.625, .625})
-        for (const double y : {-.625, .625}) {
-          const double u = x * double(frame_[0]) - m[4], v = y * double(frame_[1]) - m[5];
+      const double wide_ = t.at[k]->stroke ? double(t.at[k]->stroke->width) : 0;
+      for (const double x : {-1., 1.})
+        for (const double y : {-1., 1.}) {
+          const double u = x * (.625 * double(frame_[0]) + wide_) - m[4], v = y * (.625 * double(frame_[1]) + wide_) - m[5];
           const V p{(m[3] * u - m[2] * v) * by, (m[0] * v - m[1] * u) * by};
           box = {std::min(box.x0, p[0]), std::min(box.y0, p[1]), std::max(box.x1, p[0]), std::max(box.y1, p[1])};
         }
@@ -396,12 +466,21 @@ class Motion {
           else all[k] = std::move(*s);
         }
         if (!points) {  // cut as `own` is
+          std::vector<std::array<std::size_t, 2>> some;  // points, and the middles of the lines from them
+          std::size_t first = 0;
+          for (const Contour& c : t.cut(own)) {
+            const std::size_t n = c.points.size() - (c.closed ? 1 : 0), each = n / kSamples + 1;
+            for (std::size_t i = 0; i < n; i += each) {
+              some.push_back({first + i, first + i});
+              if (i + 1 < n || c.closed) some.push_back({first + i, first + (i + 1) % n});
+            }
+            first += n;
+          }
           for (std::size_t k = 0; k < n; ++k) {
             auto s = t.same_outline(own, k) ? std::optional(t.own_points(own)) : t.as(own, k);
             if (!s) return false;
-            const std::size_t skip = s->size() / kSamples + 1;
             all[k].clear();
-            for (std::size_t i = 0; i < s->size(); i += skip) all[k].push_back(scaled(on(t.place[k], (*s)[i])));
+            for (const auto& [i, j] : some) all[k].push_back(scaled(on(t.place[k], {((*s)[i][0] + (*s)[j][0]) / 2, ((*s)[i][1] + (*s)[j][1]) / 2})));
           }
         }
         for (std::size_t i = 0; i < all[own].size(); ++i) {
@@ -409,7 +488,7 @@ class Motion {
           for (std::size_t k = p * each; k < (p + 1) * each; ++k) {
             const double s = (double(k) + .5 - from) / double(each), u = (2 * s - 1) * (s - 1), v = 4 * s * (1 - s), w = s * (2 * s - 1);
             const V at{u * a[0] + v * b[0] + w * c[0], u * a[1] + v * b[1] + w * c[1]};
-            if (std::fabs(at[0]) > border_x() || std::fabs(at[1]) > border_y()) continue;
+            if (points ? std::fabs(at[0]) > 1.1 * px_ * double(frame_[0]) || std::fabs(at[1]) > 1.1 * px_ * double(frame_[1]) : !seen(at)) continue;
             if (apart(at, all[k][i]) > kStray) return false;
           }
         }
@@ -425,8 +504,13 @@ class Motion {
   template <class F>
   bool held(std::size_t count, const F& of) const {
     const std::size_t each = steps_.size() / count;
-    for (std::size_t k = 0; k < steps_.size(); ++k)
-      if (std::fabs(of(k) - of(k / each * each)) > 1. / 256) return false;
+    for (std::size_t p = 0; p < steps_.size() && each > 1; p += each) {
+      double least = HUGE_VAL, most = -HUGE_VAL, mean = 0;
+      for (std::size_t k = p; k < p + each; ++k) least = std::min(least, of(k)), most = std::max(most, of(k)), mean += of(k) / double(each);
+      // Where no edge goes by, a pixel shows the mean, and the middle has to be that. An edge that goes by in the wrong half of the
+      // change is off by a quarter of it: 2 codes of white on black.
+      if (std::fabs((of(p + each / 2 - 1) + of(p + each / 2)) / 2 - mean) > 1. / 512 || most - least > 1. / 32) return false;
+    }
     return true;
   }
 
@@ -443,6 +527,11 @@ class Motion {
       for (std::size_t c = 0; c < 6; ++c) out.transform[c] += w[j] * steps_[first + j]->header->transform[c];
       out.stroke_scale += w[j] * steps_[first + j]->header->stroke_scale;
     }
+    // What doesn't change is to the bit what it is, or all that it holds would seem to move.
+    const auto held = [&](auto&& f) { return std::all_of(steps_.begin() + std::ptrdiff_t(first), steps_.begin() + std::ptrdiff_t(first + m), [&](const Step& s) { return f(*s->header) == f(*steps_[own]->header); }); };
+    for (std::size_t c = 0; c < 6; ++c)
+      if (held([c](const OverlayHeader& h) { return h.transform[c]; })) out.transform[c] = steps_[own]->header->transform[c];
+    if (held([](const OverlayHeader& h) { return h.stroke_scale; })) out.stroke_scale = steps_[own]->header->stroke_scale;
     out.stroke_scale = std::max(out.stroke_scale, steps_[own]->header->stroke_scale / 4);
     return out;
   }
@@ -462,10 +551,13 @@ class Motion {
     for (std::size_t j = 0; j < n; ++j) of[j] = t.at[first + j], same_all = same_all && of[j] == is;
     if (same_all && same_lines) return is;
     const auto w = weights(first, n, time);
-    const auto sum = [&](auto&& f) {
+    bool changes = !same_lines;
+    const auto sum = [&](auto&& f) {  // to the bit what it is all the while
       double s = 0;
-      for (std::size_t j = 0; j < n; ++j) s += w[j] * double(f(*of[j]));
-      return s;
+      bool one = true;
+      for (std::size_t j = 0; j < n; ++j) s += w[j] * double(f(*of[j])), one = one && f(*of[j]) == f(*is);
+      changes = changes || !one;
+      return one ? double(f(*is)) : s;
     };
     const auto shown = [&](auto&& f) {  // of a width or an opacity, which wouldn't be there at 0
       double least = HUGE_VAL;
@@ -527,6 +619,7 @@ class Motion {
       for (std::size_t c = 0; c < 6; ++c) p->place[c] = sum([&](const Draw2& x) { return x.picture->place[c]; });
       d.picture = std::move(p);
     }
+    if (!changes) return is;
     return made.emplace_back(std::make_unique<Draw2>(std::move(d))).get();
   }
   /// Whether the outlines of these steps are each other's point by point, and not only by their verbs.
@@ -571,7 +664,8 @@ class Motion {
         for (std::size_t g = 0; g < groups.size(); ++g) {
           double s = 0, least = 1;
           for (std::size_t j = 0; j < n; ++j) s += w[j] * double(steps_[first + j]->groups[g].opacity), least = std::min(least, double(steps_[first + j]->groups[g].opacity));
-          groups[g].opacity = float(std::clamp(s, least / 4, 1.));
+          const bool held = std::all_of(steps_.begin() + std::ptrdiff_t(first), steps_.begin() + std::ptrdiff_t(first + n), [&](const Step& o) { return o->groups[g].opacity == groups[g].opacity; });
+          if (!held) groups[g].opacity = float(std::clamp(s, least / 4, 1.));
         }
       }
       if (groups != is->groups || out->groups.empty()) out = with_groups(std::move(out), std::move(groups));
@@ -612,10 +706,17 @@ std::optional<std::array<Path32, 3>> cut_alike(const std::array<Path32, 3>& outl
   std::array<std::vector<Contour>, 3> cut;
   for (std::size_t k = 0; k < 3; ++k) cut[k] = contours_of(outlines[k], 1. / 32, box);
   const auto here = [](const V& v) { return v; };
+  const auto as = [&](const std::vector<Contour>& other) {
+    // Poses of one part have their contours in one order.
+    std::vector<std::size_t> is(cut[1].size());
+    bool alike = other.size() == is.size();
+    for (std::size_t i = 0; i < is.size(); ++i) is[i] = i, alike = alike && other[i].closed == cut[1][i].closed;
+    return as_cut(cut[1], other, alike ? is : matched(cut[1], other, here, here));
+  };
   std::array<Path32, 3> out;
   const std::vector<std::uint8_t> verbs = verbs_of(cut[1]);
   for (std::size_t k = 0; k < 3; ++k) {
-    const auto points = k == 1 ? std::optional(points_of(cut[1])) : as_cut(cut[1], cut[k], here, here);
+    const auto points = k == 1 ? std::optional(points_of(cut[1])) : as(cut[k]);
     if (!points) return std::nullopt;
     out[k].verbs.assign(verbs.begin(), verbs.end());
     out[k].points.reserve(points->size());

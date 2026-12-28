@@ -15,6 +15,7 @@
 namespace palladion::render::coverage2d::bin {
 namespace {
 constexpr U kMostWorkWords = 1u<<27, kMostCoverWords = 1u<<28, kMostLooks = 1u<<26;
+constexpr double kMostMet = 1u<<23;  // tiles that all pieces of a frame meet: past that no pixel would find its times in time
 
 const PathWords& path_of(std::span<const Path> paths, U offset) {
   const auto at = std::ranges::lower_bound(paths,offset,{},&Path::offset);
@@ -158,6 +159,33 @@ Rect swept_tiles(const std::array<const Draw*,3>& of, const std::array<const Pat
   }
   mag = std::max(mag,a.mag());
   return tiles(a,1+mag*0x1p-16f,frame);
+}
+// About how many tiles the pieces of a draw meet, by some of its verbs.
+double met_tiles(const std::array<const Draw*,3>& of, const std::array<const PathWords*,3>& paths, float right, float bottom) {
+  const auto own = paths[1]->words;
+  const U n = own[0], each = n/256+1;
+  double met = 0;
+  for (U v=0; v<n; v+=each) {
+    const U* verb = own.data()+G2_HEADER+v*G2_VERB_WORDS;
+    const U from = verb[1], to = verb[0]&G2_SIDE ? verb[1]+1 : verb[2]+verb[0]-2;
+    std::array<std::array<Point,2>,3> at;
+    for (size_t k=0; k<3; ++k) {
+      const auto w = paths[k]->words;
+      for (const size_t e : {0,1}) {
+        const U i = w[1]+2*(e ? to : from);
+        const Point p = of[k]->map.apply({real(w[i]),real(w[i+1])});
+        at[k][e] = {std::clamp(p.x,-16.f,right+16),std::clamp(p.y,-16.f,bottom+16)};
+      }
+    }
+    const float dx = at[1][1].x-at[1][0].x, dy = at[1][1].y-at[1][0].y;
+    float across = 0, way = 0;
+    for (const size_t e : {0,1}) {
+      const float wx = at[2][e].x-at[0][e].x, wy = at[2][e].y-at[0][e].y;
+      across = std::max(across,std::abs(dx*wy-dy*wx)), way = std::max(way,std::abs(wx)+std::abs(wy));
+    }
+    met += 1+double(across)/256+double(std::abs(dx)+std::abs(dy)+way)/16;
+  }
+  return met*each;
 }
 }  // namespace
 
@@ -309,6 +337,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
   std::vector<std::vector<Rect>> boxes(out.parts.size());
   const auto mark = [&](const Rect& r) { for (int y=r.y; y<r.b; ++y) std::fill_n(moving.begin()+ptrdiff_t(size_t(y)*size_t(R)+size_t(r.x)),r.width(),uint8_t(1)); };
   bool all_move = false;
+  double met = 0;
   const auto groups_of_ = [](const Upload& u) {  // the levels' ends, by draw its groups, and the groups
     const U begin = u.constants[C_ENDS]-U(u.draws.size())*G2_DRAW_WORDS;
     const U end = u.constants[C_GROUPS]-U(u.draws.size())*G2_DRAW_WORDS;
@@ -324,6 +353,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
       const auto paths = placed.paths(d);
       const Rect box = swept_tiles(of_,paths,whole,tolerance);
       boxes[p].push_back(box);
+      if (box.size() && moves(of_,paths)) met += met_tiles(of_,paths,float(width),float(height));
       if (all_move) continue;
       const Draw &a = u.draws[d], &b = first.draws[d];
       const bool solid = (a.flags&G2_GRADIENT) == 0 && (a.flags&G2_TILED) == 0;
@@ -332,6 +362,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
       if (moves(of_,paths) || !same) mark(box), mark(boxes[0].size() > d ? boxes[0][d] : box);
     }
   }
+  if (met > kMostMet) return refused("P5 pieces");
   if (all_move) std::ranges::fill(moving,uint8_t(1));
   out.still = U(std::ranges::count(moving,0));
   if (out.still == nt) return {};

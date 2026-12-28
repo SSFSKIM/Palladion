@@ -136,6 +136,11 @@ TEST(OverlayMotion, APlotThatIsCutAnewAtEveryStepGoesOnAsOneLine) {
       EXPECT_LT(most, .3) << p << " " << k;
       EXPECT_GT(most, 0);
     }
+    // Near its poles the plot goes out by thousands of pixels, and by others at every step: none of that way may sweep the frame.
+    const auto from = points(all[p], 0), to = points(all[p], 2);
+    double way = 0;
+    for (std::size_t i = 0; i < from.size(); ++i) way = std::max(way, std::hypot(to[i][0] - from[i][0], to[i][1] - from[i][1]));
+    EXPECT_LT(way, 100) << p;
   }
 }
 
@@ -145,7 +150,7 @@ TEST(OverlayMotion, LinesThatLeaveTheFrameTakeNoOthersPlace) {
     std::vector<std::vector<V>> lines;
     const double k = 2.72 + .02 * t;
     for (int i = -20; i <= 20; ++i)
-      if (std::fabs(.5 * i * k) < 8.1) lines.push_back({{.5 * i * k, -4.5}, {.5 * i * k, 4.5}});
+      if (std::fabs(.5 * i * k) < 8.3) lines.push_back({{.5 * i * k, -4.5}, {.5 * i * k, 4.5}});
     return std::vector{draw(lines, false)};
   };
   const auto steps = film(f);
@@ -158,6 +163,33 @@ TEST(OverlayMotion, LinesThatLeaveTheFrameTakeNoOthersPlace) {
         EXPECT_GT(scale, 2.7);
         EXPECT_LT(scale, 2.9);
       }
+}
+
+TEST(OverlayMotion, AFineGridInAFastZoomKeepsItsLines) {
+  // What of it lies in view is cut anew at every step. Over the shutter the outer lines go farther than from one to the next, and under
+  // the camera from step to step.
+  for (const bool camera : {false, true}) {
+    const auto zoom = [&](double t) { return 1 + (camera ? .04 : .01) * t; };
+    const auto f = [&](double t) {
+      std::vector<std::vector<V>> lines;
+      const double k = zoom(t), by = camera ? 1 : k;
+      for (int i = -40; i <= 40; ++i)
+        if (std::fabs(.25 * i * k) < 8.3) lines.push_back({{.25 * i * by, -4.8 * by / k}, {.25 * i * by, 4.8 * by / k}});
+      Draw2 d = draw(lines, false);
+      if (camera) d.transform[0] = d.transform[3] = float(k);
+      return std::vector{d};
+    };
+    const auto all = parts(film(f));
+    ASSERT_FALSE(all.empty());
+    EXPECT_LE(all.size(), 2u);
+    for (std::size_t p = 0; p < all.size(); ++p)
+      for (std::size_t k = 0; k < 3; ++k)
+        for (const V& v : points(all[p], k)) {
+          if (std::fabs(v[0]) > 960) continue;
+          const double line = v[0] / kPixels / .25 / zoom((double(p) + double(k) / 2) * 8. / double(all.size()));
+          EXPECT_NEAR(line, std::round(line), .01) << camera << " " << p << " " << k;
+        }
+  }
 }
 
 TEST(OverlayMotion, WhatJumpsIsNeverBetweenItsPlaces) {

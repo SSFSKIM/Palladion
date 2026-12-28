@@ -53,16 +53,9 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
       }
       const float steps = curve_steps(c,np,cF(C_TOL));
       most = steps > most || !(steps <= 4096.0f) ? steps : most;
-      if (!(most <= 4096.0f)) break;
     }
     // Out of view at all three it can still come in between, but no further than an eighth of its way past them.
-    if (!away || !(most <= 4096.0f)) {
-      if (!(most <= 4096.0f)) {
-        largest(2,B_CHORDS+1,0xffffffffu);
-        return;
-      }
-      chords = uint(most);
-    }
+    if (!away) chords = most <= 4096.0f ? uint(most) : 4096u;
   }
   largest(2,B_CHORDS+1,chords);
   const uint base = increase(2,B_CHORDS,chords);
@@ -142,7 +135,7 @@ struct Three { float4 at[3]; };
 
 // What of a chord is in reach, a piece of its own each: halved where the guard band does it, all three at the same place, so that an
 // outline stays closed at every time.
-uint piece_action(Three g, out Three to) {
+uint piece_action(Three g, bool last, out Three to) {
   const float4 o = bandO(), v = bandI();
   const float2 xa = reach_of(g.at[0].x,g.at[1].x,g.at[2].x), ya = reach_of(g.at[0].y,g.at[1].y,g.at[2].y);
   const float2 xb = reach_of(g.at[0].z,g.at[1].z,g.at[2].z), yb = reach_of(g.at[0].w,g.at[1].w,g.at[2].w);
@@ -155,7 +148,24 @@ uint piece_action(Three g, out Three to) {
       to.at[k] = float4(-2.0f,fminp(fmaxp(g.at[k].y,o.y),o.w),-2.0f,fminp(fmaxp(g.at[k].w,o.y),o.w));
     return kClipOut;
   }
-  return kClipSplit;
+  // One that is in reach at some time and far out at another. Where it is far out it needs no edge rule, which only the middle's place
+  // has to be right for, so there is more room at the two ends.
+  bool near = true, close_ = true;
+  for (uint k=0; k<3u; ++k) {
+    const float4 p = g.at[k];
+    const float2 d = abs(p.zw-p.xy);
+    const float far = k == 1u ? 0.0f : 6000.0f;
+    near = near && d.x <= o.z-o.x && d.y <= o.w-o.y && in_o(o+float4(-far,-far,far,far),p.x,p.y) && in_o(o+float4(-far,-far,far,far),p.z,p.w);
+    close_ = close_ && d.x <= 512.0f && d.y <= 512.0f;
+  }
+  if (near) return kClipOut;
+  if (!close_ && !last) return kClipSplit;
+  // It goes past more than that within a part: nobody sees where it goes on.
+  for (uint k=0; k<3u; ++k) {
+    const float far = k == 1u ? 0.0f : 6000.0f;
+    to.at[k] = clamp(g.at[k],(o-far).xyxy,(o+far).zwzw);
+  }
+  return kClipOut;
 }
 void leave_piece(Three g, uint d) {
   int4 at_[3];
@@ -201,7 +211,7 @@ void binCount(uint3 tid : SV_DispatchThreadID) {
   }
   // Depth first, as float_segment.
   uint bits = 0u, depth = 0u;
-  for (uint guard=0; guard<1u+8u*G2_CLIP_DEPTH; ++guard) {
+  for (uint guard=0; guard<4096u; ++guard) {
     Three s = whole;
     for (uint h=0; h<depth; ++h)
       [ForceUnroll] for (uint k=0; k<3u; ++k) {
@@ -209,9 +219,8 @@ void binCount(uint3 tid : SV_DispatchThreadID) {
         s.at[k] = ((bits>>h)&1u) == 0u ? float4(s.at[k].xy,mid) : float4(mid,s.at[k].zw);
       }
     Three to;
-    const uint action = piece_action(s,to);
+    const uint action = piece_action(s,depth == G2_CLIP_DEPTH,to);
     if (action == kClipSplit) {
-      if (depth == G2_CLIP_DEPTH) break;
       bits &= ~(1u<<depth);
       ++depth;
       continue;
