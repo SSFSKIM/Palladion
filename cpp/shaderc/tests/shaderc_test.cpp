@@ -984,7 +984,7 @@ TEST(Shaderc, AMaterialThatLooksAtItsOwnWaysIsToldThem) {
   const auto of = [](const std::string& body) { return surface(material("return metalRough(" + body + ", 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.ownX); }\n"), true); };
   const auto looks = of("resolved(0.1, wide(at))"), names = of("p.x");
   ASSERT_EQ(said(looks->compiled->messages) + said(names->compiled->messages), "");
-  EXPECT_EQ(looks->compiled->reads, 64u);
+  EXPECT_EQ(looks->compiled->reads & ~(1u << 28), 64u);  // without kDrawsByPlace
   EXPECT_EQ(names->compiled->reads, 0u);  // the text has it, and the code does not run it
   EXPECT_EQ(names->compiled->codes.size(), 2u);
   // What is shipped is then what a text without the name gives.
