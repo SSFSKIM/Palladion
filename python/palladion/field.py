@@ -12,9 +12,9 @@ import numpy as np
 
 from palladion import claims
 from palladion import expr as X
-from palladion.core.fields import SUMS, Axis, FieldColumn, SampledField
+from palladion.core.fields import SLOPES, SUMS, Axis, FieldColumn, SampledField, wider
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import Expr, call_site
+from palladion.expr import Expr, call_site, curves
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import at_line, plain_reads
 from palladion.mobject import stepping as _stepping
@@ -187,7 +187,8 @@ def _said_by_column(word: str, said, columns: dict, write: str) -> dict:
 
 def _between(smooth, corners, columns: dict, colors: set, flow: bool) -> dict[str, str]:
     """What each column is between two places, by the names of `expr.BETWEEN`: a curve; "straight", which `corners` says, and as
-    colours are; or the nearest place's, which `smooth=False` says, and true and false where nothing is said."""
+    colours are; or the nearest place's, which `smooth=False` says, and true and false where nothing is said. A velocity of which
+    nothing is said is what the numbers are that it carries."""
     level, folds = _said_by_column("smooth", smooth, columns, "False"), _said_by_column("corners", corners, columns, "True")
     all_near, all_folded, out = not isinstance(smooth, dict) and not smooth, not isinstance(corners, dict) and bool(corners), {}
     for name, a in columns.items():
@@ -208,6 +209,8 @@ def _between(smooth, corners, columns: dict, colors: set, flow: bool) -> dict[st
             out[name] = "nearest"
         else:
             out[name] = "straight" if folded or name in colors else "curve"
+    if flow and _FLOW not in folds and {how for n, how in out.items() if n != _FLOW and n not in colors} - {"nearest"} == {"straight"}:
+        out[_FLOW] = "straight"
     return out
 
 
@@ -285,24 +288,33 @@ def _index(places: np.ndarray, p, again: bool):
     return np.interp(q, at, np.arange(len(at)))
 
 
-def _round(places: np.ndarray, p, again: bool) -> list[tuple]:
-    """The four samples round `p`, by their index, and what each adds there to the curve through them (common.fbs
-    SamplesBetween.Curve) with the places as far apart as they are: a sample's slope is the difference of those on its two sides
-    over their distance, and at an end that is held that of the one step inside."""
-    up, period = np.sign(places[1] - places[0]), places[-1] - places[0]
+def _apart(places: np.ndarray, again: bool) -> np.ndarray:
+    """How far each place lies from the one before, with the two steps that lead to the first and from the last: round again, or
+    where the end is held to no place."""
+    steps = np.diff(places)
+    return np.r_[steps[-2:], steps, steps[:1]] if again else np.r_[[np.nan] * 2, steps, [np.nan] * 2]
+
+
+def _cell(axis: Axis, places: np.ndarray | None, p) -> tuple:
+    """The cell of an axis in which `p` lies: the index of the sample before it, how far through it `p` is, 0 to 1, and how long it
+    is in the unit of the slopes there (`SampledField.slopes`)."""
+    again = axis.past == "repeat"
+    m = X if isinstance(p, Expr) else np
+    if places is None:
+        q = (p - axis.first) / axis.step
+        q = q if again else m.minimum(m.maximum(q, 0.0), axis.count - 1.0)
+        low = m.floor(q) if again else m.minimum(m.floor(q), axis.count - 2.0)
+        return low, q - low, 1.0
+    up = np.sign(places[1] - places[0])
     at, q = up * places, up * p
-    beyond = up * np.r_[places[-2] - period if again else places[0], places, places[1] + period if again else places[-1]]
-    if isinstance(p, Expr):
-        low, q, _ = _cell_of(at, q, again)
-        table = X.lookup(-1, len(places), beyond)
-        s, t, u, v = (X.sampled(table, low + j) for j in (-1, 0, 1, 2))
+    if m is X:
+        low, q, table = _cell_of(at, q, again)
+        a, b = X.sampled(table, low), X.sampled(table, low + 1)
     else:
         q = at[0] + np.mod(q - at[0], at[-1] - at[0]) if again else np.clip(q, at[0], at[-1])
         k = np.clip(np.searchsorted(at, q, "right") - 1, 0, len(at) - 2)
-        low, (s, t, u, v) = k.astype(float), (beyond[k + j] for j in range(4))
-    f = (q - t) / (u - t)
-    left, right = f * (1 - f) * (1 - f) * ((u - t) / (u - s)), f * f * (1 - f) * ((u - t) / (v - t))
-    return [(low - 1, -left), (low, (1 - f) * (1 - f) * (1 + 2 * f) + right), (low + 1, f * f * (3 - 2 * f) + left), (low + 2, -right)]
+        low, a, b = k.astype(float), at[k], at[k + 1]
+    return low, (q - a) / (b - a), up * (b - a)
 
 
 def _cell_of(places: np.ndarray, p: Expr, again: bool) -> tuple:
@@ -381,29 +393,38 @@ class Column(FieldColumn):
         return v if np.ndim(v) else v.item()
 
     def _asked(self, place) -> list[tuple]:
-        """What is read of the record for `place`, in the author's units, numbers or values that change: places as the record has
-        them, and how much the number at each counts, None where it is all. Along an axis whose places are not even the record has
-        their index: one place, straight between them; and of a curve the samples round it, weighed."""
-        curved, asked = self.of._between[self.name] == "curve", [((), None)]
-        for a, places, p in zip(self.of.node.axes, self.of._places, place, strict=True):
-            again = a.past == "repeat"
-            here = [(p, None)] if places is None else _round(places, p, again) if curved else [(_index(places, p, again), None)]
-            asked = [((*q, k), w if by is None else by if w is None else by * w) for q, by in asked for k, w in here]
-        return asked
+        """What is read of the record for `place`, in the author's units, numbers or values that change: columns, places as the record
+        has them, and how much the number at each counts, None where it is all. Along an axis whose places are not even the record
+        has their index: one place, straight between them; and a curve is the numbers at the corners of the cell, weighed."""
+        of, node = self.of, self.of.node
+        if of._between[self.name] != "curve" or all(places is None for places in of._places):
+            return [(self, tuple(p if places is None else _index(places, p, a.past == "repeat")
+                                 for a, places, p in zip(node.axes, of._places, place, strict=True)), None)]
+        apart = [None if places is None else _apart(places, a.past == "repeat") for a, places in zip(node.axes, of._places, strict=True)]
+        asked = [(0, (), 1.0)]
+        for n, (a, places, p) in enumerate(zip(node.axes, of._places, place, strict=True)):
+            low, f, long = _cell(a, places, p)
+            e = 1.0 - f
+            there = [low if places is not None else a.first + a.step * low, low + 1.0 if places is not None else a.first + a.step * (low + 1.0)]
+            here = [(0, there[0], (1.0 + 2.0 * f) * e * e), (1 << n, there[0], f * e * e * long),
+                    (0, there[1], f * f * (3.0 - 2.0 * f)), (1 << n, there[1], -(f * f) * e * long)]
+            asked = [(k | bit, (*q, i), by * w) for k, q, by in asked for bit, i, w in here]
+        numbers = node.slopes(self.name, of._axes, apart)
+        return [(numbers[k], q, by) for k, q, by in asked]
 
     def _there(self, place, moment) -> np.ndarray:
         """The numbers of the column at `place`, numbers or arrays in the author's units, by its width."""
         out = 0.0
-        for q, by in self._asked(place):
-            v = self.of.node.values(self.index, q, moment)
+        for column, q, by in self._asked(place):
+            v = self.of.node.values(column.index, q, moment)
             out = out + (v if by is None else v * np.asarray(by)[..., None])
         return out
 
     def _then(self, place, component: int, moment) -> Expr:
         """One of them where the place or the moment changes."""
         out = None
-        for q, by in self._asked(place):
-            v = self.at(*q, component=component, moment=moment)
+        for column, q, by in self._asked(place):
+            v = column.at(*q, component=component, moment=moment)
             v = v if by is None else v * by
             out = v if out is None else out + v
         return out
@@ -500,7 +521,7 @@ class Column(FieldColumn):
         axis, places = self.of.node.axes[0], self.of._places[0]
         n, again, curved = axis.count, axis.past == "repeat", self.of._between[self.name] == "curve"
         knots = axis.first + axis.step * np.arange(n + again) if places is None else places
-        sums, up = self.of.node.sums(self.name, lambda v: _over_cells(v, knots, again, curved)), np.sign(axis.step if places is None else places[1] - places[0])
+        sums, up = self.of.node.sums(self.name, lambda v: _over_cells(v, axis, knots, places is None, curved)), np.sign(axis.step if places is None else places[1] - places[0])
         a, b = up * m.minimum(up * a, up * b), up * m.maximum(up * a, up * b)
 
         def cell(t):
@@ -541,18 +562,14 @@ class Column(FieldColumn):
         return m.where(one, part(a, b), most / m.where(one, 1.0, b - a))
 
 
-def _over_cells(v: np.ndarray, knots: np.ndarray, again: bool, curved: bool) -> np.ndarray:
+def _over_cells(v: np.ndarray, axis: Axis, knots: np.ndarray, even: bool, curved: bool) -> np.ndarray:
     """Of samples by places by width, the integral of what is read from each place to the next one."""
-    n, a, b = v.shape[1], v[:, :-1], v[:, 1:]
-    wide = np.diff(knots)[:n - 1, None]
-    whole = (a + b) / 2 * wide
+    n, wide = v.shape[1], np.diff(knots)[:v.shape[1] - 1, None]
+    whole = (v[:, :-1] + v[:, 1:]) / 2 * wide
     if not curved or n < 2:
         return whole
-    k = np.arange(-1, n + 1)
-    near = k % n if again else k.clip(0, n - 1)
-    x = knots[near] + (knots[-1] - knots[0] if again else 0.0) * ((k >= n) * 1.0 - (k < 0))
-    slope = (v[:, near[2:]] - v[:, near[:-2]]) / (x[2:] - x[:-2])[:, None]
-    return whole + wide * wide * (slope[:, :-1] - slope[:, 1:]) / 12
+    slope = curves.slopes(wider(v, 1, axis), 1, None if even else _apart(knots, axis.past == "repeat"))
+    return whole + wide * (1.0 if even else wide) * (slope[:, :-1] - slope[:, 1:]) / 12
 
 
 class Field(AlongSamples):
@@ -570,13 +587,16 @@ class Field(AlongSamples):
     **One array is one column,** read by calling the field. A dict of them has several, `gas["heat"](x, y)`. An array may have
     2 to 4 numbers for each place after its axes, a velocity or a flow, or a colour each.
 
-    **Between places** numbers go in a curve through the samples, whole numbers too: heights given every kilometre are rolling
-    land, and whoever reads them, a surface, what stands on it, a counter, gets the same. Beside a sudden step the curve goes past
-    the samples, by up to .074 of the step. `corners=True` says that nothing may be passed (a share from 0 to 1, terraces):
-    straight from place to place, though a surface over it is lit as a round one so far; `expr.SampledTable` has folds, along one
-    way. What is a class (which land, 3 or 7) says `smooth=False`, and is that of the nearest place; an array of true and false is
-    so by itself. Of several columns one is named, `smooth={"use": False}`, `corners={"share": True}`. Colours are mixed straight, and so is what a shader reads of a field, whatever is said here.
-    `P.FieldPaint` has a curve of its own, which stays level beside level ground.
+    **Between places** numbers go in a curve through the samples: heights given every kilometre are rolling land, a circle given by
+    twelve places is round, and whoever reads them, a surface, what stands on it, its colours by `P.FieldPaint`, a counter, gets the
+    same. What stands still or jumps in the numbers does so between them, with one exception: two equal samples with a step
+    up before and down after them (0 0 1 1 0 0) are taken for a round top, 1/8 of the step above them. Heights rounded to whole
+    metres are terraces: smooth them, or give more digits.
+    `corners=True` is straight from place to place, for folds (a roof) and where a round top is not meant, though a surface over it is
+    lit as a round one so far; `expr.SampledTable` has folds, along one way. What is a class (which land, 3 or 7) says `smooth=False`,
+    and is that of the nearest place; an array of true and false is so by itself. Of several columns one is named,
+    `smooth={"use": False}`, `corners={"share": True}`. Colours are mixed straight, and so is what a shader of your own reads of a
+    field, whatever is said here.
 
     **It is read by x, y, z** whatever the array's order: at numbers; at arrays of them, `relief(*np.meshgrid(lon, lat))`; and at
     values that change, `relief(walk.value, 45)`, wherever a formula stands: a counter, a plot of a cut
@@ -651,7 +671,7 @@ class Field(AlongSamples):
         given = dict(values) if isinstance(values, dict) else {_ONLY: values}
         if not given:
             _refuse("Field: there is no column.", "Give an array, or a dict of arrays by name.")
-        if odd := [n for n in given if not isinstance(n, str) or not n or n.endswith(SUMS)]:
+        if odd := [n for n in given if not isinstance(n, str) or not n or n.endswith(SUMS) or SLOPES in n]:
             _refuse(f"Field: {odd[0]!r} is no name of a column.", "Name each column by a word, `dict(heat=values)`.")
         columns, colors = {}, set()
         for name, v in given.items():
@@ -696,9 +716,8 @@ class Field(AlongSamples):
         samples = {}
         for name, a in columns.items():
             kind = "color" if name in colors else "whole" if name in nearest else "number"
-            # Along places that are not even a curve is worked out of the samples themselves (`Column._asked`); the record is asked
-            # for one only where it has a place between two samples.
-            how = "curve" if between[name] == "curve" and any(made[n][1] is None for n in names) else "straight"
+            # Along places that are not even a curve is worked out here (`Column._asked`), and the record asked at its samples alone.
+            how = "curve" if between[name] == "curve" and all(made[n][1] is None for n in names) else "straight"
             a = a if a.ndim > moments + len(names) else a[..., None]
             a = a.transpose(*range(moments), *turned, a.ndim - 1)
             if moments:
@@ -720,7 +739,7 @@ class Field(AlongSamples):
     # -- reading ----------------------------------------------------------------------------------
     def columns(self) -> list[str]:
         """The names of its columns; of one array, `["value"]`."""
-        return [c.name for c in self.node.columns if not c.name.endswith(SUMS)]
+        return [c.name for c in self.node.columns if not c.name.endswith(SUMS) and SLOPES not in c.name]
 
     def __getitem__(self, name) -> Column:
         """A column by its name, `gas["heat"]`."""

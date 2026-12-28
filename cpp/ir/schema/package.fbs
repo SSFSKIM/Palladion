@@ -1921,8 +1921,10 @@ table FieldAxis {
 ///
 /// Between places the samples round one are taken along the first axis, then the second, then the third: a Number's as its
 /// `between` says, colours mixed as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0
-/// the colour is 0. What a shader takes of a grid (ShaderTexture.column) is mixed straight whatever `between` says. Each moment is
-/// read so, and between two a column is mixed as a Table's is.
+/// the colour is 0. Each moment is read so, and between two a column is mixed as a Table's is.
+/// What a shader takes of a grid (ShaderTexture.column) it mixes straight by `at`, whatever `between` says. A grid's flat paint
+/// (the SDK's FieldPaint, with its lines) goes by `between`; and where it lies on a map that goes round after so many of the
+/// grid's columns, whatever the grid says of its ends, the slopes of the samples beside that seam are by what stands next to them on the map.
 /// With a `flow` it is followed: the value at x, a share w of the way through a step of h seconds, is the mix by w of
 /// sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
 table SampledField {
