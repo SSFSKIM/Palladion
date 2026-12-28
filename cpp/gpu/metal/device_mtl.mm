@@ -440,6 +440,7 @@ public:
         return hold;
     }
     void observeDeviceEnds() override;
+    uint64_t measuredBytes() override { return device.currentAllocatedSize; }
     void watchSystemMemory() override;
     std::vector<int64_t> observerLateness() const override {
         std::lock_guard<std::mutex> ll(lateM);

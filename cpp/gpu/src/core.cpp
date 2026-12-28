@@ -3295,7 +3295,7 @@ public:
     std::chrono::steady_clock::time_point trimDueLocked() const {
         const SystemMemory level = systemLevelLocked();
         uint32_t ms = *opts_.reclaimIdleMs;
-        if (level == SystemMemory::Warning) ms = std::min(ms, opts_.reclaimWarnedIdleMs);
+        if (level == SystemMemory::Warning) ms = std::min(ms, tryWarnMs() ? tryWarnMs() : opts_.reclaimWarnedIdleMs);
         if (level == SystemMemory::Critical) ms = std::min(ms, kCriticalIdleMs);
         return idleSince_ + std::chrono::milliseconds(ms);
     }
@@ -3312,11 +3312,18 @@ public:
     }
     uint64_t trimFloorLocked() const { return systemLevelLocked() == SystemMemory::Critical ? 0 : framepool::kFloorBytes; }
     static constexpr uint32_t kCriticalIdleMs = 250;
+    static uint32_t tryWarnMs() {
+        static const char* const v = std::getenv("PLD_TRY_WARN");
+        return v ? uint32_t(std::atoi(v)) : 0;
+    }
     void systemMemory(SystemMemory level) override {
         DeviceLock l(m_);
-        criticalDue_ = level == SystemMemory::Critical && (criticalDue_ || systemMemory_ != level);
-        systemMemory_ = level;
         memLog("level", std::to_string(int(level)));
+        // measurement only: PLD_TRY_LEVEL (1 normal, 2 warning) stands for what the system says; PLD_TRY_WARN=ms: idle memory goes as the warning arrives, and after that rest
+        if (const char* v = std::getenv("PLD_TRY_LEVEL")) level = SystemMemory(std::atoi(v) - 1);
+        const SystemMemory from = tryWarnMs() ? SystemMemory::Warning : SystemMemory::Critical;
+        criticalDue_ = level >= from && (criticalDue_ || systemMemory_.value_or(SystemMemory::Normal) < level);
+        systemMemory_ = level;
         reclaimCv_.notify_all();
     }
     void bookLog(const char* what, const std::string& more = {}) {  // measurement only, under the lock
@@ -3330,7 +3337,7 @@ public:
         std::string t = "used";
         for (BudgetImpl* b : roots) t += " " + std::string(b->name()) + " " + std::to_string(b->used() >> 20) + "/" + std::to_string(b->limit() >> 20);
         t += " pool held " + std::to_string(frame_->pool.held >> 20) + " idle " + std::to_string(idle[2] >> 20) + " kept resident " + std::to_string(kept[0] >> 20) + " product " + std::to_string(kept[1] >> 20) + " staging " + std::to_string(kept[2] >> 20) +
-             " staging held " + std::to_string(stagingHeld_ >> 20) + " retired " + std::to_string(retired >> 20) + " level " + std::to_string(int(systemLevelLocked())) + " flight " + std::to_string(framesInFlight_) + more;
+             " staging held " + std::to_string(stagingHeld_ >> 20) + " retired " + std::to_string(retired >> 20) + " level " + std::to_string(int(systemLevelLocked())) + " flight " + std::to_string(framesInFlight_) + " device " + std::to_string(backend_->measuredBytes() >> 20) + more;
         memLog(what, t);
     }
     void becameIdle() {
@@ -6874,6 +6881,7 @@ bool ListImpl::end() {
 DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, DeviceFacts f, DeviceClass c)
     : backend_(std::move(b)), opts_(o), facts_(std::move(f)), class_(c), api_(apiOf(c)) {
     backend_->core = this;
+    if (const char* v = std::getenv("PLD_TRY_IDLE_MS")) opts_.reclaimIdleMs = uint32_t(std::atoi(v));  // measurement only
     if (!opts_.reclaimIdleMs) opts_.reclaimIdleMs = defaultReclaimIdleMs(c);
     if (const char* v = std::getenv("PLD_MEMORY_BUDGET")) facts_.limits.memoryBudget = std::strtoull(v, nullptr, 0);  // measurement only
     const uint64_t total = facts_.limits.memoryBudget ? facts_.limits.memoryBudget : (uint64_t(4) << 30);
@@ -7113,8 +7121,9 @@ bool DeviceImpl::makeChunk(Growth& g) {
     }
     parkAt(ParkPoint::Growth);
     Allocation a;
+    const auto t0 = std::chrono::steady_clock::now();
     const bool ok = backend_->allocate(g.kind, g.size, a);  // a throw: the call's exit gives the reservation back
-    if (ok) memLog("growth", std::string(memKindName(g.kind)) + " " + std::to_string(g.size) + " id " + std::to_string(a.id));
+    if (ok) memLog("growth", std::string(memKindName(g.kind)) + " " + std::to_string(g.size) + " id " + std::to_string(a.id) + " us " + std::to_string((std::chrono::steady_clock::now() - t0).count() / 1000));
     if (ok) countBackendAlloc(g.kind);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     {
@@ -7922,9 +7931,10 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         }
         parkAt(ParkPoint::Growth);
         Allocation a;
+        const auto t0 = std::chrono::steady_clock::now();
         const bool ok = backend_->allocate(kind, c.parts[k], a);
         if (ok) countBackendAlloc(kind);
-        if (ok) memLog(k >= 4 ? "queue" : "own", std::string(memKindName(kind)) + " " + std::to_string(c.parts[k]) + " id " + std::to_string(a.id));
+        if (ok) memLog(k >= 4 ? "queue" : "own", std::string(memKindName(kind)) + " " + std::to_string(c.parts[k]) + " id " + std::to_string(a.id) + " us " + std::to_string((std::chrono::steady_clock::now() - t0).count() / 1000));
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         {
             DeviceLock l(m_);

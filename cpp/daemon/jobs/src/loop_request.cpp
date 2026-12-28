@@ -373,6 +373,7 @@ Running::~Running() {
   // would be the next request's.
   if (!well) settle();
   engine.requestEnded();
+  if (std::getenv("PLD_TRY_SCENE") && engine.settle(5s)) engine.letGoIdle(), by_.g.device->reclaim();  // measurement only
   const std::lock_guard l(by_.g.held.m);
   if (by_.g.held.request == &by_) by_.g.held.request = nullptr;
 }

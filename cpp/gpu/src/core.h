@@ -1197,6 +1197,7 @@ public:
     // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
     // each change until shutdown. Called once, as the core is ready for it.
     virtual void watchSystemMemory() {}
+    virtual uint64_t measuredBytes() { return 0; }  // measurement only: what the whole process has allocated of the device
     // What the system now lets this process hold of the heap the GPU's own memory comes from, what the process holds of
     // it (this device and everything else in it), which kinds of the layer's memory are of that heap (one bit a MemKind)
     // and the heap's size, where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
