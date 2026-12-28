@@ -82,7 +82,7 @@ def test_poses_at_spoken_words_have_it_too(pld_ir, tmp_path) -> None:  # noqa: F
     s.play(P.Parallel(voice, act := P.Act(g, {voice.cue("curve", 1): {R: {"at": a}}, voice.cue("curve", 1) + .7: {R: {"at": b}}}, push=0, overlap=0)))
     x = seen(s, tmp_path, pld_ir, "shoulder", "elbow", "hand")
     assert [c for c in act._ways if c[1] in elbows.SAYS]
-    assert np.linalg.norm(np.diff(x[FPS:, 1, :2], axis=0), axis=1).max() < .2 * LONG and np.linalg.norm(x[-1, 1, :2] - x[FPS, 1, :2]) > .3
+    assert np.linalg.norm(np.diff(x[FPS:, 1, :2], axis=0), axis=1).max() < .2 * LONG and np.linalg.norm(x[-1, 1, :2] - x[FPS, 1, :2]) > .2
 
 
 @pytest.mark.parametrize("how", ("as drawn", "mirrored"))

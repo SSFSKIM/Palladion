@@ -226,6 +226,7 @@ def test_a_flat_card_that_is_tilted_is_stretched_and_turned_as_the_scene_has_it(
     if has == "attached":
         tray = P.Rectangle(width=.5, height=.3).move_to(card.get_center() + (0, 0, -.01))
         s.add(tray)
+        holding.holding(card)
         card.attach_to(tray)
         s.play(P.Rotate(tray, .5, axis=(1, .3, 0), run_time=.5))
     else:

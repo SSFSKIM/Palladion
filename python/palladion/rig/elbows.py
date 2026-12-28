@@ -44,6 +44,8 @@ BENT = "bent up", "bent on", "bent long", "bent"
 SEEN = .25
 #: How long a move takes to go so, and to be again as it is by itself, as a share of it and in seconds at most.
 EDGE = .3, .25
+#: What a hand does in less time, in seconds, it does at once, and its elbow too: nothing is seen between the two.
+AT_ONCE = .06
 #: The controls of it, beside those of the hand's place: which side, 1 left of the way from the shoulder to the hand and -1 right; and how much.
 SIDE, SIDED = "side", "sided"
 #: What an act finds out and no pose says.
@@ -244,6 +246,11 @@ class _Moves:
         it where that is seen least, on the hand's way as it is, or as the two bones turn from the one pose into the other. The side that it has then."""
         t = self._moments(a, b)
         looks = np.array([self._look(float(u)) for u in t])
+        first, last = _goes(looks[:, :2], 1e-3 * float(looks[0, 2:].sum()))  # it stands before that, or after, as its poses say how long
+        t, looks = t[first:last + 1], looks[first:last + 1]
+        a, b = float(t[0]), float(t[-1])
+        if side is None and word is None and b - a < AT_ONCE:
+            return None
         fine = np.unique(np.concatenate([np.linspace(u, v, max(int((v - u) * 96), 1) + 1) for u, v in zip(t, t[1:])]))
         v = np.stack([Way(t, looks[:, i], np.gradient(looks[:, i], t))(fine) for i in (0, 1)], 1)
         long, edge = tuple(looks[:, 2:].mean(0).tolist()), min(EDGE[0] * (b - a), EDGE[1])
@@ -335,6 +342,12 @@ def timed(ways: Mapping, was: list, now: list) -> dict:
     """Of an act's ways those of `sides`, its poses being at other moments than when they were found."""
     shift = np.subtract(now, was) if len(was) == len(now) else np.zeros(1)
     return {c: Way(t := w.times + np.interp(w.times, was, shift), w.values, np.gradient(w.values, t) if c[1] in BENT else w.slopes) for c, w in ways.items() if c[1] in SAYS} if shift.size == len(was) else {}
+
+
+def _goes(p: np.ndarray, still: float) -> tuple[int, int]:
+    """Between which two of its places something goes: all before the one and after the other are the same."""
+    from_there, to_there = (np.nonzero(np.hypot(*(p - q).T) > still)[0] for q in (p[0], p[-1]))
+    return (max(int(from_there[0]) - 1, 0), min(int(to_there[-1]) + 1, len(p) - 1)) if len(from_there) and len(to_there) else (0, len(p) - 1)
 
 
 def _even(t, a: float, b: float):

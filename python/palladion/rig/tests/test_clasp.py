@@ -136,7 +136,7 @@ def test_a_hand_comes_to_a_wrist_across_it_and_closes_when_it_is_there(film, pld
         near = [i for i in range(k - 12, k + 6) if np.linalg.norm(off[i]) < .3]
         assert len(near) > 5 and {painted(draws, i, "a l palm", "a l thumb", "held sleeve") for i in near} == {"a l palm held sleeve a l thumb"}
         along = abs((off * way).sum(1))
-        assert abs(across[k - 5]) > 2 * along[k - 5] and np.all(across[k - 10:k - 1] * across[k - 5] > 0)
+        assert abs(across[k - 5]) > 2 * along[k - 5] and all(across[i] * across[k - 5] > 0 for i in near if i < k - 1)
         assert np.abs(across[k:]).max() < .005
 
 

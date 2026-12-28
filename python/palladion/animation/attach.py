@@ -60,13 +60,15 @@ def before_the_film(h, to, site) -> None:
 
 
 def place(h) -> list:
-    """How `h`, which draws, lies in the scene before the film: where it stands, and the points of it and its parts."""
+    """How `h`, which draws, lies in the scene before the film: the points of it and its parts there, or how one that tells none is placed. A drawing that a play
+    tilts is laid flat for that before the film begins: it has other points of its own then, and other turns, and lies as it did."""
     from palladion.timeline.settled import _world
 
-    its = [_world(h, 4 * col + row) for row in range(3) for col in range(4)]
-    for x in h.get_family():
-        its += np.ravel(np.asarray(getattr(x.node, "points", ()), object)).tolist()
-    return [v if isinstance(v, (int, float)) else None for v in its]
+    its = []
+    for x in (x for x in h.get_family() if x.node is not None):
+        p = np.ravel(np.asarray(x._own_points(), object)).tolist()
+        its += p or [_world(x, 4 * col + row) for row in range(3) for col in range(4)]
+    return [float(v) if isinstance(v, (int, float)) else None for v in its]
 
 
 def from_the_start(h) -> tuple | None:

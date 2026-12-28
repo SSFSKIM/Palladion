@@ -134,7 +134,7 @@ def _comes_for(h: _Hand, what):
     (x, y, _), (a, b, c, d) = h.figure._limb_at(h.name)[0], (h.figure.node.read_world(i) for i in (0, 1, 4, 5))
     far, comes = (NEAR * h.figure._hand_long(h.name)) ** 2 * abs(a * d - b * c), X.lift(0.0) > .5
     for on in h.figure._on_limbs.get((h.name, what), ()):
-        u, v = on.point
+        u, v = h.figure._limb_at(on)[0][:2] if isinstance(on, str) else on.point  # its own other wrist, or somebody's
         comes = comes | ((h.figure._says(h.name, "on", on) * h.figure._says(h.name, "reach") > .02) & ((x - u) * (x - u) + (y - v) * (y - v) < far))
     return comes
 
