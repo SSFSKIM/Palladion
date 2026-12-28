@@ -811,6 +811,40 @@ struct CardContent {
   Hash hash;
 };
 
+/// The lamps of a drawn world (C4; docs/doperpowers/specs/2026-12-28-c4-light-in-drawn-worlds-design.md). What arrives at a
+/// place P of a drawing whose plane has the normal n, on the side that is lit, multiplies its colour, both in linear sRGB:
+///
+///   fill + sum over the lamps of colour face / (1 + (|at - P| / reach)^2),    face = max(n . l, 0), of a `body` (1 + n . l) / 2
+///
+/// with l the direction to the lamp. One far away doesn't fall off, nor does one without a reach.
+struct WorldLamp {
+  bool far = false;
+  std::array<double, 3> at{};  // its place in the world, or, of one far away, the unit direction in which it stands
+  Vec3 colour{};               // linear sRGB times its strength
+  float reach = 0;             // 0: none
+  bool operator==(const WorldLamp&) const = default;
+};
+struct WorldLight {
+  Vec3 fill{1, 1, 1};
+  std::vector<WorldLamp> lamps;  // kMost at most
+  static constexpr std::size_t kMost = 32;
+  bool operator==(const WorldLight&) const = default;
+};
+/// By which of them a layer is lit, and as what.
+struct Lit {
+  /// The plane that it has for light, whichever way it is seen: what its space's x, y and 1 come to in the world, and a unit
+  /// towards the side that is lit. Absent of a card on a plane, which has that one and the side that the eye is on.
+  struct Plane {
+    std::array<std::array<double, 3>, 3> place{};
+    std::array<double, 3> toward{};
+    bool operator==(const Plane&) const = default;
+  };
+  std::uint32_t lamps = 0;  // a bit for each of WorldLight::lamps
+  bool body = false;        // a picture of something round; else the surface that it lies on
+  std::optional<Plane> plane;
+  bool operator==(const Lit&) const = default;
+};
+
 /// What a card has that is a layer on a plane (package.fbs WorldLayer.plane), beside what an in-world card has. It is laid
 /// down as light, as a SeenLayer is: its colour to linear, times `opacity` and `brightness`, by `blend`. planes.h says how it is
 /// seen, and how the frame's layers cover one another.
@@ -827,6 +861,7 @@ struct CardLayer {
   /// or another's, shown or not. 0: it lies on none, but is the picture of the upright layer of its rank (SeenLayer::leans),
   /// which lays it down: all but `nearest` is then as if left out.
   std::uint32_t ground = 0;
+  std::optional<Lit> lit;  // absent: it shows its own colours
   bool operator==(const CardLayer&) const = default;
 };
 
@@ -1267,6 +1302,7 @@ struct SeenLayer {
   /// which faces the camera at `z`. Here are no content and no maps then; and `opacity` doesn't hold how it fades before the
   /// lens, which is by CardLayer::nearest.
   bool leans = false;
+  std::optional<Lit> lit;  // with a plane; absent: it shows its own colours, as one that `leans` does, whose card has it
   std::uint32_t entity = 0;  // the layer's node; in no hash
   Hash hash;
 };
@@ -1288,6 +1324,8 @@ struct FrameDescription {
   std::shared_ptr<const Scene3> scene3;
   /// The layers in the world, from back to front; the overlay is drawn over them.
   std::vector<SeenLayer> world;
+  /// The lamps that light them; null: none is lit.
+  std::shared_ptr<const WorldLight> world_light;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
   /// Null where nothing scene-referred is lit from all round, or by a sky or an environment alone that casts no shadows.
@@ -1398,6 +1436,7 @@ class DescriptionBuilder {
   void world_layer(SeenLayer l);
   /// The same with its content given: draws that are Direct, in paint order, and their groups.
   void world_layer(SeenLayer l, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
+  void world_light(WorldLight l) { world_light_ = std::make_shared<const WorldLight>(std::move(l)); }
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
@@ -1419,6 +1458,7 @@ class DescriptionBuilder {
   BlockArray<Draw3> run3_;  // the run being written
   Vec3d origin_{};
   std::vector<SeenLayer> world_;
+  std::shared_ptr<const WorldLight> world_light_;
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::shared_ptr<const Finish> finish_;

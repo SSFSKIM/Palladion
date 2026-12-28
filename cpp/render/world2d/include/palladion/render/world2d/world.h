@@ -24,6 +24,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/drawn_layers.h"
 #include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/world2d/light.h"
 #include "palladion/render/world2d/planes.h"
 #include "palladion/render/world2d/world_layout.h"
 
@@ -41,6 +42,7 @@ struct CopyName {
   std::array<float, 2> cell{};   // the copy's own, units
   std::array<float, 2> disc{};   // the disc's diameters, units
   std::int32_t x = 0, y = 0;     // the part, of COPY_PART tiles each way
+  ir::Hash light{};              // LightMaker::name, of a layer that is lit: such a copy is its frame's alone
   bool operator==(const CopyName&) const = default;
 };
 graph::Params copy_params(const CopyName&);
@@ -52,7 +54,8 @@ struct Copy {
   LayerPlace place;             // its tiles, by the copy's grid (`drawn` and `skip` say nothing)
   std::vector<LayerName> from;  // the picture's parts that it reads; or it reads one drawn for the frame:
   const coverage2d::DrawnLayers::Picture* drawn = nullptr;
-  std::vector<std::uint32_t> table;  // for the kernels: the parts of `from`, then the disc (world_layout.h)
+  std::vector<std::uint32_t> table;  // for the kernels: the parts of `from`, then the disc (world_layout.h), and from
+  std::uint32_t lit = 0;             // this word on, where it isn't 0, the light: COPY_LIT_WORDS
   std::array<std::int64_t, 2> first{};  // the picture's cell that its table's first part, or itself, begins with
   std::array<std::uint32_t, 2> parts{};
   std::array<std::uint32_t, 2> reach{};  // of the disc, cells of the copy
@@ -89,6 +92,7 @@ struct FrameWorld {
   std::vector<Copy> copies;           // that are read, once each
   std::shared_ptr<const coverage2d::DrawnLayers> drawn;  // the pictures drawn for the frame; null: none is
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // of all kept pictures, those in `drawn` too, once each
+  std::shared_ptr<const FrameLight> light;  // null: nothing in it is lit
   FramePlanes planes;           // of the layers on planes, whose records are the table's words from here on
   std::uint32_t planes_at = 0;
   double screens = 0;  // how often the layers cover the frame, as an estimate of the work

@@ -113,6 +113,7 @@ void seal(FrameDescription& d) {
   for (const auto& s : d.overlay) steps.push_back(s->hash);
   d.digest = sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world, d.finish.get(), d.above_white);
   if (d.around) d.digest = digest_with(d.digest, *d.around);
+  if (d.world_light) d.digest = digest_with(d.digest, *d.world_light);
 }
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
@@ -465,7 +466,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);
-  d->world = std::move(world_);
+  d->world = std::move(world_), d->world_light = std::move(world_light_);
   d->overlay = std::move(overlay_);
   d->pins = std::move(pins_);
   d->effects = std::move(effects_);
@@ -503,6 +504,7 @@ namespace {
 class Integrity {
  public:
   explicit Integrity(ir::Diagnostics& d) : out_(d) {}
+  const WorldLight* lights = nullptr;  // the frame's
 
   void fail(const std::string& path, const std::string& what) {
     out_.add(ir::code("SNAPSHOT_INVALID"), path + ": " + what);
@@ -814,8 +816,33 @@ class Integrity {
     if (!(l.brightness >= 0 && std::isfinite(l.brightness))) fail(path + ".brightness", "below 0, or not a number");
     if (l.blend != schema::BlendMode::Normal && l.blend != schema::BlendMode::Plus && l.blend != schema::BlendMode::Multiply)
       fail(path + ".blend", "a layer in the world is laid down by Normal, Plus or Multiply");
+    if (l.lit && l.leans) fail(path + ".lit", "beside its card, which says how it is lit");
+    if (l.lit) lit(path + ".lit", *l.lit, true);
     check(path, l.hash, seen_layer_hash(l), "hash");
   }
+
+  void lit(const std::string& path, const Lit& l, bool upright) {
+    const std::size_t lamps = lights ? lights->lamps.size() : 0;
+    if (!lights || (lamps < 32 && l.lamps >> lamps)) fail(path + ".lamps", "names a lamp that the frame doesn't have");
+    if (upright && !l.plane) fail(path + ".plane", "absent of a layer that faces the camera");
+    if (!l.plane) return;
+    bool finite = true;
+    for (const auto& c : l.plane->place) finite = finite && std::ranges::all_of(c, [](double x) { return std::isfinite(x); });
+    if (!finite || !(std::fabs(std::hypot(l.plane->toward[0], l.plane->toward[1], l.plane->toward[2]) - 1) < 1e-6)) fail(path + ".plane", "holds a number that is not finite, or no unit normal");
+  }
+  void world_light(const WorldLight& w) {
+    if (w.lamps.size() > WorldLight::kMost) fail("world_light.lamps", "more than 32");
+    if (!finite3(w.fill)) fail("world_light.fill", "below 0, or not finite");
+    for (std::size_t k = 0; k < w.lamps.size(); ++k) {
+      const WorldLamp& l = w.lamps[k];
+      const std::string path = "world_light.lamps[" + std::to_string(k) + "]";
+      if (!finite3(l.colour)) fail(path + ".colour", "below 0, or not finite");
+      if (!(l.reach >= 0 && std::isfinite(l.reach)) || (l.far && l.reach != 0)) fail(path + ".reach", "below 0, not finite, or of a lamp far away");
+      const double way = std::hypot(l.at[0], l.at[1], l.at[2]);
+      if (!std::isfinite(way) || (l.far && !(std::fabs(way - 1) < 1e-6))) fail(path + ".at", "not finite, or of a lamp far away no unit");
+    }
+  }
+  static bool finite3(const Vec3& v) { return std::ranges::all_of(v, [](float x) { return x >= 0 && std::isfinite(x); }); }
 
   void layer(const std::string& path, const CardLayer& l) {
     if (!(l.opacity > 0 && l.opacity <= 1)) fail(path + ".opacity", "not over 0 and at most 1");
@@ -824,6 +851,7 @@ class Integrity {
       fail(path + ".blend", "a layer in the world is laid down by Normal, Plus or Multiply");
     if (!(l.nearest > 0 && std::isfinite(l.nearest))) fail(path + ".nearest", "not a number above 0");
     if (!l.rank) fail(path, "without a rank");
+    if (l.lit) lit(path + ".lit", *l.lit, false);
     if (!l.ground && (l.opacity != 1 || l.brightness != 1 || l.blend != schema::BlendMode::Normal)) fail(path, "with an opacity, a brightness or a blend, which its upright layer has");
   }
 
@@ -932,6 +960,8 @@ class Integrity {
 ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t shutter_steps) {
   ir::Diagnostics out;
   Integrity in(out);
+  in.lights = d.world_light.get();
+  if (d.world_light) in.world_light(*d.world_light);
   if (!d.view) in.fail("view", "absent; the field is required (one frame has one encoding)");
   if (!d.scene3) in.fail("tier1", "absent; the field is required (one frame has one encoding)");
   if (d.view) in.check("view", d.view->hash, view_hash(*d.view), "hash");
@@ -1150,10 +1180,12 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
                                  std::to_string(shutter_steps) + " (the preset's shutter steps) when the steps differ");
   else if (n > 1 && steps_whole && std::all_of(steps.begin() + 1, steps.end(), [&](const Hash& h) { return h == steps[0]; }))
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
-  if (d.view && d.scene3 && steps_whole)
-    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world, d.finish.get(), d.above_white), "sections digest");
+  if (d.view && d.scene3 && steps_whole) {
+    const Hash sections = sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world, d.finish.get(), d.above_white);
+    in.check("digest", d.digest, d.world_light ? digest_with(sections, *d.world_light) : sections, "sections digest");
+  }
   // No snapshot holds what is newer than it in 3D (bridge.cpp).
-  const bool held = !d.scene3 || std::ranges::none_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->sampled || p.run->copied || p.run->images; });
+  const bool held = !d.world_light && (!d.scene3 || std::ranges::none_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->sampled || p.run->copied || p.run->images; }));
   if (out.items().empty() && held) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     const auto plain = [](std::shared_ptr<const OverlayStep>& step) {

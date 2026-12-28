@@ -228,12 +228,19 @@ Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> 
   return e.hash(list).done();
 }
 
+/// u32 lamps, u8 body, and u8 0, or u8 1 and the plane's twelve f64.
+static void lit_parts(Encoder& e, const Lit& l) {
+  e.u32(l.lamps).u8(l.body).present(l.plane.has_value());
+  if (l.plane) e.raw(l.plane->place.data(), sizeof l.plane->place).raw(l.plane->toward.data(), sizeof l.plane->toward);
+}
+
 Hash card_leaf(const Card& c, Bytes* preimage) {
   Encoder e(kCardDomain, preimage);
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
   if (c.still) e.u8(1);  // else the bytes from before it
   if (const auto& l = c.layer) e.u8(2).f32(l->opacity).f32(l->brightness).u8(std::uint8_t(l->blend)).f32(l->nearest).u32(l->rank).u32(l->ground);
+  if (c.layer && c.layer->lit) lit_parts(e.u8(3), *c.layer->lit);
   return e.done();
 }
 
@@ -502,6 +509,7 @@ Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage) {
   for (const OverlayHeader& m : l.seen) e.raw(m.transform.data(), sizeof m.transform).raw(&m.stroke_scale, sizeof(double));
   e.f32(l.z).f32(l.blur).f32(l.opacity).f32(l.brightness).u8(std::uint8_t(l.blend));
   if (l.rank) e.u32(l.rank).u32(l.ground).f32s(l.ends);
+  if (l.lit) lit_parts(e.u8(3), *l.lit);
   return e.done();
 }
 
@@ -524,6 +532,13 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
     e.u8(above_white).present(finish != nullptr);
     if (finish) e.hash(finish->hash);
   }
+  return e.done();
+}
+
+Hash digest_with(const Hash& sections, const WorldLight& l, Bytes* preimage) {
+  Encoder e("palladion.scene.sections-world-light.v1", preimage);
+  e.hash(sections).f32s(l.fill).count(l.lamps);
+  for (const WorldLamp& lamp : l.lamps) e.u8(lamp.far).raw(lamp.at.data(), sizeof lamp.at).f32s(lamp.colour).f32(lamp.reach);
   return e.done();
 }
 
