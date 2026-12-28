@@ -125,7 +125,8 @@ writes `steps.json` (everything) and `steps.txt` (the tables) again after every 
 - **In flight** (`fps`, `cpu ms`, `2D gpu ms`): `pld-source-2d` with the daemon's threads and window, held frames drawn once, each
   executor twice in the order A B B A. A film whose frames are heavy is cut to those that take about five seconds, the same
   for both; `first` and `count` name them (`PLD_FIRST` gives the program its first frame). `nodes` has the GPU time of each
-  node by frame, from a run of its own; the 2D node is `published product`.
+  node by frame, from a run of its own; the 2D node goes by the name of its first pass, `engine.overlay2d...`, or, where its
+  product is published, `published product`.
 - **Alone** (`alone ms`, `first`): `pld-source-steps`, one picture from its description to its bytes on the CPU, as an edit and after
   50 ms of rest. `first` is a frame whose outlines and paths the stores have not met; the others find them there, as an
   author's next picture does.

@@ -150,7 +150,8 @@ def differences(frames):
                 worst=max((f["apart"]["worst"] for f in apart), default=0), most_pixels=max((f["apart"]["pixels"] for f in apart), default=0),
                 past_one=[dict(frame=f["frame"], **f["apart"]) for f in apart if f["apart"]["worst"] > 1],
                 unsteady=[f["frame"] for f in frames if not all(f[a]["steady"] for a in ARMS)],
-                front_not_drawn=[f["frame"] for f in frames if not f["front"]["front"]])
+                # An empty frame is the records' in any case.
+                front_not_drawn=[f["frame"] for f in frames if not f["front"]["front"] and f["figures"] and f["figures"].get("draws")])
 
 
 def pictures(runs, name, package, height, frames, laps, seconds):
@@ -222,10 +223,15 @@ def lone(frames, arm, later=True):
     return middle([median(f[arm]["ns"][1:]) / 1e6 if later else f[arm]["ns"][0] / 1e6 for f in frames])
 
 
+def overlay_ns(nodes):
+    """Of each frame, the 2D node's GPU time, by whichever name it goes: its first pass's, or that of a product which is published."""
+    ours = [spent for name, spent in nodes.items() if name.startswith("engine.overlay2d") or name == "published product"]
+    return [sum(frame) for frame in zip(*ours)]
+
+
 def overlay_ms(row, arm):
-    """GPU ms of the 2D node in a frame that draws it (the node publishes its product)."""
-    spent = row.get("nodes", {}).get(arm, {}).get("published product", [])
-    return middle([v / 1e3 for v in spent if v])
+    """The middle of those frames that draw it."""
+    return middle([v / 1e3 for v in overlay_ns(row.get("nodes", {}).get(arm, {})) if v])
 
 
 def tables(report):
@@ -251,7 +257,7 @@ def tables(report):
             for arm in ARMS:
                 line[f"file fps {arm}"] = r.get("file", {}).get(arm, {}).get("fps")
             p, more = r["pictures"], r["pictures"].get("more", {})
-            line.update({"frames": r.get("count"), "compared": p["compared"] + p.get("whole_compared", 0), "differ": p["different"] + p.get("whole_different", 0),
+            line.update({"frames": r.get("count"), "compared": max(p["compared"], p.get("whole_compared", 0)), "differ": max(p["different"], p.get("whole_different", 0)),
                          "worst code": max(p["worst"], more.get("worst", 0)), "left to the CPU": len(p["front_not_drawn"])})
             out.append(line)
         lines += [f"{height}p, by film. cpu ms: of all threads, for a frame that is drawn. alone: one picture from its description, stores warm; first: stores new to it.", rate.table(out), ""]
@@ -270,7 +276,7 @@ def tables(report):
                     line[f"gpu {arm}"] = median(f[arm]["gpu_ns"][1:]) / 1e6
                 at = f["frame"] - r.get("first", 0)
                 for arm in ARMS:
-                    spent = r.get("nodes", {}).get(arm, {}).get("published product", [])
+                    spent = overlay_ns(r.get("nodes", {}).get(arm, {}))
                     line[f"2D in flight {arm}"] = spent[at] / 1e3 if at < len(spent) and spent[at] else None
                 out.append(line)
         lines += [f"{height}p, by frame, in ms: what a rule could go by, and what each executor took", rate.table(out), ""]
