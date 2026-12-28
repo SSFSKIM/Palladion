@@ -35,6 +35,8 @@ struct Shutter {
   bool fence = false;     // nothing but rows of upright bars .7 to 2.3 px thick at 1080 rows and 4 to .36 px apart, and a wall behind, that all go by about as fast
   bool sends = false;     // and they send that light, brighter, under the look; the bars go sideways by about their distance
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
+  bool veils = false;     // nothing but bright still bars, and three see-through boxes before them that cross each other
+  bool ring_veil = false;  // and a see-through surface that changes its shape as it goes another way
   bool haze = false;      // mist in the air
   int appears = 0;        // nothing but a wall and what is hidden by a scale of 0: a line that is drawn on (1), or is complete in the shutter's midst (2); or a thing that shrinks to nothing in it (3)
 };
@@ -116,7 +118,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     overlays();
     return b.finish();
   }
-  if (s.edges || s.beside || s.wires || s.appears) {
+  if (s.edges || s.beside || s.wires || s.appears || s.veils) {
     // A box from its middle and half its sides, which goes up by `up` and right by `right` during the shutter.
     const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {
       scene::Draw3 d;
@@ -168,6 +170,25 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
           return part > 0 && end(t) < 9 ? scene::Vec3{part, 1, 1} : scene::Vec3{};
         });
       from({-3, -2, 0}, {kLong * 4.5f, .05f, .05f}, {.95f, .85f, .5f, 1}, [&](float t) { return all(end(t) >= 9); });
+      overlays();
+      return b.finish();
+    }
+    if (s.veils) {
+      box({0, 0, -.2f}, {16, 10, .01f}, {.03f, .04f, .08f, 1});
+      for (int k = 0; k < 12; ++k) box({-3.85f + .7f * float(k), 0, 0}, {.05f, 2.6f, .01f}, {.95f, .9f, .7f, 1});
+      put(meshes.cube, [](float t) { return P{-1.4f + 1.1f * t, .5f, 1, 1.1f, .1f}; }, {.9f, .4f, .2f, .5f}, true, true);
+      put(meshes.cube, [](float t) { return P{.7f, -1 + .9f * t, 1.9f, .8f, .5f}; }, {.2f, .6f, .9f, .45f}, true, true);
+      box({1.f, .3f, 2.9f}, {.7f, .5f, .05f}, {.2f, .8f, .3f, .4f}, -1.f, .3f, true);
+      if (s.ring_veil) {
+        scene::Draw3 d;
+        d.kind = scene::Draw3::Kind::Kernel;
+        d.kernel = {meshes.ring, meshes.ring_outputs, 1, {}, 33, 17, {0, 1, 0, 1}};
+        for (float t : times) d.kernel.params.push_back(.4f + .6f * t), d.model.push_back(scene::Mat4{1.1f, 0, 0, 0, 0, 1.1f, 0, 0, 0, 0, 1.1f, 0, -1.2f - .8f * t, -.4f + .5f * t, 2.4f, 1});
+        d.domain = schema::RadiometricDomain::SceneReferred;
+        d.material = {{.8f, .3f, .7f, .5f}, .1f, .4f, {}};
+        d.double_sided = true, d.translucent = true;
+        b.draw3(d);
+      }
       overlays();
       return b.finish();
     }

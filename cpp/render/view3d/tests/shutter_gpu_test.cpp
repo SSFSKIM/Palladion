@@ -417,6 +417,32 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Things that are seen through one another and go different ways, before bright bars: over given views each is where its own motion has it, about as
+// near a long exposure as sixteen steps are, and the bars behind them stand where they are. engine.shutter's own views have one layer.
+TEST(ShutterGpuOwn, WhatIsSeenThroughGoesItsOwnWay) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  draw.wide = true;
+  for (const Shutter& s : {Shutter{.veils = true}, {.veils = true, .ring_veil = true}, {.overlay = true, .veils = true}, {.moving_overlay = true, .veils = true}}) {
+    SCOPED_TRACE(::testing::Message() << "ring " << s.ring_veil << " overlay " << s.overlay << s.moving_overlay);
+    Shutter many = s, fewer = s;
+    many.steps = 64, fewer.steps = 16;
+    const auto two = draw(s, true), exposure = draw(many), sixteen = draw(fewer), eight = draw(s);
+    std::printf("[shutter] things apart: rms from 64 steps %.3f; of 16 steps %.3f, of 8 %.3f\n", rms(two, exposure), rms(sixteen, exposure), rms(eight, exposure));
+    if (const char* to = std::getenv("PLD_SAVE")) {
+      int k = 0;
+      for (const auto* p : {&two, &exposure, &eight}) {
+        std::FILE* f = std::fopen((std::string(to) + "/veils" + std::to_string(s.ring_veil + 2 * s.overlay + 4 * s.moving_overlay) + "-" + std::to_string(k++) + ".rgba").c_str(), "wb");
+        if (f) std::fwrite(p->data(), 1, p->size(), f), std::fclose(f);
+      }
+    }
+    EXPECT_LT(rms(two, exposure), rms(eight, exposure));
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
