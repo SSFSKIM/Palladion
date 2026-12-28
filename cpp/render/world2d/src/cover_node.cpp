@@ -56,7 +56,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   else
     for (std::size_t e = 0; e < shapes.front().inputs[0].size(); ++e) lay.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, stage});
   PassTemplate halve;
-  halve.name = kCoverPasses[1], halve.cost = cost, halve.axis = Axis::Tile;
+  halve.name = kCoverPasses[1], halve.cost = cost, halve.repeat = Axis::Tile;
   halve.uses = {{SlotRef::output(), ReadWrite, stage}};
   f.passes = {std::move(lay), std::move(halve)};
   return f;

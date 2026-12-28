@@ -60,6 +60,8 @@ def _shine(compiler, order: list) -> list:
     given = {id(x) for n, _ in order if n.__dict__.get("lit") is not None for x in (*n.lit.lamps, *n.lit.wide)}
     way, there = depth._Way(compiler), []
     for lamp in lamps:
+        if id(lamp) in given and not _added(lamp.node, core.root):
+            continue
         if lamp.wide or lamp._kind == "panel":
             if id(lamp) in given:
                 continue
@@ -97,6 +99,13 @@ def _shine(compiler, order: list) -> list:
     for x in way.by.values():
         _light(x, said, there)
     return there
+
+
+def _added(node, root) -> bool:
+    """Whether a lamp was added to the scene itself. One in a group with what it is given to is there to go with that, and lights it alone."""
+    while (up := node.parent) is not None and up is not root and len(up.children) == 1:
+        node = up
+    return up is root
 
 
 def _above_all(lamp) -> None:

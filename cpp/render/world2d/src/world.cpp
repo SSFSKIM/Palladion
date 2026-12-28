@@ -466,11 +466,11 @@ void Maker::cast(const scene::WorldCaster& caster) {
     for (std::size_t i = 0; i < 2; ++i) c.first[i] = std::int64_t(g.first[i]) * LAYER_PART * LAYER_TILE;
     c.parts = g.parts;
     if (std::ranges::none_of(out.contents, [&](const auto& have) { return have->hash == content->hash; })) out.contents.push_back(content);
-    c.name = e.hash(content->hash).f64(k).u32(1).done();
+    c.name = e.hash(content->hash).u64(std::bit_cast<std::uint64_t>(k)).u32(1).done();
   } else {
     c.first = c.corner;
     pictures.push_back(coverage2d::layer_picture(*caster.content, {{k, 0, 0, -k, -double(c.corner[0]), -double(c.corner[1])}, double(caster.stroke) * k}, c.cells[0], c.cells[1], unit));
-    c.name = e.hash(pictures.back().step->hash).f64(k).u32(0).u32(c.cells[0]).u32(c.cells[1]).done();
+    c.name = e.hash(pictures.back().step->hash).u64(std::bit_cast<std::uint64_t>(k)).u32(0).u32(c.cells[0]).u32(c.cells[1]).done();
   }
   std::array<double, 16> place = caster.place;
   for (std::size_t r = 0; r < 4; ++r) {
