@@ -132,4 +132,4 @@
 # 87: a window far away: Light.width and Light.height of a Directional, in radians. A Fill's light in the colour of what stands
 #     about, measured: SentLightOf.Around; and of what glows, apart, what surfaces send on: GlowOn, ShineOn.
 version = 87
-fingerprint = "a955c68e89f4f076536cb230b8768b604769210570ffda19d4035e7d455b9954"
+fingerprint = "f7831e65ff9c5b10d09f1184a9f668478a88b3c5dcfa9492717a148ebd955e41"

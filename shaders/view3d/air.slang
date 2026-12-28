@@ -19,7 +19,8 @@ struct AirHead {
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
     uint own;               // the number that stands for the air's own shown light among the draws
-    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
+    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is; above bit 15 as a half
+                            // the exposure that the finish gives all of the picture after that, by which the look sees the light, or 0 for 1
     uint bodies;            // the word of the view's table from which on it has its bodies' products
 };
 struct AirLayer {
@@ -608,8 +609,9 @@ AirMeets airMeets(uint look, float3 S, float W, float o) {
     AirMeets m;
     m.black = m.white = float3(0), m.open = 1.0 / max(1.0 - W, 1e-6);
     if (any(S > 0.0)) {
-        m.black = o * developed(look, S / max(o, 1e-6));
-        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look, S / W);
+        const float much = look >> 16 != 0u ? unpackHalf2(look >> 16).x : 1.0;
+        m.black = o * developed(look & 0xffffu, S * (much / max(o, 1e-6))) / much;
+        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look & 0xffffu, S * (much / W)) / much;
     }
     return m;
 }

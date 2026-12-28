@@ -732,7 +732,9 @@ std::vector<BodyArea> body_areas(const scene::FrameDescription& d, const AirPict
 U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
   const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
-  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const float much = std::clamp(d.scene3->air_exposure, 0x1p-24F, 65504.F);
+  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0) +
+         (much == 1 ? 0 : U(std::bit_cast<std::uint16_t>(_Float16(much))) << 16);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {

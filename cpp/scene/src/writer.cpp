@@ -4217,7 +4217,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     c.leaf = card_leaf(c);
     t.cards.push_back(std::move(c));
   }
-  if (t.develops()) t.air_look = e_.look;
+  if (t.develops()) t.air_look = e_.look, t.air_exposure = finish_ ? finish_->exposure : 1;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
     if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
