@@ -560,6 +560,19 @@ bool onSurface(Source from, uint set, float2 middle, bool fine, out float4 c, ou
     close<kTwoLights>(all, c, d);
     return true;
 }
+// A sample of what was found, with what lies over it then. Where that is known it is laid over the thing's own light. What the view has over the
+// pixel says nothing of it: that lies there, and at another moment.
+void sampleUnder<let layered : bool>(Source source, Middle m, int3 to, uint sample, out float4 a, out float3 b) {
+    if (!layered || m.over != Over.Found || hasBoth(source.r, to)) {
+        source.read<layered, true>(to, sample, a, b);
+        return;
+    }
+    source.read<false, true>(to, sample, a, b);
+    apart(a, b);
+    if (keptOf(m.hit.z) > m.near) return;
+    a = m.layer.through * a + m.layer.ow;
+    b = m.layer.through * b + m.layer.s;
+}
 // The light of what one of a pixel's places, which lies `off` from its middle, sees at the moment t, by the samples that it falls on till the
 // place looks again, `lasts` later, but for those of what has parted from it. A pattern on a surface is seen from the pixel's middle, as
 // a plain step looks at it for all four places.
@@ -572,9 +585,6 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
     }
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k), p = posedOf(m.seen);
-    // Where it is known what lies over the thing, that is laid over the thing's own light. What the view has over the pixel says nothing of
-    // it: that lies there, and at another moment.
-    const bool known = layered && m.over == Over.Found, covered = known && keptOf(m.hit.z) <= m.near;
     const Source source = sourceOf(g.views[m.seen], m.hit.at, m.over, m.layer, m.near, kAll);
     const float2 goes = m.seen == k ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
     const uint reads = starts.apart * lasts <= together() ? clamp(uint(ceil(length(goes) / stepOfPlace())), 1u, 8u) : 1u;
@@ -593,19 +603,51 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
         }
         float4 a;
         float3 b;
-        if (known && !hasBoth(source.r, to)) {
-            source.read<false, true>(to, sample, a, b);
-            apart(a, b);
-            if (covered) {
-                a = m.layer.through * a + m.layer.ow;
-                b = m.layer.through * b + m.layer.s;
-            }
-        } else if (layered || m.hides > 0.0 || m.seen != k || !onSurface(source, m.hit.set, place - off, reads <= 2u, a, b)) source.read<layered, true>(to, sample, a, b);
+        if (layered || m.hides > 0.0 || m.seen != k || !onSurface(source, m.hit.set, place - off, reads <= 2u, a, b)) sampleUnder<layered>(source, m, to, sample, a, b);
         c += a, d += b;
         ++had;
     }
     c /= float(had), d /= float(had);
 }
+#ifndef NO_LIGHT
+// The light of the thing that the pixel's middle sees, where a read about its place would have that of a nearer one too, which hides a part of it in the
+// view and has gone another way by then: from the texels and samples about the place that this leaves free. What ends there itself is
+// read with what lies beside it, for by as much the pixel has it. False where nothing nearer has parted from it there.
+bool freeLight<let layered : bool>(Source source, PosedRef q, Middle m, float2 x, float t, out float4 c, out float3 d) {
+    c = float4(0);
+    d = float3(0);
+    const Bilinear about = bilinear(m.hit.at);
+    // How far it has gone itself: what stands at its place in the view may be the nearer one.
+    const Seen its = { { m.hit.z, m.hit.set, 15u }, x - m.hit.at };
+    uint free[4];
+    float share[4];
+    bool any = false;
+    float all = 0.0;
+    [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
+        const int2 on = int2((j & 1u) != 0u ? about.b.x : about.a.x, (j & 2u) != 0u ? about.b.y : about.a.y);
+        const Shown s = shownAt<0>(source.r, q, on);
+        free[j] = 15u;
+        // What holds still together is one thing, and parts by its depth where the camera goes.
+        if (s.z > m.hit.z && !(s.set == m.hit.set && goesOn(keptOf(s.z), keptOf(m.hit.z))) && part(its, seenOf(source.r, q, float2(on) + 0.5, t))) free[j] = ~s.samples & 15u;
+        any = any || free[j] != 15u;
+        share[j] = ((j & 1u) != 0u ? about.f.x : 1.0 - about.f.x) * ((j & 2u) != 0u ? about.f.y : 1.0 - about.f.y) * 0.25 * float(countbits(free[j]));
+        all += share[j];
+    }
+    if (!any || all < 1e-3) return false;
+    [loop] for (uint j = 0u; j < 4u; ++j) {
+        if (share[j] == 0.0) continue;
+        const int3 on = int3((j & 1u) != 0u ? about.b.x : about.a.x, (j & 2u) != 0u ? about.b.y : about.a.y, 0);
+        [loop] for (uint left = free[j]; left != 0u; left &= left - 1u) {
+            float4 a;
+            float3 b;
+            sampleUnder<layered>(source, m, on, firstbitlow(left), a, b);
+            const float part = share[j] / (all * float(countbits(free[j])));
+            c += part * a, d += part * b;
+        }
+    }
+    return true;
+}
+#endif
 #ifdef NO_LIGHT
 // Most pixels are of one thing at a moment, whose light one read about its place gives: true. Where an edge is about, each of the
 // pixel's places has to look for itself: for what is there at its own instants, by that thing's own pose, and takes the light of the
@@ -698,6 +740,16 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
         sum.way = max(sum.way, length(r.motion0.Load(clamped(at))) / (r.time.z - r.time.y));  // it shows as fast as that leaves it free
         return true;
+    }
+    if (m.seen == k && abs(t - r.time.x) * starts.apart >= together()) {
+        float4 c;
+        float3 d;
+        if (freeLight<kind == GLASS>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, kAll), posedOf(k), m, at, t, c, d)) {
+            gather(sum.all, placeFrom(c, d, through.x, kind == GLASS, through.y), share);
+            sum.parted = true;
+            sum.way = max(sum.way, length(r.motion0.Load(clamped(at))) / (r.time.z - r.time.y));
+            return true;
+        }
     }
     [loop] for (uint v = 0u; v < ((g.flags & UNDER) != 0u ? 2u : 1u); ++v) {  // a turn for each view, for a texture's handle has to be the same for all threads
         if (v != m.seen) continue;
