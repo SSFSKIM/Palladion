@@ -269,7 +269,11 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
       }))
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
-  if (blur.middle && scene::numbers_of_other_rows(*two->scene3)) return nullptr;
+  // Copies are drawn at the instants at which their shader has its numbers, and the middle alone doesn't tell of the others.
+  if (blur.middle && scene::numbers_may_be_absent(*two->scene3) && worker_.shading_varies(frame, blur.shutter)) {
+    const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur), blur.cards);
+    if (!every || later.has_errors() || !every->scene3 || !scene::numbers_of_same_rows(*two->scene3, *every->scene3)) return nullptr;
+  }
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
@@ -745,8 +749,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.views.push_back({v->graph.get(), std::uint32_t(v->contexts.size()), same ? std::array<std::uint32_t, 2>{} : std::array{of.output_width, of.output_height}});
   }
   const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
-  // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
-  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
+  // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two), nor of a copy that comes where it stands.
+  const bool comes = description->scene3 && scene::numbers_come_or_go(*description->scene3);
+  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description) && !comes;
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
@@ -1049,6 +1054,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (in_steps_ && !layers_only && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
     std::string why = preset_->group(view3d::kShutter).empty() ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
     if (why.empty() && scene::cutters_slide(*description)) why = "a cut goes through a solid, and leaves another face at each step";
+    if (why.empty() && comes) why = "a copy's shader has its numbers at some steps alone, and it is drawn at those";
     if (why.empty() && !graph::looked_up(*description, roots))
       why = "a shutter of " + std::to_string(scene::scene3_steps(*description)) + " steps under 2D of " + std::to_string(description->overlay.size()) + " is not looked up in two views";
     if (why.empty()) why = "this renderer lights no view for a whole shutter";

@@ -478,6 +478,86 @@ TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
   }
 }
 
+TEST(SceneOwnTimes, CopiesShadeByTheirRowsAtTheirOwnTime) {
+  // Three meshes of one Copies wear one shader, whose number a row says: with the time itself in it, a tracker outside or
+  // samples of the table. The last two are late by six frames, of times of their own. Where they all stand goes by the Copies.
+  enum class By { Clock, Tracker, Samples };
+  struct Made {
+    std::shared_ptr<const FrameDescription> each, middle;
+    static const Copied& of(const FrameDescription& d, std::uint32_t k) { return *d.scene3->draw(k).copied; }
+  };
+  const auto frames_of = [&](double late, By by) {
+    std::vector<Made> frames;
+    eval::test::Rows s;
+    s.camera(), s.light();
+    const auto out = tracker(s);
+    Spans span{s, {}};
+    s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto rocks = s.table(3);
+    s.column(rocks, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+    s.column(rocks, "heat", eval::test::Kind::Number, 1, S::ColumnSource::Sampled);
+    for (int k = 0; k < 24; ++k) s.samples(rocks, {{0, 0, 0, 1, double(k), 0, 2, 0, 0}, {1. + k, 2. * k, 3.}});
+    s.constants(rocks, "gain", eval::test::Kind::Number, 1, {1, 2, 3});
+    s.constants(rocks, "kind", eval::test::Kind::Whole, 1, {0, 1, 2});
+    S::CopiesT c;
+    c.table = rocks, c.place = 0, c.which = 3;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto copies = s.add(std::move(u), 0, "Copies");
+    const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(stone, "amount", {0});
+    s.pkg->composition->nodes[v]->properties.clear();
+    const auto zero = s.b.constant(0), gain = s.b.column(s.reads(rocks, 2, 0));
+    const auto amount = by == By::Clock ? gain * s.b.time() : by == By::Tracker ? gain * read(s, out, C::Property, 0, P::Value) : s.b.column(s.reads(rocks, 1, 0));
+    s.base(v, P::ShaderElement, expr({amount.id, zero.id, zero.id, zero.id}));
+    for (int k = 0; k < 3; ++k) {
+      const auto rock = s.mesh(copies);
+      s.pkg->composition->nodes[rock]->kind.AsSurface()->shader = stone;
+      s.base(rock, P::Roughness, expr({(gain * s.b.time() * 0.1).id}));
+      if (k > 0 && late != 0) own_time(s, rock, s.b.time() - late);
+    }
+    span.finish(40);
+    const auto built = build(s, [](ir::PackageBuild& pb) { eval::test::add_shaders(pb, {{"Stone", {eval::test::shader_field("amount", S::ShaderFieldType::Float)}}}); });
+    EXPECT_TRUE(built);
+    if (!built) return frames;
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    EXPECT_TRUE(o) << messages(d);
+    if (!o) return frames;
+    expect_same("copies that shade at times of their own", *built);
+    Worker w(o);
+    for (std::int64_t f = 0; f < 40; ++f) {
+      frames.push_back({w.describe(f, {4}, d), w.describe(f, {2}, d, false, false, {}, Worker::Shade::AtMiddle)});
+      EXPECT_TRUE(frames.back().each && frames.back().middle) << messages(d);
+      if (!frames.back().each || !frames.back().middle) return std::vector<Made>{};
+    }
+    return frames;
+  };
+  for (const By by : {By::Clock, By::Tracker, By::Samples}) {
+    SCOPED_TRACE(int(by));
+    const auto at_once = frames_of(0, by), late = frames_of(0.25, by);
+    ASSERT_EQ(at_once.size() + late.size(), 80u);
+    for (std::size_t f = 15; f < 40; ++f)
+      for (const auto view : {&Made::each, &Made::middle}) {
+        const FrameDescription &now = *(late[f].*view), &same = *(at_once[f].*view), &before = *(at_once[f - 15].*view);
+        ASSERT_EQ(now.scene3->draw_count, 3u);
+        for (std::uint32_t k = 0; k < 3; ++k) {
+          const Copied &is = Made::of(now, k), &was = Made::of(same, k);
+          ASSERT_TRUE(is.numbers && is.looks && is.places);
+          EXPECT_EQ(is.places->hash, was.places->hash) << f << ", " << k;
+          EXPECT_EQ(is.looks->hash, was.looks->hash) << f << ", " << k << ": what a copy looks like it has as the Copies' shutter opens";
+          EXPECT_EQ(is.numbers->hash, Made::of(k == 0 ? same : before, k).numbers->hash) << f << ", " << k;
+        }
+      }
+    const auto told = [&](std::size_t f, std::uint32_t k) { return Made::of(*late[f].each, k).numbers->hash; };
+    EXPECT_NE(told(22, 0), told(22, 1));
+    if (by == By::Tracker) {  // the first has come to rest while the others still change
+      EXPECT_EQ(told(24, 0), told(25, 0));
+      EXPECT_NE(told(24, 1), told(25, 1));
+      EXPECT_EQ(told(31, 1), told(32, 1));
+    }
+  }
+}
+
 TEST(SceneOwnTimes, LinesInALayerHaveTheirRowsAtItsTime) {
   // Their places are samples that go on with the time, their widths follow a tracker outside and their colours the time itself.
   std::vector<std::vector<Lines>> seen;

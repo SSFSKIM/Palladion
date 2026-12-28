@@ -85,7 +85,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
   // is an upper bound; where it is set, the expression's own Time leaf decides. A value that is
   // not one of the package's expressions keeps trunk's flag (it is not a read's time).
   base_time_.assign(count * eval::kPropertyCount, 0);
-  geometry_time_.assign(count, 0);
+  geometry_time_.assign(count, 0), told_time_.assign(count, 0);
   TimeChanges times(e.graph, e.facts, frame_period_);
   std::unordered_map<std::size_t, std::uint32_t> known;  // per value that its own time leaves still somewhere, its place in own_at_
   own_at_.assign(1, 0);
@@ -101,6 +101,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     return true;
   };
   const auto geometry_at = [&](std::uint32_t node) { return count * eval::kPropertyCount + node; };
+  const auto told_at = [&](std::uint32_t node) { return count * (eval::kPropertyCount + 1) + node; };
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
     const S::Node* node = comp && comp->nodes() && i < comp->nodes()->size() ? comp->nodes()->Get(i) : nullptr;
@@ -160,17 +161,22 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       geometry_time_[i] = time;
     }
+    // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
+    // surface's formula, above), even where a clamp holds the value. Of 2D nodes the values themselves are written.
+    const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
+      return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
+    };
     if (const eval::NodePrep::RowsUse* rows = p.uses_rows(); rows && rows->time) {  // the time in what works its rows out
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
-      // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
-      // surface's formula, above), even where a clamp holds the value. Of 2D nodes the values themselves are written.
-      const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
-        return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
-      };
       const eval::NodePrep::RowsPrep* made = p.by_rows();
-      if (!own.of(rows->outputs) || (!(made && (by_time(made->places) || by_time(made->looks) || (p.copies && by_time(p.copies->numbers)))) && times.of(rows->outputs, changes)))
+      if (!own.of(rows->outputs) || (!(made && (by_time(made->places) || by_time(made->looks))) && times.of(rows->outputs, changes)))
         keep(geometry_at(i), changes);
+    }
+    if (p.row_numbers && p.row_numbers->time) {
+      told_time_[i] = 1;
+      std::vector<TimeChange> changes;
+      if (!own.of(p.row_numbers->outputs) || (!by_time(p.row_numbers->ask) && times.of(p.row_numbers->outputs, changes))) keep(told_at(i), changes);
     }
   }
 
@@ -179,8 +185,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     for (std::size_t s = 0; s < e.order.size(); ++s) {
       const EvalStep& step = e.order[s];
       const bool property = step.kind == Kind::Property && step.property != P::Geometry;
-      if (!property && step.kind != Kind::Geometry) continue;
-      const auto it = known.find(property ? step.node * eval::kPropertyCount + std::size_t(step.property) : geometry_at(step.node));
+      if (!property && step.kind != Kind::Geometry && step.kind != Kind::Gradient) continue;
+      const auto it = known.find(property ? step.node * eval::kPropertyCount + std::size_t(step.property) : step.kind == Kind::Geometry ? geometry_at(step.node) : told_at(step.node));
       if (it != known.end()) own_of_[s] = std::int32_t(it->second);
     }
   }
@@ -429,6 +435,8 @@ bool Varies::own_changes(std::uint32_t slot, ChangesByTime& found, std::vector<s
     case Kind::Transform: take_placement(step.node); break;
     case Kind::Paint: break;
     case Kind::Gradient:
+      if (told_time_[step.node] && !take_own()) return whenever();
+      [[fallthrough]];
     case Kind::Content:
       if (const Follows* f = follows(slot))
         for (std::uint32_t m : f->placed) take_placement(m);
@@ -794,8 +802,9 @@ bool Varies::own_varies(std::uint32_t s, Span scene, const Scratch& sc) const {
     }
     case Kind::Transform:
       return placement_varies(step.node, span);
-    case Kind::Paint:
     case Kind::Gradient:
+      return told_time_[step.node] && time_varies(s, span);
+    case Kind::Paint:
     case Kind::Content:
       return false;
     case Kind::Geometry: {

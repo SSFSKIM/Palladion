@@ -608,12 +608,17 @@ struct NodePrep : SourcePrep {
     std::shared_ptr<const RowAsk> places;  // at every step of a shutter
     std::shared_ptr<const RowAsk> looks;   // at the frame's instant; null for nothing
   };
-  /// The surfaces below a Copies ask for their properties at opening (look_of) and their shader's
-  /// numbers at the instant of shading (number_of). Each list is in its own ask's order.
+  /// What the rows tell the shader of a Surface below a Copies: asked at the instant of shading, and at the surface's own time,
+  /// which need not be the Copies'. So it is what the surface's Gradient step follows, as its other values of a shader are.
+  struct RowNumbers : RowsUse {
+    std::uint32_t table = kNone;
+    std::shared_ptr<const RowAsk> ask;  // one for all that wear the shader
+    std::vector<std::uint32_t> of;      // the ShaderValue nodes, in its order
+  };
+  std::shared_ptr<const RowNumbers> row_numbers;
+  /// `look_of`: what `looks` are of, in its order, the properties of surfaces below it.
   struct CopiesPrep : RowsPrep {
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
-    std::shared_ptr<const RowAsk> numbers;
-    std::vector<std::uint32_t> number_of;  // ShaderValue nodes
     /// Of 2D nodes (copies.h flat_copies): its rows are worked out here and each copy's draws written one after another, so it
     /// has neither `places` nor `looks`, but `rows`, whose wanted columns these are (kNone for none), the row itself where one
     /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
@@ -899,7 +904,7 @@ struct NodePrep : SourcePrep {
   }
   /// Whether it takes a paint, its edge or its shader's values from a scene as its domain alone sees it (PaintPrep::seen_from).
   bool takes_outside() const {
-    return shader_from != kHere || (edge && edge->seen_from != kHere) || any_paint([](const PaintPrep& use) { return use.seen_from != kHere; });
+    return shader_from != kHere || (row_numbers && row_numbers->seen_from != kHere) || (edge && edge->seen_from != kHere) || any_paint([](const PaintPrep& use) { return use.seen_from != kHere; });
   }
   /// Of a node with time of its own, or below one: the steps of Impl::order, ascending, that its Gradient step waits for and
   /// has at its own time alone (PaintPrep::seen_from), whatever becomes of them in the scene.
@@ -1019,6 +1024,8 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   });
   if (p.shader_from == kHere)
     for (std::uint32_t v : p.shader_values) follows = follows || any(v, std::span<const S::PropertyId>(kShaderProps));
+  if (p.row_numbers && p.row_numbers->seen_from == kHere)
+    for (std::uint32_t t : p.row_numbers->tables) follows = follows || any(t, std::span<const S::PropertyId>(kStandsProps));
   if (p.edge && p.edge->seen_from == kHere)
     p.edge->each_value([&](std::uint32_t n, std::span<const S::PropertyId> ids) { follows = follows || any(n, ids); });
   return follows;

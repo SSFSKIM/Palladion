@@ -373,6 +373,8 @@ inline schema::PropertyId given_by(schema::NodeKind k) {
          : k == schema::NodeKind::ColorScale                                   ? schema::PropertyId::ScaleRange
                                                                                : schema::PropertyId::ShaderElement;
 }
+/// Where a table stands along its samples.
+inline constexpr schema::PropertyId kStandsProps[] = {schema::PropertyId::SampleTime};
 inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime, schema::PropertyId::ScaleRange};
 /// A shader of the package, or what gives one a field (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField || k == schema::NodeKind::Inside; }

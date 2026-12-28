@@ -1016,7 +1016,16 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
   };
   const S::Copies* copies = nodes[user]->kind_as_Copies();
-  if (copies) {
+  if (const S::Surface* worn = nodes[user]->kind_as_Surface()) {  // below a Copies: what its rows tell its shader
+    for (std::int32_t up = nodes[user]->parent(); up >= 0; up = nodes[std::uint32_t(up)]->parent())
+      if (const S::Copies* over = nodes[std::uint32_t(up)]->kind_as_Copies()) {
+        table(over->table());
+        break;
+      }
+    for (const std::uint32_t v : values_of_the_row(comp, graph, worn->shader()))
+      for (const S::Property* p : *nodes[v]->properties())
+        if (p->id() == S::PropertyId::ShaderElement) take(p->value_as_ExprRef());
+  } else if (copies) {
     table(copies->table());
     for (const std::uint32_t k : {copies->place(), copies->turn(), copies->size(), copies->shown(), copies->which()}) column(copies->table(), k);
   } else {
@@ -1039,11 +1048,6 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
       const S::ExprRef* e = p.value_as_ExprRef();
       if (own_of_each_copy(nodes[i]->kind_type(), p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
     }
-    const S::Surface* worn = nodes[i]->kind_as_Surface();
-    if (!worn) continue;
-    for (const std::uint32_t v : values_of_the_row(comp, graph, worn->shader()))
-      for (const S::Property* p : *nodes[v]->properties())
-        if (p->id() == S::PropertyId::ShaderElement) take(p->value_as_ExprRef());
   }
   while (!todo.empty()) {
     const auto outputs = todo.back();

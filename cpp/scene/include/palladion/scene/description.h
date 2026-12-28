@@ -618,10 +618,11 @@ struct Copied {
   /// metalness, the roughness and the emission which of `looks`' values it is, eval::kNone for the material's own.
   std::shared_ptr<const eval::RowWork> looks;
   std::array<std::uint32_t, 5> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
-  /// A shader gets a copy's own numbers at its shading instants. Ordinary looks (including a
-  /// Matter's stated emission) hold at opening. Each Param replaces one word of ShaderCall::values (which holds 0 there)
-  /// by a component of a value from one of the two asks, before the field's conversion. `bare`, 0 or 1: a formula of the
-  /// shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
+  /// A shader gets a copy's own numbers at its shading instants, each at the time of the surface that wears it, and the copy is
+  /// drawn at those at which it has them all. Ordinary looks (including a Matter's stated emission) hold at opening. Each Param
+  /// replaces one word of ShaderCall::values (which holds 0 there) by a component of a value from one of the two asks, before the
+  /// field's conversion. `bare`, 0 or 1: a formula of the shader's goes by it (eval::kGivenField), so it may be infinite or no
+  /// number, which else keeps a copy from being drawn there.
   std::shared_ptr<const eval::RowWork> numbers;
   struct Param {
     enum class At : std::uint32_t { Opening, Hit };

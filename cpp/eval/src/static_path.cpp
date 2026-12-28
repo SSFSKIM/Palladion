@@ -108,8 +108,9 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
       }
       return false;
     }
-    case Kind::Paint:
     case Kind::Gradient:
+      return p.row_numbers && p.row_numbers->time;
+    case Kind::Paint:
     case Kind::Content:
       return false;
     case Kind::Geometry: {
