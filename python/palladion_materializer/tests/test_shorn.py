@@ -82,6 +82,26 @@ def test_grey_hair_before_a_grey_ground_is_no_loose_hair(tmp_path):
     assert (new == np.asarray(im))[280:520, 380:600].all()
 
 
+def temple(ground):
+    """A bald head whose light grey hair stands at its side in a narrow strip, and one whisker as far off it as the picture is wide."""
+    im = Image.new("RGB", (900, 900), ground)
+    d = ImageDraw.Draw(im)
+    d.ellipse((420, 90, 760, 700), (226, 190, 172))
+    d.polygon([(470, 170), (408, 260), (396, 420), (420, 520), (440, 420)], tuple(v + k for v, k in zip(ground, (-9, -7, 2))))
+    for k in range(9):
+        d.line([(464 - 6 * k, 190 + 14 * k), (438 - 4 * k, 300 + 26 * k)], (128, 128, 138), 2)
+    d.line([(420, 640), (90, 780)], (60, 50, 45), 2)
+    return im
+
+
+def test_light_grey_hair_at_a_temple_stays_and_a_whisker_beside_it_goes(tmp_path):
+    im = temple((190, 191, 193))
+    was = np.asarray(im).astype(int)
+    new, said = shorn(tmp_path / "a", im)
+    assert (new != was).any(2)[170:560, 396:470].sum() < 100  # the end of the last strand, where no other is beside it
+    assert "were hairs" in said and np.abs(new - (190, 191, 193)).max(2)[720:800, 80:200].max() < 12
+
+
 def test_a_ground_that_isn_t_plain_leaves_the_picture_as_it_was(tmp_path):
     im = animal(True)
     d = ImageDraw.Draw(im)
