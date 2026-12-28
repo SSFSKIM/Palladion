@@ -169,6 +169,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion.mobject.effects import gather, settle_shadows
             from palladion.rig import joined, sheet
             from palladion.theme import tokens
+            from palladion.three_d import sparks
 
             if at is not None and bakes.moves(core.root):
                 raise NotImplementedError("the frames of a simulation follow from those before them, so the scene is written whole")
@@ -200,6 +201,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             joined.settle(core)
             bakes.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            sparks.written(compiler)  # by the seconds that its moments are
             if at is None:
                 cuts.check(compiler)
             tokens.settle(scene, compiler)
@@ -843,10 +845,10 @@ class Compiler(PresenceMixin):
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
     def _stand(self) -> None:
-        """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
-        `light/lamp.py`)."""
+        """How each object stands before the camera, copies on what they lie on, how finely what is round is cut, what is bent, and the lamps by the solids, once every
+        clip is written (`mobject/world.py`, `three_d/roundness.py`, `mobject/bending.py`, `three_d/laid.py`, `light/lamp.py`)."""
         from palladion import light
-        from palladion.mobject import membership
+        from palladion.mobject import bending, membership
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
@@ -856,13 +858,25 @@ class Compiler(PresenceMixin):
         if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
             between.place_round(self.core)
         place(self)
+        if "palladion.three_d.strewn" in sys.modules:
+            sys.modules["palladion.three_d.strewn"].stand(self)
+        if "palladion.three_d.roundness" in sys.modules:
+            sys.modules["palladion.three_d.roundness"].refine(self)
+        bending.place(self)
+        if "palladion.three_d.copies" in sys.modules:
+            sys.modules["palladion.three_d.copies"].assemble(self.core.root)
+        if "palladion.three_d.laid" in sys.modules:
+            sys.modules["palladion.three_d.laid"].lie(self)
         light.stand(self)
 
     def _flows(self) -> None:
-        """How far what flows along a line has gone, once every clip is written (`flow/settle.py`)."""
+        """How far what flows along a line has gone, and from when sparks fly, once every clip is written (`flow/settle.py`,
+        `three_d/sparks.py`)."""
         from palladion.flow.settle import settle
+        from palladion.three_d import sparks
 
         settle(self)
+        sparks.settle(self)
 
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and

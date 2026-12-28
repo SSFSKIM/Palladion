@@ -15,7 +15,7 @@ namespace {
 using Kind = schema::ColumnKind;
 constexpr double kMostPlace = 1e6;  // steps past an end: a whole number and its half in 32 bits
 
-/// The texels of one group of textures (KernelInfo::Field), read by one node of the kernel.
+/// The texels of one group of textures (KernelField), read by one node of the kernel.
 struct Reader {
   Builder& b;
   const GridField& f;
@@ -140,7 +140,8 @@ struct Reader {
 }  // namespace
 
 Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const std::function<KernelReading(std::uint32_t)>& read,
-                  const std::function<std::uint32_t(std::uint32_t)>& moment, std::vector<std::uint32_t>& leaves, std::vector<KernelInfo::Field>& fields, std::string& error) {
+                  const std::function<std::uint32_t(std::uint32_t)>& moment, std::vector<std::uint32_t>& leaves, std::vector<KernelField>& fields, std::string& error,
+                  bool slopes) {
   struct Use {
     KernelReading of;
     std::uint32_t field = kNone;
@@ -163,11 +164,12 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     const auto [g, fresh] = groups.try_emplace({u.of.node, u.of.column, at}, std::uint32_t(fields.size()));
     u.field = g->second;
     if (fresh) {
-      KernelInfo::Field& x = fields.emplace_back();
+      KernelField& x = fields.emplace_back();
       x.node = u.of.node, x.column = u.of.column, x.moment = at, x.first = textures, x.field = u.of.field;
       x.textures = !moves ? 1 : f.flow() != kNone || f.rate(u.of.column) != kNone ? 4 : 2;
       textures += x.textures;
-      if (moves) x.share = std::uint32_t(shares.size()), shares.push_back(kShareLeaf | g->second);
+      // A row also carries validity for a sampled Whole column: no blend, but a NaN moment is no sample.
+      if (moves || (!slopes && at != kNone)) x.share = std::uint32_t(shares.size()), shares.push_back(kShareLeaf | g->second);
     }
     uses.emplace(i, u);
   }
@@ -209,13 +211,13 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
       continue;
     }
     const KernelReading& of = use->second.of;
-    const KernelInfo::Field& x = fields[use->second.field];
+    const KernelField& x = fields[use->second.field];
     const GridField& f = *of.field;
     const Reader r{b, f, x.first};
     Reader::Place p;
     for (std::uint32_t a = 0; a < f.axes(); ++a)
       p.q[a] = min(max((E{&b, to[node.args[a]]} - f.axis(a).first) / f.axis(a).step, b.constant(-kMostPlace)), b.constant(f.axis(a).count + kMostPlace));
-    const E* w = x.share == kNone ? nullptr : &share[x.share];
+    const E* w = !f.moves(of.column) ? nullptr : &share[x.share];
     E v;
     const auto told = [&](const std::function<E(std::uint32_t)>& component) {
       const E c = component(of.component);
@@ -224,7 +226,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
       return c / select(eq(alpha, b.constant(0)), b.constant(1), alpha);
     };
     if (node.args.size() <= (f.axes() + 1)) {
-      v = told([&](std::uint32_t j) { return r.at(of.column, j, p, w, f.kind(of.column) != Kind::Whole); });
+      v = told([&](std::uint32_t j) { return r.at(of.column, j, p, w, slopes && f.kind(of.column) != Kind::Whole); });
     } else {
       // The mean over a cell: of the two levels of copies about its size, as FieldGrid.mean has it.
       const E width = E{&b, to[node.args.back()]};
@@ -248,6 +250,12 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
         const E way = f.kind(of.column) == Kind::Whole ? floor(level - low + 0.5) : level - low;
         v = told([&](std::uint32_t j) { return Reader::mixed(r.at(of.column, j, fine, w, false), r.at(of.column, j, coarse, w, false), way); });
       }
+    }
+    // The safe fetch at a NaN coordinate sees the first texel. With no interpolation there is no weight
+    // to carry the NaN back to the result.
+    if (f.kind(of.column) == Kind::Whole) {
+      for (std::uint32_t a = 0; a < f.axes(); ++a) v = select(eq(p.q[a], p.q[a]), v, p.q[a]);
+      if (x.share != kNone) v = select(eq(share[x.share], share[x.share]), v, share[x.share]);
     }
     to[i] = v.id;
   }

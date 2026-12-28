@@ -141,6 +141,90 @@ TEST(SceneLines, WhatShowsNothingIsNotThere) {
   EXPECT_EQ(count([&](Thread& s) { dark(s), s.of().covers = false; }), 0u) << "one that only adds adds nothing";
 }
 
+TEST(SceneLines, AGlowIsSaidWhereItGivesSomething) {
+  const auto shown = [](auto&& change) {
+    Thread s;
+    s.of().glow = S::LineGlow::Own;
+    s.base(s.line, P::GlowSize, constant({.5}));
+    s.base(s.line, P::GlowStrength, constant({2}));
+    change(s);
+    Worker w(open(build(s)));
+    return described(w, 0)->scene3->lines;
+  };
+  const auto dark = [](Thread& s) { s.now(P::Emission, {0, 0, 0}); };
+  const auto state = [](Thread& s) { s.of().glow = S::LineGlow::Stated, s.now(P::GlowColor, {3, .5, -1}); };
+  const auto draw = [](Thread& s) { s.pkg->composition->nodes[s.line]->domain = S::RadiometricDomain::DisplayReferred; };
+  const auto none = [](const Lines& l) { return l.glow == S::LineGlow::None && l.glow_color == Vec3{} && l.glow_size == 0 && l.glow_strength == 0; };
+
+  auto got = shown([](Thread&) {});
+  ASSERT_EQ(got.size(), 1u);
+  EXPECT_EQ(got[0].glow, S::LineGlow::Own);
+  EXPECT_FLOAT_EQ(got[0].glow_size, .5f);
+  EXPECT_FLOAT_EQ(got[0].glow_strength, 2.f);
+  EXPECT_EQ(got[0].glow_color, Vec3{}) << "its own is the line's";
+  EXPECT_EQ(shown([](Thread& s) { s.base(s.line, P::StrokeScale, constant({3})); })[0].glow_size, .5f) << "no stroke scale makes a glow larger";
+
+  got = shown(state);
+  EXPECT_EQ(got[0].glow, S::LineGlow::Stated);
+  EXPECT_EQ(got[0].glow_color, (Vec3{3, .5f, 0})) << "of a line that is light, a light";
+  got = shown([&](Thread& s) { state(s), draw(s), s.now(P::GlowColor, {.5, 1, 0}); });
+  EXPECT_NEAR(got[0].glow_color[0], .2140411, 1e-6) << "of a drawing, what is shown, decoded";
+  EXPECT_EQ(got[0].glow_color[1], 1);
+
+  // What gives nothing isn't there, and the line is what it was.
+  EXPECT_TRUE(none(shown([](Thread& s) { s.of().glow = S::LineGlow::None; })[0]));
+  EXPECT_TRUE(none(shown([](Thread& s) { s.now(P::GlowStrength, {0}); })[0]));
+  EXPECT_TRUE(none(shown([](Thread& s) { s.now(P::GlowSize, {-1}); })[0]));
+  EXPECT_TRUE(none(shown(dark)[0])) << "a dark line's own glow is dark";
+  EXPECT_TRUE(none(shown([&](Thread& s) { state(s), s.now(P::GlowColor, {0, 0, 0}); })[0]));
+
+  // A line that adds nothing itself is there for its glow, and one that isn't seen has none.
+  got = shown([&](Thread& s) { state(s), dark(s), s.of().covers = false; });
+  ASSERT_EQ(got.size(), 1u);
+  EXPECT_EQ(got[0].glow, S::LineGlow::Stated);
+  EXPECT_EQ(shown([&](Thread& s) { dark(s), s.of().covers = false; }).size(), 0u);
+  EXPECT_EQ(shown([&](Thread& s) { state(s), s.now(P::Opacity, {0}); }).size(), 0u);
+  // One that is asked for alone has its line's colour and hides nothing; without it nothing is there.
+  const auto alone = [](Thread& s) { s.of().glow = S::LineGlow::Alone; };
+  const Vec3 colour = shown([](Thread&) {})[0].color;
+  got = shown(alone);
+  EXPECT_EQ(got[0].glow, S::LineGlow::Alone);
+  EXPECT_EQ(got[0].color, colour);
+  EXPECT_FALSE(got[0].covers);
+  EXPECT_EQ(shown([&](Thread& s) { alone(s), s.now(P::GlowStrength, {0}); }).size(), 0u);
+  EXPECT_EQ(shown([&](Thread& s) { state(s), s.now(P::StrokeWidth, {0}); }).size(), 0u);
+}
+
+TEST(SceneLines, AGlowRoundADrawingHasTheScenesLook) {
+  Thread s;
+  s.pkg->composition->nodes[s.line]->domain = S::RadiometricDomain::DisplayReferred;
+  s.pkg->composition->look = S::Look::Vivid;
+  s.of().glow = S::LineGlow::Own;
+  s.base(s.line, P::StrokeColor, constant({1, .5, 0}));
+  s.base(s.line, P::GlowSize, constant({.5})), s.base(s.line, P::GlowStrength, constant({2}));
+  Worker w(open(build(s)));
+  const auto d = described(w, 0);
+  ASSERT_TRUE(d);
+  ASSERT_EQ(d->scene3->lines.size(), 1u);
+  EXPECT_EQ(d->scene3->air_look, S::Look::Vivid);
+  EXPECT_EQ(d->view->look, S::Look::Vivid);
+  EXPECT_FALSE(validate_description(*d, 1).has_errors());
+}
+
+TEST(SceneLines, AGlowPastAllNumbersIsRefused) {
+  for (const P of : {P::GlowSize, P::GlowStrength}) {
+    Thread s;
+    s.of().glow = S::LineGlow::Own;
+    s.base(s.line, P::GlowSize, constant({.5})), s.base(s.line, P::GlowStrength, constant({2}));
+    s.now(of, {1e50});
+    Worker w(open(build(s)));
+    ir::Diagnostics d;
+    EXPECT_FALSE(w.describe(0, {1}, d));
+    ASSERT_FALSE(d.items().empty());
+    EXPECT_EQ(d.items()[0].code->code, "SNAPSHOT_INVALID");
+  }
+}
+
 TEST(SceneLines, AWidthIsScaledByAllAboveIt) {
   Thread s;
   const auto g = s.group();
@@ -365,6 +449,12 @@ TEST(SceneLines, AFramesNameHasAllThatShowsAndNothingElse) {
   changes("width", [](Lines& x) { x.width *= 2; });
   changes("most_smear", [](Lines& x) { x.most_smear = 3; });
   changes("blur", [](Lines& x) { x.blur = 0; });
+  changes("glow", [](Lines& x) { x.glow = S::LineGlow::Own, x.glow_size = x.glow_strength = 1; });
+  changes("glow, alone", [](Lines& x) { x.glow = S::LineGlow::Alone, x.glow_size = x.glow_strength = 1; });
+  changes("glow, stated", [](Lines& x) { x.glow = S::LineGlow::Stated, x.glow_size = x.glow_strength = 1; });
+  changes("glow_color", [](Lines& x) { x.glow = S::LineGlow::Stated, x.glow_size = x.glow_strength = 1, x.glow_color[1] = 1; });
+  changes("glow_size", [](Lines& x) { x.glow = S::LineGlow::Own, x.glow_size = 2, x.glow_strength = 1; });
+  changes("glow_strength", [](Lines& x) { x.glow = S::LineGlow::Own, x.glow_size = 1, x.glow_strength = 2; });
   changes("pose", [](Lines& x) { x.pose[0].at[0] += 1; });
   changes("part", [](Lines& x) { x.part[0][1] = .5f; });
   Lines same = l;

@@ -228,6 +228,12 @@ def _close(node, what: str) -> None:
     node.mesh = body.mesh
 
 
+def closed_again(node) -> None:
+    """Of a clear solid whose mesh was made again, finer (`roundness.py`)."""
+    if not node.clear.thin:
+        _close(node, node.type_name)
+
+
 def _as_a_body(node, what: str, clear: Clear) -> float | None:
     """Turns a formula's surface with its outside out where it is closed, and gives its mean thickness, both as its grid says
     them when the scene starts."""

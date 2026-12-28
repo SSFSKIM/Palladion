@@ -132,17 +132,17 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       base_time_[i * eval::kPropertyCount + k] = time;
     }
-    if (p.source_timed() || (p.surface && p.surface_time)) {
+    if (p.source_timed() || p.surface_time) {
       bool time = true;
       if (node) {
         if (const auto* sf = node->kind_as_Surface()) {
-          if (const auto* ps = sf->source_as_ParametricSurface()) {
+          std::vector<std::uint32_t> all;
+          eval::each_surface_root(*sf, [&](std::uint32_t o) { all.push_back(o); });
+          if (!all.empty()) {
             // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
             // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
             // instants, and each frame's record is its own.
-            const auto* by = sf->color_by();
-            const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
-            const auto& leaves = p.kernel.leaves;
+            const auto& leaves = p.surface ? p.kernel.leaves : p.bend_kernel.leaves;
             // What a shader makes is the frame's own too, whatever the shader is given.
             time = p.kernel.made() || (std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all));
           }
@@ -170,7 +170,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
       const eval::NodePrep::RowsPrep* made = p.by_rows();
-      if (!own.of(rows->outputs) || (!(made && (by_time(made->places) || by_time(made->looks))) && times.of(rows->outputs, changes)))
+      if (made && ((made->places && made->places->plan.made) || (made->looks && made->looks->plan.made))) continue;
+      if (!own.of(rows->outputs) || (!(made && (by_time(made->places) || by_time(made->looks) || (p.copies && p.copies->forms && by_time(p.copies->forms->values)))) && times.of(rows->outputs, changes)))
         keep(geometry_at(i), changes);
     }
   }
@@ -589,6 +590,24 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
         (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
       own[e_.order[s].node].push_back(s);
+  // What is painted onto a surface that may let light through stops some of it.
+  const auto lets_by = [&](std::uint32_t i) {
+    if (e_.nodes[i].lets_through || std::ranges::any_of(e_.nodes[i].maps, thins)) return true;
+    for (std::int32_t m = std::int32_t(i); m >= 0; m = e_.nodes[std::size_t(m)].parent) {
+      const eval::NodePrep& p = e_.nodes[std::size_t(m)];
+      if (const std::size_t k = std::size_t(P::Opacity); p.track[k] >= 0 || p.base[k].program || (p.base.states(k) && p.base[k].values[0] < 1)) return true;
+    }
+    return false;
+  };
+  std::map<std::uint32_t, std::vector<std::uint32_t>> looks;
+  for (const auto& mark : e_.marks) looks[mark.node];
+  if (!looks.empty())
+    for (std::uint32_t s : ever_)
+      if (const auto at = looks.find(e_.order[s].node); at != looks.end()) at->second.push_back(s);
+      else if (const eval::EvalStep& step = e_.order[s]; e_.nodes[step.node].holds_mark && step.kind == Kind::Property && step.property == P::PaintRank)
+        for (auto& [node, own_steps] : looks)  // which lies over which, by what holds them
+          for (std::int32_t up = e_.nodes[node].parent; up >= 0; up = e_.nodes[std::size_t(up)].parent)
+            if (std::uint32_t(up) == step.node) own_steps.push_back(s);
   // Surfaces that bound one body together have its cut faces from all of them, by the first.
   std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
   for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
@@ -603,6 +622,11 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     stack = own[nodes[n]];
     const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
     for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
+    for (const std::uint32_t m : lets_by(nodes[n]) ? std::span<const std::uint32_t>(e_.nodes[nodes[n]].marks) : std::span<const std::uint32_t>()) {
+      const auto& of = looks[e_.marks[m].node];
+      stack.insert(stack.end(), of.begin(), of.end());
+      if (const std::uint32_t over = e_.marks[m].copies; over != eval::kNone) stack.insert(stack.end(), own[over].begin(), own[over].end());
+    }
     if (!own_cuts.empty() && !bodies.empty()) {
       const std::uint32_t with = e_.nodes[nodes[n]].body_with;
       if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())

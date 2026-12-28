@@ -94,7 +94,7 @@ float4 flatLight(Flat f, out bool sent) {
 #endif
 #ifdef VIEW_AIR
     AirHead* air = viewAir();
-    v.rgb = airOnShown(air, airSum(air, float2(f.pixel) + 0.5, airDistance(air, f.z.x))).over(v.rgb, v.a);
+    v.rgb = airOnShown(air, airSum(air, float2(f.pixel) + 0.5, airDistance(air, f.z.x), true, float4(airLean(air, f.z.x, f.z.yz), 0.0, 0.0))).over(v.rgb, v.a);
 #endif
     return v;
 }

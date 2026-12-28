@@ -736,7 +736,7 @@ JobReply painted(const JobRequest& q) {
       if (e.of_mixed) throw;
       if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
       refused = e.what();
-      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "; " + what);
+      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "  The fallback renderer cannot take over because " + what);
       std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
     }
   try {

@@ -444,7 +444,7 @@ class MaterialTiles : public ::testing::Test {
     }
     graph::GraphBuilder b(*registry_);
     std::vector<graph::Input> values;
-    for (const auto& w : rows::works_of(*frame_->description->scene3)) values.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
+    for (const auto& w : rows::works_of(*frame_->description->scene3)) values.push_back(graph::Input::of(rows::add(b, *w)));
     const graph::NodeRef list = b.add(kGiven, {});
     const graph::NodeRef answers = materials::add_tiles(b, *frame_->description, list, values, {}, placed(b), room ? room : asked_->texels);
     b.picture(b.add(kRead, {}, {{graph::Input::of(answers)}}));
