@@ -201,7 +201,7 @@ class Meter:
 
     def __init__(self, light):
         self.gives, self.asked, self.built, self.client, self.package_hash = light, [], [], None, ""
-        self.look = self.moving_places = self.edges = self.light = ""  # a Runner's flags
+        self.look = self.moving_places = self.edges = self.light = self.blur_views = ""  # a Runner's flags
         self.shutter = (180, 0)
 
     def _settings(self, *a, **k):

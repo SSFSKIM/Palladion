@@ -180,6 +180,8 @@ struct Scene {
   bool matte = false;  // no surface mirrors much
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
   bool air = false;  // a glow, a cloud and a mist, of scene light and as it is shown
+  bool unmirrored = false;  // every surface stands as it was made, so that a raster may leave out faces (raster_step.h)
+  bool mirrored_aside = false;  // one out of sight does not
   const std::function<void(scene::Draw3&)>* dress = nullptr;  // done to each lit draw
 };
 
@@ -229,6 +231,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
                        float mirror = 1, bool translucent = false, bool glass = false) {
     scene::Draw3 d;
+    if (scene.unmirrored) mirror = std::abs(mirror);
     const float c = std::cos(turn) * size, s = std::sin(turn) * size;
     d.mesh = mesh;
     d.model = {scene::Mat4{mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
@@ -311,6 +314,13 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     put(meshes.cube, out * std::cos(a), out * std::sin(a), 2.5f + .3f * std::sin(5 * a), 2.2f - 1.8f * float(k / 3 * 3) / float(scene.pile), a, k % 2,
         {.3f + .2f * std::sin(a), .5f, .5f + .4f * std::cos(a), k % 11 == 7 ? 1.f : .02f + .01f * float(k % 7)}, 1, true);
   }
+  if (scene.mirrored_aside) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    d.model = {scene::Mat4{-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -60, 1}};
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    b.draw3(d);
+  }
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -391,6 +401,7 @@ struct Frame {
   std::shared_ptr<const regions::FrameContext> data;
   std::unique_ptr<LocalResolver> resolver;
   LocalCapacityTable capacities;
+  std::map<CapacityId, std::uint64_t> demands;  // of this frame, by the attempts before
   InstanceContext ctx;
   tail_control::Pick pick;
   Instantiated inst;
@@ -528,6 +539,7 @@ inline void try_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapsh
   f.ctx.preset = &*f.preset;
   f.ctx.resolver = f.resolver.get();
   f.ctx.capacities = &f.capacities;
+  f.ctx.demands = f.demands;
   f.ctx.pipelines = pl;
   f.ctx.device = &d;
   f.ctx.frame = f.data->context();
@@ -566,7 +578,11 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : verdict.demands)
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
+            if (demands) {
+              const CapacityId& of = f.inst.instance->capacities.at(i);
+              demands->emplace_back(of.role, demand), f.capacities.learn(of, demand);
+              f.demands[of] = std::max(f.demands[of], demand);
+            }
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)

@@ -25,8 +25,9 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
-  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
-  bool tile_layers = false;
+  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory), where the frame fits it: whole
+  // videos on an M2 Pro mostly took 0.2 to 0.8 of the time that they take with lists in device memory, which draw the others.
+  bool tile_layers = true;
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
@@ -43,7 +44,7 @@ struct Parts {
   bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;
-  // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
+  // And with rays, those that one with TodayRoots::sums asks for: all of the light, followed to its end.
   bool traced = false;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
@@ -101,7 +102,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistryS
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too. `middle`: Parts::middle.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&, bool middle = false);
-// The registry with the nodes that a source with TodayRoots::samples asks for (Parts::traced). Of one without rays: null.
+// The registry with the nodes that a source with TodayRoots::sums asks for (Parts::traced). Of one without rays: null.
 std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw

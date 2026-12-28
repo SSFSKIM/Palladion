@@ -1555,11 +1555,12 @@ struct Asked {
   bool ids = false, picture = true;
   OverlayStores kept = {};
   bool measured = false;
+  bool one_view = false;  // of a shutter's steps
 };
 std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<const scene::OpenedScene> scene,
                                                               std::vector<std::int64_t> frames, const Asked& o = {}) {
   Parts parts;
-  parts.overlay = o.overlay;
+  parts.overlay = o.overlay, parts.two_views = parts.middle = o.one_view;
   auto registry = make_registry(o.cls, parts);
   if (scene->may_finish()) registry = add_finish(*registry);
   if (o.measured) registry = add_meter(*registry);
@@ -1573,7 +1574,7 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   auto store = engine->residents();
   const auto count = std::uint32_t(frames.size());
   graph::TodayRoots roots{.ids = o.ids, .ids_alone = o.ids && !o.picture};
-  roots.measured = o.measured;
+  roots.measured = o.measured, roots.two_views = o.one_view;
   if (o.picture) roots.outputs = {graph::OutputKind::Rgba8};
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store, std::move(roots), ViewBounds::Whole,
@@ -1686,6 +1687,42 @@ TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) 
           }
         }
       }
+}
+
+// A view whose edges are cleaned keeps beside a pixel's light what it shows besides, as the frame's look has it. The glow takes that by the frame's
+// exposure: judged without it, dim edges of a film under lamps shone like lamps.
+TEST_F(PackageTest, AViewsEdgesAreJudgedByTheFramesExposure) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  const auto span = p.frames(8);
+  p.t().root = span;
+  const auto view = p.group();
+  p.pkg->composition->view_group = view;
+  p.camera();
+  const auto n = p.mesh(0);
+  p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::SceneReferred;
+  p.tween(n, P::Translation, span, constant({0, 0, 0}), constant({1, 0, 0}));
+  p.light(0, schema::LightKind::Directional);
+  const auto f = p.picture_finish({});
+  p.base(f, P::Exposure, constant({-1})), p.base(f, P::Halation, constant({.1}));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  for (const bool one : {false, true}) {
+    const auto frame = described(scene, {3}, {.steps = one ? 8u : 1u, .one_view = one});
+    ASSERT_TRUE(frame[0]->graph);
+    std::size_t cleaned = 0;
+    for (const graph::Node& node : frame[0]->graph->nodes()) {
+      if (!view3d::cleans(node.kind->id)) continue;
+      ++cleaned;
+      EXPECT_EQ(node.kind->id, one ? view3d::kWideLitClean : view3d::kLitClean);
+      EXPECT_EQ(graph::look_exposure(node.params.back().u), .5f);
+    }
+    EXPECT_EQ(cleaned, 1u) << (one ? "one view" : "a sharp frame");
+  }
 }
 
 // Under a finish an overlay holds light above white. What a draw paints with, a blurred picture or a kept part, holds none: a
