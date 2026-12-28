@@ -227,6 +227,7 @@ def is_as_drawn(frame: dict, way: Way, part: str, stance) -> None:
         assert np.linalg.norm(points - corner, axis=1).min() < 3e-4, (part, n, corner)
 
 
+@pytest.mark.memory
 @pytest.mark.parametrize("name", WAYS)
 def test_declared_so_and_played_in_every_way(pld_ir, tmp_path, name) -> None:  # noqa: F811
     way = WAYS[name]()

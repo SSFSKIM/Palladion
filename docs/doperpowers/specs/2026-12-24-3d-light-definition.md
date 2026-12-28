@@ -176,6 +176,15 @@ Along a direction `l` of the mirrored part, `mirrored · B(v)`, comes the light 
 - *At any roughness:* wide lobes mirror their neighbours as polished ones do. Where the engine fades this out as the lobe widens, and where it leaves out cards and densities, that is an approximation whose size the exact picture states.
 - The lamps' own highlights at `x` stay as they are, by what is in the lamps' way.
 
+**How the engine draws it** (`shaders/view3d/mirror.slang`; an approximation by the rule above, and nothing here binds).
+
+- **Light that is kept for a frame** (`shaders/view3d/cells.slang`). What a ray meets isn't lit for that ray. The place is a cell: a thing, the way its side faces, and where on it, in steps as wide as the ray's lobe is there. All rays mark their cells first, each cell is lit once, by the marking place of the highest rank, and then the rays read. So what thousands of rays meet costs one lighting, it is the same light for all of them, and a frame's bytes don't depend on which ray came first.
+- **A lobe wider than a mirror's** (`α` from .012 up): rays of the lobe at one place in 2 × 2 pixels at 1080p and in 4 × 4 at 4K, shared with the places about it and with other frames; each pixel takes its own of those by its own normal and colour.
+- **A mirror's pixel, and one for which no place stands**, sees for itself. It sends eight rays (four at 4K) from the same eight places in the pixel as every other, so that an edge in a mirror is as even as those places are. What they meet, see-through things on the way included, is sorted into four things at most, each by whose it is and which way it faces, with its part of the pixel. The light of each, over the thing's own colour, is evened among the pixels that mirror the same thing in nearly the same place; then the pixel puts its things together again by its own eight rays. So a picture on a thing and an edge of it stay as sharp as they are seen, and only light is shared.
+- **A chain of mirrors** is followed over two things in a film and up to eight in a still picture; the last one mirrors the mean of what arrives at its place. That mean is too bright inside a small dark box and too dark where sun is sent on inside one.
+- **How far rays go up in width**: every pixel asks in full up to `α` .15, and less from there to .3 for a metal and .25 for a plain thing, past which the light from all round is taken as far as the place is open, and nothing that stands beside the surface is mirrored in it. Against pictures with all the light, rays at every width bring a wall in a corner from 1.7 codes off to .6 and a desk from 2.9 to 2.2, for 3 to 9 ms of a blurred 1080p frame; they are one number in `mirror.cpp` (`kEvery`), off until that costs less.
+- A plain thing alone in a scene asks for none, and `--light quick` draws none at all.
+
 ## All the light
 
 The rules above say what the engine is to draw. Where they stand in for light that surfaces throw on one another (the fill, what a sky sends on, the end of a mirrored chain), a picture exact by them proves the drawing and not the rule. So the exact renderer also draws a frame with **all the light**, the measure of these rules (2026-12-25; the automatic fill had been two to three times too strong and too grey, and nothing said so).
@@ -292,7 +301,7 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 
 *What the engine draws faster:* it finds what arrives for the nearest see-through surface of a pixel, and gives the far side of the same thing that times `1 − opacity` (a lamp that stands in the thing: whole). Pane and ball are then within a code of the exact picture (they were up to 6 and 17 codes too light). At every other see-through surface all of the light arrives. So a second pane of opacity .35 behind a first is up to 21 codes too light where the first shades it, and a shell of two walls of .35 up to 42, since three of its four surfaces have more in their way than the engine counts.
 
-## Clear things that bend light (`clear`; coming, 53rd)
+## Clear things that bend light (`clear`)
 
 *(From `Palladion-advisor`'s study 14 of the 3D picture, 2026-12-26; its agent builds the engine's form on `c12/clear-solids`. No picture is judged by this yet.)* Glass, water, ice, gems, amber: a closed thing that is seen into, and that light goes through straight between its faces. It is neither a see-through surface, which bends nothing, nor a body that light wanders in.
 
@@ -343,6 +352,10 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 | 2.42 | .21254 | .86554 | .19931 | .27049 | .46184 | 1 | .30504 |
 
 **What the engine's first form leaves out,** to be stated with its error against the above: a lamp's rays are asked straight, so a clear thing blocks a lamp that stands outside it as an opaque one does, and its thrown light is worked out by itself and laid on; for a lamp that stands within, the clear thing is a veil of its mean share and colour, unbent, with no shadow of its own; to the sky and to the measured fill it is such a veil too; and the measured fill doesn't count thrown light yet.
+
+*What isn't seen in it yet:* lines, drawings and text that stand in space, and what is itself see-through; they end at its edge, and a `thin` one shows them. A thing with holes or cuts is seen whole. Mirrors see it as opaque. Of a sky that is a picture it shows, straight on, what the view shows, and past the view's edge the sky's three colours. `--light all` refuses it.
+
+*Known faults of the engine's form* (an L4's pictures of 1280 × 720 against 1,024 ways a pixel; codes of 255; 2026-12-27): a wall seen through the water of a glass is 7.5 codes too light; a dull ball's rim, seen almost along itself, up to 18 over 8 pixels; and a white line in space that passes before a glass has hard, stepped edges over about 40 pixels of it, also where the glass itself is drawn with 1,024 ways, so the cause isn't in what is seen through it. Over a whole tumbler it is 1.7 codes too light on the mean, and by 4 × 4 pixels 8.8 off.
 
 ## Light and mist in the air
 

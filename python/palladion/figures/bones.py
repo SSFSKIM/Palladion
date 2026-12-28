@@ -4,6 +4,7 @@
 "bone|prop:name": ...}`. What comes back has `matrix[bone]` (n x 4 x 4 in the rig's space), `pieces[bone]` of a curved bone, and the
 numbers that drivers gave. This is the slow, plain form: what the engine's own evaluator is held against."""
 import ast
+import functools
 import math
 import re
 
@@ -743,6 +744,21 @@ class State:
         C, m = np.stack([np.zeros((n, 3)), h1, end + h2, end], 1), c["segments"]
         out = _pieces(C.reshape(n, 12), s1, s2, r1, r2, np.ones((n, 3)) if own is None else own, m)
         return np.stack([_as_matrix(out[:, 12 * i:12 * i + 12]) for i in range(m + 1)], 1)
+
+
+class Row(State):
+    """One moment of a state of several, which works out for all of them what is asked of it."""
+
+    def __init__(self, whole: State, k: int):
+        self.rig, self.n, self.whole, self.k = whole.rig, 1, whole, k
+        self.said, self._been, self._busy = {c: v[k:k + 1] for c, v in whole.said.items()}, {}, []
+
+    def _of(self, x):
+        return x[self.k:self.k + 1] if isinstance(x, np.ndarray) else tuple(map(self._of, x)) if isinstance(x, tuple) else {n: self._of(v) for n, v in x.items()} if isinstance(x, dict) else x
+
+
+for _asked in ("driven", "influence", "channels", "_parent", "local", "matrix", "tail", "pieces"):
+    setattr(Row, _asked, functools.partialmethod(lambda self, name, *a, **k: self._of(getattr(self.whole, name)(*a, **k)), _asked))
 
 
 def _as_matrix(x):

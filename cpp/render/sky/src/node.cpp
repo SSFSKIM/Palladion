@@ -406,7 +406,7 @@ void record(RecordContext& c) {
   } p;
   const auto bytes_of = [&](const SlotRef& at) -> A {
     const U u = find(at);
-    return u < c.tmpl.uses.size() ? c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + u].slot].bytes : 0;
+    return u < c.tmpl.uses.size() ? c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[u].at(0)].slot].bytes : 0;
   };
   std::memset(&p, 0, sizeof p);
   std::size_t bytes = 0;
@@ -579,7 +579,7 @@ U divide_of(const ResolvedPreset& p, const char* kind) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.veils = true, .only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
@@ -591,7 +591,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.veils = true, .bytes = bytes}));
   return out;
 }
 
