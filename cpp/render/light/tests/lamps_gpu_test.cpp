@@ -406,8 +406,9 @@ TEST_F(LampsGpu, AStripIsMirroredAsItIsAtFlatAngles) {
             is += want[j], off += e, most = std::abs(e) > std::abs(most) ? e : most;
           }
           std::printf(" | %4.0f %+4.0f %+4.0f", 1e3 * is / each, 100 * off / is, 100 * most / (is / each));
-          // What is less than this of a lamp isn't seen beside the matte part, which plastic has.
-          const double by = std::max(is / each, metal ? .0004 : .003);
+          // What is less than this of a lamp isn't seen beside the matte part, which plastic has; and the integral by ways that the
+          // highlight sends has few for what lies far beside a narrow one.
+          const double by = std::max(is / each, metal && rough > .3 ? .0004 : .006);
           if (rough < .2 || angle > 85) continue;
           EXPECT_LT(std::abs(off / each), .06 * by) << place << " " << rough << " " << angle;
           EXPECT_LT(std::abs(most), .2 * by) << place << " " << rough << " " << angle;
