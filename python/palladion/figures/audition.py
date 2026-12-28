@@ -20,7 +20,7 @@ BODY = ("hips", "chest", "neck", "head", "shoulder", "arm", "forearm", "hand", "
 PLACES = ("mouth", "chin", "forehead", "left cheek", "right cheek", "left ear", "right ear", "chest", "belly", "left hip", "right hip", "nape")
 MOUTHS = ("mouth", "muzzle", "nose", "bill", "beak")
 DEAD = .004        # of the face's width: a word of the face that moves its skin by less is not seen
-LARGE = 30e6       # bytes of its files together
+LARGE = 70e6       # bytes of its files together, as the library takes them
 TORN, SHUT = 2.6, .3  # how many times as long an edge becomes that is drawn out like gum, or as short as one that folds in
 
 
