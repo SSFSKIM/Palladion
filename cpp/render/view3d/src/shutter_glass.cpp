@@ -77,7 +77,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   std::ranges::copy(glass_step::slots(), std::back_inserter(f.slots));
   using enum gpu::SlotKind;
   using enum gpu::Memory;
-  f.slots.insert(f.slots.end(), {{"layer"}, {"motions", Bytes, Stream}, {"ways"}, {"kept.initial", Bytes, Stream}, {"kept"}, {"kept.report", Bytes, Readback}});
+  f.slots.insert(f.slots.end(), {{"layer"}, {"motions", Bytes, Stream}, {"ways"}, {"kept.initial", Bytes, Stream}, {"kept"}, {"kept.report", Bytes, Readback}, {"kept.tiles"}});
   f.capacities = glass_step::capacities();
   if (f.capacities.size() != kKeptWords) throw std::logic_error("shutter glass: the capacities' numbers");
   f.capacities.push_back("kept");
