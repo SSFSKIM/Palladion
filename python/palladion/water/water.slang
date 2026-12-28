@@ -237,6 +237,7 @@ struct Folded {
     float4 squeeze_lost[8]; // what copies halved 0 to 7 times have lost of the squeeze's variance
     float4 foam;            // where it begins, how soft, how long it stays (s), the size of its cells (m)
     float2 clock;           // seconds since the newest moment, seconds between two
+    float along;            // how far the waves asked for by hand (the fourth tile) run along the others' way: the cosine's square
 
     // Where a place lies in tile i, `width` wide.
     struct Place {
@@ -277,12 +278,20 @@ struct Folded {
         }
         const float soft = sqrt(foam.y * foam.y + lost) * 1.6;
         float4 room[kFours];
-        [ForceUnroll] for (int k = 0; k < kFours; ++k) room[k] = 1.0;
-        [ForceUnroll] for (int i = 0; i < kFolding; ++i) {
+        [ForceUnroll] for (int k = 0; k < kFours; ++k) room[k] = 0.0;
+        [ForceUnroll] for (int i = 0; i < kFolding - 1; ++i) {
             const Place at = place(i, x, width);
             if (at.size > 0)
                 [ForceUnroll] for (int k = 0; k < kFours; ++k) room[k] += squeezed(at, k);
         }
+        // A wave asked for by hand may run aslant to the others: the way on which the two together draw the water in the most.
+        const Place asked = place(kFolding - 1, x, width);
+        if (asked.size > 0)
+            [ForceUnroll] for (int k = 0; k < kFours; ++k) {
+                const float4 a = room[k], b = squeezed(asked, k);
+                room[k] = 0.5 * (a + b) - sqrt(max(0.25 * (a - b) * (a - b) + along * a * b, 0.0));
+            }
+        [ForceUnroll] for (int k = 0; k < kFours; ++k) room[k] += 1.0;
         // Between two moments the curve below goes under both by up to a ninth of what the four about them differ by.
         const float4 low = min(min(room[0], room[1]), min(room[2], room[3])), high = max(max(room[0], room[1]), max(room[2], room[3]));
         const float least = min(min(low.x, low.y), min(low.z, low.w)), most = max(max(high.x, high.y), max(high.z, high.w));
@@ -492,6 +501,8 @@ struct Water : ISurfaceMaterial {
             f.past = p.past; f.even = p.even; f.squeeze_lost = p.squeeze_lost; f.foam = p.foam; f.clock = p.clock;
             f.lengths = float4(p.lengths[0], p.lengths[1], p.lengths[2], p.lengths[4]);
             f.turns = { p.turns[0], p.turns[1], p.turns[2], p.turns[4] };
+            const float along = dot(p.turns[4], p.wind);
+            f.along = along * along / max(dot(p.wind, p.wind), 1e-6);
             o.covered = f.at(x, max(narrow, 0.35 * wide));
         }
         const float2 q = float2(dot(x, p.wind), dot(x, float2(-p.wind.y, p.wind.x)));
