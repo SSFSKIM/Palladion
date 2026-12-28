@@ -167,15 +167,13 @@ One node, `engine.world_light`, makes **a light picture for each lit run**, on t
 | the room's drawn world by day, every blurred copy made | 10.6 | 30.7 |
 | the same, lit | 14.4, added up | 36.9 |
 
-(The first figures given out, 5.1 and 11.1 ms, were of a lamp that stood half a unit too near the viewer by a fault, since mended: the bench then shaded the cat and more of the floor.)
-
 What it says:
 
 - **Light alone is nothing:** .02 ms at 1080p. That is what the first word to the owner, "under 1 ms", is true of.
 - **Shadows cost what `world_light.inside` costs,** the pixels of tiles in which a shadow's edge lies. By reading the code: each of them asks every caster of the scene for every lamp, and again for every piece of the lamp. The tile has just found out which of them lie before it. Handing that on, a list for each tile and lamp, is the first thing to do next; expected to bring it to about 1 ms at 1080p, not measured.
 - *Blurred layers whose light changes are copied again* (gather, light and tiles of the lens): in this room as many as a camera that goes ahead has made again without any light.
 
-**In motion** (`--swing`, 8 s at 1080p, every frame's light made anew): the edge of the bench's shadow goes over the boards evenly, the moth's shadow crosses the ceiling without a jump, no grid shows and no surface flashes. To look into: the short dark at the mug's foot comes and goes within a frame or two as the lamp passes over its plane (4.6 to 4.9 s); whether that is the light or what a card must do there isn't known.
+**In motion** (`--swing`, 8 s at 1080p, every frame's light made anew): the edge of the bench's shadow goes over the boards evenly, the moth's shadow crosses the ceiling without a jump, no grid shows and no surface flashes. *A limit:* the short dark at the mug's foot comes and goes within a frame or two as the lamp crosses its plane (4.6 to 4.9 s). Likely, and not proven, because a flat card has no shadow of a thickness there, as the lamp's foot has none; to be looked at with the forms.
 
 **What still differs from the directed still, and why:**
 
