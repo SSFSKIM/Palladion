@@ -16,10 +16,14 @@ static const uint kAreaFifth = 4u, kAreaPlaces = 5u;
 // samples the first of them that sees the same surface, two each; the sample nearest to what none sees; and that mark.
 static const uint kAreaGap = 7u, kAreaNearest = 8u, kHasGap = 1u << 10u;
 // And whose each light is, for whoever takes one to where its surface was at another moment: of the four samples the draw they see, and one,
-// or 0 for what lies behind all; the raster's depth there; and both of the fifth light, in the middle of its places.
-static const uint kAreaDraws = 8u, kAreaDepths = 9u, kAreaFifthOf = 10u;
-// While it is made: which of its samples' surfaces has most, and which lights have been lent (view3d/edges_pixel.slang, `list`).
-static const uint kAreaLargest = 11u, kAreaLent = 11u;
+// or 0 for what lies behind all; the raster's depth there; and both of the fifth light, in the middle of its places. That light may be of two
+// surfaces that lie far apart, a wire and the lamp behind it: then `kAreaAlone` has the light of the darker one, in their form, and the third and
+// the fourth of `kAreaFifthOf` its draw and depth; the word of bits says from kAreaAloneHas on how many of the 64 places it has. The rest is the other's.
+static const uint kAreaDraws = 8u, kAreaDepths = 9u, kAreaFifthOf = 10u, kAreaAlone = 11u, kAreaAloneHas = 11u;
+// While it is made: which of its samples' surfaces has most, which of what none sees goes with the second of the two, five bits; and which lights
+// have been lent (view3d/edges_pixel.slang, `list`).
+static const uint kAreaLargest = 11u, kAreaSecond = 13u, kAreaLent = 11u;
+uint placesAlone(uint4* record) { return record[kAreaGap].w >> kAreaAloneHas & 127u; }
 
 struct AreaShares {
     float4 own;    // of the four samples

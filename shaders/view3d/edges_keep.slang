@@ -49,7 +49,8 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 
     // What was lent, as one light.
     const uint n[5] = { told.x & 255u, told.x >> 16u & 255u, told.x >> 24u, told.y, told.x >> 8u & 255u };
-    Parts mean = { float4(0), float4(0) }, fifth = { float4(0), float4(0) };
+    Parts mean = { float4(0), float4(0) }, fifth = { float4(0), float4(0) }, two[2] = { { float4(0), float4(0) }, { float4(0), float4(0) } };
+    uint has[2] = { 0u, 0u };
     bool sent = false;
     uint given = 0u;
     float near = 0.0;  // of a view that leaves the air out: its lights keep how near their things are in C's place, and so does the fifth
@@ -57,6 +58,7 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if ((known >> k & 1u) == 0u) continue;
         const Parts v = partsOfWords(lights[k]);
         sent = sent || abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0;
+        [ForceUnroll] for (uint j = 0; j < 2; ++j) if ((told.w >> (kAreaSecond + k) & 1u) == j) gather(two[j], v, float(n[k])), has[j] += n[k];
         gather(fifth, v, float(n[k])), given += n[k], near += float(n[k]) * unpackHalf2(lights[k].w).y;
     }
     fifth.ow /= float(max(given, 1u)), fifth.s /= float(max(given, 1u)), near /= float(max(given, 1u));
@@ -108,6 +110,18 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     raiseLight(g.store, uint2(p), g.frame->width, bright);
     record[kAreaPlaces] = places[0], record[kAreaPlaces + 1u] = places[1];
-    record[kAreaGap] = uint4(asuint(gap), (told.w & 1023u) | (bareLight() ? 0u : kHasGap)), record[kAreaLent] = 0u;
+    // The two of the fifth light that lie apart: the darker one's stands by itself, for of the sum the little that is its own couldn't be told.
+    uint alone = 0u;
+    uint4 dark = 0u;
+    if (has[0] != 0u && has[1] != 0u) {
+        [ForceUnroll] for (uint j = 0; j < 2; ++j) two[j].ow /= float(has[j]), two[j].s /= float(has[j]);
+        const bool first = lightLuminance(two[0].s.rgb) + lightLuminance(two[0].ow.rgb) < lightLuminance(two[1].s.rgb) + lightLuminance(two[1].ow.rgb);
+        Parts it = two[1];
+        if (first) it = two[0];
+        dark = uint4(packHalf2(it.ow.r, it.ow.g), packHalf2(it.ow.b, it.ow.w), packHalf2(it.s.r, it.s.g), packHalf2(it.s.b, 0.0));
+        alone = clamp(uint(64.0 * areas.fifth * float(first ? has[0] : has[1]) / float(given) + 0.5), 1u, 63u);
+        if (first) record[kAreaFifthOf] = record[kAreaFifthOf].zwxy;
+    }
+    record[kAreaGap] = uint4(asuint(gap), (told.w & 1023u) | (bareLight() ? 0u : kHasGap) | alone << kAreaAloneHas), record[kAreaAlone] = dark;
     g.ow.Store(p, ow), g.s.Store(p, s4), g.edge.Store(p, (its.base / 16u + 1u) | kByArea);
 }

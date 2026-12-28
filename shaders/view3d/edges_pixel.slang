@@ -267,9 +267,9 @@ void list(int2 p, Laid a, Own own, Whose to, uint base, uint n, uint m) {
     const bool refused = bumpRefused(base);  // the frame is drawn again
     if (n < g.frame->pixels) keptOf(g.kept)[n] = { where, base };
     uint4* record = (uint4*)(g.store + (refused ? 0u : base));
-    uint most = 0u, k = 0u;
+    uint most = 0u, k = 0u, second = 0u;
     uint4 counts = 0u;
-    uint2 fifth = 0u;
+    uint2 of_[5] = { uint2(0u), uint2(0u), uint2(0u), uint2(0u), uint2(0u) }, fifth = 0u, other = 0u;  // of each its draw and one, and its depth
     [loop] for (uint left = to.borrows; left != 0u; left &= left - 1u, ++k) {
         const uint of = firstbitlow(left);
         Slot its = {};
@@ -278,8 +278,10 @@ void list(int2 p, Laid a, Own own, Whose to, uint base, uint n, uint m) {
         const uint its_ = count2(its.places);
         if (k < 4u) counts[k] = its_;
         else counts.x |= its_ << 8u;
-        if (its_ > most) most = its_, fifth = uint2(its.draw + 1u, of == kSlots ? 0u : asuint(depthAt(its.z, middleOf(its.places)))), to.bits = (to.bits & ~(3u << kAreaNearest)) | nearestTo(its.places) << kAreaNearest;
         const float2 middle = middleOf(its.places);
+        const uint2 whose_ = uint2(its.draw + 1u, of == kSlots ? 0u : asuint(depthAt(its.z, middle)));
+        [ForceUnroll] for (uint j = 0; j < 5u; ++j) if (j == k) of_[j] = whose_;
+        if (its_ > most) most = its_, fifth = whose_, to.bits = (to.bits & ~(3u << kAreaNearest)) | nearestTo(its.places) << kAreaNearest;
         uint same = 0u;
         float least = 1e9;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -289,11 +291,16 @@ void list(int2 p, Laid a, Own own, Whose to, uint base, uint n, uint m) {
         if (m + k < g.frame->pixels) borrowsOf(g.borrows)[m + k] = { its.places, where, its.id, its.z, its.draw, its.way, base, k, same };
     }
     if (refused) return;
+    // Which of them lie nearer to the one that is farthest from the largest than to that.
+    float far = 0.0;
+    [ForceUnroll] for (uint j = 0; j < 5u; ++j) if (j < k && abs(asfloat(of_[j].y) - asfloat(fifth.y)) > far) far = abs(asfloat(of_[j].y) - asfloat(fifth.y)), other = of_[j];
+    if (far > 0.0) [ForceUnroll] for (uint j = 0; j < 5u; ++j) if (j < k && abs(asfloat(of_[j].y) - asfloat(other.y)) < abs(asfloat(of_[j].y) - asfloat(fifth.y))) second |= 1u << j;
+    to.bits |= second << kAreaSecond;
     record[kAreaPlaces] = to.places[0], record[kAreaPlaces + 1u] = to.places[1];
     record[kAreaGap] = uint4(counts.x | counts.y << 16u | counts.z << 24u, counts.w, 0u, to.bits);  // for csKeep, which has the lights then
     record[kAreaDraws] = uint4(own.draw[0], own.draw[1], own.draw[2], own.draw[3]) + 1u;
     record[kAreaDepths] = asuint(float4(own.z[0], own.z[1], own.z[2], own.z[3]));
-    record[kAreaFifthOf] = uint4(fifth, 0u, 0u), record[kAreaLent] = 0u;
+    record[kAreaFifthOf] = uint4(fifth, other), record[kAreaLent] = 0u;
 }
 
 #ifndef EDGES_CROWDED

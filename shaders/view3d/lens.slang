@@ -316,7 +316,7 @@ bool goAlike(uint a, uint b, float2 at, float disc) {
 }
 // One of a pixel's surfaces, and how much of the pixel it has.
 struct Piece { float3 light; float4 drawn; float disc, much; uint set; bool first; };
-void insert(inout Piece its[5], inout uint n, Piece x) {  // the nearest first
+void insert(inout Piece its[6], inout uint n, Piece x) {  // the nearest first
     uint to = n++;
     for (; to > 0u && its[to - 1u].disc < x.disc; --to) its[to] = its[to - 1u];
     its[to] = x;
@@ -357,31 +357,32 @@ bool take<let shown : bool, let rest : bool>(uint3 i) {
     if (!rest) return false;
     // Several surfaces, or one and nothing beside it: each with its samples' own light, or with the light and the area that the view's cleaned edges
     // give it, the nearest first.
-    Piece its[5] = {};
+    Piece its[6] = {};
     uint left = 15u, n = 0u;
     if (cleaned) {
         uint4* record = r->store + 4u * ((edge & ~kByArea) - 1u);
         const AreaShares areas = areaShares(record);
         const uint first = drawIn(r->chunks, s.y) + 1u;
         const uint4 draws = record[kAreaDraws], depths = record[kAreaDepths], fifth = record[kAreaFifthOf];
-        for (uint j = 0; j < 5u; ++j) {  // the surfaces that its samples see, each once, and what none of them sees
-            if (j < 4u && (areas.surface >> (2u * j) & 3u) != j) continue;
-            const uint draw = j < 4u ? draws[j] : fifth.x;
+        const float alone = min(float(placesAlone(record)) / 64.0, areas.fifth);
+        for (uint j = 0; j < 6u; ++j) {  // the surfaces that its samples see, each once, and what none of them sees, which may be of two
+            if (j < 4u ? (areas.surface >> (2u * j) & 3u) != j : j == 5u && alone <= 0.0) continue;
+            const uint draw = j < 4u ? draws[j] : j == 4u ? fifth.x : fifth.z;
             Piece x;
-            x.disc = draw == 0u ? nothing : lens()->middle.x * asfloat(j < 4u ? depths[j] : fifth.y) + lens()->middle.y;
+            x.disc = draw == 0u ? nothing : lens()->middle.x * asfloat(j < 4u ? depths[j] : j == 4u ? fifth.y : fifth.w) + lens()->middle.y;
             x.much = 0.0; x.first = draw == first;
             x.light = 0.0;
             x.drawn = 0.0;
-            for (uint b = j; b < 5u; ++b) {
-                if (j < 4u ? b == 4u || (areas.surface >> (2u * b) & 3u) != j : b != 4u) continue;
-                const float w = b < 4u ? areas.own[b] : areas.fifth;
-                const uint4 v = record[b];
+            for (uint b = j; b < 6u; ++b) {
+                if (j < 4u ? b > 3u || (areas.surface >> (2u * b) & 3u) != j : b == 5u && alone <= 0.0) continue;
+                const float w = b < 4u ? areas.own[b] : b == 4u ? areas.fifth : j == 5u ? alone : -alone;
+                const uint4 v = record[b < 5u ? b : kAreaAlone];
                 x.much += w;
                 x.light += float3(unpackHalf2(v.z), unpackHalf2(v.w).x) * w;
                 if (shown) x.drawn += drawnOf(float4(unpackHalf2(v.x), unpackHalf2(v.y))) * w;
             }
             if (x.much <= 0.004) continue;
-            x.light /= x.much; x.drawn /= x.much;
+            x.light = max(x.light, 0.0) / x.much; x.drawn = max(x.drawn, 0.0) / x.much;
             if (x.first) x.light = max(x.light + more_, 0.0);
             x.set = draw == 0u ? kNothing : setsOf(r->posed)[draw - 1u];
             insert(its, n, x);
@@ -1403,40 +1404,46 @@ float4 lightOf<let step : uint, let shown : bool>(bool near, float c, float2 at,
     if (draws_) drawn = r->near.Load(q + below()) / max(n.a, 1e-3);
     return float4(n.rgb / max(n.a, 1e-3), 1.0);
 }
-// How much of a pixel is covered by what is nearer than that.
-bool coverAt(In4 discs, int3 at, float nearer, out float much) {
-    const float4 d = discs.Load(at);
-    much = d.x <= nearer ? 0.0 : d.w < 0.0 && d.y > nearer ? 1.0 : d.z;
+// How much of the cell at `at` is covered by what is nearer than that.
+bool coverAt(In4 discs, float2 at, uint l, float nearer, out float much) {
+    const float4 d = discs.Load(int3(levelAt(l) + (int2(at) >> l), 0));
+    much = d.x <= nearer ? 0.0 : d.y > nearer ? 1.0 : d.z;
     return much > kNone;
 }
-// What bends, met on its group's way at `at`: where the line meets it on its own, or false: it isn't there. `covers`: asked is only whether anything as near
-// is before the line, whichever thing it is: a lid beside its eye, which go nearly alike. Else one would look between the two.
-bool bent<let step : uint>(uint set, float2 px, float2 o, float moment, uint layer, DescriptorHandle<Texture2D<uint2>> sets, In4 discs, inout Met m, inout float2 at, float slack, bool covers) {
+// What bends, met on its group's way at `at`: where the line meets it on its own, or false: it isn't there. That is found by turns, for its place depends on how far
+// off it is and on the way it goes, which are its own at each place. Things that bend beside each other go nearly alike, a lid beside its eye, a sleeve before a
+// chest: where the line comes to another of them, it has met that; or it would go between the two and see what lies behind both. `gone`: of `whom` all that is
+// nearer has been counted. `covers`: asked is only whether anything nearer than `shut` is before the line.
+bool bent<let step : uint, let covers : bool>(inout uint set, float2 px, float2 o, float moment, uint layer, DescriptorHandle<Texture2D<uint2>> sets, In4 discs, inout Met m, inout float2 at, float slack, float gone, uint whom, float shut) {
     const float2 size = float2(lens()->size);
-    for (uint turn = 0; turn < 3u; ++turn) {
-        const float2 q = clamp(at, 0.01, size - 0.01);
-        const int3 on = int3(int2(q), 0);
-        if (sets.Load(on).x != set) {
-            float much;
-            if (covers && coverAt(discs, on, m.hit - slack, much)) { m.a = much; return true; }
-            return m.l > 0u && turn == 0u;  // a smaller copy's cell may hold it beside the pixel
+    float c = m.hit;
+    uint its = set;
+    float2 q = at;
+    [loop] for (uint turn = 0; turn < 4u; ++turn) {
+        q = clamp(at, 0.01, size - 0.01);
+        its = sets.Load(int3(int2(q), 0)).x;
+        if (turn == 0u && its != set && m.l > 0u) return true;  // a smaller copy's cell may hold it beside the pixel
+        if (!bends(its)) break;
+        if (turn > 0u) {
+            const float4 d = discs.Load(int3(int2(q), 0));
+            if (d.z < kNone) break;
+            c = d.x;
         }
-        const float4 way = wayAt(uint2(on.xy), set, layer);
-        const float2 to = px + o * lensOf<step>(m.hit) - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
+        const float4 way = wayAt(uint2(q), its, layer);
+        const float2 to = px + o * lensOf<step>(c) - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
         if (all(abs(to - q) < 0.5)) {
-            if (turn > 0u) {
-                const int3 cell = int3(levelAt(m.l) + (int2(q) >> m.l), 0);
-                const float4 d = discs.Load(cell);
-                if (covers) return coverAt(discs, on, m.hit - slack, m.a);
-                if (d.z < kNone || abs(d.x - m.hit) > slack || sets.Load(cell).x != set) return false;
-                m.at = int2(q) >> m.l; m.hit = d.x; m.a = d.z;
-            }
             at = q;
-            return true;
+            if (turn == 0u) return true;
+            break;
         }
         at = to;
     }
-    return covers && coverAt(discs, int3(int2(clamp(at, 0.01, size - 0.01)), 0), m.hit - slack, m.a);
+    if (covers) return coverAt(discs, q, m.l, shut, m.a);
+    const int2 cell = int2(q) >> m.l;
+    const float4 d = discs.Load(int3(levelAt(m.l) + cell, 0));
+    if (!bends(its) || d.z < kNone || (its == whom && d.x > gone - slack) || abs(d.x - c) > slack + 1.0) return false;
+    set = its; at = q; m.at = cell; m.hit = d.x; m.a = d.z;
+    return true;
 }
 // How a surface that mirrors lamps or a sky looks different at `at` from the k-th place's part of the lens, and at its moment, than from all of both.
 float3 turned<let pane : bool>(float2 at, uint k, float moment) {
@@ -1531,8 +1538,8 @@ bool byItsOwn<let step : uint>(uint set, float2 px, float4 place, float about, i
     on = to;
     return true;
 }
-// The first thing that a place sees, beyond what it has seen before: `gone`, which was of the set `whom`.
-Seen first<let step : uint>(Come* come, uint groups, bool several, float4 place, float2 px, float spread, float last, float gone, uint whom) {
+// The first thing that a place sees, beyond what it has seen before: `gone`, which was of the set `whom`. `covers`: asked is only what stands before something.
+Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool several, float4 place, float2 px, float spread, float last, float gone, uint whom) {
     Refs* r = refs();
     const DescriptorHandle<Texture2D<uint2>> sets = r->sets;
     const In4 discs = r->discs, bounds = r->bounds;
@@ -1565,7 +1572,7 @@ Seen first<let step : uint>(Come* come, uint groups, bool several, float4 place,
                 there = has(its.marks, set);
                 if (there && set != its.set && !bends(set)) there = byItsOwn<step>(set, px, place, about, m, on);
             }
-            if (there && bends(set) && m.near) there = bent<step>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, spread <= kFine);
+            if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, last);
             if (there && m.hit < best.c) break;  // behind what another way has met
             if (there) {
                 best.c = m.hit; best.moves = its.moves; best.a = m.a > 0.98 ? 1.0 : m.a; best.cell = m.at; best.l = m.l; best.near = m.near; best.set = set; best.whose = its.whose; best.steep = length(w.o); best.some = true;
@@ -1728,7 +1735,7 @@ void asks<let step : uint, let under : bool, let shown : bool>(uint kind, uint g
             for (uint turns = 0; turns < (kAir ? 5u : 4u) && left > kNone; ++turns) {
                 const bool other_ = kAir && beside;
                 Seen x = {};
-                if (!other_) x = first<step>(come, groups, poses > 1u, place, px, spread, last, gone, whom);
+                if (!other_) x = first<step, false>(come, groups, poses > 1u, place, px, spread, last, gone, whom);
                 else { x.c = besideAt; x.a = 1.0; x.some = true; }
                 if (panes && turns == 0u) pane = paneOf<step, shown>(index, place, px, spread, x.some && x.a == 1.0 ? x.c : -1e8, before, goes, paneDrawn);
                 if (!x.some) break;
@@ -2246,9 +2253,10 @@ float2 inCircle(float2 a, float2 b, float2 p, float r) {
     const float root = sqrt(D);
     return saturate(float2(-B - root, -B + root) / max(A, 1e-6));
 }
-static const float kFine = 0.02;  // of a disc: how exactly what stands before a lamp cuts its disc
+// How exactly what stands before a lamp cuts its disc, as a share of that: by the lamp's own width, which makes that edge as soft as the disc's rim.
+float cutOf(Lamp x) { return clamp(x.half_ / max(abs(x.disc[1]), 1.0), 0.02, 0.2); }
 // How much of what stands at the disc c and beyond a pixel sees from the lens's point o at the moment t.
-float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float until) {
+float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float until, float cut) {
     Refs* r = refs();
     Come* come = r->come + index;
     const float4 place = float4(o, t, 0.0);
@@ -2256,13 +2264,13 @@ float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float
     if ((r->panes & 1u) != 0u && setsIn(r->paneCome[index].n) != 0u) {
         float disc, moves;
         float4 drawn;
-        left = 1.0 - paneOf<0u, false>(index, place, px, kFine, until, disc, moves, drawn).a;
+        left = 1.0 - paneOf<0u, false>(index, place, px, cut, until, disc, moves, drawn).a;
     }
     if (come->its[0].first <= until) return left;
     float gone = 1e9;
     uint whom = 0u;
     for (uint turns = 0; turns < 6u && left > kNone; ++turns) {
-        const Seen x = first<0u>(come, groups, several, place, px, kFine, until + 1.0, gone, whom);
+        const Seen x = first<0u, true>(come, groups, several, place, px, cut, until + 1.0, gone, whom);
         if (!x.some) return left;
         left *= 1.0 - x.a; gone = x.c; whom = x.set;
     }
@@ -2300,7 +2308,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
                 const float t = (float(k) + 0.5) / float(moments), on = 2.0 * t;
                 const float2 from = on < 1.0 ? lerp(x.at[0], x.at[1], on) : lerp(x.at[1], x.at[2], on - 1.0);
                 const float c = on < 1.0 ? lerp(x.disc[0], x.disc[1], on) : lerp(x.disc[1], x.disc[2], on - 1.0), has_ = saturate(0.5 + 0.5 * (abs(c) - length(px - from)) / half_);
-                if (has_ > 0.002) share += has_ * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until);
+                if (has_ > 0.002) share += has_ * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until, cutOf(x));
             }
             sum += x.light * (share / float(moments));
             continue;
@@ -2321,7 +2329,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
             }
         }
         if (share <= 0.002) continue;
-        sum += x.light * share * (clear ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until));
+        sum += x.light * share * (clear ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, until, cutOf(x)));
     }
     written()->glow.Store(at, float4(sum, 0.0));
 }
