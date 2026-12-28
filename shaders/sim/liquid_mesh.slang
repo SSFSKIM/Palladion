@@ -81,8 +81,8 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             many++, mass += int(m), lean += int3(round(d * m));
         }
     }
-    // Seven others lie about one of a whole layer: where the rim of a heap has fewer it is no skin any more but strewn grains.
-    if (p.free >= .99 && n < (G.heap != 0 ? 5 : 3) && !ropes()) { lone()[i] = 1; return; }
+    // Seven others lie about one of a whole layer: where a heap runs out on the ground and has fewer it is no skin any more but strewn grains.
+    if (p.free >= .99 && n < (G.heap != 0 && wall ? 5 : 3) && !ropes()) { lone()[i] = 1; return; }
     // Along the line that they lie in, how far the next is on either side.
     const float3 mid = float3(middle) / float(max(all, 1)), sq = float3(squares) / float(max(all, 1)) - mid * mid, mx = float3(mixed_) / float(max(all, 1)) - float3(mid.x * mid.y, mid.x * mid.z, mid.y * mid.z);
     const float c6[6] = { sq.x, sq.y, sq.z, mx.x, mx.y, mx.z };

@@ -450,8 +450,13 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         sheared = max((sqrt(s2) + 3 * max(div, 0)) * G.dt - 2e-4, 0);
     }
     if (G.brittle > 0) {
-        // What is pressed hard gives way without falling apart, as snow under a boot and a ball where it lands.
-        g.D *= exp(-min(G.brittle * sheared * saturate(1 - press / max(G.cohesion, 1e-6)), 30));
+        // It falls apart where it bears no more, and not where it is only shaken, by its cell's strength as `yields` has it. What is pressed hard gives way
+        // without that, as snow under a boot and a ball where it lands.
+        float q2 = 0;
+        for (int t = 0; t < 6; t++) { const float a = st[t] + (t < 3 ? press : 0); q2 += (t < 3 ? 1 : 2) * a * a; }
+        const float held = G.s[cell] * exp(clamp(G.hard * (1 - G.x[cell]), 0, 20)), pull = max(held * G.pull, 1e-9), bears = max(G.friction * max(press + pull, 0) + held * G.cohesion, 1e-9);
+        const float gives = smoothstep(.85, .98, max(sqrt(.5 * q2) / bears, -press / pull));
+        g.D *= exp(-min(G.brittle * sheared * gives * saturate(1 - press / max(G.cohesion, 1e-6)), 30));
         if (packs && press > .3 * cap && full > .9) g.D = min(g.D + 8 * G.dt, 1);
     }
     const float far = length(by);
