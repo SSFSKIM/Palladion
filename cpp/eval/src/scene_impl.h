@@ -42,6 +42,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scales.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/glows.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/tables.h"
@@ -741,6 +742,7 @@ struct NodePrep : SourcePrep {
   bool vertex_colors = false;  // its mesh has a colour at each vertex
   /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
   bool lets_through = false;
+  bool shader_shines = false;  // and can give light, which the frame's own kernels can ask it for (glows.cpp)
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -1415,6 +1417,7 @@ struct SceneEvaluator::Impl {
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
+  std::shared_ptr<const Glows> glows;     // the bodies that give off light; null: none
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;

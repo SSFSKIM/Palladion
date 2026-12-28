@@ -150,7 +150,7 @@ std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const Fram
   out->around = nullptr;
   auto dark = std::make_shared<Scene3>(*d->scene3);  // its draws' runs are shared
   dark->lamps.clear();
-  dark->sky = {}, dark->fill = {};
+  dark->sky = {}, dark->fill = {}, dark->glow = {};
   make_plain(*dark);
   dark->hash = scene3_hash(*dark);
   out->scene3 = std::move(dark);

@@ -10,6 +10,7 @@
 
 #include "palladion/eval/bake.h"
 #include "palladion/eval/color_range.h"
+#include "palladion/eval/glows.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/names.h"
 #include "palladion/eval/opened_package.h"
@@ -142,7 +143,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
                    count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
-                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps()))) {
+                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps() || baked->glows()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -670,7 +671,7 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
 }
 
 /// Says GLOW_LIGHTS_NOTHING of a flat scene where something shines.
-void glows(PackageBuild& build, Diagnostics& diagnostics) {
+void glow_alone(PackageBuild& build, Diagnostics& diagnostics) {
   if (eval::wants_sent_light(build.view())) return;
   const auto i = eval::glow_that_lights_nothing(build.view());
   if (!i) return;
@@ -720,6 +721,22 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const Light
   fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));
   out->numbers = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
   baked(build).sent_light = std::move(out);
+  return true;
+}
+
+/// The bodies that give off light (glows.h), on the package with every other bake but the measured light's: writes `baked.glows`.
+bool glows(PackageBuild& build, Diagnostics& diagnostics) {
+  if (!eval::wants_glows(build.view())) return true;
+  const auto so_far = build.standing(diagnostics);
+  if (!so_far) return false;
+  const auto found = eval::bake_glows(so_far->container, diagnostics);
+  if (!found) return false;
+  if (found->bodies.empty()) return true;
+  auto out = std::make_unique<schema::GlowsT>();
+  for (const eval::Glows::Body& b : found->bodies) out->bodies.push_back(schema::GlowBody(b.frame, b.bits, schema::Vec3(b.low[0], b.low[1], b.low[2]), b.side, b.light));
+  for (const eval::Glows::Of& s : found->surfaces) out->surfaces.push_back(schema::GlowSurface(s.node, s.body));
+  out->cells = found->cells, out->pieces = found->pieces;
+  baked(build).glows = std::move(out);
   return true;
 }
 
@@ -853,7 +870,8 @@ bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned thread
 }
 
 bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
-  glows(build, diagnostics);
+  if (!glows(build, diagnostics)) return false;  // which the measured light reads: what they send straight is counted apart there
+  glow_alone(build, diagnostics);
   return frames_and_light(build, diagnostics, options) && given_bakes(build, diagnostics, options);
 }
 

@@ -212,11 +212,11 @@ TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
 
 TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   // `more` is what it says beside its colour.
-  const auto carved = [](const std::string& says, const std::string& more = "") {
+  const auto carved = [](const std::string& says, const std::string& more = "", const std::string& light = "") {
     Film f;
     et::Package& s = f.s;
     s.camera();
-    const std::uint32_t ball = s.mesh(0), of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + more + ");\n    }\n};\n");
+    const std::uint32_t ball = s.mesh(0), of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        Matter m = Matter(" + says + more + ");\n" + (light.empty() ? "" : "        m.light = " + light + ";\n") + "        return m;\n    }\n};\n");
     s.shader_value(of, "deep", {0.1});
     s.shader_value(of, "at.seconds", {3});  // which counts for nothing where the type doesn't look at it
     s.pkg->composition->nodes[ball]->kind.AsSurface()->shader = of;
@@ -237,6 +237,19 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   EXPECT_EQ(fields, "deep inside.way inside.light ");
   ASSERT_EQ(row.codes()->size(), 2u);
   EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), palladion::shaderc::matter_kernel());
+  // One that gives light is among the scene's glowing bodies, with a kernel that says how much.
+  Film hot = carved("0.1", "", "saturate(at.depth / p.deep)");
+  const auto lit = build(hot, d);
+  ASSERT_TRUE(lit) << said(d);
+  const auto l = ir::parse_container(lit->file, ir::Verify::Full, d);
+  ASSERT_TRUE(l) << said(d);
+  const S::Baked& of = *l->package()->baked();
+  std::set<std::string> kernels;
+  for (const auto* x : *of.shaders()->Get(0)->codes()) kernels.insert(x->kernel()->str());
+  EXPECT_EQ(kernels, (std::set<std::string>{palladion::shaderc::matter_kernel(), palladion::shaderc::shining_kernel()}));
+  ASSERT_TRUE(of.glows());
+  EXPECT_EQ(of.glows()->surfaces()->size(), 1u);
+  EXPECT_FALSE(c->package()->baked()->glows());
   // The mesh lies between 0 and 1, and no place outside is asked for.
   Film within = carved("sqrt(1.001 - abs(at.place))"), beyond = carved("sqrt(0.5 - abs(at.place))"), late = carved("sqrt(2.0 - at.seconds)");
   ir::Diagnostics none;

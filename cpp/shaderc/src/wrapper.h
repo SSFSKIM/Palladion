@@ -68,6 +68,8 @@ constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
 constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
+/// Set, of a surface's own material and of a Matter, where the code can give light of its own.
+constexpr std::uint32_t kShines = 1u << 26;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 /// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
@@ -173,6 +175,9 @@ struct Asker {
 std::string matter_face(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 constexpr Asker kAskers[] = {{matter_kernel, matter_face}};
 enum PlaceSaid : std::uint32_t { kSaidLength, kSaidClear };  // floats: the square of its normal's length; `clear`
+/// Of either that shines, the kernel that asks what the pieces give that its surfaces are cut into, for the light on other things
+/// (piece_points.slang).
+std::string shining_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
 std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 

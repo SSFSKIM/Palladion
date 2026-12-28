@@ -74,7 +74,7 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
         const float3 from = v.from.start(place);
         const Hit h = hitOf(from, to, moment, lobed ? v.s.width : .5);
         float3 sent = seen.fill.w > 0.0 ? seen.fill.rgb * h.through : c.fill.rgb * h.fill;
-        if (h.far < 1e6) sent += leaving(h, from, to, lobed ? v.s.width : 1.0, least, moment, u);
+        if (h.far < 1e6) sent += leaving(h, from, to, lobed ? v.s.width : 1.0, least, moment, true, u);
         // What a way that got out stands for: the more of them there are the less of the sky each.
         const float part = sqrt(by / (3.14159265 * float(total)));
         const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * skyThrough(h);

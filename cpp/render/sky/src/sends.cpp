@@ -102,7 +102,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   bool some = false, throws = false;
   s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d), throws = throws || d.material.throws != 1; });
   if (some) p.moves = p.bytes, p.bytes = even(p.bytes + sizeof(U) * ((s.draw_count + 31) / 32));
-  if (throws) p.throws = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
+  if (throws || s.glow.any()) p.throws = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.begins = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
@@ -154,7 +154,11 @@ void put(const CpuContext& c, MirrorFrame f, std::byte* to, bool whole) {
   }
   if (at.throws) {
     f.throws = U(at.throws / 4);
-    s.each_draw([&](U i, const scene::Draw3& d) { std::memcpy(to + at.throws + 4 * std::size_t(i), &d.material.throws, 4); });
+    std::vector<float> by(s.draw_count);
+    s.each_draw([&](U i, const scene::Draw3& d) { by[i] = d.material.throws; });
+    if (regions::FrameContext::from(c.frame).producers.glow)  // else nothing brings it
+      for (const auto& of : s.glow.draws) by.at(of.draw) = std::copysign(by[of.draw], -1.f);
+    std::memcpy(to + at.throws, by.data(), by.size() * sizeof(float));
   }
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.around->scenes.at(0));

@@ -639,6 +639,7 @@ bool Preparer::run() {
   {
     std::string error;
     e_.sent = held_sent_light(*e_.container, error);
+    if (error.empty()) e_.glows = held_glows(*e_.container, error);
     if (!error.empty()) return invalid(error);
   }
   e_.nodes.resize(count);
@@ -1955,6 +1956,8 @@ bool Preparer::geometry(std::uint32_t i) {
         return false;
       };
       p.lets_through = (reads & kLetsThrough) != 0 || (e_.rows && e_.rows->own(i, S::PropertyId::Opacity) != kNone);
+      // One that reads a texture which a shader makes in the frame is asked before there is one; and light from all through a body isn't its face's.
+      p.shader_shines = (reads & (kShines | kGivesWay)) == kShines && shaders_of(*e_.pkg->composition(), s.shader()).size() == 1;
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) {
         if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
         if (reads & (kReadsColor | kReadsValue)) return lacks("a colour or a value of each vertex, and a surface given as a formula has none: work it out from its u and v (kReadsUv)");

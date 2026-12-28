@@ -26,6 +26,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::materials {
@@ -130,5 +131,18 @@ class FrameData {
   std::vector<Field> fields_;
   std::uint32_t own_words_ = 0;
 };
+
+/// material_points.slang's MaterialLook.
+struct Look {
+  float own[3][4]{};  // its last column the surface's own colour
+  std::uint32_t values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
+                                                    // Matter's face its metal and its roughness, sixteen each
+  std::uint32_t cut = 0;                            // kCut, kInsideGiven, kInsideLit; and of a painted one from bit 8 on the lamps' shares that it needn't have
+};
+static_assert(sizeof(Look) == 64);
+/// What the corners of a draw's mesh hold (shaders/view3d/corner_values.slang), as its shader is told of them.
+view3d::abi::ImageHead corners_of(const FrameData&, std::uint32_t draw);
+/// A call's values at a moment of the shutter and its handles, as many words as FrameData::Call says; 0 for one of a texture that a shader makes.
+void put_values(const FrameData&, const FrameData::Call&, std::size_t step, std::byte* to);
 
 }  // namespace palladion::render::materials

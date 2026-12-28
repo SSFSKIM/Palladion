@@ -18,6 +18,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/glow/glow.h"
 #include "palladion/render/kept/arrived.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
@@ -115,7 +116,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
-    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r), glow::register_glow(r), glow::register_glow_light(r);
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r), sky::register_gather(r), traced::register_arrived(r), kept::register_arrived(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
@@ -159,6 +160,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
   materials::add_materials(r, shaders, reads_cards(base));
+  glow::add_worn(r, shaders);
   traced::add_materials(r, shaders);
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r), sky::add_gather_materials(r);
   return r.freeze();

@@ -28,13 +28,6 @@ struct View {
   U asked = 0, stride = 0, pad[3] = {};
 };
 static_assert(sizeof(View) == 144);
-struct Look {
-  float own[3][4]{};  // its last column the surface's own colour
-  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
-                                        // Matter's face its metal and its roughness, sixteen each
-  U cut = 0;                            // kCut, kInsideGiven, kInsideLit; and of a painted one from bit 8 on the lamps' shares that it needn't have
-};
-static_assert(sizeof(Look) == 64);
 struct Run {
   U first, count;
 };

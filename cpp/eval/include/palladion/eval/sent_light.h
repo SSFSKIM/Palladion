@@ -105,6 +105,8 @@ bool fill_of_none(const schema::ScenePackage& package, std::uint32_t i);
 bool wants_sent_light(const schema::ScenePackage& package);
 /// Or may, by a surface whose shader gives light of its own: what that says is asked for then, and none is measured where it gives none.
 bool may_want_sent_light(const schema::ScenePackage& package);
+/// Of one with a surface that shines, whether that lights others at all, by the same rule (glows.h).
+bool lets_glows_light(const schema::ScenePackage& package);
 /// Of one that was wanted because a shader might say a light: whether none did, so that the scene is as one that wants none.
 bool sends_nothing(const schema::ScenePackage& package, const SentLight& light);
 /// The first surface that shines and would light others, in a package that isn't measured for its lights throw no shadows.

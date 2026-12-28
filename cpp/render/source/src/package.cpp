@@ -29,6 +29,7 @@
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
+#include "palladion/render/glow/glow.h"
 #include "palladion/render/kept/arrived.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/outputs.h"
@@ -925,6 +926,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       // It finds all of its light itself, and says itself what is wrong with the scene.
     }
   }
+  // What glows: which draws, and where they are cut, is said once the frame's meshes are known, which is before its graph is made.
+  std::shared_ptr<const glow::Shining> shining;
+  const bool glows = !roots.samples && description->scene3 && description->scene3->glow.any() && registry_->kind(glow::kGlowLight);
+  if (glows) roots.lit = true;
+  std::optional<graph::NodeRef> glow_cells, glow_seen;
+  if (glows)
+    roots.glows = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step) -> std::optional<graph::NodeRef> {
+      if (!shining) return {};
+      if (!glow_cells) {
+        glow_cells = glow::add(b, *shining);
+        if (shining->seen) glow_seen = rays::add_scene(b, *shining->seen);
+      }
+      return glow::add_light(b, *shining, *glow_cells, glow_seen, surfaces, step);
+    };
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   const bool painted = !scene::paint_calls(*description).empty();
   if (worn) {
@@ -981,7 +996,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // each, too.
   std::shared_ptr<const shapes::Residents> samples;
   if (has_shapes(*description)) {
-    const bool asked = lit || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
+    const bool asked = lit || glows || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
     if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
     try {
       samples = shapes_of(*description, *store_, resources, brought.blobs, asked);
@@ -1139,6 +1154,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (why.empty()) why = "this renderer lights no view for a whole shutter";
     in_steps_->add(why, scene::scene3_steps(*description), result->name);
   }
+  if (glows) {
+    try {
+      shining = glow::Shining::of(description, [&](std::uint32_t draw) { const auto m = view_of()->mesh(draw); return glow::MeshSize{m.index_count / 3, m.bounds}; }, mesh_bytes);
+    } catch (const std::exception& e) {
+      return failed(e);
+    }
+  }
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
   roots.copies = [&](graph::GraphBuilder& b) {
@@ -1215,12 +1237,15 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       const coverage2d::LayerResidents lie{*store_, room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside), parts};
       data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_, laid_out, &lie);
     }
-    if (things || !casters.empty()) {
+    if (things || !casters.empty() || shining) {
       std::vector<std::shared_ptr<const rays::Casters>> all;
       if (things) all = things->all();
       for (const rays::Scenes& s : casters)
         for (const auto& c : s.all())
           if (std::ranges::find(all, c) == all.end()) all.push_back(c);
+      if (shining)
+        for (const auto& c : {shining->casters, shining->seen})
+          if (c) all.push_back(c);
       data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
@@ -1231,6 +1256,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders, before_skins);
+    if (shining) data.glow = std::make_shared<const glow::FrameData>(glow::FrameData{shining, view_of(), data.materials});
     const std::array read_by{first, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr};
     result->residents = store_->join(read_by);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, data.shaders, samples, *key_views_);

@@ -12,6 +12,7 @@
 
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
+#include "palladion/ir/glow.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
@@ -415,6 +416,7 @@ void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}
 void DescriptionBuilder::fill(Within<FillValue> f) { scene3_->fill = std::move(f); }
 
 void DescriptionBuilder::sent(ir::SentAround s) { scene3_->sent = std::move(s); }
+void DescriptionBuilder::glow(Glow g) { scene3_->glow = std::move(g); }
 void DescriptionBuilder::draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of) { scene3_->draw_lamps = std::move(rows), scene3_->lamps_of = std::move(of); }
 
 void DescriptionBuilder::draw3(Draw3 d) { run3_.push_back(std::move(d)); }
@@ -1066,6 +1068,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const auto throws = [&](std::size_t k) { return k < t.draw_count && t.draw(std::uint32_t(k)).casts_shadows; };
       if (t.draw_lamps.empty() || t.lamps_of.size() != t.draw_count + t.cards.size()) in.fail("tier1.lamps_of", "not one for each draw and card, or of no row");
       else if (const char* why = ir::reach_problem(t.draw_lamps, t.lamps_of, t.lamps.size(), shadowless, lit, throws)) in.fail("tier1.draw_lamps", why);
+    }
+    for (std::size_t k = 0; k < t.glow.draws.size(); ++k) {
+      const Glow::Of& of = t.glow.draws[k];
+      if (of.draw >= t.draw_count || of.body >= t.glow.bodies.size() || (k && of.draw <= t.glow.draws[k - 1].draw) || t.draw(of.draw).domain != schema::RadiometricDomain::SceneReferred)
+        in.fail("tier1.glow.draws[" + std::to_string(k) + "]", "is no draw or body of the section, out of order, or not lit");
+    }
+    for (std::size_t k = 0; k < t.glow.bodies.size(); ++k) {
+      const Glow::Body& b = t.glow.bodies[k];
+      if ((k && b.number <= t.glow.bodies[k - 1].number) || b.place.empty() || !b.bits || b.bits > ir::kMostGlowBits || !(b.side > 0) || std::ranges::none_of(t.glow.draws, [&](const Glow::Of& of) { return of.body == k; }))
+        in.fail("tier1.glow.bodies[" + std::to_string(k) + "]", "is out of order, without a place, cells or a draw");
     }
     for (std::size_t k = 0; k < t.cards.size(); ++k) {
       const Card& c = t.cards[k];

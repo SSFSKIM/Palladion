@@ -111,42 +111,44 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
   }
 }
 
-void FrameData::put_ray_images(U draw, std::byte* to) const {
+void FrameData::put_ray_image(U draw, std::size_t k, std::byte* to) const {
   const scene::Draw3& d = source->scene3->draw(draw);
   const auto on = std::ranges::lower_bound(view3d.images, draw, {}, &PreparedView::Images::draw);
+  const scene::SurfaceMap& m = d.maps.at(k);
   abi::RayImage last{};
-  bool some = false;
-  const auto write = [&](U more) {
-    last.more = more;
-    std::memcpy(to, &last, sizeof last), to += sizeof last;
-  };
-  for (std::size_t k = 0; k < d.maps.size(); ++k) {
-    const scene::SurfaceMap& m = d.maps[k];
-    if (!lets(d, m)) continue;
-    if (some) write(1);
-    const U entry = on->first + 1 + U(k);
-    const auto image = std::ranges::lower_bound(images_, entry, {}, &Image::entry);
-    last = {};
-    std::memcpy(&last.image, reinterpret_cast<const std::byte*>(view3d.records.data()) + std::size_t(entry) * sizeof last.image, sizeof last.image);
-    last.image.bits = m.kind == schema::SurfaceMapKind::Cut ? image->bits & ~2u : image->bits;
-    last.image.image = residents()->handle(image->place), last.image.sampler = image->sampler;
-    if (d.kind == scene::Draw3::Kind::Mesh) {
-      const Mesh mesh = this->mesh(draw);
-      last.mesh = residents()->address(mesh.place);
-      last.uv = m.uv_set ? mesh.skin.uv2 : mesh.skin.uv, last.indices = U(mesh.index_offset / 4);
-    } else if (d.kind == scene::Draw3::Kind::Shape) {
-      const std::uint32_t place = residence->faces.at(d.shape->mesh);
-      last.mesh = residents()->address(place), last.uv = shapes::faces_of(residents()->layout(place)).uv;
-      last.down = std::max(std::bit_cast<U>(d.shape->uv_area), U(1));  // no places there
-    } else {
-      const auto& domain = d.kernel.domain;
-      last.across = d.kernel.u_samples, last.down = d.kernel.v_samples;
-      last.indices = (domain[1] < domain[0]) != (domain[3] < domain[2]);
-    }
-    last.opacity = some || !d.translucent ? 1 : d.material.base_color[3];
-    some = true;
+  const U entry = on->first + 1 + U(k);
+  const auto image = std::ranges::lower_bound(images_, entry, {}, &Image::entry);
+  std::memcpy(&last.image, reinterpret_cast<const std::byte*>(view3d.records.data()) + std::size_t(entry) * sizeof last.image, sizeof last.image);
+  last.image.bits = m.kind == schema::SurfaceMapKind::Cut ? image->bits & ~2u : image->bits;
+  last.image.image = residents()->handle(image->place), last.image.sampler = image->sampler;
+  if (d.kind == scene::Draw3::Kind::Mesh) {
+    const Mesh mesh = this->mesh(draw);
+    last.mesh = residents()->address(mesh.place);
+    last.uv = m.uv_set ? mesh.skin.uv2 : mesh.skin.uv, last.indices = U(mesh.index_offset / 4);
+  } else if (d.kind == scene::Draw3::Kind::Shape) {
+    const std::uint32_t place = residence->faces.at(d.shape->mesh);
+    last.mesh = residents()->address(place), last.uv = shapes::faces_of(residents()->layout(place)).uv;
+    last.down = std::max(std::bit_cast<U>(d.shape->uv_area), U(1));  // no places there
+  } else {
+    const auto& domain = d.kernel.domain;
+    last.across = d.kernel.u_samples, last.down = d.kernel.v_samples;
+    last.indices = (domain[1] < domain[0]) != (domain[3] < domain[2]);
   }
-  if (some) write(0);
+  last.opacity = 1;
+  std::memcpy(to, &last, sizeof last);
+}
+
+void FrameData::put_ray_images(U draw, std::byte* to) const {
+  const scene::Draw3& d = source->scene3->draw(draw);
+  std::byte* last = nullptr;
+  const auto say = [&](std::size_t at, const auto& value) { std::memcpy(last + at, &value, sizeof value); };
+  for (std::size_t k = 0; k < d.maps.size(); ++k) {
+    if (!lets(d, d.maps[k])) continue;
+    if (last) say(offsetof(abi::RayImage, more), U(1)), to += sizeof(abi::RayImage);
+    put_ray_image(draw, k, to);
+    if (!last && d.translucent) last = to, say(offsetof(abi::RayImage, opacity), d.material.base_color[3]);
+    last = to;
+  }
 }
 
 }  // namespace palladion::render::view3d

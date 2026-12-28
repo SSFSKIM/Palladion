@@ -182,6 +182,7 @@ struct Casters {
   std::vector<CopiesOf> copies;  // their instances come after `placed`
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
+  bool marked = false;           // by Choice::marks: its masks are of no moments, nor its places the frame's where it has an origin of its own
   /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g
   /// is of the g'th after that.
   std::vector<std::uint32_t> next;
@@ -196,6 +197,10 @@ struct Casters {
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
+    std::optional<scene::Vec3d> origin{};  // what places are counted from: without it the frame's
+    /// By draw, the mask of the rays that meet it: these moments stand for something else then, and `moments` has to be 1. Two that
+    /// differ in it are in no structure together.
+    std::span<const std::uint8_t> marks{};
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.

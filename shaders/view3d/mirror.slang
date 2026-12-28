@@ -90,7 +90,7 @@ struct MirrorFrame {
     uint alone;        // the one moment that a surface which moves in the shutter asks at: it stands where the view has it
     uint moves;        // a bit a draw: it moves so; 0: none does
     uint sets;         // of a frame of many lamps: a byte a lamp, 1 + whose of `casters` is in its way, or 0; and `stands` has two words a draw
-    uint throws;       // a float a draw: so many times what is seen of its own light it lights others; 0: each does as it is seen
+    uint throws;       // a float a draw: so many times what is seen of its own light it lights others; 0: each does as it is seen. Its sign: `shines`
     uint grid;         // one place in so many pixels, along and down, has rays, a record and a part in the filter: `pixelOf`
     uint mine;         // rays of its own that a view's surface has which the places say nothing of: a mirror's, an edge's; 8 at most
     uint evens;        // passes of csEven
@@ -609,8 +609,10 @@ void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 
 float thrown(uint draw, float width) {
     if (g.frame->throws == 0u) return 1.0;
     const float t = saturate((sqrt(width) - .1) / .3);
-    return lerp(1.0, asfloat(words()[g.frame->throws + draw]), t * t * (3.0 - 2.0 * t));
+    return lerp(1.0, abs(asfloat(words()[g.frame->throws + draw])), t * t * (3.0 - 2.0 * t));
 }
+// Whether what a thing glows with comes straight to the view's surfaces as a lamp's light does (cpp/render/glow), and is not to be found again.
+bool shines(uint draw) { return g.frame->throws != 0u && words()[g.frame->throws + draw] >> 31 != 0u; }
 
 // What the lamps send on by a matte thing, of one of them, drawn by how much it would give.
 float3 lampsBy(Met m, uint draw, uint moment, inout Numbers u) {

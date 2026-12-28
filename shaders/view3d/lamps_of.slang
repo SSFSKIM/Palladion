@@ -51,6 +51,25 @@ struct LitMirror {
     uint2* arrived;  // by the pixels' first surfaces and then the others: all that comes other than from lamps (gather.slang's csSeen); 0: there is none
 };
 
+// The matte light with its shadows that what glows gives a surface (cpp/render/glow), as a white one sends it back, `scale` over what is
+// kept of it.
+struct LitGlow {
+    uint2* rest;   // 0: nothing here glows
+    DescriptorHandle<Texture2D<float4>> first;
+    uint room;
+    float scale;
+    uint* glints;  // what a gloss sees of it: for each 16 x 16 pixels the depth from which on a surface is of the second of two lists, and of each list the first
+                   // and, from the 25th bit on, how many; then the Glints
+};
+// Some of what glows, as a place about its tile sees it: an ellipse that faces it.
+struct Glint {
+    float at[3];
+    uint half_[3];   // halves: its two half axes
+    uint light[4];   // where a line of sight through each corner of the tile meets its surfaces: what a white matte surface that faces it a metre off sends
+                     // back, by shared exponents
+};
+static const uint kShaped = 1u << 14;  // of Lit::kinds: the lobes' table is there for the glints
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -70,6 +89,7 @@ struct Lit {
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
+    LitGlow glow;           // the light that what glows gives
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -116,6 +136,46 @@ float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
+// And how much of it is let by, on the whole.
+float4 glowIn(LitGlow at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    if (s.index == kFirstSurface) { const float4 o = at.first.Load(int3(p, 0)); return float4(o.rgb * at.scale, o.w); }
+    if (s.index >= at.room) return 0.0;
+    const uint2 w = at.rest[s.index];
+    const float2 last = unpackHalf2(w.y);
+    return float4(float3(unpackHalf2(w.x), last.x) * at.scale, last.y);
+}
+float3 glintLight(uint x) { return float3(x & 511u, x >> 9 & 511u, x >> 18 & 511u) * exp2(float(x >> 27) - 24.0); }
+// The part of a lobe that an ellipse holds, `to` from the surface to its middle, over the ellipse's area over pi: times what a surface that faces it a metre off gets,
+// over pi, the light that is mirrored.
+float lobeOverEllipse(Lobe lobe, float3 to, float3 a, float3 b) {
+    const float3 area = cross(a, b);
+    const float size = max(length(area), 1e-12);
+    const float3 p = float3(dot(lobe.row0, to), dot(lobe.row1, to), dot(lobe.row2, to));
+    const float3 pa = float3(dot(lobe.row0, a), dot(lobe.row1, a), dot(lobe.row2, a)), pb = float3(dot(lobe.row0, b), dot(lobe.row1, b), dot(lobe.row2, b));
+    const EllipseLight e = ellipseLight(p, pa, pb);
+    const float length1 = rsqrt(max(dot(e.w, e.w), 1e-30));
+    const float flux = clamp(e.size * abs(e.away) * sqrt(e.scale) * length1 / e.mu, 1e-8, 0.9999), up = e.w.z * length1 * (dot(p, e.w) < 0.0 ? -1.0 : 1.0);
+    return flux * ballCosine(up, flux) / size;
+}
+// What a lobe finds of what glows, by so many times what the lobe's own colour is: nothing in the way.
+float3 glintsIn(LitGlow g, SurfaceCamera* camera, int2 p, float depth, Scattering s, Lobe lobe) {
+    if (uint64_t(g.glints) == 0u) return 0.0;
+    const uint2 tiles = (uint2(camera->width, camera->height) + 15u) / 16u, tile = min(uint2(p) / 16u, tiles - 1u);
+    uint* t = g.glints + 4u * (tile.y * tiles.x + tile.x);
+    uint list = depth >= asfloat(t[0]) ? t[2] : t[1];
+    if (list >> 25 == 0u) list = t[1] | t[2];  // a pixel between those that the lists were made for: one of the two is empty
+    const float2 in = (float2(p) + .5) / 16.0 - float2(tile);
+    Glint* all = (Glint*)(g.glints + 4u * tiles.x * tiles.y);
+    float3 light = 0.0;
+    for (uint k = list & 0x1ffffffu, end = k + (list >> 25); k < end; ++k) {
+        const Glint one = all[k];
+        const float2 x = unpackHalf2(one.half_[0]), y = unpackHalf2(one.half_[1]), z = unpackHalf2(one.half_[2]);
+        const float part = lobeOverEllipse(lobe, float3(one.at[0], one.at[1], one.at[2]) - s.position, float3(x, y.x), float3(y.y, z));
+        if (part > 0.0) light += lerp(lerp(glintLight(one.light[0]), glintLight(one.light[1]), in.x), lerp(glintLight(one.light[2]), glintLight(one.light[3]), in.x), in.y) * part;
+    }
+    return light * g.scale;
+}
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
 // the Lit where that has either's bit.
@@ -124,6 +184,7 @@ struct FrontLit {
     LampShares shares[2];
     ManyShares many[2];
     LitRound around[2];
+    LitGlow glow[2];
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
@@ -191,6 +252,8 @@ float overOwn(Lamp lamp, float3 at, float3 normal, float3 leant) {
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
     float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
+    float4 glow(Lit* lit);    // what a white matte surface sends back of the light of what glows, and how much of it is let by
+    float3 glints(Lit* lit, Scattering s, Lobe lobe);  // glintsIn's
     bool own(out float3 normal);  // the normal by which that was asked, where the surface may be shaded by another
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
@@ -201,6 +264,8 @@ interface IArriving {
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
     float2 share(uint lamp) { return 1.0; }
+    float4 glow(Lit* lit) { return 0.0; }
+    float3 glints(Lit* lit, Scattering s, Lobe lobe) { return 0.0; }
     bool own(out float3 normal) { normal = 0.0; return false; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
@@ -360,7 +425,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
     Lobe lobe = lobeOf(s);
     uint4* shapes = (uint4*)(around + (round ? 1 : 0));
-    if (round || lampsNeedShape(lit->kinds & kLitLamps)) {
+    if (round || lampsNeedShape(lit->kinds & kLitLamps) || (lit->kinds & kShaped) != 0u) {
         const LobeTableAt table = { shapes };
         shapeLobe(lobe, s, table);
     }
@@ -393,6 +458,25 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit), arriving.comes(lit)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
+    // What glows: a matte part, and what a wide gloss mirrors of it. A narrow one shows the bodies themselves, by its rays.
+    const float4 glows = arriving.glow(lit);
+    float3 shines = lobe.matte * glows.rgb;
+    if ((lit->kinds & kShaped) != 0u && glows.w > 0.0) {
+#ifdef VIEW_LAYERS
+        shines += lobe.reflected * lobe.bounces * arriving.glints(lit, s, lobe) * (glows.w * (1.0 - asked.w * own));
+#elif defined(VIEW_ALL_ROUND)
+        shines += lobe.reflected * lobe.bounces * arriving.glints(lit, s, lobe) * (glows.w * (1.0 - arriving.mirrored(lit).w));
+#else
+        shines += lobe.reflected * lobe.bounces * arriving.glints(lit, s, lobe) * glows.w;
+#endif
+    }
+#ifdef VIEW_LAYERS
+    light += shines * over.under;
+    if (over.coated > 0.0 && (lit->kinds & kShaped) != 0u && glows.w > 0.0)
+        light += over.coatLobe.reflected * over.coatLobe.bounces * arriving.glints(lit, over.coat, over.coatLobe) * (glows.w * (1.0 - asked.w) * over.coated * over.between);
+#else
+    light += shines;
+#endif
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);

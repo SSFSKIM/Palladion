@@ -143,6 +143,12 @@ struct Mirror {  // LitMirror there
   U room = 0, arrived_room = 0;
   Bytes arrived = 0;
 };
+struct Glow {
+  Bytes rest = 0, light = 0;  // an address, a handle
+  U room = 0;                 // records of the first
+  float scale = 0;            // from what is kept to light as it is exposed
+  Bytes glints = 0;           // an address
+};
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, kinds = 0;
@@ -156,6 +162,7 @@ struct Lit {
   Bytes moved = 0;                              // an address, or null
   Mirror mirror;
   Bytes through_heads = 0, through_entries = 0, through_looks = 0;
+  Glow glow;
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -163,12 +170,14 @@ struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces
   LampShares shares[2];
   ManyShares many[2];
   Round around[2];
+  Glow glow[2];
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
 constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
 constexpr U kDrawn = 1u << 11;  // of Lit::kinds: a surface's gloss is drawn out
 constexpr U kApart = 1u << 10;  // of Lit::kinds: what is mirrored of the light from all round is another than the matte parts get
+constexpr U kShaped = 1u << 14;  // of Lit::kinds: the lobes' table is there for what a gloss sees of what glows
 constexpr U kMany = 1u << 12;  // of Lit::kinds: `many` has the lamps' shares, and not `shares`; and the next bit of the FrontLit's
 
 // The classes whose nearest surfaces the frame has, in order: a product each in the port.
@@ -184,6 +193,10 @@ constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no sixth
   for (U e = 0; e < node.inputs[port].size(); ++e) {
+    if (node.inputs[port][e].form == kGlowLightForm) {  // among those of the light from all round
+      for (const U component : {GlowLightPart, GlowLightRest, GlowLightGlints}) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
+      continue;
+    }
     for (const U component : components) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
     if (node.inputs[port][e].form == kKnottedForm) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), AroundKnots), gpu::Access::Read, stage});
   }
@@ -214,14 +227,33 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
 U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kMaterialLitClean || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
 bool makes_through(std::string_view kind) { return kind == kThroughMaterials || kind == kWideThroughMaterials; }
 
+namespace {
+// The elements of a port that say what arrives from all round, or those that say what what glows gives there.
+std::vector<U> elements(std::span<const UseTemplate> uses, U port, bool glow) {
+  std::vector<U> out;
+  for (const UseTemplate& u : uses)
+    if (u.slot.space == SlotRef::Space::Input && u.slot.index == port && u.slot.component == U(glow ? U(GlowLightRest) : U(AroundRest))) {
+      const U e = U(u.slot.element);
+      const bool round = std::ranges::contains(uses, SlotRef::input(port, std::int32_t(e), AroundRest), &UseTemplate::slot);
+      if (round != glow && !std::ranges::contains(out, e)) out.push_back(e);
+    }
+  return out;
+}
+std::size_t rounds_of(const SizeContext& c, U port) {
+  std::size_t out = 0;
+  for (const PassTemplate& p : c.fragment.passes) out = std::max(out, elements(p.uses, port, false).size());
+  return out;
+}
+}  // namespace
+
 std::string refusal(const SizeContext& c, const FrameData& f) {
   const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = many_lamps(*f.source->scene3) ? 1 : share_nodes(*f.source->scene3).size();
-  if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
+  if (const std::size_t n = rounds_of(c, AllRound); n > (f.view3d.around.empty() ? 0u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
   if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > 2 * in[AllRound].size())
     return "a lit view has " + std::to_string(in[Mirrored].size()) + " products of what is mirrored of the light from all round, and " + std::to_string(in[AllRound].size()) + " of that light";
   if (const auto& in = c.nodes.front()->inputs; in.size() > Front) {
-    const std::size_t front = in[Front].size(), shares = in[FrontShares].size(), around = in[FrontAround].size();
+    const std::size_t front = in[Front].size(), shares = in[FrontShares].size(), around = rounds_of(c, FrontAround);
     if (front && front != classes(f).size())
       return "a lit view has " + std::to_string(front) + " products of its nearest transparent surfaces, not one for each class that it has";
     if ((shares && shares != front * want) || (around && (around != front || f.view3d.around.empty())))
@@ -287,7 +319,7 @@ struct SeenThrough {
     return in ? in->draw + 1 : 0;
   }
 };
-bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
+bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty() || f.source->scene3->glow.any(); }
 }  // namespace
 
 namespace {
@@ -369,6 +401,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     lit.kinds |= kCone;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
   if (!f.view3d.glints.empty()) lit.kinds |= kApart;
+  if (f.source->scene3->glow.any()) lit.kinds |= kShaped;
   if (drawn_out(*f.source->scene3)) lit.kinds |= kDrawn;
   if (reach_bytes(*f.source->scene3)) lit.reach = U(plain_bytes(f));
   const auto& in = c.nodes.front()->inputs;
@@ -415,7 +448,14 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   const auto where = [&](LampShares& of) { if (nodes_hold(*f.source->scene3)) of.where = shares_where(*f.source->scene3); };
   if (many && !in.at(Shares).empty()) lit.many = many_of(Shares, 0), lit.kinds |= kMany, where(lit.shares);
   else lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
-  if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
+  const auto glow = [&](U port, U nth) {
+    const std::vector<U> all = elements(c.tmpl.uses, port, true);
+    if (nth >= all.size()) return Glow{};
+    const U rest = use(port, all[nth], GlowLightRest);
+    return Glow{e.address(rest), e.handle(use(port, all[nth], GlowLightPart)), U(bytes_of(rest) / kGlowLightBytes), f.view3d.steps.at(0).exposure / glow_scale(*f.source->view), e.address(use(port, all[nth], GlowLightGlints))};
+  };
+  if (const std::vector<U> all = elements(c.tmpl.uses, AllRound, false); !all.empty()) lit.around = round(AllRound, all[0]);
+  lit.glow = glow(AllRound, 0);
   for (U k = 0; k < in.at(Mirrored).size(); ++k) {
     const U light = use(Mirrored, k, MirrorLight);
     if (!std::ranges::contains(c.tmpl.uses, SlotRef::input(Mirrored, std::int32_t(k), MirrorRest), &UseTemplate::slot)) {  // kArrivedSeenForm has one part
@@ -444,12 +484,13 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
       front.surfaces[glass] = surfaces(Front, k);
       if (many && each) front.many[glass] = many_of(FrontShares, k), lit.kinds |= kMany << 1, where(front.shares[glass]);
       else front.shares[glass] = shares(FrontShares, k * each, each);
-      if (!in.at(FrontAround).empty()) front.around[glass] = round(FrontAround, k);
+      if (const std::vector<U> all = elements(c.tmpl.uses, FrontAround, false); k < all.size()) front.around[glass] = round(FrontAround, all[k]);
+      front.glow[glass] = glow(FrontAround, k);
     }
     std::memcpy(words.data() + words.size() - kLitWords - kFrontWords, &front, sizeof front);
     for (U glass = 0; glass < 2 && makes_through(kind_of(*c.nodes.front())); ++glass) {
       Lit of = lit;
-      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass], of.moved = 0;
+      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass], of.moved = 0, of.glow = front.glow[glass];
       of.kinds = (lit.kinds & ~kMany) | (lit.kinds & kMany << 1 ? kMany : 0);
       std::memcpy(words.data() + glass * kLitWords, &of, sizeof of);
     }
@@ -459,6 +500,8 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
 }
 
 }  // namespace lit_step
+
+float glow_scale(const scene::View& v) { return float(std::exp2(-std::round(double(v.exposure_ev100)))); }
 
 void register_lit_kind(Registry& r) {
   std::string error;
@@ -487,6 +530,11 @@ void register_lit_kind(Registry& r) {
   b = a, b.name = "open 2";
   others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = kAroundBytes, others.defined_by = "light";
   require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component glows = first, others_glow = others;
+  others_glow.record_bytes = kGlowLightBytes;
+  Component glints = others_glow;
+  glints.name = "glints", glints.record_bytes = 4;
+  require(r.add_form({.id = kGlowLightForm, .components = {glows, others_glow, glints}, .rounding = "", .lies_as_inputs = true}, &error));
   Component knots;
   knots.name = "knots", knots.kind = gpu::SlotKind::Bytes, knots.record_bytes = 16;
   first.defined_by = a.defined_by = b.defined_by = others.defined_by = "knots";

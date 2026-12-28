@@ -46,15 +46,16 @@ float3 lampsLeaving(Met m, Lobe lobe, uint draw, float least, uint moment, inout
     return kept * sum * (cast == 0u ? 1.0 : lampOpen(lamps()[which], which, cast - 1u, m, dull, dot(lobe.matte, float3(1.0 / 3.14159265)), u, moment));
 }
 
+// `shone`: whether who asks has the light of what `shines` already.
 // `h`: what a ray from `from` along `way` met, as wide as `width` (a lobe's: 1 is a matte one's). `least`: leastFor the rays that share the place.
-float3 leaving(Hit h, float3 from, float3 way, float width, float least, uint moment, inout Numbers u) {
+float3 leaving(Hit h, float3 from, float3 way, float width, float least, uint moment, bool shone, inout Numbers u) {
     const GlintLight c = *(GlintLight*)sky(), seen = glinting();
     const bool measured = seen.fill.w > 0.0;  // the fill is shut out as the build has it (eval/sent_light.cpp, kShut), and else by how near things are
     float3 light = 0.0, part = h.before;
     for (uint step = 0u; step < 64u; ++step) {
         const Met m = metAt(h, from, way, h.far * width, true);
         const Lobe lobe = lobeOf(m.s);
-        light += part * (m.s.emitted * thrown(h.draw, width) + lampsLeaving(m, lobe, h.draw, min(least, width), moment, u));
+        light += part * ((step == 0u && shone && shines(h.draw) ? float3(0.0) : m.s.emitted * thrown(h.draw, width)) + lampsLeaving(m, lobe, h.draw, min(least, width), moment, u));
         const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
         if (matte + glint <= 1e-6) break;
         if (step == 0u && measured) light += part * (lobe.matte + lobe.reflected * lobe.bounces) * seen.fill.rgb * kShutFill;
