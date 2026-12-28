@@ -112,9 +112,10 @@ struct Edge { float reach, far, nearest, pad; };  // lens_open.slang's, of a til
 struct State { uint reach, open, pad[2]; uint groups[3], left; };  // and after it the places of the pixels that several surfaces share, x | y << 16: groups of a dispatch over them, and how many
   // how far anything of the view reaches, px, a float's bits; whether some pixel shows nothing
 
-// What is small and far brighter than all about it (csLamps): its light, of 4 x 4 pixels of the view, over its disc in px; and where it is over the view, and
-// its disc, when the shutter opens, in its middle and when it closes.
-struct Lamp { float3 light; float reach; float2 at[3]; float disc[3]; uint pad[3]; };
+// What is small and far brighter than all about it (csLamps): its light, of 4 x 4 pixels of the view or of more, over its disc in px; and where it is over the view,
+// and its disc, when the shutter opens, in its middle and when it closes; `half_`: half as wide as it is itself, px, by which its disc's rim is soft;
+// `before`: how much nearer the surface comes that it is on, px of disc: that hides nothing of it.
+struct Lamp { float3 light; float reach; float2 at[3]; float disc[3]; float half_, before; uint pad; };
 struct Lamps { uint groups[3], n; uint asked, pad[11]; };  // a dispatch over them, how many there are, and how many tiles they may come to; and after it the lamps
 // By the picture's tiles that they come to: a dispatch over those that any comes to, and how many entries there are; and after it the last entry of each tile, one more;
 // the tiles that have any; and the entries, a lamp and the entry of its tile before it.
@@ -501,6 +502,7 @@ void csTakeRestDrawn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { uint
 // What is small and far brighter than all about it, a lamp at night or a glint on water, is met by few of a pixel's places or by none: its disc would have a grain
 // and a rim in steps. So its light is taken out of the view, down to the mean of what lies about it, by 4 x 4 pixels, and each pixel that the disc of
 // these comes to asks for them by themselves: how long it lies in the disc while the shutter is open, and what stands before them on its line there.
+// Small is what is so beside its disc: something as wide as that is met by enough of the places, and has parts that hide one another.
 static const float kBrighter = 4.0, kLeastLamp = 0.5;  // times the mean about it; and at least so bright (1 is what most looks show as nearly white)
 Lamp* lampAt(uint k) { return (Lamp*)(refs()->lamps + 1) + k; }
 uint* lampsOfTiles() { return (uint*)(refs()->lampTiles + 1); }
@@ -509,14 +511,15 @@ uint2* lampEntries() { const uint2 n = tilesOfPicture(); return (uint2*)(lampsOf
 groupshared float4 sharedLamps[2][256];  // of the near part and of the far one: what is taken out, and its disc
 groupshared float sharedMean, sharedMax;
 groupshared float2 sharedRow[16];
-groupshared uint sharedKept;
+groupshared uint sharedKept, sharedLow[2], sharedHigh[2];  // the last two: the least disc of what is taken out and the largest
 KERNEL
 [numthreads(16, 16, 1)]
 void csShine(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID, uint k : SV_GroupIndex) {
     float y = 0.0;
     if (all(i.xy < lens()->size)) {
-        const float4 near = refs()->near.Load(int3(i.xy, 0));
-        y = dot(near.rgb + refs()->far.Load(int3(i.xy, 0)).rgb * (1.0 - near.a), kLuminance);
+        // What is hidden counts too: of a bright wall behind a rail little shows, and yet it is no lamp.
+        const float4 near = refs()->near.Load(int3(i.xy, 0)), far = refs()->far.Load(int3(i.xy, 0));
+        y = max(dot(near.rgb + far.rgb * (1.0 - near.a), kLuminance), dot(far.rgb, kLuminance));
     }
     sharedLamps[0][k].x = y;
     GroupMemoryBarrierWithGroupSync();
@@ -531,9 +534,41 @@ void csShine(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
     for (uint j = 0; j < 16u; ++j) all_ = float2(all_.x + sharedRow[j].x, max(all_.y, sharedRow[j].y));
     refs()->shine[ownIndex(group.xy)] = float2(all_.x / 256.0, all_.y);
 }
-float lampOf(float4 light, float share, float disc, float mean) {  // how much of its light is taken out
+// How much nearer the surface comes on which a lamp is, about it: as far as it goes on without a leap.
+float reliefOf(Kept* r, uint2 from, uint part, uint set, float disc) {
+    float most = 0.0;
+    for (uint way = 0; way < 4u; ++way) {
+        float last = disc;
+        for (int k = 1; k < 13; ++k) {
+            const int2 q = int2(from) + (way == 0u ? int2(1, 0) : way == 1u ? int2(-1, 0) : way == 2u ? int2(0, 1) : int2(0, -1)) * k;
+            if (any(q < 0) || any(q >= int2(lens()->size))) break;
+            const float4 d = r->discs[uint2(q)];
+            if (d.w < 0.0) break;  // an edge
+            const uint2 sets = r->sets[uint2(q)];
+            const float next = sets.x == set && d.z > kNone && (sets.y != set || abs(d.x - last) < abs(d.y - last)) ? d.x : sets.y == set ? d.y : 1e4;
+            if (abs(next - last) > 0.05 * abs(last) + 0.25) break;
+            last = next; most = max(most, next - disc);
+        }
+    }
+    return most;
+}
+// The mean of the view about a pixel, over about as much as the disc is wide.
+float meanAbout(float2 at, float disc, float wide) {
+    const float2 on = at / float(kTile) - 0.5, f = frac(on);
+    const int2 low = int2(floor(on)), most = int2(tilesOfView()) - 1;
+    float2 row = 0.0;
+    for (uint k = 0; k < 4u; ++k) {
+        const uint2 e = uint2(k & 1u, k >> 1u);
+        row[e.y] += refs()->shine[ownIndex(uint2(clamp(low + int2(e), int2(0), most)))].x * (e.x == 0u ? 1.0 - f.x : f.x);
+    }
+    return lerp(lerp(row.x, row.y, f.y), wide, saturate((abs(disc) - 8.0) / 24.0));
+}
+// How much of its light is taken out: down to the mean, and little of what is hardly bright enough, or hardly soft.
+float lampOf(float4 light, float share, float disc, float2 at, float wide) {
     const float y = dot(light.rgb, kLuminance) / max(share, 1e-3);
-    return share > kNone && abs(disc) >= kSoft && y > max(kBrighter * mean, kLeastLamp) ? 1.0 - mean / y : 0.0;
+    if (share <= kNone || abs(disc) < kSoft || y <= kLeastLamp) return 0.0;
+    const float mean = max(lerp(meanAbout(at, disc, wide), wide, saturate(y - 1.0)), 0.02), times = y / mean;  // of what is brighter than white each place shows
+    return max(1.0 - lerp(kBrighter, 1.0, saturate((times - kBrighter) / 8.0)) / times, 0.0) * smoothstep(kSoft, 4.0, abs(disc));
 }
 KERNEL
 [numthreads(16, 16, 1)]
@@ -547,6 +582,7 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
         sharedMean = about.x / max(about.y, 1.0);
         sharedMax = all(int2(group.xy) < tiles_) ? r->shine[ownIndex(group.xy)].y : 0.0;
         sharedKept = 0u;
+        sharedLow = { ~0u, ~0u }; sharedHigh = { 0u, 0u };
     }
     GroupMemoryBarrierWithGroupSync();
     const float mean = sharedMean;
@@ -560,28 +596,36 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
         const float4 d = r->discs[i.xy];
         const uint2 sets = r->sets[i.xy];
         const bool two = d.w < 0.0 && !(d.z >= 0.996 && d.x == d.y && sets.x == sets.y) && far.a > 0.5;
-        out_ = float2(lampOf(near, near.a, d.x, mean), two ? lampOf(far, 1.0, d.y, mean) : 0.0);
+        out_ = float2(lampOf(near, near.a, d.x, float2(i.xy) + 0.5, mean), two ? lampOf(far, 1.0, d.y, float2(i.xy) + 0.5, mean) : 0.0);
         sharedLamps[0][k] = float4(near.rgb * out_.x, d.x);
         sharedLamps[1][k] = float4(far.rgb * out_.y, d.y);
+        if (out_.x > 0.0) { InterlockedMin(sharedLow[0], asuint(abs(d.x))); InterlockedMax(sharedHigh[0], asuint(abs(d.x))); }
+        if (out_.y > 0.0) { InterlockedMin(sharedLow[1], asuint(abs(d.y))); InterlockedMax(sharedHigh[1], asuint(abs(d.y))); }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (k < 32u) {  // one of its cells, of the one part or of the other
-        const uint2 cell = uint2(k & 3u, k >> 2u & 3u) * 4u;
-        const uint part = k >> 4u;
+    // The larger the disc, the more of what lies side by side is one lamp: its rim is as soft as the lamp is wide.
+    uint2 wide = 4u;  // of the one part, and of the other
+    for (uint e = 0; e < 2u; ++e) { const float low = asfloat(sharedLow[e]); if (sharedLow[e] != ~0u && asfloat(sharedHigh[e]) < 1.25 * low) wide[e] = low > 48.0 ? 16u : low > 20.0 ? 8u : 4u; }
+    const uint part = k >> 4u;
+    const uint2 cell = uint2(k & 3u, k >> 2u & 3u) * wide[part & 1u];
+    if (k < 32u && all(cell < 16u)) {  // one of its cells, of the one part or of the other
+        const uint side = wide[part];
         float3 light = 0.0;
         float2 at = 0.0;
-        float disc = 0.0, much = 0.0, most = 0.0;
+        float disc = 0.0, much = 0.0, most = 0.0, square = 0.0;
         uint2 from = 0u;
-        for (uint j = 0; j < 16u; ++j) {
-            const uint2 q = cell + uint2(j & 3u, j >> 2u);
+        [loop] for (uint j = 0; j < side * side; ++j) {
+            const uint2 q = cell + uint2(j % side, j / side);
             const float4 x = sharedLamps[part][q.y * 16u + q.x];
             const float y = dot(x.rgb, kLuminance);
             if (y <= 0.0) continue;
-            light += x.rgb; at += y * (float2(group.xy * 16u + q) + 0.5); disc += y * x.a; much += y;
+            light += x.rgb; at += y * (float2(group.xy * 16u + q) + 0.5); disc += y * x.a; much += y; square += y * dot(float2(q) + 0.5, float2(q) + 0.5);
             if (y > most) { most = y; from = group.xy * 16u + q; }
         }
         if (much > 0.0) {
             at /= much; disc /= much;
+            const float2 in_ = at - float2(group.xy * 16u);
+            const float half_ = sqrt(1.5 * max(square / much - dot(in_, in_), 0.0) + 0.25);  // of a square as wide
             const float over_ = 1.0 / (kPi * disc * disc);
             // What a pixel gets of it alone is seen beside what is there.
             if (much * over_ > 0.01 * (mean + 0.05)) {
@@ -589,7 +633,7 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
                 const uint set = part == 0u ? sets.x : sets.y;
                 const float deep = deepOf(disc);
                 Lamp x = {};
-                x.light = light * over_;
+                x.light = light * over_; x.half_ = half_; x.before = reliefOf(r, from, part, set, disc);
                 float2 low = 1e9, high = -1e9;
                 for (uint e = 0; e < 3u; ++e) {
                     const float2 then = e == 0u ? lens()->open : e == 1u ? lens()->middle : lens()->close;
@@ -598,7 +642,7 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
                     else if (posesIn(set) > 1u) there = goes(poseAt(rowsOf(r->posed), set, 0.5 * float(e)), at, deep);
                     x.at[e] = clamp(there.xy, -16384.0, 16384.0);
                     x.disc[e] = then.x * there.z + then.y;
-                    x.reach = max(x.reach, abs(x.disc[e]) + 1.0);
+                    x.reach = max(x.reach, abs(x.disc[e]) + half_ + 0.5);
                     low = min(low, x.at[e]); high = max(high, x.at[e]);
                 }
                 const float2 margin = float(lens()->margin), first_ = clamp((low - x.reach - margin) / 16.0, 0.0, float2(tilesOfPicture())), last_ = clamp((high + x.reach - margin) / 16.0, -1.0, float2(tilesOfPicture()) - 1.0);
@@ -620,9 +664,9 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
     }
     GroupMemoryBarrierWithGroupSync();
     if (!here) return;
-    const uint cell = in.x / 4u + 4u * (in.y / 4u);  // what found no room stays in the view
-    if (out_.x > 0.0 && (sharedKept >> cell & 1u) != 0u) r->near[i.xy] = float4(near.rgb * (1.0 - out_.x), near.a);
-    if (out_.y > 0.0 && (sharedKept >> (16u + cell) & 1u) != 0u) r->far[i.xy] = float4(far.rgb * (1.0 - out_.y), far.a);
+    const uint2 of = uint2(in.x / wide.x + 4u * (in.y / wide.x), 16u + in.x / wide.y + 4u * (in.y / wide.y));  // what found no room stays in the view
+    if (out_.x > 0.0 && (sharedKept >> of.x & 1u) != 0u) r->near[i.xy] = float4(near.rgb * (1.0 - out_.x), near.a);
+    if (out_.y > 0.0 && (sharedKept >> of.y & 1u) != 0u) r->far[i.xy] = float4(far.rgb * (1.0 - out_.y), far.a);
 }
 float2 onSegment(float2 a, float2 b, float2 p) { const float2 d = b - a; return a + d * saturate(dot(p - a, d) / max(dot(d, d), 1e-6)); }
 KERNEL
@@ -2144,28 +2188,31 @@ float2 inCircle(float2 a, float2 b, float2 p, float r) {
     const float root = sqrt(D);
     return saturate(float2(-B - root, -B + root) / max(A, 1e-6));
 }
+static const float kFine = 0.02;  // of a disc: how exactly what stands before a lamp cuts its disc
 // How much of what stands at the disc c and beyond a pixel sees from the lens's point o at the moment t.
-float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float c) {
+float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float c, float before) {
     Refs* r = refs();
     Come* come = r->come + index;
     const float4 place = float4(o, t, 0.0);
-    const float until = c + 0.5 + 0.06 * abs(c);  // it doesn't stand in its own way, nor what it lies on
+    const float until = c + max(0.5 + 0.06 * abs(c), before + 0.4);  // it doesn't stand in its own way, nor what it lies on
     float left = 1.0;
     if ((r->panes & 1u) != 0u && setsIn(r->paneCome[index].n) != 0u) {
         float disc, moves;
         float4 drawn;
-        left = 1.0 - paneOf<0u, false>(index, place, px, 0.1, until, disc, moves, drawn).a;
+        left = 1.0 - paneOf<0u, false>(index, place, px, kFine, until, disc, moves, drawn).a;
     }
     if (come->its[0].first <= until) return left;
     float gone = 1e9;
     uint whom = 0u;
     for (uint turns = 0; turns < 3u && left > kNone; ++turns) {
-        const Seen x = first<0u>(come, groups, several, place, px, 0.1, until + 1.0, gone, whom);
+        const Seen x = first<0u>(come, groups, several, place, px, kFine, until + 1.0, gone, whom);
         if (!x.some) break;
         left *= 1.0 - x.a; gone = x.c; whom = x.set;
     }
     return left;
 }
+// The lens's point from which a pixel sees what is this far aside in a disc of c px.
+float2 pointTo(float2 aside, float c) { const float2 o = aside / (abs(c) < 0.5 ? 0.5 : c); return o / max(length(o), 1.0); }
 KERNEL
 [numthreads(16, 16, 1)]
 void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
@@ -2182,15 +2229,32 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
         const uint2 its = nodes[node - 1u];
         node = its.y;
         const Lamp x = *lampAt(its.x);
+        const float way = length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]);
+        // Where what stands before it moves, it is hidden for a part of the shutter: that is asked at several moments.
+        float before = 0.0;
+        for (uint j = 0; j < poses && r->come[index].its[j].first > x.disc[1] + 1.0; ++j) before = max(before, r->come[index].its[j].moves);
+        const uint moments = clamp(uint(ceil(max(before, way) / 3.0)), 1u, 8u);
+        if (before >= 1.0 && moments > 1u) {
+            float share = 0.0;
+            const float half_ = max(x.half_, 0.5 * way / float(moments));
+            [loop] for (uint k = 0; k < moments; ++k) {
+                const float t = (float(k) + 0.5) / float(moments), on = 2.0 * t;
+                const float2 from = on < 1.0 ? lerp(x.at[0], x.at[1], on) : lerp(x.at[1], x.at[2], on - 1.0);
+                const float c = on < 1.0 ? lerp(x.disc[0], x.disc[1], on) : lerp(x.disc[1], x.disc[2], on - 1.0), has_ = saturate(0.5 + 0.5 * (abs(c) - length(px - from)) / half_);
+                if (has_ > 0.002) share += has_ * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, x.disc[1], x.before);
+            }
+            sum += x.light * (share / float(moments));
+            continue;
+        }
         float share = 0.0, t = 0.5, c = x.disc[1];
         float2 from = x.at[1];
-        if (length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]) < 1.0) share = saturate(abs(c) + 0.5 - length(px - from));
+        if (way < 1.0) share = saturate(0.5 + 0.5 * (abs(c) - length(px - from)) / x.half_);
         else {
             float most = 0.0;
             for (uint e = 0; e < 2u; ++e) {
                 const float size = 0.5 * (abs(x.disc[e]) + abs(x.disc[e + 1u]));
                 for (int k = -2; k < 2; ++k) {
-                    const float2 when = inCircle(x.at[e], x.at[e + 1u], px, size + 0.25 * float(k) + 0.125);
+                    const float2 when = inCircle(x.at[e], x.at[e + 1u], px, size + (0.5 * float(k) + 0.25) * x.half_);
                     const float has_ = 0.125 * (when.y - when.x);
                     share += has_;
                     if (has_ > most) { most = has_; const float on = 0.5 * (when.x + when.y); t = 0.5 * (float(e) + on); from = lerp(x.at[e], x.at[e + 1u], on); c = lerp(x.disc[e], x.disc[e + 1u], on); }
@@ -2198,9 +2262,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
             }
         }
         if (share <= 0.002) continue;
-        float2 o = (from - px) / (abs(c) < 0.5 ? 0.5 : c);
-        o /= max(length(o), 1.0);
-        sum += x.light * (share * seenPast(index, groups, poses > 1u, px, o, t, x.disc[1]));
+        sum += x.light * (share * seenPast(index, groups, poses > 1u, px, pointTo(from - px, c), t, x.disc[1], x.before));
     }
     written()->glow.Store(at, float4(sum, 0.0));
 }
