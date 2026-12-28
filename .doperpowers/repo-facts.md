@@ -457,7 +457,9 @@ landing is admitted on.
    standby is one named with `--machine`.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
-   `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
+   `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`;
+   on Linux `flock -w 300` in place of `lockf -k -t 300`. The lock holds within one machine's clone. Between machines
+   git decides: a push that comes second is refused, so rebase on `origin/main` and push again.
 
 ## The L4 on demand
 
