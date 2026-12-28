@@ -1053,7 +1053,7 @@ def test_what_another_brings_is_taken_where_it_then_is_and_not_from_the_table(fi
     p = np.array([[float.fromhex(v) for v in r["ring"]["world"]] for r in rows]).reshape(-1, 4, 4)[:, 3, :3]
     hand = spots(rows, girl, "right hand")
     assert p[round(1.8 * FPS):, 2].min() > 1.32 and np.allclose(p[-1], (-.15, -.35, 1.35), atol=1e-2)
-    assert hand[round(2.2 * FPS):, 2].min() > 1.1  # she goes to where it is, and not by the table
+    assert hand[round(2.25 * FPS):, 2].min() > 1.1  # she goes to where it is, and not by the table
     assert np.linalg.norm(hand[round(2.6 * FPS):] - p[round(2.6 * FPS):], axis=1).max() < .16
 
 

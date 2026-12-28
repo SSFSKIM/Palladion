@@ -9,7 +9,6 @@ space between a table's legs is free. The figure itself is in none of them: a ro
 
 from __future__ import annotations
 
-import math
 
 import numpy
 
@@ -124,4 +123,4 @@ def way_out(points, box, clear: float, beside):
     return None if most[k] == numpy.inf else turn[:, k % 3] * (most[k] if k < 3 else -most[k])
 
 
-__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "arm_in", "boxes", "depth", "goes_round", "math", "stretches", "way_out"]
+__all__ = ["CLEAR", "GIVES", "InTheWayWarning", "RATE", "arm_in", "boxes", "depth", "goes_round", "stretches", "way_out"]

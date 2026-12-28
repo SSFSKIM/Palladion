@@ -78,7 +78,7 @@ def test_nothing_that_it_is_in_and_nothing_small_is_in_its_way(file):  # noqa: F
 def test_a_hand_told_to_be_in_a_wall_is_said(file):  # noqa: F811
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl, P.Box(2, .6, 2).move_to((0, -.62, 1)))
-    with pytest.warns(clear.InTheWayWarning, match="right arm is .* deep in") as told:
+    with pytest.warns(clear.InTheWayWarning, match="right arm goes through .* deep in it") as told:
         s.play(P.Act(girl, {1.0: {R: {"at": (-.15, -.5, 1.0)}}}))
     assert len(told) == 1 and told[0].filename == __file__
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
@@ -86,3 +86,35 @@ def test_a_hand_told_to_be_in_a_wall_is_said(file):  # noqa: F811
     with warnings.catch_warnings():
         warnings.simplefilter("error", clear.InTheWayWarning)
         s.play(P.Act(girl, {1.0: {"head": {"nod": .1}}}))
+
+
+def test_it_goes_by_where_things_are_as_it_is_played(file, pld_ir, tmp_path):  # noqa: F811
+    """An act that is made before the table comes, and a table that another play has brought."""
+    middle, size, poses = np.array((0, -.42, .78)), (1.2, .5, .04), {0: {R: {"at": (-.2, -.42, .95)}}, 1.0: {R: {"at": (-.2, -.30, .55)}}}
+    for n in range(2):
+        s, girl, table = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Box(*size).move_to(middle if n else middle + (3, 0, 0))
+        s.add(girl)
+        girl[R], girl["right elbow"]
+        act = P.Act(girl, poses)
+        s.add(table)
+        if not n:
+            s.play(table.animate(run_time=.5).move_to(tuple(middle)))
+        s.play(act)
+        rows = values(s, tmp_path, pld_ir)
+        assert _through(rows[0 if n else round(.5 * FPS):], girl, "right", middle, size) < .008, n
+
+
+def test_a_hand_that_its_body_brings_into_something_hangs_again_after_that(file, pld_ir, tmp_path):  # noqa: F811
+    bows, last = {1.0: {"chest": {"nod": .8}}, 2.0: {"chest": {"nod": 0}}, 3.2: {"head": {"nod": .05}}}, []
+    for board in (None, P.Box(1.0, .5, .04)):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl)
+        girl[R], girl["right elbow"]
+        hangs = np.array(girl._part_now(R))
+        if board is not None:
+            s.add(board.move_to((0, hangs[1] + .35, hangs[2] - .04)))
+        s.play(P.Act(girl, bows))
+        rows = values(s, tmp_path, pld_ir)
+        last.append(spots(rows, girl, R))
+    assert np.linalg.norm(last[0][-1] - last[1][-1]) < .02 and np.linalg.norm(last[0] - last[1], axis=1).max() > .02
+    assert _through(rows, girl, "right", np.array(board.get_center()), (1.0, .5, .04)) < .012
