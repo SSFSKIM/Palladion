@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How many of the overlay's tiles are empty, of one value, or stored, over whole films, and what of memory a frame then writes and
-reads for them; no time is measured. counts.py BIN OUT FILM.pldn:FRAMES... [--check]: with --check every arm of rows.py makes a file
-of the film's first 90 frames first, with the API's validation on."""
+reads for them; no time is measured. counts.py BIN OUT FILM.pldn:FRAMES... [--check | --only-check-4k]: with --check every arm of
+rows.py makes a file of the film's first 90 frames first, with the API's validation on; the other does so at 4K, and counts nothing."""
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,8 @@ import sys
 
 import rows
 
-args = [x for x in sys.argv[1:] if x != "--check"]
+large = "--only-check-4k" in sys.argv
+args = [x for x in sys.argv[1:] if not x.startswith("--")]
 where, out = Path(args[0]), Path(args[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 (out / "rt").mkdir(exist_ok=True, mode=0o700)
@@ -37,15 +38,15 @@ report, failed = {}, 0
 for item in args[2:]:
     film, frames = item.rsplit(":", 1)
     name = Path(film).stem
-    if "--check" in sys.argv:
+    if large or "--check" in sys.argv:
         for arm, env in rows.ARMS.items():
             try:
-                run(film, 90, (1920, 1080), "encode-verify", "runs-10", env, f"{name}-check")
-                print(f"{name}: {arm}: 90 frames with validation, clean", flush=True)
+                run(film, 90, (3840, 2160) if large else (1920, 1080), "encode-verify", "runs-10", env, f"{name}-check")
+                print(f"{name}: {arm}: 90 frames{' at 4K' if large else ''} with validation, clean", flush=True)
             except Exception as e:
                 failed += 1
                 print(f"{name}: {arm}: FAILED: {e}", flush=True)
-    for size in ((1920, 1080), (3840, 2160)):
+    for size in () if large else ((1920, 1080), (3840, 2160)):
         try:
             told = out / "cells.txt"
             told.unlink(missing_ok=True)
