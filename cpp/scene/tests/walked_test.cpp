@@ -2,7 +2,9 @@
 // frames were asked for before, near where a camera comes near, and none where nothing changes or a cloud is another one.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <map>
+#include <numbers>
 
 #include "corpus.h"
 #include "palladion/scene/compose.h"
@@ -117,8 +119,8 @@ TEST(SceneWalked, NearerMomentsWhereTheCameraIsNear) {
     return std::round((x(*d->walked->at[1]) - x(*d->walked->at[0])) / metres_a_frame);
   };
   EXPECT_EQ(apart(.1), 16);
-  EXPECT_EQ(apart(1.2), 8);
-  EXPECT_EQ(apart(2.4), 4);
+  EXPECT_EQ(apart(1.1), 8);
+  EXPECT_EQ(apart(2.2), 4);
   EXPECT_EQ(apart(4), 0) << "it is walked through as it is";
 }
 
@@ -135,7 +137,26 @@ TEST(SceneWalked, WhatIsOutOfSightIsNotNear) {
   };
   EXPECT_EQ(apart(0, 0, 25), 16) << "overhead";
   EXPECT_EQ(apart(0, -40, 0), 16) << "behind";
-  EXPECT_EQ(apart(0, 25, 0), 4) << "before the camera";
+  EXPECT_EQ(apart(0, 32, 0), 4) << "before the camera";
+}
+
+// A quick turn while the lens draws in: at some frames the two moments see all of the picture, at others they don't.
+TEST(SceneWalked, TwoMomentsServeAllFramesBetweenThemOrNone) {
+  for (const double degrees : {2., 4., 6., 9., 12., 16., 24., 40.}) {
+    Sky s;
+    const auto turned = [](double degrees) { return constant({std::cos(degrees / 360 * std::numbers::pi), 0, 0, std::sin(degrees / 360 * std::numbers::pi)}); };
+    s.tween(s.eye, P::Rotation, s.span(0, 32), turned(90), turned(90 + degrees));
+    s.tween(s.eye, P::VerticalFov, s.span(0, 32), constant({.9}), constant({.9 - .008 * degrees}));
+    const auto a = s.open(33);
+    ASSERT_TRUE(a.scene);
+    std::map<std::int64_t, std::vector<bool>> of;  // each four frames, whether they are read
+    for (std::int64_t f = 1; f <= 28; ++f) of[(f - 1) / 4].push_back(bool(described(a.scene, f)->walked));
+    for (const auto& [k, read] : of) EXPECT_EQ(std::ranges::count(read, read.front()), std::ptrdiff_t(read.size())) << degrees << " degrees, from frame " << 4 * k + 1;
+    std::printf("[walked] a turn of %2.0f degrees: ", degrees);
+    for (const auto& [k, read] : of) std::printf("%d", int(read.front()));
+    std::printf("\n");
+    if (degrees < 3) EXPECT_TRUE(of[0].front());
+  }
 }
 
 TEST(SceneWalked, CloudsThatPartAreWalkedThroughAsTheyAre) {

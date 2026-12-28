@@ -5,9 +5,9 @@
 // The moments stand `apart` frames from each other, each in the middle of a frame: so no frame is one of them, and all are
 // read alike. A frame takes the two about it. Where the camera or the clouds go too far between them, or the light in
 // them changes unevenly, it takes two that are half as far apart, or a quarter; and where that is too far too, or nothing of
-// it changes at all, it has none and is walked through as it is. Two frames apart would save half of the walks, and some of
-// the frames between them could be read and others not, which are sharper: a quick turn of the camera would flicker. What
-// may differ between a frame and a moment:
+// it changes at all, it has none and is walked through as it is. What is walked through as it is
+// is a little sharper than what is read: so a pair of moments serves all frames between them or none, as far as the camera
+// goes evenly from the one to the other. What may differ between a frame and a moment, and between the two:
 //
 //   the camera's place   by a share of how far the nearest cloud in sight is: what hides what changes by that, and the
 //                        light, which goes by the way to the sun

@@ -198,17 +198,29 @@ InSight between(const FrameDescription& d, std::size_t step, const InSight& a, c
 
 /// How far a frame's step is from a moment, of as far as it may be: up to 1. And of each group in sight, which places along the picture's edges
 /// the moment's walk sees, sixteen as near as anything of it comes and sixteen as far as it goes.
+constexpr std::size_t kPlaces = 32;
 struct Apart {
   double by = 0;
-  std::map<Group, std::array<bool, 32>> sees;
+  std::map<Group, std::array<bool, kPlaces>> sees;
+  std::map<Group, Map> ways;  // of each group's first cloud, from where it stands now to where then
 };
+D3 edge_place(const Eye& e, const InSight::Between& range, std::size_t n) {
+  const std::size_t k = n % 16;
+  const double t = double(k % 4) / 4, x = k < 4 ? -1 + 2 * t : k < 8 ? 1 : k < 12 ? 1 - 2 * t : -1, y = k < 4 ? -1 : k < 8 ? -1 + 2 * t : k < 12 ? 1 : 1 - 2 * t;
+  const double deep = e.perspective ? 1 / length(e.place(x, y, 1) - e.at) : 1;  // how far along the view something at the distance 1 is there
+  return e.place(x, y, std::max(n < 16 ? range.near * deep : range.far, 1e-6));
+}
+bool shown_by(const Eye& e, const D3& place, double rim) {
+  const D3 q = e.shows(place);
+  return q[2] > 0 && std::fabs(q[0]) <= 1 + 2 * rim / e.wide && std::fabs(q[1]) <= 1 + 2 * rim;
+}
 Apart apart(const Clouds& own, const InSight& seen, std::size_t step, const FrameDescription& key, const Clouds& others, const WalkRules& r) {
   Apart out;
   const auto &a = seen.eye, b = eye_of(key, 0);
-  const Apart never{kInfinity, {}};
+  const Apart never{kInfinity, {}, {}};
   if (!a || !b || a->perspective != b->perspective || !(a->half > 0) || !(b->half > 0)) return never;
   out.by = std::fabs(std::log(a->half / b->half)) / std::log(r.lens);
-  std::map<Group, Map> ways;  // of each group's first cloud, which the walk is read by
+  std::map<Group, Map> ways;
   for (std::size_t k = 0; k < own.all.size(); ++k) {
     const Density &x = *own.all[k], &y = *others.all[k];
     if (!seen.groups.contains(group_of(x))) continue;
@@ -231,17 +243,34 @@ Apart apart(const Clouds& own, const InSight& seen, std::size_t step, const Fram
     const D3 looks = way.turned(a->ahead), rises = way.turned(a->up);
     out.by = std::max(out.by, std::max(degrees(looks, b->ahead), degrees(rises, b->up)) / r.turn);
   }
+  for (const auto& [group, range] : seen.groups)
+    for (std::size_t n = 0; n < kPlaces; ++n) out.sees[group][n] = shown_by(*b, ways.at(group)(edge_place(*a, range, n)), r.rim);
+  out.ways = std::move(ways);
+  return out;
+}
+/// Whether a camera that goes evenly from the one moment to the other sees nothing past its edges that neither of them does: or some of the frames
+/// between them would be read and others walked through as they are, which are a little sharper. `on`: from the one to the other as the clouds have it.
+bool goes_between(const Eye& a, const Eye& b, const Apart& on, const InSight& seen, const WalkRules& r) {
   for (const auto& [group, range] : seen.groups) {
-    auto& sees = out.sees[group];
-    for (std::size_t n = 0; n < sees.size(); ++n) {
-      const std::size_t e = n % 16;
-      const double t = double(e % 4) / 4, x = e < 4 ? -1 + 2 * t : e < 8 ? 1 : e < 12 ? 1 - 2 * t : -1, y = e < 4 ? -1 : e < 8 ? -1 + 2 * t : e < 12 ? 1 : 1 - 2 * t;
-      const double deep = a->perspective ? 1 / length(a->place(x, y, 1) - a->at) : 1;  // how far along the view something at the distance 1 is there
-      const D3 q = b->shows(ways.at(group)(a->place(x, y, std::max(n < 16 ? range.near * deep : range.far, 1e-6))));
-      sees[n] = q[2] > 0 && std::fabs(q[0]) <= 1 + 2 * r.rim / b->wide && std::fabs(q[1]) <= 1 + 2 * r.rim;
+    const Map& way = on.ways.at(group);
+    const auto back = inverse(way);
+    if (!back) return false;
+    const D3 at = (*back)(b.at), right = back->turned(b.right), up = back->turned(b.up), ahead = back->turned(b.ahead);
+    for (const double t : {.125, .375, .625, .875}) {
+      Eye e = a;
+      const auto mixed = [&](const D3& u, const D3& v) {
+        const D3 m = (1 - t) * u + t / length(v) * v;
+        return 1 / length(m) * m;
+      };
+      e.at = (1 - t) * a.at + t * at, e.right = mixed(a.right, right), e.up = mixed(a.up, up), e.ahead = mixed(a.ahead, ahead);
+      e.half = std::lerp(a.half, b.half, t), e.shift = {std::lerp(a.shift[0], b.shift[0], t), std::lerp(a.shift[1], b.shift[1], t)};
+      for (std::size_t n = 0; n < kPlaces; ++n) {
+        const D3 p = edge_place(e, range, n);
+        if (!shown_by(a, p, .9 * r.rim) && !shown_by(b, way(p), .9 * r.rim)) return false;
+      }
     }
   }
-  return out;
+  return true;
 }
 
 /// The light in the clouds and how thick they are, as numbers that go evenly from one moment to the next, or don't.
@@ -391,7 +420,7 @@ std::shared_ptr<const Walked> walked_of(const FrameDescription& d, std::int64_t 
     }
     // Those that it can be read from.
     double most = 0;
-    std::vector<std::map<Group, std::array<bool, 32>>> sees(seen.size());  // from any of them
+    std::vector<std::map<Group, std::array<bool, kPlaces>>> sees(seen.size());  // from any of them
     for (std::size_t k = 0; k < out.at.size(); ++k) {
       if (!alike(own, clouds[k])) return nullptr;
       for (std::size_t e = 0; e < seen.size(); ++e) {
@@ -404,6 +433,12 @@ std::shared_ptr<const Walked> walked_of(const FrameDescription& d, std::int64_t 
     bool good = most <= 1 && (out.at.size() < 2 || lamps_near(*out.at[0]->scene3, clouds[0], *out.at[1]->scene3, clouds[1], r));
     for (const auto& step : sees)
       for (const auto& [group, there] : step) good = good && std::ranges::all_of(there, [](bool x) { return x; });
+    if (good && out.at.size() == 2) {  // and so for each frame between them
+      InSight first = seen.front();
+      first.eye = eye_of(*out.at[0], 0);
+      const Apart whole = apart(clouds[0], first, 0, *out.at[1], clouds[1], r);
+      good = whole.by <= 1 && goes_between(*first.eye, *eye_of(*out.at[1], 0), whole, first, r);
+    }
     if (good) {
       for (const double t : times)
         out.on.push_back(out.at.size() < 2 ? 0.f : float(std::clamp((t - (double(which[0]) + .5)) / double(which[1] - which[0]), 0., 1.)));
