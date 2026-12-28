@@ -147,13 +147,11 @@ struct Look {
   bool through = false;  // and that one lets light through somewhere
   std::shared_ptr<const std::vector<SurfaceAnswers::Own>> own;  // the numbers of it that this copy has of its own
   bool open() const { return opacity < 1 || alpha || holes || through; }
-  /// Whether it is in no light's way: rays go on through it, and take along what it shines with.
+  /// Whether the light of lamps and of the sky arrives as if it weren't there. What it is lit by it sends on, where the scene lights it.
   bool passed() const { return !shades || unlit; }
   float told = 0;                  // how strongly it glows by what its shader says, in the mean (grow)
   bool mute = false;               // no glow of its is sent: it is shown in its own colour, or a lamp stands in it that gives the light
   bool shines() const { return !unlit && (glow.x > 0 || glow.y > 0 || glow.z > 0 || told > 0); }
-  /// Or some place of it may, its cut faces with it, that no mean of its glow has met.
-  bool glows_anywhere() const { return shines() || (!mute && (skin.says || inside.says || inner_glow.x > 0 || inner_glow.y > 0 || inner_glow.z > 0 || inner_light.x > 0 || inner_light.y > 0 || inner_light.z > 0)); }
 };
 struct Body {
   Shape* shape = nullptr;
@@ -222,6 +220,7 @@ struct Cut {
 };
 struct Lamp {
   bool sun = true, two_sided = false, lit = false;  // lit: there is a way for its light to come out
+  bool casts = true;  // shadows
   V3 at, x, y, way;  // a sun's `way` is where its light comes from, a panel's and a ball's where it goes to
   float area = 0;    // a panel's
   float radius = -1;  // a ball's; below 0 it is none
@@ -260,6 +259,7 @@ struct Instant {
   std::vector<Lamp> lamps;
   const LampReach* reach = nullptr;
   std::vector<V3> much;  // of each light, by which its numbers count
+  std::array<float, 3> past{};  // how much of each of the sky's three comes of skies that cast no shadows, which nothing keeps off
   std::vector<std::pair<double, std::uint32_t>> shining;  // the chances up to each body that shines and its own
   Eye eye;
   std::size_t stamp = 0;                                  // of all that the numbers follow
@@ -447,14 +447,15 @@ class Gatherer {
     }
     to.put(in.lamps.size());
     for (const Lamp& l : in.lamps) {
-      const auto& [sun, two_sided, lit, at, x, y, way, area, radius, angle, softness, cone, node] = l;
-      for (const bool v : {sun, two_sided, lit}) to.put(std::uint8_t(v));
+      const auto& [sun, two_sided, lit, casts, at, x, y, way, area, radius, angle, softness, cone, node] = l;
+      for (const bool v : {sun, two_sided, lit, casts}) to.put(std::uint8_t(v));
       for (const V3 v : {at, x, y, way}) to.put(v);
       for (const float v : {area, radius, angle, softness}) to.put(v);  // the cone is of these two
       static_cast<void>(cone);
       for (const std::uint32_t i : surfaces_)
         if (!in.reach->sort.empty()) to.put(std::uint8_t(in.reach->lights(node, in.reach->sort[i]) | in.reach->casts(node, in.reach->sort[i]) << 1));
     }
+    to.put(in.past);
     for (const std::uint32_t i : surfaces_) to.put(strong_[i]);
     return ir::blake3(to.bytes);
   }
@@ -476,6 +477,7 @@ class Gatherer {
     eye(cam, out.eye);
     for (const std::uint32_t i : lamps_) lamp(now.nodes[i], i, out);
     std::array<V3, 3> sky{};
+    std::array<std::array<float, 2>, 3> casting{};  // of each, what comes of the skies that cast and of the others
     for (const std::uint32_t i : lights_) {
       const EvaluatedNode& n = now.nodes[i];
       const auto kind = e_.nodes[i].light;
@@ -487,13 +489,19 @@ class Gatherer {
         const auto three = as_sky(image->parts, turn_of(n.world).value_or(std::array<double, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}));
         for (std::size_t k = 0; k < 3; ++k) own[k] = v3(n[P::LightColor]) * V3{float(three[k][0]), float(three[k][1]), float(three[k][2])};
       }
-      for (std::size_t k = 0; k < 3; ++k) sky[k] = sky[k] + to_light(own[k] * strength);
+      for (std::size_t k = 0; k < 3; ++k) {
+        const V3 light = to_light(own[k] * strength);
+        sky[k] = sky[k] + light, casting[k][e_.nodes[i].casts_shadows ? 0 : 1] += luminance(light) + 1e-6f;
+      }
     }
+    for (std::size_t k = 0; k < 3; ++k)
+      if (casting[k][1] > 0) out.past[k] = casting[k][1] / (casting[k][0] + casting[k][1]);
     out.much.insert(out.much.end(), sky.begin(), sky.end());
     out.much.push_back({1, 1, 1}), out.much.push_back({0, 0, 0});
     for (const std::uint32_t i : shines_) out.much.push_back(now.nodes[i].visible ? to_light(v3(now.nodes[i][P::Emission])) : V3{});
     bodies(now, out);
-    for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
+    out.stamp = stir(out.stamp, V3{out.past[0], out.past[1], out.past[2]});
+    for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit) | std::size_t(l.casts) << 1), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
       out.stamp = stir(stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), l.inner_light), V3{l.metal, l.opacity, l.share}), V3{l.cut, l.rough, l.gloss}), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
     const auto stir_in = [&](const auto& v) {
@@ -759,7 +767,7 @@ class Gatherer {
   void lamp(const EvaluatedNode& n, std::uint32_t i, Instant& out) const {
     const NodePrep& p = e_.nodes[i];
     Lamp l;
-    l.sun = p.light == S::LightKind::Directional, l.two_sided = p.two_sided, l.node = i;
+    l.sun = p.light == S::LightKind::Directional, l.two_sided = p.two_sided, l.casts = p.casts_shadows, l.node = i;
     const double much = n[l.sun ? P::Illuminance : P::Power][0];
     const V3 light = to_light(v3(n[P::LightColor])) * float(much), z = unit(column(n.world, 2));
     // Its numbers are for each unit of it, whether it is on at the moment or not: it may come on before the next one.
@@ -1468,9 +1476,11 @@ class Tracer {
  public:
   explicit Tracer(const Instant& in) : in_(in) {}
 
-  enum class Of { Seen, Back, Way };
-  /// The first thing met past `from`: of all that is `Seen`; of what sends light `Back`; or whether there is one in its `Way`
-  /// before `far`. What is partly open is met by chance.
+  /// What is met: all that is `Seen`; what the scene's light falls on, which sends it `Back`; what casts shadows and `Shuts` a way.
+  /// `Between`, `Way`: whether there is one of the last two at all before `far`.
+  enum class Of { Seen, Back, Between, Shuts, Way };
+  static bool any_does(Of of) { return of == Of::Between || of == Of::Way; }
+  /// The first thing met past `from`. What is partly open is met by chance.
   /// `lamp`: in the way of whose light, by its node.
   Hit meet(V3 from, V3 way, float far, Of of, Random& r, std::uint32_t lamp = kNone) const {
     Hit best;
@@ -1480,7 +1490,7 @@ class Tracer {
         const std::uint32_t id = in_.tree.order[i];
         const Body& b = in_.bodies[id];
         const Look& look = in_.looks[b.look];
-        if (of != Of::Seen && look.passed() && (of == Of::Way || !look.glows_anywhere())) continue;
+        if (of == Of::Back || of == Of::Between ? look.unlit : of != Of::Seen && look.passed()) continue;
         if (lamp != kNone && !in_.reach->sort.empty() && !in_.reach->casts(lamp, in_.reach->sort[b.node])) continue;
         const V3 o = b.to_own.point(from), d = b.to_own.way(way);
         walk(b.shape->tree, o, d, until, [&](std::uint32_t at, std::uint32_t many, float left) {
@@ -1498,7 +1508,7 @@ class Tracer {
             const Hit hit{t, id, s.triangle, u, v};
             if (look.open() && r() >= opacity(hit, way)) continue;
             best = hit, left = until = t;
-            if (of == Of::Way) return until = -1;
+            if (any_does(of)) return until = -1;
           }
           return left;
         });
@@ -1664,7 +1674,7 @@ class Tracer {
       const Look& look = in_.looks[b.look];
       if (look.open() && r() >= look.opacity) continue;
       best = Hit{at->first, id, 0, 0, 0, true, at->second}, until = at->first;
-      if (of == Of::Way) return void(until = -1);
+      if (any_does(of)) return void(until = -1);
     }
   }
   std::array<float, 4> texel(const Pressed& p, const Hit& h) const {
@@ -2095,31 +2105,29 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             if (mine > 0 && its > 1e-6f && square > 0) {
               const float asked = tracer.asked(from->first) * square / its, found = mine * std::numbers::inv_pi_v<float>;
               const float light = tracer.opacity(from->first, to) * found / (asked + found);
-              if (light > 0 && !tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r).any()) shone(from->first, to, from->second, left * light);
+              if (light > 0 && !tracer.meet(o, to, far * .9999f, Tracer::Of::Between, r).any()) shone(from->first, to, from->second, left * light);
             }
           }
           const float facing = dot(n, v);
-          const auto met = [&](const Hit& hit, float far) {
-            const float its = std::fabs(dot(tracer.normal(hit, v), v)), asked = tracer.asked(hit) * far * far / std::max(its, 1e-6f), found = facing * std::numbers::inv_pi_v<float>;
-            shone(hit, v, o + v * hit.t, mirrored ? left : left * (found / (asked + found)));
-          };
-          float went = 0;
-          Hit h = tracer.meet(o, v, Extent::kFar, Tracer::Of::Back, r);
-          for (int through = 0; h.any() && tracer.passed(h) && through < 64; ++through) {
-            met(h, went + h.t);
-            const float on = h.t + off(o + v * h.t);
-            o = o + v * on, went += on;
-            h = tracer.meet(o, v, Extent::kFar, Tracer::Of::Back, r);
-          }
-          if (bounce == 0) free[std::size_t(i) * rays + k] = h.any() ? went + h.t : Extent::kFar, ways[std::size_t(i) * rays + k] = v;
-          if (!h.any()) {
+          const Hit h = tracer.meet(o, v, Extent::kFar, Tracer::Of::Back, r);
+          // The light of the sky arrives as if what casts no shadow weren't there, but in a mirror, which shows what is.
+          Hit shuts = h;
+          if (h.any() && !mirrored && tracer.passed(h)) shuts = tracer.meet(o, v, Extent::kFar, bounce ? Tracer::Of::Way : Tracer::Of::Shuts, r);
+          if (bounce == 0) free[std::size_t(i) * rays + k] = shuts.any() ? shuts.t : Extent::kFar, ways[std::size_t(i) * rays + k] = v;
+          if (!shuts.any()) {
             e[L + 4] = e[L + 4] + left;
-            if (bounce && v.z < 0) e[L + 2] = e[L + 2] + left;
-            else if (bounce) e[L] = e[L] + left * v.z, e[L + 1] = e[L + 1] + left * (1 - v.z);
-            break;
+            if (bounce) {
+              const auto part = [&](std::size_t k) { return mirrored ? 1 : 1 - in.past[k]; };  // the rest came at once
+              if (v.z < 0) e[L + 2] = e[L + 2] + left * part(2);
+              else e[L] = e[L] + left * (v.z * part(0)), e[L + 1] = e[L + 1] + left * ((1 - v.z) * part(1));
+            }
           }
+          if (!h.any()) break;
           const Matter m = tracer.matter(h, v, o + v * h.t);
-          met(h, went + h.t);
+          {
+            const float its = std::fabs(dot(tracer.normal(h, v), v)), asked = tracer.asked(h) * h.t * h.t / std::max(its, 1e-6f), found = facing * std::numbers::inv_pi_v<float>;
+            shone(h, v, o + v * h.t, mirrored ? left : left * (found / (asked + found)));
+          }
           n = tracer.normal(h, v), o = o + v * h.t, o = o + n * off(o);
           // What it sends on goes about the way that it mirrors by its gloss, which a rough floor has a good deal of where light grazes it, and
           // the rest evenly. Of a lamp's light the gloss is as if it were no smoother than kDullest, or few would ever meet the bright
@@ -2146,7 +2154,12 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
               const V3 half = unit(to - v);
               on = on + fresnel(dot(half, to)) * (std::numbers::pi_v<float> * Gloss::lobe(std::max(width, kDullest), dot(n, half), std::max(dot(n, to), 1e-3f), out));
             }
-            if (!tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * on * much;
+            if (!lamp.casts || !tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * on * much;
+          }
+          if (in.past != std::array<float, 3>{}) {  // all that falls on a surface facing there, in a sky that nothing keeps off
+            const float z = std::clamp(n.z, -1.f, 1.f), over = 2 * std::numbers::inv_pi_v<float> / 3 * ((std::numbers::pi_v<float> - std::acos(z)) * z + std::sqrt(1 - z * z)), up = (1 + z) / 2;
+            const V3 falls = left * evenly;
+            e[L] = e[L] + falls * (over * in.past[0]), e[L + 1] = e[L + 1] + falls * ((up - over) * in.past[1]), e[L + 2] = e[L + 2] + falls * ((1 - up) * in.past[2]);
           }
           mirrored = share > 0 && r() < share;
           if (mirrored) {

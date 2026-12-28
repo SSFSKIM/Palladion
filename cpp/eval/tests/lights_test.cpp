@@ -1147,6 +1147,56 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
 }
 
+// A floor under a ceiling, both grey and as good as without an end. What casts no shadow keeps no light off and still sends on what falls on it:
+// each of the two then gets all of an even sky and what the other sends, so the floor gets c (1 + f) / (1 - c f) of it. A sky that casts none does the
+// same by itself, and a sun that casts none reaches the floor, whose light the ceiling sends back. With shadows it is dark in there. What the
+// scene doesn't light is not among it at all.
+TEST(SentLight, WhatCastsNothingIsInNoLightsWayAndSendsItsOwnOn) {
+  enum class Ceiling { Casts, Not, Unlit };
+  const auto sent = [](K kind, Ceiling ceiling, bool light) {
+    Package s;
+    const auto eye = s.camera();
+    s.base(eye, P::Translation, constant({0, 0, 9}));
+    const auto slab = [&](double low, double high) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a) p.push_back(a == 2 ? ((k >> a & 1) ? high : low) : (k >> a & 1) ? 5000 : -5000);
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant({.5, .5, .5})), s.base(n, P::Specular, constant({0}));
+      return n;
+    };
+    slab(-1, 0);
+    const auto above = slab(50, 51);
+    s.pkg->composition->nodes[above]->kind.AsSurface()->casts_shadows = ceiling == Ceiling::Casts;
+    if (ceiling == Ceiling::Unlit) s.pkg->composition->nodes[above]->domain = S::RadiometricDomain::DisplayReferred;
+    const auto n = s.light(0, kind);
+    light_of(s, n).casts_shadows = light;
+    s.base(n, P::Illuminance, constant({1}));
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    double all = 0;  // where nothing near is in the way: the first number and the one along the normal
+    for (std::size_t l = 0; out && l < out->lights.size(); ++l)
+      if (const auto of = out->lights[l].of; kind == K::Directional ? of == SentLight::Of::Lamp : of == SentLight::Of::Overhead || of == SentLight::Of::Horizon || of == SentLight::Of::Ground)
+        all += double(out->numbers[l][1][0] + out->numbers[l][1][3]);
+    return all;
+  };
+  const double c = .5, round = 1 / (1 - c * c);
+  EXPECT_LT(sent(K::Environment, Ceiling::Casts, true), .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Not, true), c * (1 + c) * round, .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Casts, false), c * (1 + c) * round, .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Not, false), c * (1 + c) * round, .02);
+  EXPECT_LT(sent(K::Environment, Ceiling::Unlit, true), .02);
+  EXPECT_LT(sent(K::Directional, Ceiling::Casts, true), .01);
+  EXPECT_NEAR(sent(K::Directional, Ceiling::Not, true), c * c * round * std::numbers::inv_pi, .01);
+  EXPECT_NEAR(sent(K::Directional, Ceiling::Casts, false), c * c * round * std::numbers::inv_pi, .01);
+}
+
 // Copies that shine by their rows send that light on, each its own, as so many things that shine alike do; and as open as its row has it, so
 // that one which doesn't show sends none.
 TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
