@@ -146,8 +146,7 @@ void list(uint of, int2 p, uint k, Surface s, bool all, float4 here, float stren
     // Two answers that bend alike don't lose their places at one moment, but one after another.
     const float aside = 1.5 * frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715)))) - 0.75;
     const uint how = strengthOf(strength, aside);
-    // Of those whose own two answers don't part, about half show nothing at the first four places, and that is all.
-    ((Atomic<uint>*)(counts + (codes + kStrengths * code + how / 16u)))->add((of & kParts) != 0u ? 2u : 1u);
+    ((Atomic<uint>*)(counts + (codes + kStrengths * code + how / 16u)))->add(1u);
     uint* entry = g.points + (g.view->again + kAgainWords * (room * (codes + code) + place));
     entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how);
 }
@@ -167,7 +166,7 @@ float strongest(uint code) {
     float before = 0.0;
     [loop] for (uint from = 0u; from < kStrengths + 4u; ++from) {
         float all = 0.0;
-        [loop] for (uint n = 0u; n < kStrengths; ++n) all += 0.5 * float(counts[n]) * float(placesFrom(float(n), float(from)));
+        [loop] for (uint n = 0u; n < kStrengths; ++n) all += float(counts[n]) * float(placesFrom(float(n), float(from)));
         if (all <= given) return from == 0u ? 0.0 : float(from) - (given - all) / max(before - all, 1.0);
         before = all;
     }

@@ -148,7 +148,7 @@ struct CopiedPush {
 };
 static_assert(sizeof(CopiedPush) == view3d::shaders::push::copied_materials::g::size);
 constexpr U kPickAcross = 1024;  // csPick's groups
-constexpr Bytes kEdgesPs = 2'000'000'000;  // what a film's places aside may take in a view, by their shaders' prices, however little is seen of those
+constexpr Bytes kEdgesPs = 500'000'000;  // what a film's places aside may take in a view, by their shaders' prices, however little is seen of those
 constexpr U kTables = 8;  // the words of Tables before its codes
 // After the counts of runs, one for each code. After all of these how many points the list of each code has,
 // and then how many of each are asked again, how many it was that bend, and how many of those by how strongly (kStrengths).
