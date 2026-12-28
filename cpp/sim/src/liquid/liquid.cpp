@@ -33,14 +33,13 @@ using gas::Shapes;
 using gas::Where;
 
 // The study's numbers.
-constexpr double kCfl = 3;          // cells that the fastest goes in a step
+constexpr double kCfl = 3, kCflThick = 5;  // cells that the fastest goes in a step; and in what is so thick that at 1 m/s nothing in it stays apart over a cell
 constexpr double kLongest = .01;    // seconds of a step
 constexpr double kRipple = .4;      // of the time in which the shortest ripple there is goes a cell on; or, in a thick one, in which its tension draws it in
 constexpr double kPart = .5;        // cells that the fastest goes in a part of a step, in which nothing goes through a wall
 constexpr double kDense = .35;      // so full of drops it has to be to be liquid again
 constexpr double kBack = .2, kMostBack = .02;  // of what a pool lacks how much it gets in a step, and cells that its surface goes for it at most
 constexpr std::uint32_t kRounds = 9;     // of the distances' solve
-constexpr std::uint32_t kSpread = 4;     // cells that speeds go on beyond the liquid; an even number
 constexpr std::uint32_t kMostRounds = 200;
 constexpr double kLeast = 5e-3, kThick = .05;  // how far drag reaches in a step, by a cell's area, from which on it is solved for; and in turns with the pressure
 constexpr std::uint32_t kTurns = 3;
@@ -287,7 +286,7 @@ class LiquidSolver final : public Solver, public LiquidState {
       const double left = T - t, wall = fastest_wall(t), fast = std::max(fastest_, fastest_flow());
       double want = kLongest;
       if (f_.l.tension > 0) want = std::min(want, kRipple * std::max(std::sqrt(f_.l.weight * h() * h() * h() / f_.l.tension), f_.l.thick * h() / f_.l.tension));
-      for (int i = 0; i < 3; ++i) want = std::min(want, kCfl * h() / std::max(fast + given_.gravity * want + wall, .05));
+      for (int i = 0; i < 3; ++i) want = std::min(want, cfl() * h() / std::max(fast + given_.gravity * want + wall, .05));
       dt_ = left / std::ceil(left / want - 1e-9);
       parts_ = std::clamp(std::uint32_t(std::ceil((fast + given_.gravity * dt_ + wall) * dt_ / (kPart * h()))), 1u, kMostParts);
       if (n_ == 0) {
@@ -423,6 +422,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     run(k_.mend, {.b = 1}, lay_.flows);
   }
   double h() const { return f_.l.cell; }
+  double cfl() const { return f_.l.thick > f_.l.weight * h() ? kCflThick : kCfl; }
   double sheet() const { return .3 * h(); }
 
   // ---- What the card is told -----------------------------------------------------------------------------------------
@@ -464,7 +464,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     s.h = float(h()), s.dt = float(dt_), s.sheet = float(sheet()), s.ppc = 8;
     const double fast = 1.5 * fastest_ + given_.gravity * dt_ + .1;
     s.to_int = float(kOne / fast), s.to_speed = float(fast);
-    s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.wets = float(f_.l.wets), s.drag = float(f_.l.thick / f_.l.weight), s.dense = float(kDense), s.cfl = float(kCfl), s.turn = turn_, s.low = least_, s.high = most_;
+    s.gravity = float(given_.gravity), s.middle = float(.5 * (low_[2] + high_[2]) * h()), s.sigma = float(f_.l.tension / f_.l.weight), s.wets = float(f_.l.wets), s.drag = float(f_.l.thick / f_.l.weight), s.dense = float(kDense), s.cfl = float(cfl()), s.turn = turn_, s.low = least_, s.high = most_;
     return s;
   }
   void send(std::uint32_t array, std::uint64_t at, std::span<const std::uint8_t> bytes) {
@@ -777,7 +777,7 @@ class LiquidSolver final : public Solver, public LiquidState {
       run(k_.project, {.a = 0, .b = i}, std::uint64_t(f) * 3);
       if (i + 1 < turns) run(k_.ask, {.a = 2}, f);
     }
-    for (std::uint32_t i = 0; i < kSpread; ++i) run(k_.spread, {.a = i & 1}, std::uint64_t(f) * 3);
+    for (std::uint32_t i = 0; i < std::uint32_t(cfl()) + 1; ++i) run(k_.spread, {.a = i & 1}, std::uint64_t(f) * 3);  // as far beyond the liquid as it may go, and one on; an even number
     run(k_.along, {.a = 0}, std::uint64_t(f) * 3), run(k_.along, {.a = 1}, std::uint64_t(f) * 3);
   }
   void count_anew() {
@@ -790,7 +790,7 @@ class LiquidSolver final : public Solver, public LiquidState {
     add(pour(t));
     // Into the other half: bricks about where they are now.
     was_ = lay_, half_ ^= 1;
-    lay_ = about(low_, high_, (fastest_ * 1.5 + given_.gravity * dt_ + .1) * dt_ / h() + 2 * kCfl);
+    lay_ = about(low_, high_, (fastest_ * 1.5 + given_.gravity * dt_ + .1) * dt_ / h() + 2 * cfl());
     slots([&] { mark(); });
   }
   // The surface follows; then what crowds goes apart, and each of the two is put right by the other.
@@ -954,7 +954,7 @@ class LiquidSolver final : public Solver, public LiquidState {
   void put(const std::vector<Particle>& p, const decltype(Start::far)& told_) {
     n_ = std::uint32_t(p.size()), half_ = turn_ = 0;
     bounds(p, low_, high_);
-    lay_ = about(low_, high_, 2 * kCfl), was_ = {};
+    lay_ = about(low_, high_, 2 * cfl()), was_ = {};
     const std::uint32_t flows = std::max(n_ / 512 * 4, 2048u);
     make_room({std::max(n_, room_.particles), std::max(flows, room_.flows), std::max(flows * 3 / 2, room_.pool), std::max(lay_.table() * 3 / 2, room_.table), room_.points, room_.sides});
     send(P0, 0, raw(p));
