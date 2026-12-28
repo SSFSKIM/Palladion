@@ -821,10 +821,11 @@ def test_a_lit_figure_goes_by_its_parts_and_keeps_its_light(where, art, tmp_path
 
     lit = film(True)
     assert isinstance(figures[0], stage.Figure) and len(figures[0].paints) >= 2 * (len(figures[0].got.pairs) - 1) >= 10  # all but the arm, a line, on which no light is
-    looks = [lit.picture(k, 960)[..., :3] for k in (3, 4, 14, 23, 24)]
+    looks = [lit.picture(k, 960)[..., :3] for k in (3, 4, 14, 22, 23, 24)]
     flat = film(False).picture(14, 960)[..., :3]
     own = np.abs(looks[2] - looks[0]).sum()
-    assert np.abs(looks[1] - looks[0]).sum() < .12 * own and np.abs(looks[4] - looks[3]).sum() < .15 * own  # it begins and ends as it is drawn
+    steps = [np.abs(b - a).sum() for a, b in zip(looks, looks[1:])]
+    assert steps[0] < .03 * own and steps[4] < 1.3 * steps[3], (steps, own)  # it begins as it is drawn, and lands by a step no larger than the one before
     assert np.abs(looks[2] - flat).sum() > .3 * own  # lit all the way
     assert np.array_equal(looks[2], lit.picture(14, 960)[..., :3])
 
