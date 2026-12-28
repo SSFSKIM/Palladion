@@ -110,6 +110,38 @@ def test_two_that_set_out_side_by_side_do_not_beat_as_one_and_one_flight_goes_on
             assert abs(a.rows.get(n, [0.0])[-1] - after.rows.get(n, [0.0])[0]) < .06, n
 
 
+@pytest.mark.parametrize("across", [0, 2])
+def test_a_climb_runs_into_a_descent_without_a_jump_or_a_stop(across):
+    bird = dove()
+    climb = P.Walk(bird, to=(0, -3, 3))
+    descent = P.Walk(bird, to=(across, -6, 0))
+    assert np.allclose(climb.stands(climb.seconds)[1], descent.stands(0)[1])
+    for walk, end, sign in ((climb, -1, 1), (descent, 0, -1)):
+        way = walk._way
+        assert np.linalg.norm([np.gradient(way.rows["place", k], way.t)[end] for k in "xyz"]) > .5 * way.pace
+        assert (sign * way.rows["hips", "nod"]).max() > .3
+        for part in ("hips", "head"):
+            for angle in ("nod", "tilt"):
+                row = way.rows.get((part, angle), 0 * way.t)
+                assert abs(row[end]) < 1e-6 and abs(np.diff(row)[end]) < .02, (part, angle)
+
+
+def test_a_tiny_flight_needs_no_great_blur(monkeypatch):
+    from palladion.figures import walking
+
+    blur = walking._blurred
+
+    def bounded(v, wide):
+        assert wide < 100 * len(v)  # fail before allocating millions of samples for a handful of moments
+        return blur(v, wide)
+
+    bird = dove()
+    monkeypatch.setattr(walking, "_blurred", bounded)
+    way = P.Walk(bird, to=(0, 0, 1.1e-6))._way
+    assert way.far[0][2] == pytest.approx(1.1e-6)
+    assert all(np.isfinite(v).all() for v in way.rows.values())
+
+
 def test_a_large_one_is_slow_about_it_and_a_card_grows_with_its_bird():
     spots = lambda span: {"left wing's tip": (span / 2, 0, 0), "right wing's tip": (-span / 2, 0, 0)}  # noqa: E731
     bones = {"hips": (None, (0, 0, 0)), "head": ("hips", (0, -.1, 0)), **{f"{s} wing {k}": ("hips", (0, 0, 0)) for s in ("left", "right") for k in range(1, 6)}}

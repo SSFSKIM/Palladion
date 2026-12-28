@@ -162,11 +162,11 @@ def guide(F, goes=None) -> np.ndarray:
     return F.rig.bones[chains[0][0]]["rest"][:2, 3] * (0, 1) if chains else np.zeros(2)
 
 
-def _aloft(F, goes, hard, gone, s, up, on, shown, drawn, nod=0.0) -> dict:
+def _aloft(F, goes, hard, gone, s, up, on, shown, drawn, nod=0.0, *, lives: bool) -> dict:
     """What one that walks and flies does with its body in the air. `gone`: the seconds that it has beaten its wings for, and `s` the metres; `hard`: how much of a beat;
     `up`, `on`, `shown` and `drawn`: how far it is in the air, its wings are open, they beat, and its legs are behind it; `nod`: how far its breast is up, and its legs down with the rest."""
     rows, takes, tall = {}, goes["flies"], size_of(F)[1]
-    beats, lives = goes["beats"], bool(goes.get("strokes"))
+    beats = goes["beats"]
     for word, of in beats.items() if not lives else [b for b in beats.items() if b[0] not in wingbeats.WORDS]:
         turns = gone / of["seconds"] if "seconds" in of else np.abs(s) / of["metres"]
         rows["word", word] = float(of.get("much", 1.0)) * hard * np.cos(2 * np.pi * (turns + float(of.get("after", 0.0)))) * shown
@@ -195,17 +195,21 @@ def _beat(goes) -> float:
 
 
 @functools.lru_cache(None)
-def stroke(F) -> tuple:
+def stroke(F, *, even=False) -> tuple:
     """Of one that walks and flies, looked at with its wings at every height of a beat: how much room under where it would stand they need for each of `BEATEN` and of `NOSES`,
     less than none where they stay above it; the same of the rest of it as it flies level; and how far out a wing goes."""
     from .stage import _kept
 
     def make():
         goes, (low, tall, _), n = says(F, True), size_of(F), 12
+        lives = not even and bool(goes.get("strokes"))
         q, one, P = np.arange(n) / n, np.ones(n), {}
         far = max((b["metres"] for b in goes["beats"].values() if "metres" in b), default=0.0)
         for hard, nose in itertools.product(BEATEN, NOSES):
-            rows = {("walk", k): v for k, v in _aloft(F, goes, hard * one, q * _beat(goes), q * far, one, one, one, one).items()} | {("walk", ("word", w)): v for w, v in (wingbeats.poses(goes["strokes"], hard, n) if goes.get("strokes") else {}).items() if w in F.card.own} | {("walk", ("held", "")): one, ("walk", ("hips", "nod")): nose * one}
+            rows = {("walk", k): v for k, v in _aloft(F, goes, hard * one, q * _beat(goes), q * far, one, one, one, one, lives=lives).items()}
+            if lives:
+                rows |= {("walk", ("word", w)): v for w, v in wingbeats.poses(goes["strokes"], hard, n).items() if w in F.card.own}
+            rows |= {("walk", ("held", "")): one, ("walk", ("hips", "nod")): nose * one}
             S = F.rig(F.said(rows, n), n)
             P[hard, nose] = np.concatenate([F.file.skins.points(m, S, "skin") for m in F.file.skins.meshes if m not in F.card.hidden] or [np.stack([S.matrix(b)[:, :3, 3] for b in F.rig.bones], 1)], 1)
         level = P[1.0, 0.0]
@@ -214,7 +218,7 @@ def stroke(F) -> tuple:
         wing = wing if wing.any() and not wing.all() else np.ones(len(wing), bool)
         need = np.array([[low - P[hard, nose][:, wing, 2].min() for nose in NOSES] for hard in BEATEN])
         return np.maximum.accumulate(need), float(low - level[:, ~wing if not wing.all() else wing, 2].min()), float(np.abs(level[:, wing, 0]).max())
-    return _kept("stroke", (F.file.key, repr(F.card.data.get("goes")), sorted(F.card.hidden)), make, ("skins", "figure", "bones", "limbs", "card", "files", "turns", "going", "wingbeats"))
+    return _kept("stroke", (F.file.key, repr(F.card.data.get("goes")), sorted(F.card.hidden), even), make, ("skins", "figure", "bones", "limbs", "card", "files", "turns", "going", "wingbeats"))
 
 
 @functools.lru_cache(None)
@@ -227,9 +231,9 @@ def _tail(F) -> tuple[np.ndarray, np.ndarray]:
     return noses, np.minimum.accumulate([(P[:, 2] * np.cos(a) - P[:, 1] * np.sin(a)).min() for a in noses]) + top[2] - low - .03 * tall
 
 
-def _needs(F, nod):
+def _needs(need, nod):
     """The room under its wings for each of `BEATEN`, at every moment that its breast is so far up."""
-    return np.stack([np.interp(nod, NOSES, row) for row in stroke(F)[0]], 1)
+    return np.stack([np.interp(nod, NOSES, row) for row in need], 1)
 
 
 def _about(a):
@@ -255,6 +259,8 @@ class Way:
         how_ = wingbeats.strokes(F, self.goes) if self.takes or self.goes.get("flies") is True else None
         #: How it uses its wings, of one whose card says so.
         self.wings = None if how_ is None or by is not None and by < 0 else wingbeats.Flight(F, self.goes, how_, (F.seed, seed))
+        if self.takes:  # a backward flight beats evenly; measure the same stroke it will use
+            self.clearance = stroke(F, even=self.wings is None)
         #: How it goes at so much of its way, from 0 to 1, and the mean of that.
         self.manner, self.how = lambda x: over(how, np.asarray(x, float)), blend([(h, 1 / len(how)) for h in how])
         self.low, self.tall, self.front = size_of(F)
@@ -456,7 +462,7 @@ class Way:
         else that is known where it begins and lands alone. `leap` and `lands`: how far along it has room, and until where."""
         from .walking import _under
 
-        need, body, _ = stroke(self.F)
+        need, body, _ = self.clearance
         self.clear = clear = max(max(np.interp(1.1 * self.how.much, BEATEN, need[:, NOSES.index(0.0)]), body) + OVER * self.tall, LEAST * self.tall)
         z, said, last = np.array(high, float), said.copy(), len(high) - 1
         level = min(z[0], z[last]) if self.lands else z[0]
@@ -492,7 +498,7 @@ class Way:
         if under is not None:  # and over what lies between
             few, ends = u[::4], np.minimum(u / max(a, 1e-9), (long - u) / max(b, 1e-9) if self.lands else np.inf)
             lacks = np.interp(u, few, under(x[::4])) + clear * np.clip(ends, 0, 1) - h
-            h = h - _under(-np.maximum(lacks, 0.0), min(.4 * stroke(self.F)[2] / long, .08) * len(u)) * G._smooth(ends)
+            h = h - _under(-np.maximum(lacks, 0.0), min(.4 * self.clearance[2] / long, .08) * len(u)) * G._smooth(ends)
         # So far it has come: never faster than its pace, slower where it goes round a corner, and so slow over a height that it isn't thrown.
         rate = np.maximum(np.hypot(np.gradient(x, u), np.gradient(h, u)), 1.0)
         come = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(u))]
@@ -511,7 +517,7 @@ class Way:
         """How high it is over what it could touch: the ground, and near where it takes off and lands what it stands on there."""
         if along is None or not hasattr(along, "leap"):
             return high - (0.0 if lies is None else lies)
-        reach = 2 * stroke(self.F)[2]
+        reach = 2 * self.clearance[2]
         room = np.maximum(high - along.level, self.clear) if lies is None else high - lies
         room = np.minimum(room, high - high[0] + 2 * reach * G._smooth((s - along.leap) / reach))
         return np.minimum(room, high - high[-1] + 2 * reach * G._smooth((along.lands - s) / reach)) if self.lands else room
@@ -798,7 +804,7 @@ class Way:
             sinks = np.minimum(sinks, max(tail[0], .24 * size))
             self.nod = np.minimum(self.nod, np.interp(high - sinks + tail[0], tail[0] - tail, noses))
         room = self.room - sinks - NEAR * self.tall
-        needs = _needs(F, self.nod)
+        needs = _needs(self.clearance[0], self.nod)
         deep = np.array([np.interp(r, n, BEATEN) for r, n in zip(room, needs)])
         beat = np.minimum(hard, deep)  # no deeper than there is room under its wings
         self.spare = room - [np.interp(h, BEATEN, n) for h, n in zip(beat, needs)]
@@ -807,7 +813,7 @@ class Way:
         if self.wings:  # its legs go back once they have pushed it off
             leaves = t[np.argmax(high - high[0] > .5 * PUSHES * size)] if (high - high[0]).max() > .5 * PUSHES * size else ready + .05
             drawn = self._drawn = G_((t - leaves) / .7) * G_((down - t) / REARS)
-        rows |= _aloft(F, self.goes, beat, gone, s, up, on, shown, drawn, *([self.nod * up] if self.wings else []))
+        rows |= _aloft(F, self.goes, beat, gone, s, up, on, shown, drawn, self.nod * up if self.wings else 0.0, lives=self.wings is not None)
         if self.wings:
             self._springs(t, high, size, leaves, down)
         rows["hips", "z"] = rows.get(("hips", "z"), 0.0) - sinks
@@ -826,10 +832,9 @@ class Way:
         back = np.minimum(np.hypot(x, y), .5 * size) / np.maximum(np.hypot(x, y), 1e-9)
         comes = REACHES * size * G_((t - down + REARS) / (.6 * REARS)) * G_((down + .02 - t) / .22) * G_((t - leaves) / .3) if self.lands else 0 * t
         over = TIPS * G_((off - .35) / .6)
-        for k, name in enumerate(self.legs):
+        for k, (name, (end, _)) in enumerate(self.legs.items()):
             later = LATER * (k % 2) * G_((.5 * (leaves + down) - t) / .3)
             stays = (1 - G_((t - leaves - later) / .7)) * G_((down - t) / .3)
-            end = F.chains[name].end
             toes = F.points[(F.points[:, 2] < end[2] + .02 * self.tall) & (np.linalg.norm(F.points[:, :2] - end[:2], axis=1) < .6 * size)]
             toe = max(float(end[1] - toes[:, 1].min()), 0.0) if len(toes) else 0.0
             its = {k: np.interp(t - later, t, rows.get((name, k), 0 * t)) for k in ("x", "y", "z", "nod")}
@@ -874,13 +879,15 @@ class Way:
         v = _slope(self.place, self.t)
         fast, w = np.hypot(*v.T), _slope(self.turn, self.t)
         if self.goes.get("flies"):  # into the bend, and up and down with the way
+            if self.never and self.wings:  # two flights meet level, without slowing down or folding the wings
+                going = G._smooth(np.minimum(self.t, self.t[-1] - self.t) / max(self.wings.each, wingbeats.SHORTEST))
             if self.banks and (self.wings or not self.takes):
                 # A path joins straight runs by arcs: the acceleration steps at the joins. A winged
                 # body banks into that turn and comes out of it over a stroke, not in a single frame.
                 w = _blurred(w, max(.08, .4 * _beat(self.goes)) * RATE)
             tilt, self.rows["hips", "nod"] = -np.arctan2(w * fast, GRAVITY) * going, self.nod if self.takes else self._nods(going, high)
             if self.takes:  # its bend is so wide that it needn't lean further, but where it has no room; and near the ground no wing goes down into that
-                most = np.arcsin(np.clip(self.spare / stroke(self.F)[2], 1e-3, math.sin(.8)))
+                most = np.arcsin(np.clip(self.spare / self.clearance[2], 1e-3, math.sin(.8)))
                 if self.wings:  # and doesn't fall out of its bend in a moment
                     from .walking import _under
 

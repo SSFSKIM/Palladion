@@ -152,6 +152,13 @@ def _lagged(v, t, by: float):
     return np.interp(t - by, t, v)
 
 
+def _blurred(v, wide):
+    """A flight shorter than a frame still has three samples; don't pad them out to a whole stroke."""
+    from . import walking
+
+    return walking._blurred(v, min(wide, len(v)))
+
+
 def wing(high, low, kind, u, share, slow, draws):
     """What a stroke is so far (`u`) through one of its pieces: how high the wings are, how far they bend, are drawn in and turned."""
     round_, down, up = np.sin(np.pi * u), kind == 0, (kind == 1) | (kind == 4)
@@ -236,8 +243,6 @@ class Flight:
         return v
 
     def _work(self, t, place, high, pace: float, how):
-        from .walking import _blurred
-
         v = np.stack([_blurred(np.gradient(x, t), .06 / t[1]) for x in (*place.T, high)], 1) if len(t) > 2 else np.zeros((len(t), 3))
         fast = np.linalg.norm(v, axis=1)
         self.fast, self.up = fast / pace, _blurred(v[:, 2], .10 / t[1]) / pace
@@ -278,8 +283,6 @@ class Flight:
         self.shut = shut
 
         # -- its weight hangs from the wings: up with one stroke, down with the other
-        from .walking import _blurred
-
         dt = t[1] - t[0]
         lost, half = LOSES[0] + (LOSES[1] - LOSES[0]) * slow, np.sin(np.pi * u) ** 2
         long = B.ends - B.begins

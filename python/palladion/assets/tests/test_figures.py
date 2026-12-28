@@ -187,6 +187,15 @@ def test_nothing_of_one_that_flies_goes_through_the_ground(scene, body):  # noqa
     assert tops["over something"] == pytest.approx(1.6, abs=.01) and tops["over a hill"] > 1.3
 
 
+def test_flying_backwards_beats_the_wings_clear_of_the_ground(scene):  # noqa: F811
+    bird = P.Figure(asked(scene, "songbird with wings"))
+    way = P.Walk(bird, by=-2, flies=True)._way
+    assert way.far[0] == pytest.approx((0, 2, 0))
+    assert np.ptp(way.rows["word", "flaps"]) > .5
+    wings, _ = _held_over(bird.plain, way, lambda x, y: 0 * x)
+    assert wings.min() > 0
+
+
 @pytest.mark.parametrize("body", ["bird", "songbird", "four-legged"])
 def test_a_creature_that_never_lands_banks_and_glides(scene, body):  # noqa: F811
     it = P.Figure(scene.creature("it", "an animal", body=body, wings=2, lands=False, width=1))
