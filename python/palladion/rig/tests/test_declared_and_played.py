@@ -523,7 +523,7 @@ wire = s.to_wire()
 """
 #: Of the same: how many bytes, and all numbers of the film (`as_it_was.sums`). First taken before figures were drawn in more than one stance (f89c9b0649), and anew for the 55th: its walk is over as both
 #: feet stand, 3 frames of 85 sooner, and the right elbow comes to the button evenly. All that the figure had it has, and one value more.
-BEFORE = 598800, (567493, (-1012.464891, -1483.943247, 588.602842, -550.762, 615.9458, 340.075733))
+BEFORE = 598800, (565350, (-1439.892499, 591.145685, -806.274066, 688.77321, 143.26313, 564.233893))
 
 
 def test_a_figure_in_one_stance_moves_as_it_did(monkeypatch, tmp_path, pld_ir) -> None:  # noqa: F811
