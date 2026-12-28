@@ -101,14 +101,46 @@ Rules that others meet:
 - **When it runs at all.** The processor says whether some see-through things of a frame may part (`ShutterData::parts`): by the ways that the corners of their boxes go, or
   because one of them changes its shape or is a copy (`ways`). It takes all of them together and not only those whose boxes overlap, so it says yes too often. Where it
   says no, the passes and their memory are absent.
-- **Limits.** Things part from 2 px on over a view's half of the shutter in a 1080p picture (`parts_limit`, as much larger as the picture is); motions within the
-  tolerance of the other lists count as one. A tile has 8 motions, a pixel 16 fragments of 12 bytes: motion; nearness and opacity, halves; colour.
+- **Limits.** Things part from 2 px on over a view's half of the shutter in a 1080p picture (`parts_limit`, as much larger as the picture is). Motions that lead from
+  one to the next by smaller steps are one group (`distinct.slang`'s `together`): a surface that bends has many motions and is one thing. A group is one layer. A tile has 8 motions, a pixel 16 fragments of 12 bytes: motion; nearness and opacity, halves; colour.
 - **`shaders/view3d/apart.slang`**: `csApart` writes each tile's motions, `csKeep` the fragments of the tiles where they part, into one buffer behind the layer's list of
   tiles (a form has at most eight components). The pool learns its size as the lists' pools do.
 - **The motion of what changes** is found by the fragment shader that keeps the fragment (`through_ways.slang`), in a pipeline of its own (`kWays`), so that others keep
   their code.
 - **The kind `PARTED`** (`tile_class.slang`) comes from `GLASS` tiles alone, by the same sort run once more over the lists of all motions. `shutter_parted.slang` is
   the look-up: `csParted`, and `csOverParted` and `csPlacesParted` under an overlay.
+
+## What it gives
+
+On an L4 beside other jobs, 1080p, against 16 moments of the whole picture (tiles of 16 px by their rms in codes; `shot2` is `shot2-again`):
+
+| | off by more than 3 | by more than 16 | rms | a frame |
+|---|---|---|---|---|
+| `shot2` 79, before | 10.0 % | 1.18 % | 2.81 | 81 ms |
+| each by its own way | 4.9 % | .09 % | 1.40 | 90 ms |
+| `shot2` 200, before | 7.7 % | 0 | 1.32 | 542 to 572 ms |
+| each by its own way | **16.9 %** | .05 % | **1.74** | 579 to 801 ms |
+
+16 moments of the whole picture take 430 ms for frame 79. The two times of frame 79 are means of 16 frames, taken twice within half a millisecond; those of frame
+200 are of four frames and rough. `hub_gear` 1000, where nothing parts though the processor says that something may, has the same bytes, and its time (7.0 to 7.5 ms)
+didn't grow.
+
+![Frame 79: before, each by its own way, 16 moments](2026-12-28-see-through-apart/parted-79.png)
+
+The test's three boxes that cross before still bars (`ShutterGpuOwn.WhatIsSeenThroughGoesItsOwnWay`), rms from 64 moments: .13, where 16 moments have .21, eight .44, and before 1.02.
+
+**Open: a large surface that bends fast, with other things before it** (frame 200). It gets fine dark cracks along lines and tiles' edges, and here and there something
+behind it shows through one:
+
+![Frame 200: before, each by its own way, 16 moments](2026-12-28-see-through-apart/parted-200.png)
+
+Its motions within a tile lie farther apart than eight of them can cover in steps of 2 px, so that it falls into several groups, and into others in the next tile. Where
+the way back by one group's motion leads to a place of another group's, and the other's back to the first's, neither finds the surface. To be mended by *whose* a fragment
+is and not by how it moves: the draw (and the copy) goes with the kept fragment, a group is what the fragments of one draw join, and the motions only say which draws part.
+Until then the branch is not for a landing: films with such surfaces look worse by it.
+
+**Not of this change:** under an overlay the edges of what is solid behind something see-through are off (up to 60 codes in a line of single pixels), in the same places
+with and without it.
 
 ## The second reason: finer than a pixel
 
@@ -138,6 +170,6 @@ instants 37 (materials 26, their lists 11), and the first pass 13. So one more i
 
 1. ~~The mark and its count.~~ Done, above.
 2. ~~The motion of what changes its shape and of copies, by fragment.~~ Written; below.
-3. The kept lists and the kernel, in the views of the 3D light, where films are drawn; `shot2-again` 78 to 80 against eight steps and 16, by eye and in codes. The bar: where
+3. (Written; the bar is met by frame 79 and not by 200, above.) The kept lists and the kernel, in the views of the 3D light, where films are drawn; `shot2-again` 78 to 80 against eight steps and 16, by eye and in codes. The bar: where
    nothing is marked the same bytes and no time that can be measured; frame 79 at most 10 ms more at 1080p on an L4, and by eye like 16 moments.
 4. More moments by tile, for the second reason, and for tiles with more motions than eight or with paint that changes, if films show that they need it.
