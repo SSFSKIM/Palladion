@@ -404,6 +404,8 @@ class Plan:
         self.ground = [min((p.at[2] for p in b.skin if b.of.get(b._heavy(p)) is leg), default=0.0) for leg in b.legs]
         #: The skin of each foot, but for what goes up the leg from there, which stays with that; that of the trunk alone; and all but feet, neck and tail.
         self.soles = [[p for p in b.skin if ((n := b._heavy(p)) == leg.bones[-1] or b._under(n, leg.bones[-1])) and p.at[2] < leg.rest[-1][2] + .2 * leg.thick[-1]] for leg in b.legs]
+        self.feet_skin = [[p for p in b.skin if (n := b._heavy(p)) == leg.bones[-1] or b._under(n, leg.bones[-1])] for leg in b.legs]
+        self.gap = [0.0] * 4  # how far each foot is let down at the end of a word for its skin to be on the ground
         self.trunk_skin = [p for p in b.skin if sum(w for n, w in p.shares if n in b.trunk) > .75]
         soles = {id(p) for its in self.soles for p in its}
         above = {n for leg in b.legs for n in leg.bones} | set(b.trunk)
@@ -615,7 +617,7 @@ class Plan:
         now = tuple(_mix(p, q, goes) for p, q in zip(pivot, there))
         turn = tuple(v * turns for v in to.turn)
         at = _add(now, _turn(_euler(*turn), arm))
-        at = (at[0], at[1], max(at[2], self.sole(k, turn, to.level)) + 4 * lift * goes * (1 - goes))
+        at = (at[0], at[1], max(at[2], self.sole(k, turn, to.level) - self.gap[k] * goes) + 4 * lift * goes * (1 - goes))
         wanted = tuple(w + _within(v - w) * folds for w, v in zip(leg.angles, to.wanted))
         return Foot(at, turn, wanted, tuple(_mix(1.0, v, folds) for v in to.stiff), None if to.way is None else tuple(v * folds for v in to.way), to.level)
 
@@ -682,7 +684,20 @@ class Plan:
             if max(map(abs, up)) < .002 * b.high:
                 break
         trunk = self.trunk(*end)
-        return end, feet(trunk)
+        return end, self.down(trunk, feet(trunk))
+
+    def down(self, trunk, legs: list[Foot]) -> list[Foot]:
+        """The feet with their skin on the ground: what a joint takes along of the leg above it isn't where the foot alone would have it."""
+        self.gap = [0.0] * 4
+        for _ in range(3):
+            made = _made(self.b, Pose(*trunk, tuple(legs)))
+            for k, leg in enumerate(self.b.legs):
+                if legs[k].to != self.rest[k].to and self.feet_skin[k]:
+                    low = min(p[2] for p in _skinned(self.b, made.bones, self.feet_skin[k]))
+                    by = max(-.06, min(.06, (self.gap[k] + low) / self.b.high)) * self.b.high - self.gap[k]
+                    self.gap[k] += by
+                    legs[k] = legs[k]._replace(to=(*legs[k].to[:2], legs[k].to[2] - by))
+        return legs
 
     #: Whether its breast is held up, on its forelegs: then what is in the ground comes up by its hips alone.
     props_up = False
@@ -735,7 +750,7 @@ def _paws(plan: Plan, lies: bool):
             back = plan._hang(_trunk(b, Pose(*trunk, ())), b.front)[1] - b.withers[1] - .04 * high
             room = min(math.sqrt(max((.985 * leg.long) ** 2 - (plan.hung(trunk, k)[1] - leg.rest[-1][1]) ** 2, 0.0)) + leg.rest[-1][2] - plan.hung(trunk, k)[2] for k, leg in enumerate(b.front))
             end = (end[0], end[1] + min(room, 0.0), end[2] + back, *end[3:])
-        feet = legs(plan.trunk(*end))
+        feet = plan.down(plan.trunk(*end), legs(plan.trunk(*end)))
     moments = []
     for i in range(1, STEPS + 1):
         t = i / STEPS
@@ -894,4 +909,4 @@ def breast(b: Body) -> Vec:
 
 def seconds(b: Body) -> dict[str, float]:
     """How long each takes one of its size, as far as nothing else is said: as things fall, by the root of how high it stands."""
-    return {"sits": round(max(1.9 * math.sqrt(b.high), .5), 1), "lies": round(max(3.0 * math.sqrt(b.high), .6), 1), "eats": round(max(1.3 * math.sqrt(b.high), .5), 1)}
+    return {"sits": round(max(2.2 * math.sqrt(b.high), .7), 1), "lies": round(max(3.0 * math.sqrt(b.high), 1.0), 1), "eats": round(max(2.0 * math.sqrt(b.high), .8), 1)}
