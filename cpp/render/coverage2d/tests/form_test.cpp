@@ -4,7 +4,9 @@
 
 #include <random>
 
+#include "../src/reach.h"
 #include "palladion/render/coverage2d/maps.h"
+#include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/scene/pictures.h"
 #include "rest_scenes.h"
 
@@ -505,6 +507,155 @@ TEST(Form, ALongFootprintReadsAlongItsLengthOnly) {
     const auto far = shoot(lit(shaded({wall}, {0, 0, 1}, true, {c})));
     EXPECT_NEAR(red(far, 80, 60), .6, .025) << shift;
   }
+}
+
+// Where a sheet's picture is looked up at all, and how soft its pictures are made, follows from where its shadow can fall: which must not
+// change a pixel. And its softer pictures are made from the sharper ones, which nobody may see.
+struct Plainly {
+  explicit Plainly(PlainShadows with) { plain_shadows = with; }
+  ~Plainly() { plain_shadows = {}; }
+};
+FormUse sheets_before_a_plane(std::mt19937& rng, bool lean) {
+  const auto unit = [&] { return std::uniform_real_distribution<double>(0, 1)(rng); };
+  const auto about = [&](double by) { return (2 * unit() - 1) * by; };
+  const auto way = [&](double off) {  // a direction near the z axis
+    std::array<double, 3> v{about(off), about(off), 1};
+    const double l = std::sqrt(dot(v, v));
+    for (double& x : v) x /= l;
+    return v;
+  };
+  const std::array<double, 2> middle = lean ? std::array{0., 0.} : std::array{80., 60.};
+  const double wide = lean ? 240 : 80;
+  std::vector<FormPiece> pieces;
+  const int kind = int(3 * unit());
+  if (kind == 1) {  // a wall, seen straight or by an eye
+    const auto n = way(.8);
+    pieces = {{.shape = Shape::Plane, .from = {n[0], n[1], n[2], about(30) - n[0] * middle[0] - n[1] * middle[1]}, .to = {middle[0], middle[1], unit() < .5 ? 0 : .002 + .003 * unit(), 0}}};
+  } else if (kind == 2) {  // a floor up to its horizon
+    pieces = {{.shape = Shape::Plane, .from = {about(.1), 1, about(.1), -middle[1] - 10 - 20 * unit()}, .to = {middle[0], middle[1] + about(30), .003 + .004 * unit(), 0}}};
+  }
+  const bool far = unit() < .5;
+  std::array<double, 3> lamp = far ? way(1.5) : std::array{middle[0] + about(1.5 * wide), middle[1] + about(1.5 * wide), 60 + 250 * unit()};
+  if (far && kind == 2) lamp[1] = .5 + unit();
+  std::vector<scene::FormCaster> by;
+  for (int k = 1 + int(3 * unit()); k; --k) {
+    std::vector<scene::Draw2> draws;
+    for (int i = 1 + int(3 * unit()); i; --i) {
+      auto box = bare();
+      const float x = float(about(.6 * wide)), y = float(about(.6 * wide)), w = float(2 + .3 * wide * unit()), h = float(2 + .3 * wide * unit());
+      box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}}));
+      box.color = {1, .5, float(unit()), float(.4 + .6 * unit())};
+      draws.push_back(box);
+    }
+    const auto content = scene::make_picture_content(draws);
+    const bool tinted = unit() < .7;
+    const double finest = std::exp2(3 * unit() - 3), step = unit() < .7 ? 2 : 1.3 + 3 * unit();
+    const auto at = [&](double s) {
+      auto pic = std::make_shared<scene::PictureUse>();
+      pic->soft = scene::make_soft_picture(content, {s, s}, schema::Interpolation::Encoded, tinted, false, !tinted).picture, pic->tinted = tinted;
+      return pic;
+    };
+    scene::FormCaster c;
+    c.lamp = unit() < .5 ? 0 : -1, c.shadow = tinted, c.picture = at(finest);
+    if (!tinted) c.lamp = 0;
+    double s = finest;
+    for (int i = int(6 * unit()); i; --i) c.softer.push_back(at(s *= step));
+    const auto n = way(1.2);
+    const std::array<double, 3> o{middle[0] + about(.4 * wide), middle[1] + about(.4 * wide), 80 * unit()};
+    const double turn = 6 * unit(), size = std::exp2(about(1)), ca = std::cos(turn) * size, sa = std::sin(turn) * size;
+    std::array<double, 20> m{n[0], n[1], n[2], -dot(n, o), ca, sa, about(.3), 0, -sa, ca, about(.3), 0, 0, 0, 0, 1, .5 + .5 * unit(), size * std::exp2(about(2)), .1 * unit() * size, unit()};
+    if (unit() < .4) for (size_t i = 0; i < 3; ++i) m[12 + i] = about(.6 / wide);  // as an eye sees it
+    for (size_t r = 1; r < 4; ++r) m[4 * r + 3] = (r == 3) - (m[4 * r] * o[0] + m[4 * r + 1] * o[1] + m[4 * r + 2] * o[2]);
+    c.stands = std::make_shared<const std::array<double, 20>>(m);
+    by.push_back(std::move(c));
+  }
+  auto f = shaded(std::move(pieces), lamp, far, std::move(by));
+  f.shadow_softness = unit() < .5 ? 0 : 3 * unit(), f.shadow_lift = unit() < .5 ? 0 : 2 * unit();
+  if (unit() < .3) f.lights.push_back(f.lights[0]), f.lights[1].lamp[0] += .3, f.lights[1].which = 1;
+  return f;
+}
+// Its picture in codes of 255, level or on a plane that leans, and how many pictures were drawn for it.
+std::vector<std::array<double, 4>> shown(const FormUse& f, bool lean, double pitch, uint64_t* pictures = nullptr) {
+  SoftStore store;
+  std::vector<std::array<double, 4>> out;
+  if (!lean) {
+    Placed placed;
+    const auto d = lit(f);
+    const Paint p = paint_draw(d, {1, 0, 0, 1, 0, 0}, W, H, {}, store, placed);
+    const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms, placed.edges);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        const C4 c = colour_at(p, paints, x, y);
+        out.push_back({c[0] * (255 * 0x1p-24), c[1] * (255 * 0x1p-24), c[2] * (255 * 0x1p-24), c[3] * (255 * 0x1p-24)});
+      }
+    if (pictures) *pictures += placed.pictures.size();
+    return out;
+  }
+  auto d = lit(f);
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}}));
+  scene::PictureContent content;
+  content.draws = {d}, content.hash = scene::card_content_hash(content.draws, {});
+  const double c = std::cos(pitch), s = std::sin(pitch), eye = 200;
+  const PlaneMap::Row X{std::cos(.3), -std::sin(.3), 0}, Y{c * std::sin(.3), c * std::cos(.3), 0}, Z{-s * std::sin(.3), -s * std::cos(.3), -eye};
+  PlaneMap map;
+  for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = eye * X[i] - .5 * W * Z[i], map.y[i] = -eye * Y[i] - .5 * H * Z[i];
+  map.keep = {{map.w[0], map.w[1], map.w[2] - 1}};
+  const CpuResources none = [](const ir::Hash&) { return std::span<const uint8_t>{}; };
+  const auto drawing = plane_drawing(content, map, {0, 0, W, H}, none);
+  EXPECT_TRUE(drawing);
+  const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, none, store);
+  for (uint32_t y = 0; y < H; ++y)
+    for (uint32_t x = 0; x < W; ++x) out.push_back({got.at(x, y, 0) / 257., got.at(x, y, 1) / 257., got.at(x, y, 2) / 257., got.at(x, y, 3) / 257.});
+  return out;
+}
+
+TEST(Form, SheetsAreLookedUpWhereTheirShadowsFallAndNoPixelChanges) {
+  std::mt19937 rng(20261228);
+  uint64_t all = 0, read = 0;
+  int shaded_ones = 0;
+  for (int k = 0; k < 160; ++k) {
+    const bool lean = k % 4 == 3;
+    const double pitch = .2 + .3 * (k % 5);
+    const FormUse f = sheets_before_a_plane(rng, lean);
+    std::vector<std::array<double, 4>> plain, got;
+    {
+      const Plainly with({true, true});
+      plain = shown(f, lean, pitch, &all);
+    }
+    {
+      const Plainly with({false, true});
+      got = shown(f, lean, pitch, &read);
+    }
+    size_t off = 0, at = 0;
+    for (size_t i = 0; i < got.size(); ++i)
+      if (got[i] != plain[i]) ++off, at = i;
+    EXPECT_EQ(off, 0u) << "scene " << k << ", as at " << at % W << " " << at / W << ": " << got[at][0] << " for " << plain[at][0];
+    const auto [lo, hi] = std::ranges::minmax(plain, {}, [](const auto& c) { return c[0]; });
+    shaded_ones += hi[0] - lo[0] > 20;
+  }
+  EXPECT_GT(shaded_ones, 60);
+  EXPECT_LT(read, .8 * double(all));
+  std::cout << "pictures: " << read << " of " << all << ", " << shaded_ones << " scenes with a shadow in them\n";
+}
+
+TEST(Form, SofterPicturesFromSharperOnesAreTheSame) {
+  std::mt19937 rng(28);
+  double most = 0;
+  for (int k = 0; k < 80; ++k) {
+    const bool lean = k % 4 == 3;
+    const double pitch = .2 + .3 * (k % 5);
+    const FormUse f = sheets_before_a_plane(rng, lean);
+    std::vector<std::array<double, 4>> plain;
+    {
+      const Plainly with({true, true});
+      plain = shown(f, lean, pitch);
+    }
+    const Plainly with({true, false});
+    const double off = apart(shown(f, lean, pitch), plain) / 255;
+    EXPECT_LT(off, .3) << "scene " << k;
+    most = std::max(most, off);
+  }
+  std::cout << "at most " << most << " of 255\n";
 }
 
 TEST(Form, TheSheetAndItsLimbsDarkenOnceAndGlassHasItsOwnColour) {

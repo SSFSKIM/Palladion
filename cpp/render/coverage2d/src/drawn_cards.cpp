@@ -69,6 +69,25 @@ std::vector<graph::Params> DrawnCards::params() const {
   return out;
 }
 
+std::vector<std::vector<std::shared_ptr<const PictureWords>>> DrawnCards::pictures() const {
+  std::vector<std::vector<std::shared_ptr<const PictureWords>>> out;
+  const auto add = [&](const bin::Upload& u) {
+    auto& own = out.emplace_back();
+    for (const auto& s : u.paints.sources) own.push_back(s.of);
+  };
+  for (const Input& in : laid_) {
+    add(in.upload);
+    for (const auto& row : in.rows) add(row);
+  }
+  return out;
+}
+void DrawnCards::reside(const ResidentPlaces& resident) {
+  for (Input& in : laid_) {
+    in.upload.paints.reside(resident);
+    for (auto& row : in.rows) row.paints.reside(resident);
+  }
+}
+
 bool DrawnCards::folds(const scene::PictureContent& a) { return parts::folds_of(a.draws, a.groups); }
 
 DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resources, bin::PathStore* paths, SoftStore* soft, bool with) {
@@ -134,27 +153,6 @@ DrawnCards::DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid) : 
     for (const auto& row : c.rows) put(row.content->hash), put(row.place);  // the names hold the map and what of it a strip has
   }
   for (size_t m = 0; m < named.size(); ++m) makers_[m].hash = ir::blake3({named[m].data(), named[m].size()});
-}
-
-void register_cards2d(graph::Registry& r, const Options& options) {
-  using namespace graph;
-  std::string error;
-  const auto require = [&](bool ok) {
-    if (!ok) throw std::logic_error("coverage2d: " + error);
-  };
-  NodeKind k;
-  k.id = kCardsKind;
-  k.stage = Stage::Data;
-  ParamDecl p;
-  p.name = "cards", p.type = ParamType::Hash;
-  k.params = {p};
-  p.name = kCardsRoom, p.type = ParamType::U32, p.shape = true;
-  k.params.push_back(p);
-  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
-  k.reuse = Reuse::Frame;
-  require(r.add_kind(std::move(k), &error));
-  ensure_layer_form(r);
-  for (const bool folds : {false, true}) require(r.add_implementation(parts::cards_member(options, folds), &error));
 }
 
 }  // namespace palladion::render::coverage2d

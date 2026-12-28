@@ -807,6 +807,11 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
   e->end();
 }
 
+// Whether any of the drawings is painted by a picture that lies in resident memory: cards of a 3D scene have none, nor a FrameData.
+bool reside(const std::vector<Drawing>& all) {
+  return std::ranges::any_of(all, [](const Drawing& d) { return std::ranges::any_of(d.upload.paints.sources, [](const auto& s) { return s.resident.has_value(); }); });
+}
+
 void record_soft(RecordContext& c, const std::vector<Drawing>& all) {
   gpu::PassEncoder* e = c.open();
   if (!e) return;
@@ -855,7 +860,8 @@ void record(RecordContext& c, const Options& o) {
     for (const Drawing& d : all) places.push_back({&d.upload.paints, d.at[Draws] + d.upload.places_at(), d.at[Places]});
     const auto& ctx = regions::FrameContext::from(c.frame);
     const loop::ResidentSet* lie = nullptr;  // (what another picture that the frame draws is painted by is the frame's too)
-    if (!all[0].layer && !soft) lie = frame_data(ctx).residents().get();
+    if (c.nodes.front()->kind->id == kCardsKind) lie = !c.nodes.front()->inputs.at(0).empty() || reside(all) ? frame_data(ctx).residents().get() : nullptr;
+    else if (!all[0].layer && !soft) lie = frame_data(ctx).residents().get();
     else if (c.nodes.front()->kind->id == kLayerKind) lie = layers(ctx).residents().get();
     return record_places(c, places, c.pipelines[PicturePlaces], lie);
   }
@@ -1137,7 +1143,7 @@ Implementation cards_member(const Options& o, bool folds) {
   i.kind = kCardsKind;
   i.id = folds ? "coverage2d.cards.groups" : "coverage2d.cards";
   i.group = kGroup;
-  i.forms = {kLayerForm, "", {}};
+  i.forms = {kLayerForm, "", {{kLayerForm}}};
   return front(std::move(i), o, folds, What::Cards);
 }
 

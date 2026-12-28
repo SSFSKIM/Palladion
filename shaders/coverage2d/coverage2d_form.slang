@@ -243,8 +243,8 @@ struct FormReader {
     }
 
     // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes: what takes every lamp, and
-    // the `own.y` flat things from `own.x` on that take this one alone (package.fbs FormPaint, FormCaster).
-    Shades shadow(uint2 cell, GroundPoint seen, float3 lamp, bool far, uint2 own) {
+    // the flat things that take this one alone (package.fbs FormPaint, FormCaster). `cell`: those that can reach the place.
+    Shades shadow(uint2 cell, GroundPoint seen, float3 lamp, bool far) {
         const float3 p = seen.p;
         const float softness_per = asfloat(w[FORM_CAST]) * hard;
         const float end = far ? 1.0e30f : 1.0f;
@@ -252,8 +252,9 @@ struct FormReader {
         const float across = lengthOf(v.xy);
         uint* names = w + (w[FORM_CAST_LIST] + cell.x);
         uint4* all = (uint4*)(w + w[FORM_CASTERS]);
+        const uint limbs = cell.y & 0xFFFFu, flats = cell.y >> 16, joint = w[FORM_FLAT_COUNT];
         Behind behind = { 1.0f, 0.0f, 0.0f, float3(1.0f) }, alone = { 1.0f, 0.0f, 0.0f, float3(1.0f) };
-        [loop] for (uint k = 0u; k < cell.y; ++k) {
+        [loop] for (uint k = 0u; k < limbs; ++k) {
             uint4* c = all + (CAST_WORDS / 4u) * names[k];
             const float4 turn = asfloat(c[0]), from_ = asfloat(c[CAST_FROM / 4]), by = asfloat(c[CAST_BY / 4]), rest = asfloat(c[CAST_PER / 4]);
             const float high = rest[CAST_HIGH % 4], spread = rest[CAST_SPREAD % 4] * hard;
@@ -272,16 +273,15 @@ struct FormReader {
             }
             behind.take(rest[CAST_ALPHA % 4] * much, rest[CAST_ALPHA % 4]);
         }
-        const uint flats = w[FORM_FLAT_COUNT];
-        [loop] for (uint j = 0u; j < flats + own.y; ++j) {
-            const uint k = j < flats ? j : own.x + (j - flats);
+        [loop] for (uint j = 0u; j < flats; ++j) {
+            const uint k = names[limbs + j];
             uint4* c = (uint4*)(w + w[FORM_FLATS]) + (FLAT_WORDS / 4u) * k;
             const uint which = c[FLAT_ALPHA / 4][FLAT_PICTURE % 4];
-            const bool joined = j < flats || (which & FLAT_SHADOW) != 0u;
+            const bool joined = k < joint || (which & FLAT_SHADOW) != 0u;
             Behind to = behind;
             if (!joined) to = alone;
             [branch] if ((which & FLAT_SHEET) != 0u) sheet(c, seen, v, far, to);
-            else flat(k, j < flats ? 0.0f : 1.0f, seen, v, across, far, to);
+            else flat(k, k < joint ? 0.0f : 1.0f, seen, v, across, far, to);
             if (joined) behind = to;
             else alone = to;
         }
@@ -515,14 +515,16 @@ uint4 formAt<let DIRECT : uint>(uint* table, uint4* places, Row row, PixelPlace 
             float3 glass = float3(1.0f);
             if (DIRECT != FORM_BRUSH && (what & LIGHT_SHADED) != 0u && share > 0.0f) {
                 const uint4 fifth = l[LIGHT_SHADOWED / 4];
-                const uint2 alone = uint2(fifth[LIGHT_OWN % 4], fifth[LIGHT_OWN_COUNT % 4]);
                 if (fifth[LIGHT_CAST % 4] != cast) {
                     cast = fifth[LIGHT_CAST % 4];
-                    shades = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u, alone);
+                    const uint2 near_ = *(uint2*)(w + (cast + in_cells));
+                    const Shades none = { float2(0.0f, 1.0f), float2(0.0f, 1.0f), float3(1.0f) };
+                    shades = none;
+                    [branch] if (near_.y != 0u) shades = reader.shadow(near_, seen, lamp.xyz, (what & LIGHT_FAR) != 0u);
                 }
                 const Tear tear = { torn, torn_per, edge_[LIGHT_GRAIN % 4], edge_pixel * apart, mixed, grain };
                 share = share * (1.0f - asfloat(fifth[LIGHT_SHADOWED % 4]) * tear.takes(shades.every));
-                if (alone.y != 0u) {
+                if (fifth[LIGHT_OWN_COUNT % 4] != 0u) {
                     share = share * (1.0f - tear.takes(shades.alone));
                     glass = shades.through;
                 }

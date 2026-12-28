@@ -174,7 +174,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   overlay2d::register_overlay2d(r, other);
   register_coverage2d(r, o);
   register_layer2d(r, o), register_parts2d(r, o), register_soft2d(r, o);
-  for (const char* kind : {kLayerKind, kPartsKind, kSoftKind})
+  for (const char* kind : {kLayerKind, kPartsKind, kSoftKind, kSoftenKind})
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
       if (std::ranges::any_of(r.members(kind, kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kind, c, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})

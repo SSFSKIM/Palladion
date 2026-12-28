@@ -163,7 +163,7 @@ struct World {
     graph::GraphBuilder b(*reg);
     std::vector<graph::Input> list;
     for (const Product& p : products) {
-      const auto made = b.add(p.kind, p.params);
+      const auto made = p.kind == kCardsKind ? b.add(p.kind, p.params, {std::vector<graph::Input>{}}) : b.add(p.kind, p.params);
       list.push_back(graph::Input::of(b.add(kCapture, {graph::Value::u32(uint32_t(p.bytes))}, {{graph::Input::of(made)}})));
     }
     b.picture(b.add(kPicture, {}, {list}));

@@ -125,13 +125,22 @@ RestPlace restAt(uint* net, int2 pixel, float2 p) {
     return r;
 }
 
+// `bent`: it lies on a net, or in a drawing on a plane; not asked of a FORM_SIMPLE, which can lie on a plane alone.
 PixelPlace pixelPlace(uint* table, uint4* places, Row row, uint kind, uint2 pixel, bool bent) {
     PixelPlace p;
     p.on.at = float2(pixel);
     p.on.turn = p.bent = float4(1.0f, 0.0f, 0.0f, 1.0f);
     p.leans = false;
     p.at = p.on;
-    if (!bent) return p;
+    if (!bent) {
+#ifdef LIGHT
+        if (kind == PAINT_FORM && (row.what() & PAINT_BENT) != 0u) {
+            p.leans = true;
+            p.on = p.at = planeAt(table + table[row.at() + FORM_NET], float2(pixel));
+        }
+#endif
+        return p;
+    }
     uint* net = table + netOf(table, places, row, kind);
 #ifdef LIGHT
     if (net[NET_COLUMNS] == 0u) {

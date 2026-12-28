@@ -118,6 +118,7 @@ struct CellMean {
   bool linear = false;
   uint32_t encoded = 0;
   bool points = false;  // instead of a colour, the alphas at the four positions of 3D samples
+  bool operator==(const CellMean&) const = default;
 };
 Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how);
 

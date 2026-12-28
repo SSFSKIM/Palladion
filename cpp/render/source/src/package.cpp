@@ -1003,7 +1003,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const auto keep = keep_with(0);
     const std::uint64_t slot = preset.tuning("slot_bytes_limit").value_or(0);  // 0: no limit
     coverage = coverage2d::FrameData::open(description, outlines_, reuse_, paths_, soft_, &keep, kept.layers, world.world ? world.world->drawn : nullptr, device,
-                                             slot ? slot : UINT64_MAX, receivers);
+                                             slot ? slot : UINT64_MAX, receivers, world.world ? world.world->planes.cards : nullptr);
   };
   try {
     if (layers_only || !description->world.empty()) {
@@ -1171,7 +1171,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.context != 0) continue;
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
-      if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {
+      const bool on_plane = node.kind->id == coverage2d::kCardsKind && world.world && outlines_;
+      if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind || on_plane) && !data.overlay && !data.coverage) {
         if (outlines_) {
           if (!coverage) open_coverage(false);
           const auto keep = keep_with(room_beside({first.get(), samples ? samples->set().get() : nullptr}, store_->limit() / beside));

@@ -55,7 +55,7 @@
 #define EVEN_CELLS 48u
 // A single opaque form over a whole tile, with at most a solid under its lights. A soft edge or a group
 // that took it over drops PAINT_OPAQUE. The two specializations are exclusive; zero takes the general path.
-#define FORM_SIMPLE 0x10000u  // no strokes or net
+#define FORM_SIMPLE 0x10000u  // no strokes, and no net but that of a plane in the world
 #define FORM_BRUSH 0x20000u   // no shadow casters
 #define FORM_EVEN 0x40000u    // an unshadowed plane under far lamps: a single colour over its entire extent
 #define EVEN_PAINT(what) (((what) & 15u) == PAINT_SOLID || ((what) & (15u | FORM_EVEN | PAINT_EDGE)) == (PAINT_FORM | FORM_EVEN))
@@ -369,8 +369,8 @@
 #define LIGHT_PREPARED 16u  // LIGHT_FACTOR holds a far lamp's list colour over an entire plane (without LIGHT_ON_BASE)
 #define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
 #define LIGHT_SHADOWED 20  // how much of it a shadow takes
-#define LIGHT_CAST 21      // whole: where the cells begin that say, for each cell of the form's, where the capsules
-                           // that can shade it from this lamp begin in the list, and how many they are
+#define LIGHT_CAST 21      // whole: where the cells begin that say, for each cell of the form's, where in the list what can shade it from
+                           // this lamp begins: the capsules, whose number is the second word's lower half, then the flat things, its upper
 #define LIGHT_OWN 22       // whole: the first of the flat things that take this lamp alone,
 #define LIGHT_OWN_COUNT 23 // and how many
 

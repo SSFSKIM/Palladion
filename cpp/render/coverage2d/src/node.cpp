@@ -8,6 +8,7 @@
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/composite.h"
@@ -433,13 +434,13 @@ gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const 
 }
 // Guesses. How many dispatches it makes follows from the step's pictures, so it declares the most, and more are refused.
 static uint32_t shaded_port(std::string_view kind) { return kind == kLayersKind ? 1 : 2; }
-static uint32_t soft_port(std::string_view kind) { return kind == kSoftKind ? 0 : kind == kLayersKind ? 3 : 4; }
+static uint32_t soft_port(std::string_view kind) { return kind == kSoftKind || kind == kCardsKind ? 0 : kind == kLayersKind ? 3 : 4; }
 static void read_port(PassTemplate& p, const NodeShape& s, uint32_t port) {
   for (size_t k = 0; port < s.inputs.size() && k < s.inputs[port].size(); ++k) p.uses.push_back({SlotRef::input(port, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
 }
 void parts::read_placed(PassTemplate& p, const NodeShape& s) {
   if (s.kind == kKind || s.kind == kLayersKind) read_port(p, s, shaded_port(s.kind));
-  if (s.kind == kKind || s.kind == kLayersKind || s.kind == kSoftKind) read_port(p, s, soft_port(s.kind));
+  if (s.kind == kKind || s.kind == kLayersKind || s.kind == kSoftKind || s.kind == kCardsKind) read_port(p, s, soft_port(s.kind));
 }
 static size_t shaded_reads(const Node& n) {
   const size_t port = shaded_port(n.kind->id);

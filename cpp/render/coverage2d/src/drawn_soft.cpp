@@ -23,10 +23,10 @@ void DrawnSoft::places(uint32_t ranges, ResidentPlaces& to) const {
 
 struct DrawnSoft::One {
   std::shared_ptr<const LaterCells> of;
-  std::shared_ptr<const scene::FrameDescription> frame;  // its content, on its cells
+  std::shared_ptr<const scene::FrameDescription> frame;  // its content, on its cells; null: it is softened from another
   uint32_t level;  // 0: its content reads none of these; else one more than the last of those that it does
   bool asked = false;            // the frame reads it, and not another of these alone
-  std::vector<ir::Hash> inside;  // what its content is painted by
+  std::vector<ir::Hash> inside;  // what its content is painted by, or the sharper one
 };
 // What is to be drawn, each picture once, those that a content is painted by before it.
 struct DrawnSoft::Wanted {
@@ -41,6 +41,14 @@ struct DrawnSoft::Wanted {
     auto of = std::dynamic_pointer_cast<const LaterCells>(p);
     if (!of) return out;
     const CellsJob& job = of->job;
+    if (job.sharper) {
+      if (!job.kept || job.along.size() > 2 * CellsJob::kMostPairs || job.across.size() > 2 * CellsJob::kMostPairs) return out;
+      const auto from = soft.later(CellsJob(*job.sharper), resources);
+      const uint32_t level = add(from);
+      if (!level) return out;
+      all.push_back({std::move(of), nullptr, level, false, {from->name}});
+      return out = level + 1;
+    }
     const auto by_kernel = [](const std::vector<Tap>& taps, bool down) {  // no further than its taps go; none leave the cells as they are
       return std::ranges::all_of(taps, [&](const Tap& t) { return (down ? t.x : t.y) == 0 && std::abs(down ? t.y : t.x) <= ir::kSoftTaps; });
     };
@@ -69,7 +77,7 @@ std::shared_ptr<const DrawnSoft> DrawnSoft::make(const std::vector<std::shared_p
   std::unordered_set<ir::Hash, NameHash> names;
   for (const auto& p : all) wanted.add(p), names.insert(p->name);
   for (One& one : wanted.all) one.asked = names.contains(one.of->name);
-  std::ranges::stable_sort(wanted.all, {}, &One::level);
+  std::ranges::stable_sort(wanted.all, {}, [](const One& one) { return 2 * one.level + !one.frame; });
   for (;;) {
     auto out = lay_out(wanted.all, resources, soft, paths, std::min(most, kMostSoftSlot));
     // One that the passes refuse is the CPU's, with all that is in it: what only it reads is then not drawn here.
@@ -95,10 +103,32 @@ std::shared_ptr<DrawnSoft> DrawnSoft::lay_out(std::span<const One> all, const Cp
   size_t places = 0;
   constexpr size_t kSlots = 10;
   std::array<uint64_t, kSlots> bytes{};
+  const auto take = [&](Picture picture) {
+    Maker& by = out->makers_.back();
+    const LaterCells& of = *picture.of;
+    picture.first = by.bytes;
+    now[of.name] = {uint32_t(out->makers_.size() - 1), picture.first};
+    by.bytes = (by.bytes + 4 * uint64_t(of.words) + 255) & ~uint64_t(255);
+    named.back().insert(named.back().end(), of.name.bytes.begin(), of.name.bytes.end());
+    by.pictures.push_back(uint32_t(out->pictures_.size()));
+    out->pictures_.push_back(std::move(picture));
+  };
   for (const One& one : all) {
     const CellsJob& job = one.of->job;
     if (one.level != level) level = one.level, below = now, reads = uint32_t(out->makers_.size()), fresh = true;
-    Picture picture{one.of, {}, 0};
+    Picture picture{one.of, {}, 0, 0, 0};
+    if (!one.frame) {
+      const auto from = below.find(one.inside.at(0));
+      if (from == below.end()) continue;
+      picture.maker = from->second.range, picture.from = from->second.offset;
+      const uint64_t mid = uint64_t(job.width) * job.sharper->height * (job.mean.colour ? 8 : 4), cells = 4 * uint64_t(one.of->words) + 256;
+      if (std::max(mid, cells) > most) continue;
+      const bool room = !fresh && out->makers_.back().softens && bytes[0] + mid + 256 <= most && bytes[1] + cells <= most;
+      if (!room) out->makers_.push_back({{}, reads, 0, {}, true}), named.emplace_back(), bytes = {}, fresh = false;
+      bytes[0] += mid + 256, bytes[1] += cells;
+      take(std::move(picture));
+      continue;
+    }
     bin::Upload& u = picture.upload;
     try {
       u = bin::build(*one.frame, 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, &soft, &below, nullptr, true, {}, false,
@@ -115,18 +145,12 @@ std::shared_ptr<DrawnSoft> DrawnSoft::lay_out(std::span<const One> all, const Cp
                                        own * parts::kTileRecord, uint64_t(job.width) * job.height * (job.mean.colour ? 8 : 4), 4 * uint64_t(one.of->words)};
     for (uint64_t& n : lists) n = (n + 255) & ~uint64_t(255);
     if (std::ranges::max(lists) > most) continue;  // by itself, too large for the device's buffers
-    bool room = !fresh && tiles + own <= kMostSoftTiles && places + u.paints.place_count() <= parts::kMostPlaces;
+    bool room = !fresh && !out->makers_.back().softens && tiles + own <= kMostSoftTiles && places + u.paints.place_count() <= parts::kMostPlaces;
     for (size_t k = 0; room && k < lists.size(); ++k) room = bytes[k] + lists[k] <= most;
-    if (!room) out->makers_.push_back({{}, reads, 0, {}}), named.emplace_back(), tiles = places = 0, bytes = {}, fresh = false;
+    if (!room) out->makers_.push_back({{}, reads, 0, {}, false}), named.emplace_back(), tiles = places = 0, bytes = {}, fresh = false;
     tiles += own, places += u.paints.place_count();
     for (size_t k = 0; k < lists.size(); ++k) bytes[k] += lists[k];
-    Maker& by = out->makers_.back();
-    picture.first = by.bytes;
-    now[one.of->name] = {uint32_t(out->makers_.size() - 1), picture.first};
-    by.bytes = (by.bytes + 4 * uint64_t(one.of->words) + 255) & ~uint64_t(255);
-    named.back().insert(named.back().end(), one.of->name.bytes.begin(), one.of->name.bytes.end());
-    by.pictures.push_back(uint32_t(out->pictures_.size()));
-    out->pictures_.push_back(std::move(picture));
+    take(std::move(picture));
   }
   for (size_t m = 0; m < named.size(); ++m) out->makers_[m].hash = ir::blake3({named[m].data(), named[m].size()});
   return out;

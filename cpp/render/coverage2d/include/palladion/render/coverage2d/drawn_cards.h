@@ -69,6 +69,11 @@ class DrawnCards {
   const std::vector<Maker>& makers() const { return makers_; }
   const Maker* find(const ir::Hash& hash) const;
   std::vector<graph::Params> params() const;  // by maker
+  // The pictures that their paints read, by drawing: a card's, then those of its strips.
+  std::vector<std::vector<std::shared_ptr<const PictureWords>>> pictures() const;
+  // Once it is known which of them lie in the device's memory (FrameData::settle), before a node is sized: those aren't uploaded with
+  // the frame. Of a set that one frame has.
+  void reside(const ResidentPlaces& resident);
  private:
   std::vector<DrawnCard> cards_;
   std::vector<Input> laid_;

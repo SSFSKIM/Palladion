@@ -175,19 +175,21 @@ struct Reader {
     }
   }
 
-  // Of the one from (lx, ly, lz), or along that where it is `far`: by what takes every lamp, and by the `own_count` flat things from
-  // `own` on that take this one alone (package.fbs FormPaint, FormCaster), and what colours these leave of it.
+  // Of the one from (lx, ly, lz), or along that where it is `far`: by what takes every lamp, and by the flat things that take this one
+  // alone (package.fbs FormPaint, FormCaster), and what colours these leave of it. `cell`: those of them that can reach the place.
   struct Shades {
     Shade every, alone;
     std::array<float, 3> through{1, 1, 1};
   };
-  Shades shadow(const uint32_t* cell, GroundPoint p, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
+  Shades shadow(const uint32_t* cell, GroundPoint p, float lx, float ly, float lz, bool far) const {
     const auto [x, y, z] = p.p;
     const float per = real(FORM_CAST) * hard, left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
     std::array<Behind, 2> behind;
-    for (uint32_t k = 0; k < cell[1]; ++k) {
-      const uint32_t* c = w + w[FORM_CASTERS] + size_t(CAST_WORDS) * w[w[FORM_CAST_LIST] + cell[0] + k];
+    const uint32_t* names = w + w[FORM_CAST_LIST] + cell[0];
+    const uint32_t limbs = cell[1] & 0xFFFF, flats = cell[1] >> 16;
+    for (uint32_t k = 0; k < limbs; ++k) {
+      const uint32_t* c = w + w[FORM_CASTERS] + size_t(CAST_WORDS) * names[k];
       const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
       const float high = v(CAST_HIGH);
       const float ux = v(CAST_TURN) * vx + v(CAST_TURN + 2) * vy, uy = v(CAST_TURN + 1) * vx + v(CAST_TURN + 3) * vy, uz = vz * high;
@@ -248,8 +250,11 @@ struct Reader {
         for (size_t i = 0; i < 3; ++i) to.through[i] = to.through[i] * (1.f - share * (1.f - std::min(has[i] * per_shows, 1.f)));
       }
     };
-    for (uint32_t k = 0; k < w[FORM_FLAT_COUNT]; ++k) flat(k, 0, behind[0]);
-    for (uint32_t k = own; k < own + own_count; ++k) flat(k, 1, behind[1]);
+    for (uint32_t k = 0; k < flats; ++k) {
+      const uint32_t i = names[limbs + k];
+      const bool alone = i >= w[FORM_FLAT_COUNT];
+      flat(i, alone, behind[alone]);
+    }
     return {behind[0].shade(), behind[1].shade(), behind[1].through};
   }
 
@@ -426,7 +431,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
         if (l[LIGHT_CAST] != cast) {
           cast = l[LIGHT_CAST];
-          shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), seen, v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, l[LIGHT_OWN], l[LIGHT_OWN_COUNT]);
+          shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), seen, v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0);
         }
         const auto takes = [&](const Reader::Shade& of) {
           if (torn_per == 0.f) return of.taken;

@@ -121,6 +121,39 @@ const std::vector<Tap>& kept_pass(bool down, bool whole) {
   return all[size_t(down) + 2 * size_t(whole)];
 }
 
+double variance_of(std::span<const Tap> taps, bool y) {
+  double sum = 0;
+  for (const Tap& t : taps) sum += double(t.weight) * (y ? t.y : t.x) * (y ? t.y : t.x);
+  return sum / 65536;
+}
+// Every third cell about a middle that lies between two, whose variance is exactly this; empty: more than CellsJob::kMostPairs.
+std::vector<Tap> thirds(double variance, bool down) {
+  const auto at = [](size_t n) { return 1.5 + 3 * double(n); };
+  const size_t N = size_t(std::max(1., std::ceil((double(ir::kSoftTaps) / ir::kSoftCells * std::sqrt(variance) - 1.5) / 3) + 1));
+  if (N > CellsJob::kMostPairs) return {};
+  double low = 1e-3, high = 10 * std::sqrt(variance) + 1, s = std::sqrt(variance), all = 0;
+  for (int k = 0; k < 80 && high - low > 1e-13 * high; ++k) {
+    double square = 0;
+    all = 0;
+    for (size_t n = 0; n < N; ++n) {
+      const double w = std::exp(-.5 * at(n) * at(n) / (s * s));
+      all += w, square += w * at(n) * at(n);
+    }
+    (square / all < variance ? low : high) = s;
+    s = .5 * (low + high);
+  }
+  std::vector<Tap> out;
+  double sum = 0;
+  uint32_t half = 0;
+  for (size_t n = 0; n < N; ++n) {
+    sum += std::exp(-.5 * at(n) * at(n) / (s * s)) / all;
+    const uint32_t upto = n + 1 == N ? 32768 : std::clamp(uint32_t(std::floor(sum * 32768 + .5)), half, 32768u), w = upto - half;
+    half = upto;
+    for (const int i : {1 + 3 * int(n), -2 - 3 * int(n)}) out.push_back(down ? Tap{0, i, w} : Tap{i, 0, w});
+  }
+  return out;
+}
+
 int reach_of(std::span<const Tap> taps, bool y) {
   int r = 0;
   for (const Tap& t : taps) r = std::max(r, std::abs(y ? t.y : t.x));
@@ -317,6 +350,7 @@ ir::Hash CellsJob::name() const {
   add(along), add(across);
   if (points) add(points->along), add(points->across), e.u32(points->sharp);
   if (keep_linear) e.u8(1);
+  if (sharper) e.hash(sharper->name()).u32(halved).u32(uint32_t(shift[0])).u32(uint32_t(shift[1]));
   return e.done();
 }
 
@@ -359,6 +393,44 @@ Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> acro
   for (Around* a : {&first, &second})
     if (a->space.capacity() > size_t(1) << 24) a->space = {};
   return cells;
+}
+
+Cells softened(const Cells& from, const CellsJob& job) {
+  const Spend spend(2);
+  static_assert(std::endian::native == std::endian::little);
+  Cells out;
+  out.width = job.width, out.height = job.height, out.colour = from.colour;
+  out.words.resize(size_t(out.pitch()) * out.height);
+  const int64_t each = from.colour ? 4 : 1, W = out.width, row = int64_t(from.pitch()) * 2, half = int64_t(1) << (job.halved - 1);
+  const auto* cells = reinterpret_cast<const uint16_t*>(from.words.data());
+  auto* to = reinterpret_cast<uint16_t*>(out.words.data());
+  std::vector<uint16_t> mid(size_t(W * each) * from.height);
+  std::vector<uint8_t> any(from.height);  // rows with something
+  for (int64_t y = 0; y < from.height; ++y) {
+    const uint16_t* at = cells + y * row;
+    any[size_t(y)] = std::any_of(at, at + from.width * each, [](uint16_t v) { return v != 0; });
+    if (!any[size_t(y)]) continue;
+    for (int64_t x = 0; x < W; ++x) {
+      const int64_t middle = (x << job.halved) + job.shift[0] + half;
+      std::array<uint32_t, 4> sum{32768, 32768, 32768, 32768};
+      for (const Tap& t : job.along)
+        if (const int64_t i = middle + t.x; i >= 0 && i < from.width)
+          for (int64_t c = 0; c < each; ++c) sum[size_t(c)] += at[i * each + c] * t.weight;
+      for (int64_t c = 0; c < each; ++c) mid[size_t((y * W + x) * each + c)] = uint16_t(sum[size_t(c)] >> 16);
+    }
+  }
+  std::vector<uint32_t> sums(size_t(W * each));
+  for (int64_t y = 0; y < out.height; ++y) {
+    const int64_t middle = (y << job.halved) + job.shift[1] + half;
+    std::ranges::fill(sums, 32768u);
+    for (const Tap& t : job.across)
+      if (const int64_t j = middle + t.y; j >= 0 && j < from.height && any[size_t(j)]) {
+        const uint16_t* at = mid.data() + j * W * each;
+        for (size_t i = 0; i < sums.size(); ++i) sums[i] += at[i] * t.weight;
+      }
+    for (size_t i = 0; i < sums.size(); ++i) to[size_t(y) * out.pitch() * 2 + i] = uint16_t(sums[i] >> 16);
+  }
+  return out;
 }
 
 Cells encoded(Cells cells, bool kept) {
@@ -644,6 +716,7 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   const ir::Hash name = job.name();
   const auto make = [&]() -> Cells {
     if (job.points) return points_of(job, resources, *this);
+    if (job.sharper) return softened(*get(*job.sharper, resources), job);
     Cells made = blurred(draw_cells(job, resources, *this), job.along, job.across);
     return job.mean.linear && !job.keep_linear ? encoded(std::move(made), job.kept) : std::move(made);
   };
@@ -933,7 +1006,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   return p;
 }
 
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, const SeenBy& seen, double coarser) {
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, const SeenBy& seen, double coarser, std::span<const PlacedCoverage> sharper) {
   const scene::SoftPicture& soft = *use.soft;
   auto box = store.box(*soft.content, resources);
   const auto back = inverse(use.place);
@@ -945,7 +1018,8 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   const double least = std::max(size[0], size[1]) / kMost;
   if (!(least > 0) || !std::isfinite(least)) return std::nullopt;
   const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
-  constexpr double kAround = ir::kSoftTaps + kEmptyAround;
+  const std::array<double, 2> kept{ir::kSoftTaps + kEmptyAround, ir::kSoftTaps + kEmptyAround};
+  std::array<double, 2> around = kept;  // what the blur can bring something to, and the empty ones beyond
   std::array<double, 2> cell, wide;  // how large one is, and how wide the blur then is
   for (size_t k = 0; k < 2; ++k) cell[k] = std::max(soft.sigma[k] / ir::kSoftCells, least), wide[k] = ir::kSoftCells * cell[k];
   CellsJob job{soft.content, {}, 0, 0, {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
@@ -954,9 +1028,37 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   // many frames of a camera that comes nearer; and larger ones where a frame full of them were more than `most`.
   const double most = use.tinted ? 0x1.8p23 : 0x1.8p22;
   std::optional<Seen> by;
-  if (std::min(soft.sigma[0], soft.sigma[1]) / ir::kSoftCells < least && seen) by = seen(read, *box);
   double u = 0, v = 0;
   Box cells;
+  PlacedCoverage out;
+  // What a read has of the content, in cells squared: a cell is the mean over itself, then come the passes, and the spline.
+  static const double kPasses = 1. / 12 + variance_of(kept_pass(false, false), false), kSpline = 1. / 4;
+  const auto from_sharper = [&] {
+    around = kept;
+    out.cell = {u, v}, out.spread = {kPasses, kPasses}, out.around = {ir::kSoftTaps + 1, ir::kSoftTaps + 1};
+    for (const PlacedCoverage& s : sharper) {
+      if (!(s.cell[0] > 0) || linear || s.job->mean != job.mean || s.job->content->hash != soft.content->hash) continue;
+      const std::array<double, 2> wanted{u, v};
+      const int halved = int(std::floor(std::log2(u / s.cell[0]) + .01));
+      if (halved < 1 || halved > int(CellsJob::kMostHalved) || int(std::floor(std::log2(v / s.cell[1]) + .01)) != halved) continue;
+      std::array<double, 2> own, spread;
+      std::array<std::vector<Tap>, 2> taps;
+      for (size_t k = 0; k < 2; ++k) {
+        own[k] = std::ldexp(s.cell[k], halved);
+        spread[k] = (kPasses + kSpline) * std::pow(wanted[k] / own[k], 2) - kSpline;
+        taps[k] = thirds(std::ldexp(spread[k], 2 * halved) - s.spread[k], k == 1);
+      }
+      if (taps[0].empty() || taps[1].empty()) continue;
+      for (size_t k = 0; k < 2; ++k) {
+        out.around[k] = std::ceil(std::ldexp(s.around[k] + reach_of(taps[k], k == 1), -halved)) + 1;
+        around[k] = std::max(around[k], out.around[k] + kEmptyAround);
+      }
+      job.sharper = s.job, job.halved = uint32_t(halved), job.along = std::move(taps[0]), job.across = std::move(taps[1]);
+      u = own[0], v = own[1], out.cell = own, out.spread = spread;
+      return;
+    }
+  };
+  if (std::min(soft.sigma[0], soft.sigma[1]) / ir::kSoftCells < least && seen) by = seen(read, *box);
   for (double larger = 1;; larger *= std::exp2(.25)) {
     if (by) {
       const std::array<double, 2> shows{std::min(size[0], by->box[2] - by->box[0]), std::min(size[1], by->box[3] - by->box[1])};
@@ -976,24 +1078,36 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
       if (job.mean.linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
     }
     u = coarser * cell[0], v = coarser * cell[1];
-    cells = {std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
+    if (!by) from_sharper();
+    cells = {std::floor((*box)[0] / u) - around[0], std::floor(-(*box)[3] / v) - around[1], std::ceil((*box)[2] / u) + around[0], std::ceil(-(*box)[1] / v) + around[1]};
     const auto many = [&] { return (cells[2] - cells[0]) * (cells[3] - cells[1]) > 4. / 3 * most || std::max(cells[2] - cells[0], cells[3] - cells[1]) > kGridLimit; };
     if (!by || !many()) break;
     // Of a very large one what this frame reads, in steps, and some more.
     constexpr double kBlock = 256;
     const Box all = cells;
     const Box& b = by->box;
-    const Box in = widened({b[0] / u, -b[3] / v, b[2] / u, -b[1] / v}, kAround + (b[2] - b[0]) / u / 32, kAround + (b[3] - b[1]) / v / 32);
+    const Box in = widened({b[0] / u, -b[3] / v, b[2] / u, -b[1] / v}, around[0] + (b[2] - b[0]) / u / 32, around[1] + (b[3] - b[1]) / v / 32);
     for (size_t k = 0; k < 2; ++k) cells[k] = std::max(all[k], std::floor(in[k] / kBlock) * kBlock), cells[k + 2] = std::min(all[k + 2], std::ceil(in[k + 2] / kBlock) * kBlock);
     if (!(cells[2] - cells[0] >= kEmptyAround && cells[3] - cells[1] >= kEmptyAround)) cells = {all[0], all[1], all[0] + kEmptyAround, all[1] + kEmptyAround};  // of its empty margin
     if (!many()) break;  // else in larger ones, that it stays within what one may take
   }
   job.to = {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, job.width = uint32_t(cells[2] - cells[0]), job.height = uint32_t(cells[3] - cells[1]);
-  PlacedCoverage out;
+  if (job.sharper) {  // whose own cells begin at whole numbers of its size too
+    for (size_t k = 0; k < 2; ++k) job.shift[k] = int32_t(std::ldexp(cells[k], int(job.halved)) + std::round(job.sharper->to[4 + k]));
+  }
   out.more = size[0] > u || size[1] > v;
   out.sigma = coarser * std::sqrt(wide[0] * wide[1] * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
   out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
-  out.picture.kept = store.later(std::move(job), resources);
+  // A cell of the content, those that the passes bring it to, and what the spline reads round a place.
+  const double rx = (job.sharper ? out.around[0] : reach_of(job.along, false)) + 3, ry = (job.sharper ? out.around[1] : reach_of(job.across, true)) + 3;
+  out.shows = {INFINITY, INFINITY, -INFINITY, -INFINITY};
+  const Box own = widened(*box, rx * u, ry * v);
+  for (const double x : {own[0], own[2]})
+    for (const double y : {own[1], own[3]}) {
+      const double a = use.place[0] * x + use.place[2] * y + use.place[4], b = use.place[1] * x + use.place[3] * y + use.place[5];
+      out.shows = {std::min(out.shows[0], a), std::min(out.shows[1], b), std::max(out.shows[2], a), std::max(out.shows[3], b)};
+    }
+  out.job = std::make_shared<const CellsJob>(std::move(job));
   out.to = after(after(Affine2d{1 / u, 0, 0, -1 / v, -cells[0] - 1, -cells[1] - 1}, *back), into);
   return out;
 }

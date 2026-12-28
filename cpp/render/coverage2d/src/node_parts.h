@@ -128,5 +128,7 @@ graph::Implementation layers2d_member(const Options&, bool folds);
 graph::Implementation layers2d_records(const Options&);
 // Of engine.soft2d.
 graph::Implementation soft_member(const Options&);
+// Of engine.soften2d (soften.cpp).
+graph::Implementation soften_member();
 
 }  // namespace palladion::render::coverage2d::parts

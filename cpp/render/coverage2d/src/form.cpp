@@ -6,6 +6,7 @@
 #include <tuple>
 
 #include "form.h"
+#include "reach.h"
 #include "wide.h"
 #include "reads.h"
 #include "palladion/eval/scene.h"
@@ -376,6 +377,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     uint32_t picture = 0;  // FLAT_PICTURE
     int32_t lamp = -1;
     const scene::FormCaster* sheet = nullptr;
+    Affine2d read{};                    // the form's coordinates to the caster's own space,
+    std::vector<PictureShows> shows{};  // and where each of its pictures there has something
     std::vector<std::array<double, LEVEL_WORDS>> levels{};
   };
   std::vector<Flat> flats;  // and what is flat, in the order of the lamps that they take alone, those that take all of them first
@@ -385,6 +388,31 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
   const Box reads = widened(*box, far, far);  // the pixels, and as far as a stroke leads
   const Span heights = shaded ? heights_of(*f.form, t, reads, f.shadow_lift) : Span{0, 0};
+  const auto& pieces = f.form->pieces;
+  const bool plane = !pieces.empty() && pieces.front().shape == Shape::Plane;
+  // What stands in the light of a plane is read in the cells that its shadow can fall on, as blurred as it is there.
+  std::optional<CastReach> reaching;
+  if (shaded && !plain_shadows.everywhere && (plane || pieces.empty()) && std::ranges::any_of(f.casters, [](const auto& c) { return c.picture && c.stands; }))
+    reaching.emplace(plane ? &pieces.front() : nullptr, t, f.shadow_lift, far * std::clamp(stroke_share, 0., 1.), net);
+  // Of a sheet the pictures from the first on to before the second.
+  const auto levels_read = [&](const scene::FormCaster& c, const Affine2d& read, const std::vector<PictureShows>& levels) -> std::array<size_t, 2> {
+    const std::array<size_t, 2> all{0, levels.size()};
+    const double side = std::max({(*box)[2] - (*box)[0], (*box)[3] - (*box)[1], 1.}) / 32;
+    const ReachCells cells{(*box)[0], (*box)[1], side, int(std::ceil(((*box)[2] - (*box)[0]) / side)), int(std::ceil(((*box)[3] - (*box)[1]) / side))};
+    CastReach::Blurs any{INFINITY, 0};
+    for (const scene::FormLight& l : f.lights) {
+      const auto takes = [&](const scene::FormCaster& o) { return o.lamp == int32_t(l.which); };
+      if (c.lamp >= 0 ? !takes(c) : !(l.shadowed > 0) && std::ranges::none_of(f.casters, takes)) continue;
+      const auto b = reaching ? reaching->blurs(c, l, read, levels, cells) : std::nullopt;
+      if (!b) return all;
+      any = {std::min(any.lo, b->lo), std::max(any.hi, b->hi)};
+    }
+    if (any.lo > any.hi) return {0, 0};
+    std::array<size_t, 2> out = all;
+    while (out[0] + 1 < all[1] && levels[out[0] + 1].width <= any.lo) ++out[0];
+    while (out[1] - 1 > out[0] && levels[out[1] - 2].width > any.hi) --out[1];
+    return out;
+  };
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {
       const auto q = inverse(c.place);
@@ -396,6 +424,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         };
         auto of = place_coverage(*c.picture, *q, c.inverse, resources, store, seen);
         if (!of) continue;
+        const double wide = 1 / std::sqrt(std::fabs((*q)[0] * (*q)[3] - (*q)[1] * (*q)[2]));
         Flat one{.picture = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)) | (c.picture->tinted ? 0 : FLAT_COLOUR) | (c.over_all ? FLAT_OVER_ALL : 0), .lamp = c.lamp};
         for (size_t k = 0; k < 6; ++k) one.w[FLAT_TURN + k] = of->to[k];
         one.w[FLAT_HIGH] = c.rise, one.w[FLAT_STANDS] = !c.lies, one.w[FLAT_ALPHA] = c.alpha, one.w[FLAT_FAR] = c.far > 0 ? 1 / c.far : 0, one.w[FLAT_INVERSE] = c.inverse;
@@ -404,34 +433,50 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         if (c.stands || (net && net->leans)) {
           if (c.stands) one.sheet = &c;
           one.picture |= c.stands ? FLAT_SHEET | (c.shadow ? FLAT_SHADOW : 0) : FLAT_LEVELS;
-          const scene::PictureUse* last = nullptr;
-          bool more = false;
-          const auto add = [&](const scene::PictureUse& pic, PlacedCoverage& placed) {
-            const auto& m = placed.to;
-            const double width_in_form = placed.sigma / std::sqrt(std::fabs((*q)[0] * (*q)[3] - (*q)[1] * (*q)[2]));
-            if (!std::ranges::all_of(m, [](double v) { return fits(word(v)); }) || !fits(word(width_in_form))) return;
-            if (!one.levels.empty() && width_in_form <= one.levels.back()[LEVEL_WIDTH]) return;
-            more = placed.more, last = &pic;
-            auto& next = one.levels.emplace_back();
-            std::ranges::copy(m, next.begin());
-            next[LEVEL_WIDTH] = width_in_form;
-            next[LEVEL_PICTURE] = double(to.pictures.size() * (PICTURE_WORDS / 4));
-            placed.picture.reach = {0, 0, width, height};
-            to.pictures.push_back(std::move(placed.picture));
+          struct Level {
+            const scene::PictureUse* of;
+            double coarser;
+            PlacedCoverage placed;
           };
-          add(*c.picture, *of);
-          for (const auto& pic : c.softer)
-            if (auto next = place_coverage(*pic, *q, c.inverse, resources, store, seen)) add(*pic, *next);
+          std::vector<Level> levels;
+          const auto fit = [&](const PlacedCoverage& p) {
+            return std::ranges::all_of(p.to, [](double v) { return fits(word(v)); }) && fits(word(p.sigma * wide)) &&
+                   (levels.empty() || p.sigma > levels.back().placed.sigma);
+          };
+          const auto add = [&](const scene::PictureUse& pic, double coarser, std::optional<PlacedCoverage> placed) {
+            const bool is = placed && fit(*placed);
+            if (is) levels.push_back({&pic, coarser, std::move(*placed)});
+            return is;
+          };
+          add(*c.picture, 1, std::move(of));
+          for (const auto& pic : c.softer) add(*pic, 1, place_coverage(*pic, *q, c.inverse, resources, store, seen));
           // The author supplies blurs for a light, not for a camera, and a low lamp over relief makes a pixel long. Continue the last
           // until its drawing fits in one cell: even a hard-edged window can be minified.
-          for (double factor = 2; last && more; factor *= 2) {
-            auto next = place_coverage(*last, *q, c.inverse, resources, store, seen, factor);
-            if (!next) break;
-            more = false;
-            add(*last, *next);
+          if (!levels.empty())
+            for (double factor = 2; levels.back().placed.more; factor *= 2)
+              if (!add(*levels.back().of, factor, place_coverage(*levels.back().of, *q, c.inverse, resources, store, seen, factor))) break;
+          if (levels.empty()) continue;
+          for (const Level& l : levels) one.shows.push_back({l.placed.sigma * wide, l.placed.shows});
+          const auto [least, end] = levels_read(c, *q, one.shows);
+          if (least == end) continue;  // its shadow falls on nothing that is seen
+          one.shows.clear();
+          std::vector<PlacedCoverage> sharper;  // that softer ones can be made from
+          for (size_t k = least; k < end; ++k) {
+            Level& l = levels[k];
+            if (!sharper.empty() && !plain_shadows.drawn)
+              if (auto made = place_coverage(*l.of, *q, c.inverse, resources, store, seen, l.coarser, sharper); made && std::ranges::all_of(made->to, [](double v) { return fits(word(v)); })) l.placed = std::move(*made);
+            one.read = *q, one.shows.push_back({l.placed.sigma * wide, l.placed.shows});
+            auto& next = one.levels.emplace_back();
+            std::ranges::copy(l.placed.to, next.begin());
+            next[LEVEL_WIDTH] = l.placed.sigma * wide;
+            next[LEVEL_PICTURE] = double(to.pictures.size() * (PICTURE_WORDS / 4));
+            l.placed.keep(resources, store);
+            l.placed.picture.reach = {0, 0, width, height};
+            to.pictures.push_back(std::move(l.placed.picture));
+            sharper.push_back(std::move(l.placed));
           }
-          if (one.levels.empty()) continue;
         } else {
+          of->keep(resources, store);
           of->picture.reach = {0, 0, width, height};
           to.pictures.push_back(std::move(of->picture));
         }
@@ -457,11 +502,11 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const auto taking = [&](int32_t lamp) { return std::ranges::equal_range(flats, lamp, {}, &Flat::lamp); };
 
   // The pieces that count, by cells over what the draw shows.
-  const auto& pieces = f.form->pieces;
-  const bool plane = !pieces.empty() && pieces.front().shape == Shape::Plane;
   std::vector<Bounds> all(pieces.begin(), pieces.end());
   // Pictures of heights are alike everywhere: one cell for all.
-  int shift = (plane || std::ranges::all_of(pieces, [](const auto& p) { return p.shape == Shape::Picture; })) && casts.empty() ? 16 : 4;
+  const bool even = plane || std::ranges::all_of(pieces, [](const auto& p) { return p.shape == Shape::Picture; });
+  // And where all that varies is which sheets shade it, some 64 along a side do.
+  int shift = !even || !casts.empty() ? 4 : reaching && !flats.empty() ? std::max(4, int(std::bit_width(unsigned(std::max({(*box)[2] - (*box)[0], (*box)[3] - (*box)[1], 1.})))) - 6) : 16;
   const auto cells_over = [&](int s) {
     return std::array{int((*box)[0]) >> s, int((*box)[1]) >> s, int((*box)[2]) >> s, int((*box)[3]) >> s};
   };
@@ -520,7 +565,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   }
   w[FORM_CORNER] = uint32_t(x0 * cell), w[FORM_CORNER + 1] = uint32_t(y0 * cell), w[FORM_COLUMNS] = uint32_t(columns), w[FORM_ROWS] = uint32_t(rows), w[FORM_SHIFT] = uint32_t(shift);
   // Two words a cell from w[at], by the bits it has in `of`, `groups` of them; `more` cells lie around the form's there.
-  const auto cells = [&](size_t at, const std::vector<uint64_t>& of, size_t groups, int more, std::vector<uint32_t>& list) {
+  // `upto`: those from it on are numbered from 0 again, and counted in the upper half of the second word.
+  const auto cells = [&](size_t at, const std::vector<uint64_t>& of, size_t groups, int more, std::vector<uint32_t>& list, uint32_t upto = UINT32_MAX) {
     const uint64_t* before = nullptr;
     for (int cy = 0; cy < rows; ++cy)
       for (int cx = 0; cx < columns; ++cx) {
@@ -528,10 +574,12 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         uint32_t* c = w.data() + at + 2 * (size_t(cy) * columns + cx);
         if (before && std::equal(bits, bits + groups, before)) c[0] = c[-2], c[1] = c[-1];  // often the same as the one before
         else {
-          c[0] = uint32_t(list.size());
+          c[0] = uint32_t(list.size()), c[1] = 0;
           for (size_t g = 0; g < groups; ++g)
-            for (uint64_t left = bits[g]; left; left &= left - 1) list.push_back(uint32_t(64 * g) + uint32_t(std::countr_zero(left)));
-          c[1] = uint32_t(list.size()) - c[0];
+            for (uint64_t left = bits[g]; left; left &= left - 1) {
+              const uint32_t i = uint32_t(64 * g) + uint32_t(std::countr_zero(left));
+              list.push_back(i < upto ? i : i - upto), c[1] += i < upto ? 1u : 1u << 16;
+            }
         }
         before = bits;
       }
@@ -577,11 +625,12 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     real(at + PIECE_ROUND, b.round), real(at + PIECE_ROUND_PER, .5 / b.round);
   }
 
-  // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there.
+  // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there, and the flat things.
   std::vector<uint32_t> casts_at(f.lights.size());
   if (!casts.empty() || !flats.empty()) {
     const double near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
-    const size_t of = (casts.size() + 63) / 64;
+    const size_t of = (casts.size() + flats.size() + 63) / 64;
+    if (std::max(casts.size(), flats.size()) > 0xFFFF) throw std::invalid_argument("coverage2d: a form in the shadow of more than 65535 things");
     std::vector<uint64_t> bits;
     std::vector<uint32_t> names;
     std::vector<OnPlane> projected;
@@ -631,9 +680,17 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
             if (between(at, {at[0] + way[0], at[1] + way[1]}, c.from, c.to) <= (c.wide + .5 * f.shadow_spread * upto * c.stretch + near) * 1.0001) bits[(size_t(cy) * columns + cx) * of + i / 64] |= uint64_t(1) << (i % 64);
           }
       }
+      for (size_t i = 0; i < flats.size(); ++i) {
+        const Flat& one = flats[i];
+        if (one.lamp >= 0 && one.lamp != int32_t(l.which)) continue;
+        const size_t bit = casts.size() + i;
+        const auto at_cell = [&](size_t cell) { bits[cell * of + bit / 64] |= uint64_t(1) << (bit % 64); };
+        if (reaching && one.sheet && reaching->sheet(*one.sheet, l, one.read, one.shows, {double(x0 * cell), double(y0 * cell), double(cell), columns, rows}, at_cell)) continue;
+        for (size_t cell = 0; cell < size_t(columns) * rows; ++cell) at_cell(cell);
+      }
       casts_at[k] = uint32_t(w.size());
       w.resize(w.size() + in_cells);
-      cells(casts_at[k], bits, of, 0, names);
+      cells(casts_at[k], bits, of, 0, names, uint32_t(casts.size()));
     }
     w[FORM_CAST_LIST] = uint32_t(w.size());
     w.insert(w.end(), names.begin(), names.end());
@@ -718,10 +775,11 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   // In a lit tile the solid row travels with the form; there is no
   // second paint to evaluate before looking up the field.
   const bool direct = !out.under || (out.wide && out.under->plain());
-  if (!net && direct && !w[FORM_STROKES]) {
+  const bool alone = std::ranges::none_of(casts_at, [](uint32_t x) { return x != 0; });
+  if ((!net || (net->leans && !net->within && !alone)) && direct && !w[FORM_STROKES]) {
     p.what |= FORM_SIMPLE;
-    if (DIRECT_FORM(p.what) && daylight(out)) p.what |= FORM_EVEN;
-  } else if (direct && std::ranges::none_of(casts_at, [](uint32_t x) { return x != 0; })) p.what |= FORM_BRUSH;
+    if (DIRECT_FORM(p.what) && daylight(out) && !net) p.what |= FORM_EVEN;
+  } else if (direct && alone) p.what |= FORM_BRUSH;
   to.forms.push_back(std::move(out));
   return p;
 }

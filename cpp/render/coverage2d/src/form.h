@@ -16,10 +16,16 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
 // frame shows them, and what takes such a place to its cells as FLAT_TURN and FLAT_FROM. Nullopt: it shows nothing, unless `nothing` is
 // wanted as well.
 struct PlacedCoverage {
-  PlacedPicture picture;
+  PlacedPicture picture;  // without its cells, until it is `keep`ed
+  void keep(const CpuResources& resources, SoftStore& store) { picture.kept = store.later(CellsJob(*job), resources); }
+  std::shared_ptr<const CellsJob> job;
   scene::Affine2d to{};
   bool more = false;  // the drawing spans more than one cell
   double sigma = 0;  // effective width of the blur before `into`, including the least width of a cell
+  std::array<double, 4> shows{};  // where in the space that `into` leads to a place reads any of its cells that has something
+  // For softer ones to be made from it: how large a cell is, 0 where those go by the frame that reads them, how much the blur spreads what it is
+  // of, in cells squared, and how many cells beyond that anything can be.
+  std::array<double, 2> cell{}, spread{}, around{};
 };
 // What the pixels of a frame read of a picture, in its space: a box of all their places, and how far apart those of two beside each other are
 // along its x and its y, where they are nearest to one another.
@@ -30,7 +36,7 @@ struct Seen {
 // The same by the map from the coordinates it is used in to its space and by where it shows something; asked only where a picture is sharper
 // than a thousandth of its size, whose cells then go by it. Nullopt: no pixel that was asked reads any.
 using SeenBy = std::function<std::optional<Seen>(const scene::Affine2d& map, const std::array<double, 4>& shows)>;
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const scene::Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, const SeenBy& seen, double coarser = 1);
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const scene::Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, const SeenBy& seen, double coarser = 1, std::span<const PlacedCoverage> sharper = {});
 float coverage_at(const PlacedPicture& picture, float u, float v);  // 0 to 1
 std::array<float, 4> colours_at(const PlacedPicture& picture, float u, float v);  // the same of one with its colours, premultiplied
 

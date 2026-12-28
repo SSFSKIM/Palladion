@@ -274,10 +274,11 @@ struct WorldInputs {
   std::optional<Params> cards;
 };
 
-/// An engine.soft2d, and how many of those before it in their list it reads, from the first on.
+/// An engine.soft2d, or an engine.soften2d, and how many of those before it in their list it reads, from the first on.
 struct BlurredNode {
   Params params;
   std::uint32_t reads = 0;
+  bool softens = false;
 };
 /// Those nodes in a graph, which has each once however often this is asked.
 std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> soft);
@@ -290,7 +291,7 @@ std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> s
 /// else in 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
 /// which changes no hash. `soft`: the engine.soft2d nodes that draw the frame's blurred pictures, which every overlay step
-/// then reads (coverage2d/drawn_soft.h); they are in no hash either. `finish`: for a description that has one or may pass white.
+/// and the layers on planes then read (coverage2d/drawn_soft.h); they are in no hash either. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
                         std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {},

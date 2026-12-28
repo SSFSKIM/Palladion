@@ -52,6 +52,14 @@ struct CellsJob {
   };
   std::optional<Points> points;  // instead of the picture, its alphas at the four positions of 3D samples (points_of)
   bool keep_linear = false;  // the exchange needs linear radiance, not an encoded picture
+  // Made not from the content but from another kept picture of it, which is sharper: a Gaussian of a Gaussian is one, so what that one's blur
+  // leaves to do is all there is to do, and nothing is drawn again. A cell is 1 << halved of that one's along each side, and the
+  // mean about its middle of every third of them: `along`, then `across`, are in its cells from the one after that middle. Its blur
+  // being three of its cells wide, sums over every third are the integral's to a millionth.
+  std::shared_ptr<const CellsJob> sharper;
+  uint32_t halved = 0;
+  std::array<int32_t, 2> shift{};  // where the first cell begins in that one's
+  static constexpr uint32_t kMostHalved = 3, kMostPairs = 32;  // of cells, on both sides of the middle
   ir::Hash name() const;
 };
 
@@ -103,6 +111,8 @@ std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, 
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
 Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across);
+// A job's cells from those of its `sharper`.
+Cells softened(const Cells& from, const CellsJob& job);
 // Colours in linear light to encoded ones; of a kept picture so that its spline has what the cells had.
 Cells encoded(Cells cells, bool kept);
 

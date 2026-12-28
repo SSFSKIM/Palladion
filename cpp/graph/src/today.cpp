@@ -212,7 +212,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
 
 std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> soft) {
   std::vector<Input> all;
-  for (const BlurredNode& n : soft) all.push_back(Input::of(b.add("engine.soft2d", n.params, {std::vector<Input>(all.begin(), all.begin() + n.reads)})));
+  for (const BlurredNode& n : soft) all.push_back(Input::of(b.add(n.softens ? "engine.soften2d" : "engine.soft2d", n.params, {std::vector<Input>(all.begin(), all.begin() + n.reads)})));
   return all;
 }
 
@@ -254,7 +254,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto read_cards = [&](std::span<const Params> kept, std::span<const Params> made) {
     std::vector<Input> out;
     for (const Params& p : kept) out.push_back(Input::of(b.add("engine.layer2d", p)));
-    for (const Params& p : made) out.push_back(Input::of(b.add("engine.cards2d", p)));
+    for (const Params& p : made) out.push_back(Input::of(b.add("engine.cards2d", p, {std::vector<Input>{}})));
     return out;
   };
   auto cards = read_cards(pictures, drawn);
@@ -499,7 +499,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
     std::vector<Input> planes;
     for (const auto& p : world->planes) {
-      const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
+      const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards, {blurred()}))}});
       planes.push_back(Input::of(p.blurred ? b.add(kLens2dPlane, p.params, {{Input::of(sharp)}}) : sharp));
     }
     std::vector<std::vector<Input>> reads{kept(world->layers), std::move(copies), std::move(fresh)};

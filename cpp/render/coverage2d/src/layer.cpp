@@ -337,7 +337,7 @@ graph::Params layers2d_params(const DrawnLayers& all) {
 
 std::vector<graph::BlurredNode> soft2d_nodes(const DrawnSoft& all) {
   std::vector<graph::BlurredNode> out;
-  for (const DrawnSoft::Maker& m : all.makers()) out.push_back({{graph::Value::of(m.hash), graph::Value::u32(uint32_t(std::bit_ceil(m.pictures.size())))}, m.reads});
+  for (const DrawnSoft::Maker& m : all.makers()) out.push_back({{graph::Value::of(m.hash), graph::Value::u32(uint32_t(std::bit_ceil(m.pictures.size())))}, m.reads, m.softens});
   return out;
 }
 
@@ -347,22 +347,48 @@ void register_soft2d(graph::Registry& r, const Options& options) {
   const auto require = [&](bool ok) {
     if (!ok) throw std::logic_error("coverage2d: " + error);
   };
+  ensure_layer_form(r);
+  for (const char* id : {kSoftKind, kSoftenKind}) {
+    NodeKind k;
+    k.id = id;
+    k.stage = Stage::Data;
+    PortDecl in;
+    in.name = "soft", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = in.derived = true;
+    k.inputs = {in};
+    ParamDecl p;
+    p.name = "pictures", p.type = ParamType::Hash;
+    k.params = {p};
+    p.name = kCardsRoom, p.type = ParamType::U32, p.shape = true;
+    k.params.push_back(p);
+    k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+    k.reuse = Reuse::Frame;
+    require(r.add_kind(std::move(k), &error));
+  }
+  require(r.add_implementation(parts::soft_member(options), &error) && r.add_implementation(parts::soften_member(), &error));
+}
+
+void register_cards2d(graph::Registry& r, const Options& options) {
+  using namespace graph;
+  std::string error;
+  const auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error("coverage2d: " + error);
+  };
   NodeKind k;
-  k.id = kSoftKind;
+  k.id = kCardsKind;
   k.stage = Stage::Data;
-  PortDecl in;
-  in.name = "soft", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = in.derived = true;
-  k.inputs = {in};
   ParamDecl p;
-  p.name = "pictures", p.type = ParamType::Hash;
+  p.name = "cards", p.type = ParamType::Hash;
   k.params = {p};
   p.name = kCardsRoom, p.type = ParamType::U32, p.shape = true;
   k.params.push_back(p);
+  PortDecl in;  // those that draw the frame's blurred pictures (drawn_soft.h), which layers on planes read as a step does
+  in.name = "soft", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = in.derived = true;
+  k.inputs = {in};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));
   ensure_layer_form(r);
-  require(r.add_implementation(parts::soft_member(options), &error));
+  for (const bool folds : {false, true}) require(r.add_implementation(parts::cards_member(options, folds), &error));
 }
 
 void register_layers2d(graph::Registry& r, const Options& options) {
