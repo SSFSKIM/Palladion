@@ -92,6 +92,30 @@ TEST(Jobs, AMasterThatDrawsOneFrameAtATimeForWantOfMemorySaysSo) {
   }
 }
 
+TEST(Jobs, AJobThatFindsNoRoomBesideOthersSaysForWhatItWaitsAndWhoHoldsIt) {
+  using namespace std::chrono_literals;
+  using palladion::daemon::jobs::detail::Crowded;
+  Crowded c;
+  const Crowded::Time t{};
+  const Crowded::Wait wait{2'100'000'000, 22'300'000'000, 24'200'000'000, std::chrono::seconds(600)};
+  int asked = 0;
+  const auto who = [&] { return ++asked, std::string("python3 (pid 41) 19.0 GB"); };
+  EXPECT_FALSE(c.look({}, who, t));
+  EXPECT_EQ(c.gave_up(), "");
+  const auto told = c.look(wait, who, t + 1s);
+  ASSERT_TRUE(told);
+  EXPECT_EQ(*told, "waits for memory: a frame needs 2.1 GB of the GPU's, and other programs hold 22.3 of its 24.2 GB (python3 (pid 41) 19.0 GB); "
+                   "it gives up 600 s after it began to wait");
+  EXPECT_FALSE(c.look(wait, who, t + 60s));
+  EXPECT_EQ(asked, 1);
+  const auto still = c.look(wait, who, t + 61s);
+  ASSERT_TRUE(still);
+  EXPECT_TRUE(still->starts_with("still waits for memory")) << *still;
+  EXPECT_EQ(c.gave_up(), "a frame needs 2.1 GB of the GPU's memory, and for 600 s other programs held 22.3 of its 24.2 GB (python3 (pid 41) 19.0 GB)");
+  EXPECT_TRUE(c.look({}, who, t + 62s));
+  EXPECT_FALSE(c.look({}, who, t + 63s));
+}
+
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
