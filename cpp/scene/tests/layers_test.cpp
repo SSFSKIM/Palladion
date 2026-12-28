@@ -586,6 +586,25 @@ TEST(SceneLayers, ALightLayerIsKeptWhereNothingIsDrawnBesideIt) {
   }
 }
 
+// A few small soft shapes would have a run for themselves alone, which takes more than reading them does.
+TEST(SceneLayers, SmallSoftShapesOverALayerAreKeptToo) {
+  Package s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({1, 1, 0}));
+  for (int k = 0; k < 5; ++k) s.edge_with(sheet(s, world), s.edge(.3));
+  for (int k = 0; k < 3; ++k) {
+    const auto shaft = s.path(0, unit_square());
+    styled(s, shaft, 0);
+    s.edge_with(shaft, s.edge(3));
+    s.base(shaft, P::Scale, constant({4, 4, 1}));
+    s.tween(shaft, P::Angle, span(0, 40), constant({0}), constant({.5 + k}));
+  }
+  const Told t = told(s, span, 40);
+  Worker w(t.scene);
+  EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), (Sizes{5, 1, 1, 1}));
+}
+
 // A blur of less than a pixel is drawn anew on every frame that moves it, a wider one once.
 TEST(SceneLayers, OneNarrowBlurIsWorthKeepingAndAWideOneIsNot) {
   for (const double sigma : {.001, .3}) {

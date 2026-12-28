@@ -423,6 +423,15 @@ The clocks fell below their hold in part of these runs, and a kept film's rate h
 
 So the rule finds the choice that takes the frame least. A layer that is kept counts three readings for each picture it is cut into, their reading and a share of their making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask; and laying any layers at all takes three more. A layer alone among draws is so kept from nine readings on, and a light one where no draw is left beside it. A frame whose kept layers come to less than nine in all keeps none. With two readings for a layer and none for the laying, `pan` kept three layers worth 7 in all and took 1.35 s for 1.24, and `illustration` three worth 12 and took 0.40 for 0.30.
 
+**What a run takes by itself, and what a small layer takes** (2026-12-28). Shapes of one kind drawn in a run over `painted`'s twelve kept layers, one and six of them, each .14 to .2 of the frame in its box and seen through; the overlay on the GPU beyond `painted`'s own .20 ms, 1080p on an L40S with little beside it, least of three runs:
+
+| over the kept layers | plain | gradient | soft edge | with grain | shadow | glow | form under a light |
+|---|---|---|---|---|---|---|---|
+| one | .15 ms | .18 | .25 | .26 | .23 | .25 | .26 |
+| six | .17 | .24 | .47 | .50 | .38 | .53 | .63 |
+
+So a run takes .14 to .2 ms before it has drawn anything to speak of, and a shape in it .005 to .07. An L4 takes 2.3 times as long, which makes the run six to nine readings and not three. Reading a layer as small as these takes .012 ms, about half of one that covers the frame. The rule now counts six readings for a run (`run_costs`), and for a layer one reading and two more times the share of the frame that it covers. So a few small soft shapes over kept layers are kept, too. Of nine films only the one with the shafts keeps other layers for it.
+
 Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two runs; "before" keeps layers as #1101 does):
 
 | film | 1080p, no layers | before | now | 4K, no layers | before | now |
