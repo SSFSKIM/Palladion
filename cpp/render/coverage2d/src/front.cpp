@@ -835,7 +835,8 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   const auto from_the_end = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * ((list + 1) * tiles - 1), dispatch(k, args); };
   const auto of = [&](Kernel k) { return d.light ? card_kernel(CardLevels + (k - Edged), true) : U(k); };
   const U room = made_room(c.sizes, u);
-  constexpr U lean[] = {1, V_MADE};  // the lists that `coverage_few` draws
+  static_assert(J_LEAN_MADE == V_MADE);
+  constexpr U lean[] = {J_LEAN, J_LEAN_MADE};  // the lists that `coverage_few` draws
   const auto joins = [&] { p.products = at[Joined], p.begin = even; };
   const auto as_before = [&] { p.products = products, p.begin = 0; };
   if (stage == MakeForm) {

@@ -326,7 +326,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         uint before;
         InterlockedAdd(joinedAt(J_DONE)[0], 1u, before);
         AllMemoryBarrier();
-        if (before + 1u == g.tiles[3u * 1u] + g.tiles[3u * V_MADE]) joinedArgs();
+        if (before + 1u == g.tiles[3u * J_LEAN] + g.tiles[3u * J_LEAN_MADE]) joinedArgs();
     }
     GroupMemoryBarrierWithGroupSync();
     if (sAt == kNowhere) return;

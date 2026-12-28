@@ -84,6 +84,8 @@
 // which 32 << 24: J_LISTED words a tile in all. Then the programs: a head of the ops, the sets | those that the group holds << 16,
 // by op which are images, and which sets are rough | the first of those << 16; the ops, eight words each; the sets, 25 values each.
 // Last the rough sets, a value for each pixel of the tile.
+#define J_LEAN 1u  // the lists of tiles that are joined (bin_layout.h, V_LISTS): lean ones, and V_MADE
+#define J_LEAN_MADE 4u
 #define J_LISTS 24
 #define J_ROUGH 18
 #define J_TAKEN 19
