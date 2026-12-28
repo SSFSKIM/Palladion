@@ -416,6 +416,7 @@ class Realizer {
       for (std::int64_t t : times) steps_.scenes.push_back(e.evaluate(t));
       steps_.opens_apart = opens != times[0];
       if (steps_.opens_apart) steps_.opening = e.evaluate(opens);
+      still_ = times.size() > 1 && e.varying_steps(times.front(), times.back(), &steps_.scenes[0]).empty();
     } else {
       e.evaluate_steps(times, steps_);
       e.evaluate_opening(opens, steps_);
@@ -1042,7 +1043,7 @@ class Realizer {
     LightSteps steps(e_, lights);
     steps.open([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.opened(i); });
     for (std::size_t k = 0; k < steps_.size(); ++k)
-      steps.add(steps_.scenes[k].time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
+      steps.add(steps_.scenes[still_ ? 0 : k].time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
                 [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
     const FrameLight light = steps.done();
     const auto vec = [](const std::array<float, 3>& v) { return S::Vec3f(v[0], v[1], v[2]); };
@@ -1263,6 +1264,7 @@ class Realizer {
   const SceneEvaluator::Impl& e_;
   FrameLayers& layers_;
   const bool reference_;
+  bool still_ = false;  // nothing of the frame changes within it, so what surfaces send on doesn't either: it goes on to what stands from the next frame on
   const std::int64_t opens_;
   const std::span<const std::int64_t> times_;
   FrameSteps own_;  // the reference path's steps
