@@ -185,3 +185,7 @@ In the order in which I would take them.
 
 `shaders/strands/` and `cpp/render/strands/` (the nodes), `shaders/light/strand.slang` (one strand's light), `python/palladion/three_d/{strands,fur}.py` (the author's side), `cpp/render/source/tests/strands_test.cpp` and
 `cpp/render/strands/tests/body_gpu_test.cpp` (what is held to energy and to rays), `spikes/fine-things/` (the study's trial on slangpy, the exact comparisons and the scenes of `places.py`).
+
+The rabbit's stage is `spikes/fine-things/stage/`: `pack.sh` makes the seven films that `packages` names, `times.sh` times them on a card alone (`perf/tools/hold_clocks.sh` holds its clock). What they read, 171 MB, is
+not in the repository: study 17's rabbit, its texture and the strands as they were timed, on the MacBook in `~/.local/share/fine-things/stage/made`, with the heads in `../people`, the first trial's coats in `../data` and
+the logs of every measurement in `../figures.tar.gz`.

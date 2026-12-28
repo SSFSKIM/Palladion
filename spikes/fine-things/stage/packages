@@ -1,0 +1,7 @@
+rabbit N=rabbit2 SECONDS=2
+rabbit-mid N=rabbit2 SECONDS=2 WIDE=9
+rabbit-far N=rabbit2 SECONDS=2 WIDE=36
+rabbit-near N=rabbit2 SECONDS=2 NEAR=.7
+rabbit-bare N=rabbit2 SECONDS=2 COAT=0
+rabbit-u N=rabbit2 SECONDS=2 COAT_FILE=strands-under300.npz
+rabbit-u-mid N=rabbit2 SECONDS=2 WIDE=9 COAT_FILE=strands-under300.npz
