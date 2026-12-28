@@ -59,19 +59,26 @@ def before_the_film(h, to, site) -> None:
             FIRST[x] = weakref.ref(h), to, None, place(holder(to)), site
 
 
-def place(h) -> list:
-    """How `h`, which draws, lies in the scene before the film: the points of it and its parts there, or how one that tells none is placed. A drawing that a play
-    tilts is laid flat for that before the film begins: it has other points of its own then, and other turns, and lies as it did."""
+def place(h) -> tuple[list, list]:
+    """How `h`, which draws, lies in the scene before the film, told in two ways, each of which stays the same where the other needn't: where it stands and the points that it and its parts are
+    made of, which a text's letters come into only as something asks for them; and the points of all of it in the scene, which a drawing has still that is laid flat for a play that tilts it."""
     from palladion.timeline.settled import _world
 
-    its = []
-    for x in (x for x in h.get_family() if x.node is not None):
-        try:
-            p = np.ravel(np.asarray(x._own_points(), object)).tolist()
-        except TypeError:  # copies that a function or samples put where they are have no place together
-            p = []
-        its += p or [_world(x, 4 * col + row) for row in range(3) for col in range(4)]
-    return [float(v) if isinstance(v, (int, float)) else None for v in its]
+    stands = lambda x: [_world(x, 4 * col + row) for row in range(3) for col in range(4)]  # noqa: E731
+    made, seen = stands(h), []
+    for x in h.get_family():
+        made += np.ravel(np.asarray(getattr(x.node, "points", ()), object)).tolist()
+        if x.node is not None:
+            try:
+                p = np.ravel(np.asarray(x._own_points(), object)).tolist()
+            except TypeError:  # copies that a function or samples put where they are have no place together
+                p = []
+            seen += p or stands(x)
+    return tuple([float(v) if isinstance(v, (int, float)) else None for v in its] for its in (made, seen))
+
+
+def _same(was: list, now: list) -> bool:
+    return len(now) == len(was) and all(None in (a, b) or abs(a - b) <= 1e-9 for a, b in zip(was, now))
 
 
 def from_the_start(h) -> tuple | None:
@@ -82,7 +89,7 @@ def from_the_start(h) -> tuple | None:
     named, to, its, was, site = got
     its = its or [x for x in to.get_family() if x.node is not None]
     now = place(its[0])
-    if len(now) != len(was) or any(None not in (a, b) and abs(a - b) > 1e-9 for a, b in zip(was, now)):
+    if not any(map(_same, was, now)):
         raise AttachRefused(f"{h if named() is None else named()!r}.attach_to({to!r}) is written before the first play, and the second was moved, turned or sized "
                             "after that, before it too: the two go along from the film's start. Write that line once both stand "
                             "in their places", site)
