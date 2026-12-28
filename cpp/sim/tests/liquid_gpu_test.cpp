@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <span>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/sim/run.h"
@@ -338,14 +339,50 @@ TEST(Liquid, AThreadOfHoneyIsOneHoweverThin) {  // as wide as a cell where it be
     f.pose.at0 = f.pose.at1 = tipped(0, 0, 0, .4), f.v0 = f.v1 = {0, 0, -.8f}, f.open0 = f.open1 = 1;
     return f;
   }, .01, 20);
-  for (const LiquidMesh& m : meshes) {
+  for (const LiquidMesh& m : std::span(meshes).subspan(1)) {
     std::printf("[liquid] a thread of honey: %.4f litres drawn; from down to:", held(m));
     for (const auto& [from, to] : pieces(m)) std::printf(" %.3f %.3f,", from, to);
     std::printf("\n");
   }
+  // Beside it at most what comes out of the mouth just then; at its end it is half a cell in radius.
   const auto last = pieces(meshes.back());
   EXPECT_LE(last.size(), 2u);
-  EXPECT_LT(last.at(0).second, -.2);
+  EXPECT_GT(last.back().first - last.back().second, .55);
+  EXPECT_GT(held(meshes.back()), .07);  // of .084
+}
+
+// A tap has run into a bowl, and is shut: two seconds later it lies there as a mirror, and no drop of all that was beaten up lies on it as a bead.
+TEST(Liquid, WhatWasStirredComesToRestAsAMirror) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Liquid l;
+  l.cell = .005, l.steps = 120, l.tension = .0728;
+  l.shapes = {cup(.07, .1, .004)}, l.bodies = {0}, l.taps = {{.radius = .01, .unrest = .1}};
+  const auto plan = liquid_plan(l, [](std::uint32_t n) {
+    LiquidGiven g;
+    g.poses.resize(1), g.poses[0].at0 = g.poses[0].at1 = tipped(0, 0, 0, 0);
+    LiquidFlow f;
+    f.pose.at0 = f.pose.at1 = tipped(0, .02, .013, .2), f.v0 = f.v1 = {0, 0, -.8f}, f.open0 = f.open1 = n <= 24 ? 1.f : 0.f;
+    g.flows = {f};
+    return g;
+  });
+  const Folder at;
+  EXPECT_TRUE(go(at.at, *plan, *d).whole);
+  std::vector<Digest> digests;
+  const auto meshes = drawn(at.at, *plan, digests);
+  for (const std::size_t k : {48, 72, 96, 120}) {
+    std::vector<float> z;
+    std::size_t leans = 0, alone = 0;  // as seen from above; and where nothing is about a point that goes anywhere
+    for (const auto& q : meshes[k].points)
+      if (std::hypot(q.x[0], q.x[1]) < .055 && q.x[2] > .012) z.push_back(q.x[2]), leans += q.n[2] < .98f, alone += q.v[0] == 0 && q.v[1] == 0 && q.v[2] == 0;
+    ASSERT_GT(z.size(), 1000u);
+    std::ranges::sort(z);
+    const double from = (z[z.size() / 2] - z.front()) / l.cell, to = (z.back() - z[z.size() / 2]) / l.cell;
+    std::printf("[liquid] stirred, frame %zu: from %.2f cells below its middle to %.2f above it, %zu of %zu points lean, %zu have no particle about them\n", k, from, to, leans, z.size(), alone);
+    EXPECT_EQ(alone, 0u);
+    if (k < 72) continue;
+    EXPECT_LT(std::max(from, to), .6);
+    EXPECT_LT(leans, z.size() / 25);
+  }
 }
 
 TEST(Liquid, NothingHangsOnWhatTheMemoryHeld) {

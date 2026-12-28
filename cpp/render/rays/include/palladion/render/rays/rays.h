@@ -190,6 +190,11 @@ struct Casters {
   /// Which of the draws that cast: one that casts no shadow keeps no light out, a lamp's, the sky's or what a room throws
   /// back. Where `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
+  /// A thing drawn in about a place of its own space, each axis by so much of itself.
+  struct Drawn {
+    float middle[3] = {0, 0, 0}, by[3] = {1, 1, 1};
+    bool plain() const { return by[0] == 1 && by[1] == 1 && by[2] == 1; }  // else it is in no structure with others
+  };
   struct Choice {
     bool between = false;
     bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
@@ -198,6 +203,7 @@ struct Casters {
     bool veils = false;
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
+    std::span<const Drawn> drawn{};  // by draw where it is not empty: rays meet it so
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it

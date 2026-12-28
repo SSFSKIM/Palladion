@@ -62,7 +62,7 @@ void lqFree(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     parts(0)[i].free = fr;
     if (fr > .01) InterlockedAdd(G.tally[min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1)], 1);  // of a brick: how many
 }
-groupshared int gHow[512], gMass[512], gLean[1536], gMany[512];
+groupshared int gHow[512], gMass[512], gLean[1536], gMany[512], gLine[512];
 groupshared uint gTied[384];  // of 16 places along each axis, the first four before the brick's: which no wall parts from the next along x; then y; then z
 /// Of the 6 x 6 x 6 places round the eight that a particle sees, the first of those at n0 (from the brick's first): which hang together with one that it sees, from each to
 /// the next and never back. A layer's 36 places in a word.
@@ -93,8 +93,8 @@ void hangs(int3 n0, uint seen, out uint64_t s[6]) {
     }
 }
 /// A particle to the places of a brick in its reach. `u`: where it is, in places from the brick's first; y: in metres; from, way: where the piece of a
-/// thread begins that it is, from it, and to its end, in places.
-void bring(uint slot, Brick b, float3 y, float3 u, float3 from, float3 way) {
+/// thread begins that it is, from it, and to its end, in places; line: how much it is one, of 256.
+void bring(uint slot, Brick b, float3 y, float3 u, float3 from, float3 way, int line) {
     const float R = 1.5 * G.h;
     const float3 u0 = u + from, u1 = u0 + way;
     const float along2 = dot(way, way);
@@ -117,7 +117,7 @@ void bring(uint slot, Brick b, float3 y, float3 u, float3 from, float3 way) {
         const float m = (1 - g) * (1 - g) * (1 - g) * 65536;
         const int3 by = int3(round(d * m));
         InterlockedAdd(gMass[to_], int(m)), InterlockedAdd(gLean[3 * to_], by.x), InterlockedAdd(gLean[3 * to_ + 1], by.y), InterlockedAdd(gLean[3 * to_ + 2], by.z);
-        if (g < 1 / 2.25) InterlockedAdd(gMany[to_], 1);
+        if (g < 1 / 2.25) InterlockedAdd(gMany[to_], 1), InterlockedAdd(gLine[to_], line);
     }
 }
 /// What a place has then.
@@ -127,8 +127,10 @@ float mended(uint slot, Brick b, int3 l, bool some) {
     if ((how & ALL_WALL) != 0) return a;
     if (some && gHow[li] != 0 && gMass[li] > 0) {
         const float m = float(gMany[li]), r0 = G.h * pow(.2387324 / G.ppc, 1. / 3), r1 = P.b != 0 && ropes() ? max(r0, .4 * G.h) : r0;  // no thread is thinner than the places can show
-        const float skin = length(float3(gLean[3 * li], gLean[3 * li + 1], gLean[3 * li + 2])) / float(gMass[li]) * R - r1 * (1 + .15 * min(1, m / 8.));
-        if ((P.b != 0 || m > G.dense * 4.18879 * G.ppc) && skin < a) return skin;
+        // A thread is as thick as so many in a length of it make it.
+        const float line = m > 0 ? float(gLine[li]) / (256 * m) : 0, r = lerp(r1 * (1 + .15 * min(1, m / 8.)), clamp(sqrt(m / (6.9 * G.ppc)) * G.h, r1, G.h), line);
+        const float skin = length(float3(gLean[3 * li], gLean[3 * li + 1], gLean[3 * li + 2])) / float(gMass[li]) * R - r;
+        if ((P.b == 1 || line > .3 || m > G.dense * 4.18879 * G.ppc) && skin < a) return skin;
     }
     if (a > 0) return a;
     const int3 c0 = (place(b) * 8 + l) >> 1;
@@ -142,7 +144,7 @@ float mended(uint slot, Brick b, int3 l, bool some) {
     return .3 * G.h;
 }
 /// Where free ones are dense they are liquid again, and where no particle is left there is none. P.b 1: as it is drawn, into `work`: a skin
-/// about all that fly together. Each particle of the brick and round it is brought to the places in its reach; two places a thread.
+/// about all that fly together. 2: of what is thick, whose threads are a skin about their pieces here too: they would tear where the surface that is kept is too coarse for them. Each particle of the brick and round it is brought to the places in its reach; two places a thread.
 [shader("compute")]
 [numthreads(8, 8, 4)]
 void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint i0 : SV_GroupIndex) {
@@ -156,7 +158,7 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint i0 : SV_Gro
             const uint how = fars(0)[slot * 512 + li];
             gHow[li] = (how & ALL_WALL) != 0 || phi(0)[slot * 512 + li] <= -.3 * G.h ? 0 : b.near != 0 && (how & (NEAR | IN_WALL)) != 0 ? 2 : 1;
             if (li < 384) gTied[li] = 0;
-            gMass[li] = 0, gMany[li] = 0, gLean[3 * li] = 0, gLean[3 * li + 1] = 0, gLean[3 * li + 2] = 0;
+            gMass[li] = 0, gMany[li] = 0, gLine[li] = 0, gLean[3 * li] = 0, gLean[3 * li + 1] = 0, gLean[3 * li + 2] = 0;
         }
         GroupMemoryBarrierWithGroupSync();
         if (b.near != 0)
@@ -175,10 +177,12 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint i0 : SV_Gro
             const uint e = q * 64 + in4(c);
             for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
                 if ((P.b != 0 ? parts(1) : parts(0))[j].free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
-                const float3 y = of(P.b != 0 ? parts(1)[j].x : parts(0)[j].x);
                 const Particle to_ = parts(1)[j];
-                const float3 low = P.b != 0 ? float3(to_.c[0], to_.c[1], to_.c[2]) : 0, high = P.b != 0 ? float3(to_.c[3], to_.c[4], to_.c[5]) : 0;
-                bring(slot, b, y, y / (.5 * G.h) - .5 - float3(place(b) * 8), low / (.5 * G.h), (high - low) / (.5 * G.h));
+                const float line = P.b != 0 ? to_.c[6] : 0;
+                const bool piece = P.b == 1 || line > 0;
+                const float3 y = of(piece ? to_.x : parts(0)[j].x);
+                const float3 low = piece ? float3(to_.c[0], to_.c[1], to_.c[2]) : 0, high = piece ? float3(to_.c[3], to_.c[4], to_.c[5]) : 0;
+                bring(slot, b, y, y / (.5 * G.h) - .5 - float3(place(b) * 8), low / (.5 * G.h), (high - low) / (.5 * G.h), int(line * 256));
             }
         }
         GroupMemoryBarrierWithGroupSync();
@@ -272,6 +276,50 @@ bool joined(uint slot, int3 c, int a, int by, out uint k) {
     k = s * 512 + in8(e);
     if (s >= G.flows) return false;
     return (fars(0)[by > 0 ? slot * 512 + in8(c) : k] >> a & 1) != 0;
+}
+static const float kNoGrain = 1e9;
+float grain(float v) { return v == kNoGrain ? 0 : v; }
+float bends(uint slot, int3 c, uint k, float* v) {  // how much it is out of the line between those beside it
+    const float me = grain(v[k]);
+    float b = 0;
+    for (int a = 0; a < 3; a++) {
+        uint lo, hi;
+        const bool l = joined(slot, c, a, -1, lo), h = joined(slot, c, a, 1, hi);
+        b += .25 * (2 * me - (l ? grain(v[lo]) : me) - (h ? grain(v[hi]) : me));
+    }
+    return b;
+}
+/// What is finer than the flow's cells no pull and no tension of theirs can move, and it would stand on the surface for ever, a grain in the mirror; in nature its
+/// own thickness stills so small a wave at once. P.a 0: into `work` how far each place is out of line with those beside it; 1: what of that is out of
+/// line again is taken away, by the share P.b (a float's bits): all of a wave a cell long, next to nothing of one of four cells. Not where a sheet or a
+/// thread is so thin that its other side is within a cell.
+[shader("compute")]
+[numthreads(4, 4, 4)]
+void lqCalm(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    uint slot;
+    int3 c;
+    if (!anEighth(gid.xy, l, slot, c)) return;
+    const uint k = slot * 512 + in8(c);
+    float* d = phi(0);
+    if (P.a != 0) {
+        if (G.work[k] != kNoGrain) d[k] -= asfloat(P.b) * bends(slot, c, k, G.work);
+        return;
+    }
+    G.work[k] = kNoGrain;
+    if (abs(d[k]) > 1.5 * G.h || (fars(0)[k] & (IN_WALL | ALL_WALL)) != 0) return;
+    float3 g = 0;
+    for (int a = 0; a < 3; a++) {
+        float v[2];
+        for (int u = 0; u < 2; u++) {
+            int3 e = c;
+            e[a] += 4 * u - 2;
+            const int3 o = int3(e.x < 0 ? -1 : e.x > 7 ? 1 : 0, e.y < 0 ? -1 : e.y > 7 ? 1 : 0, e.z < 0 ? -1 : e.z > 7 ? 1 : 0) + 1;
+            const uint s = bricks(0)[slot].nb[o.x + 3 * o.y + 9 * o.z];
+            v[u] = s < G.flows ? d[s * 512 + in8(e)] : d[k];
+        }
+        g[a] = (v[1] - v[0]) / (2 * G.h);
+    }
+    if (dot(g, g) > .64) G.work[k] = bends(slot, c, k, d);
 }
 /// Distances anew. P.a 0: beside the surface, from where it lies between two places, exact for one that is flat; else nearer and nearer from there on,
 /// from `phi` to `work` (1) or back (2).

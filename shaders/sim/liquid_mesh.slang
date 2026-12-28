@@ -29,7 +29,8 @@ float longest(float c[6], out float3 e) {
 }
 /// Which particles fly alone: too small for the surface's places, and too few to have a skin together. And where those that fly together are
 /// drawn, into the other half of the particles, with `free` over 0 for each that is drawn so: nearer to the middle of those about them, so that a sheet of them is one sheet and no rubble; and
-/// where they are a line, each as a piece of it (`c`: from it to both of its ends), half the way to the next, so that a thread is one thread and no beads.
+/// where they are a line, each as a piece of it (`c`: from it to both of its ends, and how much it is one), half the way to the next, so that a thread is one thread and no beads.
+/// P.a 1: for the surface that is kept, of what is thick alone: what is a thread, or may be one by how little is about it.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -37,12 +38,23 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (i >= G.particles) return;
     const Particle p = parts(0)[i];
     lone()[i] = 0, parts(1)[i].x = p.x, parts(1)[i].free = p.free;
-    for (uint k = 0; k < 6; k++) parts(1)[i].c[k] = 0;
+    for (uint k = 0; k < 7; k++) parts(1)[i].c[k] = 0;
     const float3 x = of(p.x);
     // A thread that is liquid may still be thinner than the surface's places can show.
     const bool within = p.free < .01;
     if (within && (!ropes() || at(0, 3, x, nearOf(0, x), G.steps, 3 * G.h) < -.45 * G.h)) return;
     const float R = 1.5 * G.h, L = (ropes() ? 2.5 : 1.5) * G.h;  // a thread of honey holds together further
+    if (P.a != 0) {
+        const int3 c0 = int3(floor(x / G.h));
+        const uint q0 = min(slotAt(0, 0, c0 >> 2), G.flows - 1);
+        uint beside = 0;
+        for (int k = 0; k < 27; k++) {
+            const int3 c = c0 + int3(k % 3, k / 3 % 3, k / 9) - 1 - place(bricks(0)[q0]) * 4;
+            const uint q = beside4(q0, c);
+            if (q < G.flows) beside += G.first[q * 64 + in4(c) + 1] - G.first[q * 64 + in4(c)];
+        }
+        if (float(beside) > 12 * G.ppc) return;
+    }
     const int3 lo = int3(floor((x - L) / G.h)), wide = int3(floor((x + L) / G.h)) - lo + 1;
     const uint slot = min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1), mask = nearOf(0, x), w = G.steps, cells = wide.x * wide.y * wide.z;
     const int3 base = place(bricks(0)[slot]) * 4;
@@ -92,6 +104,7 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         parts(1)[i].free = line;
         InterlockedAdd(G.tally[slot], 1);
     }
+    parts(1)[i].c[6] = line;
     const float3 ends = way * line;
     const float a = -.5 * down * saturate(5 * (1 - down / L)), b = .5 * up * saturate(5 * (1 - up / L));
     float3 by = float3(lean) / float(max(mass, 1)) * R * (.9 * max(p.free, line) * (ropes() ? saturate(many / 6.) : saturate((many - 4) / 12.)));

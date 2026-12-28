@@ -39,6 +39,7 @@ constexpr double kCfl = 3, kCflThick = 5;  // cells that the fastest goes in a s
 constexpr double kLongest = .01;    // seconds of a step
 constexpr double kRipple = .4;      // of the time in which the shortest ripple there is goes a cell on; or, in a thick one, in which its tension draws it in
 constexpr double kPart = .5;        // cells that the fastest goes in a part of a step, in which nothing goes through a wall
+constexpr double kCalms = .05, kCalmest = .2;  // seconds in which a wave that is finer than its cells is stilled, and the most of it in a step
 constexpr double kDense = .35, kDenseThick = .12;  // so full of drops it has to be to be liquid again; a thread of honey is one, however thin
 constexpr double kBack = .2, kMostBack = .02;  // of what a pool lacks how much it gets in a step, and cells that its surface goes for it at most
 constexpr std::uint32_t kRounds = 9;     // of the distances' solve
@@ -287,7 +288,7 @@ struct Kernels {
   Pipe mark, mark_up, sum_blocks, sum_tops, slots, beside, tally, cells, place, solid, links, open;  // bricks
   Pipe to_faces, faces, own, film, full, ask, rows, project, spread, along, move, apart;                   // flow
   Pipe coarse, relax, down, bottom, apply, all, drag, alone;                                         // solve
-  Pipe carry, free, mend, take, said, give, into, distance;                                          // skin
+  Pipe carry, free, mend, take, said, give, into, calm, distance;                                       // skin
   Pipe lone, shape, count, points, sides, drops;                                                     // mesh
   Pipe tie, tell, wet, pull;                                                                         // what it moves
 };
@@ -306,7 +307,7 @@ Kernels kernels_on(gpu::Device& d) {
   make(k.bottom, liquid_solve(), "lqBottom"), make(k.apply, liquid_solve(), "lqApply"), make(k.all, liquid_solve(), "lqAll");
   make(k.drag, liquid_drag(), "lqDrag"), make(k.alone, liquid_drag(), "lqAlone");
   make(k.carry, liquid_skin(), "lqCarry"), make(k.free, liquid_skin(), "lqFree"), make(k.mend, liquid_skin(), "lqMend"), make(k.take, liquid_skin(), "lqTake");
-  make(k.said, liquid_skin(), "lqSaid"), make(k.give, liquid_skin(), "lqGive"), make(k.into, liquid_skin(), "lqInto"), make(k.distance, liquid_skin(), "lqDistance");
+  make(k.said, liquid_skin(), "lqSaid"), make(k.give, liquid_skin(), "lqGive"), make(k.into, liquid_skin(), "lqInto"), make(k.calm, liquid_skin(), "lqCalm"), make(k.distance, liquid_skin(), "lqDistance");
   make(k.lone, liquid_mesh(), "lqLone"), make(k.shape, liquid_mesh(), "lqShape"), make(k.count, liquid_mesh(), "lqCount"), make(k.points, liquid_mesh(), "lqPoints");
   make(k.sides, liquid_mesh(), "lqSides"), make(k.drops, liquid_mesh(), "lqDrops");
   make(k.tie, liquid_float(), "lqTie"), make(k.tell, liquid_float(), "lqTell"), make(k.wet, liquid_float(), "lqWet"), make(k.pull, liquid_float(), "lqPull");
@@ -958,6 +959,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     pools();
     run(k_.give, {}, f * 8ull);
     into_walls(0);
+    run(k_.calm, {.a = 0}, f * 8ull), run(k_.calm, {.a = 1, .b = std::bit_cast<std::uint32_t>(float(std::min(kCalmest, dt_ / kCalms)))}, f * 8ull);
     run(k_.distance, {.a = 0}, f * 8ull);
     for (std::uint32_t i = 0; i < kRounds; ++i) run(k_.distance, {.a = i % 2 == 0 ? 2u : 1u}, f * 8ull);
     run(k_.own, {.a = 0}, f);
@@ -1014,7 +1016,8 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     run(k_.apart, {}, by64(n_));
     order();
     loosen();
-    run(k_.mend, {}, f);
+    if (ropes()) run(k_.lone, {.a = 1}, by64(n_));
+    run(k_.mend, {.b = ropes() ? 2u : 0u}, f);
     run(k_.take, {}, std::uint64_t(f) * 8);
     loosen();
     say(parts_);

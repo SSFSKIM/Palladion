@@ -264,8 +264,21 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 }
                 full /= 8;  // what the 64 shares come to
             }
-            float off = clamp(float(G.mass[indexOf(4, slot, c)]) / (kOne * G.ppc) + (1 - full) - 1, -.5, .5);
-            if (rim) off = max(off, 0);
+            const float there = float(G.mass[indexOf(4, slot, c)]) / (kOne * G.ppc);
+            float off = clamp(there + (1 - full) - 1, -.5, .5);
+            if (rim) {
+                // Beside the surface it is to be as full as the surface says, or liquid without a particle would stand there still, as if frozen. A
+                // sheet that is drawn out is no fuller for that.
+                float in_ = 0;
+                [loop] for (int i = 0; i < 64; i++) {
+                    const int3 n = 2 * c - 1 + un4(uint(i));
+                    const uint q = beside4(slot, n >> 1);
+                    if (q >= G.flows) continue;
+                    const float3 e = abs((float3(un4(uint(i))) + .5) * .5 - 1);
+                    in_ += (1 - e.x) * (1 - e.y) * (1 - e.z) * saturate(.5 - phi(0)[q * 512 + in8(n)] / (.5 * G.h)) * saturate(.5 + G.solid[q * 512 + in8(n)] / (.5 * G.h));
+                }
+                off = max(off, 0) + clamp(there - in_ / 8, -.5, 0);
+            }
             rhs = off;
         }
         if (P.a != 0 || G.shut[slot] != 0) diag *= 1.001;  // a pool that has no surface may be pressed a hair together: else it has no answer
@@ -424,13 +437,13 @@ void lqApart(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     [loop] for (uint g = 0; g < 3; g++) by[g] = at(0, g, x, mask, w, 0);
     const float l = length(by);
     if (l > .4 * G.h) by *= .4 * G.h / l;
-    // What is out of it but still beside it is drawn back in: honey sprays no drops; and of others what has come to the surface goes into it, or it
-    // would lie there as a bead for ever, held by what is still about it and too far out to be a part of it.
+    // What has come to the surface but is still out of it goes into it, or it would lie there as a bead for ever, held by what is still about it and too
+    // far out to be a part of it. No further than half a cell: a thread would be drawn into its own middle, and tear.
     const float fr = parts(0)[i].free;
-    if (ropes() || (fr > 0 && fr < 1)) {
+    if (fr > 0 && fr < 1) {
         float3 up;
         const float d = mixed(about(0, 3, x + by, mask, w), 3, up, 3 * G.h), s = length(up);
-        if (d > 0 && d < (ropes() ? 1.5 : .5) * G.h && s > .3) by -= up / s * min(d + .15 * G.h, .8 * G.h);
+        if (d > 0 && d < .5 * G.h && s > .3) by -= up / s * min(d + .15 * G.h, .8 * G.h);
     }
     float3 y = x + by;
     if (mask != 0) {

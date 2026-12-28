@@ -35,9 +35,11 @@ static_assert(sizeof(ClearFrame) == 160);
 struct Solid {
   U draw, triangles;
   float ior, depth;
-  U rank, pad[3];
+  U rank;
+  float middle[3], by[3];
+  U pad;
 };
-static_assert(sizeof(Solid) == 32);
+static_assert(sizeof(Solid) == 48);
 struct Pair {
   float middle[3], radius;
   U which, lamp;

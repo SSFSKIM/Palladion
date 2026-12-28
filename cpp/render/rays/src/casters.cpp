@@ -43,6 +43,12 @@ void rows_of(const scene::Mat4& m, float (&out)[12]) {
     for (int k = 0; k < 4; ++k) out[4 * r + k] = m[4 * k + r];
 }
 
+// The matrix's rows with what comes before it.
+void draw_in(const Casters::Drawn& d, float (&m)[12]) {
+  for (int r = 0; r < 3; ++r)
+    for (int k = 0; k < 3; ++k) m[4 * r + 3] += m[4 * r + k] * (d.middle[k] * (1 - d.by[k])), m[4 * r + k] *= d.by[k];
+}
+
 // The matrix as an instance takes it, which has to have an inverse. One that flattens a thing still casts: it keeps a
 // millionth of a thickness. One that leaves a line or a point does not: false.
 bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
@@ -223,6 +229,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) { draws.push_back(&draw); });
   const scene::Vec3d& origin = d->scene3->origin;
   if (!choice.only.empty() && choice.only.size() != draws.size()) throw std::invalid_argument("rays: a choice of other draws than the frame's");
+  if (!choice.drawn.empty() && choice.drawn.size() != draws.size()) throw std::invalid_argument("rays: draws drawn in, but of another frame");
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
@@ -254,7 +261,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<std::uint8_t> apart(draws.size());
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
-  const Alike same = alike(draws, streams, choice.bytes, solid, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  const Alike same = alike(draws, streams, choice.bytes, solid, [&](std::uint32_t i) { return takes(i) && !apart[i] && (choice.drawn.empty() || choice.drawn[i].plain()); });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -332,6 +339,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         CopiesOf p{};
         rows_of(seen_from(draw.model.at(now[1]), origin), p.space);
         rows_of(c.below.at(now[2]), p.below);
+        if (!choice.drawn.empty()) draw_in(choice.drawn[i], p.below);
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
         p.rows = l.rows, p.child = c.child, p.work = work;
@@ -354,6 +362,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
       if (!instance_transform(seen_from(places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
+      if (!choice.drawn.empty()) draw_in(choice.drawn[i], p.transform);
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
