@@ -1,6 +1,7 @@
 // Which draws a frame's scene for rays holds, where and at which moments, and what its nodes' keys follow.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -106,6 +107,20 @@ TEST(Casters, WhatLiesAlikeIsOneStructure) {
 }
 
 // A group is about as large as it should be, a large mesh is none's, and what comes or goes changes its own group alone.
+// All that is seen: what throws no shadow has a structure of its own, and those of the others are the ones that light asks.
+TEST(Casters, WhatThrowsNoShadowIsSeenBesideTheSameStructures) {
+  std::vector<scene::Draw3> draws{draw(1, {at(0)}), draw(2, {at(0)}), draw(3, {at(0)}), draw(4, {at(2)})};
+  draws[1].casts_shadows = false;
+  const auto d = frame(draws);
+  const auto blocks = Casters::of(d, 1), all = Casters::of(d, 1, kMoments, {.seen = true});
+  ASSERT_TRUE(blocks && all);
+  EXPECT_EQ(blocks->nodes.size(), 2u);
+  ASSERT_EQ(all->nodes.size(), 3u);
+  for (const Casters::Node& n : blocks->nodes) EXPECT_TRUE(std::ranges::any_of(all->nodes, [&](const Casters::Node& o) { return o.hash == n.hash; }));
+  EXPECT_FALSE(Casters::blocks(draws[1]));
+  EXPECT_TRUE(Casters::shows(draws[1]));
+}
+
 TEST(Casters, GroupsAreCutWhereTheirMeshesSay) {
   std::vector<scene::Draw3> draws;
   for (U k = 0; k < 400; ++k) {

@@ -186,6 +186,39 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What throws no shadow lets lamps' and the sky's light by, and stands in a mirror all the same: before the sky and what lies behind it.
+TEST(MirrorGpu, WhatThrowsNoShadowIsMirroredToo) {
+  PLD_MIRROR_OPEN(dev);
+  std::array<Picture, 3> of;
+  for (const int k : {0, 1, 2}) {  // the thing throws a shadow; it doesn't; it isn't there
+    Room room;
+    room.floor(.02), room.block({.9, -.1, 0}, {.3, .3, .3}, {.2, .5, .3}, 0, 1);
+    if (k < 2) {
+      const auto n = room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+      room.pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = k == 0;
+    }
+    const auto scene = room.open();
+    ASSERT_TRUE(scene);
+    of[std::size_t(k)] = picture(*dev, scene);
+    ASSERT_EQ(of[std::size_t(k)].size(), std::size_t(kWide) * kHigh * 4);
+  }
+  std::uint32_t mirrored = 0, off = 0;
+  for (std::size_t y = kHigh * 3 / 5; y < kHigh; ++y)
+    for (std::size_t x = 0; x < kWide; ++x) {
+      const auto apart = [&](std::size_t a, std::size_t b) {
+        int most = 0;
+        for (std::size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(int(of[a][4 * (y * kWide + x) + c]) - int(of[b][4 * (y * kWide + x) + c])));
+        return most;
+      };
+      if (apart(0, 2) < 40) continue;
+      ++mirrored, off += apart(0, 1) > 8;
+    }
+  std::printf("[mirror] a thing that throws no shadow: %u pixels of the floor show it, %u of them otherwise than one that does\n", mirrored, off);
+  EXPECT_GT(mirrored, 300u);
+  EXPECT_LE(off, mirrored / 50);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // How far `got` is from `want` where `want` has an edge: a pixel that differs from one of the four about it.
 struct Apart {
   double codes = 0;
