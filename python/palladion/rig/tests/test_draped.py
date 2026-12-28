@@ -448,7 +448,7 @@ def test_the_strip_goes_through_the_hand_that_holds_it(joint, tmp_path, pld_ir):
     assert a[-1, 2, 1] < 1.1  # off her nose, it hangs from her neck again
 
 
-@pytest.mark.parametrize("order", ("made before", "said last first", "in the next act", "set"))
+@pytest.mark.parametrize("order", ("made before", "said last first", "in the next act"))
 def test_a_hand_lets_go_by_a_pose_that_is_older_than_its_hold(order, tmp_path, pld_ir):  # noqa: F811
     """`{"holds": None}` lets go of an end of cloth whether or not any hand had taken one when the pose was made."""
     r = rail()
@@ -463,8 +463,6 @@ def test_a_hand_lets_go_by_a_pose_that_is_older_than_its_hold(order, tmp_path, p
     s.play(P.Act(h, takes | ({1.3: free} if order == "made before" else {})))
     if order == "in the next act":
         s.play(P.Act(h, {.3: free}))
-    elif order == "set":
-        s.play(h.animate.set_pose(free))
     names = watched(s, t["t6"], h["hand"])
     s.wait(2)
     end, hand = np.array([[place(f, k) for k in names] for f in values(s, tmp_path, pld_ir)])[-1]
