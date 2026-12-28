@@ -15,9 +15,11 @@ from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
 import body as B
+import mouth
 import paint
 import relief
 import seen as S
+import sewn
 import wrap as W
 from body import OURS
 from headed import filled, finer, neighbours, our_part, unfolded
@@ -165,8 +167,9 @@ def islands(G, uv, P, on, boost, pad=4 / 2048):
 class One:
     """`meshes` and `st`, what `actor.whole` made and knows. `.skin` is the one skin; `.stripped(name)` a generated mesh without what it had of it."""
 
-    def __init__(self, meshes, st, log=print, size=2048):
-        self.meshes, self.st, self.log, self.size = meshes, st, log, size
+    def __init__(self, meshes, st, log=print, size=2048, legs=False):
+        st = dict(st, names=st["names"][:st["D"].shape[1]])  # without a braid's own bones
+        self.meshes, self.st, self.log, self.size, self.legs = meshes, st, log, size, legs
         self.tall, face = st["height"], meshes["face"]
         self.used, self.M, self.G, self.uv, self.at, self.in_face, self.use = grid()
         self.T = np.concatenate([self.G[:, :3], self.G[:, [0, 2, 3]]])
@@ -286,6 +289,7 @@ class One:
         self.at_ear = {k: self.by_ear(self.meshes[k].P) for k in T}
         self.skins = [some(self.meshes[k], (self.told[k][0] > .5)[T[k]].all(1)) for k in T] + self.hands
         self.others = [some(self.meshes[k], (self.told[k][0][T[k]] < .5).any(1)) for k in T]
+        self.skins = [m for m in self.skins if len(m.F) > 60]  # not a crumb
         to, (V, NV), tall, n0 = all_of(self.skins), self._worn(), self.tall, len(self.used)
         tree, free = cKDTree(V), np.nonzero(~self.fixed & ~self.hidden)[0]
         K = identity(n0) - self.AF
@@ -301,7 +305,7 @@ class One:
             ok &= (self.head[free] < .3) | (np.abs(up) < close * tall)  # what stands further out of a head is an ear or hair
             d, i = tree.query(P[free], 10, workers=8)
             same = np.einsum("nkj,nj->nk", NV[i], n[free]) > .3
-            out = np.where(same, np.einsum("nkj,nkj->nk", P[free][:, None] - V[i], NV[i]), -9.0).max(1) + .003 * tall
+            out = np.where(same, np.einsum("nkj,nkj->nk", P[free][:, None] - V[i], NV[i]), -9.0).max(1) + .005 * tall
             inside = ~ok & (d[:, 0] < .05 * tall) & (out > 0) & ~self.ear[free]
             w, go = np.zeros(n0), np.zeros(n0)
             w[free], go[free] = np.where(ok, 1, np.where(inside, .8, 0)), np.where(ok, up, np.where(inside, -np.minimum(out, .03 * tall), 0))
@@ -350,7 +354,7 @@ class One:
             same = np.einsum("nkj,nj->nk", N[i], n[free]) > .3
             out = np.where(same, np.einsum("nkj,nkj->nk", self.X[free][:, None] - P[i], N[i]), -9.0).max(1)
             push = np.zeros(self.n)
-            push[free] = np.where(d[:, 0] < .03 * self.tall, np.clip(out + .0022 * self.tall, 0, .004 * self.tall), 0)
+            push[free] = np.where(d[:, 0] < .03 * self.tall, np.clip(out + .0048 * self.tall, 0, .006 * self.tall), 0)
             for _ in range(3):
                 push = np.maximum(push, .8 * (self.A @ push)) * ~self.ours
             self.X = self.X - n * push[:, None]
@@ -382,6 +386,9 @@ class One:
                 shown &= self.of(f"wrist.{s}", *(f"finger{i}-{j}.{s}" for i in range(1, 6) for j in range(1, 4))) < .5
         near = cKDTree(self.X[shown]).query(self.X, workers=8)[0] < .035 * self.tall
         near &= self.of("foot", "toes") < .8
+        if self.legs:  # under a skirt they are whole, for one that lifts
+            hip = np.mean([self.st["joints"][f"upperleg01.{s}"][2] for s in "LR"])
+            near |= (self.of("upperleg", "lowerleg", "pelvis", "root", "spine05") > .5) & (self.X[:, 2] < hip + .06 * self.tall)
         inner = np.asarray(self.M @ self.hidden.astype(float)).ravel() > .5
         self.stay = (near[self.G].any(1) | (self.of("head") > .3)[self.G].all(1)) & ~inner[self.G].any(1) & self.use | self.in_face
         self.log(f"{self.stay.mean() * 100:.0f} % of the skin can come to be seen")
@@ -495,17 +502,22 @@ class One:
         gone = (g[k].max(1) > 1e-9) & (g[k].min(1) >= 0)
         if rim.any():
             near = ease(1 - cKDTree(m.P[rim]).query(m.P, workers=8)[0] / (.006 * tall)) * (np.abs(up) < .009 * tall)
-            m.P = m.P + n * ((np.where(grown > .5, -.0012, -.0004) * tall - up) * near)[:, None]
+            to = -.0012 if name == "head" else sewn.THICK  # hair goes in, a hem lies on the skin with its inner side
+            m.P = m.P + n * ((np.where(grown > .5, -.0012, to) * tall - up) * near)[:, None]
         left = pieces(m, gone, 40, unit(normals), np.zeros(len(m.P), bool))
         self.log(f"{name}: {int(gone.sum())} faces of skin taken away, {len(left.F)} stay")
         return left
 
 
-def one(meshes, st, sliced, pieces, log=print):
-    """The meshes of a figure with one closed skin, `face`, in the place of face, neck, scalp, hands and all generated skin."""
-    o = One(meshes, st, log)
+def one(meshes, st, sliced, pieces, wear="", log=print):
+    """The meshes of a figure with one closed skin, `face`, in the place of face, neck, scalp, hands and all generated skin, and its clothes sewn."""
+    meshes["face"] = mouth.shut(meshes["face"], log)
+    net = sewn.Seen(meshes, st["height"])
+    _, _, there, trousers = sewn.settled(net(meshes["figure"]), meshes["figure"], st["joints"], wear, st["height"])
+    o = One(meshes, st, log, legs=not trousers)
     out = {k: m for k, m in meshes.items() if k not in ("hand.L", "hand.R", "neck", "scalp")}
     out["face"] = o.skin
     for k in ("head", "figure"):
         out[k] = o.stripped(k, sliced, pieces)
+    out["figure"] = sewn.Sewn(out["figure"], o, net, wear, sliced, log).figure
     return out

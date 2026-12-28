@@ -63,7 +63,7 @@ def brow_shapes(P):
             X[skin] = np.where((f > .003)[:, None], on - P[skin] + (N[c] * q[..., None]).sum(1) * (out_ * h * f * wa)[:, None], 0)
             return W.THEIRS(X)
         out["browDown" + side] = moved((-.12, -.40), (-.04, -.32), (0, -.14), .03)
-        out["browInnerLift" + side] = moved((0, .55), (0, .20), (0, -.03))
+        out["browInnerLift" + side] = moved((0, 1.10), (0, .40), (0, -.06))
         out["browOuterUp" + side] = moved((0, .10), (0, .52), (.03, .44))
         out["browIn" + side] = moved((-.15, -.10), (-.06, 0), (0, 0), .05)
         out["browLevel" + side] = moved((0, -.50), (0, 0), (0, .10))  # for the rest alone: a brow drawn worried made level

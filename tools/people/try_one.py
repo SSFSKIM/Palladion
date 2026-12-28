@@ -1,4 +1,5 @@
-"""`one.py` alone on what `actor.py --keep` left: try_one.py <keep.pkl> <out folder of the figure made from it>: rewrites its meshes there."""
+"""`one.py` alone on what `actor.py --keep` left: try_one.py <keep.pkl> <out folder of the figure made from it>
+"<what they wear>": rewrites its meshes there."""
 import pickle
 import re
 import sys
@@ -18,8 +19,8 @@ t, out = time.time(), Path(sys.argv[2])
 say = lambda *x: print(f"{time.time() - t:5.1f} s", *x, flush=True)  # noqa: E731
 under, parts, meshes, names, st, near = pickle.load(open(sys.argv[1], "rb"))
 was = {k: (of, meshes[k].P, S.triangles(meshes[k])[0]) for k, of in (("figure", parts), ("head", near))}
-meshes = one.one(meshes, st, actor.sliced, actor.pieces, log=say)
-was["face"] = meshes["face"].parts, meshes["face"].P, S.triangles(meshes["face"])[0]
+meshes = one.one(meshes, st, actor.sliced, actor.pieces, sys.argv[3], log=say)
+was |= {k: (meshes[k].parts, meshes[k].P, S.triangles(meshes[k])[0]) for k in ("face", "figure")}
 meshes = relief.light(meshes, 1.0, log=say)
 for k, (of, *old) in was.items():
     meshes[k].parts = of[0], cloth.told_again(old, of[1], meshes[k])
