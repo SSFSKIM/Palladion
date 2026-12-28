@@ -21,6 +21,7 @@ the journal, an answer that failed included, goes through one gate (``_told``), 
 from __future__ import annotations
 
 import base64
+import email.utils
 import hashlib
 import json
 import os
@@ -86,6 +87,16 @@ def multipart(fields: Mapping[str, Any], name: str, data: bytes, kind: str) -> t
 
 class _Asked(OSError):
     """The service couldn't be asked, or said nothing of use, about something that costs nothing: it is asked again later."""
+
+
+def _again(when: str) -> str:
+    """When a service wants to be asked again, where it says a number of seconds or a date, and nothing for whatever else stands there."""
+    if re.fullmatch(r"[0-9]{1,6}", when, re.A):
+        return f" (again in {when} s)"
+    try:
+        return f" (again at {email.utils.parsedate_to_datetime(when):%Y-%m-%d %H:%M:%S %Z})".replace(" )", ")")
+    except (ValueError, TypeError, IndexError, OverflowError):
+        return ""
 
 
 def _told(method: Callable) -> Callable:
@@ -239,8 +250,7 @@ class _Service:
             text = " ".join(str(said[k]) for k in ("code", "msg", "message", "suggestion") if said.get(k))
         except ValueError:
             text = r.body.decode("utf-8", "replace")
-        wait = f" (again in {r.headers['retry-after'][:40]} s)" if r.headers.get("retry-after") else ""
-        return self._clean(f"HTTP {r.status} {text}")[:300] + wait
+        return self._clean(f"HTTP {r.status} {text}")[:300] + _again(r.headers.get("retry-after", ""))
 
     # -- what costs nothing
     def _get(self, path: str) -> dict:
@@ -321,14 +331,15 @@ class _Service:
 
     @_told
     def named(self, job: str, view: View) -> dict[str, str]:
-        """The ids of a job that a person found at the service (``resolve --found``), once the service knows it and says nothing against it."""
+        """The ids of a job that a person found at the service (``resolve --found``), once the service knows it and says nothing against it; with what it
+        says of its cost, which it may say once."""
         if self._formed(job) is None:
             raise ValueError(f"{job!r} is no task_id of {self.provider}")
         if isinstance(state := self._job(job)[0], Ambiguous):
             raise ValueError(state.reason)
         if why := self._another(job, state, view):
             raise ValueError(why)
-        return {"job": job}
+        return {**state.provider_ids, "job": job}
 
     def _another(self, job: str, state: Running | Ready | Failed, view: View) -> str | None:
         """Why a job can't be this call's, or not yet be taken for it, by what the service itself keeps of whose it is."""

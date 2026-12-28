@@ -21,6 +21,7 @@ SMALL, PLACES = 96, 40_000  # points a side of what is compared, and places on t
 WIDE = tuple(.3 * 1.13 ** k for k in range(10))  # how much of the picture's longer side a thing may take
 YAWS, PITCHES = range(0, 360, 15), (-10, 5, 20, 35)
 FAINT = 2.5  # so near the ground's colour (Lab) a point of the picture is of the ground
+SURER = .03  # so much liker a thing must be from behind its service's front: of one colour all over, a head looks from there as it does from in front
 STARTS, FEW = 8, 5  # guesses that are followed, from sides that lie apart, and the best of them, which are looked at closely
 
 
@@ -93,6 +94,9 @@ def _found(points: np.ndarray, faces: np.ndarray, worn: tuple | None, picture: b
     solid = likeness.Solid(points, faces, worn[1])
     close = [(likeness.placed(likeness.View(solid._replace(points=_cubed(points @ turned(w).T)), worn[0]), seen)[1], w) for w in apart[:FEW]]
     alike, way = max(close)
+    ahead = max((c for c in close if turned(c[1])[2, 2] > 0), default=None)
+    if ahead is not None and alike < ahead[0] + SURER:
+        alike, way = ahead
     if alike < likeness.ALIKE:
         raise likeness.Unsure(f"from no side it looks as the picture does (alike to {alike:.2f} of 1)")
     y = (way[0] + 180) % 360 - 180

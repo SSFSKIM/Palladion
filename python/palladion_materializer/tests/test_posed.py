@@ -28,7 +28,7 @@ def colour(p):
     return np.where(p[:, :1] < -.2, (200, 170, 60), np.where(p[:, 1:2] < 0, (150, 60, 40), (60, 90, 150)))
 
 
-def posed(folder, solid, own, seen, beside=None, use={}, wear=lambda uv: uv, **parameters):
+def posed(folder, solid, own, seen, beside=None, use={}, wear=lambda uv: uv, colour=colour, **parameters):
     """``beside``: points and faces that hang there, too. ``use``, ``wear``: how the material says that its picture lies, and how the file has it."""
     p, f, uv = solid
     folder.mkdir(exist_ok=True)
@@ -55,6 +55,18 @@ def test_it_stands_as_the_picture_shows_it_and_has_the_generators_size(tmp_path,
     assert "as the picture has it" in said, said
     far = cKDTree(solid[0]).query(points)[0]
     assert np.median(far) < .012 and np.isclose(np.ptp(points, 0).max(), 1, atol=1e-3)  # of a thing 1 wide
+
+
+def test_a_thing_that_looks_the_same_from_behind_keeps_its_service_s_front(tmp_path):
+    """Of one colour all over, its outline is that of its other side."""
+    p, f, uv = ball(24, .4)
+    p = p * (1, 1.2, .8) + np.stack([np.zeros(len(p)), np.zeros(len(p)), .1 * (p[:, 2] > 0) * p[:, 2]], 1)
+    alone = p / np.ptp(p, 0).max(), f, uv
+    one = lambda p: np.full((len(p), 3), (170, 120, 90))  # noqa: E731
+    for turn in (0, 6):
+        said, points = posed(tmp_path / str(turn), alone, stand.about_up(turn), picture(alone, one), colour=one, upright=True)
+        turned = float(said.split("turned by ")[1].split()[0])
+        assert abs(turned) < 90, said
 
 
 @pytest.mark.parametrize("what", ["a loose speck", "a point that no triangle has"])

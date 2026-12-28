@@ -225,6 +225,7 @@ class Unusable(Exception):
 
 
 UNUSABLE = "unusable"  # provider_ids marker of an attempt whose delivery was ruled unusable
+CONTESTED = "contested"  # provider_ids marker, on an unknown outcome: its own job, by its reply or by what the provider keeps, which another attempt holds
 COST = "cost"  # provider_ids marker of an attempt whose cost is ``LISTED``; it goes into the lock entry and the receipt with them
 LISTED = "the listed price, not measured"
 
