@@ -93,7 +93,7 @@ void hangs(int3 n0, uint seen, out uint64_t s[6]) {
     }
 }
 /// A particle to the places of a brick in its reach. `u`: where it is, in places from the brick's first; y: in metres; from, way: where the piece of a
-/// thread begins that it is, from it, and to its end, in places; line: how much it is one, of 256.
+/// thread begins that it is, from it, and to its end, in places; line: how much it is one, of 256; of what is thin how much it is out of the surface.
 void bring(uint slot, Brick b, float3 y, float3 u, float3 from, float3 way, int line) {
     const float R = 1.5 * G.h;
     const float3 u0 = u + from, u1 = u0 + way;
@@ -128,9 +128,12 @@ float mended(uint slot, Brick b, int3 l, bool some) {
     if (some && gHow[li] != 0 && gMass[li] > 0) {
         const float m = float(gMany[li]), r0 = G.h * pow(.2387324 / G.ppc, 1. / 3), r1 = P.b != 0 && ropes() ? max(r0, .4 * G.h) : r0;  // no thread is thinner than the places can show
         // A thread is as thick as so many in a length of it make it.
-        const float line = m > 0 ? float(gLine[li]) / (256 * m) : 0, r = lerp(r1 * (1 + .15 * min(1, m / 8.)), clamp(sqrt(m / (6.9 * G.ppc)) * G.h, r1, G.h), line);
+        const float line = m > 0 && ropes() ? float(gLine[li]) / (256 * m) : 0;
+        const float r = lerp(r1 * (1 + .15 * min(1, m / 8.)), clamp(sqrt(m / (6.9 * G.ppc)) * G.h, r1, G.h), line);
+        // Of what is thin one that is hardly out of the surface is as good as in it: alone it would be drawn as a bead on it.
+        const float out_ = P.b == 1 && !ropes() ? min(1, float(gLine[li]) / 230) : 1;
         const float skin = length(float3(gLean[3 * li], gLean[3 * li + 1], gLean[3 * li + 2])) / float(gMass[li]) * R - r;
-        if ((P.b == 1 || line > .3 || m > G.dense * 4.18879 * G.ppc) && skin < a) return skin;
+        if ((P.b == 1 || line > .3 || m > G.dense * 4.18879 * G.ppc) && skin < a) return lerp(a, skin, out_);
     }
     if (a > 0) return a;
     const int3 c0 = (place(b) * 8 + l) >> 1;
@@ -178,7 +181,7 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint i0 : SV_Gro
             for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
                 if ((P.b != 0 ? parts(1) : parts(0))[j].free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
                 const Particle to_ = parts(1)[j];
-                const float line = P.b != 0 ? to_.c[6] : 0;
+                const float line = P.b == 0 ? 0 : ropes() ? to_.c[6] : to_.free;  // of what is thin: how much it is out of the surface
                 const bool piece = P.b == 1 || line > 0;
                 const float3 y = of(piece ? to_.x : parts(0)[j].x);
                 const float3 low = piece ? float3(to_.c[0], to_.c[1], to_.c[2]) : 0, high = piece ? float3(to_.c[3], to_.c[4], to_.c[5]) : 0;
