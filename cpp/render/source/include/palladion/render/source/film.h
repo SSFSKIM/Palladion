@@ -71,6 +71,7 @@ class FilmSource final : public loop::JobSource {
     // A shot is opened once a position at most so far before it is described: the job's window and what opening takes.
     std::uint32_t ahead = 64;
     std::uint32_t shots = 4;  // and no more than so many of them ahead: a still one is a single position
+    std::shared_ptr<graph::PlanMemo> plans = {};  // the caller's for several films, or its own
   };
   // Throws std::invalid_argument for a passage that is none, as for a shot that is no shot.
   FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages = {});
@@ -118,7 +119,7 @@ class FilmSource final : public loop::JobSource {
                                          std::uint32_t pos);
 
   const With with_;
-  const std::shared_ptr<graph::PlanMemo> plans_ = std::make_shared<graph::PlanMemo>();
+  const std::shared_ptr<graph::PlanMemo> plans_ = with_.plans ? with_.plans : std::make_shared<graph::PlanMemo>();
   mutable std::mutex m_;  // over all of the rest; what stands in a deque stays there, and may be read without it
   std::deque<Shot> shots_;
   std::deque<Passage> passages_;
