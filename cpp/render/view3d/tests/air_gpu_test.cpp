@@ -17,12 +17,14 @@
 #include <thread>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/ir/field_block.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/scene/clouds.h"
 #include "palladion/scene/hashes.h"
 #include "raster_frames.h"
+#include "smoke.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -852,6 +854,7 @@ struct CloudShot {
   struct Sun { D3 at; float strength; };
   std::vector<Sun> more_suns;
   std::uint64_t lamps = ~std::uint64_t{0};
+  bool lit = true;
   bool another = false;  // of which half shows, out of sight
   std::optional<std::uint64_t> its_lamps;  // else the first one's
   std::vector<scene::Cloud::Ball> beside;  // a second cloud's
@@ -882,13 +885,13 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   cloud->hash = scene::cloud_hash(*cloud);
   scene::Pose at = placed({}, {1, 1, 1});
   scene::Density d = density(Kind::Cloud, true, s.light ? kScene : kShown, s.colour, s.amount, at, s.divide);
-  d.cloud = cloud, d.lit = true, d.lamps = s.lamps;
+  d.cloud = cloud, d.lit = s.lit, d.lamps = s.lamps;
   if (s.another) {
     auto other = d;
     other.pose = {placed({200, 0, 0}, {1, 1, 1})}, other.shape[1] = .5f, other.lamps = s.its_lamps.value_or(d.lamps);
     b.density(other);
   }
-  if (!s.cloud.balls.empty()) b.density(d);
+  if (!s.cloud.balls.empty() || s.cloud.gas) b.density(d);
   if (!s.beside.empty()) {
     auto other = d;
     auto shape = std::make_shared<scene::Cloud>(s.cloud);
@@ -1202,6 +1205,177 @@ TEST(AirGpu, ACloudHasTheLampsThatAreToldToLightIt) {
   EXPECT_LT(none[0] + none[1], 1e-4);
 }
 // Scenes of the study (docs/doperpowers/ledgers/2026-12-25-clouds), for a look and its numbers: PLD_CLOUD_SCENES names their files.
+// ---- smoke (smoke.h) ----
+using smokes::kSmoke, smokes::smoke, smokes::smoke_at, smokes::Smokes;
+// Smoke between two of its moments, before a page that it hides a part of: against the samples themselves, as the block's own reader has them, carried
+// along their flow and mixed, in many small steps, and in many instants where the shutter is open.
+TEST(AirGpu, SmokeIsWhatItsTwoSamplesHold) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Meshes meshes;
+  const auto blobs = std::make_shared<Smokes>();
+  const D3 from{-.21, .03, .1}, way{1.5, 0, .6};
+  const double apart = .2;
+  scene::Cloud::Gas gas;
+  gas.was = blobs->add(smoke(from, way)), gas.is = blobs->add(smoke(from + apart * way, way));
+  gas.step = float(apart), gas.cell = .05f;
+  std::string why;
+  const auto was = ir::field_head(blobs->all.at(gas.was), blobs->all.at(gas.was).size(), why), is = ir::field_head(blobs->all.at(gas.is), blobs->all.at(gas.is).size(), why);
+  ASSERT_TRUE(was && is) << why;
+  gas.most = std::max(was->most[0] * was->factor[0], is->most[0] * is->factor[0]);
+  meshes.blobs = blobs;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.amount = gas.most, s.colour = {.5f, .5f, .5f}, s.lit = false;
+  s.eye = {0, -6, .4}, s.fov = .36;
+  const auto unit = [](D3 v) { return 1 / std::sqrt(dot(v, v)) * v; };
+  const D3 z = unit(s.eye), x{1, 0, 0}, y{z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+  // From where the shutter opens to where it closes, of the way between the two samples: an instant, a long while, and before the first and past the other.
+  for (const auto& [opens, closes] : {std::pair{.4, .4}, {0., 0.}, {.1, .9}, {-.3, .2}, {.7, 1.2}}) {
+    SCOPED_TRACE(::testing::Message() << "from " << opens << " to " << closes);
+    gas.opens = float(opens * apart), gas.closes = float(closes * apart);
+    s.cloud = scene::gas_of(gas, {{-1.6f, -1.6f, -1.6f}, {1.6f, 1.6f, 1.6f}}, {{-1.6f, -1.6f, -1.6f}, {1.6f, 1.6f, 1.6f}});
+    std::vector<std::array<float, 4>> got;
+    ASSERT_NO_FATAL_FAILURE(walked(draw, s, got));
+    const int instants = opens < closes ? 24 : 1;
+    const auto at = [&](D3 p) {
+      double sum = 0;
+      for (int k = 0; k < instants; ++k) {
+        const double t = opens + (closes - opens) * (k + .5) / instants, share = std::clamp(t, 0., 1.);
+        if (share < 1) sum += (1 - share) * ir::field_at(*was, blobs->all.at(gas.was).data(), p + -t * apart * way).numbers[0];
+        if (share > 0) sum += share * ir::field_at(*is, blobs->all.at(gas.is).data(), p + (1 - t) * apart * way).numbers[0];
+      }
+      return sum / instants;
+    };
+    double sum = 0, most = 0, thickest = 0;
+    std::size_t n = 0;
+    for (U j = 2; j < s.height; j += 5)
+      for (U i = 2; i < s.width; i += 5) {
+        const double h = std::tan(s.fov / 2), u = ((i + .5) / s.width * 2 - 1) * h * s.width / s.height, v = (1 - (j + .5) / s.height * 2) * h;
+        const D3 line = unit(u * x + v * y + -1. * z);
+        double depth = 0;
+        for (double t = 4; t < 8; t += .04) depth += .04 * at(s.eye + (t + .02) * line);
+        const double off = got[std::size_t(j) * s.width + i][3] - (1 - std::exp(-depth));
+        sum += off * off, most = std::max(most, std::fabs(off)), thickest = std::max(thickest, depth), ++n;
+      }
+    std::printf("[air] smoke from %.1f to %.1f between two samples: cover off by %.4f rms, at most %.4f; the thickest line %.2f deep\n", opens, closes, std::sqrt(sum / double(n)), most, thickest);
+    EXPECT_GT(thickest, 1.5);
+    EXPECT_LT(std::sqrt(sum / double(n)), .006);
+    EXPECT_LT(most, .025);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// Of the samples of a gas nothing may be: a moment without a brick, before it comes or after it is gone.
+TEST(AirGpu, SmokeComesOutOfNothingAndIsGone) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Meshes meshes;
+  const auto blobs = std::make_shared<Smokes>();
+  ir::FieldMoment nothing;
+  nothing.cell = .05f;
+  scene::Cloud::Gas gas;
+  gas.was = blobs->add(ir::field_block(std::move(nothing))), gas.is = blobs->add(smoke({0, 0, 0}, {0, 0, .5}));
+  gas.step = .04f, gas.cell = .05f, gas.most = float(kSmoke);
+  meshes.blobs = blobs;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.amount = gas.most, s.colour = {.5f, .5f, .5f}, s.lit = false;
+  s.eye = {0, -6, .4}, s.fov = .36;
+  const auto covered = [&](double at, double& mean) {
+    gas.opens = gas.closes = float(at * gas.step);
+    s.cloud = scene::gas_of(gas, {{-1, -1, -1}, {1, 1, 1}}, {{-1, -1, -1}, {1, 1, 1}});
+    std::vector<std::array<float, 4>> got;
+    walked(draw, s, got);
+    for (const auto& g : got) mean += g[3] / double(got.size());
+  };
+  std::array<double, 4> mean{};
+  for (std::size_t k = 0; k < 3; ++k) ASSERT_NO_FATAL_FAILURE(covered(.5 * double(k), mean[k]));
+  std::swap(gas.was, gas.is);
+  ASSERT_NO_FATAL_FAILURE(covered(1, mean[3]));
+  std::printf("[air] smoke that comes out of nothing covers %.4f, %.4f, %.4f of the picture; gone, %.4f\n", mean[0], mean[1], mean[2], mean[3]);
+  EXPECT_EQ(mean[0], 0); EXPECT_EQ(mean[3], 0);
+  EXPECT_GT(mean[1], .3 * mean[2]); EXPECT_LT(mean[1], .9 * mean[2]); EXPECT_GT(mean[2], .02);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// What flies farther than it is wide from one sample to the next is all there on its way, where neither has a brick, and draws a streak while the
+// shutter is open.
+TEST(AirGpu, SmokeThatFliesIsThereBetweenItsSamples) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Meshes meshes;
+  const auto blobs = std::make_shared<Smokes>();
+  const D3 way{24, 0, 3};
+  const double apart = .2;
+  scene::Cloud::Gas gas;
+  gas.was = blobs->add(smoke(-.5 * apart * way, way)), gas.is = blobs->add(smoke(.5 * apart * way, way));
+  gas.step = float(apart), gas.cell = .05f, gas.most = float(kSmoke);
+  meshes.blobs = blobs;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.amount = gas.most, s.colour = {.5f, .5f, .5f}, s.lit = false;
+  s.eye = {0, -20, 0}, s.fov = .3;
+  // All that it hides of an even mist's depth, and where that lies on the mean, in metres.
+  const auto there = [&](double opens, double closes, std::array<double, 2>& out) {
+    gas.opens = float(opens * apart), gas.closes = float(closes * apart);
+    s.cloud = scene::gas_of(gas, {{-4, -1.5f, -1.5f}, {4, 1.5f, 1.5f}}, {{-4, -1.5f, -1.5f}, {4, 1.5f, 1.5f}});
+    std::vector<std::array<float, 4>> got;
+    ASSERT_NO_FATAL_FAILURE(walked(draw, s, got));
+    const double texel = 2 * 20 * std::tan(s.fov / 2) / s.height;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      const double depth = -std::log(1 - std::min(double(got[i][3]), .9999)) * texel * texel;
+      out[0] += depth, out[1] += depth * (double(i % s.width) + .5 - s.width / 2.) * texel;
+    }
+    out[1] /= std::max(out[0], 1e-9);
+  };
+  std::array<std::array<double, 2>, 5> got{};
+  const std::array<std::array<double, 2>, 5> at{{{.5, .5}, {.3, .3}, {.8, .8}, {.4, .6}, {.25, .75}}};
+  for (std::size_t k = 0; k < at.size(); ++k) ASSERT_NO_FATAL_FAILURE(there(at[k][0], at[k][1], got[k]));
+  double whole = 0;  // of the ball: its depth a metre over all its volume
+  for (double x = -.8; x < .8; x += .02)
+    for (double y = -.8; y < .8; y += .02)
+      for (double z = -.8; z < .8; z += .02) whole += 8e-6 * smoke_at({x + .01, y + .01, z + .01}, {});
+  for (std::size_t k = 0; k < at.size(); ++k) {
+    std::printf("[air] smoke that flies, %.2f to %.2f of its way: %.3f of it there, at %.3f m\n", at[k][0], at[k][1], got[k][0] / whole, got[k][1]);
+    EXPECT_NEAR(got[k][0] / whole, 1, .04) << "at " << at[k][0];
+    EXPECT_NEAR(got[k][1], (.5 * (at[k][0] + at[k][1]) - .5) * apart * way[0], .05) << "at " << at[k][0];
+  }
+  // And what comes at such a speed out of nothing: as much of it as of the way has gone by.
+  ir::FieldMoment nothing;
+  nothing.cell = .05f;
+  gas.was = blobs->add(ir::field_block(std::move(nothing)));
+  std::array<double, 2> born{};
+  ASSERT_NO_FATAL_FAILURE(there(.3, .3, born));
+  std::printf("[air] smoke that flies out of nothing: %.3f of it there, at %.3f m\n", born[0] / whole, born[1]);
+  EXPECT_NEAR(born[0] / whole, .3, .02);
+  EXPECT_NEAR(born[1], -.2 * apart * way[0], .05);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+// White smoke under a sky that is the same on all sides is as little seen as a white cloud is.
+TEST(AirGpu, NobodySeesWhiteSmokeInAnEvenSky) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Meshes meshes;
+  const auto blobs = std::make_shared<Smokes>();
+  scene::Cloud::Gas gas;
+  gas.was = gas.is = blobs->add(smoke({.02, 0, .1}, {})), gas.cell = .05f, gas.most = float(kSmoke);
+  meshes.blobs = blobs;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud = scene::gas_of(gas, {{-1.6f, -1.6f, -1.6f}, {1.6f, 1.6f, 1.6f}}, {{-1.6f, -1.6f, -1.6f}, {1.6f, 1.6f, 1.6f}});
+  s.amount = 12, s.eye = {0, -9, .3}, s.look = {0, 0, .1}, s.fov = .25;
+  s.overhead = s.horizon = s.ground = {.2f, .2f, .2f};
+  const float code = float(srgb(.2));
+  s.background = {code, code, code};
+  std::vector<std::uint8_t> got;
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, got));
+  std::vector<std::array<float, 4>> covers;
+  ASSERT_NO_FATAL_FAILURE(walked(draw, s, covers));
+  EXPECT_GT(std::ranges::max(covers, {}, [](const auto& c) { return c[3]; })[3], .9) << "it is there";
+  double sum = 0, most = 0;
+  for (std::size_t i = 0; i < got.size(); i += 4) {
+    const double off = got[i + 1] - 255 * srgb(.2);
+    sum += off * off, most = std::max(most, std::fabs(off));
+  }
+  std::printf("[air] white smoke in an even sky: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(got.size() / 4)), most);
+  EXPECT_LT(std::sqrt(sum / double(got.size() / 4)), 1.5);
+  EXPECT_LT(most, 8);
+}
 TEST(AirGpu, CloudsOfTheStudy) {
   const char* files = std::getenv("PLD_CLOUD_SCENES");
   if (!files) GTEST_SKIP() << "for a look, where PLD_CLOUD_SCENES names scenes";

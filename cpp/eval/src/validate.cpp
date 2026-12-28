@@ -506,7 +506,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
     case schema::PropertyId::SampleTime: {
       const schema::Surface* s = n.kind_as_Surface();
-      return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Table && kind != schema::NodeKind::Footage && !(s && s->source_as_SampledMesh());
+      return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Table && kind != schema::NodeKind::Footage && !(s && s->source_as_SampledMesh()) && !(n.kind_as_Density() && n.kind_as_Density()->gas());
     }
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
@@ -670,7 +670,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a Table's, a SampledField's, a Footage's, or a Surface's whose points are given over time", "");
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a Table's, a SampledField's, a Footage's, a Gas's, or a Surface's whose points are given over time", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {

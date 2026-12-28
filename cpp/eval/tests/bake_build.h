@@ -147,7 +147,7 @@ struct Plume : Changing {
     k = {};
     k.Set(std::move(d));
     smoke = add(std::move(k), 0, "Smoke");
-    base(smoke, S::PropertyId::Translation, constant({0, 0, 1}));
+    base(smoke, S::PropertyId::Translation, constant({0, 0, 1})), along_time(smoke);
     S::VentT v;
     v.form = S::VentForm::Disc, v.size = std::make_unique<S::Vec3>(.25, .07, 0);
     k = {};

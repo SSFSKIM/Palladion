@@ -482,6 +482,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
+  if (const scene::Scene3* scene = desc->scene3.get()) producers.gases = Gases::of(store, {&scene, 1}, meshes.blobs);
   CardFrames pictures;
   std::vector<Params> kept, drawn;
   if (ask.cards != Ask::Cards::Paths) {
@@ -500,7 +501,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   roots.lit = ask.lit;
   pictures.inputs(roots, kept, drawn);
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
-  roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
+  roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step, producers.gases.get()); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn, {}, nullptr, ask.finish);

@@ -10,7 +10,12 @@
 //           that came from the suns; and below all these, of a frame with more than one cloud, each as a sun sees it: how much of
 //           it lies on a line, from where to where, and what of light that is thrown about gets by there
 //   reach   how much cloud lies between a place and each sun, as an optical depth
+//
+// A gas (smoke, steam) is a cloud of soft balls to whoever reads it, but its form stands in bricks, only where there is some, with a table
+// before them (gas.slang).
 #pragma once
+#include "gas_bricks.slang"
+[SpecializationConstant] const bool kGas = false;  // whether one of the frame's clouds may be a gas: the nodes of a frame without one are others (bodies.h)
 struct Cloud {
     float4 own[3];    // rows: from the view's world to its grid's cells, of which the first begins at 0
     float3 colour;    // what of the light that falls on it a throw leaves; of a cloud that no lamp lights, the light it sends
@@ -19,8 +24,8 @@ struct Cloud {
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
     float billows;    // of its billows, the largest heads that its form hasn't, a cell is so many long; 0: a cloud of soft balls
-    uint moods;       // 1: `mood` has something to say; 2: `moved` has; from the fifth bit on which lamps leave it out; and from the 17th how many cells of its shape a side are one of its light
-    float3 seed;
+    uint moods;       // 1: `mood` has something to say; 2: `moved` has; 4: a gas, whose table begins at `at`, `perRow` of its slices beside each other; from the fifth bit on which lamps leave it out; and from the 17th how many cells of its shape a side are one of its light
+    float3 seed;      // of a gas: the cells from the last multiple of its longest brick to where the grid begins
     float level;      // what light's 1 stands for; 0: no lamp lights it
     uint3 lit;        // the cells of its light's grid
     uint litPerRow;
@@ -128,7 +133,32 @@ struct CloudShapes {
     DescriptorHandle<Texture2D<float4>> mood, noise;
     DescriptorHandle<SamplerState> linear;
     DescriptorHandle<Texture2D<float4>> moved;
+    // Of a gas: whether the place g lies in a brick, and where in the picture that is; or how many cells it is at the least to one.
+    bool inBrick(Cloud c, float3 g, out float2 at, out float t, out float cells) {
+        g = clamp(g, 0.0, float3(c.cells)), at = float2(0.0), t = 0.0;
+        const uint3 b = min(uint3(g), c.cells - 1u) / GAS_SIDE, group = b / GAS_GROUP, n = (c.cells / GAS_SIDE + GAS_GROUP - 1u) / GAS_GROUP;
+        const float2 top = form.Load(int3(int2(c.at + uint2(group.z % c.perRow, group.z / c.perRow) * n.xy + group.xy), 0));
+        const float2 word = top.x < 0.0 ? top : form.Load(int3(int2(gasBlock(uint2(top), b % GAS_GROUP)), 0));
+        if (word.x < 0.0) {
+            const float wide = float(top.x < 0.0 ? GAS_SIDE * GAS_GROUP : GAS_SIDE);
+            const float3 in = g - floor(g / wide) * wide, side = min(in, wide - in);
+            cells = wide * (-word.x - 1.0) + max(min(side.x, min(side.y, side.z)), 0.0);
+            return false;
+        }
+        const uint x = uint(word.x);
+        cells = float(1u << (x >> 6u));  // as long as its own are
+        const float3 wide = cells * float(GAS_SIDE), before = floor((float3(b * GAS_SIDE) + c.seed) / wide) * wide - c.seed;  // a coarse one begins before the blocks do
+        const float3 q = (g - before) / cells;
+        const float k = floor(q.z + 0.5);
+        t = q.z + 0.5 - k, at = float2(float(x & 63u), word.y) * float2(GAS_TILE) + float2(k * float(GAS_TILE.y) + q.x, q.y) + 1.0;
+        return true;
+    }
     float free(Cloud c, float3 g) {  // on how many cells from there nothing begins; 0: something may
+        if (kGas && (c.moods & 4u) != 0u) {
+            float2 at;
+            float t, cells;
+            return inBrick(c, g, at, t, cells) ? 0.0 : cells;
+        }
         float t;
         const float2 v = form.SampleLevel(linear, shapeGrid(c).place(g, t) * one, 0.0);
         return max(-lerp(v.x, v.y, t), 0.0) * kFree * (c.billows != 0.0 ? 1.0 / c.billows : 1.0);
@@ -136,6 +166,13 @@ struct CloudShapes {
     // At the place g: how thick it is, 0 to 1; and on how many cells from there that stays so, about. `wide`: as small, in cells,
     // as one looks.
     float2 look(Cloud c, float3 g, float wide) {
+        if (kGas && (c.moods & 4u) != 0u) {
+            float2 at;
+            float t, cells;
+            if (!inBrick(c, g, at, t, cells)) return float2(0.0, cells);
+            const float2 v = form.SampleLevel(linear, at * one, 0.0);
+            return float2(lerp(v.x, v.y, t), cells);
+        }
         float t;
         const float2 at = shapeGrid(c).place(g, t) * one, v = form.SampleLevel(linear, at, 0.0);
         const float q = lerp(v.x, v.y, t), billow = c.billows != 0.0 ? 1.0 / c.billows : 1.0;

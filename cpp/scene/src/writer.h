@@ -678,6 +678,7 @@ class Writer {
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
+  std::vector<std::vector<double>> gases3_;  // by those: of a gas, where each step stands along its samples
   struct Lines3 {
     std::uint32_t node = 0;
     eval::RowWorking places;

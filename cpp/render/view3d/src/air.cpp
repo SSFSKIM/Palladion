@@ -342,6 +342,9 @@ std::pair<std::vector<Marks>, double> marks_of(const scene::FrameDescription& d,
     }
     V3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
     if (c->shader) lo = {c->low[0], c->low[1], c->low[2]}, hi = {c->high[0], c->high[1], c->high[2]};
+    else if (c->cloud->gas)
+      for (const auto& b : c->cloud->boxes)
+        for (std::size_t j = 0; j < 3; ++j) lo[j] = std::min(lo[j], double(b.low[j])), hi[j] = std::max(hi[j], double(b.high[j]));
     else
       for (const auto& b : c->cloud->balls) {
         const auto [wide, high] = c->cloud->reach(b);

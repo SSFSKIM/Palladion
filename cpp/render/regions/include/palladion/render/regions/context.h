@@ -14,7 +14,7 @@
 namespace palladion::render {
 namespace overlay2d { struct FrameData; }
 namespace exprnodes { struct FrameData; }
-namespace view3d { struct FrameData; struct ShutterData; struct Copies; struct ViewLines; }
+namespace view3d { struct FrameData; struct ShutterData; struct Copies; struct ViewLines; class Gases; }
 namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class FrameParts; class ProcessorFrame; }
 namespace rays { struct FrameData; }
 namespace package { class FrameData; }
@@ -50,6 +50,7 @@ struct Producers {
   std::vector<std::shared_ptr<const coverage2d::DrawnCards>> drawn_steps{};  // where the steps have their own
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
   std::shared_ptr<const shapes::FrameData> shapes{};        // of its meshes whose points are data over time
+  std::shared_ptr<const view3d::Gases> gases{};             // of its smoke, steam and dust
   std::shared_ptr<coverage2d::ProcessorFrame> on_processor{};  // where a job counts what the front passes refused
 };
 

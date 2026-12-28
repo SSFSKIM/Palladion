@@ -1796,11 +1796,12 @@ table CloudOf {
 }
 
 /// What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h). It lies
-/// in the scene, whose places those are, wherever its node stands: that is where it comes out. Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
-/// Before the first it is the first and after the last the last.
+/// in the scene, whose places those are, wherever its node stands: that is where it comes out. Where it stands along them is the node's
+/// SampleTime, which has to be there: between two of them what is at a place is followed along the flow that they hold, as a SampledField's,
+/// before the first it is the first and after the last the last. A frame shows the mean of it over the time in which its shutter is open.
 table GasOf {
   samples:[GasMoment] (id: 0);        // one at least
-  sample_step:long (id: 1);           // flicks from one to the next, over 0; the first is at the scene's time 0
+  sample_step:long (id: 1);           // flicks from one to the next, over 0; the first is at the SampleTime 0
   low:Vec3 (id: 2);                   // where all of them lie; neither: nothing is in any
   high:Vec3 (id: 3);
 }

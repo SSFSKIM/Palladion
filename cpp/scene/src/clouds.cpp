@@ -107,6 +107,12 @@ Cloud cloud_of(const Puffs& p, double age, const CloudBox* always) {
   c.hash = cloud_hash(c);
   return c;
 }
+Cloud gas_of(const Cloud::Gas& gas, const CloudBox& now, const CloudBox& always) {
+  Cloud c;
+  c.gas = gas, c.boxes = {{now.low, now.high}}, c.ages = true, c.low = always.low, c.high = always.high;
+  c.hash = cloud_hash(c);
+  return c;
+}
 CloudBox cloud_box(const Puffs& p) {
   constexpr float kMost = std::numeric_limits<float>::infinity();
   CloudBox out{{kMost, kMost, kMost}, {-kMost, -kMost, -kMost}};

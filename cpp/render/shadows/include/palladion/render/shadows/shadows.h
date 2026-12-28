@@ -107,7 +107,7 @@ bool clouds_cast(const scene::FrameDescription&);
 /// Of a view's `shares`, add_shares' or add_shares_from_first's (or none: then a node for each of view3d::share_nodes, or the one of view3d::many_lamps), those that its
 /// readers take. A second view takes its light from the first one's as they were, without the clouds.
 std::vector<graph::NodeRef> add_clouds(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares,
-                                       std::uint32_t step);
+                                       std::uint32_t step, const view3d::Gases* = nullptr);
 
 /// The least and the greatest share of each lamp within the shutter, for the surfaces that answer light by colours of their own
 /// (scene::answers_light), and for how much of it a share goes from the one to the other, in view3d::kLampChangesForm. A colour that steps

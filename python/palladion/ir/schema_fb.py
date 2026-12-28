@@ -9914,8 +9914,9 @@ def CloudOfEnd(builder):
 
 
 # What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h). It lies
-# in the scene, whose places those are, wherever its node stands: that is where it comes out. Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
-# Before the first it is the first and after the last the last.
+# in the scene, whose places those are, wherever its node stands: that is where it comes out. Where it stands along them is the node's
+# SampleTime, which has to be there: between two of them what is at a place is followed along the flow that they hold, as a SampledField's,
+# before the first it is the first and after the last the last. A frame shows the mean of it over the time in which its shutter is open.
 class GasOf(object):
     __slots__ = ['_tab']
 

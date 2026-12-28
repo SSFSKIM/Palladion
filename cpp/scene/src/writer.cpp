@@ -531,6 +531,35 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   return std::make_shared<const Shape>(std::move(out));
 }
 
+/// What stands in the two samples round the frame's moment, by where its steps stand along them: none where nothing is in either. A sharp
+/// frame is of one instant; another's steps lie in the middle of as many parts of the time in which its shutter is open.
+static std::shared_ptr<const Cloud> gas_at(const eval::NodePrep::DensityPrep::Gas& of, std::span<const double> along) {
+  const double first = along.front(), last = along.back();
+  const double part = along.size() > 1 ? (last - first) / double(along.size() - 1) / 2 : 0, end = double(of.blocks.size() - 1);
+  const double opens = std::clamp(std::min(first - part, last + part), 0., end), closes = std::clamp(std::max(first - part, last + part), 0., end);
+  const std::size_t k = std::min(std::size_t((opens + closes) / 2), of.blocks.size() - 1), next = closes > double(k) ? std::min(k + 1, of.blocks.size() - 1) : k;
+  const double step = eval::FrameGrid::seconds(of.step);
+  Cloud::Gas gas{of.blocks[k], of.blocks[next], f32(step), f32((opens - double(k)) * step), f32((closes - double(k)) * step), 0, of.thickest};
+  CloudBox now{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}}, always{};
+  for (const std::size_t at : {k, next}) {
+    if (!of.boxes[at]) continue;
+    gas.cell = gas.cell > 0 ? std::min(gas.cell, of.cells[at]) : of.cells[at];
+    const double away = std::max(std::fabs(opens - double(at)), std::fabs(closes - double(at))) * step;
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double goes = of.fastest[at][c] * away;
+      now.low[c] = std::min(now.low[c], f32(of.boxes[at]->min[c] - goes)), now.high[c] = std::max(now.high[c], f32(of.boxes[at]->max[c] + goes));
+    }
+  }
+  if (!(gas.cell > 0) || !(gas.most > 0)) return nullptr;
+  for (std::size_t c = 0; c < 3; ++c) {  // the same for every frame, as how fine its light is goes by that
+    double goes = 0;
+    for (const auto& v : of.fastest) goes = std::max(goes, 1.5 * step * v[c]);
+    always.low[c] = f32(of.always.min[c] - goes), always.high[c] = f32(of.always.max[c] + goes);
+    now.low[c] = std::max(now.low[c], always.low[c]), now.high[c] = std::min(now.high[c], always.high[c]);
+  }
+  return std::make_shared<const Cloud>(gas_of(gas, now, always));
+}
+
 /// One that a rig bends, by what its skin takes at each step.
 static std::shared_ptr<const Shape> bent_at(const eval::NodePrep& p, std::span<const std::shared_ptr<const std::vector<float>>> bent) {
   const eval::SkinPrep& of = *p.skin;
@@ -578,7 +607,11 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
   for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
-  for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
+  for (std::size_t k = 0; k < airs3_.size(); ++k) {
+    const std::uint32_t i = airs3_[k];
+    if (!prep(i).density.gas) scene3_->densities[k].pose.push_back(pose(sc, i));
+    else scene3_->densities[k].pose.push_back(mat4f(kIdentity)), gases3_[k].push_back(node(sc, i).geometry.along);
+  }
   for (std::size_t k = 0; k < lines3_.size(); ++k) {
     Lines& l = scene3_->lines[k];
     const EvaluatedNode& n = node(sc, lines3_[k].node);
@@ -3960,6 +3993,7 @@ void Writer::tier1_first() {
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
   for (Density& a : scene3_->densities) a.pose.clear();
+  gases3_.assign(airs3_.size(), {});
   for (Lines3& l : lines3_) l.places = {e_.rows, prep(l.node).space_lines->places};
   for (Lines& l : scene3_->lines) l.pose.clear(), l.part.clear();
   camera_steps_.clear(), eyes_.clear();
@@ -4110,6 +4144,13 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     to.params = std::move(params), to.textures = std::move(kd.textures);
   }
   for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along) : bent_at(prep(s.node), s.bent);
+  std::size_t airs = 0;
+  for (std::size_t k = 0; k < airs3_.size(); ++k) {
+    if (const auto& gas = prep(airs3_[k]).density.gas; gas && !(t.densities[k].cloud = gas_at(*gas, gases3_[k]))) continue;
+    if (airs != k) t.densities[airs] = std::move(t.densities[k]), airs3_[airs] = airs3_[k];
+    ++airs;
+  }
+  t.densities.erase(t.densities.begin() + std::ptrdiff_t(airs), t.densities.begin() + std::ptrdiff_t(airs3_.size())), airs3_.resize(airs);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
   for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
   for (Copied3& c : copied3_) {
@@ -4384,9 +4425,8 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   const eval::NodePrep& p = prep(i);
   const EvaluatedNode& n = node(s0, i);
   if (!n.visible) return std::nullopt;
-  if (p.density.kind == S::DensityKind::Gas) return std::nullopt;  // C12-densities draws it from its samples (package.fbs GasOf); until then nothing is
   Density a;
-  a.kind = Density::Kind(p.density.kind), a.covers = p.density.covers;
+  a.kind = p.density.gas ? Density::Kind::Cloud : Density::Kind(p.density.kind), a.covers = p.density.covers;
   a.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   const auto& color = n[P::LightColor];
   if (e_.colourless && no_colour(color)) return std::nullopt;
@@ -4406,12 +4446,11 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
     return a;
   }
   if (a.kind == Density::Kind::Cloud) {
-    const auto& use = o_.clouds.at(i);
-    const float depth = p.density.cloud->thick;
-    const Pose at = pose(s0, i);
+    const float depth = p.density.gas ? p.density.gas->thickest : p.density.cloud->thick;
+    const Pose at = p.density.gas ? Pose(mat4f(kIdentity)) : pose(s0, i);  // a gas lies in the scene, wherever it comes out
     const auto t = [&](std::size_t k) { return double(at.turn[k]); };
     const double size = std::cbrt(std::fabs(t(0) * (t(5) * t(10) - t(9) * t(6)) - t(4) * (t(1) * t(10) - t(9) * t(2)) + t(8) * (t(1) * t(6) - t(5) * t(2))));
-    a.cloud = use.cloud, a.lit = a.domain == S::RadiometricDomain::SceneReferred;
+    a.lit = a.domain == S::RadiometricDomain::SceneReferred;
     a.shape = {float(p.density.divide), f32(opacity)}, a.amount = f32(std::max(n[P::Strength][0], 0.) * depth / std::max(size, 1e-30));
     if (a.lit)  // what is left at each throw of what a thick piece sends back: the light page's formula, "Light inside things"
       for (float& c : a.color) {
@@ -4419,6 +4458,12 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
         c = f32((1 - s * s) / (1 - kCloudForward * s * s));
       }
     if (!(opacity > 0) || !(size > 0)) return std::nullopt;
+    if (p.density.gas) {
+      if (!(a.amount > 0)) return std::nullopt;
+      return a;  // its cloud is made when all steps have said where they stand (tier1)
+    }
+    const auto& use = o_.clouds.at(i);
+    a.cloud = use.cloud;
     const double age = n[P::Age][0];
     if (!use.cloud) {
       a.cloud = std::make_shared<const Cloud>(cloud_of(puffs_at(*e_.rows, *p.density.cloud, rows_at(s0, i), use.from), age, use.always ? &*use.always : nullptr));

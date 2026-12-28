@@ -26,6 +26,7 @@
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/gas.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shadows_check_shaders.h"
@@ -295,6 +296,11 @@ struct World {
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
   view3d::TestStore store;
+  std::shared_ptr<const ir::Blobs> blobs;  // where the samples of its smoke lie, if it has some
+  std::shared_ptr<const view3d::Gases> gases(const scene::FrameDescription& d) {
+    const scene::Scene3* scene = d.scene3.get();
+    return view3d::Gases::of(store, {&scene, 1}, blobs);
+  }
   LocalResolver resolver;
   LocalCapacityTable capacities;
   std::optional<ResolvedPreset> preset;
@@ -392,7 +398,7 @@ struct World {
 
     regions::Producers producers;
     const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
-    producers.view = view;
+    producers.view = view, producers.gases = gases(*desc);
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
     producers.rays = std::make_shared<const rays::FrameData>(casters, view->residents(), [&](U draw) {
       const auto& m = view->mesh(draw);

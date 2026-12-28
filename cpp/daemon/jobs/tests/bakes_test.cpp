@@ -667,6 +667,7 @@ TEST(Smoke, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
       {[](Plume& f) { f.run().gives = {f.vent}; }, "which is no Gas"},
       {[](Plume& f) { f.gas().sample_step *= 2; }, "samples"},
       {[](Plume& f) { f.gas().samples.clear(); }, "is a Gas of no moment"},
+      {[](Plume& f) { std::erase_if(f.pkg->composition->nodes[f.smoke]->properties, [](const auto& p) { return p->id == P::SampleTime; }); }, "(SampleTime)"},
       {[](Plume& f) { f.pkg->blobs[0]->role = "shape"; }, "another role than \"field\""},
       {[](Plume& f) { f.set(f.wind, P::Heat, {3}); }, "is a Vent's"},
       {[](Plume& f) { f.set(f.smoke, P::Scale, {2, 1, 1}); }, "is stretched, skewed or mirrored"},

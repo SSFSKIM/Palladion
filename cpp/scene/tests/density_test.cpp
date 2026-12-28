@@ -360,6 +360,82 @@ TEST(SceneDensity, ACloudOfRowsThatGoAbout) {
 }
 
 // A lamp told what it lights leaves the clouds out that it isn't told of; one that is told nothing lights them all.
+// Smoke that a run has worked out: a sample every second frame, of which the first is empty. Each frame names the two round its moment and says
+// from when to when its shutter is open between them; it lies in the scene, wherever its mouth goes.
+TEST(SceneDensity, AGasStandsBetweenTwoOfItsSamples) {
+  const auto package = [](bool empty) {
+    auto s = std::make_unique<Package>();
+    s->base(s->camera(), P::Translation, constant({0, 0, 9}));
+    const auto gas = s->density(Kind::Gas, true);
+    auto of = std::make_unique<S::GasOfT>();
+    of->sample_step = 2 * s->frame;
+    for (std::uint32_t k = 0; k < 4; ++k) {
+      auto blob = std::make_unique<S::BlobT>();
+      std::array<std::uint8_t, 32> digest{std::uint8_t(k + 1)};
+      blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(digest));
+      blob->size = 512, blob->role = "field";
+      s->pkg->blobs.push_back(std::move(blob));
+      auto m = std::make_unique<S::GasMomentT>();
+      m->bricks = k;
+      if (k && !empty) {
+        m->low = std::make_unique<S::Vec3>(-1, -1, 0), m->high = std::make_unique<S::Vec3>(1, 1, double(k)), m->fastest = std::make_unique<S::Vec3>(0, 0, 3);
+        m->cell = k == 2 ? .05f : .1f, m->thickest = 5 - float(k);
+      }
+      of->samples.push_back(std::move(m));
+    }
+    if (!empty) of->low = std::make_unique<S::Vec3>(-1, -1, 0), of->high = std::make_unique<S::Vec3>(1, 1, 3);
+    s->pkg->composition->nodes[gas]->kind.AsDensity()->gas = std::move(of);
+    s->base(gas, P::SampleTime, expr({s->b.time().id}));
+    s->base(gas, P::Strength, constant({2})), s->base(gas, P::Opacity, constant({.5})), s->base(gas, P::LightColor, constant({.5, .5, .5}));
+    Spans span{*s, {}};
+    s->tween(gas, P::Translation, span(0, 9), constant({0, 0, 0}), constant({9, 0, 0}));
+    span.finish(10);
+    return s;
+  };
+  const auto s = package(false);
+  Air a;
+  a.built = build(*s);
+  ir::Diagnostics told;
+  ASSERT_TRUE(a.built);
+  a.scene = OpenedScene::open(a.built->file, told);
+  ASSERT_TRUE(a.scene) << messages(told);
+  expect_same("smoke", *a.built);
+  Worker w(a.scene);
+  const auto named = [](std::uint32_t k) { return Hash{std::array<std::uint8_t, 32>{std::uint8_t(k + 1)}}; };
+  const double frame = double(s->frame) / double(eval::kFlicksPerSecond);
+  const auto at = [&](std::int64_t f, std::uint32_t steps, std::uint32_t was, std::uint32_t is, double opens, double closes, float cell) {
+    SCOPED_TRACE(testing::Message() << "frame " << f << " in " << steps);
+    const auto d = described(w, f, steps);
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->scene3->densities.size(), 1u);
+    const Density& g = d->scene3->densities[0];
+    ASSERT_TRUE(g.kind == Density::Kind::Cloud && g.lit && g.cloud && g.cloud->gas);
+    EXPECT_EQ(g.cloud->gas->was, named(was)); EXPECT_EQ(g.cloud->gas->is, named(is));
+    EXPECT_NEAR(g.cloud->gas->step, 2 * frame, 1e-6); EXPECT_NEAR(g.cloud->gas->opens, opens * frame, 1e-6); EXPECT_NEAR(g.cloud->gas->closes, closes * frame, 1e-6);
+    EXPECT_EQ(g.cloud->gas->cell, cell); EXPECT_EQ(g.cloud->gas->most, 4); EXPECT_FLOAT_EQ(g.amount, 8); EXPECT_FLOAT_EQ(g.shape[1], .5f);
+    EXPECT_EQ(g.pose.size(), 1u); EXPECT_EQ(g.pose[0].at, (Vec3d{})) << "it lies in the scene";
+    EXPECT_LE(g.cloud->low[2], 0); EXPECT_GE(g.cloud->high[2], 3);
+    EXPECT_EQ(messages(validate_description(*d, steps)), "");
+  };
+  EXPECT_TRUE(described(w, 0)->scene3->densities.empty()) << "nothing is there yet";
+  at(1, 1, 0, 1, 1, 1, .1f);
+  at(2, 1, 1, 1, 0, 0, .1f);
+  at(3, 1, 1, 2, 1, 1, .05f);
+  at(2, 4, 1, 2, 0, 1, .05f), at(3, 4, 1, 2, 1, 2, .05f);
+  at(5, 8, 2, 3, 1, 2, .05f);
+  at(6, 4, 3, 3, 0, 0, .1f), at(9, 1, 3, 3, 0, 0, .1f);  // after the last it is the last
+  EXPECT_NE(described(w, 2)->digest, described(w, 3)->digest);
+  EXPECT_EQ(described(w, 7)->digest, described(w, 8)->digest) << "it stands";
+  const auto none = package(true);
+  Air b;
+  b.built = build(*none);
+  ASSERT_TRUE(b.built);
+  b.scene = OpenedScene::open(b.built->file, told);
+  ASSERT_TRUE(b.scene) << messages(told);
+  Worker nobody(b.scene);
+  EXPECT_TRUE(described(nobody, 3, 4)->scene3->densities.empty()) << "a run that has given nothing yet";
+}
+
 TEST(SceneDensity, ALampLeavesACloudOut) {
   Rows s;
   Spans span{s, {}};

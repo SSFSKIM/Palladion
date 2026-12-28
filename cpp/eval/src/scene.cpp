@@ -1328,6 +1328,24 @@ bool Preparer::node(std::uint32_t i) {
         if (const S::Vec3* v = w->seed()) made->seed = {float(v->x()), float(v->y()), float(v->z())};
         p.density.cloud = std::move(made);  // rows() has the rest
       }
+      if (const S::GasOf* g = a.gas()) {  // check_lights has been over it
+        auto made = std::make_shared<NodePrep::DensityPrep::Gas>();
+        const auto box = [](const S::Vec3* low, const S::Vec3* high) -> std::optional<Bounds> {
+          if (!low) return std::nullopt;
+          return Bounds{{low->x(), low->y(), low->z()}, {high->x(), high->y(), high->z()}};
+        };
+        made->step = g->sample_step();
+        for (const S::GasMoment* m : *g->samples()) {
+          std::ranges::copy(*e_.pkg->blobs()->Get(m->bricks())->digest()->bytes(), made->blocks.emplace_back().bytes.begin());
+          made->boxes.push_back(box(m->low(), m->high()));
+          const S::Vec3* v = m->fastest();
+          made->fastest.push_back(v ? std::array{v->x(), v->y(), v->z()} : std::array{0., 0., 0.});
+          made->cells.push_back(m->cell()), made->thickest = std::max(made->thickest, m->thickest());
+          if (!(m->cell() > 0) || !(m->thickest() > 0)) made->boxes.back().reset();
+        }
+        if (const auto all = box(g->low(), g->high())) made->always = *all;
+        p.density.gas = std::move(made);
+      }
       if (a.low()) p.density.low = {float(a.low()->x()), float(a.low()->y()), float(a.low()->z())}, p.density.high = {float(a.high()->x()), float(a.high()->y()), float(a.high()->z())};
       return true;
     }
@@ -4621,14 +4639,17 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   return true;
 }
 
-double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
+// Counted in samples, of which there are so many: tables.h, RowTable's rule.
+static double along_samples(double seconds, std::int64_t step, std::size_t count) {
   const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
-  const double last = double(blocks.size() - 1);
+  const double last = double(count - 1);
   if (!(flicks > 0)) return 0;
   if (flicks / double(step) >= last) return last;
   const std::int64_t f = std::int64_t(flicks);
   return double(f / step) + double(f % step) / double(step);
 }
+double NodePrep::ShapePrep::along(double seconds) const { return along_samples(seconds, step, blocks.size()); }
+double NodePrep::DensityPrep::Gas::along(double seconds) const { return along_samples(seconds, step, blocks.size()); }
 Bounds NodePrep::ShapePrep::box(double along) const {
   const std::size_t k = std::size_t(along);
   Bounds out = boxes[k];
@@ -4787,6 +4808,8 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, EvaluatedNode& n
   } else if (p.shape) {
     n.geometry.along = p.shape->along(n[S::PropertyId::SampleTime][0]);
     local_bounds = p.shape->box(n.geometry.along);
+  } else if (p.density.gas) {
+    n.geometry.along = p.density.gas->along(n[S::PropertyId::SampleTime][0]);
   } else if (p.skin) {
     const RigPrep& rig = *p.skin->rig;
     n.geometry.bent = bent_by(*p.skin, rig_row(rig, p.skin->part, t, scene.reads, scene.state.told));

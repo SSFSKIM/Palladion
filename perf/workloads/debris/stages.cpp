@@ -28,7 +28,8 @@
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
 // (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
-// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA; EDGES is from how much
+// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA; BLOBS the store
+// in which the blobs lie that it names (simulated cloth and smoke); EDGES is from how much
 // on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's).
 #include <algorithm>
 #include <atomic>
@@ -51,6 +52,7 @@
 #include <vector>
 
 #include "../../../cpp/render/source/tests/loop_rate.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
@@ -107,6 +109,12 @@ struct Row {
   void print() { std::cout << out.str() << "}" << std::endl; }
 };
 
+// Where the package's blobs lie, which it names: simulated cloth and smoke.
+source::Brought stored() {
+  source::Brought out;
+  if (const char* root = std::getenv("BLOBS")) out.blobs = daemon::jobs::blobs_at(root);
+  return out;
+}
 bool cards_read() { return std::getenv("PATHS") == nullptr; }
 struct Given {
   std::string mode, package;
@@ -195,7 +203,7 @@ void holds(const scene::FrameDescription& d, Row& row) {
 void frames_made(const Given& g, const Scene& scene, Row& row) {
   auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
   Jobs jobs(*device);
-  const source::SceneWorkers workers(scene);
+  const source::SceneWorkers workers(scene, stored());
   const auto made = jobs.of(g, workers.brought, false, false);
   loop::Engine engine(*device, {});
   const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
@@ -233,7 +241,7 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
 void cpu(const Given& g, const Scene& scene, Row& row) {
   auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
   Jobs jobs(*device);
-  const loop::EngineJob job = jobs.of(g, source::SceneWorkers(scene).brought, false, false).job;
+  const loop::EngineJob job = jobs.of(g, source::SceneWorkers(scene, stored()).brought, false, false).job;
   const auto& registry = job.registry;
   const auto& preset = job.preset;
   loop::Engine engine(*device, {});
@@ -384,7 +392,7 @@ class Held final : public loop::JobSource {
 // Draws the package's frames in an engine of its own, and says what they took. `mode`: rate, held or passes.
 void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& jobs, const Scene& scene, Row& row, const std::string& prefix = "") {
   const bool passes = mode == "passes";
-  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  auto workers = std::make_shared<source::SceneWorkers>(scene, stored());
   const auto made = jobs.of(g, workers->brought, passes, true);
   const loop::EngineJob& base = made.job;
   const auto add = [&](const std::string& name, const auto& v) { row.add(prefix + name, v); };

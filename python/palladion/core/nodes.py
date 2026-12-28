@@ -3113,6 +3113,7 @@ class Density(Node):
     NAMES = ("table",)
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
+    sample_time = Prop(P.SampleTime, 1)  # of smoke: the seconds along its samples
     maps, color_by, color_scale, shader = (), None, None, None  # what else a surface's colour may come from
     sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
@@ -3136,6 +3137,8 @@ class Density(Node):
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:
             self.base_color = color
+        if smoke is not None:
+            self.sample_time = time()
 
     def over(self, background, sky: Light | None = None) -> dict:
         """What is stated of it in a scene with this background, or with this sky's picture behind it: then it is the light that

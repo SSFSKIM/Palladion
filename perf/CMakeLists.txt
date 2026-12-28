@@ -27,6 +27,6 @@ set_target_properties(pld-both-passes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMA
 find_package(Vulkan REQUIRED)
 add_executable(pld-frame-stages EXCLUDE_FROM_ALL workloads/debris/stages.cpp "${CMAKE_SOURCE_DIR}/cpp/render/source/tests/driver_memory.cpp")
 target_link_libraries(pld-frame-stages PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
-  pld_loop_sinks pld_coverage2d_node pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
+  pld_loop_sinks pld_coverage2d_node pld_view3d pld_gpu_trace pld_daemon_build Vulkan::Vulkan ${CMAKE_DL_LIBS})
 target_compile_options(pld-frame-stages PRIVATE -Wall -Wextra)
 set_target_properties(pld-frame-stages PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" ENABLE_EXPORTS ON)

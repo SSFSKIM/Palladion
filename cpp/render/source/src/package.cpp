@@ -826,6 +826,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   // Of shares that clouds have had their part of, those before that: what else is made of them is made of those.
   std::vector<std::pair<graph::NodeRef, graph::NodeRef>> before_clouds;
+  // The samples of its smoke and its dust say how large its clouds' pictures are.
+  std::shared_ptr<const view3d::Gases> gases;
+  if (description->scene3) {
+    std::vector<const scene::Scene3*> scenes{description->scene3.get()};
+    try {
+      gases = view3d::Gases::of(*store_, scenes, brought.blobs);
+    } catch (const std::exception& e) {
+      result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::runtime_error*>(&e);
+      return refuse(std::string("frame preparation failed: ") + e.what());
+    }
+  }
   const auto unclouded = [&](std::vector<graph::NodeRef> of) {
     for (graph::NodeRef& n : of)
       if (const auto at = std::ranges::find(before_clouds, n, &std::pair<graph::NodeRef, graph::NodeRef>::first); at != before_clouds.end()) n = at->second;
@@ -882,7 +893,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                       : shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
         }
         if (!clouds) return out;
-        std::vector<graph::NodeRef> taken = shadows::add_clouds(b, *description, surfaces, out, step);
+        std::vector<graph::NodeRef> taken = shadows::add_clouds(b, *description, surfaces, out, step, gases.get());
         for (std::size_t k = 0; k < out.size(); ++k) before_clouds.emplace_back(taken[k], out[k]);
         return taken;
       };
@@ -962,6 +973,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
   }
   regions::Producers data;
+  data.gases = gases;
   const auto failed = [&](const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
@@ -1132,7 +1144,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   const bool whole = view3d::has_lines(*description) && graph::views_of(*description, roots) == graph::Views::Two;  // no view has its lines then
   roots.lines = [&](graph::GraphBuilder& b) { return view3d::add_lines(b, *description, settings.output_width, settings.output_height, 0, whole); };
-  roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
+  roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step, gases.get()); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return view3d::walk_of(*description, body, step); };
   try {
     auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn, passes, in_world ? &*in_world : nullptr, finish, soft);
@@ -1217,7 +1229,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders, before_skins);
-    const std::array read_by{first, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr};
+    const std::array read_by{first, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr, gases ? gases->set() : nullptr};
     result->residents = store_->join(read_by);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, data.shaders, samples, *key_views_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.

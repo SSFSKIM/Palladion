@@ -61,7 +61,7 @@ struct Mine {
   std::vector<U> lamps;
   std::size_t bytes() const { return sizeof(Clouded) + records.size() * sizeof records[0] + groups.size() * sizeof groups[0]; }
 };
-Mine mine_of(const scene::FrameDescription& d, const view3d::CloudShades& all, U node, U step, bool many) {
+Mine mine_of(const scene::FrameDescription& d, const view3d::CloudShades& all, U node, U step, bool many, const view3d::Gases* gases) {
   Mine out;
   if (!many) out.lamps = view3d::share_nodes(*d.scene3).at(node);
   std::vector<U> of;
@@ -75,7 +75,7 @@ Mine mine_of(const scene::FrameDescription& d, const view3d::CloudShades& all, U
     one.lamp = U(at - out.lamps.begin());
     of.push_back(k), out.records.push_back(one);
   }
-  out.groups = view3d::shade_groups(d, all, of, step);
+  out.groups = view3d::shade_groups(d, all, of, step, gases);
   if (out.lamps.size() > std::tuple_size_v<decltype(Clouded::lamps)>) throw std::logic_error("clouds' shadows: more lamps than one place has");
   return out;
 }
@@ -129,7 +129,8 @@ Sizes sizes(const SizeContext& c) {
     s.error = "clouds' shadows: the frame's lamps are not the node's";
     return s;
   }
-  const Mine mine = mine_of(d, *view3d::cloud_shades(d, n.params[Step].u), n.params[First].u / kNodeLamps, n.params[Step].u, Many);
+  const auto* gases = regions::FrameContext::from(c.frame).producers.gases.get();
+  const Mine mine = mine_of(d, *view3d::cloud_shades(d, n.params[Step].u, gases), n.params[First].u / kNodeLamps, n.params[Step].u, Many, gases);
   s.slots = {mine.bytes(), kHeadBytes, kHeadBytes};
   const A row = 8 * A(c.width) * (1 + std::min<A>(mine.records.size(), kMostLooks)), rows = (c.height + 7) / 8;
   s.counts = {{"rows", rows, 1}, {"looks", row * rows, row}};
@@ -140,9 +141,10 @@ void cpu(const CpuContext& c) {
   const auto& d = *regions::FrameContext::from(c.frame).description;
   const Node& n = *c.nodes[0];
   const U step = n.params[Step].u;
-  const auto kept = view3d::cloud_shades(d, step);
+  const auto* gases = regions::FrameContext::from(c.frame).producers.gases.get();
+  const auto kept = view3d::cloud_shades(d, step, gases);
   const view3d::CloudShades& all = *kept;
-  const Mine mine = mine_of(d, all, n.params[First].u / kNodeLamps, step, Many);
+  const Mine mine = mine_of(d, all, n.params[First].u / kNodeLamps, step, Many, gases);
   const auto& view = view_of(c.frame);
   Clouded f{};
   f.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
@@ -230,16 +232,16 @@ void add_kind(Registry& r) {
 
 bool clouds_cast(const scene::FrameDescription& d) { return shadowed(d) && view3d::clouds_shade(*d.scene3); }
 
-std::vector<NodeRef> add_clouds(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> shares, U step) {
+std::vector<NodeRef> add_clouds(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> shares, U step, const view3d::Gases* gases) {
   std::vector<NodeRef> out(shares.begin(), shares.end());
   const bool many = view3d::many_lamps(*d.scene3);
   const U nodes = many ? 1 : U(view3d::share_nodes(*d.scene3).size());
   if (!shares.empty() && shares.size() != nodes) throw std::invalid_argument("clouds' shadows: shares of other lamps than the frame's");
-  const std::optional<NodeRef> shade = view3d::add_cloud_shades(b, d, step);
+  const std::optional<NodeRef> shade = view3d::add_cloud_shades(b, d, step, gases);
   if (!shade) return out;
-  const auto all = view3d::cloud_shades(d, step);
+  const auto all = view3d::cloud_shades(d, step, gases);
   for (U node = 0; node < nodes; ++node) {
-    const auto mine = mine_of(d, *all, node, step, many).records;
+    const auto mine = mine_of(d, *all, node, step, many, gases).records;
     if (mine.empty() && !shares.empty()) continue;
     const NodeRef made = b.add(many ? kManyLampsClouds : kLampSharesClouds, {Value::of(hash_of(mine.data(), mine.size() * sizeof mine[0])), Value::u32(node * kNodeLamps), Value::u32(step)},
                                {{Input::of(surfaces)}, shares.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(shares[node])}, {Input::of(*shade)}});

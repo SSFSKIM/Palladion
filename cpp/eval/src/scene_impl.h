@@ -990,7 +990,7 @@ struct NodePrep : SourcePrep {
     std::vector<Part> parts;  // the whole picture, its caps down to their levels (sky_parts)
   };
   std::shared_ptr<const SkyImage> sky_image;  // an Environment's
-  struct {
+  struct DensityPrep {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
     float core = 0, height = 0;
@@ -1007,6 +1007,19 @@ struct NodePrep : SourcePrep {
       std::array<float, 3> seed{};
     };
     std::shared_ptr<const Cloud> cloud;
+    /// Of a Gas (package.fbs GasOf), sample after sample: the blobs' SHA-256, the box that what is in each lies in, which is none
+    /// where nothing is, and how fast anything in it goes along each axis; and of all of them.
+    struct Gas {
+      std::vector<ir::Hash> blocks;
+      std::vector<std::optional<Bounds>> boxes;
+      std::vector<std::array<double, 3>> fastest;
+      std::vector<float> cells;  // metres, the finest of each; 0 where nothing is
+      std::int64_t step = 0;     // flicks
+      float thickest = 0;
+      Bounds always;
+      double along(double seconds) const;  // ShapePrep's
+    };
+    std::shared_ptr<const Gas> gas;
   } density;  // a Density's
   const RowsUse* uses_rows() const {
     if (const RowsPrep* rows = by_rows()) return rows;

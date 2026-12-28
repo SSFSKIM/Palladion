@@ -4,7 +4,9 @@
 #include <random>
 
 #include "../../view3d/src/cloud_record.h"
+#include "../../view3d/tests/smoke.h"
 #include "palladion/render/view3d/cloud_shade.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/hashes.h"
 #include "scenes.h"
 #include "surfaces_here.h"
@@ -66,9 +68,9 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
   ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
   Implementation i;
   i.kind = kCheckClouds, i.id = "check", i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {kLampSharesForm, view3d::kManySharesForm}, {view3d::kCloudShapesForm}, {view3d::kCloudNoiseForm}}};
+  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {kLampSharesForm, view3d::kManySharesForm}, {view3d::kCloudShapesForm, view3d::kCloudsAllGasForm}, {view3d::kCloudNoiseForm}}};
   i.exec.modules = {check::check_clouds()};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{check::check_clouds(), "csCheckClouds", "check.clouds"}};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{check::check_clouds(), "csCheckClouds", "check.clouds", false, {{"kGas", true}}}};
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
     using enum gpu::Access;
     constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -93,7 +95,7 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
   i.exec.cpu = [ask](const CpuContext& c) {
     const auto& d = *regions::FrameContext::from(c.frame).description;
     const scene::Scene3& s = *d.scene3;
-    const view3d::CloudAtlas atlas = view3d::cloud_atlas(s);
+    const view3d::CloudAtlas atlas = view3d::cloud_atlas(s, regions::FrameContext::from(c.frame).producers.gases.get());
     Look l{};
     l.camera = view3d::surface_camera(d.view->steps[0], ask->width, ask->height);
     l.one[0] = 1.f / float(atlas.width), l.one[1] = 1.f / float(atlas.height), l.clouds = U(s.densities.size()), l.exact = ask->exact;
@@ -127,7 +129,7 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
       const A bytes = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + 7 + 2 * k].slot].bytes;
       p.alone_room[k] = U((bytes - view3d::ManyPlaces::of(c.width, c.height).alone) / view3d::kManyAloneBytes);
     }
-    p.form = e->handle(c.uses[4][0]), p.mood = e->handle(c.uses[4][1]), p.noise = e->handle(c.uses[5][0]), p.linear = view_of(c.frame).smooth();
+    p.form = e->handle(c.uses[4][0]), p.mood = e->handle(c.uses[4].size() > 1 ? c.uses[4][1] : c.uses[5][0]), p.noise = e->handle(c.uses[5][0]), p.linear = view_of(c.frame).smooth();
     for (; p.row < c.height; p.row += 8) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, 1);
     e->end();
   };
@@ -208,11 +210,12 @@ void shaded(World& w, const std::shared_ptr<const scene::FrameDescription>& d, b
     before = add_shares(b, *d, surfaces, scenes, 0, false);
   }
   ASSERT_TRUE(clouds_cast(*d));
-  const auto shares = add_clouds(b, *d, surfaces, before, 0);
+  const auto gases = w.gases(*d);
+  const auto shares = add_clouds(b, *d, surfaces, before, 0, gases.get());
   ASSERT_EQ(shares.size(), view3d::many_lamps(*d->scene3) ? 1 : view3d::share_nodes(*d->scene3).size());
   std::vector<Input> told{Input::of(shares[0])};
   if (solids) told.push_back(Input::of(before[0]));
-  const auto shapes = view3d::add_cloud_shapes(b, *d->scene3, view3d::cloud_atlas(*d->scene3));
+  const auto shapes = view3d::add_cloud_shapes(b, *d->scene3, view3d::cloud_atlas(*d->scene3, gases.get()));
   b.picture(b.add(kCheckClouds, {Value::u32(0)}, {{Input::of(surfaces)}, told, {shapes[0]}, {shapes[1]}}));
   w.drawn(b, d, resources(), formulas(d), casters);
 }
@@ -276,6 +279,17 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
     p.scale = {size, size, size}, p.amount /= float(size), p.turn = k % 5;
     sky.puffs.push_back(p);
   }
+  // Smoke, halfway between two of its samples, by itself and beside a cloud.
+  const auto blobs = std::make_shared<view3d::smokes::Smokes>();
+  scene::Cloud::Gas gas;
+  gas.was = blobs->add(view3d::smokes::smoke({-.3, 0, 3}, {3, 0, .5})), gas.is = blobs->add(view3d::smokes::smoke({.3, 0, 3.1}, {3, 0, .5}));
+  gas.step = .2f, gas.opens = gas.closes = .1f, gas.cell = .05f, gas.most = float(view3d::smokes::kSmoke);
+  w.blobs = blobs;
+  Puff smoke;
+  smoke.cloud = scene::gas_of(gas, {{-2, -2, 1}, {2, 2, 5}}, {{-2, -2, 1}, {2, 2, 5}}), smoke.amount = 2 * gas.most;
+  shots["smoke"] = {{kLand}, {smoke}, {real({.5f, .2f, 1})}, 8};
+  shots["smoke by a ball"] = {{kLand}, {smoke}, {ball({1, 0, 9}, .3f)}, 10};
+  shots["smoke and a cloud"] = {{kLand}, {smoke, puff(1, {2.5, .5, 4})}, {real({.3f, .2f, 1}, .03f)}, 14};
   const char* out = std::getenv("PLD_CLOUD_SHADOWS");  // where pictures of them go
   for (const auto& [name, shot] : shots) {
     const auto d = describe(shot);

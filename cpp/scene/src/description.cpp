@@ -992,7 +992,14 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (a.shader) in.shader(at + ".shader", a.shader.get(), Integrity::For::Volume, shutter_steps);
       if (a.shader && !(a.covers && a.amount <= 1 && (a.shape[0] == 1 || a.shape[0] == 2 || a.shape[0] == 4))) in.fail(at + ".shape", "what a shader draws covers, is there once at the most, and each line of sight stands for 1, 2 or 4 pixels a side");
       if (a.boxed && !(a.low[0] < a.high[0] && a.low[1] < a.high[1] && a.low[2] < a.high[2])) in.fail(at + ".low", "a box without an inside");
-      if (a.cloud && (a.cloud->balls.empty() || !std::ranges::all_of(a.cloud->balls, [](const Cloud::Ball& b) { return b.radius > 0 && std::isfinite(b.radius) && std::isfinite(b.at[0] + b.at[1] + b.at[2]); })))
+      if (a.cloud && a.cloud->gas) {
+        const Cloud::Gas& g = *a.cloud->gas;
+        if (!a.cloud->balls.empty() || a.cloud->billow != 0 || a.cloud->boxes.empty()) in.fail(at + ".cloud", "a gas has neither balls nor billows, and says where it is");
+        if (!(g.cell > 0 && std::isfinite(g.cell) && g.most > 0 && std::isfinite(g.most) && g.step > 0 && std::isfinite(g.step) && g.opens <= g.closes && std::isfinite(g.opens) && std::isfinite(g.closes)))
+          in.fail(at + ".cloud", "a gas whose cells, samples' distance or most are of no size, or whose shutter closes before it opens");
+        for (std::size_t c = 0; c < 3; ++c)
+          if (!(a.cloud->low[c] <= a.cloud->high[c]) || !std::isfinite(a.cloud->low[c]) || !std::isfinite(a.cloud->high[c])) in.fail(at + ".cloud", "a gas whose box is not from low to high");
+      } else if (a.cloud && (a.cloud->balls.empty() || !std::ranges::all_of(a.cloud->balls, [](const Cloud::Ball& b) { return b.radius > 0 && std::isfinite(b.radius) && std::isfinite(b.at[0] + b.at[1] + b.at[2]); })))
         in.fail(at + ".cloud", "a cloud is made of balls that have a size");
       const auto share = [](float x) { return x >= 0 && x <= 1; };
       if (a.cloud && !(a.cloud->billow >= 0 && std::isfinite(a.cloud->billow) && a.cloud->lump >= 0 && std::isfinite(a.cloud->lump) && (a.cloud->lump == 0 || a.cloud->billow > 0) && a.cloud->soft >= 0 && std::isfinite(a.cloud->soft) && share(a.cloud->torn) &&

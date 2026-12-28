@@ -876,12 +876,24 @@ struct Cloud {
   bool ages = false;
   std::array<float, 3> low{}, high{};
   /// Boxes that hold its balls with what they reach, where those are many: who asks in which part of a picture it shows goes by
-  /// them. None: by the balls. They follow from the rest, and no hash has them.
+  /// them. None: by the balls, from which they follow, so no hash has them; but one of a gas has.
   struct Box {
     std::array<float, 3> low, high;
     bool operator==(const Box&) const = default;
   };
   std::vector<Box> boxes;
+  /// Smoke, steam, dust: it has no balls. What there is of it stands in two samples round the frame's moment, whose bricks count from its
+  /// space's origin (ir/field_block.h, field_at). At an instant both are carried along their flow to it and mixed; the frame's is the mean
+  /// from where its shutter opens to where it closes. `low` to `high` is all that it ever fills, and `boxes` hold what it may fill now.
+  struct Gas {
+    Hash was, is;               // blobs: the sample before the moment and the one after; the same at one of them
+    float step = 1;             // seconds from the one to the other
+    float opens = 0, closes = 0;  // seconds since the one, which may lie before it or after the other
+    float cell = 0;             // metres: the finest cells of both
+    float most = 0;             // where it is ever thickest, an optical depth a metre: Density::amount says how thick that is shown
+    bool operator==(const Gas&) const = default;
+  };
+  std::optional<Gas> gas;
   Hash hash;  // cloud_hash's
   /// How far heads stand out from the balls' common surface, and that from the balls where they run into each other, in lumps: a
   /// head, its half and its quarter come to .95 where all three are at their highest.

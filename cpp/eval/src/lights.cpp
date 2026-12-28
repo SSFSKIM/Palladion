@@ -161,6 +161,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Gas does not have");
         if (a->shader() != 0xFFFFFFFFu || a->low() || a->high()) wrong(kDensity, "is a Gas and states a shader or a box of its own");
         if (!g->samples() || !g->samples()->size()) wrong(kDensity, "is a Gas of no moment");
+        if (const auto* props = n.properties(); !props || std::ranges::none_of(*props, [](const S::Property* p) { return p->id() == S::PropertyId::SampleTime; }))
+          wrong(kDensity, "is a Gas that does not say where along its moments it stands (SampleTime)");
         if (g->sample_step() <= 0) wrong(kDensity, "is a Gas whose moments are " + std::to_string(g->sample_step()) + " flicks apart");
         if (!box(g->low(), g->high())) wrong(kDensity, "is a Gas whose box is not from low to high along each axis");
         for (std::uint32_t k = 0; g->samples() && k < g->samples()->size(); ++k) {

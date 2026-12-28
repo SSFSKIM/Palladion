@@ -362,7 +362,7 @@ struct Kept {
 };
 }  // namespace
 
-std::shared_ptr<const CloudShades> cloud_shades(const scene::FrameDescription& d, U step) {
+std::shared_ptr<const CloudShades> cloud_shades(const scene::FrameDescription& d, U step, const Gases* gases) {
   static Kept kept;
   const bool named = d.view->hash != ir::Hash{} && d.scene3->hash != ir::Hash{};
   const auto find = [&] {
@@ -373,7 +373,7 @@ std::shared_ptr<const CloudShades> cloud_shades(const scene::FrameDescription& d
     const std::lock_guard lock(kept.mutex);
     if (auto had = find()) return had;
   }
-  const CloudAtlas atlas = cloud_atlas(*d.scene3);
+  const CloudAtlas atlas = cloud_atlas(*d.scene3, gases);
   auto made = std::make_shared<CloudShades>(laid_out(d, atlas, step));
   made->records = shade_records(d, atlas, *made, step);
   if (!named) return made;
@@ -384,9 +384,9 @@ std::shared_ptr<const CloudShades> cloud_shades(const scene::FrameDescription& d
   return made;
 }
 
-std::vector<CloudShadeGroup> shade_groups(const scene::FrameDescription& d, const CloudShades& all, std::span<const U> of, U step) {
+std::vector<CloudShadeGroup> shade_groups(const scene::FrameDescription& d, const CloudShades& all, std::span<const U> of, U step, const Gases* gases) {
   const scene::Scene3& s = *d.scene3;
-  const CloudAtlas atlas = cloud_atlas(s);
+  const CloudAtlas atlas = cloud_atlas(s, gases);
   std::vector<CloudShadeGroup> out;
   for (std::size_t from = 0; from < of.size(); from += kShadeGroup) {
     const auto mine = of.subspan(from, std::min<std::size_t>(kShadeGroup, of.size() - from));
@@ -427,12 +427,13 @@ const FrameData& data_of(const void* frame) {
   if (!v) throw std::invalid_argument("clouds' shade: the frame has no 3D view");
   return *v;
 }
+const Gases* gases_of(const void* frame) { return regions::FrameContext::from(frame).producers.gases.get(); }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   const scene::FrameDescription& d = *data_of(c.frame).source;
   const Node& n = *c.nodes.front();
-  const CloudAtlas atlas = cloud_atlas(*d.scene3);
-  const auto kept = cloud_shades(d, n.params[1].u);
+  const CloudAtlas atlas = cloud_atlas(*d.scene3, gases_of(c.frame));
+  const auto kept = cloud_shades(d, n.params[1].u, gases_of(c.frame));
   const CloudShades& all = *kept;
   if (n.params[0].hash != hash_of(d, atlas, all, n.params[1].u)) s.error = "the clouds' shade is not the frame's";
   s.slots = {all.maps.size() * (sizeof(CloudRecord) + sizeof(ShadeRecord))};
@@ -444,8 +445,8 @@ Sizes sizes(const SizeContext& c) {
 void cpu(const CpuContext& c) {
   const scene::FrameDescription& d = *data_of(c.frame).source;
   const U step = c.nodes.front()->params[1].u;
-  const CloudAtlas atlas = cloud_atlas(*d.scene3);
-  const auto kept = cloud_shades(d, step);
+  const CloudAtlas atlas = cloud_atlas(*d.scene3, gases_of(c.frame));
+  const auto kept = cloud_shades(d, step, gases_of(c.frame));
   const CloudShades& all = *kept;
   const auto clouds = records_of(d, atlas, all, step);
   const auto lines = lines_of(all);
@@ -455,15 +456,15 @@ void cpu(const CpuContext& c) {
 void record(RecordContext& c) {
   auto* e = c.open();
   if (!e) return;
-  const auto kept = cloud_shades(*data_of(c.frame).source, c.nodes.front()->params[1].u);
+  const auto kept = cloud_shades(*data_of(c.frame).source, c.nodes.front()->params[1].u, gases_of(c.frame));
   const CloudShades& all = *kept;
-  const CloudAtlas atlas = cloud_atlas(*data_of(c.frame).source->scene3);
+  const CloudAtlas atlas = cloud_atlas(*data_of(c.frame).source->scene3, gases_of(c.frame));
   ShadePush p{};
   p.clouds = e->address(c.uses[0][0]), p.shades = p.clouds + all.maps.size() * sizeof(CloudRecord), p.pictures = e->handle(c.uses[1][0]), p.level = c.template_index;
   if (!p.level) {
     const auto& shapes = c.uses[2];
     p.one[0] = 1.f / float(atlas.width), p.one[1] = 1.f / float(atlas.height), p.linear = data_of(c.frame).smooth();
-    p.form = e->handle(shapes[0]), p.mood = e->handle(shapes[1]), p.moved = shapes.size() > 2 ? e->handle(shapes[2]) : 0, p.noise = e->handle(c.uses[3][0]);
+    p.form = e->handle(shapes[0]), p.mood = e->handle(shapes.size() > 1 ? shapes[1] : c.uses[3][0]), p.moved = shapes.size() > 2 ? e->handle(shapes[2]) : 0, p.noise = e->handle(c.uses[3][0]);
   }
   for (U k = 0; k < all.maps.size(); ++k) {
     const auto& m = all.maps[k];
@@ -475,17 +476,17 @@ void record(RecordContext& c) {
 }
 }  // namespace
 
-std::optional<NodeRef> add_cloud_shades(GraphBuilder& b, const scene::FrameDescription& d, U step) {
-  const CloudAtlas atlas = cloud_atlas(*d.scene3);
-  const auto kept = cloud_shades(d, step);
+std::optional<NodeRef> add_cloud_shades(GraphBuilder& b, const scene::FrameDescription& d, U step, const Gases* gases) {
+  const CloudAtlas atlas = cloud_atlas(*d.scene3, gases);
+  const auto kept = cloud_shades(d, step, gases);
   const CloudShades& all = *kept;
   if (all.maps.empty()) return {};
   const ir::Hash mine = hash_of(d, atlas, all, step);
   const auto [shapes, noise] = add_cloud_shapes(b, *d.scene3, atlas);
   // Steps that see the same share one.
   for (U k = 0; k < step; ++k)
-    if (hash_of(d, atlas, *cloud_shades(d, k), k) == mine) { step = k; break; }
-  return b.add(kCloudShade, {Value::of(mine), Value::u32(step), Value::u32(all.width), Value::u32(all.height)}, {{shapes}, {noise}});
+    if (hash_of(d, atlas, *cloud_shades(d, k, gases), k) == mine) { step = k; break; }
+  return b.add(has_gas(*d.scene3) ? kCloudShadeGas : kCloudShade, {Value::of(mine), Value::u32(step), Value::u32(all.width), Value::u32(all.height)}, {{shapes}, {noise}});
 }
 
 void ensure_cloud_shade_form(Registry& r) {
@@ -516,10 +517,9 @@ void register_cloud_shades(Registry& r) {
     raster.grid = Grid::extent(a.params[2].u, a.params[3].u);
     return ProductType{Domain::Data, Structure::PerPixel, graph::Coverage::None, raster};
   };
-  require(r.add_kind(std::move(k), &error));
   Implementation i;
-  i.kind = kCloudShade, i.id = "clouds.shade", i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {kCloudShadeForm, "", {std::vector<std::string>{kCloudShapesForm, kCloudsGrownForm}, std::vector<std::string>{kCloudNoiseForm}}};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
+  i.forms = {kCloudShadeForm, "", {std::vector<std::string>{kCloudShapesForm, kCloudsGrownForm, kCloudsAllGasForm}, std::vector<std::string>{kCloudNoiseForm}}};
   i.exec.modules = {shaders::cloud_shade()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{shaders::cloud_shade(), "csCloudShade", "clouds.shade"}, gpu::ComputePipelineDesc{shaders::cloud_shade(), "csSmaller", "clouds.shade.smaller"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
@@ -537,8 +537,14 @@ void register_cloud_shades(Registry& r) {
     return f;
   };
   i.exec.sizes = sizes, i.exec.cpu = cpu, i.exec.record = record;
-  require(r.add_implementation(std::move(i), &error));
-  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kCloudShade, cls, {"clouds.shade"}, &error));
+  for (const bool gas : {false, true}) {
+    NodeKind kind = k;
+    Implementation of = i;
+    kind.id = of.kind = gas ? kCloudShadeGas : kCloudShade, of.id = gas ? "clouds.shade.gas" : "clouds.shade";
+    if (gas) with_gas(of.exec);
+    require(r.add_kind(std::move(kind), &error) && r.add_implementation(std::move(of), &error));
+    for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(gas ? kCloudShadeGas : kCloudShade, cls, {gas ? "clouds.shade.gas" : "clouds.shade"}, &error));
+  }
 }
 
 }  // namespace palladion::render::view3d

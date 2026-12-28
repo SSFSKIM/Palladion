@@ -23,7 +23,7 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr char kCloudShade[] = "engine.clouds.shade", kCloudShadeForm[] = "clouds.shade.v1";
+inline constexpr char kCloudShade[] = "engine.clouds.shade", kCloudShadeGas[] = "engine.clouds.shade.gas", kCloudShadeForm[] = "clouds.shade.v1";
 /// Clouds in a lamp's way that the surfaces of a frame are told of, each of them once for each lamp (clouds.slang's kMostShades). Of
 /// more the largest are: what is left out is the shade of the smallest.
 inline constexpr std::uint32_t kMostCloudShades = 4096;
@@ -61,7 +61,7 @@ struct CloudShades {
   std::uint32_t width = 0, height = 0;
 };
 /// Worked out once for a step of a frame, whoever asks: the last few are kept.
-std::shared_ptr<const CloudShades> cloud_shades(const scene::FrameDescription&, std::uint32_t step);
+std::shared_ptr<const CloudShades> cloud_shades(const scene::FrameDescription&, std::uint32_t step, const Gases* = nullptr);
 
 /// Whether a frame's clouds may keep light from its surfaces: one is lit, and a lamp casts.
 bool clouds_shade(const scene::Scene3&);
@@ -75,10 +75,10 @@ struct CloudShadeGroup {
 static_assert(sizeof(CloudShadeGroup) == 32);
 inline constexpr std::uint32_t kShadeGroup = 16;
 /// `of`: which of the casts, as whoever asks has them.
-std::vector<CloudShadeGroup> shade_groups(const scene::FrameDescription&, const CloudShades&, std::span<const std::uint32_t> of, std::uint32_t step);
+std::vector<CloudShadeGroup> shade_groups(const scene::FrameDescription&, const CloudShades&, std::span<const std::uint32_t> of, std::uint32_t step, const Gases* = nullptr);
 
 /// Adds the node that makes them; none where no cloud has any.
-std::optional<graph::NodeRef> add_cloud_shades(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step);
+std::optional<graph::NodeRef> add_cloud_shades(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step, const Gases* = nullptr);
 void register_cloud_shades(graph::Registry&);  // register_bodies' part
 void ensure_cloud_shade_form(graph::Registry&);  // for who reads them in a registry that may not have them
 

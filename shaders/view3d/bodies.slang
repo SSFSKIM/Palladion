@@ -34,6 +34,7 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> g;
 static const uint kPerRow = 64u;  // groups in a row; bodies.cpp
 static const float kSteps = 3.0;    // a step, in what is as small as one sees or as the noise goes
+static const float kGasStep = 1.5;  // cells of a gas: its edges are two wide or more
 static const float kNothing = 1e9;  // cells: so wide that no head is seen
 
 // A line of sight: at the distance s along the view it is at from + s * way.
@@ -191,7 +192,8 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             if (held != k) held = k, c = clouds[mist.list[k]];
             const float cell = 1.0 / length(cloudWay(c, sight.way));  // how far a cell is, along the view
             const float2 there = shapes.look(c, cloudPlace(c, sight.from + s * sight.way), inner ? kNothing : foot / cell);
-            stride = min(stride, inner ? max(foot, 1.4 * cell) : cell * (c.billows != 0.0 ? min(kSteps * max(foot / cell, kFine / c.billows), 1.0) : 1.0));
+            const float cells = kGas && (c.moods & 4u) != 0u ? kGasStep : 1.0;
+            stride = min(stride, inner ? max(foot, 1.4 * cells * cell) : cells * cell * (c.billows != 0.0 ? min(kSteps * max(foot / cell, kFine / c.billows), 1.0) : 1.0));
             on = min(on, there.y * cell), now += c.thick * there.x;
         }
         const bool ends = s >= here.until;  // where one begins or ends there is nothing of it yet, so this place is still that of those before

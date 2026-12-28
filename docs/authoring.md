@@ -710,7 +710,30 @@ P.run(scene)
 
 ### Smoke, steam and dust
 
-`P.Smoke((0, 0, 5), radius=.5, kind="wood")` is worked out by the engine as cloth is, but **no frame shows it yet**: a film with one has everything but the smoke, and says so as it is built. Until it is drawn, make smoke with [`P.Cloud`](../python/palladion/three_d/clouds.py) and a function that places its puffs, or with the rows of a simulation of your own, as "A cloud" and "Smoke, a plume" above say.
+`P.Smoke` is worked out by the engine too: say where it comes out, how large that is and of which kind it is, and it rises, rolls and drifts apart by itself. A chimney in the wind:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+ground = P.Box(60, 60, .1, color="#7d8471").shift(.05 * P.IN)
+chimney = P.Cylinder(radius=.6, height=5, color="#8a5a44").next_to(ground, P.OUT, buff=0)
+smoke = P.Smoke((0, 0, 5), radius=.5, kind="wood", touches=ground)
+scene.add(P.Wind((2, 0, 0), gusts=.4), ground, chimney, smoke)
+scene.camera.set(look_at=(4, 0, 5), distance=18, elevation=5 * P.DEGREES)
+scene.wait(4)
+scene.play(smoke.animate.set(amount=0))
+scene.wait(3)
+P.run(scene)
+```
+
+- **Where it comes out:** a place, which is then a round mouth of `radius=` metres that blows upward, or an object, off whose whole skin it comes: `P.Smoke(cup, kind="steam")`. Seen or hidden, so an invisible box over a field sends off its dust. The radius says the size of everything, from a wick's 4 millimetres to a volcano's 50 metres.
+- **`kind`** says how hot, how thick and of which colour it is: `"wood"` grey, `"steam"` white and drying up at its rims, `"oil"` black, hot and heaped, `"dust"` heavy, so that it sinks and creeps, `"incense"` a thin thread. `color=`, `opacity=` and `density=` change how it looks, at no new work.
+- **`amount`, `speed` and `heat`** say what comes out: `amount=1` as the kind has it, `speed` metres a second, a number or `(x, y, z)`, `heat` kelvin above the air. They change in a play, and what is in the air drifts on: `scene.play(smoke.animate.set(amount=0))`. A puff is an amount that goes up and back to 0, a blast one of a tenth of a second at a high speed and heat. `lasts=4` lets half of it be gone after 4 seconds.
+- **`P.Wind`** takes it along, and its gusts tear it: without a wind or with `gusts=0` a column stays regular. **`touches`** names what it goes round and what it can't sink through, the floor too.
+- **In a group** its mouth goes along, and what is in the air stays behind: a ship's smoke trails. `P.Smoke(ship.point_at((0, 0, 3)))` follows a place on it.
+- **When it begins:** it stands there already when it is first seen, up to 8 seconds' worth. `settle=0` lets it begin then.
+- **What it costs:** as cloth, it is worked out once and kept, an edit costs what follows it, and `--draft` shows its large shapes in a fraction of the time. `finest=` is how small the smallest is that it shows, a sixteenth of the radius unless you say it; half of that is about ten times the work. Light it from the side or from behind.
 
 ## Maps and globes
 

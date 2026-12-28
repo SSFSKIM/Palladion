@@ -58,4 +58,7 @@ Alike alike(const scene::Scene3&, const CloudAtlas&, U step, bool apart = false)
 // `in`: its world to its own space, by rows. `lit`: null of one that no lamp lights.
 CloudRecord record_of(const Density&, const CloudAtlas::Grid&, const std::array<std::array<double, 4>, 3>& in, const CloudLights& all, const CloudLights::Grid* lit);
 
+// Its pipelines that read forms, as they are for a frame that has a gas (cloud.slang's kGas).
+void with_gas(graph::Executable&);
+
 }  // namespace palladion::render::view3d::clouds

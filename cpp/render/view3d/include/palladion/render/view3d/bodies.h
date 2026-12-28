@@ -6,6 +6,8 @@
 //                         it, and how torn and thin it is there. It follows from
 //                         their shapes, so what only moves or is only seen from elsewhere makes none again
 //   engine.clouds.grown   the same of a frame in which one of them grows, with how far what is there has come, or is drawn out
+//   engine.clouds.gas     either of a frame that has a gas too (gas.h), whose form stands in the same pictures in bricks; and so there are
+//                         kinds of the light, the walk and the shade that can read those, with the same name and .gas
 //   engine.clouds.light   the light in those that lamps light, a grid for each: it follows from where they stand to the
 //                         lamps and to each other, and not from the camera
 //   engine.bodies         a step of the shutter: all of the frame's clouds of one kind of light, walked through. For each line
@@ -25,13 +27,14 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/view3d/air.h"
+#include "palladion/render/view3d/gas.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
 
-inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
-                      kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
-inline constexpr char kBodiesForm[] = "bodies.v4", kCloudShapesForm[] = "clouds.shape.v10", kCloudsGrownForm[] = "clouds.grown.v6", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudsGas[] = "engine.clouds.gas", kCloudsGrownGas[] = "engine.clouds.grown.gas", kCloudsAllGas[] = "engine.clouds.gas.alone", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
+                      kCloudLight[] = "engine.clouds.light", kCloudLightGas[] = "engine.clouds.light.gas", kBodiesGas[] = "engine.bodies.gas", kSpace[] = "engine.space";
+inline constexpr char kBodiesForm[] = "bodies.v4", kCloudShapesForm[] = "clouds.shape.v10", kCloudsGrownForm[] = "clouds.grown.v6", kCloudsAllGasForm[] = "clouds.gas.v1", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v4", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
@@ -40,7 +43,9 @@ struct CloudAtlas {
   struct Grid {
     const scene::Cloud* cloud;
     std::array<std::uint32_t, 3> cells;
-    std::uint32_t per_row, x, y;
+    std::uint32_t per_row, x, y;  // of a gas, groups of blocks; the blocks of those begin in this row of eight texels of the picture's, and its bricks in that one of ten
+    std::uint32_t blocks_row, row;
+    const GasForm* gas;         // or null
     std::array<double, 3> low;  // where its first cell begins, in the cloud's own space
     double cell;                // a cell's side
     double blend;               // over which way the surfaces of its balls run into each other; 0 without billows
@@ -52,7 +57,10 @@ struct CloudAtlas {
   std::vector<std::uint32_t> of; // by the clouds' order in the frame
   std::uint32_t width = 0, height = 0;
 };
-CloudAtlas cloud_atlas(const scene::Scene3&);
+/// Whether one of its clouds is a gas.
+bool has_gas(const scene::Scene3&);
+/// Where the scene has a gas, its samples come with it; throws std::invalid_argument without them.
+CloudAtlas cloud_atlas(const scene::Scene3&, const Gases* = nullptr);
 
 /// The grids of the light in those that are lit, a cell for each of their shapes' or for 2 x 2 x 2 of them, in one picture. Clouds of
 /// one shape that stand alike toward suns alone, and are as thick for their size, have one, wherever they are: what others take of
@@ -88,7 +96,7 @@ CloudLights cloud_lights(const scene::Scene3&, const CloudAtlas&, std::uint32_t 
 /// The nodes that make the clouds' shapes and the noise: whoever reads the first reads the second.
 std::array<graph::Input, 2> add_cloud_shapes(graph::GraphBuilder&, const scene::Scene3&, const CloudAtlas&);
 /// Adds what makes the frame's bodies as a step sees them, for the port.
-std::vector<graph::NodeRef> add_bodies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step);
+std::vector<graph::NodeRef> add_bodies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step, const Gases* = nullptr);
 /// Their form, where the registry has it not yet; whoever reads it asks for it first.
 void ensure_bodies_form(graph::Registry&);
 /// The kinds, their forms and what makes them; after register_today_kinds.

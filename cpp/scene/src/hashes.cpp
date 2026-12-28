@@ -274,6 +274,11 @@ Hash cloud_hash(const Cloud& c, Bytes* preimage) {
     for (const Cloud::Ball& b : c.balls) e.f32(b.lumps).f32(b.torn).f32(b.sheet).f32s(b.moved);
     e.f32(c.lump).f32(c.soft).f32(c.torn).f32s(c.wind).f32s(c.seed);
   }
+  if (c.gas) {
+    e.count(c.boxes);
+    for (const auto& b : c.boxes) e.f32s(b.low).f32s(b.high);
+    e.hash(c.gas->was).hash(c.gas->is).f32(c.gas->step).f32(c.gas->opens).f32(c.gas->closes).f32(c.gas->cell).f32(c.gas->most);
+  }
   return e.done();
 }
 namespace {
