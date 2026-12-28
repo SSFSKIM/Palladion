@@ -92,7 +92,7 @@ A layered film without light costs what it did: 1.21 ms before and after at 1080
 ## What must be true at the end
 
 - Each script draws, on both GPUs and on the CPU alike, and each frame alone is the film's.
-- Against rays traced in numpy through the same planes, the borders of light on a floor, a wall and a painted road are within a pixel, as the camera moves and as a figure walks. (Drawn at 960 x 540 for a floor from above and one painted as seen, with a lamp far away and one near, at three moments each: no place of a border is a pixel off in ten of the twelve, and in the two where a near lamp enlarges a man two and a half times on the wall it is under two, within the softness of that edge.)
+- Against rays traced in numpy through the same planes, the borders of light on a floor, a wall and a painted road are within a pixel, as the camera moves and as a figure walks. (Drawn at 960 x 540 for a floor from above and one painted as seen, with a lamp far away and one near, at three moments each: no place of a border is a pixel off in ten of the twelve, and in the two where a near lamp enlarges a man two and a half times on the wall it is under two, within the softness of that edge. The thrower was a flat outline without its round limbs, which would give it a thickness, and the traced one goes as far into its ground as the engine's does; its own pixels and two round them were left out. Drawn before the review's changes and the merges with the landing, none of which touch that arithmetic.)
 - A shadow begins at the feet, and has no step where the floor meets the wall.
 - Nothing jumps as a figure passes a lamp or the camera passes a layer.
 - A film without light between layers has the bytes it had.
