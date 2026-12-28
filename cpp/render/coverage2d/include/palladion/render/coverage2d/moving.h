@@ -17,6 +17,9 @@ namespace palladion::render::coverage2d {
 inline constexpr char kMovingKind[] = "engine.overlay2d.moving";
 inline constexpr char kMoving[] = "coverage2d.moving";
 
+// The node's capacities, one for each of bin::kRooms.
+inline constexpr std::array<const char*, bin::kRooms.size()> kMovingRooms{"moving_near", "moving_looks", "moving_drawn_looks", "moving_segments", "moving_pieces", "moving_covers", "moving_chords"};
+
 struct Moving {
   ir::Hash hash;  // of what it shows
   bin::Swept swept;

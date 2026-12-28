@@ -37,8 +37,6 @@ constexpr const char* kNames[] = {"coverage2d.moving.draws", "coverage2d.moving.
                                   "coverage2d.moving.offsets", "coverage2d.moving.place", "coverage2d.moving.fold", "coverage2d.moving.fold_deep", "coverage2d.moving.near",
                                   "coverage2d.moving.times", "", "coverage2d.moving.clear", "coverage2d.moving.looks", "", "", "coverage2d.moving.many", "", "coverage2d.moving.mean"};
 constexpr char kReport[] = "coverage2d.moving.report";
-constexpr const char* kRoomNames[] = {"moving_near", "moving_looks", "moving_drawn_looks", "moving_segments", "moving_pieces", "moving_covers", "moving_chords"};
-static_assert(std::size(kRoomNames) == bin::kRooms.size());
 
 const bin::Swept& swept_of(const void* frame, std::span<const Node* const> nodes) {
   const auto& data = frame_data(regions::FrameContext::from(frame));
@@ -96,7 +94,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   p.uses = {{SlotRef::own(Report), Read, gpu::kStageCopy}, {SlotRef::own(Found), Write, gpu::kStageCopy}};
   f.passes.push_back(std::move(p));
   f.judged = {{"front passes", {Found}}};
-  f.capacities.assign(std::begin(kRoomNames), std::end(kRoomNames));
+  f.capacities.assign(kMovingRooms.begin(), kMovingRooms.end());
   return f;
 }
 
@@ -142,7 +140,7 @@ Laid lay(const bin::Swept& swept, const bin::Rooms& rooms) {
 }
 bin::Rooms rooms_of(const Sizes& s) {
   bin::Rooms r{};
-  for (size_t k = 0; k < r.size(); ++k) r[k] = U(std::ranges::find(s.counts, std::string_view(kRoomNames[k]), &Count::name)->total);
+  for (size_t k = 0; k < r.size(); ++k) r[k] = U(std::ranges::find(s.counts, std::string_view(kMovingRooms[k]), &Count::name)->total);
   return r;
 }
 
@@ -157,7 +155,7 @@ Sizes sizes(const SizeContext& c) {
     for (size_t k = 0; k < rooms.size(); ++k) {
       for (const auto& part : swept.parts) rooms[k] = std::max(rooms[k], part.first[k]);
       if (k < c.learned.size() && c.learned[k]) rooms[k] = U(std::min<uint64_t>(UINT32_MAX / 32, c.demanded(U(k)) ? *c.learned[k] : *c.learned[k] + *c.learned[k] / 4 + 256));
-      s.counts.push_back({kRoomNames[k], rooms[k], std::nullopt});
+      s.counts.push_back({kMovingRooms[k], rooms[k], std::nullopt});
     }
     const Laid laid = lay(swept, rooms);
     s.slots.assign(laid.at.back().begin(), laid.at.back().end());

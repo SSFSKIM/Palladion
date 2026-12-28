@@ -27,6 +27,11 @@ target_compile_options(pld-n5-compose PRIVATE -Wall -Wextra "-fmacro-prefix-map=
 target_link_libraries(pld-n5-compose PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d
   pld_overlay2d_control_shaders pld_gpu_testkit pld_gpu_test_guard pld_perf_pdl pld_scene pld_ir_build GTest::gtest_main)
 set_target_properties(pld-n5-compose PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# A whole shutter by one node, held against hundreds of moments of the CPU's.
+add_executable(pld_coverage2d_moving_gpu_test tests/moving_gpu_test.cpp)
+target_link_libraries(pld_coverage2d_moving_gpu_test PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d
+  pld_gpu_testkit pld_gpu_test_guard pld_scene GTest::gtest_main)
+set_target_properties(pld_coverage2d_moving_gpu_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Its GPU time, on demand.
 add_executable(pld-n5-compose-times tests/compose_times.cpp)
 target_link_libraries(pld-n5-compose-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_perf_pdl pld_scene pld_ir_build GTest::gtest)

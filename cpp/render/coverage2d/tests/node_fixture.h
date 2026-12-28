@@ -26,6 +26,7 @@
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/coverage2d/moving.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/overlay2d/node.h"
@@ -172,8 +173,8 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   other.line = false;
   overlay2d::register_overlay2d(r, other);
   register_coverage2d(r, o);
-  register_layer2d(r, o), register_parts2d(r, o), register_soft2d(r, o);
-  for (const char* kind : {kLayerKind, kPartsKind, kSoftKind})
+  register_layer2d(r, o), register_parts2d(r, o), register_soft2d(r, o), register_moving2d(r);
+  for (const char* kind : {kLayerKind, kPartsKind, kSoftKind, kMovingKind})
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
       if (std::ranges::any_of(r.members(kind, kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kind, c, {kGroup}, &error)) throw std::logic_error(error);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
@@ -219,6 +220,7 @@ struct NodeFrame {
   std::shared_ptr<LayerStore> kept;
   size_t parts = 0;  // of kept layers that its steps read
   size_t layer_ranges = 0;  // of resident memory, that hold the pictures which paint those parts
+  std::shared_ptr<Moving> swept;  // its overlay is drawn for the whole shutter at once
   size_t makers = 0;  // the nodes that make them where they are for this frame alone (frame_parts.h)
   // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
@@ -227,8 +229,8 @@ struct NodeFrame {
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
             LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {},
-            bool alone = false, bool drawn_soft = false)
-      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
+            bool alone = false, bool drawn_soft = false, bool moving = false)
+      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids && !moving),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
     kept->draw_on(device.deviceClass());
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
@@ -281,13 +283,22 @@ struct NodeFrame {
       history.standing(before);
     }
     const auto own = FrameData::open(d, nullptr, nullptr, nullptr, nullptr, keep ? &*keep : nullptr, layers, nullptr, drawn_soft && preset->group(kSoftKind) == kGroup);
+    graph::TodayRoots roots{{}, false, ids};
+    if (moving) {
+      swept = Moving::of(*d, int(size.width), int(size.height), paths);
+      if (!swept || !swept->swept) {
+        error = swept ? "no sweep: " + swept->swept.refusal : "nothing moves";
+        return;
+      }
+      own->sweep(swept), roots.swept = swept->hash;
+    }
     own->settle(light, keep ? &*keep : nullptr);
     data = own;
     const std::vector<graph::BlurredNode> soft = own->soft() ? soft2d_nodes(*own->soft()) : std::vector<graph::BlurredNode>{};
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
-    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids}, read, {}, {}, {}, nullptr, {}, soft);
+    auto built = graph::build_today(*overlay_only(d), *reg, roots, read, {}, {}, {}, nullptr, {}, soft);
     if (!built.graph) {
       error = built.errors.at(0).to_string();
       return;
@@ -324,6 +335,7 @@ struct Pixels {
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
   std::array<uint64_t, 2> rooms{};  // the same of a step whose cover slot was too small (bin::Upload::rough): its capacities
+  std::vector<std::pair<std::string, uint64_t>> wanted;  // and of a whole shutter: the capacity, and what it takes
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
   // by the first one's label, and its GPU time.
@@ -436,6 +448,10 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);
+      } else if (u.labels.slots[i].starts_with(kMovingKind)) {
+        const auto said = f.ic.registry->implementation(kMovingKind, kMoving)->exec.judge(0, std::span(&bytes, 1));
+        for (uint32_t k = 0; k < said.count; ++k) p.wanted.push_back({kMovingRooms.at(said.overflows[k].capacity), said.overflows[k].demand});
+        if (said.broken) judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " + std::to_string(said.broken->promised);
       } else if (u.slots[i].role == graph::SlotSite::Role::Own) {
         auto& w = p.found.emplace_back(tiles * kFoundWords);
         if (bytes.size() == w.size() * 4) std::memcpy(w.data(), bytes.data(), bytes.size());
@@ -461,6 +477,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     else if (!judged.empty()) error = judged;
     else if (p.layer_words) error = "a kept layer needs more room";
     else if (p.rooms[0] || p.rooms[1]) error = "a step needs more room";
+    else if (!p.wanted.empty()) error = "a sweep needs more room";
     else if (captured != (f.ids ? 3 : 1)) error = "not captured";
   } catch (const std::exception& e) {
     error = std::string("not completed: ") + e.what();
