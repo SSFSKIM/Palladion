@@ -556,7 +556,7 @@ Writer::Nearby Writer::nearby(const Scene& sc, std::uint32_t i) const {
   }
   const auto& of = *p.shape;
   const std::int64_t step = std::max<std::int64_t>(of.step, 1), last = std::int64_t(of.blocks.size()) - 1;
-  const std::int64_t at = eval::key_time(std::llround(node(sc, i).geometry.along * double(step)), last * step, by(of.triangles, i));
+  const std::int64_t at = eval::key_time(std::lround(node(sc, i).geometry.along * double(step)), last * step, by(of.triangles, i));
   return {std::size_t(std::min((at + step / 2) / step, last)), nullptr};
 }
 
