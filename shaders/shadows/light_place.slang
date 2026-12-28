@@ -14,6 +14,7 @@ static const uint kNotAsked = 0xffffffffu;  // nobody reads it: its shares are 0
 // A place on a sheet of a frame with a shutter (view3d/sheet.slang) is where the sheet is at one of the shutter's eight moments, and all of
 // its rays are of that one. `thing`: the card's number behind the draws', for which lamps light it.
 static const uint kSheetPlace = 0xff000000u;
+static const uint kAllMoments = 8u;  // in the place of a moment, of one whose light is the same all along
 uint ofSheet(uint thing, uint moment) { return kSheetPlace | thing << 4 | moment; }
 uint sheetThing(uint whose) { return whose >> 4 & 0xfffffu; }
 uint sheetMoment(uint whose) { return whose & 15u; }

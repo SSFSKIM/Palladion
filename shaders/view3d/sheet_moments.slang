@@ -43,8 +43,8 @@ bool someAt(SweptSheet s, uint2 tile) {
 // the shutter's ends too.
 bool mayShow(SweptSheet s, uint moment, float2 lo, float2 hi) {
     float2 from = 1e30, to = -1e30;
-    const uint first = max(moment, 1u) - 1u, last = min(moment + 1u, kSheetMoments - 1u);
-    const uint ends = moment == 0u || moment == kSheetMoments - 1u ? last + 1u : last;
+    const uint first = max(moment, 1u) - 1u, last = min(moment + 1u, s.moments - 1u);
+    const uint ends = s.moments > 1u && (moment == 0u || moment == s.moments - 1u) ? last + 1u : last;
     [loop] for (uint m = first; m <= ends; ++m) {
         const SheetThen then = m <= last ? thenOf(s, m) : thenOf(s, moment).before(thenOf(s, moment == 0u ? 1u : moment - 1u));
         [ForceUnroll] for (uint c = 0; c < 4u; ++c) {
@@ -66,7 +66,7 @@ LightPlace placeAt(SweptSheet s, uint moment, float2 px, float wide, uint2 own) 
     float3 normal, dx, dy;
     o.whose = kNotAsked;
     if (!thenOf(s, moment).at(px, o.at, normal, dx, dy)) return o;
-    o.whose = ofSheet(g.frame->draws + g.card, moment);
+    o.whose = ofSheet(g.frame->draws + g.card, s.moments > 1u ? moment : kAllMoments);
     o.normal = octahedral(normal, 16);
     o.sides = packSides(fromOctahedral(o.normal, 16), dx * wide, dy * wide);
     if (any(o.sides != 0u)) o.clear = placeTurn(own, g.card, moment);
@@ -92,7 +92,7 @@ static const float kDisagree = .25;
 static const uint kNarrowEdge = kEdgeAlike + 2u;  // to twice a tile's longer side on the sheet
 // The moments beside this one are asked too: what one moment's few rays all miss the others' meet.
 bool cantAnswer(SweptSheet s, uint2 tile, uint moment) {
-    const uint first = max(moment, 1u) - 1u, last = min(moment + 1u, kSheetMoments - 1u);
+    const uint first = max(moment, 1u) - 1u, last = min(moment + 1u, s.moments - 1u);
     [loop] for (uint m = first; m <= last; ++m) {
         float3 least = 1e30, most = 0.0;
         [loop] for (uint c = 0; c < 4u; ++c) {
@@ -120,6 +120,7 @@ bool cantAnswer(SweptSheet s, uint2 tile, uint moment) {
     return goesThrough(sides);
 }
 groupshared uint groupShown[2];
+groupshared uint groupOpen;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSweptAsks(uint3 group : SV_GroupID, uint3 at : SV_GroupThreadID) {
@@ -127,11 +128,15 @@ void csSweptAsks(uint3 group : SV_GroupID, uint3 at : SV_GroupThreadID) {
     const uint2 tile = s.from() + group.xy, p = kSheetTile * tile + at.xy;
     const uint lane = sheetLane(p);
     if (lane < 2u) groupShown[lane] = 0u;
+    // The corners know of most tiles that they do, or that they show nothing.
+    const float2 lo = float2(kSheetTile * tile);
+    if (lane == 0u) groupOpen = mayShow(s, group.z, lo - 0.5, lo + float(kSheetTile) - 0.5) && cantAnswer(s, tile, group.z) ? 1u : 0u;
     GroupMemoryBarrierWithGroupSync();
+    if (groupOpen == 0u) return;
     if (mayShow(s, group.z, float2(p), float2(p))) InterlockedOr(groupShown[lane >> 5], 1u << (lane & 31u));
     GroupMemoryBarrierWithGroupSync();
     const uint2 shown = uint2(groupShown[0], groupShown[1]);
-    if (lane == 0u && any(shown != 0u) && cantAnswer(s, tile, group.z)) sheetAsk(g.pixels, s.tile(tile, group.z), shown);
+    if (lane == 0u && any(shown != 0u)) sheetAsk(g.pixels, s.tile(tile, group.z), shown);
 }
 groupshared SheetTile groupTile;
 [shader("compute")]

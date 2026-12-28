@@ -84,7 +84,7 @@ void record(RecordContext& c) {
   std::copy_n(f.view3d.steps.at(light).env, 3, to.env);
   for (U m = 0; m < kMoments; ++m) {
     auto& eye = to.eye[m];
-    std::ranges::copy(f.pictures.at(0)->thens.at(m).eye, eye);  // each card's are the same
+    std::ranges::copy(f.pictures.at(0)->eyes[m], eye);
     if (eye[3] != 0) continue;
     const float size = std::hypot(eye[0], eye[1], eye[2]);
     for (int a = 0; a < 3; ++a) eye[a] /= size;

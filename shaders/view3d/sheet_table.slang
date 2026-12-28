@@ -71,7 +71,9 @@ uint sheetTaken(LightPlaces* pixels, SheetTile t, uint lane) {
 float placeShare(uint* shares, uint place, uint lamp) { return float(shares[2u * place + (lamp >> 1)] >> (16u * (lamp & 1u)) & 0xffffu) / 65535.0; }
 // ---- a frame with a shutter
 // The light on a sheet is asked at the corners of the same tiles at each of the shutter's eight moments, with the sheet, the lamps
-// and what casts where they are then; then it is made into what a paper sends
+// and what casts where they are then. On one whose light is the same all along, however the camera goes, it is asked once: at the
+// tiles of its picture as it lies at one of the moments, beyond the frame's edges as far as the picture goes in the shutter. A pixel
+// of another moment has the light of the place of the sheet that it shows then (`back`). Then it is made into what a paper sends
 // (sheet_light.slang), which the cards' reader takes between four corners and two moments (moment_cards.slang).
 static const uint kSheetMoments = 8u;  // at (k + .5) / 8 of it
 struct SweptSheet {       // CardPictures::Swept
@@ -79,8 +81,17 @@ struct SweptSheet {       // CardPictures::Swept
     uint corner, size;    // as Sheet has them, over the whole shutter
     uint first;           // of its SheetThens, one a moment
     uint table;           // where its place's words are, from the first
-    uint2 pad;
+    uint moments;         // kSheetMoments, or 1
+    uint pad;
+    float4 back[3];       // with 1: times a place in the picture's cells and 1, the place among those tiles' pixels, counted by their middles,
+                          // times the third
     bool lit() { return size != 0u; }
+    bool turns() { return lit() && moments > 1u; }
+    uint2 once(float2 cell) {
+        const float3 h = back[0].xyz * cell.x + back[1].xyz * cell.y + back[2].xyz;
+        const float2 first = float2(kSheetTile * from()), p = h.z > 0.0 ? h.xy / h.z : first;
+        return uint2(clamp(p + 0.5, first, first + float2(kSheetTile * across()) - 0.5));
+    }
     uint2 from() { return uint2(corner & 0xffffu, corner >> 16); }
     uint2 across() { return uint2(size & 0xffffu, size >> 16); }
     bool within(uint2 tile) { return all(tile >= from()) && all(tile < from() + across()); }

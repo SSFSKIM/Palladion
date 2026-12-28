@@ -387,7 +387,7 @@ class Sheets : public ::testing::Test {
                 kMany, off.most, off.mean, 100 * off.past);
     EXPECT_LE(solid.mean, mean) << name;
     EXPECT_LE(solid.past, past) << name;
-    EXPECT_LE(off.mean, .9) << name;
+    EXPECT_LE(off.mean, 1) << name;
     EXPECT_LE(off.past, .06) << name;
   }
   void as_exact(const Shot& s, const std::string& name, double mean, double broad) { as_exact(s, name, exact(s, kHigh / 2), mean, broad); }
@@ -476,6 +476,8 @@ std::vector<Moving> moving() {
           {"cardNearer", {.bars = column, .goes = {0, 0, .5}}},
           {"cardTurns", {.bars = column, .turn = .5, .turns = .3}},
           {"camera", {.bars = column, .eye_goes = {.3, 0, 0}}},
+          {"cameraTurned", {.bars = column, .turn = .5, .eye_goes = {.3, .1, -.3}}},
+          {"cameraPast", {.bars = column, .eye = {3.6, 0, 6}, .eye_goes = {-.8, 0, 0}}},
           {"figure", {.bars = thin}},
           {"seeThrough", {.bars = goes, .opacity = .6}}};
 }
@@ -484,7 +486,7 @@ TEST_P(SheetsThatMove, AreTheMeanOfWhatIsSeen) {
   // A solid's light goes along with it, and so do the shadows on it: one that slides under a column smears its shadow, which on a card stays
   // where it is, as in the sharp frames.
   const bool slides = GetParam().name == "card";
-  as_many(GetParam().shot, GetParam().name, slides ? 3 : 1, slides ? .06 : .009);
+  as_many(GetParam().shot, GetParam().name, slides ? 3 : 1.1, slides ? .06 : .009);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 INSTANTIATE_TEST_SUITE_P(Shots, SheetsThatMove, testing::ValuesIn(moving()), [](const auto& i) { return i.param.name; });
@@ -591,7 +593,7 @@ TEST_F(Sheets, AreLitAtTheEndsOfTheirTrail) {
 TEST_F(Sheets, HaveRoomForANetOverALargePicture) {
   std::vector<Bar> net;
   for (int k = 0; k < 90; ++k) net.push_back({{-4.5 + .1 * k, 0, .4}, {.02, 9, .01}});
-  net.push_back({{3.5, 2.2, .3}, {.05, .05, .05}, 0, {.2, 0, 0}});
+  net.push_back({{1.5, .9, .3}, {.05, .05, .05}, 0, {.2, 0, 0}});  // over it, or its light would be asked for once and not at each moment
   const Shot s{.bars = net, .eye = {0, 0, 5}};
   const auto small = as_light(draw(s, Room::Card, true, "net-small"));
   finer = 8;

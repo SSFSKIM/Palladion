@@ -32,6 +32,8 @@ static const uint kFew = 128u, kMany = 512u;  // the widest thing that the first
 
 uint fewRays() { return gPlaced.places->rays != 0u ? gPlaced.places->rays & 0xffffu : kFew; }
 uint manyRays() { return gPlaced.places->rays != 0u ? gPlaced.places->rays >> 16 : kMany; }
+// One of a sheet whose light is the same all along stands for all of the moments, that of another for one of them.
+uint moreRays(LightPlace p) { return p.whose >= kSheetPlace && sheetMoment(p.whose) == kAllMoments ? 4u : 1u; }
 float3 normalOf(uint w) { return fromOctahedral(w, 16); }
 Spot spotAt(ShadowFrame* f, LightPlace p) {
     Spot o = {};
@@ -122,7 +124,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const Spot s = spotAt(f, place);
-    const uint few = fewRays();
+    const uint few = fewRays() * moreRays(place);
     const float longer = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
     const uint skip = gPlaced.group == 0u ? 0u : place.sides.x >> (3u * (gPlaced.group - 1u));
     uint2 words = 0u;
@@ -167,7 +169,7 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
         const LightPlace place = placeList(gPlaced.places)[i];
         const Spot s = spotAt(f, place);
         side = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
-        const uint many = manyRays(), moment = placeMoment(place);
+        const uint many = manyRays() * moreRays(place), moment = placeMoment(place);
         for (uint k = 0; k < many / 64u; ++k) {
             const float3 v = asked(f, j, s, moment, thread + 64u * k, many, moment < kMoments ? place.clear : ~0u);
             part += v.xy;

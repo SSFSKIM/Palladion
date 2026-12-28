@@ -239,7 +239,7 @@ struct Push {
   A frame, products, cells, pixels = 0, light = 0;
   U sheet = 0, card = 0, room = 0, pad = 0;
 };
-static_assert(sizeof(Push) == view3d::shaders::push::sheet_moments::g::size && sizeof(CardPictures::Swept) == 32 && sizeof(CardPictures::Then) == 112);
+static_assert(sizeof(Push) == view3d::shaders::push::sheet_moments::g::size && sizeof(CardPictures::Swept) == 80 && sizeof(CardPictures::Then) == 112);
 bool of_pixels(const NodeShape& n) { return n.inputs.size() > Cells; }
 bool of_pixels(const Node& n) { return n.inputs.size() > Cells; }
 
@@ -250,7 +250,7 @@ const CardPictures& pictures_of(const void* frame) {
   return *p;
 }
 A values_bytes(const CardPictures& p) { return sizeof(LightPlacesHead) + sizeof(Frame) + p.swept.size() * sizeof p.swept[0] + p.thens.size() * sizeof p.thens[0] + p.words.size() * sizeof(U); }
-A first_guess(const CardPictures& p) { return std::max<A>(A(p.sheet_tiles) * 4, 4096); }
+A first_guess(const CardPictures& p) { return std::max<A>(A(p.sheet_tiles) * 8, 4096); }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   const NodeShape& n = nodes[0];
@@ -338,8 +338,8 @@ void record(RecordContext& c) {
     if (!s.size || asked[p.cards[k].card]) continue;  // a card's pieces have one light
     asked[p.cards[k].card] = true;
     push.sheet = k, push.card = p.cards[k].card;
-    if (pixels) e->dispatch(c.pipelines[c.template_index - Ask + 1], &push, sizeof push, s.across(), s.down(), CardPictures::kMoments);
-    else e->dispatch(c.pipelines[0], &push, sizeof push, (s.across() + 7) / 8, (s.down() + 7) / 8, CardPictures::kMoments);
+    if (pixels) e->dispatch(c.pipelines[c.template_index - Ask + 1], &push, sizeof push, s.across(), s.down(), s.moments);
+    else e->dispatch(c.pipelines[0], &push, sizeof push, (s.across() + 7) / 8, (s.down() + 7) / 8, s.moments);
   }
   e->end();
 }
