@@ -327,7 +327,7 @@ TEST(MirrorGpu, AThingHidesALampWhereTheMirrorShowsThatThing) {
   constexpr double kBox = -1, kPanel = -5;
   Picture of[2];
   for (const bool hides : {false, true}) {
-    Room room(false);
+    Room room;
     room.floor(.02);
     if (hides) room.block({0, -.1, kBox}, {.4, .5, .05}, {0, 0, 0}, 0, 1);
     const auto lamp = room.light(0, S::LightKind::Rectangle);
@@ -359,7 +359,7 @@ TEST(MirrorGpu, AThingHidesALampWhereTheMirrorShowsThatThing) {
   ASSERT_GT(behind, 300u);
   EXPECT_GT(open / beside, 100);
   EXPECT_LE(off / beside, 2);
-  EXPECT_LE(dark / behind, 3);
+  EXPECT_LE(dark / behind, 12) << "the box sends the sky's light on";
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
