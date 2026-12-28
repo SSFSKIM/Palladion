@@ -148,17 +148,21 @@ _AT_ONCE = {X.Op.Add: np.add, X.Op.Sub: np.subtract, X.Op.Mul: np.multiply, X.Op
 
 
 def _apart(a, b) -> np.ndarray:
-    """Where two results differ beyond rounding."""
-    return ~np.isclose(a, b, rtol=1e-7, atol=1e-7, equal_nan=True)
+    """Where two results differ beyond rounding: `np.isclose` within 1e-7, its NaN equal, written out as this is asked of each
+    member of a group."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    with np.errstate(all="ignore"):
+        return ~(np.isfinite(b) & (np.abs(a - b) <= 1e-7 + 1e-7 * np.abs(b)) | (a == b) | (a != a) & (b != b))
 
 
 class _Some:
     """An arbitrary number for each thing asked about, the same each time."""
 
     def __init__(self, seed: int):
-        self.rng, self.held = np.random.default_rng(seed), {}
+        self.rng, self.held, self.asked = np.random.default_rng(seed), {}, 0  # (how often it was)
 
     def __call__(self, key) -> float:
+        self.asked += 1
         if key not in self.held:
             self.held[key] = float(self.rng.uniform(.5, 2.))
         return self.held[key]
@@ -1206,9 +1210,15 @@ class Move:
                     i = (e.index - 1) % 3
                     start, since = ("start" if driven is None or e is driven[i] else "part", i), ("since", i)
                 return [v for _, some in tries for at in (0. if start is None else some(start),) for v in (at, at + some(since))]
-            i = starts.get(e.owner._key()) if e.op == X.Op.Read else None
-            return [v for _, some in tries for v in (self._stood(e, self.writer, some) if e.op == X.Op.Read and i is None else some(
-                ("start", i)) if i is not None else some.leaf(e),) * 2]
+            if e.op != X.Op.Read:
+                return [v for _, some in tries for v in (some.leaf(e),) * 2]
+            if (i := starts.get(e.owner._key())) is not None:
+                return [v for _, some in tries for v in (some(("start", i)),) * 2]
+            (_, one), *others = tries
+            asked, stood = one.asked, self._stood(e, self.writer, one)
+            if one.asked == asked:  # it is known where that stood, and no number was made up
+                return [stood] * (2 * len(tries))
+            return [v for v in (stood, *(self._stood(e, self.writer, some) for _, some in others)) for _ in range(2)]
 
         return np.array([p for p, _ in tries for _ in range(2)]), _Tries(leaf)
 
@@ -1437,6 +1447,7 @@ class _Before:
         self.copies, self.earlier = {}, False  # whether it is what played before that reads the copies
         # What the instant's edits share is asked and written once, by `earlier`: what was asked and written, by id, and the reads
         # that each clip was found to move.
+        self._live = {}  # id of an expression -> (it, whether it reads anything as it is at each moment)
         self._shared, self._why = {}, []  # (the clips found as a read was asked about last)
         self._clear: dict[int, set] = {}  # id(clip or None) -> what no step of the instant but that clip reaches
         self._solved = compiler.__dict__.get("_solved")
@@ -1602,18 +1613,33 @@ class _Before:
                 seen.add(key)
                 if self._changed(node, prop, but):
                     return True
-                if any(not x.captured and self._reaches(y, but, clear, seen) for x in self._sources(node, prop, key[2]) for y in self._stand_ins(x)):
+                if any(self._reaches(y, but, clear, seen) for x in self._sources(node, prop, key[2]) for y in self._stand_ins(x)):
                     return True
         return False
 
     def _sources(self, node, prop, drawing=None) -> list:
+        """What `node`'s `prop` is computed from as that is at each moment."""
         values = [] if prop == "geometry" else [*_components(self._base(node, prop))]
         if prop in ("geometry", "choice"):  # a glyph has the second alone
             values += N.outline_exprs(node, drawing)
         for c in node.clips(prop) if self.earlier else self.cuts.about(node, prop, self.interval):
             for v in () if self._elsewhere(c.interval) else (c.start, c.end, c.expr):
                 values += v if isinstance(v, tuple) else (v,)
-        return _read_targets([v for v in values if isinstance(v, X.Expr)])
+        return [r for r in _read_targets([v for v in values if isinstance(v, X.Expr) and self._any_live(v)]) if not r.captured]
+
+    def _any_live(self, e) -> bool:
+        """Whether `e` reads anything as it is at each moment. What many share is asked once."""
+        known, stack = self._live, [e]
+        while stack:
+            if id(x := stack[-1]) in known:
+                stack.pop()
+            elif not x.args or not x.has_time:
+                known[id(x)] = x, x.op == X.Op.Read and not x.owner.captured
+            elif todo := [a for a in x.args if id(a) not in known]:
+                stack.extend(todo)
+            else:
+                known[id(x)] = x, any(known[id(a)][1] for a in x.args)
+        return known[id(e)][1]
 
     def _base(self, node, prop):
         return self.now[id(node), prop][1] if (id(node), prop) in self.now else node.base(prop)
