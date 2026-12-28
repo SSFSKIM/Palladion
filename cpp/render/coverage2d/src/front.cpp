@@ -50,8 +50,8 @@ static_assert(sizeof(bin::FinePush) == FineLayout::size && offsetof(bin::FinePus
               offsetof(bin::FinePush, cover) == FineLayout::offset::cover);
 static_assert(bin::shaders::push::coverage2d_fold::g::size == FineLayout::size);
 
-enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Places, Made, Pixels, Tiles, Ids };
-constexpr U kOwn = Made + 1;  // slots of the member's own, by role
+enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Places, Made, Joined, Pixels, Tiles, Ids };
+constexpr U kOwn = Joined + 1;  // slots of the member's own, by role
 // Of a layer's node, whose overlay is its own too, after those: the pack pass's report as the host starts it, as the pass
 // writes it, and as the judge reads it.
 enum LayerSlot : U { LayerPixels, LayerTiles, ReportStart, PackReport, ReportFound, kLayerSlots,
@@ -129,8 +129,9 @@ const std::vector<Stage>& stages(bool folds) {
       {"coverage2d.pixels", CoverPixels, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read, both}, {Cover, ReadWrite}}},
       {"coverage2d.cover_deep", CoverDeep, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
       {"coverage2d.lay", LayTiles, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
-      {kMakePass, MakeForm, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Made, Write}}},
-      {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Made, Read}, {Ids, ReadWrite}}},
+      {kMakePass, MakeForm, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Made, Write}, {Joined, Write}}},
+      {"coverage2d.join", JoinTiles, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Joined, ReadWrite}}},
+      {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Made, Read}, {Joined, Read, both}, {Ids, ReadWrite}}},
       {"coverage2d.flat_ids", FlatIds, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read}, {Ids, ReadWrite}}},
   };
   static const std::vector<Stage> others = [] {
@@ -209,13 +210,13 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
              {"work"}, {"report"}, {"found", Bytes, Readback}};
-  if (folds) f.slots.insert(f.slots.end(), {{"cover"}, {"places"}, {"made paints"}});
+  if (folds) f.slots.insert(f.slots.end(), {{"cover"}, {"places"}, {"made paints"}, {"joined paints"}});
   // P0 clears what the passes add to, and each reads only what one before it
   // wrote. Neither slot holds a bump pool's header: their counts are proven.
   f.slots[Work].lifetime_local = f.slots[Report].lifetime_local = true;
-  if (folds) f.slots[Cover].lifetime_local = f.slots[Places].lifetime_local = f.slots[Made].lifetime_local = true;
+  if (folds) f.slots[Cover].lifetime_local = f.slots[Places].lifetime_local = f.slots[Made].lifetime_local = f.slots[Joined].lifetime_local = true;
   for (const Stage& s : stages(folds)) {
-    if ((s.kernel == FlatIds && !ids) || (s.kernel == MakeForm && !makes)) continue;
+    if ((s.kernel == FlatIds && !ids) || ((s.kernel == MakeForm || s.kernel == JoinTiles) && !makes)) continue;
     if (s.kernel == PicturePlaces) {
       f.passes.push_back(places_pass(pc.device_class, Draws, Places, shapes.front()));
       continue;
@@ -231,7 +232,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
     // On apple_tile a price says what the whole pass takes, which no cut would make less; none of these is long there.
     if (s.groups && !several && pc.device_class != gpu::DeviceClass::AppleTile) p.cut = CutAxis{s.groups, 1, std::nullopt};
     for (const Operand& x : s.operands) {
-      if ((x.role == Ids && !ids) || (x.role == Made && !makes)) continue;
+      if ((x.role == Ids && !ids) || ((x.role == Made || x.role == Joined) && !makes)) continue;
       p.uses.push_back({x.role < kOwn       ? SlotRef::own(x.role)
                         : layer || soft     ? SlotRef::own(layer_slot(x.role == Pixels ? LayerPixels : LayerTiles, folds))
                         : x.role == Pixels ? SlotRef::output(Port::Main, regions::OverlayPixels)
@@ -290,14 +291,18 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
 
 // How many of an upload's paints its node makes before the tiles are laid.
 U made_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Made] > kNothingMade ? u.bounds.made : 0; }
-// For a node without that pass. (`folds`: one that doesn't has another slot in that place.)
+// How many of its tiles have room to have what is even in them joined: all, or none.
+constexpr U kMostJoined = 1u << 17;
+uint64_t joined_bytes(U tiles) { return tiles && tiles <= kMostJoined ? 4ull * (J_LISTS + uint64_t(J_LISTED) * tiles + J_PROGRAMS(uint64_t(tiles)) + uint64_t(MADE_WORDS) * J_MOST_ROUGH(tiles)) : kNothingMade; }
+U joined_room(const Sizes& s, const Upload& u) { return u.folds && s.slots[Joined] > kNothingMade ? u.bounds.held : 0; }
+// For a node without those passes. (`folds`: one that doesn't has another slot in that place.)
 void make_nothing(const SizeContext& c, Sizes& s, bool folds) {
-  if (folds && std::ranges::none_of(c.fragment.passes, [](const PassTemplate& p) { return p.name == kMakePass; })) s.slots[Made] = kNothingMade;
+  if (folds && std::ranges::none_of(c.fragment.passes, [](const PassTemplate& p) { return p.name == kMakePass; })) s.slots[Made] = s.slots[Joined] = kNothingMade;
 }
 void front_sizes(const Upload& u, Sizes& s) {
   s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.table_words(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
              4ull * u.bounds.work_words, 4ull * u.bounds.report_words, 4 * K_WORDS};
-  if (u.folds) s.slots.insert(s.slots.end(), {4ull * u.bounds.cover_words, places_bytes(u.paints), std::max<uint64_t>(4ull * MADE_WORDS * u.bounds.made, kNothingMade)});
+  if (u.folds) s.slots.insert(s.slots.end(), {4ull * u.bounds.cover_words, places_bytes(u.paints), std::max<uint64_t>(4ull * MADE_WORDS * u.bounds.made, kNothingMade), joined_bytes(u.bounds.held)});
   s.counts = front_counts(u);
 }
 
@@ -349,7 +354,7 @@ Sizes layer_sizes(const SizeContext& c) {
     // reuse, of slots that are equal in bytes): so in powers of two, which hold all sizes in twice the largest.
     const bool folds = in->upload.folds;
     std::vector<U> scratch{Work, Report, layer_slot(LayerPixels, folds), layer_slot(LayerTiles, folds)};
-    if (folds) scratch.insert(scratch.end(), {Cover, Places, Made});
+    if (folds) scratch.insert(scratch.end(), {Cover, Places, Made, Joined});
     for (const U slot : scratch) s.slots[slot] = std::max(s.slots[slot], std::min(std::bit_ceil(s.slots[slot]), limit));
     if (const uint64_t largest = std::ranges::max(s.slots); largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -477,7 +482,7 @@ Sizes card_sizes(const SizeContext& c) {
     // As a part's own node: the frame's others take the same scratch after it.
     if (c.nodes.front()->kind->id == kPartsKind) {
       std::vector<U> scratch{Work, Report, layer_slot(LayerPixels, of.folds), layer_slot(LayerTiles, of.folds)};
-      if (of.folds) scratch.insert(scratch.end(), {Cover, Places, Made});
+      if (of.folds) scratch.insert(scratch.end(), {Cover, Places, Made, Joined});
       for (const U slot : scratch) s.slots[slot] = std::max(s.slots[slot], std::min(std::bit_ceil(s.slots[slot]), limit));
     }
     if (const uint64_t largest = std::ranges::max(s.slots); largest > limit)
@@ -801,7 +806,7 @@ U parts_word(U part, U parts) { return parts > 1 ? part << 1 | parts << 16 : 0; 
 // addresses by role, where the drawing's own bytes are; `cover`: the first of those in the cover's slot. `parts`: in how many
 // dispatches each list is drawn.
 void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, const std::array<U, Ids + 1>& use, const uint64_t (&at)[Ids + 1],
-               uint64_t cover, uint64_t products, U parts, bool exact, bool make) {
+               uint64_t cover, uint64_t products, U parts, bool exact, Kernel stage, uint64_t of_joined) {
   const Upload& u = d.upload;
   ComposePush p;
   p.tiles = p.words = at[Cover];
@@ -825,12 +830,24 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
       e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], cover + 12ull * args);
     }
   };
+  const U even = joined_room(c.sizes, u);
   const auto draw = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles, dispatch(k, args); };
   const auto from_the_end = [&](U k, U args, U list) { p.list = u.constants[C_COVER + V_LISTS] + 2 * ((list + 1) * tiles - 1), dispatch(k, args); };
   const auto of = [&](Kernel k) { return d.light ? card_kernel(CardLevels + (k - Edged), true) : U(k); };
   const U room = made_room(c.sizes, u);
-  if (make) {
+  static_assert(J_LEAN_MADE == V_MADE);
+  constexpr U lean[] = {J_LEAN, J_LEAN_MADE};  // the lists that `coverage_few` draws
+  const auto joins = [&] { p.products = at[Joined], p.begin = even; };
+  const auto as_before = [&] { p.products = products, p.begin = 0; };
+  if (stage == MakeForm) {
     for (U k = 0; k < MADE_CLASSES && room; ++k) p.list = u.constants[C_COVER + V_JOBS] + (2 + k) * room, dispatch(of(Kernel(MakeForm + k)), V_MAKE + k);
+    if (even) joins(), e.dispatch(c.pipelines[of(JoinStart)], &p, sizeof p, 1);
+    return;
+  }
+  if (stage == JoinTiles) {
+    joins();
+    for (const U k : lean)
+      if (even && (k != V_MADE || room)) draw(of(JoinTiles), k, k);
     return;
   }
   // First those of which one takes as long as many of the others, which then run beside it.
@@ -838,7 +855,23 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   const Kernel few = exact ? DrawnPaint : !ids && u.constants[C_BASE + 3] ? FewFlat : Few;
   const Kernel kinds[2 * V_KINDS] = {Edged, few, Many, DrawnPaint, few, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex, MadeComplex};
   for (U k = 0; k < 2 * V_KINDS; ++k)
-    if (k % V_KINDS != V_MADE || room) draw(of(kinds[k]), k, k);
+    if ((k % V_KINDS != V_MADE || room) && !(even && (k % V_KINDS == 1 || k % V_KINDS == V_MADE))) draw(of(kinds[k]), k, k);
+  if (even) {
+    const U base = p.base;
+    p.base &= ~(1u << 31);
+    const bool flat = u.constants[C_BASE + 3];
+    p.values = 0;  // each is one dispatch, of all parts
+    const auto listed = [&](Kernel k, U args, U first) { p.tiles = at[Joined], p.list = J_LISTS + first * even, e.dispatchIndirect(c.pipelines[of(k)], &p, sizeof p, use[Joined], of_joined + 12ull * args); };
+    joins(), listed(flat ? JoinedFlat : Joined_, 0, 0), listed(flat ? JoinedComplexFlat : JoinedComplex, 2, 5);
+    as_before(), listed(flat ? FewFlat : Few, 1, 2), listed(MadeComplex, 3, 2), listed(flat ? FewFlat : Few, 4, 0), listed(MadeComplex, 5, 0);
+    p.tiles = at[Cover], p.base = base;
+    if (ids) {  // whose the pixels are, which nothing joined says
+      p.base |= COMPOSE_NAMES;
+      for (const U k : lean)
+        if (k != V_MADE || room) draw(of(Few), k, k), draw(of(MadeComplex), k + V_KINDS, k + V_KINDS);
+      p.base = base;
+    }
+  }
   if (u.lit & FORM_SIMPLE) from_the_end(of(Lit), V_LIT, V_DRAWN);
   if (u.lit & FORM_BRUSH) from_the_end(of(Brush), V_BRUSH, V_DRAWN + V_KINDS);
   if (ids) draw(of(u.constants[C_ABOVE] || u.further || (u.lit & FORM_EVEN) ? DrawnPaint : Many), V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
@@ -941,9 +974,9 @@ void record(RecordContext& c, const Options& o) {
     const Upload& u = d.upload;
     std::array<U, Ids + 1> use{};
     uint64_t at[Ids + 1] = {}, own[Ids + 1] = {};
-    const bool ids = uses_slot(c.tmpl, SlotRef::output(Port::Ids)), made = uses_slot(c.tmpl, SlotRef::own(Made));
+    const bool ids = uses_slot(c.tmpl, SlotRef::output(Port::Ids)), made = uses_slot(c.tmpl, SlotRef::own(Joined));
     for (U k = 0; const Operand& x : s.operands) {  // what kept layers add comes after
-      if ((x.role == Ids && !ids) || (x.role == Made && !made)) continue;
+      if ((x.role == Ids && !ids) || ((x.role == Made || x.role == Joined) && !made)) continue;
       const U own_use = k++;
       if (c.uses[own_use].empty()) continue;
       const Role role = x.role;
@@ -954,8 +987,8 @@ void record(RecordContext& c, const Options& o) {
     }
     const auto parts_of = [&](Kernel k) { return o.front_parts ? *o.front_parts : c.device.deviceClass() == gpu::DeviceClass::AppleTile ? timed(k, u).parts : 1; };
     const U parts = parts_of(s.kernel);
-    if (s.kernel == Edged || s.kernel == MakeForm) {
-      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], parts, o.exact || soft, s.kernel == MakeForm);
+    if (s.kernel == Edged || s.kernel == MakeForm || s.kernel == JoinTiles) {
+      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], parts, o.exact || soft, s.kernel, own[Joined]);
       continue;
     }
     // (A card's step has no walk: drawn_cards.cpp.)
@@ -1102,7 +1135,7 @@ uint64_t front_from(const Options& o) {
 
 namespace {
 constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_flat", "coverage_many", "coverage_many_complex",
-                                    "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_creased", "coverage_creased_complex", "coverage_made_complex", "coverage_make_form", "coverage_make_brush", "coverage_make_paint", "coverage_make_image", "coverage_values"};
+                                    "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_creased", "coverage_creased_complex", "coverage_made_complex", "coverage_make_form", "coverage_make_brush", "coverage_make_paint", "coverage_make_image", "coverage_join_start", "coverage_join", "coverage_joined", "coverage_joined_flat", "coverage_joined_complex", "coverage_joined_complex_flat", "coverage_values"};
 static_assert(std::size(kLevels) == Values - Edged + 1 && 3 * V_ARGS <= V_MADE_COUNT);
 // The kernels that steps that fold have more.
 void add_folds(Implementation& i, const Options& o) {

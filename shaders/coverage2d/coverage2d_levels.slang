@@ -49,7 +49,7 @@ Points nobody() {
 }
 
 // The paints that a pass before made (paint_layout.h, MADE_BY): by number their tiles and rows, and their colours.
-uint* madeOf(uint number) { return g.tiles + (g.one + 2u * number); }
+uint* madeOf(uint number) { return g.words + (g.one + 2u * number); }
 bool isMade(uint entry) { return (entry & MADE_ENTRY) != 0u; }
 uint numberOf(uint entry) { return entry & (MADE_ENTRY - 1u); }
 Row madeRow(uint entry) { return rowOf(madeOf(numberOf(entry))[1]); }
@@ -225,6 +225,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool, let MADE
     let pair = g.tiles + pairOf<CREASED>(slot);
     const uint tile = pair[0];
     let record = g.words + pair[1];
+    if (MADE && (record[1] & 1u) == 0u) return;  // of a list of all tiles that aren't joined, one that has no such pixels
     const ComplexPixels pixels = ComplexPixels(record);
     const uint2 part = pixels.part(group.z);
     if (part.x >= part.y) return;
@@ -333,7 +334,7 @@ COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, true, true, false)
 COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, true, true, false, false)
 COVERAGE2D_LEVELS(coverage_creased, 256, levelsTile, true, true, true)
 COVERAGE2D_LEVELS(coverage_creased_complex, 32, levelsComplexTile, true, true, false, true)
-COVERAGE2D_LEVELS(coverage_made_complex, 32, levelsComplexTile, false, false, true, false)
+COVERAGE2D_LEVELS(coverage_made_complex, 32, levelsComplexTile, true, false, true, false)
 
 // The tiles that have one value each (H_VALUE): their draws are of one colour (EVEN_PAINT), and all cover. A lane a tile, whose
 // record it writes.
@@ -404,3 +405,4 @@ COVERAGE2D_MAKE(coverage_make_paint, MADE_PAINT)
 COVERAGE2D_MAKE(coverage_make_image, MADE_IMAGE)
 
 #include "coverage2d_lean.slang"
+#include "coverage2d_join.slang"
