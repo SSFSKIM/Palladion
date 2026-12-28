@@ -103,7 +103,7 @@ def _above_all(lamp) -> None:
     """One far away stands nowhere, and its direction is as the first picture has it: that of a layer that nothing else is in."""
     node = lamp.node
     if depth._layer(node) is None:
-        node.world, node.distance = (N.WorldLayer(T.SCENE_START, "world", False, False),), 1.0
+        node.world, node.world_choice, node.distance = (N.WorldLayer(T.SCENE_START, "world", False, False),), 1.0, 1.0
 
 
 def _burn(way, lamp, given: bool) -> None:

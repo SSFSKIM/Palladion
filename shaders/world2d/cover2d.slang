@@ -21,11 +21,11 @@ void coverLay(uint i : SV_DispatchThreadID) {
     g.copy[i] = alphaOf(uint2(first % across, first / across)) | alphaOf(uint2((first + 1u) % across, (first + 1u) / across)) << 16;
 }
 
-static const uint2 kLogs = uint2(g.tiles & 0xFFFFu, g.tiles >> 16);
+uint2 logs() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16); }
 uint meanOf(uint i, uint2 side) {
-    const uint2 c = uint2(i % side.x, i / side.x), two = select(kLogs >= g.reads, uint2(2u), uint2(1u));
-    const uint2 before = coverSide(kLogs, g.reads - 1u);
-    uint* from = g.copy + coverMeans(kLogs, g.reads - 1u);
+    const uint2 c = uint2(i % side.x, i / side.x), two = select(logs() >= g.reads, uint2(2u), uint2(1u));
+    const uint2 before = coverSide(logs(), g.reads - 1u);
+    uint* from = g.copy + coverMeans(logs(), g.reads - 1u);
     uint sum = 0u;
     for (uint y = 0u; y < two.y; ++y)
         for (uint x = 0u; x < two.x; ++x) {
@@ -38,9 +38,9 @@ uint meanOf(uint i, uint2 side) {
 uint endsOf(uint i, uint2 side) {
     const uint2 c = uint2(i % side.x, i / side.x);
     const bool own = g.reads == COVER_ENDS;
-    const uint2 each = own ? uint2(1u) << min(uint2(COVER_ENDS), kLogs) : select(kLogs >= g.reads, uint2(2u), uint2(1u));
-    const uint2 before = coverSide(kLogs, own ? 0u : g.reads - 1u);
-    uint* from = g.copy + (own ? 0u : coverEnds(kLogs, g.reads - 1u));
+    const uint2 each = own ? uint2(1u) << min(uint2(COVER_ENDS), logs()) : select(logs() >= g.reads, uint2(2u), uint2(1u));
+    const uint2 before = coverSide(logs(), own ? 0u : g.reads - 1u);
+    uint* from = g.copy + (own ? 0u : coverEnds(logs(), g.reads - 1u));
     uint low = 0xFFFFu, high = 0u;
     for (uint y = 0u; y < each.y; ++y)
         for (uint x = 0u; x < each.x; ++x) {
@@ -53,9 +53,9 @@ uint endsOf(uint i, uint2 side) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void coverHalve(uint i : SV_DispatchThreadID) {
-    const uint2 side = coverSide(kLogs, g.reads);
+    const uint2 side = coverSide(logs(), g.reads);
     const uint cells = side.x * side.y;
     if (i >= cells) return;
-    if ((i & 1u) == 0u) g.copy[coverMeans(kLogs, g.reads) + (i >> 1)] = meanOf(i, side) | (i + 1u < cells ? meanOf(i + 1u, side) << 16 : 0u);
-    if (g.reads >= COVER_ENDS) g.copy[coverEnds(kLogs, g.reads) + i] = endsOf(i, side);
+    if ((i & 1u) == 0u) g.copy[coverMeans(logs(), g.reads) + (i >> 1)] = meanOf(i, side) | (i + 1u < cells ? meanOf(i + 1u, side) << 16 : 0u);
+    if (g.reads >= COVER_ENDS) g.copy[coverEnds(logs(), g.reads) + i] = endsOf(i, side);
 }
