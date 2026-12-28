@@ -303,24 +303,20 @@ std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
 
 namespace {
 
-// The second view of a blurred frame is shown only where something moves, and the picture is there the mean of both views: what it
-// asks, other ways than the first, adds to what that has found. Were the two alike in number, the mean of 16 and 16 rays would be as
-// good as 32; with 6 it is as good as 17.
+// The second view of a blurred frame is shown only where something moves, and the picture is there the mean of both views but where
+// something has just come out from behind another. So what can share with nobody, a blade of grass or a thread, asks fewer ways in
+// it, other ones than in the first: the mean of 16 rays' answer and 6 others' is as good as 17 rays'. All else, on which a few rays
+// more or less would show, asks as much in either.
 bool is_second(const Node& n) { return form_of(n) == Form::Frame && n.params[kSecond].u != 0; }
-constexpr U kSecondStart = 64;  // after the first's, whose ways are four sets of 16
-Quality asked_of(const Node& n, Quality q) {
-  if (is_second(n)) q.shared = std::max(q.shared / 2, 1u), q.own = (3 * q.own + 7) / 8;
-  return q;
-}
+U lone_rays(const Node& n, U own) { return is_second(n) ? (3 * own + 7) / 8 : own; }
 
-Sizes sizes(const SizeContext& c, const Quality& all) {
+Sizes sizes(const SizeContext& c, const Quality& quality) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c), pixels = A(c.width) * c.height;
   try {
     const auto& view = view_of(c.frame);
     const Node& n = *c.nodes[0];
     const Form form = form_of(n);
-    const Quality quality = asked_of(n, all);
     const U margin = margin_of(n, c.width, view), by = form == Form::Moving ? now_by(n) : 1;
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
@@ -498,9 +494,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-void put_frame(const CpuContext& c, const Quality& all) {
+void put_frame(const CpuContext& c, const Quality& quality) {
   const Node& n = *c.nodes[0];
-  const Quality quality = asked_of(n, all);
   const auto& view = view_of(c.frame);
   const auto& d = *view.source;
   const Form form = form_of(n);
@@ -532,8 +527,9 @@ void put_frame(const CpuContext& c, const Quality& all) {
   // A veil's light counts by its opacity, and so does what is wrong with it.
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
   f.rays = opacity < .5f ? std::min(quality.shared, 2u) : quality.shared;
-  f.start = is_second(n) ? kSecondStart : 0;
   f.own = std::clamp(U(std::ceil(float(quality.own) * opacity)), std::min(4u, quality.own), quality.own);
+  f.lone = lone_rays(n, f.own);
+  if (is_second(n)) f.flags |= kSecondView;
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / kKeptWords) : U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   put_points(f);

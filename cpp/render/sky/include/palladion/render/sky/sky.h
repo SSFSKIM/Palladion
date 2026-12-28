@@ -99,8 +99,8 @@ class Lit {
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
-  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one, which is shown only
-  /// together with that one and asks fewer rays, other ones. `copies`: of a
+  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one, where
+  /// what can share its rays with nobody asks fewer, other ones: the picture is the mean of both. `copies`: of a
   /// frame with copies, the view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});
