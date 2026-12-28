@@ -739,6 +739,11 @@ std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::
 }
 
 ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
+  // The registry that names a request's epoch holds no world, and without rays nothing that quick light leaves out of it.
+  if (quick) {
+    const std::string text = name.hex() + " quick light";
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+  }
   if (!light) return name;
   const std::string text = name.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(light.codes)) + " or by samples " + std::to_string(light.samples);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});

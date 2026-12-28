@@ -1,5 +1,6 @@
 // A film's frames in the world as engine.world2d lays them, beside what the lens's own points see: a picture through one point of
 // the lens is sharp, and the camera's is their mean. A real film so has a picture to be judged by.
+// Its planes have the whole lens there, where the engine holds one back whose disc grows too fast or passes its cap (scene::plane_seen).
 //   pld-world2d-film PACKAGE DIR WIDTHxHEIGHT POINTS FRAME...
 //   pld-world2d-film PACKAGE - WIDTHxHEIGHT LAPS FRAME...
 // Each frame is drawn at one instant, its layers in the world alone: DIR/FRAME.ppm, and with POINTS over 0 DIR/FRAME-exact.ppm.
@@ -78,7 +79,7 @@ int run(int argc, char** argv) {
     const Frame whole = worker.describe(std::stoll(argv[k]), {times ? 16u : 1u, times ? 180u : 360u}, said, true);
     if (!whole) return std::fprintf(stderr, "%s\n", kit::messages(said).c_str()), 1;
     auto d = std::make_shared<scene::FrameDescription>(*whole);  // without what is done to the finished picture
-    d->effects.clear(), d->finish = nullptr;
+    d->effects.clear(), d->finish = nullptr, d->overlay.clear(), d->overlay_above = false;
     scene::seal(*d);
     const std::string to = std::string(argv[2]) + "/" + argv[k];
     stage.forget();
