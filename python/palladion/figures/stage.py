@@ -1239,35 +1239,44 @@ class Figure(Hands, Posable, SpaceHandle):
     def _sets_down(self, plain, takes, start, when) -> None:
         """What a hand lets go of stands on what is there: a place that is a little too high or too low for it to stand is mended, as `by` of the pose that brings it there. It stands as it stood where it was taken from, so far under its
         middle (`Held.under`); on a thing, a table or a saucer, that is on top of it. One that is let go in the air higher than that stays there: it is to fall."""
-        has, on_ = dict(self._in_hands(start, when)), lambda says, hand: next((c[1][1] for c, v in says.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), None)  # noqa: E731
-        A, b = self._stands_at()
-        size = float(np.linalg.norm(A[:, 0]))
+        c, since = self._controls, dict.fromkeys((h for h, of in self._in_hands(start, when).items() if of is not None), -1.0)
+        has, hands = dict(self._in_hands(start, when)), {*c.hands, *self.plain.chains}
         for t, hand, what in takes:
             of, has[hand] = has.get(hand), None if what is None else holding.holding(what.of)
             if what is not None:
+                since[hand] = t
                 if of is not has[hand] and not any(o is has[hand] for h, o in has.items() if h != hand) and not (has[hand].hands and has[hand].who_now()) and (tris := skin.of(what.of)) is not None:
-                    has[hand].under = tris.reshape(-1, 3) - np.asarray(has[hand].middle(), float)
+                    has[hand].under = tris.reshape(-1, 3) - np.asarray(goal_now(Goal(what.of)), float)
                 continue
-            brings = next((u for u in sorted(plain, reverse=True) if u <= t and any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("on", "tip", "aims") for c in plain[u])), None)
-            if of is None or (under := getattr(of, "under", None)) is None or hand not in self._controls.limbs or brings is None or (hand, t) in self._out_to:
+            brings = next((u for u in sorted(plain, reverse=True) if u <= t and any(k[0] == hand and isinstance(k[1], tuple) and k[1][0] in ("on", "tip", "aims") for k in plain[u])), None)
+            if of is None or getattr(of, "under", None) is None or hand not in hands or brings is None or {(hand, t), (hand, brings)} & self._out_to.keys():
                 continue
+            if any(o is of and h != hand and since[hand] < since.get(h, -1.0) for h, o in has.items()) or any(since[hand] < u <= t for u in self._by_others(of, when)):
+                continue  # another hand has it by now
             says = plain[brings]
-            goal = on_(says, hand)
-            if goal is None or isinstance(goal.at, str) or any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("tip", "aims") for c in says) or isinstance(goal.at, Follows) and (isinstance(goal.at.of, tuple | Part) or holding.held(goal.at.of) is of):
+            goal = next((k[1][1] for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == "on" and v > .5), None)
+            if goal is None or isinstance(goal.at, str) or any(k[0] == hand and isinstance(k[1], tuple) and k[1][0] in ("tip", "aims") for k in says):
                 continue
-            said = [says.get((hand, ("by", goal, i))) for i in range(3)]
-            at = np.asarray(goal_now(goal), float) + A @ [v or 0.0 for v in said]
-            half, arm = -float(under[:, 2].min()), size * self._arm_reach(hand)
-            top = at[2] - half + max(half, .12 * arm)
-            on = skin.of(goal.at.of) if isinstance(goal.at, Follows) and hasattr(goal.at.of, "get_center") else None
-            if on is not None and said[2] is None:
-                top = float(on[..., 2].max())
-            foot = under[under[:, 2] < -half + .1 * (float(np.ptp(under[:, 2])) + 1e-9)][:, :2]
+            on = goal.at.of if isinstance(goal.at, Follows) else None
+            if on is not None and (not hasattr(on, "get_center") or isinstance(on, Part) or holding.held(on) is of):
+                continue
+            with self._as_at(brings):
+                A = self._stands_at()[0]
+            said, arm = [says.get((hand, ("by", goal, i))) for i in range(3)], float(np.linalg.norm(A[:, 0])) * self._arm_reach(hand)
+            at, half = np.asarray(goal_now(goal), float) + A @ [v or 0.0 for v in said], -float(of.under[:, 2].min())
+            foot = of.under[of.under[:, 2] < -half + .1 * (float(np.ptp(of.under[:, 2])) + 1e-9)][:, :2]
             foot = foot[:: max(1, len(foot) // 48)]
-            below = [z for _, tris in self._others(of.thing()) if (z := skin.top_under(tris, at[:2] + np.concatenate([foot, .7 * foot]), top + 1e-6)) is not None]
-            if below and (gap := at[2] - half - max(below)) < .15 * arm or below and on is not None and said[2] is None:
-                says |= {(hand, ("by", goal, i)): (v or 0.0) - (gap / size if i == 2 else 0.0) for i, v in enumerate(said)}
-                says |= {c: 0.0 for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][:2] == ("half", goal)}
+            spots, bottom = at[:2] + np.concatenate([foot, .7 * foot]), at[2] - half
+            if on is not None and said[2] is None and (tris := skin.of(on)) is not None:  # on top of that thing, wherever that is by then
+                top = skin.top_under(tris, spots, math.inf)
+            else:
+                near = [z for tris in ([skin.of(on)] if on is not None else [tris for _, tris in self._others(of.thing())]) if tris is not None and (z := skin.top_under(tris, spots, bottom + max(half, .12 * arm))) is not None]
+                top = max(near, default=None)
+                top = None if top is None or bottom - top > .15 * arm else top
+            if top is not None:
+                goes = np.linalg.solve(A, (0.0, 0.0, top - bottom))  # as the figure's own ways are, which may lie or lean
+                says |= {(hand, ("by", goal, i)): (v or 0.0) + float(goes[i]) for i, v in enumerate(said)}
+                says |= {k: 0.0 for k in says if k[0] == hand and isinstance(k[1], tuple) and k[1][:2] == ("half", goal)}
 
     def _arm_reach(self, hand) -> float:
         """How long an arm or another limb is, in the figure's own space."""

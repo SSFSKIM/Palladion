@@ -2190,10 +2190,10 @@ class Figure:
                 for bone, R in shape.from_rest(shape.turns(how), told):
                     self._turn(out, bone, R)
 
-    def on_goals(self, keys, start=None, laden=None):
+    def on_goals(self, keys, start=None, laden=None, there=None):
         """A hand is on one thing at a time: a pose that names one has it on none of the others that the act names, and until it is said where a hand
         is, it is where the figure stands with it. On a place of the figure's own it is held as is usual there, its fingers too, unless the same pose says how; over
-        points of the scene it stays as it was told. `start`: what it does before the first of them. `laden`: whether a hand holds something at a second (`ways`)."""
+        points of the scene it stays as it was told. `start`: what it does before the first of them. `laden`: whether a hand holds something at a second, `there`: where a point of the figure is in the scene (`ways`)."""
         first = self.stands if start is None else start
         hold = dict.fromkeys(c for p in [first, *keys.values()] for c in p if isinstance(c[1], tuple) and c[1][0] in ("fingers", "palm", "with"))
         was = {}  # what each was on in the pose before
@@ -2219,7 +2219,7 @@ class Figure:
                     usual = [*(c for c in hold if c[0] == h), *((h, k) for k in ("turn", "nod", "tilt") if h in self._controls.hands and any((h, k) in q for q in (first, *keys.values())))] if any(isinstance(c[1][1].at, str) and p[c] for c in mine) else []
                     if h in self._controls.hands and not usual and any(p[c] for c in mine) and any((h, (k, 0)) in p for k in ("fingers", "palm")):  # how it is held there is said: no turn of before is on top
                         usual = [(h, k) for k in ("turn", "nod", "tilt") if any((h, k) in q for q in (first, *keys.values()))]
-                    if h in self._controls.hands and not any(c[0] == h and isinstance(c[1], tuple) and c[1][0] == "with" for c in p) and not (laden is not None and laden(h, t) and laden(h, t - 1e-3)) and self._at_other_work(was.get(h), next((c for c in mine if p[c]), None)):
+                    if h in self._controls.hands and not any(c[0] == h and isinstance(c[1], tuple) and c[1][0] == "with" for c in p) and not (laden is not None and laden(h, t) and laden(h, t - 1e-3)) and self._at_other_work(was.get(h), next((c for c in mine if p[c]), None), there or self._to_scene):
                         usual += [c for c in hold if c[0] == h and c[1][0] == "with" and c not in usual]  # what of it was put there is over with that place
                     shape = {}
                     to = next((c for c in mine if p[c] and isinstance(c[1][1].at, str) and c[1][1].at in self.card.places), None)
@@ -2229,15 +2229,15 @@ class Figure:
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **shape, **p._says}, p.of)
                     was[h] = next((c for c in mine if p[c]), None)
 
-    def _at_other_work(self, was, now) -> bool:
+    def _at_other_work(self, was, now, there) -> bool:
         """Whether a hand that was on the one goal is elsewhere on the other: at another thing or place, or at a point that is further off than one works about."""
         if was is None or now is None or was == now:
             return was != now
         a, b = was[1][1].at, now[1][1].at
         if not all(isinstance(p, tuple) for p in (a, b)):
             return not any(isinstance(p, Follows) and isinstance(p.of, tuple) for p in (a, b))  # a point that goes by values may be anywhere
-        arm, hand = (self.rig.bones[self.card.side(self.card.body[n], now[0].split(" ")[0])]["rest"][:3, 3] for n in ("arm", "hand"))
-        return float(numpy.linalg.norm(numpy.subtract(a, b))) > .4 * float(numpy.linalg.norm(hand - arm)) * numpy.linalg.det(self._to_own[0]) ** (-1 / 3)
+        arm, hand = (numpy.asarray(there(self.rig.bones[self.card.side(self.card.body[n], now[0].split(" ")[0])]["rest"][:3, 3], 0.0), float) for n in ("arm", "hand"))
+        return float(numpy.linalg.norm(numpy.subtract(a, b))) > .4 * float(numpy.linalg.norm(hand - arm))
 
     # -- acting ----------------------------------------------------------------------------
     def feels(self, plain: Mapping, begins: Mapping, start, *, within=None, overlap=None, push: float = 0.0) -> dict:
@@ -2266,7 +2266,7 @@ class Figure:
             keys = {t: Pose({c: v for c, v in p._says.items() if c[1] != ("hits",)}, p.of) for t, p in keys.items()}
         if off:
             keys = self._round(keys, start, begins or {}, place or self._place_now, there or self._to_scene, off)
-        self.on_goals(keys, start, laden)
+        self.on_goals(keys, start, laden, there)
         hands = self._controls.hands
         told = within is not None and (not isinstance(within, Mapping) or within.get("hands", WITHIN["hands"]) != WITHIN["hands"] or any(h in within for h in hands))
         said_of_head = within is not None and (not isinstance(within, Mapping) or "head" in within)

@@ -1,5 +1,5 @@
 """`python3 -m palladion.figures.audition rain`: whether a figure is ready to act, before anybody films it. It lists what its card and its files lack, tries what every
-film asks of it (each word of its face, limbs that go far, eyes that close), and writes two pages of pictures to look at. What it measures it measures by the figure's own
+film asks of it (each word of its face, limbs that go far, eyes that close), and writes pages of pictures to look at. What it measures it measures by the figure's own
 size, so that a mouse and an elephant are asked the same. `tools/figures/audition/scene.py` is the film that belongs to it."""
 import argparse
 import json
@@ -17,7 +17,8 @@ from .words import FACE, SIDED, WHOLE
 NEEDS = ("eyeBlink", "eyeWide", "eyeSquint", "browDown", "browInnerLift", "browOuterUp", "jawOpen", "mouthSmile", "mouthFrown", "mouthPucker", "mouthFunnel", "mouthStretch", "mouthPress", "mouthUpperUp",
          "mouthLowerDown", "mouthRollLower")
 BODY = ("hips", "chest", "neck", "head", "shoulder", "arm", "forearm", "hand", "leg", "shin", "foot")
-PLACES = ("mouth", "chin", "forehead", "left cheek", "right cheek", "chest", "belly", "left hip", "right hip", "nape")
+PLACES = ("mouth", "chin", "forehead", "left cheek", "right cheek", "left ear", "right ear", "chest", "belly", "left hip", "right hip", "nape")
+MOUTHS = ("mouth", "muzzle", "nose", "bill", "beak")
 DEAD = .004        # of the face's width: a word of the face that moves its skin by less is not seen
 LARGE = 30e6       # bytes of its files together
 TORN, SHUT = 2.6, .3  # how many times as long an edge becomes that is drawn out like gum, or as short as one that folds in
@@ -27,7 +28,7 @@ def bends(figure, s) -> dict:
     """Poses that go as far as films do; `s`: its height over that of a grown person."""
     if not figure._controls.hands:
         at_ground = {"looks down": {"gaze": (0, -1.2 * s, 0)}, "looks up and round": {"gaze": (2 * s, -.6 * s, 2 * s)}}
-        eats = {"eats": {"head": {"at": (0, float(figure.size[0][1]) - .12 * s, 0), "with": "mouth"}}} if "mouth" in figure.own_places and figure.chains else {}
+        eats = {"eats": {"head": {"at": (0, float(figure.size[0][1]) - .12 * s, 0), "with": mouth}}} if (mouth := next((n for n in MOUTHS if n in figure.own_places), None)) and figure.chains else {}
         return {"stands": {}, **at_ground, **eats, "low": {"hips": {"shift": (0, 0, -.12 * float(figure.size[1][2]))}}, "rises": {"chest": {"nod": .3}}, "turns": {"chest": {"turn": .35}, "head": {"turn": .5}},
                 **{w: {w: 1} for w in figure._controls.words}}
     p = lambda x, y, z: (x * s, y * s, z * s)  # noqa: E731
@@ -59,7 +60,7 @@ def lacks(figure) -> tuple[list, list]:
         may.append(f"its files are {size / 1e6:.0f} MB together, over {LARGE / 1e6:.0f}")
     if not figure.sees:
         must.append("no [eyes]: it looks at nothing")
-    if "mouth" not in figure.own_places:
+    if not any(n in figure.own_places for n in (("mouth",) if figure._controls.hands else MOUTHS)):
         must.append("no place `mouth`: nothing can be eaten, drunk or smelled")
     if not c.breath:
         must.append("no `breath`: it stands dead")
@@ -144,7 +145,7 @@ def eye_left_open(figure) -> float | None:
 
 
 def audition(name, out) -> dict:
-    """All of it, into a folder: `face.png`, `body.png`, `behind.png` and `says.json`. The page of numbers comes back."""
+    """All of it, into a folder: `face.png`, `body.png` and `behind.png`, `near.png` and `aside.png` (hands at its head), `hands.png`, and `says.json`. The page of numbers comes back."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     began = time.perf_counter()
@@ -179,6 +180,10 @@ def audition(name, out) -> dict:
         F.sheet(path=out / "face.png")
     for path, aside in (("body.png", .5), ("behind.png", 3.6)):
         F.sheet(poses, out / path, 5, 380, of="body", aside=aside, wide=1.5 * _tall(F) if F._controls.hands else None)
+    if F._controls.hands and "mouth" in F.own_places:
+        near = {f"at {n}": {"left hand": {"at": n}} for n in ("mouth", "chin", "left cheek", "left ear", "forehead", "nape") if n in F.own_places} | {"fingers at the mouth": {"left hand": {"at": "mouth", "with": "fingers"}}, "hushes": {"left hand": {"at": "mouth", "point": 1}}}
+        for path, aside in (("near.png", .4), ("aside.png", 1.4)):
+            F.sheet(near, out / path, 8, 240, of="face", wide=.42 * s, aside=aside)
     if F._controls.hands:
         up = {f"{side} hand": {"at": (x * s, -.42 * s, 1.15 * s), "palm": "in", "fingers": "up"} for side, x in (("right", -.2), ("left", .2))}
         F.sheet({n: {k: up[k] | ({} if not says else {says["hands"]: 1}) for k in up} for n, says in HANDS.items()}, out / "hands.png", 6, 300, of="right hand", wide=.42 * s, aside=.9)

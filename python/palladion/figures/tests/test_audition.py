@@ -114,3 +114,40 @@ def test_who_holds_out_a_thing_to_one_far_off_comes_half_of_the_rest(file):
     with pytest.warns(P.ReachWarning if hasattr(P, "ReachWarning") else UserWarning, match="further off than both their arms reach"):
         far = put(1.9)
     assert abs(far) < .12
+
+
+def test_what_is_taken_again_stands_on_another_height_and_on_a_saucer_that_is_held(file):
+    s, girl = P.Scene(fps=20), P.Figure(file, alive=0)
+    low, high = P.Box(.4, .4, .04).move_to((-.25, -.40, .88)), P.Box(.4, .4, .04).move_to((.25, -.40, 1.02))
+    cup, saucer = P.Box(.05, .05, .08).move_to((-.25, -.38, .94)), P.Box(.12, .12, .01).move_to((.2, -.38, 1.045))
+    s.add(girl, low, high, cup, saucer)
+    s.play(P.Act(girl, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"at": (.10, -.36, 1.10), "holds": None}}, 2.2: {R: {"at": "right side"}}}))
+    assert cup.get_center()[2] == pytest.approx(1.04 + .04, abs=4e-3)
+    s.play(P.Act(girl, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"at": (-.2, -.36, .96), "holds": None}}, 2.2: {R: {"at": "right side"}}}))
+    assert cup.get_center()[2] == pytest.approx(.90 + .04, abs=4e-3)
+    s.play(P.Act(girl, {.8: {L: {"at": saucer, "holds": saucer}}, 1.5: {L: {"at": (.05, -.36, 1.25)}}}))
+    s.play(P.Act(girl, {.8: {R: {"at": cup, "holds": cup}}, 1.8: {R: {"at": saucer, "holds": None}}}))
+    assert cup.get_center()[2] - saucer.get_center()[2] == pytest.approx(.005 + .04, abs=6e-3)
+
+
+def test_a_hand_that_gave_a_thing_away_stays_where_it_was_told(file):
+    s, girl = P.Scene(fps=20), P.Figure(file, alive=0)
+    table, cup = P.Box(1.2, .5, .04).move_to((0, -.45, .88)), P.Box(.06, .06, .10).move_to((-.1, -.35, .95))
+    s.add(girl, table, cup)
+    poses = {.8: {R: {"at": cup, "holds": cup}}, 1.5: {R: {"at": (0, -.35, .97)}}, 2.2: {L: {"at": cup, "holds": cup}}, 2.9: {L: {"at": (.15, -.35, 1.2)}, R: {"holds": None}}}
+    seen, sets = [], P.Figure._sets_down
+    girl._itself._sets_down = lambda plain, *a: (sets(girl._itself, plain, *a), seen.append({t: dict(p) for t, p in plain.items()}))[0]
+    s.play(P.Act(girl, poses))
+    assert not any(c[0] == R and isinstance(c[1], tuple) and c[1][0] == "by" and v for p in seen for c, v in p[1.5].items())
+
+
+@pytest.mark.parametrize("size", [.4, 2.0])
+def test_how_far_other_work_is_goes_by_the_figures_size_in_a_scene(file, size):
+    s, girl = P.Scene(fps=20), P.Figure(file, alive=0).scale(size, about_point=(0, 0, 0))
+    s.add(girl)
+    at = lambda x, z: tuple(size * v for v in (x, -.35, z))  # noqa: E731
+    act = P.Act(girl, {.6: {R: {"at": at(-.2, 1.0), "with": "fingers"}}, 1.2: {R: {"at": at(-.2, 1.1)}}})
+    s.play(act)
+    assert girl._itself._starts([])[R, ("with", "fingers")] == 1
+    s.play(P.Act(girl, {.8: {R: {"at": at(.1, 1.4)}}}))
+    assert not girl._itself._starts([]).get((R, ("with", "fingers")), 0)
