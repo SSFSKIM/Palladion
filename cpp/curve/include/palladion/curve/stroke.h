@@ -172,16 +172,15 @@ struct Contours {
     uint32_t end, curve;
     bool back;
   };
-  // A cubic as the path has it, and which part of it: number `index` of 2^depth equal ones by the parameter. A part's own points
-  // are rounded, which a zoom shows, so who draws it takes them after the last map.
+  // Its points, and what rounding them left out, which a zoom shows and whoever draws it adds after the last map: 0 unless `rests`.
   struct Curve {
     std::array<Point, 4> p;
     uint32_t chords;  // equal steps of the parameter that keep the side within the tolerance: two or more
-    uint32_t depth = 0, index = 0;
-    std::array<Point, 4> part() const;  // the part's points, each rounded once
+    std::array<Point, 4> rest{};
   };
   std::vector<Side> sides;
   std::vector<Curve> curves;
+  bool rests = false;
   float half = 0;
 };
 // stroke_outline of a path given by its arrays and the linear part (a, b, c, d) of its map, into

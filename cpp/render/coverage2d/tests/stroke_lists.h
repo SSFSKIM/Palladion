@@ -104,21 +104,6 @@ inline curve::Point chord_of_side(const SideCurve& q, float r, uint32_t n, uint3
   const float off = r - std::clamp((turns * (goes - r * turns)) * over_root(m * m), -1.f, 1.f);
   return {x.at - uy * off, y.at + ux * off};
 }
-// Part `index` of 2^depth equal ones of it.
-inline SideCurve part_of(const SideCurve& q, uint32_t depth, uint32_t index) {
-  if (depth == 0) return q;
-  const float w = std::ldexp(1.f, -int(depth)), s = float(index) * w, t = float(index + 1) * w;
-  const auto each = [&](float at, float c, float h, float g) {
-    const float e = h - c, a = (g - h) - e, b = e + e;
-    const auto leg = [&](float from, float to) {
-      const float u = c + (h - c) * from, v = h + (g - h) * from;
-      return w * (u + (v - u) * to);
-    };
-    return std::array{at + ((a * s + 1.5f * b) * s + 3.f * c) * s, leg(s, s), leg(s, t), leg(t, t)};
-  };
-  const auto x = each(q.on.x, q.leg[0].x, q.leg[1].x, q.leg[2].x), y = each(q.on.y, q.leg[0].y, q.leg[1].y, q.leg[2].y);
-  return {{x[0], y[0]}, {{{x[1], y[1]}, {x[2], y[2]}, {x[3], y[3]}}}};
-}
 // A stroke's outline in px, every side cut into its chords; but one that lies beyond an edge of a frame of width by height
 // (0: none), with its padding, is one chord.
 inline curve::Path cut_sides(const Outline& from, const LastMap& m, int width = 0, int height = 0) {
@@ -137,13 +122,19 @@ inline curve::Path cut_sides(const Outline& from, const LastMap& m, int width = 
       if (verb != curve::Verb::Line) throw std::logic_error("a side is no line");
       const auto& by = from.sides[side++];
       const auto& c = from.curves.at(by.curve);
-      SideCurve whole;
-      curve::Point last = whole.on = m.apply(c.p[by.back ? 3 : 0]);
-      for (size_t k = 1; k < 4; ++k) {
-        const curve::Point p = m.apply(c.p[by.back ? 3 - k : k]);
-        whole.leg[k - 1] = {p.x - last.x, p.y - last.y}, last = p;
+      SideCurve q;
+      const auto turned = [&](curve::Point a, curve::Point b) {  // from a to b
+        const float x = b.x - a.x, y = b.y - a.y;
+        return curve::Point{m.a * x + m.c * y, m.b * x + m.d * y};
+      };
+      for (size_t k = 0; k < 4; ++k) {
+        const auto of = [&](const std::array<curve::Point, 4>& p, size_t i) { return p[by.back ? 3 - i : i]; };
+        const curve::Point now = k ? turned(of(c.p, k - 1), of(c.p, k)) : m.apply(of(c.p, 0));
+        (k ? q.leg[k - 1] : q.on) = now;
+        if (!from.rests) continue;
+        const curve::Point more = k ? turned(of(c.rest, k - 1), of(c.rest, k)) : turned({}, of(c.rest, 0));
+        (k ? q.leg[k - 1] : q.on) = {now.x + more.x, now.y + more.y};
       }
-      const SideCurve q = part_of(whole, c.depth, by.back ? (1u << c.depth) - 1 - c.index : c.index);
       std::array<curve::Point, 4> hull{q.on};
       for (size_t k = 0; k < 3; ++k) hull[k + 1] = {hull[k].x + q.leg[k].x, hull[k].y + q.leg[k].y};
       const auto all = [&](auto&& of) { return std::ranges::all_of(hull, of); };

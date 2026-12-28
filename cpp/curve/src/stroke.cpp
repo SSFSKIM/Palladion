@@ -1176,6 +1176,9 @@ class Outline {
 enum class With { Lines, Quads, Sides };
 
 constexpr uint32_t kMostChords = 4000;  // of a side, for coverage2d_bin.slang's records
+// Times the tolerance, how long a piece may be: whoever cuts it does so in binary32 from one of its ends, and what is in view far
+// into a zoom would be lost beside a longer one.
+constexpr float kFarthest = 0x1p19f;
 
 // The pieces of a curve whose sides can be cut in equal steps of the parameter (Contours::curves).
 //
@@ -1188,15 +1191,14 @@ class Sides {
   Sides(double r, double tol) : r_(r), tol_(tol) {}
   struct Piece {
     V2 p[4];
-    double t0, t1;    // of the cubic, equal halves of halves of it. Its tangent there says how the piece goes: next to a hairpin the points tell too little
+    double t0, t1;    // of the cubic. Its tangent there says how the piece goes: next to a hairpin the points tell too little
     uint32_t chords;  // 1: a line; 0: cut it as CurveFlattener does
-    uint32_t depth;   // how often it was halved
   };
   // The cubic's pieces, in order, to `to`.
   void cut(const V2* q, std::vector<Piece>& to, double t0 = 0, double t1 = 1, int depth = 0) const {
     const V2 h[3] = {q[1] - q[0], q[2] - q[1], q[3] - q[2]}, way = q[3] - q[0];
     const double l = std::sqrt(dot(way, way)), least = std::min({dot(h[0], way), dot(h[1], way), dot(h[2], way)}) / l;
-    Piece out{{q[0], q[1], q[2], q[3]}, t0, t1, 0, uint32_t(depth)};
+    Piece out{{q[0], q[1], q[2], q[3]}, t0, t1, 0};
     int most = 6;
     if (least > 0x1p-12 * tol_) {  // false where l is 0
       const V2 a = h[1] - h[0], b = h[2] - h[1];
@@ -1206,6 +1208,7 @@ class Sides {
         const bool tight = r_ * turn > 1.35 * least;  // it may turn within .9 of its radius
         if (steps <= 1 && tight) return to.push_back(out);
         if (steps <= 1) out.chords = 1;
+        else if (l > kFarthest * tol_ && depth < 14) most = 14;
         else if (!tight && steps < kMostChords) out.chords = uint32_t(steps);
         else if (tight) most = 3;
       }
@@ -1274,7 +1277,7 @@ class Cubics {
       const I whole = __builtin_convertvector(steps < float(kMostChords) ? steps : steps * 0, I);
       const I up = whole - (__builtin_convertvector(whole, F) < steps);  // its ceiling
       const I wide = (r * d * ll <= 1.35f * g * g) & (steps < float(kMostChords));  // it doesn't turn within .9 of its radius
-      const I chords = easy & wide & (steps <= 1 ? up * 0 + 1 : up);
+      const I chords = easy & wide & (l <= kFarthest * tol) & (steps <= 1 ? up * 0 + 1 : up);
       std::memcpy(to->chords, &chords, sizeof chords);
       const F s = 1 / root(hx[0] * hx[0] + hy[0] * hy[0]), e = 1 / root(hx[2] * hx[2] + hy[2] * hy[2]);
       const F sx = hx[0] * s, sy = hy[0] * s, ex = hx[2] * e, ey = hy[2] * e;
@@ -1401,7 +1404,14 @@ void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& s
           }
           const V2 t = last ? t_in : CurveFlattener::sample(cubic, 4, p.t1).t_in;
           poly.v.push_back(Vertex{p.p[3], t, t, true, false, false, {}, uint32_t(out.curves.size() + 1)});
-          out.curves.push_back({{point(cubic[0]), point(cubic[1]), point(cubic[2]), point(cubic[3])}, p.chords, p.depth, uint32_t(p.t0 * double(1u << p.depth))});
+          auto& made = out.curves.emplace_back(Contours::Curve{{point(p.p[0]), point(p.p[1]), point(p.p[2]), point(p.p[3])}, p.chords});
+          double far = 0;
+          for (const V2 q : p.p) far = std::max({far, std::fabs(q.x), std::fabs(q.y)});
+          if (far > 0x1p16 * double(tolerance))  // nearer, the rounding is less than any eye can tell
+            for (size_t k = 0; k < 4; ++k) {
+              made.rest[k] = point(p.p[k] - v2(made.p[k]));
+              out.rests = out.rests || made.rest[k].x != 0 || made.rest[k].y != 0;
+            }
         }
         else lines(cp, n);
       }
@@ -1748,7 +1758,7 @@ const Contours& Stroker::Impl::make(std::span<const uint8_t> verbs, std::span<co
     points[i] = p;
   }
   if (!finite) throw std::invalid_argument("stroke_outline: invalid point");
-  out.points.clear(), out.controls.clear(), out.ends.clear(), out.sides.clear(), out.curves.clear();
+  out.points.clear(), out.controls.clear(), out.ends.clear(), out.sides.clear(), out.curves.clear(), out.rests = false;
   out.half = 0;
   stroke_marked(verbs, std::span<const Point>(points), closed, closing, style, tolerance, with, scratch, out);
   return out;
@@ -1758,19 +1768,6 @@ const Contours& Stroker::outline(std::span<const uint8_t> verbs, std::span<const
                                  const StrokeStyle& style, float tolerance) {
   return impl_->make(verbs, points, linear, closed, closing, style, tolerance, With::Quads);
 }
-std::array<Point, 4> Contours::Curve::part() const {
-  if (!depth) return p;
-  const double w = 1. / double(1u << depth), at[2] = {index * w, (index + 1) * w};
-  std::array<Point, 4> out;
-  for (int k = 0; k < 4; ++k) {  // by the polar form: at the first end 3 - k times, at the other k times
-    V2 q[4] = {v2(p[0]), v2(p[1]), v2(p[2]), v2(p[3])};
-    for (int j = 0; j < 3; ++j)
-      for (int i = 0; i < 3 - j; ++i) q[i] = q[i] + (q[i + 1] - q[i]) * at[j < k];
-    out[size_t(k)] = {float(q[0].x), float(q[0].y)};
-  }
-  return out;
-}
-
 const Contours& Stroker::sides(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
                                const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
                                const StrokeStyle& style, float tolerance) {

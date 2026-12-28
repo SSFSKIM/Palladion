@@ -59,6 +59,9 @@ float2 apply(uint db, float2 p) {
   return float2(asfloat(gDraws[db+2])*x + asfloat(gDraws[db+4])*y + asfloat(gDraws[db+8]),
                 asfloat(gDraws[db+3])*x + asfloat(gDraws[db+5])*y + asfloat(gDraws[db+9]));
 }
+float2 turned(uint db, float2 v) {  // a difference of two
+  return float2(asfloat(gDraws[db+2])*v.x + asfloat(gDraws[db+4])*v.y, asfloat(gDraws[db+3])*v.x + asfloat(gDraws[db+5])*v.y);
+}
 uint* path_of(uint db) { return pc.paths + gDraws[db+1]; }
 
 float fminp(float a, float b) { return (b < a) ? b : a; }  // std::min(a, b)
@@ -521,16 +524,22 @@ Side side_of(uint db, uint* path, uint vb) {
   Side s;
   uint* points = path+path[1];
   const uint from = path[vb+1], back = path[vb+2]&G2_SIDE_BACK, first = path[vb+2]&~G2_SIDE_BACK;
+  const uint rests = path[path[1]-2u];
   float2 q[4];
   [ForceUnroll] for (uint i=0; i<4u; ++i) {
     const uint p = 2u*(first+(back != 0u ? 3u-i : i));
-    q[i] = apply(db,float2(asfloat(points[p]),asfloat(points[p+1u])));
+    q[i] = float2(asfloat(points[p]),asfloat(points[p+1u]));
   }
-  SidesCurve whole;
-  whole.from = q[0];
-  [ForceUnroll] for (uint i=0; i<3u; ++i) whole.leg[i] = q[i+1u]-q[i];
-  const uint depth = G2_SIDE_DEPTH(path[vb]), index = G2_SIDE_INDEX(path[vb]);
-  s.curve = sides_part(whole,depth,back != 0u ? (1u<<depth)-1u-index : index);
+  s.curve.from = apply(db,q[0]);
+  [ForceUnroll] for (uint i=0; i<3u; ++i) s.curve.leg[i] = turned(db,q[i+1u]-q[i]);
+  if (rests != 0u) {
+    [ForceUnroll] for (uint i=0; i<4u; ++i) {
+      const uint p = 2u*(first+rests+(back != 0u ? 3u-i : i));
+      q[i] = float2(asfloat(points[p]),asfloat(points[p+1u]));
+    }
+    s.curve.from += turned(db,q[0]);
+    [ForceUnroll] for (uint i=0; i<3u; ++i) s.curve.leg[i] += turned(db,q[i+1u]-q[i]);
+  }
   s.from = apply(db,float2(asfloat(points[2u*from]),asfloat(points[2u*from+1u])));
   s.to = apply(db,float2(asfloat(points[2u*from+2u]),asfloat(points[2u*from+3u])));
   s.half_width = asfloat(path[path[1]-1u])*sides_scale(asfloat(gDraws[db+2]),asfloat(gDraws[db+3]));
@@ -559,7 +568,7 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
   uint chords = 1u, rev = 0u;
   if ((np&G2_SIDE) != 0u) {
     const Side s = side_of(db,path,vb);
-    if (!sides_away(s.curve,s.half_width,-1.0f,-1.0f,float(cU(C_WA)+1u),float(cU(C_HA)+1u))) chords = G2_SIDE_CHORDS(np);
+    if (!sides_away(s.curve,s.half_width,-1.0f,-1.0f,float(cU(C_WA)+1u),float(cU(C_HA)+1u))) chords = np>>8;
   } else if (np > 2u) {
     const Curve cp = points_of(db,path,vb,np);
     if (!outside_view(cp,np)) {

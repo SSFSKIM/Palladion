@@ -501,7 +501,12 @@ struct CpuExecutor::Impl {
       }
       if (stroke)  // a side lies within half the width of the hull of its curve, and an inner end a tolerance outside that
         for (const auto& c : stroke->curves) {
-          const auto box = sides_box(c, stroke->half);
+          std::array<float, 4> box{1e30f, 1e30f, -1e30f, -1e30f};
+          for (const curve::Point& p0 : c.p) {
+            const curve::Point p = fl::flushed(p0);
+            box = {std::min(box[0], p.x), std::min(box[1], p.y), std::max(box[2], p.x), std::max(box[3], p.y)};
+          }
+          box = sides_box(box, stroke->half);
           lx0 = std::min(lx0, box[0]), ly0 = std::min(ly0, box[1]), lx1 = std::max(lx1, box[2]), ly1 = std::max(ly1, box[3]);
         }
       const LastMap m = fl::flushed(map);

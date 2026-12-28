@@ -56,26 +56,13 @@ void put_points(const P* from, size_t count, U* to, U* box) {
   std::memcpy(box,v,sizeof v);
 }
 
-#define PLD_INLINE __attribute__((always_inline))
-// The cubic whose side a verb is, or the part of it that it goes along, and how far the kernels' rounding can move that
-// (Curves::loose).
-struct Along {
-  std::array<curve::Point,4> p;
-  float loose;
-};
-PLD_INLINE inline Along along(const U* points, const U* verb) {
-  curve::Contours::Curve c{{},0,G2_SIDE_DEPTH(verb[0]),G2_SIDE_INDEX(verb[0])};
-  std::memcpy(c.p.data(),points+2*size_t(verb[2]&~G2_SIDE_BACK),sizeof c.p);
-  if (!c.depth) return {c.p,0};
-  return {c.part(),part_loose(c)};
-}
-
 // The groups of a path's `verbs`, whose words are written, and how far it goes (PathWords): the
 // same sums in the same order whatever the processor's lanes.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpsabi"  // every function that takes lanes is inlined
 typedef float F8 __attribute__((vector_size(32)));
 typedef int32_t I8 __attribute__((vector_size(32)));
+#define PLD_INLINE __attribute__((always_inline))
 template <bool kSides>
 PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) {
   const U* v = words+G2_HEADER;
@@ -98,16 +85,14 @@ PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Grou
     const size_t all = std::min(N,verbs-at);
     alignas(32) U q[4][2*N];
     alignas(32) int32_t kind[N], cut[N];
-    float loose = 0;
     for (size_t i=0; i<N; ++i) {
       const U* one = v+G2_VERB_WORDS*std::min(i,all-1);  // past the last, the last again: it moves no box
       if (kSides) {
         cut[i] = 1;
         if (one[0]&G2_SIDE) {
-          kind[i] = 0, cut[i] = int32_t(G2_SIDE_CHORDS(one[0]));
-          const Along c = along(points,one);
-          for (size_t k=0; k<4; ++k) std::memcpy(q[k]+2*i,&c.p[k],8);
-          loose = std::max(loose,c.loose);
+          kind[i] = 0, cut[i] = int32_t(one[0]>>8);
+          const U* c = points+2*size_t(one[2]&~G2_SIDE_BACK);
+          for (size_t k=0; k<4; ++k) std::memcpy(q[k]+2*i,c+2*k,8);
           continue;
         }
       }
@@ -147,9 +132,8 @@ PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Grou
       }
       const F8 ax = x[0]-2*x[1]+x[2], ay = y[0]-2*y[1]+y[2], bx = x[1]-2*x[2]+x[3], by = y[1]-2*y[2]+y[3];
       // The kernels' own legs differ by what these points were rounded by, which counts where a leg is hardly longer.
-      const float off = rounding+loose;
-      const F8 way = __builtin_elementwise_sqrt(wx*wx+wy*wy), d = (__builtin_elementwise_sqrt(max(ax*ax+ay*ay,bx*bx+by*by))+2*off)*way;
-      const F8 least = min(min(along[0],along[1]),along[2])-3*off*way;
+      const F8 way = __builtin_elementwise_sqrt(wx*wx+wy*wy), d = (__builtin_elementwise_sqrt(max(ax*ax+ay*ay,bx*bx+by*by))+2*rounding)*way;
+      const F8 least = min(min(along[0],along[1]),along[2])-3*rounding*way;
       const I8 goes = side & (least > 0.f);
       const F8 turn = half*2*(goes ? min(d/(goes ? least : zero+1),zero+2) : zero+2);
       F8 n;
@@ -158,10 +142,10 @@ PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Grou
         std::memcpy(&c,cut,sizeof c);
         n = __builtin_convertvector(c,F8);
       }
-      const F8 longest = (3*__builtin_elementwise_sqrt(max(max(legs[0],legs[1]),legs[2]))+turn)/n+4*off;
+      const F8 longest = (3*__builtin_elementwise_sqrt(max(max(legs[0],legs[1]),legs[2]))+turn)/n+4*rounding;
       across = side ? longest*longest : across;
-      dx = side ? dx+turn+4*off : dx, dy = side ? dy+turn+4*off : dy;
-      const F8 grow = side ? zero+(half+off) : zero;
+      dx = side ? dx+turn+4*rounding : dx, dy = side ? dy+turn+4*rounding : dy;
+      const F8 grow = side ? zero+(half+rounding) : zero;
       x0 -= grow, y0 -= grow, x1 += grow, y1 += grow;
       count = sum_of(there ? n : zero);
     }
@@ -222,12 +206,14 @@ bool PathWords::curves(size_t block, Curves& c) const {
   };
   bool lines = true;
   for (size_t i=0; i<all; ++i, v+=G2_VERB_WORDS) {
-    c.chords[i] = 0, c.loose[i] = 0;
+    c.chords[i] = 0;
     if (v[0]&G2_SIDE) {
-      const Along a = along(points,v);
-      for (U j=0; j<4; ++j) c.x[j][i] = a.p[j].x, c.y[j][i] = a.p[j].y;
+      for (U j=0; j<4; ++j) {
+        const auto q = point((v[2]&~G2_SIDE_BACK)+j);
+        c.x[j][i] = q.x; c.y[j][i] = q.y;
+      }
       c.lines[i] = c.quads[i] = 0;
-      c.chords[i] = int32_t(G2_SIDE_CHORDS(v[0])), c.loose[i] = a.loose;
+      c.chords[i] = int32_t(v[0]>>8);
       lines = false;
       continue;
     }
@@ -248,7 +234,7 @@ bool PathWords::curves(size_t block, Curves& c) const {
   }
   for (size_t i=all; i<N; ++i) {
     for (U j=0; j<4; ++j) c.x[j][i] = c.y[j][i] = INFINITY;
-    c.lines[i] = c.quads[i] = c.chords[i] = 0, c.loose[i] = 0;
+    c.lines[i] = c.quads[i] = c.chords[i] = 0;
   }
   return lines;
 }
@@ -395,16 +381,13 @@ const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) 
   size_t all = n;  // points, those of the curves behind the outline's; where one goes on from another they share one
   curves_.clear();
   for (size_t k=0; k<src.curves.size(); ++k) {
-    if (k && src.curves[k].p == src.curves[k-1].p) {  // another part of it
-      curves_.push_back(curves_.back());
-      continue;
-    }
-    const bool on = k && src.curves[k].p[0] == src.curves[k-1].p[3];
+    const bool on = k && src.curves[k].p[0] == src.curves[k-1].p[3] && src.curves[k].rest[0] == src.curves[k-1].rest[3];
     curves_.push_back(U(all-on));
     all += on ? 3 : 4;
   }
-  if (all > (UINT32_MAX-G2_HEADER)/8) throw Refused{"P0 path offsets"};
-  Layout l = begin(name,n,all+1);
+  const U rests = src.rests ? U(all-n) : 0;  // as many again
+  if (all+rests > (UINT32_MAX-G2_HEADER)/8) throw Refused{"P0 path offsets"};
+  Layout l = begin(name,n,all+rests+1);
   U* w = l.words+G2_HEADER;
   U i = 0;
   auto side = src.sides.begin();
@@ -417,8 +400,8 @@ const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) 
     const U start = i;
     while (i+1 < end) {
       if (side != src.sides.end() && side->end == i+1) {
-        const auto& [cubic,chords,depth,index] = src.curves[side->curve];
-        verb(2|G2_SIDE|chords<<8|depth<<20|index<<23,i,curves_[side->curve]|(side->back ? G2_SIDE_BACK : 0));
+        const U chords = src.curves[side->curve].chords;
+        verb(2|G2_SIDE|chords<<8,i,curves_[side->curve]|(side->back ? G2_SIDE_BACK : 0));
         l.entry->path.chords = std::max(l.entry->path.chords,chords);
         ++i, ++side;
         continue;
@@ -432,20 +415,22 @@ const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) 
   }
   const size_t verbs = size_t(w-l.words-G2_HEADER)/G2_VERB_WORDS;
   l.words[0] = U(verbs);
-  if (!src.sides.empty()) *w++ = std::bit_cast<U>(src.half);
+  if (!src.sides.empty()) *w++ = rests, *w++ = std::bit_cast<U>(src.half);
   l.words[1] = U(w-l.words);
   put_points(src.points.data(),n,w,l.words+2);
   if (!src.sides.empty()) {
     float box[4], points[4];
     std::memcpy(box,l.words+2,sizeof box);
     for (size_t k=0; k<src.curves.size(); ++k) {
-      put_points(src.curves[k].p.data(),4,w+2*size_t(curves_[k]),reinterpret_cast<U*>(points));
-      const auto one = src.curves[k].depth ? sides_box(src.curves[k],src.half) : widened({points[0],points[1],points[2],points[3]},src.half,0);
+      U* to = w+2*size_t(curves_[k]);
+      put_points(src.curves[k].p.data(),4,to,reinterpret_cast<U*>(points));
+      const auto one = sides_box({points[0],points[1],points[2],points[3]},src.half);
+      if (rests) put_points(src.curves[k].rest.data(),4,to+2*size_t(rests),reinterpret_cast<U*>(points));
       for (size_t s : {0,1}) box[s] = std::min(box[s],one[s]), box[2+s] = std::max(box[2+s],one[2+s]);
     }
     std::memcpy(l.words+2,box,sizeof box);
   }
-  l.points = w+2*all;
+  l.points = w+2*(all+rests);
   return finish(l,verbs,U(src.ends.size()));
 }
 const PathEntry* Chunks::copy(const PathEntry& e) {

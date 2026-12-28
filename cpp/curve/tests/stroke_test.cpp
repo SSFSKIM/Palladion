@@ -1168,9 +1168,8 @@ TEST(StrokeSides, EachLiesBesideItsCubic) {
       ASSERT_TRUE(s.end > before && s.end > first && s.curve < made.curves.size()) << k;  // one after another, from a point of the contour
       before = s.end;
       const auto& c = made.curves[s.curve];
-      ASSERT_TRUE(c.chords > 1 && c.chords < 4096 && c.depth < 7 && c.index < 1u << c.depth && !made.controls[s.end] && !made.controls[s.end - 1]) << k;
-      const auto of = c.part();
-      const Point p[4] = {of[s.back ? 3 : 0], of[s.back ? 2 : 1], of[s.back ? 1 : 2], of[s.back ? 0 : 3]};
+      ASSERT_TRUE(c.chords > 1 && c.chords < 4096 && !made.controls[s.end] && !made.controls[s.end - 1]) << k;
+      const Point p[4] = {c.p[s.back ? 3 : 0], c.p[s.back ? 2 : 1], c.p[s.back ? 1 : 2], c.p[s.back ? 0 : 3]};
       for (const auto& [at, a, b] : {std::tuple{s.end - 1, p[0], p[1]}, {s.end, p[2], p[3]}}) {
         const Point on = at == s.end ? p[3] : p[0];
         const double x = double(b.x) - a.x, y = double(b.y) - a.y, l = std::hypot(x, y), h = made.half;

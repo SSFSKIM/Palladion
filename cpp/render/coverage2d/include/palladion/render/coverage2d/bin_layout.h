@@ -28,15 +28,12 @@
 #define G2_HEADER 6       // verbs, first point word, bounds x0 y0 x1 y1
 #define G2_CHORD_WORDS 3
 #define G2_VERB_WORDS 3   // points in verb incl start, start point index, first following point
-// Or a side of a stroke's cubic (stroke_sides.h): 2 | G2_SIDE | its chords << 8 | the part of the cubic that it goes along, number
-// `index` of 2^depth equal ones from its first point on: depth << 20 | index << 23; the point it starts from, which the one it
+// Or a side of a stroke's cubic (stroke_sides.h): 2 | G2_SIDE | its chords << 8, the point it starts from, which the one it
 // ends in follows, and the first of the cubic's four points, with G2_SIDE_BACK where it goes along them from the last on.
-// A path with sides has half the stroke's width in the word before its points.
+// A path with sides has two words before its points: how many points after one of a cubic's there is what rounding it left out
+// (0: it has none), and half the stroke's width.
 #define G2_SIDE 0x80u
 #define G2_SIDE_BACK 0x80000000u
-#define G2_SIDE_CHORDS(w) ((w) >> 8 & 4095u)
-#define G2_SIDE_DEPTH(w) ((w) >> 20 & 7u)
-#define G2_SIDE_INDEX(w) ((w) >> 23 & 63u)
 #define G2_GRID_BITS 10
 #define G2_GRID (1 << G2_GRID_BITS)
 #define G2_TILE_GRID_BITS (G2_GRID_BITS + 4)

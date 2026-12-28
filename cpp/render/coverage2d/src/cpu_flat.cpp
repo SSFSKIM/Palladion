@@ -137,13 +137,9 @@ void flatten_path(const scene::Path32& path, const Outline* stroke, const LastMa
   size_t side = 0;  // the next of the stroke's
   const auto cut = [&](const curve::Contours::Side& s, auto&& line) {
     const auto& c = stroke->curves[s.curve];
-    sides::SidesCurve whole;
-    Point at = whole.from = m.apply(flushed(c.p[s.back ? 3 : 0]));
-    for (size_t k = 1; k < 4; ++k) {
-      const Point to = m.apply(flushed(c.p[s.back ? 3 - k : k]));
-      whole.leg[k - 1] = {to.x - at.x, to.y - at.y}, at = to;
-    }
-    const sides::SidesCurve q = sides::sides_part(whole, c.depth, s.back ? (1u << c.depth) - 1 - c.index : c.index);
+    Point p[4], rest[4];
+    for (size_t k = 0; k < 4; ++k) p[k] = flushed(c.p[s.back ? 3 - k : k]), rest[k] = flushed(c.rest[s.back ? 3 - k : k]);
+    const sides::SidesCurve q = mapped(m, p, stroke->rests ? rest : nullptr);
     const float r = flush_denormal(stroke->half) * sides::sides_scale(m.a, m.b);
     if (sides::sides_away(q, r, view.x0, view.y0, view.x1, view.y1)) return;
     buf.resize(c.chords - 1);

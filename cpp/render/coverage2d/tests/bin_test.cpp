@@ -291,7 +291,8 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   const size_t first = c.words[1], verbs = c.words[0];
   EXPECT_TRUE(std::ranges::equal(made.words.subspan(6), c.words.subspan(6)));
   EXPECT_TRUE(std::ranges::equal(made.words.first(2), c.words.first(2)));
-  EXPECT_EQ(first, 6+3*verbs+1);
+  EXPECT_EQ(first, 6+3*verbs+2);
+  EXPECT_EQ(c.words[first-2], 0u);  // so near the origin nothing is lost by rounding
   EXPECT_EQ(real(c.words[first-1]), outline.half);
   EXPECT_EQ(c.sides, outline.sides.size());
   const auto point = [&](size_t i) { return curve::Point{real(c.words[first+2*i]), real(c.words[first+2*i+1])}; };
@@ -301,17 +302,14 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
     if (!(v[0]&G2_SIDE)) continue;
     const auto& s = outline.sides.at(side++);
     const auto& cubic = outline.curves[s.curve];
-    EXPECT_EQ(v[0], 2u|G2_SIDE|cubic.chords<<8|cubic.depth<<20|cubic.index<<23);
-    EXPECT_EQ(G2_SIDE_CHORDS(v[0]), cubic.chords);
-    EXPECT_EQ(G2_SIDE_DEPTH(v[0]), cubic.depth);
-    EXPECT_EQ(G2_SIDE_INDEX(v[0]), cubic.index);
+    EXPECT_EQ(v[0], 2u|G2_SIDE|cubic.chords<<8);
     EXPECT_EQ(v[1]+1, s.end);
     EXPECT_EQ((v[2]&G2_SIDE_BACK) != 0, s.back);
     for (size_t k = 0; k < 4; ++k) {
       const auto p = point((v[2]&~G2_SIDE_BACK)+k);
       EXPECT_EQ(p, cubic.p[k]);
-      EXPECT_LE(real(c.words[2]), cubic.part()[k].x-outline.half);
-      EXPECT_GE(real(c.words[5]), cubic.part()[k].y+outline.half);
+      EXPECT_LE(real(c.words[2]), p.x-outline.half);
+      EXPECT_GE(real(c.words[5]), p.y+outline.half);
     }
     EXPECT_LE(cubic.chords, c.chords);
   }
@@ -456,11 +454,12 @@ TEST(Bin, ASideLiesWithinItsBoundsFarIntoAZoom) {
   constexpr float px = 10;  // a unit, in a frame of 640 px
   for (const double zoom : {1., 100., 1000., 10000., 30000.}) {
     SCOPED_TRACE(zoom);
-    size_t sides = 0, parts = 0, out = 0;
+    size_t sides = 0, rests = 0, out = 0;
     for (int i = 0; i < 150; ++i) {
       std::vector<Draw2> draws;
       for (int k = 0; k < 12; ++k) {
-        const double size = std::exp2(in(1, 9)), ox = in(-1000, 1000), oy = in(-1000, 1000);
+        // One in three is as large in its own space however far the zoom.
+        const double size = std::exp2(in(1, 9))*(k%3 ? 1 : zoom), ox = in(-1000, 1000), oy = in(-1000, 1000);
         std::vector<uint8_t> verbs{0};
         std::vector<Vec2> points{{float(ox), float(oy)}};
         double x = ox, y = oy, heading = in(0, 6.28);
@@ -481,8 +480,8 @@ TEST(Bin, ASideLiesWithinItsBoundsFarIntoAZoom) {
       const auto lanes = build(*f, 0, 640, 640), each = build(*f, 0, 640, 640, {}, kCurveTolerance, nullptr, false);
       EXPECT_EQ(lanes.refusal, each.refusal);
       const auto &a = lanes.bounds, &b = each.bounds;
-      for (const auto of : {&Bounds::chords, &Bounds::max_chords, &Bounds::steps, &Bounds::row_visits, &Bounds::incidences, &Bounds::max_tile_segments,
-                            &Bounds::max_path_segments, &Bounds::max_row_visits, &Bounds::max_incidences}) EXPECT_GE(a.*of, b.*of);
+      for (const auto of : {&Bounds::chords, &Bounds::max_chords, &Bounds::steps, &Bounds::row_visits, &Bounds::incidences, &Bounds::max_row_visits,
+                            &Bounds::max_incidences}) EXPECT_GE(a.*of, b.*of);  // of a tile's segments a side by itself may count two more in each quarter
 
       Chunks chunks;
       const auto view = view_of(640, 640, kCurveTolerance);
@@ -493,7 +492,7 @@ TEST(Bin, ASideLiesWithinItsBoundsFarIntoAZoom) {
         append_name(plan.key, name);
         const auto cut = build_sides(plan.key, *d.geometry.path);
         curve::Contours same = contours_of(cut.path);
-        same.sides = cut.sides, same.curves = cut.curves, same.half = cut.half;
+        same.sides = cut.sides, same.curves = cut.curves, same.half = cut.half, same.rests = cut.rests;
         const PathWords& p = chunks.pack({name_hash(name), name}, same)->path;
         for (uint32_t v = 0; v < p.words[0]; ++v) {
           const uint32_t* w = p.words.data()+G2_HEADER+G2_VERB_WORDS*v;
@@ -519,12 +518,13 @@ TEST(Bin, ASideLiesWithinItsBoundsFarIntoAZoom) {
             ASSERT_LE(std::hypot(dx, dy), reach+2*kCurveTolerance) << j << " of " << n;
             last = q;
           }
-          ++sides, parts += G2_SIDE_DEPTH(w[0]) > 0;
+          ++sides, rests += p.words[p.words[1]-2] != 0;
         }
       }
     }
-    std::printf("zoom %g: %zu sides, %zu of parts; %zu out of view or refused\n", zoom, sides, parts, out);
-    EXPECT_GT(parts, 100u);
+    std::printf("zoom %g: %zu sides, %zu with what rounding left out; %zu out of view or refused\n", zoom, sides, rests, out);
+    EXPECT_GT(sides, 1000u);
+    if (zoom > 1) EXPECT_GT(rests, 1000u);
   }
 }
 

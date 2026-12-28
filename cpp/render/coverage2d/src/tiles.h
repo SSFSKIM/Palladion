@@ -1,6 +1,7 @@
 // The host's arithmetic of the front passes' bounds: counts that saturate, and the tiles that a box can lie in.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 
@@ -79,8 +80,12 @@ struct Side {
   Point from, to;
   float half;
   U chords;
-  float whole;  // the largest coordinate of a cubic of which this is a part, which is rounded by it; else 0
-  float ends;   // how far `from` and `to` lie from where they should: they were rounded before the last map
+  float ends;  // how far `from` and `to` lie from where they should: they were rounded before the last map
+  std::array<Point,4> points() const {
+    std::array<Point,4> q{curve.from};
+    for (int k=0; k<3; ++k) q[k+1] = {q[k].x+curve.leg[k].x,q[k].y+curve.leg[k].y};
+    return q;
+  }
 };
 Side side_of(const PathWords&, const LastMap&, const U* verb);
 // `longest` and the differences of points are then the side's: no chord goes farther than three of those over the chords.

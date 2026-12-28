@@ -33,8 +33,7 @@ struct PathWords {
   struct alignas(32) Curves {
     float x[4][kLanes], y[4][kLanes];
     int32_t lines[kLanes], quads[kLanes];  // -1 or 0
-    int32_t chords[kLanes];                // of a side (G2_SIDE), whose points are its cubic's, or its part's; else 0
-    float loose[kLanes];                   // how far the kernels' rounding can move such a part, over the map's scale
+    int32_t chords[kLanes];                // of a side (G2_SIDE), whose points are its cubic's; else 0
   };
   struct alignas(32) Groups {
     float x[kLanes], y[kLanes], w[kLanes], h[kLanes], reach[kLanes], count[kLanes], bent[kLanes], sum[kLanes], most[kLanes], roots[kLanes];

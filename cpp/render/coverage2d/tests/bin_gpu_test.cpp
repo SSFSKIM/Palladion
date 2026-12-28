@@ -428,14 +428,16 @@ TEST(Front, Fixtures) {
     check(320,320,{b});
   }
   // Strokes whose sides the kernels cut: of every bend, width, cap and join, some of them partly or wholly out of view, turned
-  // and grown, and a few that go on far beyond it. The last are as large on the screen far into a zoom, away from the origin.
+  // and grown, and a few that go on far beyond it. Then as large on the screen far into a zoom, away from the origin; and at
+  // last curves of up to half a million px, large beside what the zoom shows of them.
   std::mt19937 random(11);
   const auto in = [&](double from, double to) { return float(from + (to-from)*double(random())/4294967296.); };
-  for (int frame_ = 0; frame_ < 90; ++frame_) {
-    const float zoom = frame_ < 60 ? 1 : frame_ < 70 ? 100 : frame_ < 80 ? 1000 : 10000;
+  for (int frame_ = 0; frame_ < 110; ++frame_) {
+    const bool large = frame_ >= 90;
+    const float zoom = frame_ < 60 ? 1 : large ? (frame_ < 100 ? 100 : 400) : frame_ < 70 ? 100 : frame_ < 80 ? 1000 : 10000;
     std::vector<Draw2> draws;
     for (int k = 0; k < 9; ++k) {
-      const float size = std::exp2(in(1,frame_%10 == 9 ? 14 : 9)), bend = std::exp2(in(-4,1));
+      const float size = std::exp2(in(1,large ? 7 : frame_%10 == 9 ? 14 : 9)), bend = std::exp2(in(-4,1));
       curve::Path path;
       curve::Point at{in(-200,200),in(-200,200)};
       float heading = in(0,6.28);
@@ -444,8 +446,8 @@ TEST(Front, Fixtures) {
         at = {at.x+.3f*size*std::cos(heading),at.y+.3f*size*std::sin(heading)};
         return at;
       };
-      const curve::Point place = frame_ < 60 ? curve::Point{} : curve::Point{in(-1000,1000),in(-1000,1000)};
-      const auto far = [&](curve::Point q) { return curve::Point{place.x+q.x/zoom,place.y+q.y/zoom}; };
+      const curve::Point place = frame_ < 60 ? curve::Point{} : large ? at : curve::Point{in(-1000,1000),in(-1000,1000)};
+      const auto far = [&](curve::Point q) { return large ? q : curve::Point{place.x+q.x/zoom,place.y+q.y/zoom}; };
       path.move_to(far(at));
       for (int n = int(in(1,6)); n > 0; --n) {
         const auto a = step(n%3 ? 0 : 2), b = step(bend), c = step(bend);

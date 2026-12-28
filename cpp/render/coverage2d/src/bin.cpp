@@ -84,7 +84,8 @@ struct Near {
 struct Limits {
   float outer[4], view[4], tol;  // the view ends within the last tiles
   Rect clip;
-  float half = 0, over = 0, scale = 0;  // of a path with sides, half its width in px, the tolerance with what rounding moves its curves' points and its ends by, and the map's scale
+  // Of a path with sides, half its width in px, and the tolerance with what rounding moves its curves' points and its ends by.
+  float half = 0, over = 0;
 };
 using Bound = Easy (*)(const PathWords::Curves&, const LastMap&, const Limits&);
 using Bound8Groups = Near (*)(const PathWords::Groups&, const LastMap&, float scale, const Limits&);
@@ -115,12 +116,8 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
   I8 cut;  // a side's chords
   std::memcpy(&cut,c.chords,sizeof cut);
   const I8 side = cut > 0;
-  F8 over = 0*x0+l.over;
   if (kSides) {
-    F8 loose;
-    std::memcpy(&loose,c.loose,sizeof loose);
-    over += loose*l.scale;
-    const F8 grow = side ? l.half+over : 0*x0;
+    const F8 grow = side ? 0*x0+(l.half+l.over) : 0*x0;
     x0 -= grow, y0 -= grow, x1 += grow, y1 += grow;
   }
   const F8 mag = PLD_MAX(PLD_MAX(__builtin_elementwise_abs(x0),__builtin_elementwise_abs(y0)),
@@ -154,7 +151,7 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
   // the fewest chords the kernel takes: so many lines of the grid at most lie in its reach. A curve
   // out of view is one chord there; one that is nearly so counts as such.
   const F8 degree = line ? one : quad ? one+one : one+one+one;
-  const F8 near = margin+2*over;
+  const F8 near = margin+2*l.over;
   const I8 away = (x1-near < l.view[0]) | (x0+near > l.view[2]) | (y1-near < l.view[1]) | (y0+near > l.view[3]);
   F8 least = PLD_MAX(one,line | away ? one : __builtin_elementwise_sqrt(PLD_MAX(d-off,zero)/l.tol)*(1-0x1p-20f));
   F8 beside = zero;  // how much farther than its curve's a side's chord goes, by its turns (measure of a Side)
@@ -162,9 +159,10 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
     least = side ? (away ? one : __builtin_convertvector(cut,F8)) : least;
     const F8 wx = x[3]-x[0], wy = y[3]-y[0];
     const auto along = [&](int k) PLD_BIN_TARGET { return (x[k+1]-x[k])*wx+(y[k+1]-y[k])*wy; };
-    const F8 off = over-l.tol, w = __builtin_elementwise_sqrt(wx*wx+wy*wy);  // these points were rounded, as in paths.cpp
+    const float off = l.over-l.tol;
+    const F8 w = __builtin_elementwise_sqrt(wx*wx+wy*wy);  // these points were rounded, as in paths.cpp
     const F8 way = PLD_MIN(PLD_MIN(along(0),along(1)),along(2))-3*off*w, turn = (__builtin_elementwise_sqrt(PLD_MAX(first,second))+2*off)*w/(way > 0.f ? way : one);
-    beside = side ? (2*l.half*PLD_MIN(way > 0.f ? turn : one+one,one+one)*(1+0x1p-10f)/least+2*over)*(1/16.f) : zero;
+    beside = side ? (2*l.half*PLD_MIN(way > 0.f ? turn : one+one,one+one)*(1+0x1p-10f)/least+2*l.over)*(1/16.f) : zero;
   }
   const auto leg = [&](const F8* v) PLD_BIN_TARGET {
     return PLD_MAX(__builtin_elementwise_abs(v[1]-v[0]),PLD_MAX(__builtin_elementwise_abs(v[2]-v[1]),__builtin_elementwise_abs(v[3]-v[2])));
@@ -339,7 +337,7 @@ struct Summary {
     segments.insert(r,n);
     if (clip) clips.insert(r,1);
   }
-  // `side`: it is this, and no point is read.
+  // `side`: it is this, and the points are its curve's.
   void verb(const Point* q, int n, Rect candidate, U& drawPieces, const Side* side = nullptr) {
     const Measured v_ = side ? measure(*side,reach) : measure(q,n,reach);
     if (v_.away) {
@@ -437,7 +435,7 @@ struct Summary {
             part_of.x0 = std::min(part_of.x0,p[i].x); part_of.x1 = std::max(part_of.x1,p[i].x);
             part_of.y0 = std::min(part_of.y0,p[i].y); part_of.y1 = std::max(part_of.y1,p[i].y);
           }
-          meet(tiles(part_of,margin+longest+1.01f*tol+(side ? side->half : 0),span),part);
+          meet(tiles(part_of,margin+longest+1.01f*tol+(side ? side->half+side->ends : 0),span),part);
         }
       }
     } else meet(span,here);
@@ -477,7 +475,7 @@ struct Summary {
       auto* v = w.data()+G2_HEADER+i*G2_VERB_WORDS;
       if (v[0]&G2_SIDE) {
         const Side side = side_of(path,m,v);
-        return verb(&side.from,4,r,drawPieces,&side);
+        return verb(side.points().data(),4,r,drawPieces,&side);
       }
       Point q[4]{point(v[1])};
       for (U j=1; j<v[0]; ++j) q[j] = point(v[2]+j-1);
@@ -491,7 +489,7 @@ struct Summary {
     // The most the map lengthens anything.
     const float scale = .5f*(std::hypot(m.a+m.d,m.b-m.c)+std::hypot(m.a-m.d,m.b+m.c))*(1+0x1p-18f);
     const Limits limits{{outer.x0,outer.y0,outer.x1,outer.y1},{view.x0,view.y0,view.x1,view.y1},tol,r,
-                        path.sides ? real(w[w[1]-1])*scale : 0,path.sides ? tol+2*path.rounding()*scale : 0,scale};
+                        path.sides ? real(w[w[1]-1])*scale : 0,path.sides ? tol+2*path.rounding()*scale : 0};
     const Bound curves = path.sides ? eight.sides : eight.curves;
     Wide sum = 0, visits = 0, met = 0;
     U most = 0, mostVisits = 0, mostMet = 0;

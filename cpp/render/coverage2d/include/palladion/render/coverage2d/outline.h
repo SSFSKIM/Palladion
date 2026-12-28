@@ -31,6 +31,7 @@
 
 #include "palladion/curve/stroke.h"
 #include "palladion/render/coverage2d/last_map.h"
+#include "palladion/render/coverage2d/stroke_sides.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::coverage2d {
@@ -81,18 +82,27 @@ struct Outline {
   std::vector<curve::Contours::Side> sides;  // by the point of `path` that each ends in
   std::vector<curve::Contours::Curve> curves;
   float half = 0;
+  bool rests = false;
 };
 Outline build_sides(const OutlineKey& key, const scene::Path32& path);
-// How far rounding can move a part of a cubic that the executors take from the whole one after the last map, over the map's
-// scale: fewer than sixteen operations on what is no larger than that. 0 for a whole one, whose points alone are mapped.
-float part_loose(const curve::Contours::Curve&);
-// The box (x0, y0, x1, y1), in the outline's space, of both sides of a curve and of their ends as they were rounded. Of what
-// is cut from them all but a tolerance lies in it.
-std::array<float, 4> sides_box(const curve::Contours::Curve&, float half);
-// That, from the box of the curve's points and its part_loose.
-inline std::array<float, 4> widened(const std::array<float, 4>& box, float half, float loose) {
-  const float most = std::max({std::fabs(box[0]), std::fabs(box[1]), std::fabs(box[2]), std::fabs(box[3])});
-  const float grow = half + 0x1p-22f * (most + half) + loose;
+// A side's curve in px, from the cubic's points in the side's order and what rounding them left out (null: nothing).
+inline sides::SidesCurve mapped(const LastMap& m, const curve::Point* p, const curve::Point* rest) {
+  const auto leg = [&](const curve::Point* q, int k) { return m.turned({q[k + 1].x - q[k].x, q[k + 1].y - q[k].y}); };
+  sides::SidesCurve q{m.apply(p[0]), {leg(p, 0), leg(p, 1), leg(p, 2)}};
+  if (!rest) return q;
+  const curve::Point r = m.turned(rest[0]);
+  q.from = {q.from.x + r.x, q.from.y + r.y};
+  for (int k = 0; k < 3; ++k) {
+    const curve::Point l = leg(rest, k);
+    q.leg[k] = {q.leg[k].x + l.x, q.leg[k].y + l.y};
+  }
+  return q;
+}
+
+// The box (x0, y0, x1, y1) of the cubics' points, grown by half a stroke's width and what rounding moves them and the sides'
+// ends by: what is cut from the sides lies in it but for a tolerance.
+inline std::array<float, 4> sides_box(const std::array<float, 4>& box, float half) {
+  const float grow = half + 0x1p-22f * (std::max({std::fabs(box[0]), std::fabs(box[1]), std::fabs(box[2]), std::fabs(box[3])}) + half);
   return {box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow};
 }
 
