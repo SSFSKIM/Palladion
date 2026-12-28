@@ -293,6 +293,7 @@ class PropertyId(object):
     Slack = 98
     Heat = 99
     Outward = 100
+    ContrastColor = 101
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -9339,7 +9340,7 @@ def CreateSkyCap(builder, direction_x, direction_y, direction_z, halfAngle, leve
 
 
 # What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
+# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette and ContrastColor, and it
 # states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 # under the root of all; it holds nothing (FINISH_INVALID).
 #
@@ -27403,8 +27404,15 @@ class FinishSection(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # FinishSection
+    def ContrastColor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 1.0
+
 def FinishSectionStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(17)
 
 def FinishSectionAddBloom(builder, bloom):
     builder.PrependFloat32Slot(0, bloom, 0.0)
@@ -27453,6 +27461,9 @@ def FinishSectionAddGlare(builder, glare):
 
 def FinishSectionAddVignette(builder, vignette):
     builder.PrependFloat32Slot(15, vignette, 0.0)
+
+def FinishSectionAddContrastColor(builder, contrastColor):
+    builder.PrependFloat32Slot(16, contrastColor, 1.0)
 
 def FinishSectionEnd(builder):
     return builder.EndObject()
