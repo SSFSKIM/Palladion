@@ -547,7 +547,8 @@ class View:
     def bend_features(self) -> None:
         """Has each feature go by the values it has now, and by those of the views beside it."""
         for whose in self.live:
-            by = self.live[whose], *(self.next(k).live.get(b.called(whose)) for k, b in enumerate(self.beside))
+            # What an eye looks with goes by the eye's own values too, where that comes round the edge of the face (`feature_by`).
+            by = self.live[whose], self.live.get(whose.removesuffix(" look")), *(self.next(k).live.get(b.called(whose)) for k, b in enumerate(self.beside))
             if by == self.bent_as.get(whose):
                 continue
             self.bent_as[whose] = by
