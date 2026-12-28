@@ -3584,7 +3584,8 @@ TEST(MemoryOrder, WideTablesLastOnlyUntilTheirDraw) {
                               [=](std::span<const NodeShape> s, const PlanContext& c) {
         Fragment f = generic(s, c);
         f.slots = {bytes("report", gpu::Memory::Readback)};
-        f.passes[0].uses.push_back(use(SlotRef::own(0), gpu::Access::Write, kC));
+        f.passes.push_back(pass("report", gpu::PassKind::Compute,
+                                {use(SlotRef::output(), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::Write, kC)}));
         f.judged = {{"draw", {0}}};
         f.abreast = abreast;
         f.recyclable = recycle;
@@ -3633,6 +3634,9 @@ TEST(MemoryOrder, WideTablesLastOnlyUntilTheirDraw) {
       EXPECT_TRUE(live.empty());
       EXPECT_EQ(made, pair ? 6u : 5u);
       EXPECT_EQ(peak, pair ? 2u : 1u) << in.instance->print();
+      // The device packs by barrier step, not by pass: a draw's report is a separate step and gives
+      // the next table its predecessor's space, with a little room for alignment and unequal sizes.
+      EXPECT_LT(u.reservation.scratch, (pair ? 129ull : 65ull) << 20) << in.instance->print();
 
       // With carry enabled, a refusal of the third draw keeps only the first two tables and draws.
       // A write delayed past the second verdict must run again, not be read as if already accepted.

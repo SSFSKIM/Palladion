@@ -3361,8 +3361,8 @@ class Build {
       // transient streams alive. Trade that retry advantage for shorter lifetimes above roughly one
       // abreast row's worth of storage. Published, carried and root products cannot give the space back.
       constexpr std::uint64_t kLargeProduct = 64ull << 20;
-      std::vector<std::uint32_t> large_uses(a.slots.size());
-      std::vector<std::uint8_t> starts_large(n);
+      std::vector<std::uint8_t> large_slot(a.slots.size());
+      std::vector<std::size_t> starts_large;
       std::map<std::uint32_t, std::set<std::uint32_t>> large;  // abreast work -> large slots it uses
       const auto large_product = [&](std::uint32_t s) {
         const auto& d = a.slots[s];
@@ -3388,18 +3388,20 @@ class Build {
         }
         for (const gpu::UseDecl& use : prog[j].uses) {
           const auto s = use.slot;
-          if (large_uses[s]) ++large_uses[s];
-          else if (!late[j] && last_write[s] < 0 && writes(use.access) && large_product(s))
-            starts_large[j] = 1, large_uses[s] = 1;
+          if (!late[j] && last_write[s] < 0 && writes(use.access) && large_product(s)) {
+            large_slot[s] = 1;
+            if (starts_large.empty() || starts_large.back() != j) starts_large.push_back(j);
+          }
           if (writes(use.access)) {
             last_write[s] = std::int64_t(j);
             readers[s].clear();
           } else {
             readers[s].push_back(j);
           }
-          if (large_uses[s] && I_.works[work_of_pass[j]].fragment->abreast) large[work_of_pass[j]].insert(s);
+          if (large_slot[s] && I_.works[work_of_pass[j]].fragment->abreast) large[work_of_pass[j]].insert(s);
         }
       }
+      if (starts_large.size() < 2) large.clear();
       abreast = set_abreast(u, a, work_of_pass, large, succ, indeg);
       // A pass's place in program order, where works abreast stand at the first one's: the first pass of each, then the
       // second of each.
@@ -3429,6 +3431,11 @@ class Build {
           late[i] = 2 * late[i] + !fold;
         }
       }
+      // Open a large slot only when no other eligible pass is ready. This also lets a consumer's
+      // dependants run after its last read: the GPU packs by barrier step, not by pass. A preference,
+      // not an edge: a reader may need several at once. Keep the usual order where there is only one.
+      if (starts_large.size() > 1)
+        for (std::size_t i : starts_large) late[i] = 4;  // after both verdict classes and their Step folds
       const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
@@ -3556,38 +3563,31 @@ class Build {
         const auto eligible = [&](std::size_t i) {
           return allowed(i) && (open < 0 || judged_work[i] < 0 || judged_work[i] == open);
         };
-        // Prefer draining the readers of a large slot to opening another. This is a preference, never
-        // an edge: a pass may need both at once. Apply it only among passes the gates and verdict allow.
-        auto remaining = large_uses;
-        std::size_t live = 0;
-        using Ready = std::pair<std::uint8_t, std::size_t>;
-        std::set<Ready> ready[2];  // by precedence, then place
-        const auto head = [&](int k, const auto& can_take) -> std::optional<Ready> {
-          std::optional<Ready> deferred;
-          for (const auto& x : ready[k]) {
-            const auto i = pass_at[x.second];
-            if (!can_take(i)) continue;
-            if (!live || !starts_large[i]) return x;
-            if (!deferred) deferred = x;
-          }
-          return deferred;
+        std::set<std::pair<std::uint8_t, std::size_t>> ready[2];  // by precedence, then place
+        const auto head = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
+          for (const auto& x : ready[k])
+            if (eligible(pass_at[x.second])) return x;
+          return std::nullopt;
+        };
+        const auto first = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
+          for (const auto& x : ready[k])
+            if (allowed(pass_at[x.second])) return x;
+          return std::nullopt;
         };
         for (std::size_t i = 0; i < n; ++i)
           if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], place_of[i]});
         int last_enc = -1;
         while (order.size() < n) {
-          std::optional<Ready> h0 = head(0, eligible), h1 = apple ? head(1, eligible) : std::nullopt;
+          std::optional<std::pair<std::uint8_t, std::size_t>> h0 = head(0), h1 = apple ? head(1) : std::nullopt;
           if (!h0 && !h1) {  // nothing eligible: take the first ready the recycling rule allows (no judged work can wait
                              // on another here)
-            h0 = head(0, allowed);
-            h1 = apple ? head(1, allowed) : std::nullopt;
+            h0 = first(0);
+            h1 = apple ? first(1) : std::nullopt;
             if (!h0 && !h1) return false;  // the recycling rule cannot be kept
           }
           int pick = 0;
           if (h0 && h1) {
-            if (live && starts_large[pass_at[h0->second]] != starts_large[pass_at[h1->second]])
-              pick = starts_large[pass_at[h0->second]] ? 1 : 0;
-            else if (h0->first != h1->first) pick = h0->first < h1->first ? 0 : 1;
+            if (h0->first != h1->first) pick = h0->first < h1->first ? 0 : 1;
             else if (last_enc >= 0) pick = last_enc;
             else pick = h0->second < h1->second ? 0 : 1;
           } else {
@@ -3597,13 +3597,6 @@ class Build {
           const std::size_t i = pass_at[chosen.second];
           ready[pick].erase(chosen);
           order.push_back(i);
-          if (live || starts_large[i])
-            for (const auto& use : prog[i].uses) {
-              const auto s = use.slot;
-              if (!remaining[s]) continue;
-              if (remaining[s] == large_uses[s]) ++live;
-              if (!--remaining[s]) --live;
-            }
           last_enc = apple ? encoder(i) : 0;
           if (judged_work[i] >= 0) {
             const std::uint32_t w = std::uint32_t(judged_work[i]);
