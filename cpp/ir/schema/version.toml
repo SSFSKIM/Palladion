@@ -133,23 +133,21 @@
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: a window far away: Light.width and Light.height of a Directional, in radians.
-#     Clear solids: Surface.clear (ClearBody).
-#     And light that drawn things give: FormPaint.wide and WideLight, NodeKind 52, for 51 is SurfaceMark's.
-#     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
+#     And clear solids: Surface.clear (ClearBody).
 #     And triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 #     And of what stands so close that far copies may be fewer and larger: Copies.thins.
-#     And clear solids: Surface.clear (ClearBody).
-#     And a window far away: Light.width and Light.height of a Directional, in radians.
-#     A line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
+#     And a line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
+#     And light that drawn things give: FormPaint.wide and WideLight, NodeKind 52, for 51 is SurfaceMark's.
+#     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
 #     And a sound as a stretch of the timeline: SoundClip.until (SoundEnd), loops, overlap, fade_in, fade_out and gain_of, whose
 #     values the build bakes: Baked.sound_gains (SoundGain).
 #     And what makes way for speech: SoundClip.under_speech, speech.
-#     Liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
+#     And liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
 #     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
 #     And how values went over the film, as a field over its seconds: SampledField.followed (Followed).
 #     And a part of an open sea: LiquidSolver.sea (LiquidSea).
 #     And smoke that comes out in patches: Vent.patches.
 #     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
-#     How much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
+#     And how much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
 version = 87
 fingerprint = "d907eb6a3d4288d07c38a003f6f2b95a4696e0666e109b209b857d581711eec2"
