@@ -86,7 +86,8 @@ def main():
     p.add_argument("--window", type=int, default=16)
     p.add_argument("--arms", nargs="+", default=list(ARMS))
     p.add_argument("--file-arms", nargs="+", default=["real", "today", "no_read", "flat_free", "small", "small+no_read", "none+no_read"])
-    p.add_argument("--no-hold", action="store_true")
+    p.add_argument("--no-hold", action="store_true", help="where others share the card")
+    p.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)  # the passes, under clocks that are held already
     p.add_argument("--frames", type=int, required=True, help="the film's; fewer are a check and no row")
     a = p.parse_args()
     width, height = map(int, a.size.split("x"))
@@ -229,25 +230,26 @@ def main():
                 submit_ms=median(g["encoder"]["submit_ns"] for g in laps) / drawn / 1e6, busiest=[(k, round(v, 2)) for v, k in busiest],
                 card={k: median(c[k] for c in cards) for k in cards[0]} if cards else {})
             c = row["card"]
-            print(f"  {arm:14} {row['fps']:7.1f} ({row['low']:.1f} to {row['high']:.1f})  {row['ms_a_new_frame']:.3f} ms a new frame  {row['mb']:.1f} MB  "
+            if arm != "real" and row["coded"] != done["files"].get("today", row)["coded"]:
+                print(f"  {arm}: {row['coded']} pictures coded, not today's number: no comparison", flush=True)
+            print(f"  {arm:14} {row['fps']:7.1f} ({row['low']:.1f} to {row['high']:.1f})  {row['ms_a_new_frame']:.3f} ms a new frame  {row['mb']:.1f} MB  {row['coded']} coded  "
                   f"queued {row['most_queued']:.0f}  {c.get('mhz', 0):.0f} MHz {c.get('watts', 0):.0f} W, capped {100 * c.get('power_capped', 0):.0f}%, "
                   f"gpu {c.get('gpu', 0):.0f}% encoder {c.get('encoder', 0):.0f}%  threads {row['busiest']}  file {row['digest']} x{row['digests']}", flush=True)
         save()
 
     status = 0
-    if a.only == "passes":
+    if a.inner:
         tiles(), passes(), profile()
-    elif a.only == "files":
-        files()
-    else:  # this script's own first half under held clocks, then the files
+    if not a.inner and a.only != "files":  # this script's own first half, under held clocks
         hold = [] if a.no_hold else [str(here.parents[5] / "perf/tools/hold_clocks.sh")]
-        again = [sys.executable, str(here), *sys.argv[1:4], str(out / "held"), *sys.argv[5:], "--only", "passes"]
+        again = [sys.executable, str(here), *sys.argv[1:4], str(out / "held"), *sys.argv[5:], "--inner"]
         status = subprocess.run([*hold, *again]).returncode
         if status == 75:
             print("the clocks could not be held here: the passes follow at the card's own, which stand beside them", flush=True)
             status = subprocess.run(again).returncode
         if status:
-            print(f"the passes at held clocks: exit {status}", flush=True)
+            print(f"the passes: exit {status}", flush=True)
+    if not a.inner and a.only != "passes":
         files()
     shutil.rmtree(out / "rt", ignore_errors=True)
     return status

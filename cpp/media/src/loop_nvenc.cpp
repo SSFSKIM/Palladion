@@ -1038,7 +1038,9 @@ public:
             const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach ||
                              (rule_ && rule_->restarts());
             // Frames whose keys differ and whose pictures don't: only their rows can tell.
-            if (!at && !key && encoder_->repeats() && shows(o)) {
+            // (A trial whose pictures are PLD_ENCODE_SAME's asks nothing: its arms' own, which are wrong, would be equal at other places.)
+            static const bool same = std::getenv("PLD_ENCODE_SAME") != nullptr;
+            if (!same && !at && !key && encoder_->repeats() && shows(o)) {
                 q.still = rests(n);
                 if (!q.still) {
                     hold(q);

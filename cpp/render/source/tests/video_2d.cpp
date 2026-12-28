@@ -242,7 +242,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   std::string extra = ",\"row\":\"core\",\"overlay\":\"" + overlay + "\",\"drawn\":" + std::to_string(drawn) +
                       ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) +
                       ",\"positions\":\"" + (positions == source::Positions::Runs ? "runs" : "frames") + "\"" + used.json();
-  if (facts) extra += facts->json(drawn, 0);
+  if (facts) extra += facts->json(drawn, 0, surface_bits() != 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
   if (profile) times->finish(), extra += threads.json() + times->json();
   if (nodes) extra += each ? nodes->sums(drawn) : nodes->json(drawn);
