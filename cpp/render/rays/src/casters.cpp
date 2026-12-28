@@ -340,7 +340,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
           const double at = (2 * now[0] + 1) * 8. / moments;  // sixteenths of the shutter, of which the two steps are the 4th and the 12th
           const std::uint32_t nearer = at >= 8;
           put(all(nearer), p.space, p.matrices, p.which, p.below), put(all(1 - nearer), p.other_space, p.other, p.other_which, p.other_below);
-          p.gone = float((nearer ? 12 - at : at - 4) / 8);
+          p.gone = float((at - 4) / 8);
         } else {
           put(now, p.space, p.matrices, p.which, p.below);
         }

@@ -38,7 +38,11 @@ bool copyCarried(uint* product, CopiedPlaces* c, uint copy, uint k, out float4 r
     if (volume == 0.0 || !isThere(b)) return false;
     if (c->between != 0u) {  // of eight moments, the 2k + 1st sixteenth: the steps are the 4th and the 12th, and the last moments mirror the first
         const Stand other = standOf(c, *copyAt(product, c->then[7u - k], copy));
-        if (isThere(other)) b = standBetween(b, other, (k < 4u ? 2.0 * float(k) - 3.0 : 11.0 - 2.0 * float(k)) / 8.0);
+        const float s = (2.0 * float(k) - 3.0) / 8.0;
+        if (isThere(other)) {
+            if (k < 4u) b = standBetween(b, other, s);
+            else b = standBetween(other, b, s);
+        }
     }
     [ForceUnroll] for (uint r = 0; r < 3; ++r) {
         const float3 row = (u * b.x[r] + v * b.y[r] + w * b.z[r]) / volume;

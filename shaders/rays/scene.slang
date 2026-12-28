@@ -37,7 +37,7 @@ struct CopiesOf {
     uint index, what;            // a placed one's last two words
     uint work;
     uint other, otherWhich;      // the same words of the other of two steps
-    float gone;                  // how much of the way to that has gone by, or
+    float gone;                  // how much of the way from the first of the two to the last has gone by
     uint alone;                  // 1: it is at the one step
     float otherSpace[12], otherBelow[12];
 };
@@ -113,7 +113,13 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     if (shown == of.child) {
         Matrix m = placeOf(of.space, of.matrices + 12 * row, of.below);
         if (of.alone == 0u && gCopies.rows[of.otherWhich + row] == shown)
-            m = rowsOf(standBetween(standOf(m), standOf(placeOf(of.otherSpace, of.other + 12 * row, of.otherBelow)), of.gone));
+        {
+            const Stand near = standOf(m), far = standOf(placeOf(of.otherSpace, of.other + 12 * row, of.otherBelow));
+            Stand now;
+            if (of.gone < .5) now = standBetween(near, far, of.gone);
+            else now = standBetween(far, near, of.gone);
+            m = rowsOf(now);
+        }
         if (thick(m)) {
             uint words[12];
             for (uint k = 0; k < 12; ++k) words[k] = asuint(m[k]);

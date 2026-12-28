@@ -8,10 +8,12 @@ float3 besideSide(Stand p, uint k) { return k == 0 ? cross(p.y, p.z) : k == 1 ? 
 float3 columnOf(Stand p, uint k) { return k == 0 ? p.x : k == 1 ? p.y : p.z; }
 float3 goneRound(float3 v, float3 axis, float sine, float cosine) { return v * cosine + cross(axis, v) * sine + axis * (dot(axis, v) * (1.0 - cosine)); }
 
-// `s`: 0 at `a`, 1 at `b`, and past either as it went between them. A thing without thickness turns too; of one that is a line or
-// a point at an end the corners go straight. One that would be turned inside out on the way keeps the shape that it has at `a`.
+// `a` is the earlier and `b` the later, since of two that lie half a turn apart nothing else tells which way it goes. `s`: 0 at `a`,
+// 1 at `b`, and past either as it went between them. A thing without thickness turns too; of one that is a line or a point at an end
+// the corners go straight. One that would be turned inside out on the way keeps the shape that it has at the nearer.
 Stand standBetween(Stand a, Stand b, float s) {
     Stand o = a;
+    if (s > .5) o = b;
     o.at = a.at + (b.at - a.at) * s;
     // An upright frame in each that turns as it does: across its widest side, and along one column of that.
     uint k = 0;

@@ -125,8 +125,8 @@ struct CopiesOf {
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
   // Of a frame of two moments (Choice::between), those are of the nearer step, and these of the other one; with how much of the way
-  // to that has gone by, under 0 before the first and after the last. A row that both show is there as scene::Between has it, and
-  // one that the nearer one alone shows stays (view3d/between.slang).
+  // from the first to the last has gone by, under 0 before that and over 1 after it. A row that both show is there as scene::Between
+  // has it, and one that the nearer one alone shows stays (view3d/between.slang).
   std::uint32_t other, other_which;
   float gone;
   std::uint32_t alone;  // 1: nothing of it is in between
