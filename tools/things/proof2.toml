@@ -28,5 +28,5 @@ iris = "#c08a34"
 [pyrite-built]
 is = "a single brassy pyrite cube that lies on one flat face, its brassy yellow surface striated in fine parallel lines and catching a warm highlight along one edge"
 gloss = "polished"
-metal = true
+metal = "#cbb684"
 form = "box 1 1 1 .04"

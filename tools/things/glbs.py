@@ -111,25 +111,27 @@ def calmed(P, F, much=2.5, small=.012, rounds=50):
     return P - n * (d * (1 - np.maximum(stays, np.minimum(1, much * usual / np.maximum(np.abs(d), 1e-12)))))[:, None]
 
 
-def faired(P, F, lit, most=.02):
-    """A form without the hollows that a mesh maker builds where its photograph shone: the skin under a shine (`lit`, by corner) is drawn anew as a smooth sheet from what lies round it.
-    A place where that would move the skin by more than `most` of its size is a real fold and stays. The points anew, and how many places."""
-    from scipy.sparse import identity
-    from scipy.sparse.csgraph import connected_components
+def swept(P, F, most=.02, wide=.25):
+    """The body of what is smooth and shines (an egg, a kohlrabi, a pebble) in one even sweep, without the shallow hollows that a mesh maker invents on it, from its shine and from nothing.
+    `wide`: how broad a hollow may be, a share of its size; what stands off that sweep by more than `most` of its size, a stalk, a flap, a cut, is a form and stays."""
+    from scipy.sparse import diags, identity
     from scipy.sparse.linalg import splu
-    m, size, Q, places = beside(F, len(P)), np.ptp(P, axis=0).max(), P.copy(), 0
-    for _ in range(6):  # beyond the shine's own rim
-        lit = (m @ lit.astype(float) > 0) | lit
-    which = connected_components(m[lit][:, lit], directed=False)[1]
-    bend = (lambda a: a @ a)(identity(len(P), format="csr") - m)
-    for k in np.flatnonzero(np.bincount(which) > 30) if len(which) else ():
-        inside = np.flatnonzero(lit)[which == k]
-        rest = np.ones(len(P), bool)
-        rest[inside] = False
-        new = splu(bend[inside][:, inside].tocsc()).solve(-(bend[inside][:, np.flatnonzero(rest)] @ P[rest]))
-        if np.linalg.norm(new - P[inside], axis=1).max() < most * size:
-            Q[inside], places = new, places + 1
-    return Q, places
+    m, size = beside(F, len(P)), np.ptp(P, axis=0).max()
+    e = np.linalg.norm(P[F[:, 0]] - P[F[:, 1]], axis=1)
+    stiff = (wide * size / np.median(e[e > 0]) / 2) ** 4 / np.pi ** 2
+    bend, w, Q = (lambda a: a.T @ a)(identity(len(P), format="csc") - m), np.ones(len(P)), P
+    for _ in range(4):  # what stands off it doesn't bend it
+        Q = splu((diags(w) + stiff * bend).tocsc()).solve(w[:, None] * P)
+        off = np.linalg.norm(P - Q, axis=1) / size
+        w = 1 / (1 + (off / (most / 4)) ** 2) ** 2 + 1e-4
+    stays = off > most
+    for _ in range(3):
+        stays = (m @ stays.astype(float) > 0) | stays
+    stays = stays.astype(float)
+    for _ in range(12):  # and the seam is soft
+        stays = .5 * (stays + m @ stays)
+    stays = np.maximum(stays, np.clip(off / most * 2 - 1, 0, 1))
+    return Q + (P - Q) * stays[:, None]
 
 
 def openness(P, F, views=96, size=1024):

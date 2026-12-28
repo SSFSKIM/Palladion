@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gen-things")]
 import onto  # noqa: E402
 from comfy import ROOT, Comfy, Graph  # noqa: E402
-from glbs import calmed, eyes_of, faired, normals_of, one_piece, read, sealed, smoothed  # noqa: E402
+from glbs import calmed, eyes_of, normals_of, one_piece, read, sealed, smoothed, swept  # noqa: E402
 
 EVEN = "Cross-polarised photograph: no shine, no highlights, no reflections anywhere, only the plain colours of the surface. Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
 TENT = "Photograph of bare metal in a white light tent: an even, soft shine from all sides without one hot spot, every fine ridge, scratch and crystal line of the metal straight, crisp and sharp. Plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."  # polarised, a metal looks like leather
@@ -119,6 +119,8 @@ class Thing:
         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
         self.known = known
         one = P[first] if known else smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole, 0 if gloss == "polished" else 2.5)
+        if seal and not known and gloss in ("waxy", "polished"):
+            one = swept(one, whole)
         self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
         self.texture, self.gloss, self.relief = (texture_of(g, body, w) for w in ("baseColorTexture", "metallicRoughnessTexture", "normalTexture"))
 
@@ -463,7 +465,7 @@ def coloured(photo, colours, there):
     b = (b + 12) * np.exp(-light[..., None] * leak) - 12
     low = broad(b, on)
     much = np.clip((low @ grey + 12) / (mine @ grey + 12), .6, 1.7)[..., None]
-    return (a - mine) * much * (1 - take[..., None]) + (b - low) * take[..., None], low, mine, light
+    return (a - mine) * much * (1 - take[..., None]) + (b - low) * take[..., None], low, mine
 
 
 def unslipped(all_, step=12, some=4000, most=16):
@@ -558,7 +560,7 @@ def bare(folder, apart, size=4096):
     points, faces, uv = d["points"], d["faces"], d["uv"]
     words = json.loads((folder / "words.json").read_text()) if (folder / "words.json").exists() else {}
     metal = words.get("metal")
-    layers, all_, shone = onto.Layers(points, faces, d["normals"], uv, size), [], np.zeros(len(points))
+    layers, all_ = onto.Layers(points, faces, d["normals"], uv, size), []
     for p in json.loads((folder / "pictures.json").read_text()):
         camera, new = camera_of(p), Image.open(folder / p["file"]).convert("RGB")
         q = onto.seen(points, *camera)
@@ -567,18 +569,13 @@ def bare(folder, apart, size=4096):
         if not kept.exists() or kept.stat().st_mtime < (folder / p["file"]).stat().st_mtime:
             apart = apart if hasattr(apart, "pipe") else apart()
             without_light(apart, new, there).save(kept)
-        *parts, light = coloured(new, Image.open(kept).convert("RGB"), there)
-        all_.append((p, camera, new, there, *parts))
-        if words.get("kind") != "animal" and not metal:
-            z = onto.depths(q[:, :2] * new.width, q[:, 2], faces, new.width)
-            i, j = (np.clip(q[:, k] * new.width, 0, new.width - 1).astype(int) for k in (0, 1))
-            faces_it = d["normals"] @ camera[3] > .45
-            on = faces_it & (q[:, 2] < z[j, i] + .01 * np.ptp(points, axis=0).max())
-            shone[on] = np.maximum(shone[on], light[j[on], i[on]])
+        all_.append((p, camera, new, there, *coloured(new, Image.open(kept).convert("RGB"), there)))
     if metal:  # it has no colour but in what it mirrors, and it was photographed in an even, white room: its colours are the photograph's, without the broad light and shade
-        whole = np.median(np.concatenate([mine[there][::50] for *_, there, _, _, mine in all_]), 0)
-        all_ = [(p, camera, new, there, (np.asarray(new, np.float32) - mine) * .7, mine, mine) for p, camera, new, there, _, _, mine in all_]
-        lows = [(.25 * mine + .75 * whole) * 1.25 for *_, mine in all_]
+        whole = np.median(np.concatenate([mine[there][::50] for *_, there, _, _, mine in all_]), 0) * 1.25
+        tint = np.array([int(metal[k : k + 2], 16) for k in (1, 3, 5)], np.float32) if isinstance(metal, str) else whole  # a metal's colour is a number that is measured and stands in tables
+        fine_ = lambda x: np.where(x > 0, .25, .7) * x  # what is brighter than round about is a mirror's light and not a colour; what is darker is a pit or tarnish  # noqa: E731
+        all_ = [(p, camera, new, there, fine_(np.asarray(new, np.float32) - mine) * tint / whole, mine, mine) for p, camera, new, there, _, _, mine in all_]
+        lows = [(.25 * 1.25 * mine + .75 * whole) * tint / whole for *_, mine in all_]
     else:
         lows = unslipped([(low, mine, there) for *_, there, _, low, mine in all_])
     for (p, camera, new, there, fine, _, _), low in zip(all_, lows):
@@ -587,15 +584,6 @@ def bare(folder, apart, size=4096):
         layers.add(camera, colours.clip(0, 255), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
     picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png"), relief(texture, points, faces, uv, gloss=words.get("gloss")).save(folder / "relief.png")
-    if (shone > .06).any():
-        _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-        back = back.reshape(-1)
-        W = back[faces]
-        W = W[(W[:, 0] != W[:, 1]) & (W[:, 1] != W[:, 2]) & (W[:, 2] != W[:, 0])]
-        one, places = faired(points[first], W, np.bincount(back, shone > .06) > 0)
-        moved = np.linalg.norm(one - points[first], axis=1).max() / np.ptp(points, axis=0).max()
-        np.savez(folder / "thing.npz", points=one[back], faces=faces, normals=normals_of(one, W)[back], uv=uv)
-        print(f"   drawn smooth under a shine: {places} places, by at most {100 * moved:.2f}% of its size", flush=True)
     eyes(folder)
     print(f"{folder.name} {time.time() - t0:4.0f} s  the light taken out", flush=True)
 

@@ -12,6 +12,7 @@
     iris = "#b98a3a"                                its eyes' colour; without it the photograph's
     pupil = "slit"                                  a cat's, a gecko's; without it round
     metal = true                                    it shines by what it mirrors: give the scene something bright beside it
+    metal = "#cbb684"                               the same, of this colour: a metal's stands in tables, and a photograph's is that of its lamps
     parts = ["the red fruit", "the green leaves"]   what of it shines or lets light through in its own way, two at most
     seed = 1                                        another one of the same words
     mesh = "bought/hare.glb"                        a mesh from elsewhere, its front towards +z, 200,000 triangles at most, with
@@ -92,7 +93,7 @@ def main():
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copy(C.ROOT / f"tmp/th/{n}.png", C.ROOT / "in" / f"{n}-first.png")
             fur = "fur" in w.get("coat", "")
-            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss"), w["kind"] != "animal", "form" in w), folder, SIZE, 1024, 4.0 if fur else 1.0, w.get("metal", False))
+            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss"), w["kind"] != "animal", "form" in w), folder, SIZE, 1024, 4.0 if fur else 1.0, bool(w.get("metal")))
             if own(n):
                 p.kept()
             elif painted(n):
