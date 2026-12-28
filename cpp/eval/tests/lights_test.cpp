@@ -442,8 +442,8 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
   }
 }
 
-// A jump is where a thing doesn't go on evenly from the frame before: a step of a formula or of a track, what comes or goes, a cut of
-// the camera, a lamp that is switched. An even way is none, however fast, nor where one begins or ends.
+// A jump is where the whole picture is seen or lit otherwise than in the frame before: a cut of the camera, a lamp that is switched or
+// stands elsewhere. An even way is none, however fast, nor where one begins or ends; nor does a body jump, wherever it goes.
 TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   using Jumps = std::vector<std::int64_t>;
   struct Case {
@@ -455,15 +455,16 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
   const auto from = [](Package& s, double frame, double before, double after) { return select(lt(s.b.time() * 60.0, s.b.constant(frame - .5)), s.b.constant(before), s.b.constant(after)); };
   const std::vector<Case> cases{
       {"nothing", {}, false, [](Package&, std::uint32_t, std::uint32_t) {}},
-      {"a formula steps", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
-      {"on its way", {33}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"a formula steps", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
+      {"on its way", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(from(s, 33, -1, 1) + s.b.time()).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"fast and even", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(s.b.time() * 20.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
       {"it begins to move, and ends", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({(min(max(s.b.time(), s.b.constant(.2)), s.b.constant(.7)) * 4.0).id, s.b.constant(0).id, s.b.constant(1).id})); }},
-      {"it comes, and goes", {20, 64}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
+      {"it comes, and goes", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
       {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
       {"another colour", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
       {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},
       {"the sun is switched on", {31}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({from(s, 31, 0, 8).id})); }},
+      {"the sun stands elsewhere", {27}, true, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Rotation, expr({from(s, 27, 0, 1).id, s.b.constant(0).id, s.b.constant(0).id, from(s, 27, 1, 0).id})); }},
       {"it grows light", {}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({(s.b.time() * 8.0).id})); }}};
   for (const Case& c : cases) {
     SCOPED_TRACE(c.what);
@@ -519,6 +520,7 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
     if (of.glow > 0) s.base(still, P::Emission, constant({of.glow, of.glow, of.glow}));
     s.base(moves, P::BaseColor, constant({of.moves[0], of.moves[1], of.moves[2]}));
     s.base(moves, P::Translation, expr({(s.b.time() * of.far).id, s.b.constant(0).id, s.b.constant(1).id}));
+    s.light();  // that casts no shadow, so that nothing is measured
     if (of.turns_red) s.tween(still, P::BaseColor, s.frames(40), constant({.5, .5, .5}), constant({1, 0, 0}));
     s.t().root = s.frames(80);
     const auto b = build(s);
@@ -569,7 +571,7 @@ TEST(SceneWatch, AViewHasTheJumpsOfItsOwnCamera) {
   EXPECT_EQ(Jumps(its.begin(), its.end()), Jumps{50});
 }
 
-// What a thing sends on is where the thing is: at a jump it goes over from one frame to the next, and before and after it keeps still.
+// What a thing sends on is where the thing is: where it leaps it goes over from one frame to the next, and before and after it keeps still.
 // A lamp's light is sent back from the frame at which it comes on.
 TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {
   const auto light = [](bool switched, double red) {
@@ -612,7 +614,6 @@ TEST(SentLight, WhatIsSentOnJumpsWithTheThing) {
     const auto before = at(0), after = at(e->grid().frame_start(63));
     EXPECT_NE(before, after);
     for (const std::int64_t f : {1, 20, 35, 36}) EXPECT_EQ(at(e->grid().frame_start(f)), before) << f;
-    EXPECT_EQ(at(e->grid().frame_start(37) - 1), before);  // the last step of a shutter that is open all the while
     for (const std::int64_t f : {37, 38, 50, 62}) EXPECT_EQ(at(e->grid().frame_start(f)), after) << f;
   }
   {
