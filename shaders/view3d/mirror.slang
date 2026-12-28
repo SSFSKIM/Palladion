@@ -790,7 +790,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         const float3 left = round * share * next.before;
         const float on = step < most && next.far < 1e6 ? saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) * (inView ? shines : 1.0) : 0.0;
         if (kReads) {
-            light += round * share * (skyAlong(seen, to, dull.width, 1.0) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
+            light += round * share * (skyAlong(seen, to, dull.width, 1.0) * next.through + seen.fill.rgb * lerp(next.fill, next.through, max(on, seen.fill.w)));
             if (on < 1.0 && next.far < 1e6) {
                 float3 unused, comes;
                 sentOn(m.s.position, m.s.normal, to, unused, comes);

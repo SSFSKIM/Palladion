@@ -108,7 +108,7 @@ constexpr U kStops = 2;
 constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
 // From these widths of a lobe on, of a metal and of what is none, what a thing that a ray has met mirrors is the mean of what arrives there (mirror.slang's).
-constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
+constexpr float kNarrow = .15f, kWide = scene::kWideMirror, kWidePlain = scene::kWideMirrorPlain;
 // Whether a surface of any roughness asks; else those up to the same widths.
 constexpr bool kEvery = false;
 
@@ -562,23 +562,7 @@ std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
-  bool some = false;
-  // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
-  U things = 0;
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) { things += d.copied ? 2 : 1; });
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) {
-    if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || scene::answers_light(d)) return;
-    if (d.shader) {  // what it says of its surface is known on the GPU alone
-      some = !materials.empty();
-      return;
-    }
-    const auto& m = d.material;
-    if (things == 1 && d.maps.empty() && m.metalness == 0) return;
-    // A map's own words, or a row's, are known on the GPU alone.
-    some = kEvery || m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
-           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
-  });
-  if (!some) return std::nullopt;
+  if (!kEvery && !scene::may_mirror(*d_->scene3, !materials.empty())) return std::nullopt;
   const auto of = [](const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; };
   // The scenes of the lamps' nodes, each once.
   std::array<std::vector<Input>, 2> scenes;

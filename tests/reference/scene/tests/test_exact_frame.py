@@ -47,7 +47,7 @@ def sheet(key="sheet", **kw):
 
 
 def draw(tmp_path, *content, options=(), size=(8, 4)):
-    scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
+    scene = Scene(fps=60, background=(0.0, 0.0, 0.0), fill_light=0)
     scene.camera.finish = None  # the light itself
     scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies, Lines, Table)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
@@ -473,6 +473,30 @@ def test_a_lid_under_a_sky(tmp_path):
     assert np.allclose(picture, encoded(0.4), atol=4e-3)
     _, picture, record = room(True)  # a black lid keeps all of it off, and what comes in from the sides brings next to nothing
     assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-3" and "sky_sent_on" not in record
+
+
+def test_a_window_far_away(tmp_path):
+    # Its lux on the sheet that faces it, as a sun's; and under a plate's edge, which the camera stands below, what of its width
+    # is past that edge, or of its height where the edge runs the other way.
+    wide, high = .3, .9
+    def window():
+        s = Light(kind="directional", key="window", angular_size=(wide, high), casts_shadows=True)
+        s.color, s.illuminance = (1.0, 1.0, 1.0), 2.0
+        return s
+
+    _, picture, _ = draw(tmp_path, sheet(), window(), camera())
+    assert np.allclose(picture, encoded(1 / math.pi), atol=2e-3)
+    for corners, across in (([(0, -9, .5), (9, -9, .5), (9, 9, .5), (0, 9, .5)], wide), ([(-9, -9, .5), (9, -9, .5), (9, 0, .5), (-9, 0, .5)], high)):
+        c = camera()
+        c.translation, c.vertical_fov = (0, 0, .25), 2 * math.atan(1)  # a pixel in 8 is .0625 of the sheet
+        plate = sheet("plate", positions=corners)
+        _, picture, _ = draw(tmp_path, sheet(), plate, window(), c, size=(8, 8), options=("--tolerance", ".1"))
+        row = picture[4, :, 0] if across == wide else picture[:, 4, 0]
+        ends = np.tan(np.array([wide, high]) / 2)[:: 1 if across == wide else -1]
+        x, y = np.meshgrid(*[(np.arange(400) + .5) / 200 * e - e for e in ends])  # places on it as if it stood a metre off
+        much = 1 / (1 + x * x + y * y) ** 2
+        want = np.array([np.mean([much[x < (1 - (k + part) / 4) * .25 / .5].sum() for part in (np.arange(16) + .5) / 16]) / much.sum() for k in range(8)]) / math.pi
+        assert np.allclose(row, np.where(want > .0031308, encoded(np.maximum(want, 1e-9)), 12.92 * want), atol=.02), (across, row)
 
 
 def test_the_daylight_of_an_automatic_fill(tmp_path):
@@ -1009,7 +1033,7 @@ cloth[0, 1, 0] = 128
 stripes = P.ShaderMaterial("stripes.slang", "Stripes", a="#ff8040", b=(1.0, 1.0, 1.0), wide=0.5, cloth=cloth, way=P.ShaderSampler(smooth=False), turn=[[0, 1], [2, 3]], less=-4, held=7)
 sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
 sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
-scene = P.Scene(fps=60, background="#000000")
+scene = P.Scene(fps=60, background="#000000", fill_light=0)
 scene.camera.finish = None
 scene.add(P.Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=stripes, color=(0.5, 0.5, 0.5)), P.Mobject(sun))
 scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
@@ -1075,7 +1099,7 @@ from palladion.core import Light
 ground = P.ShaderMatter("ground.slang", "Ground", low="#ff0000", high="#ffffff")
 sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
 sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
-scene = P.Scene(fps=60, background="#000000")
+scene = P.Scene(fps=60, background="#000000", fill_light=0)
 scene.camera.finish = None
 ball = P.Sphere(radius=0.3, color="#808080", inside=ground).scale(1.5).move_to((-0.5, 0, 0))
 box = P.Box(0.8, 0.4, 0.4, material=ground, roughness=1).move_to((0.5, 0.5, -0.2))
@@ -1158,7 +1182,7 @@ heat.sample({"t": np.zeros(9)})
 heat.sample({"t": np.arange(9) / 8})
 strip = P.ShaderTexture("look.slang", "Steps", size=(8, 1), by=0.0625, seed=P.ShaderTexture("look.slang", "Seed", size=(1, 1), unused=0))
 look = P.ShaderMaterial("look.slang", "Reads", strip=strip, way=P.ShaderSampler(smooth=False), heat=heat.column("t"))
-scene = P.Scene(fps=4, background="#000000")
+scene = P.Scene(fps=4, background="#000000", fill_light=0)
 scene.camera.finish = None
 scene.add(P.Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=look))
 scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
@@ -1206,7 +1230,7 @@ struct Height : IPaintedSurface {
 import math
 import palladion as P
 turns = P.ShaderField("look.slang", "Turns", x=(0, 8, "repeat"), y=(0, 2, "repeat"), cells=(16, 4), range=(0, 1), unused=0)
-scene = P.Scene(fps=4, background="#000000")
+scene = P.Scene(fps=4, background="#000000", fill_light=0)
 scene.camera.finish = None
 look = P.ShaderMaterial("look.slang", "Height", unused=0)
 scene.add(P.ParametricSurface(lambda u, v: (u, v, .001 * turns(u, v, width=1)), u_range=(-9, 0), v_range=(-9, 9), material=look))
@@ -1240,7 +1264,7 @@ struct Level : IPaintedSurface {
     package = built(tmp_path, """
 import palladion as P
 x = P.ValueTracker(0)
-scene = P.Scene(fps=4, background="#000000")
+scene = P.Scene(fps=4, background="#000000", fill_light=0)
 scene.camera.finish = None
 scene.add(P.Box(9, 9, .1, material=P.ShaderMaterial("look.slang", "Level", much=x.value)))
 scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
@@ -1259,7 +1283,7 @@ P.run(scene)
         package = built(tmp_path / name, f"""
 import palladion as P
 x = P.ValueTracker(0)
-scene = P.Scene(fps=4, background="#000000")
+scene = P.Scene(fps=4, background="#000000", fill_light=0)
 scene.camera.finish = None
 scene.add({boxes})
 scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
@@ -1294,7 +1318,7 @@ struct Aside : IFrameFilter {
         shutil.copy(tmp_path / "look.slang", where)
         package = built(where, f"""
 import palladion as P
-scene = P.Scene(fps=4, background="#204060")
+scene = P.Scene(fps=4, background="#204060", fill_light=0)
 flat = dict(fill_opacity=1, stroke_width=0)
 scene.add(P.Rectangle(width=5, height=4, fill_color=P.LinearGradient("#ff8040", "#102030"), **flat).shift(.3 * P.RIGHT))
 scene.add(P.Square(2, fill_color="#ffffff", **flat).move_to((4.5, 1, 0)).fix_in_frame())
@@ -1546,7 +1570,7 @@ def test_the_finish(tmp_path):
     import palladion as P
 
     def drawn(caption=None, options=(), comes=None, **words):
-        scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
+        scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0), fill_light=0)
         scene.camera.finish = None  # whatever a lit scene has where nobody says otherwise
         if words:
             scene.camera.set(**words)
@@ -1703,7 +1727,7 @@ def without_3d(tmp_path, size, content, options=(), play=None, **words):
     """A picture of what lies flat, or in the world, on black, its record and errors; or the run that refused it."""
     import palladion as P
 
-    scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
+    scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0), fill_light=0)
     if words:
         scene.camera.set(**words)
     scene.add(*content)
