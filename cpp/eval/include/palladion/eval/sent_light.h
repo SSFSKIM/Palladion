@@ -74,7 +74,6 @@ struct SentLightOptions {
   unsigned threads = 0;
   /// Who answers for the surfaces that wear a shader. Without one, and where it has no answer, each is its BaseColor, all over and matte.
   OpenSurfaceAnswers answers = {};
-  const SceneWatch* watch = nullptr;  // of the package, where it is there already
   const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
   std::span<const StandIn> stands = {};  // what stands for surfaces that wear a shader where that isn't told, beside what the package has of it
   const OpensShaderSays* says = nullptr;  // without it what a shader draws sends light back as its stand-in does, without its colour
