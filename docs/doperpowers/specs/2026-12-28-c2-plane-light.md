@@ -34,7 +34,7 @@ room = P.VGroup(floor, girl).at_distance(12)               # a painting with a h
 No word is new.
 
 - **What lies on a plane is level there**, `lay_flat`, `lay_on`, `at_distance(below=...)` and its sisters, without `form=`. A wall that stands says `form=P.Flat()`, as before. `form=P.Ground(below=1.6)` may be said of what lies on that ground and is refused elsewhere.
-- **A lamp is where it burns.** `P.Lamp(bulb)` is in the plane of a bulb that stands in the world, and goes with it; `lamp.stand_on(ground, at=(3, 12), above=2.4)` and `lamp.at_distance(12)` place one that is not drawn. `front=` is 0 there unless said: the 1.5 that a lamp of a flat picture stands before it is for lighting what is drawn in its own plane. A lamp that has no place is refused where it lights a floor.
+- **A lamp is where it burns.** `P.Lamp(bulb)` is in the plane of a bulb that stands in the world, and goes with it, as soon as it lights something in another layer, on a ground or at a plain distance; it needn't be added to the scene; `lamp.stand_on(ground, at=(3, 12), above=2.4)` and `lamp.at_distance(12)` place one that is not drawn. `front=` is 0 there unless said: the 1.5 that a lamp of a flat picture stands before it is for lighting what is drawn in its own plane. A lamp that has no place is refused where it lights a floor.
 - **A direction is said of the picture** in which the camera first stands, `x` to the right, `y` up, `z` towards us, for all that it lights, the floor too.
 - **Shadows gain .015 of a unit for each unit they come** where nobody said `soft=`, and not the .04 of a painted ground: a wall is there many times as far off as a painter puts one, and at .04 a man three metres before it was a cloud on it.
 - **A wall that stands on a ground of the world is even**, without brush marks, unless its `stuff` is said: marks are laid as one looks at a picture, and tore the soft edge of a shadow to blocks.
@@ -68,11 +68,14 @@ Measured on an L4 with nothing beside it: a film of 300 frames by the frame loop
 | and both figures' | 2.3 | 7.1 |
 | and both figures' drawings change in every frame | 5.4 | 11.1 |
 
-The last is what a row of blurred pictures costs to make: six for each figure, the first at most 1024 cells along its longer side and each half as fine as the one before, about 1.5 ms for a figure at 1080p, processor and card together. A figure that walks, a lamp that moves and a camera that travels make none. **The later gain is there:** a shadow that is as soft everywhere as the third picture never reads the first two, which a frame could know from where the lamp is.
+The last is what rows of blurred pictures cost to make: six for each figure, the first at most 1024 cells along its longer side and each half as fine as the one before, about 1.6 ms for a figure at 1080p, processor and card together. A figure that walks, a lamp that moves and a camera that travels make none. By the same film with the first picture of each figure alone (3.8 ms), the first two pictures take about 1.4 ms and the ten others 1.9, though those have only a third as many cells. So the larger half is not the blur but that each picture is drawn anew: worked out from the two, about .15 ms for each picture drawn, .9 for a figure, and .7 for a figure's blurs. **The later gain is there:** each softer picture made from the one before, whose blur has what it needs, would take about half of the time; and a shadow that is as soft everywhere as the third picture never reads the first two, which a frame could know from where the lamp is.
+
+A layered film without light costs what it did: 1.21 ms before and after at 1080p and 3.45 at 4K, by turns on the same card, each engine in a process of its own. (A process of either engine is by chance one that takes .8 ms more for every frame, before this change as after.)
 
 ## Where it caps reach
 
 - A figure is a sheet. Light along it sees the few round limbs that stand for it, as on a painted ground, and those have no profile.
+- A layer keeps its kind for the whole film: one that is in the world for a time and flat for another (`at_distance(None)`), or whose painted perspective moves as a whole, is refused where it is lit on a plane or throws a shadow into another layer.
 - A layer that faces the camera keeps for the light the plane it was laid down on. Under a camera that goes round it, it turns to face that and its shadow doesn't.
 - A plan is lit by the side that is seen from where the camera first stands, so a camera that flies round a wall to its other side sees the front's light there, which is a wrong picture. **The next gain:** the side by where the camera is now. In `lying` that is the eye now for the eye then; what it asks for is that the light of a plan waits for the camera (`reads.cpp`, `lies`), and then a floor whose light stands still would be lit anew in each frame of a travelling shot. So only a layer through whose plane the camera's way leads should wait, which is known as a package is opened.
 - The edge of a shadow is at least .3% of its thing's size soft: 5 cm for a wall that is 16 wide. A door that just fills its opening so lets a faint seam of light through at its sides; let it overlap by that much.
@@ -80,7 +83,7 @@ The last is what a row of blurred pictures costs to make: six for each figure, t
 - A frame of `coverage2d` holds 16384 pictures, and each lit shape counts its casters' for itself: a floor of about a thousand separate stones in one lamp with two casters is refused by the frame loop. One shape for each colour of stone is drawn, and faster.
 - One light is read for a pixel: where the foot of a wall covers half of one, the other half is the floor's light in its middle.
 - What moves in a floor painted as seen is refused: its light goes by where it was drawn.
-- `through=` and `behind=` of a lamp are of the picture, and refused where it lights a plane: cut the opening into the wall.
+- `through=` and `behind=` of a lamp are of the picture, and refused where it lights a plane, what stands on a ground of the world or what takes a shadow from another layer: cut the opening into the wall.
 - A painted room (`P.Ground(y, horizon=...)`) is one layer with all in it. What stands in another layer and it don't light one another.
 - Cards of a 3D scene (`P.InWorld`) get light and shadow from its lamps as surfaces do ([drawings in the light](2026-12-26-c12-drawings-in-the-light.md)), so nothing is built for them here.
 - No light is thrown back by what is lit.
