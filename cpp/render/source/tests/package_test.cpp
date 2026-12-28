@@ -37,6 +37,7 @@
 #include "palladion/render/source/lights.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
@@ -743,7 +744,7 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
 }
 
 // What is kept of a scene's light at another instant is found from that instant: its surfaces, at the picture's size and a
-// margin, and what stands in the lamps' way, whose meshes' structures are the frame's own.
+// margin, and what its light is followed through, whose meshes' structures are the frame's own.
 TEST_F(PackageTest, AnotherInstantsSurfacesStandInAFramesGraph) {
   using eval::test::constant;
   eval::test::Package p;
@@ -778,17 +779,18 @@ TEST_F(PackageTest, AnotherInstantsSurfacesStandInAFramesGraph) {
   ASSERT_TRUE(one && two);
   EXPECT_EQ(at(16), one) << "made once";
   EXPECT_EQ(one->size, (std::array{preset->table.settings->output_width + 2 * kMargin, preset->table.settings->output_height + 2 * kMargin}));
-  ASSERT_EQ(one->casters.size(), 1u);
+  ASSERT_TRUE(one->things);
   // A pixel of the frame is the pixel past the margin.
   const auto across = [&](const scene::CameraStep& c, std::uint32_t height) { return 2 * std::tan(double(c.vertical_fov) / 2) / height; };
   EXPECT_NEAR(across(one->description->view->steps.at(0), one->size[1]), across(lights->at(16)->seen->view->steps.at(0), preset->table.settings->output_height), 1e-9);
 
   graph::GraphBuilder b(*registry);
   Instants instants(b);
-  std::vector<graph::NodeRef> seen, shares;
+  std::vector<graph::NodeRef> seen, found;
   for (const auto& key : {one, two, one}) {
     seen.push_back(instants.surfaces(key));
-    for (const graph::NodeRef n : instants.within(key, [&] { return shadows::add_shares(b, *key->description, seen.back(), instants.scenes(key), 0, false); })) shares.push_back(n);
+    const auto formulas = instants.formulas(key);
+    found.push_back(instants.within(key, [&] { return traced::add_arrived(b, *key->description, *key->things, {formulas.begin(), formulas.end()}, graph::Input::of(seen.back()), 0); }));
   }
   EXPECT_EQ(seen[0], seen[2]);
   EXPECT_EQ(b.size(), (std::array<std::uint32_t, 2>{}));
@@ -805,21 +807,20 @@ TEST_F(PackageTest, AnotherInstantsSurfacesStandInAFramesGraph) {
   std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
   std::vector<std::shared_ptr<const loop::ResidentSet>> residents;
   instants.give(g, others, residents);
-  EXPECT_EQ(shares.size(), 3u);
-  EXPECT_EQ(g.resolved(shares[0]), g.resolved(shares[2]));
+  EXPECT_EQ(g.resolved(found[0]), g.resolved(found[2]));
   std::map<std::string, std::uint32_t> kinds;
   for (const graph::Node& n : g.nodes()) {
     ++kinds[n.kind->id];
     if (n.hash == g.picture().hash) continue;
     ASSERT_TRUE(others.contains(n.hash)) << n.kind->id;
-    const bool pixels = n.kind->id == "engine.surfaces" || n.kind->id == shadows::kLampSharesKind;
+    const bool pixels = n.kind->id == "engine.surfaces" || n.kind->id == traced::kLightArrived;
     EXPECT_EQ(n.extent, pixels ? one->size : (std::array<std::uint32_t, 2>{})) << n.kind->id;
   }
   EXPECT_EQ(kinds["engine.surfaces"], 2u);
   EXPECT_EQ(kinds["engine.scene_rays"], 2u);
   EXPECT_EQ(kinds["engine.mesh_rays"], 1u) << "the mesh has one structure, wherever it stands";
-  EXPECT_EQ(others.at(g.nodes()[g.resolved(shares[0])].hash), one->context);
-  EXPECT_EQ(others.at(g.nodes()[g.resolved(shares[1])].hash), two->context);
+  EXPECT_EQ(others.at(g.nodes()[g.resolved(found[0])].hash), one->context);
+  EXPECT_EQ(others.at(g.nodes()[g.resolved(found[1])].hash), two->context);
   EXPECT_FALSE(residents.empty());
 }
 

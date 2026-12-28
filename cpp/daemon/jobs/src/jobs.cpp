@@ -174,9 +174,14 @@ render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render
 bool quick_light(const W::RenderSettings* s) {
   const std::string light = s && s->light() ? s->light()->str() : "";
   if (light.empty() || light == "full") return false;
-  if (light != "quick") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick");
-  if (all_light(s)) throw JobError("light: \"quick\" leaves light out, and light_samples or light_grain asks for all of it: one of the two");
-  return true;
+  const bool near = light == "near" || light.starts_with("near:");
+  if (light != "quick" && !near) throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick, near");
+  if (all_light(s)) throw JobError("light: \"" + light.substr(0, 40) + "\" is a part of the light, and light_samples or light_grain asks for all of it: one of the two");
+  return !near;
+}
+std::string near_light(const W::RenderSettings* s) {
+  const std::string light = s && s->light() ? s->light()->str() : "";
+  return light == "near" ? "64" : light.starts_with("near:") ? light.substr(5) : "";
 }
 
 // A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is

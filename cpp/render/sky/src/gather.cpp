@@ -244,8 +244,7 @@ void register_gather(Registry& r) {
   };
   add(kGather, {kept}), add(kArrivedSeen, {places});
   add_members(r, false);
-  if (const char* of = std::getenv("PLD_ARRIVED")) require(r.prefer(kGather, gpu::DeviceClass::VulkanCore, {of}, &error));  // STUDY
-  else require(r.leave_out(kGather, gpu::DeviceClass::VulkanCore, &error));
+  require(r.leave_out(kGather, gpu::DeviceClass::VulkanCore, &error));
   require(r.prefer(kArrivedSeen, gpu::DeviceClass::VulkanCore, {"cells"}, &error));
 }
 void add_gather_materials(Registry& r) {

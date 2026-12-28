@@ -47,7 +47,19 @@ TEST(GatherGpu, FewRaysShowWhatManyDo) {
     if (q.joins && q.first >= 64) EXPECT_LE(o.codes, 1.5) << gather_group(q);
   }
   // Under the red block, which glows, the floor is red; without rays it isn't.
-  EXPECT_GT(off(many, closed).codes, 2);
+  const auto red = [](const Picture& p, std::uint32_t x, std::uint32_t y) {
+    double sum = 0;
+    for (std::uint32_t k = 0; k < 64; ++k) {
+      const std::size_t at = 4 * (std::size_t(y + k / 8) * kWide + x + k % 8);
+      sum += p[at] - p[at + 2];
+    }
+    return sum / 64;
+  };
+  double most = 0;
+  for (std::uint32_t y = kHigh / 2; y + 8 <= kHigh; y += 8)
+    for (std::uint32_t x = 0; x + 8 <= kWide; x += 8) most = std::max(most, red(many, x, y) - red(closed, x, y));
+  std::printf("[gather] the reddest floor: %.1f codes more than without\n", most);
+  EXPECT_GT(most, 8);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

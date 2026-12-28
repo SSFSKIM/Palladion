@@ -1127,6 +1127,7 @@ def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
 @pytest.mark.parametrize("said, name, grain, samples", [
     ([], "", 0, 0),
     (["--light", "quick"], "quick", 0, 0),
+    (["--light", "near"], "near", 0, 0),
     (["--light", "all"], "", 2, 0),
     (["--light", "all", "--light-grain", "3", "--light-samples", "64"], "", 3, 64),
 ])
