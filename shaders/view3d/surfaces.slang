@@ -171,12 +171,35 @@ float bentUp(float3 aside, float3 turns) { return clamp(2.0 * dot(turns, aside),
 float3 leaving(float3 from, float side, float3 at, float3 flat, float3 normal, float3 lift, float past) {
     return side > 0.0 ? from + lift : from - flat * (past + bentUp(from - at, normal - flat));
 }
+// How view3d::chunk_starts has a surface's thing: how far off it a ray has to begin whatever a pixel is, `least`. Or, where the
+// thing's corners stand so far off that this would be seen, the thing itself, which a ray that begins as any does passes over
+// while it is no higher than `high` over the surface (rays/past.slang): things that are lower than that still throw their shadow.
+struct LeftDraw {
+    uint draw;   // it is in a structure by itself (rays::Casters)
+    float high;  // or 0: `least` says all
+    bool is() { return high > 0.0; }
+    float within(float3 way, float3 flat) { return high / max(abs(dot(way, flat)), 1e-6); }
+};
+struct Least {
+    float least;
+    LeftDraw own;
+};
+Least leastOf(float word, uint draw) {
+    if (word < 0.0) return { 0.0, { draw, -word } };
+    return { word, { 0u, 0.0 } };
+}
+// `starts`: chunk_starts' words.
+Least leastOf(uint* starts, Surface s) {
+    const float word = asfloat(surfaceDraw(starts, s));
+    return leastOf(word, word < 0.0 ? surfaceDraw(starts + 2u + (starts[0] >> 5), s) : 0u);
+}
 struct Start {
     float3 at, flat, normal;  // the surface's point; its triangle's side and the smooth one, both to where the eye is
     float3 across, down;      // the pixel's two sides on its plane,
     Within within;            // and how much of them is its own
     float off, past;          // how far from the surface its rays begin, and those on its other side
     float3 lift;              // the way there of the former
+    LeftDraw own;
     float3 place(float2 pixel) {  // of a place in the pixel, from its middle
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
@@ -184,16 +207,17 @@ struct Start {
     float3 start(float2 pixel) { return leaving(place(pixel), 1.0, at, flat, normal, lift, past); }
     float3 startPast(float2 pixel) { return leaving(place(pixel), -1.0, at, flat, normal, lift, past); }
 };
-// `px`: where the surface's point is in the picture. `least`: of view3d::chunk_starts or draw_starts, or 0.
-Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, float least) {
+// `px`: where the surface's point is in the picture.
+Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, Least least) {
     const float3 way = sight(c, px);
     Start o;
     o.at = c.origin + way * s.depth;
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
     o.flat = s.flat, o.normal = normal, o.within = within(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
-    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, s.lift, least), o.lift = lifted(way, s.flat, o.off);
-    o.past = rayBegins(c, o.at, s.depth, o.across, o.down, kPastPixel, least);
+    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, s.lift, least.least), o.lift = lifted(way, s.flat, o.off);
+    o.past = rayBegins(c, o.at, s.depth, o.across, o.down, kPastPixel, least.least);
+    o.own = least.own;
     return o;
 }
 // A pixel's side at the surface's distance.

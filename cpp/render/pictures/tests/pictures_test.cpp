@@ -1,6 +1,7 @@
 // The smaller copies of a picture: whose mean each texel is.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -129,6 +130,93 @@ TEST(Pictures, TheStoreIsToldWhatItLoads) {
   r.loader->write(id, layout, std::as_writable_bytes(std::span(to)));
   EXPECT_EQ(to, Bytes(20, 255));
   EXPECT_THROW(r.loader->measure(ir::Hash{}), std::runtime_error);
+}
+
+// ---- a sky's picture as it is mirrored
+
+using Light = std::array<double, 3>;
+struct Sky {
+  std::uint32_t width;
+  std::vector<std::vector<Light>> levels;
+  static Light way(std::uint32_t w, std::uint32_t h, std::uint32_t x, std::uint32_t y) {
+    const double a = 2 * M_PI * ((x + .5) / w - .5), d = M_PI * (y + .5) / h;
+    return {std::sin(d) * std::sin(a), std::sin(d) * std::cos(a), std::cos(d)};
+  }
+};
+template <class F>
+Sky mirrored(std::uint32_t width, F&& light, std::vector<render::pictures::Cap> caps = {}) {
+  const std::uint32_t height = width / 2;
+  std::vector<_Float16> halves;
+  for (std::uint32_t y = 0; y < height; ++y)
+    for (std::uint32_t x = 0; x < width; ++x)
+      for (const double c : light(Sky::way(width, height, x, y))) halves.push_back(_Float16(c));
+  const gpu::TextureDesc d = render::pictures::sky_texture(width);
+  std::vector<std::byte> all(gpu::textureBytes(d));
+  render::pictures::write_sky(width, height, {reinterpret_cast<const std::uint8_t*>(halves.data()), halves.size() * 2}, caps, all);
+  Sky out{d.width, {}};
+  const std::byte* at = all.data();
+  for (std::uint32_t k = 0; k < d.levels; ++k) {
+    auto& level = out.levels.emplace_back(std::size_t(std::max(1u, d.width >> k)) * std::max(1u, d.height >> k));
+    for (Light& c : level) {
+      _Float16 v[4];
+      std::memcpy(v, at, sizeof v), at += sizeof v;
+      c = {double(v[0]), double(v[1]), double(v[2])};
+    }
+  }
+  EXPECT_EQ(at, all.data() + all.size());
+  return out;
+}
+
+TEST(SkyPicture, AnEvenSkyIsEvenInEverySize) {
+  const Sky s = mirrored(64, [](const Light&) { return Light{1, 2, .5}; });
+  ASSERT_EQ(s.levels.size(), 7u);
+  for (const auto& level : s.levels)
+    for (const Light& c : level) {
+      EXPECT_NEAR(c[0], 1, 2e-3);
+      EXPECT_NEAR(c[1], 2, 4e-3);
+      EXPECT_NEAR(c[2], .5, 1e-3);
+    }
+}
+
+TEST(SkyPicture, ASpotIsAsWideAndAsBrightWhereverItStands) {
+  // Overhead, slanting and at the horizon, across the seam: in each size as wide as that blurs, .6 of a texel of its horizon.
+  for (const Light& to : {Light{0, 0, 1}, Light{.6, 0, .8}, Light{0, -1, 0}, Light{0, .28, -.96}}) {
+    const Sky s = mirrored(256, [&](const Light& d) { return d[0] * to[0] + d[1] * to[1] + d[2] * to[2] > std::cos(.03) ? Light{100, 100, 100} : Light{}; });
+    double first = 0;
+    for (std::size_t k = 0; k < 6; ++k) {
+      const std::uint32_t w = 256u >> k, h = w / 2;
+      double sum = 0, wide = 0;
+      for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x) {
+          const Light d = Sky::way(w, h, x, y);
+          const double share = s.levels[k][y * w + x][0] * std::sin(M_PI * (y + .5) / h) / (double(w) * h);
+          sum += share, wide += share * 2 * (1 - (d[0] * to[0] + d[1] * to[1] + d[2] * to[2]));
+        }
+      if (!k) first = sum;
+      const double blur = .6 * 2 * M_PI / w, spread = std::sqrt(wide / sum / 2);
+      EXPECT_NEAR(sum / first, 1, .05) << "size " << w << ", height " << to[2];
+      if (k) EXPECT_NEAR(spread / std::sqrt(blur * blur + .015 * .015), 1, .15) << "size " << w << ", height " << to[2];
+    }
+  }
+}
+
+TEST(SkyPicture, WhatALampStandsForIsScaledDownToItsLevel) {
+  const auto sun = [](const Light& d) { return d[2] > std::cos(.1) ? Light{50, 50, 25} : Light{1, 1, 1}; };
+  const Sky s = mirrored(256, sun, {{{0, 0, 1}, .2f, 2}});
+  const Light c = s.levels[0][3];
+  EXPECT_NEAR(c[0], c[1], 1e-6);
+  EXPECT_NEAR(c[2] / c[0], .5, 1e-3);
+  EXPECT_GT(c[0], 1.9);
+  EXPECT_LT(c[0], 2.2);
+  EXPECT_NEAR(s.levels[0][64 * 256][0], 1, 1e-6);  // and what is no brighter stays
+}
+
+TEST(SkyPicture, OneOfAnySizeIsReadBySizesOfPowersOfTwo) {
+  EXPECT_EQ(render::pictures::sky_texture(6000).width, 4096u);
+  EXPECT_EQ(render::pictures::sky_texture(8192).height, 2048u);
+  const Sky s = mirrored(100, [](const Light& d) { return Light{1 + d[2], 1, 1}; });
+  ASSERT_EQ(s.width, 64u);
+  for (std::uint32_t y = 0; y < 32; ++y) EXPECT_NEAR(s.levels[0][y * 64 + 5][0], 1 + std::cos(M_PI * (y + .5) / 32), .02);
 }
 
 }  // namespace

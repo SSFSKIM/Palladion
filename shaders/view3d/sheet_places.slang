@@ -59,7 +59,7 @@ LightPlace placeAt(float2 px, float wide, uint turn) {
     LightPlace o = {};
     float3 way;
     float depth;
-    o.whose = kNotAsked;
+    o.whose = kNoPlace;
     if (!sheetPoint(f->camera, s, px, o.at, way, depth)) return o;
     o.whose = 0u;
     const float3 normal = dot(way, s.normal) > 0.0 ? -s.normal : s.normal;  // `sides` wants the side that is seen
@@ -97,7 +97,7 @@ static const uint kNarrowEdge = kEdgeAlike + 2u;  // to twice a tile's longer si
 bool cantAnswer(Sheet s, uint2 tile) {
     const uint4 place = uint4(s.place(tile), s.place(tile + uint2(1, 0)), s.place(tile + uint2(0, 1)), s.place(tile + 1u));
     [ForceUnroll] for (uint k = 0; k < 4; ++k)
-        if (placeList(g.cells)[place[k]].whose == kNotAsked) return true;
+        if (placeList(g.cells)[place[k]].whose == kNoPlace) return true;
     for (uint node = 0; node < g.frame->nodes; ++node) {
         uint* shares = (uint*)g.products[g.shares + node];
         for (uint lamp = 0; lamp < 3u; ++lamp) {
@@ -114,7 +114,7 @@ bool cantAnswer(Sheet s, uint2 tile) {
                 const int2 corner = int2(tile) + cornerBeyond(k >> 2, k & 3u);
                 if ((sides >> (k >> 2) & 1u) != 0u || any(corner < int2(s.from())) || any(corner > int2(s.from() + s.across()))) continue;
                 const uint beyond = s.place(uint2(corner));
-                if (placeList(g.cells)[beyond].whose == kNotAsked) continue;
+                if (placeList(g.cells)[beyond].whose == kNoPlace) continue;
                 const uint edge = edgeOfPlace(shares[2u * beyond + 1u], lamp);
                 if (edge != 0u && edge <= kNarrowEdge) sides |= 1u << (k >> 2);
             }
