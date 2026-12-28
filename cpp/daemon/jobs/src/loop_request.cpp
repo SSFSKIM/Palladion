@@ -590,7 +590,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("formulas");
@@ -614,7 +614,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the package's own %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("shaders");
@@ -631,7 +631,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the tables' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("tables");

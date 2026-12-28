@@ -24,6 +24,7 @@
 #include "frame_keys.h"
 #include "jobs_fixture.h"
 #include "mixed.h"
+#include "opened_packages.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
@@ -810,6 +811,17 @@ TEST(Jobs, TheLatestRequestsFileStays) {
   EXPECT_EQ(held(), second) << "the earlier request ended later";
   const std::string third = build(1003, 30);
   EXPECT_EQ(held(), third);
+  // What a build has just put there is known without reading it, and another's file isn't taken for it.
+  auto& opened = palladion::daemon::jobs::detail::opened_packages();
+  ir::Diagnostics d;
+  const auto before = opened.counts();
+  EXPECT_EQ(opened.open(out, d)->container().package_hash.hex(), third);
+  EXPECT_EQ(opened.counts().known, before.known + 1);
+  EXPECT_EQ(opened.counts().compared, before.compared);
+  fs::copy_file(out, daemon.dir / "same.pldn");
+  fs::rename(daemon.dir / "same.pldn", out);
+  EXPECT_EQ(opened.open(out, d)->container().package_hash.hex(), third);
+  EXPECT_EQ(opened.counts().compared, before.compared + 1);
 }
 
 // A reused frame is another name of the frame it repeats; a frame listed twice is already that
