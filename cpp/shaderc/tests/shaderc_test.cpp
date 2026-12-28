@@ -1041,7 +1041,7 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.kernel, painted_kernel());
   EXPECT_EQ(c.codes.size(), 4u);
   EXPECT_EQ(surface(painted("return shown(1.0);", "0", "float x;", "kAskedOnce"))->compiled->codes.size(), 1u) << "asked once, it has the first alone";
-  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether | (1u << 26));
+  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether | (1u << 29));
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
@@ -1053,7 +1053,7 @@ TEST(Shaderc, OnlyAnAffineAnswerCanUseUnfittedShares) {
   const auto raw = [](const std::string& body) {
     const auto r = surface(painted(body, "3"));
     EXPECT_EQ(said(r->compiled->messages), "") << body;
-    return (r->compiled->reads & (1u << 26)) != 0;
+    return (r->compiled->reads & (1u << 29)) != 0;
   };
   EXPECT_TRUE(raw(R"(
         float3 sum = light.around + light.rest;
@@ -1073,7 +1073,7 @@ TEST(Shaderc, OnlyAnAffineAnswerCanUseUnfittedShares) {
         w.uvY = at.positionY.xy;
         return asLight(w.sample(p.t, p.s).rgb * light.lamps[0].arrives.value);)", "1", "Tex2D t; Sampler s;"));
   ASSERT_EQ(said(filtered->compiled->messages), "");
-  EXPECT_NE(filtered->compiled->reads & (1u << 26), 0u);
+  EXPECT_NE(filtered->compiled->reads & (1u << 29), 0u);
   EXPECT_FALSE(raw("return shown(at.own.x > 0.4 ? light.open.value : 0.0);"));
   EXPECT_FALSE(raw("return shown(step(light.open, 0.4, 0.01));"));
   EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value * light.lamps[1].arrives.value);"));
