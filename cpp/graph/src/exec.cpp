@@ -60,6 +60,15 @@ std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const Pipeline
   return device.tilePipeline(std::get<gpu::TilePipelineDesc>(desc));
 }
 
+void hold(Fragment& f, const SlotRef& holder, const PassTemplate& filled) {
+  Holding all{holder, {}};
+  for (const UseTemplate& use : filled.uses) {
+    if (use.slot == holder || (use.slot.space == SlotRef::Space::Own && f.slots.at(use.slot.index).memory == gpu::Memory::Stream)) continue;
+    if (!std::ranges::contains(all.targets, use.slot)) all.targets.push_back(use.slot);
+  }
+  if (!all.targets.empty()) f.holds.push_back(std::move(all));
+}
+
 std::vector<PassTemplate::Through> through(const Fragment& f, std::span<const UseTemplate> uses, std::uint32_t stages) {
   std::vector<PassTemplate::Through> out;
   const auto covers = [](const SlotRef& holder, const SlotRef& read) {

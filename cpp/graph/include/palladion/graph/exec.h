@@ -567,6 +567,10 @@ struct Fragment {
   bool operator==(const Fragment&) const = default;
 };
 
+/// Says of `holder`, a slot into which the pass `filled` writes where others lie, that it leads to all that the pass names beside
+/// it (Fragment::holds), but for own Stream slots, whose memory is theirs all the frame. Nothing is said where that is nothing.
+void hold(Fragment& fragment, const SlotRef& holder, const PassTemplate& filled);
+
 /// The stages at which a pass follows the addresses that it reads: a kernel's, and a build's of structures. A copy hands them
 /// on, so the slot it writes is a holder of its own.
 inline constexpr std::uint32_t kFollows = gpu::kStageCompute | gpu::kStageVertex | gpu::kStageFragment | gpu::kStageTile | gpu::kStageStructure;

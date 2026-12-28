@@ -448,6 +448,20 @@ TEST(Holds, ACopyOfAHolderSaysTheSame) {
     }
 }
 
+TEST(Holds, ThePassThatFillsAHolderSaysWhatItLeadsTo) {
+  using enum gpu::Access;
+  Fragment f;
+  f.slots = {{"table"}, {"row", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"list"}};
+  PassTemplate fill{"fill"};
+  fill.uses = {{SlotRef::own(1), Read, gpu::kStageCompute}, {SlotRef::own(0), ReadWrite, gpu::kStageCompute}, {SlotRef::own(2), Write, gpu::kStageCompute},
+               {SlotRef::input(0, 0, 1), Read, gpu::kStageCompute}, {SlotRef::input(0, 0, 1), Read, gpu::kStageCompute}};
+  hold(f, SlotRef::own(0), fill);  // all but itself and what is Stream, each once
+  EXPECT_EQ(f.holds, (std::vector<Holding>{{SlotRef::own(0), {SlotRef::own(2), SlotRef::input(0, 0, 1)}}}));
+  fill.uses.resize(2);
+  f.holds.clear(), hold(f, SlotRef::own(0), fill);
+  EXPECT_TRUE(f.holds.empty());
+}
+
 // A fragment that says nothing is planned as if there were nothing to say.
 TEST(Holds, AFragmentThatSaysNothingHasNothingAdded) {
   Follows w({});
