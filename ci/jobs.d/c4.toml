@@ -33,6 +33,21 @@ groups = ["premerge", "precheck"]
 timeout = 10
 
 [[job]]
+# Every pipeline that the frame loop can make on the mini's GPU, and all that it refuses by name with the limit that each broke, in
+# one go: one refused stops every picture there, and the jobs that draw then say so one at a time, after their build of over an hour.
+# Under Metal's shader validation, as loop-closedform draws, where a kernel may be given fewer threads a group than without. The
+# shader tool refuses the plain cases on every machine (tools/shaders/pld_shaderc.py, check_metal_groups).
+name = "pipelines"
+hosts = ["mac"]
+needs = ["build"]
+run = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 build/release/bin/pld-source-pipelines"
+groups = ["premerge", "precheck", "first"]
+ahead_of = ["first-pictures", "loop-closedform", "loop-check", "output-check", "gpu-smoke", "films", "examples", "replay", "film-check",
+  "footage-check", "worker-check", "master-check", "chunk-check", "chunk-check-present", "c9-geometry-loop", "materializer-engine",
+  "portability-order"]
+timeout = 25
+
+[[job]]
 # The mini's frames (Metal) of that job against the L4's (Vulkan), every pixel within one code; the lit sphere, 3D whose
 # light the two compilers round each in its own way, by FD15's rule for 3D (its ids aside, which the job keeps for no frame).
 # A frame that one host alone has fails.

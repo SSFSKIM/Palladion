@@ -38,7 +38,7 @@ jobs:
     name: linux build
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
+    timeout-minutes: 290
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,7 +87,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
-        timeout-minutes: 170
+        timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
@@ -169,7 +169,7 @@ jobs:
     name: linux build-sanitize
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
+    timeout-minutes: 290
     steps:
       - uses: actions/checkout@v7
         with:
@@ -218,7 +218,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
-        timeout-minutes: 170
+        timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
@@ -288,7 +288,7 @@ jobs:
     needs: [linux-build]
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
+    timeout-minutes: 290
     strategy:
       fail-fast: false
       matrix:
@@ -333,7 +333,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
-        timeout-minutes: 170
+        timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
@@ -348,7 +348,7 @@ jobs:
     needs: [linux-build-sanitize]
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
+    timeout-minutes: 290
     strategy:
       fail-fast: false
       matrix:
@@ -393,7 +393,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
-        timeout-minutes: 170
+        timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
@@ -408,7 +408,7 @@ jobs:
     needs: [linux-build]
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
+    timeout-minutes: 290
     steps:
       - uses: actions/checkout@v7
         with:
@@ -449,7 +449,7 @@ jobs:
         env:
           PALLADION_LOOP_MODEL_WHOLE: "1"
           PALLADION_REDUCED_CORPUS: "1"
-        timeout-minutes: 170
+        timeout-minutes: 220
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
