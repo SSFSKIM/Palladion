@@ -1357,8 +1357,13 @@ TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
     c.table = rows, c.place = 0, c.turn = 1, c.size = 2;
     schema::NodeKindUnion kind;
     kind.Set(std::move(c));
-    const auto thing = p.mesh(p.add(std::move(kind), 0, "Copies"));
-    if (bends) {
+    const auto copies = p.add(std::move(kind), 0, "Copies");
+    if (!bends) {
+      p.mesh(copies);
+    } else {
+      const auto thing = eval::test::sheet(p, copies, 1);
+      p.base(thing, schema::PropertyId::SampleTime, eval::test::constant({0}));
+      p.pkg->composition->nodes[thing]->domain = schema::RadiometricDomain::SceneReferred;
       auto& bend = p.pkg->composition->nodes[thing]->kind.AsSurface()->bend = std::make_unique<schema::ExprRefT>();
       bend->outputs = {u.id, v.id, (p.b.param(2) + u * p.b.time()).id};
     }

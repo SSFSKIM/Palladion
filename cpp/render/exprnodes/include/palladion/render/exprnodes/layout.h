@@ -62,8 +62,9 @@ struct StreamsLayout {
     return draw_bytes() + (derivatives ? draw_offset(steps) : 0) + kWord * std::uint64_t(s) * count;
   }
   /// Whether one index stream is all steps'. The fix-up pass's threads of the first step then read every step's flags, which it is
-  /// charged for as a constant (cost.h): not of more steps than a shutter has.
-  bool shares_indices() const { return !folds && steps <= 64; }
+  /// charged for as a constant (cost.h): not of more steps than a shutter has. A surface cut by the picture has a pass of its own
+  /// (patches.slang), which writes each step's.
+  bool shares_indices() const { return !folds && !patches && steps <= 64; }
   std::uint32_t index_streams() const { return shares_indices() ? std::min(steps, 1u) : steps; }
   /// Step s's index stream: abi::kCellIndices uint32 indices per cell, into the step's draw stream.
   std::uint64_t index_offset(std::uint32_t s) const {
