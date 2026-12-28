@@ -192,7 +192,7 @@ def test_a_neck_ends_under_an_ear_with_its_lobe():
     a, h_ = np.meshgrid(way, high, indexing="ij")
     ear = (np.abs(np.abs(a) - np.pi / 2) < .3) & (h_ > .6) & (h_ < 1.2)  # it stands off at both sides, but for its lobe, which hangs on the head
     lobe = (np.abs(np.abs(a) - np.pi / 2) < .3) & (h_ > .4) & (h_ < .6)
-    far = np.full(a.shape, .5) + .15 * lobe
+    far = np.full(a.shape, .5) + .2 * lobe
     hit = neck.Hit(far, np.eye(3)[np.full(a.shape, stuffs.SKIN)], np.zeros((*a.shape, 3)), 0 * far, far < 0, .2 * ear)
     fan = neck.Fan(np.zeros(3), np.eye(3), .5)
     marks_ = SimpleNamespace(at=np.zeros((478, 3)))
