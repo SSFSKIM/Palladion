@@ -231,8 +231,17 @@ class Varies {
   void opening_steps(std::vector<std::uint32_t>& out) const;
   /// Of the steps that place a frame's layers (eval's Impl::layer_run), the ones that can vary between instants `from` and `to`,
   /// ascending; and all of ever()'s. Whatever is present: a scene in which they ran at `from` stands at `to` once these have.
-  void layer_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
-  void layer_steps(std::vector<std::uint32_t>& out) const { steps_of(layers_, out); }
+  void layer_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const { part_steps(layers_, from, to, scratch, out); }
+  void layer_steps(std::vector<std::uint32_t>& out) const { part_steps(layers_, out); }
+  /// A stretch [begin, end) of ever()'s slots.
+  struct Range {
+    std::uint32_t begin = 0, end = 0;
+  };
+  /// Another part of the steps, asked as the layers' is: those at the places `run` of Impl::order, with all that they wait for among
+  /// them (Impl::steps_of).
+  std::vector<Range> part_of(std::vector<std::uint32_t> run) const;
+  void part_steps(std::span<const Range> part, std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  void part_steps(std::span<const Range> part, std::vector<std::uint32_t>& out) const { steps_of(part, out); }
   /// Whether a step needed at `frame` can vary over `span`.
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Those steps, ascending: whatever instants of the span a scene goes between, all that it has to run are among them.
@@ -251,9 +260,6 @@ class Varies {
   /// The steps that can vary and that a node's transform and its own properties wait for, theirs among them, ascending:
   /// run again at an instant in any scene, they place the node there.
   std::vector<std::uint32_t> placing(std::uint32_t node) const;
-  /// The steps that can vary of those asked for, and all that these wait for, ascending: run again at an instant in any scene, they
-  /// give what they give there.
-  std::vector<std::uint32_t> waited_for(const std::function<bool(const eval::EvalStep&)>& asked) const;
   /// The steps of `node` that can vary, and those that wait for them, one through another, ascending.
   std::vector<std::uint32_t> led_by(std::uint32_t node) const;
 
@@ -352,10 +358,6 @@ class Varies {
   template <bool C>
   void clear(Scratch& scratch) const;
 
-  /// A stretch [begin, end) of ever()'s slots.
-  struct Range {
-    std::uint32_t begin = 0, end = 0;
-  };
   const Range* ranges_begin(std::uint32_t epoch) const { return ranges_.data() + epoch_at_[epoch]; }
   const Range* ranges_end(std::uint32_t epoch) const { return ranges_.data() + epoch_at_[epoch + 1]; }
   bool same_ranges(std::uint32_t a, std::uint32_t b) const;
@@ -430,7 +432,6 @@ class Varies {
   // opening_steps' stretches of slots, and the changes of what is read, joined and in order of time.
   std::vector<Range> opening_;
   std::vector<Range> layers_;  // layer_steps'
-  void index_layers();
   void steps_of(std::span<const Range> ranges, std::vector<std::uint32_t>& out) const;
   std::vector<Change> opening_changes_;
   bool opening_always_ = false;
@@ -815,8 +816,8 @@ struct OpenedScene::Impl {
   std::vector<std::int32_t> layer_place;
   std::vector<std::uint32_t> layer_owned;
   /// And of the scene that it reads the lights alone from (Worker::lights), with the steps that say how they shine, and how the
-  /// things do whose light is sent on.
-  std::vector<std::uint32_t> light_steps;
+  /// things do whose light is sent on (Varies::part_steps).
+  std::vector<detail::Varies::Range> light_steps;
   std::vector<std::int32_t> light_place;
   std::vector<std::uint32_t> light_owned;
 

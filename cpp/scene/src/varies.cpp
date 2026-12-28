@@ -356,19 +356,19 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     node_varies_[e.order[s].node] = 1;
   }
   join_changes();
-  index_layers();
+  layers_ = part_of(e_.layer_run);
   one_epoch();
 }
 
-void Varies::index_layers() {
-  if (e_.layer_run.empty() || ever_.empty()) return;
+std::vector<Varies::Range> Varies::part_of(std::vector<std::uint32_t> stack) const {
+  std::vector<Range> out;
+  if (stack.empty() || ever_.empty()) return out;
   // Those steps and whatever is asked to tell whether one of them varies (step_varies), which may be more than it waits for:
   // of a box that is read, the node's own transform, where only what makes that is taken.
   const auto after = waits();
   std::vector<std::int32_t> slot_of(e_.order.size(), -1);
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
   std::vector<char> in(e_.order.size(), 0);
-  std::vector<std::uint32_t> stack = e_.layer_run;
   while (!stack.empty()) {
     const std::uint32_t s = stack.back();
     stack.pop_back();
@@ -379,9 +379,10 @@ void Varies::index_layers() {
   }
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
     if (!in[ever_[slot]]) continue;
-    if (layers_.empty() || layers_.back().end != slot) layers_.push_back({slot, slot});
-    ++layers_.back().end;
+    if (out.empty() || out.back().end != slot) out.push_back({slot, slot});
+    ++out.back().end;
   }
+  return out;
 }
 
 // What own_varies and read_varies ask of a span, as intervals of time. A step varies by itself or because one before it
@@ -604,15 +605,11 @@ std::vector<std::uint32_t> Varies::led_by(std::uint32_t node) const {
 }
 
 std::vector<std::uint32_t> Varies::placing(std::uint32_t node) const {
-  return waited_for([node](const EvalStep& s) { return s.node == node && (s.kind == Kind::Transform || s.kind == Kind::Property); });
-}
-
-std::vector<std::uint32_t> Varies::waited_for(const std::function<bool(const EvalStep&)>& asked) const {
   const auto after = waits();
   std::vector<char> seen(e_.order.size(), 0);
   std::vector<std::uint32_t> stack, out;
   for (std::uint32_t s : ever_)
-    if (asked(e_.order[s])) stack.push_back(s);
+    if (e_.order[s].node == node && (e_.order[s].kind == Kind::Transform || e_.order[s].kind == Kind::Property)) stack.push_back(s);
   while (!stack.empty()) {
     const std::uint32_t s = stack.back();
     stack.pop_back();
@@ -1124,17 +1121,17 @@ void Varies::opening_steps(std::int64_t from, std::int64_t to, Scratch& sc, std:
   carried_ ? clear_in<true>(begin, end, sc) : clear_in<false>(begin, end, sc);
 }
 
-void Varies::layer_steps(std::int64_t from, std::int64_t to, Scratch& sc, std::vector<std::uint32_t>& out) const {
-  if (every_step_) return layer_steps(out);
+void Varies::part_steps(std::span<const Range> part, std::int64_t from, std::int64_t to, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  if (every_step_) return part_steps(part, out);
   out.clear();
-  if (layers_.empty() || from == to) return;
+  if (part.empty() || from == to) return;
   // A layer's place is read whole, what the view group carries too, and no draw is kept by it: none of D19.
   const Span span = Span::between(from, to);
   enter(span, true, sc);
-  for (const Range& r : layers_)
+  for (const Range& r : part)
     for (std::uint32_t slot = r.begin; slot < r.end; ++slot)
       if (step_varies<false>(slot, span, sc)) out.push_back(ever_[slot]);
-  clear_in<false>(layers_.data(), layers_.data() + layers_.size(), sc);
+  clear_in<false>(part.data(), part.data() + part.size(), sc);
 }
 
 void Varies::opening_steps(std::vector<std::uint32_t>& out) const { steps_of(opening_, out); }

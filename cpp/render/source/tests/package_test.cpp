@@ -1326,21 +1326,28 @@ TEST_F(PackageTest, TheLightsAloneAreThoseOfTheWholeFrame) {
   using schema::LightKind;
   using schema::PropertyId;
   using eval::test::constant;
-  for (const bool flash : {false, true}) {
+  enum class Case { None, Steady, Flash, Broken };
+  for (const Case of : {Case::None, Case::Steady, Case::Flash, Case::Broken}) {
+    SCOPED_TRACE(int(of));
+    const bool flash = of == Case::Flash;
     eval::test::Package p;
     p.t().root = p.frames(10);
     p.camera();
     const auto u = p.b.param(0), v = p.b.param(1), late = p.b.time() * 60;
     p.surface(0, u, v, u * v * p.b.time(), 24);
-    const auto held = p.group(0);
-    p.tween(held, PropertyId::Translation, p.t().root, constant({0, 0, 0}), constant({3, 1, 2}));
-    const auto carried = p.light(held, LightKind::Ball);
-    p.tween(carried, PropertyId::Power, p.t().root, constant({0}), constant({1000}));
-    p.tween(carried, PropertyId::LightColor, p.t().root, constant({1, .5, .2}), constant({.1, .9, 1}));
-    const auto sun = p.light(0, LightKind::Directional);
-    p.base(sun, PropertyId::Illuminance, flash ? eval::test::expr({(1000 * eval::max(p.b.constant(0), 1 - eval::abs(late - 3.25) * 10)).id}) : constant({100}));
-    p.tween(p.light(0, LightKind::Sky), PropertyId::Illuminance, p.t().root, constant({500}), constant({0}));
-    p.base(p.light(0, LightKind::Fill), PropertyId::Illuminance, constant({3}));
+    if (of != Case::None) {
+      const auto held = p.group(0);
+      p.tween(held, PropertyId::Translation, p.t().root, constant({0, 0, 0}), constant({3, 1, 2}));
+      const auto carried = p.light(held, LightKind::Ball);
+      p.tween(carried, PropertyId::Power, p.t().root, constant({0}), constant({1000}));
+      p.tween(carried, PropertyId::LightColor, p.t().root, constant({1, .5, .2}), constant({.1, .9, 1}));
+      const auto sun = p.light(0, LightKind::Directional);
+      p.base(sun, PropertyId::Illuminance, flash ? eval::test::expr({(1000 * eval::max(p.b.constant(0), 1 - eval::abs(late - 3.25) * 10)).id}) : constant({100}));
+      p.tween(p.light(0, LightKind::Sky), PropertyId::Illuminance, p.t().root, constant({500}), constant({0}));
+      p.base(p.light(0, LightKind::Fill), PropertyId::Illuminance, constant({3}));
+      if (of == Case::Broken)  // no number at one step alone, which neither of the two moments is
+        p.base(p.light(0, LightKind::Ball), PropertyId::Power, eval::test::expr({(100 * sqrt(eval::abs(late - 3.125) - .01)).id}));
+    }
     const auto package = eval::test::build(p);
     ASSERT_TRUE(package);
     ir::Diagnostics diag;
@@ -1351,9 +1358,13 @@ TEST_F(PackageTest, TheLightsAloneAreThoseOfTheWholeFrame) {
       const auto two = worker.describe(frame, {2, 180}, diag);
       ASSERT_TRUE(two) << eval::test::messages(diag);
       const auto alone = worker.lights(*two, frame, {8, 180});
+      if (of == Case::Broken && frame == 3) {
+        EXPECT_FALSE(alone);
+        continue;
+      }
       const auto every = scene::Worker(scene).describe(frame, {8, 180}, diag);
       ASSERT_TRUE(alone && every) << eval::test::messages(diag);
-      EXPECT_GE(scene::light_steps(*alone->scene3).value_or(0), 8u);
+      if (of != Case::None) EXPECT_GE(scene::light_steps(*alone->scene3).value_or(0), 8u);
       ASSERT_EQ(scene::same_lights(*two, *alone), scene::same_lights(*two, *every)) << frame;
       EXPECT_EQ(scene::same_lights(*two, *alone), !(flash && frame == 3)) << frame;
       if (scene::same_lights(*two, *alone)) EXPECT_EQ(scene::with_still_light(*two, *alone)->digest, scene::with_still_light(*two, *every)->digest) << frame;
