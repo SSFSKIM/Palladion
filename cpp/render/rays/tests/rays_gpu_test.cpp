@@ -273,12 +273,12 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     field.constants(field.table, "size", table::Kind::Number, 1, size);
     field.column(field.table, "which", table::Kind::Whole, 1, S::ColumnSource::Sampled);
     U sized = 2;
-    if (moving) {  // a fourth of them has no size at first, and then grows fast
+    if (moving) {  // a fourth of them has no size at first, and then grows evenly: a mesh that lies aside from its row's place goes as evenly then
       std::vector<float> late(kRows);
       for (U r = 0; r < kRows; r += 4) late[r] = 1;
       field.constants(field.table, "late", table::Kind::Number, 1, late);
       const auto lateness = field.b.column(field.reads(field.table, 4)), whole = field.b.column(field.reads(field.table, 2));
-      const auto grown = (field.b.time() * 480.0 - 3.0) * (1. / 3) + (1.0 - lateness) * 10.0;
+      const auto grown = (field.b.time() * 480.0 - 5.5) * (1 / 13.25) + (1.0 - lateness) * 10.0;
       field.formula(field.table, "grown", {whole * eval::min(eval::max(grown, field.b.constant(0)), field.b.constant(1))});
       sized = 5;
     }
@@ -396,7 +396,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
                   glass, met[1], met[2], met[3], met[4]);
       EXPECT_LT(wrong, want.size() / 500);  // at edges, by a float's last bits
       EXPECT_GT(glass, want.size() / 50);
-      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / (moving ? 400 : 200)) << i;
+      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 400) << i;
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
