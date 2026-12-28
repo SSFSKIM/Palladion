@@ -270,11 +270,11 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
     }
     if (tile == 0u && forNeed.finished != nullptr) openTileList(forNeed.finished, 0u, 1u, countOf(forNeed.p));
     if (tile >= countOf(forNeed.p)) return;
-    // A clear or off-screen pane leaves no motion from which to find its second footprint.
+    // A hidden surface leaves no motion, and a turning one can go beyond its first motion.
     // Open the swept region even in the margin, and keep its destinations from using one view.
     bool swept = false;
     if ((forNeed.p->flags & SWEPT) != 0u) {
-        swept = (((uint*)(forNeed.p + 1))[tile >> 5u] & (1u << (tile & 31u))) != 0u;
+        swept = (((uint*)(forNeed.p + 1))[forNeed.p->beforeSwept + (tile >> 5u)] & (1u << (tile & 31u))) != 0u;
         if (swept && forNeed.second != nullptr) {
             Opening open;
             open.at(uint2(tile % forNeed.p->tiles.x, tile / forNeed.p->tiles.x));
