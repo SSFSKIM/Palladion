@@ -51,7 +51,7 @@ from .places import Follow
 from .points import Place
 from .pose import Controls, follows
 from .posed import Posed
-from .reads import Pair, both, by_itself, now, place_of, write
+from .reads import Pair, by_itself, now, place_of, write
 from .sees import Sees
 from .sheet import Laid, Sheet
 from .skeleton import SIDES, Placed
@@ -220,6 +220,10 @@ class Acting(Sees):
         head, eyes = (math.hypot(*(b - a)[k:k + 2]) for k in (0, 2))
         return (eyes, head) if math.isfinite(eyes + head) else ABOUT
 
+    def _eyes_drawn(self) -> Sequence[float]:
+        """The place between its eyes as it was drawn."""
+        raise NotImplementedError
+
     def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
         """The least and the greatest turn and nod that its drawings are good for (`far`)."""
         raise NotImplementedError
@@ -293,8 +297,9 @@ class Acting(Sees):
         return Turn(out[0], out[1], out[2] + roll, turn.x + dx * k, turn.y + dy * k)
 
     def _blinking(self, much: float) -> ValueTracker:
-        """The lids by themselves: down for a sixth of a second every few seconds, never evenly, another way for every face."""
-        rng = np.random.default_rng(zlib.crc32(np.round([*self._centre, *self._radii, *self._eyes_at], 6).tobytes()))
+        """The lids by themselves: down for a sixth of a second every few seconds, never evenly, another way for every face, by what was drawn of it alone: a head
+        that bends in another way in the next version blinks where it did."""
+        rng = np.random.default_rng(zlib.crc32(np.round([*self._centre, *self._radii, *self._eyes_drawn()], 6).tobytes()))
         long, rate = 61.0, 60
         t, down = np.arange(int(long * rate) + 1) / rate, np.zeros(int(long * rate) + 1)
         at = rng.uniform(.8, 2.5)
@@ -562,6 +567,9 @@ class Face(Acting):
     def __repr__(self) -> str:
         return f"<Face, {len(self.expressions)} expressions>"
 
+    def _eyes_drawn(self) -> Sequence[float]:
+        return self._eyes_at
+
     def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
         return limits(self._itself)
 
@@ -594,14 +602,14 @@ class Face(Acting):
         """What it is as a view by itself (`view.Own`), worked out anew where something else lies on the head than before. `alone`: it is all the head there is."""
         from .view import Own
 
-        of = self._ways[self._on_skin][0], alone, *(drawn for *_, drawn in (*self._art.get(self._on_skin, ()), *self._hair()))
+        of = self._ways[self._on_skin][0], alone, *(drawn for *_, drawn in self._art.get(self._on_skin, ())), *(drawn for _, _, drawn, *_ in self._hair())
         if self._own_as is None or len(self._own_as[0]) != len(of) or any(a is not b for a, b in zip(self._own_as[0], of)):
             self._own_as = of, Own(self, alone)
         return self._own_as[1]
 
     def _hair(self) -> list[tuple]:
-        """What is laid before the head, of all that is drawn on it."""
-        return [a for how, them in self._art.items() if how[0] > 1 and not how[1] and how[2] != "body" for a in them if not self._inside(a[0])]
+        """What is laid before the head, of all that is drawn on it: how far over it, the path, its outline in the head and what takes its own there."""
+        return [(how[0], h, drawn, M, t) for how, them in self._art.items() if how[0] > 1 and not how[1] and how[2] != "body" for h, _, M, t, drawn in them if not self._inside(h)]
 
     def _view(self):
         """How it is bent (`view.View`)."""
@@ -643,14 +651,12 @@ class Face(Acting):
             raise ValueError(f"over: how far out it lies, 1 on the face itself, not {over!r}")
         lined = loose is not None and over > 1 and not behind if lined is None else lined
         M, t = place_of(self)
-        if not (known := len(both(self.node)) > 1):  # what the film has had already goes on as it was bent, and what is new goes along with that
-            self._let_go()
+        self._let_go()
         inside = lining(parts, [self._skin], float(self.form.radii[0]) * math.sqrt(abs(np.linalg.det(M))), lambda p: self._is_head((p - t) @ np.linalg.inv(M).T)) if lined else None
         for m in parts:
             _taken_out(m, but=self)
         if self._stand is not None and self._body is None and over == 1 and loose is None:
             self._stands_wider(parts)
-        there = {h: len(them) for h, them in self._art.items()}
         (self._behind if behind else self._skin if over == 1 and loose is None else self._front).add(*parts)
         self._bend_art(parts, how := self._way(float(over), loose, tips, behind))
         if inside is not None and inside.shapes:
@@ -658,14 +664,11 @@ class Face(Acting):
             self._bend_art(inside.shapes, how)
             self._linings.append((inside, self._own(ValueTracker(1.0))))
             inside.tie(self._front, self._linings[-1][1])
-        if known and self._as is not None:
-            self._as.takes(there)
         return self
 
     def remove(self, *mobjects) -> "Face":
         """Takes off what was laid on it, and what one sees of the inside of that."""
-        if len(both(self.node)) == 1:
-            self._let_go()
+        self._let_go()
         for m in mobjects:
             for among in (self._behind, self._skin, self._front):
                 if any(m is x for x in among):

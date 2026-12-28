@@ -18,6 +18,7 @@ it has none. Its shapes keep their names, and what a pose says of what isn't the
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass
 from typing import Mapping, NamedTuple, Sequence
@@ -427,13 +428,14 @@ class Features:
         self.drawings = {part: tuple(shapes[what]) for part, what in (("right eye", "eyes"), ("left eye", "eyes"), ("mouth", "mouth"), ("right brow", "brows"), ("left brow", "brows"))}
         self.pairs = {"eyes": ("right eye", "left eye"), "brows": ("right brow", "left brow")}
 
-    def _add(self, name, part, draw, shapes, colour, inside=None, **paint) -> None:
+    def _add(self, name, part, draw, shapes, colour, inside=None, jaw=None, **paint) -> None:
+        """`jaw`: the line of the mouth, for what its jaw takes along (`Form.lifted`)."""
         made = [draw(s) for s in shapes.values()]
         if hasattr(made[0], "outlines"):
             verbs, points = made[0].outlines(made)
         else:
             verbs, points = made[0][0], np.array([p for _, p in made], float)
-        self.pieces.append(Piece(name, part, Alike(verbs, dict(zip(shapes, points)), self.form, self.line if part == "mouth" else None), colour, inside, **paint))
+        self.pieces.append(Piece(name, part, Alike(verbs, dict(zip(shapes, points)), self.form, jaw), colour, inside, **paint))
 
     def _eye(self, part: str, own: np.ndarray, shapes: dict) -> None:
         rest = shapes["rest"]
@@ -585,13 +587,14 @@ class Features:
             a, b = (curve(s[n] if way > 0 else s[n][::-1]) for n in ("upper", "lower"))  # each from the corner to the front
             return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3 + 1 + len(b) // 3), _V.Close], np.r_[a, ends(s)[:2], b[::-1]]
 
-        self._add("mouth inside", part, inside, made, ink.mouth, share=.4)
-        self._add("tongue", part, lambda s: Between(s["tongue"], under(s)), made, ink.tongue, "mouth inside", share=.5)
-        self._add("teeth", part, lambda s: Between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside", share=.7)
-        self._add("bite", part, lambda s: Stroke(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
-        self._add("lower lip", part, lambda s: Stroke(s["lower"], press([.55, .9, 1, 1, 1, .9, .55])), made, ink.line)
-        self._add("upper lip", part, lambda s: Stroke(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)
-        if aside is None:
+        add = functools.partial(self._add, jaw=self.line)
+        add("mouth inside", part, inside, made, ink.mouth, share=.4)
+        add("tongue", part, lambda s: Between(s["tongue"], under(s)), made, ink.tongue, "mouth inside", share=.5)
+        add("teeth", part, lambda s: Between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside", share=.7)
+        add("bite", part, lambda s: Stroke(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
+        add("lower lip", part, lambda s: Stroke(s["lower"], press([.55, .9, 1, 1, 1, .9, .55])), made, ink.line)
+        add("upper lip", part, lambda s: Stroke(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)
+        if aside is None:  # that lies on the chin
             self._add("chin fold", part, lambda s: Stroke(s["chin"], press([.0, .6, .0]) * s["s"].get("chin", 0.0)), made, ink.fold)
         else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips, which go round to that edge
             far = 6 * float(max(self.form.radii))

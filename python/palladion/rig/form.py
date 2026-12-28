@@ -89,7 +89,7 @@ class Form:
 
     def edged(self, deep) -> "Form":
         """The form of a drawing whose edge is where it turns away. `deep(points)`: how much of its depth places have, 0 at that edge, and how much more
-        while it comes round to us from the side it was drawn turned to (`edge.Edge`)."""
+        while it comes round to us from the side it was drawn turned to; and from the fourth on, how much deeper than that they are in either, under hair (`edge.Edge`)."""
         out = object.__new__(Form)
         out.__dict__.update(self.__dict__, edge=deep)
         return out
@@ -129,10 +129,13 @@ class Form:
         d = d[:, None] * np.stack([2 * x / a, k * up * np.sign(p[:, 1]) / b], 1)
         if self.edge is not None:
             at, h = p + self.centre, 1e-3 * a
-            share = lambda q: np.clip(self.edge(q)[:, which], -which, 1)  # noqa: E731
-            more = np.stack([(share(at + e) - share(at - e)) / (2 * h) for e in ((h, 0.0), (0.0, h))], 1)
-            s = share(at)
-            z, d = z * s, d * s[:, None] + z[:, None] * more
+            def share(q) -> np.ndarray:
+                """How much of it, and what it is besides."""
+                told = self.edge(q)
+                return np.stack([np.clip(told[:, which], -which, 1), told[:, 3 + which] if told.shape[1] > 3 else np.zeros(len(q))], 1)
+
+            s, more = share(at), np.stack([(share(at + e) - share(at - e)) / (2 * h) for e in ((h, 0.0), (0.0, h))], 1)
+            z, d = z * s[:, 0] + s[:, 1], d * s[:, :1] + z[:, None] * more[:, :, 0] + more[:, :, 1]
         for at, high, wide in raised:
             g = high * np.exp(-((p - at) ** 2).sum(1) / (2 * wide * wide))
             z, d = z + g, d - g[:, None] * (p - at) / (wide * wide)

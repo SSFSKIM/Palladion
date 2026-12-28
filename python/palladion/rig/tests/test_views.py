@@ -56,23 +56,23 @@ def film(kind, of_views):
     return s, h
 '''
 
-#: Of each what it had before a drawing was anything beside itself (46bbd6e9cd; as many bytes as f89c9b0649 gave a `Face`), as a `Face` and as a `Head` of that alone: how many bytes, a digest of what
-#: draws it, and all numbers of that (`said`, `as_it_was.sums`).
+#: Of each what it has since a head of one drawing is a view as well (plan, D20), as a `Face` and as a `Head` of that alone: how many bytes, a digest of what draws it, and all numbers of that
+#: (`said`, `as_it_was.sums`). A change that is not about heads leaves them; one that makes them better writes them anew, and says how large they get.
 WAS = {
-    ("front", False): (123640, "69a67bed84b2983f55e800f82b9ea29e", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
-    ("front", True): (128504, "80aff368084208b2ef7f55fcc4f215fb", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
-    ("quarter", False): (124472, "69a67bed84b2983f55e800f82b9ea29e", (18363, (100.80211, -7.99014, 73.53975, -27.87606, -12.88353, -139.62697))),
-    ("quarter", True): (129464, "80aff368084208b2ef7f55fcc4f215fb", (18363, (100.95802, -7.99055, 73.54016, -27.87565, -12.72844, -139.47188))),
-    ("side", False): (83640, "a831a4bb78dfe5d786897d7f8e1391b5", (11583, (0.33084, 61.39767, -99.87575, -29.82275, -37.25252, 12.1225))),
-    ("side", True): (88120, "a82cb4bb71be91b18ed3aae42c685800", (11583, (0.33084, 61.39767, -99.87575, -29.82275, -37.25252, 12.1225))),
-    ("hair", False): (163832, "d51773ddfa75c45d29f4e23120c011aa", (22575, (65.70204, -67.37183, 6.57443, 5.11075, -8.61444, 90.74813))),
-    ("hair", True): (169592, "508f020c82dccfaeb0bbe1d58b36a689", (22575, (65.70204, -67.37183, 6.57443, 5.11075, -8.61444, 90.74813))),
-    ("coat", False): (159160, "b0841ebcbd07f7c49963477168cabc01", (25110, (86.76823, -22.78627, -46.06915, 156.62183, 78.91462, -43.34842))),
-    ("coat", True): (163576, "e62109d31f3f44ef65e72125979a14d7", (25110, (86.76823, -22.78627, -46.06915, 156.62183, 78.91462, -43.34842))),
-    ("alight", False): (2040684, "69a67bed84b2983f55e800f82b9ea29e", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
-    ("alight", True): (2045548, "80aff368084208b2ef7f55fcc4f215fb", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
-    ("behind", False): (11128, "0aac85809855dd7e3ab60132e1349849", (777, (31.75244, -1.35343, 0.74856, 36.77379, -4.78719, 28.26533))),
-    ("behind", True): (12536, "ddb5263e68370ffc937de5deb18595d2", (777, (31.75244, -1.35343, 0.74856, 36.77379, -4.78719, 28.26533)))}
+    ("front", False): (123512, "b84080ab2aec502854d25586492722f3", (18066, (12.948371, -103.414622, 49.626803, 29.738294, -25.026648, -12.201676))),
+    ("front", True): (127992, "63c5ff76849ff5fc0d830dad73181ce5", (18066, (12.948371, -103.414622, 49.626803, 29.738294, -25.026648, -12.201676))),
+    ("quarter", False): (128888, "a6a78336fe6ea5ecd20a6ea2be9cb220", (18522, (56.179404, -55.936186, -1.997548, -14.213921, -18.735944, 30.387256))),
+    ("quarter", True): (133560, "04ddfefb895af70c86830ba59b73fccb", (18522, (56.335318, -55.858435, -1.92062, -14.291672, -18.736355, 30.542347))),
+    ("side", False): (93432, "596e2e709e5341e6a9f71e05a1c2d357", (12441, (-10.336443, -178.99533, -4.095946, -63.930888, 77.656001, 0.720524))),
+    ("side", True): (97656, "6c53d3b84dc1d6c0af6e6529f395a000", (12441, (-10.336443, -178.99533, -4.095946, -63.930888, 77.656001, 0.720524))),
+    ("hair", False): (179704, "333c17d58d20b5ca1e2f7fdf5458f435", (25230, (99.354614, 30.267427, 19.559019, 58.278219, 63.132262, 111.853882))),
+    ("hair", True): (185144, "554a2329afdf4ef354bbe5a22480cf62", (25230, (99.354614, 30.267427, 19.559019, 58.278219, 63.132262, 111.853882))),
+    ("coat", False): (141176, "68c06e0db943f13431b958bdb2962ea6", (20700, (138.723942, 56.46067, 34.383759, 107.094799, 85.83737, -0.224365))),
+    ("coat", True): (145272, "6301dbeb30a5f39723102258a1dd0368", (20700, (138.723942, 56.46067, 34.383759, 107.094799, 85.83737, -0.224365))),
+    ("alight", False): (2059872, "b84080ab2aec502854d25586492722f3", (18066, (12.948371, -103.414622, 49.626803, 29.738294, -25.026648, -12.201676))),
+    ("alight", True): (2064352, "63c5ff76849ff5fc0d830dad73181ce5", (18066, (12.948371, -103.414622, 49.626803, 29.738294, -25.026648, -12.201676))),
+    ("behind", False): (9208, "4eba69f74c2261f2949cd7d7bef05cd4", (399, (-13.906972, 30.095834, -19.795076, -14.189457, 2.624974, -24.735738))),
+    ("behind", True): (10616, "68b25657a1a251e2c173fd6d108833f2", (399, (-13.906972, 30.095834, -19.795076, -14.189457, 2.624974, -24.735738)))}
 
 
 def film(kind: str, of_views: bool) -> tuple:
@@ -109,6 +109,58 @@ def test_one_drawing_is_drawn_as_it_was(kind, of_views) -> None:
     what, numbers = said(h)
     assert (what, sums(numbers)) == (says, (many, pytest.approx(all_of, abs=NEAR))), (what, sums(numbers))
     assert len(package) == pytest.approx(size, rel=.005, abs=256)  # numbers that are alike are written once, and how many are is another on another machine
+
+
+PI, COLOUR = math.pi, {"fill_color": "#5a3020", "fill_opacity": 1, "stroke_width": 0}
+
+
+def cap() -> P.Polygon:
+    """Hair close about a head: a little of it past the head's edge, and its own edge on the forehead."""
+    return P.Polygon(*((x * math.cos(a), y * math.sin(a), 0) for x, y, way in ((1.03, 1.36, 1), (.84, .96, -1)) for a in np.linspace(.1, PI - .1, 24)[::way]), **COLOUR)
+
+
+def widest(path, up: float, out: int, least: bool = False) -> float:
+    """How far to the side `out` a path goes at a height, or begins there."""
+    p = lies(path)
+    x = out * p[(np.abs(p[:, 1] - up) < .06) & (out * p[:, 0] > .3), 0]
+    return float(x.min() if least else x.max())
+
+
+@pytest.mark.parametrize("by", [-.42, .3, .42])
+def test_the_far_cheek_of_one_drawing_goes_in_with_its_turn(by) -> None:
+    """It went out instead, by a fiftieth of the head's width, for the form was as deep at its edge as within it."""
+    f = view(0)
+    f.set(turn=by)._settle()
+    skin, far = f._art[f._on_skin][0][0], int(math.copysign(1, by))
+    assert all(widest(skin, y, way) == pytest.approx(math.sqrt(1 - (y / 1.3) ** 2) * math.cos(by), abs=.02) for y in (-.4, 0, .4) for way in (far, -far))
+
+
+@pytest.mark.parametrize("by", [-.42, .42])
+def test_a_wide_brow_ends_before_the_far_edge(by) -> None:
+    brows = {s: [(k * x, y) for x, y in ((-.88, .30), (-.70, .44), (-.45, .5), (-.28, .48), (-.14, .44))] for s, k in (("right", 1), ("left", -1))}
+    f = P.Face(skull(), eyes={"right": ((-.35, .1), (.36, .3)), "left": ((.35, .1), (.36, .3))}, brows=brows, mouth=[(-.2, -.45), (0, -.48), (.2, -.45)], view=0)
+    f.set(turn=by)._settle()
+    assert within(lies(f["left brow" if by > 0 else "right brow"]), lies(f._art[f._on_skin][0][0])).all()
+
+
+@pytest.mark.parametrize("by", [-.42, .3, .42])
+def test_a_head_goes_with_the_hair_over_its_edge(by) -> None:
+    """Of the skull nothing comes out from under it on the one side, and nothing is seen between the two on the other."""
+    f = view(0).add(hair := cap(), over=1.3)
+    f.set(turn=by)._settle()
+    skin, far = f._art[f._on_skin][0][0], int(math.copysign(1, by))
+    assert all(widest(skin, y, far) > widest(hair, y, far, least=True) for y in np.linspace(.3, .7, 5))
+    assert all(widest(skin, y, -far) < widest(hair, y, -far) for y in np.linspace(.5, .7, 5))
+
+
+@pytest.mark.parametrize("by", [-.3, 0, .3])
+def test_an_open_mouth_hangs_straight_down_in_three_quarters(by) -> None:
+    """Its lower lip went in round the form as the chin under it does, and the tongue out over the jaw."""
+    f = view(.7)
+    f.set("laughing", turn=.7 + by)._settle()
+    p = lies(f["mouth inside"])
+    lips = p[p[:, 1] > np.percentile(p[:, 1], 90), 0]
+    assert .3 < np.interp(p[p[:, 1].argmin(), 0], (lips.min(), lips.max()), (0, 1)) < .75
 
 
 # -- whatever it was in before ---------------------------------------------------------------------------------------------------------------------------------------------

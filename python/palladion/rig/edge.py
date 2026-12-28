@@ -5,7 +5,9 @@ head comes back round to us, that cheek comes in with the face.
 **An ear at the edge is beyond it.** The face goes on before it from the temple to the jaw, and as the head turns away to that side the ear goes in behind
 the cheek, as wide as it is, and no part of it is left on that. Where a head is drawn in one, ear and all, the ear is what stands out between two
 notches, one above it and one below. A painting folds there, face over ear (`Ear.behind`), in an outline that comes in to the face's own (`Ear.flat`); an ear
-that is a drawing by itself behind the head goes whole (`Ear.out`); what is one shape with the head and no painting can but get narrower."""
+that is a drawing by itself behind the head goes whole (`Ear.out`); what is one shape with the head and no painting can but get narrower.
+
+**Under its hair a head goes with that**, where no other view of it takes over (`Edge._under`): hair lies farther out than the edge it is drawn over."""
 
 from __future__ import annotations
 
@@ -33,8 +35,9 @@ STRAIGHT = .4
 CHIN, LOW = .85, .9
 #: How far within the hair before it a head goes along with that, and how wide a lock is at the most to either side of its middle, in halves of the head's width.
 UNDER, LOCK = .15, .12
-#: The same outside of the hair, of a face from the side.
-FORE = .4
+#: The same outside of the hair, of a face from the side; how high over the middle a head is skull, and no cheek, in halves of its height; and how far
+#: round it still stays under the hair, in radians.
+FORE, SKULL, GOES = .4, .3, .42
 #: Within how much of an ear's width it all goes behind the cheek: the fold.
 STEP = .12
 
@@ -84,7 +87,8 @@ class Edge:
     much more as the head comes round to us, and how far it is from the edge; and its `ears`, by side."""
 
     def __init__(self, them: Sequence[tuple], form: Form, over: Sequence[tuple] = ()):
-        """`them`: each a path, its outline in the view's coordinates, and the map of its own into those. `over`: the same of the hair before the head."""
+        """`them`: each a path, its outline in the view's coordinates, and the map of its own into those. `over`: of the hair before the head,
+        how far over it that is drawn, and the same."""
         from scipy import ndimage
 
         low, cell, size = _squares(np.concatenate([shape.points for _, shape, *_ in them]), 2 * SQUARES)
@@ -92,7 +96,7 @@ class Edge:
         at = np.stack([low[0] + x * cell, low[1] + y * cell], -1).reshape(-1, 2)
         there = seen = hair = np.zeros((size[1], size[0]))
         on = lambda it: it.on(STILL, lambda: (at, np.ones(len(at), bool)), low, cell, size)[..., 3]  # noqa: E731
-        for h, shape, M, t in over:
+        for _, h, shape, M, t in over:
             hair = np.maximum(hair, on(Painted(h, shape, (M, t))))
         for h, shape, M, t in them:
             it = Painted(h, shape, (M, t))
@@ -124,37 +128,51 @@ class Edge:
         out = max(math.cos(form.view[0]), 0) * ((1 - u * u) ** 2 * down * down * (3 - 2 * down)).reshape(inside.shape)
         share = 1 - (1 - share) * (1 - out)
         round_ = (1 - share) * max(math.sin(2 * abs(form.view[0])), 0)  # the cheek of a face from three quarters; from the side its edge is the profile
+        columns = [share, round_, off]
         if (hair > .5).any():
-            share, round_ = self._under(hair > .5, inside, share, round_, (at[:, 0] - form.centre[0]).reshape(inside.shape) / a, cell / a, form)
-        self.deep = Smooth(low, cell, np.stack([ndimage.gaussian_filter(v, 1, mode="nearest") for v in (share, round_, off)], -1))
+            columns += self._under(hair > .5, inside, share, round_, form, max(o for o, *_ in over), at, cell / a)
+        self.deep = Smooth(low, cell, np.stack([ndimage.gaussian_filter(v, 1, mode="nearest") for v in columns], -1))
 
     @staticmethod
-    def _under(hair: np.ndarray, inside: np.ndarray, share: np.ndarray, round_: np.ndarray, x: np.ndarray, cell: float, form: Form) -> tuple[np.ndarray, np.ndarray]:
-        """The same with its hair before it: the head goes round with that where it lies well under it, or it would come out from under it on the side from which the
-        hair goes. A lock that hangs before a cheek is no such hair: the edge goes on behind it. And on the side to which the hair goes the head goes along where its
-        edge is under that, or one would see between the two. `x`: how far aside of the middle, and `cell`: how wide a square is, in halves of the head's width."""
+    def _under(hair: np.ndarray, inside: np.ndarray, share: np.ndarray, round_: np.ndarray, form: Form, over: float, at: np.ndarray, cell: float) -> list[np.ndarray]:
+        """How much deeper the head is where its hair lies before it, which is drawn `over` it, and that again as it comes round to us: there it goes with the hair. On the
+        side from which the hair goes it would come out from under it, all of it where that is thick and the skull anywhere; but a lock hangs before a cheek, and the edge
+        goes on behind it. On the side to which the hair goes one would see between the two: it goes along as far as it takes to be under the hair still, turned by `GOES`.
+        `cell`: a square, in halves of the head's width."""
         from scipy import ndimage
 
         deep = lambda on: ndimage.distance_transform_edt(np.pad(on, 1, "edge"))[1:-1, 1:-1] * cell  # noqa: E731
-        turned, from_, to = math.sin(form.view[0]), np.zeros(x.shape), np.zeros(x.shape)
+        p, shape = at - form.centre, hair.shape
+        x, y = (p[:, k].reshape(shape) / form.radii[k] for k in (0, 1))
+        whole, its = (f._depth(p)[0].reshape(shape) for f in (form, form.larger(over)))
+        turned, from_, to = math.sin(form.view[0]), np.zeros(shape), np.zeros(shape)
         if (form.side or abs(turned) < math.sin(STRAIGHT)) and (thick := deep(hair) > LOCK).any():
             off = deep(~thick)
             # Of a face from the side as far outside of the hair too, or its forehead would stand out in a step where the hair ends.
             from_ = _step(1 - deep(off >= LOCK) / FORE if form.side else deep(off < LOCK) / UNDER)
         if form.side:
-            return share, np.maximum(round_, (1 - share) * from_)
-        for way in (-1, 1) if form.straight else (math.copysign(1, turned),):
-            skin, over, n = inside[:, ::int(way)], ndimage.binary_dilation(hair[:, ::int(way)], iterations=2), np.arange(x.shape[1])
-            edge = np.where(skin.any(1), skin.shape[1] - 1 - skin[:, ::-1].argmax(1), 0)
-            under = over[np.arange(len(skin)), edge] & (way * x[np.arange(len(x)), edge if way > 0 else x.shape[1] - 1 - edge] > 0)
-            begins = np.where(over | (n > edge[:, None]), -1, n).max(1)
-            by = _step((n - begins[:, None]) * cell / UNDER) * under[:, None] * (begins >= 0)[:, None]
-            to = np.maximum(to, ndimage.gaussian_filter1d(by, UNDER / cell / 2, axis=0, mode="nearest")[:, ::int(way)])
-        from_, to = (1 - share) * from_, (1 - share) * to
+            return [np.zeros(shape), from_ * (its - (share + round_) * whole)]
+        for way in (-1, 1) if form.straight else (int(math.copysign(1, turned)),):
+            skin, before, n = inside[:, ::way], ndimage.binary_dilation(hair[:, ::way], iterations=2), np.arange(shape[1])
+            edge = np.where(skin.any(1), shape[1] - 1 - skin[:, ::-1].argmax(1), 0)
+            under = before[np.arange(len(skin)), edge] & (way * x[0, ::way][edge] > 0)
+            begins = np.where(before | (n > edge[:, None]), -1, n).max(1)
+            under, wide = (under & (begins >= 0))[:, None], ((edge - begins) * cell)[:, None]
+            by = _step(((n - begins[:, None]) * cell + np.maximum(UNDER - wide, 0)) / UNDER)
+            soft = lambda v: ndimage.gaussian_filter1d(v * under, UNDER / cell / 2, axis=0, mode="nearest")[:, ::way]  # noqa: E731
+            if form.straight:
+                of = lambda v, k: v[:, ::way][np.arange(len(v)), np.minimum(k, shape[1] - 1)] / form.radii[0]  # noqa: E731
+                goes = lambda deep, k: way * of(p[:, 0].reshape(shape), k) * math.cos(GOES) + of(deep, k) * math.sin(GOES)  # noqa: E731
+                short = (goes(its, begins + 1) - goes(share * whole, edge)) / math.sin(GOES)
+                to = np.maximum(to, soft(by * np.clip(short / np.maximum(of(its - share * whole, edge), 1e-6), 0, 1)[:, None]))
+                from_ = np.maximum(from_, soft(by) * _step(y / SKULL))
+            else:
+                to = soft(by)
         if form.straight:  # half of either whichever way the head turns, and the other half to or from that by how far it does
-            return share + (from_ + to) / 2, (to - from_) * np.clip(x, -.3, .3) / .6
-        goes = share + np.maximum(from_, to)
-        return goes, round_ * (1 - goes) / np.maximum(1 - share, 1e-9)
+            more = its - share * whole
+            return [(from_ + to) / 2 * more, (to - from_) * np.clip(x, -.3, .3) / .6 * more]
+        goes = np.maximum(from_, to)  # as deep as its own form is there, and no more: it has the edge that comes round to us besides
+        return [goes * (1 - share) * whole, -goes * round_ * whole]
 
     def __deepcopy__(self, memo) -> "Edge":
         return self  # it never changes

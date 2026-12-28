@@ -109,7 +109,7 @@ class Head(Acting):
         self._several = len(seen) > 1
         for i, s in enumerate(seen):
             s.view._let_go()
-            seen[i] = s._replace(its=s.view._as_drawn() if i not in mirrors else seen[mirrors[i]].its)
+            seen[i] = s._replace(its=s.view._as_drawn(not self._several) if i not in mirrors else seen[mirrors[i]].its)
         self._sides = seen = tuple(seen)
         #: The views that have each place, seen in them or not.
         self._where = {n: has for n in ("right eye", "left eye", "mouth", "chin") if (has := [i for i, s in enumerate(seen) if s.own(n) in s.view._middle])}
@@ -242,6 +242,9 @@ class Head(Acting):
     # -- what follows from what is said ------------------------------------------------------
     def _rest(self, name: str) -> tuple[float, float]:
         return tuple(map(float, self._sides[self._nearest(name, 0)].place(name, self._sides[0].at)))
+
+    def _eyes_drawn(self) -> Sequence[float]:
+        return min(self._sides, key=lambda s: abs(s.at)).view._eyes_at
 
     def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
         real = self._itself

@@ -828,7 +828,8 @@ class Stages:
                         node.paint_order = node.beside(theirs.node, behind=near)
                 continue
             aside = self._facing.node.read("value", 0) * (-1 if is_left else 1)  # more than nothing where it is the nearer one
-            write(m.node, "paint_order", X.where(aside > -FACES if not is_first else aside < -FACES, float(m.node.beside(theirs.node, behind=not is_first)), 0.0))
+            for node in _nodes(m):
+                write(node, "paint_order", X.where(aside > -FACES if not is_first else aside < -FACES, float(node.beside(theirs.node, behind=not is_first)), 0.0))
 
     def _write_stances(self) -> None:
         """Which drawings are seen follows from how the figure stands and from what its poses say of them."""
@@ -843,6 +844,11 @@ class Stages:
                     if (t := self._said.get((part, ("drawing", n)))) is not None and st in it.stances:
                         word[st] = word.get(st, 0.0) + read(t)
             self._choosers[name].write(self, words)
+
+
+def _nodes(part: Mobject) -> list:
+    """What is drawn of a part, each with its place in the order of painting: a group of several has none of its own."""
+    return [part.node] if part.node is not None else [n for m in part._submobjects for n in _nodes(m)]
 
 
 def _alone(way):

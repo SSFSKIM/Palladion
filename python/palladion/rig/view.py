@@ -84,7 +84,7 @@ class Own:
                 drawings.setdefault(drawn.part, []).append((h, drawn, M, t))
         # All of a drawing counts or nothing, as all of it goes one way.
         if them := [a for of in drawings.values() if stand is None or not face._is_body(np.concatenate([drawn.points for _, drawn, *_ in of])) for a in of]:
-            self.edge = Edge(them, self.form, [(h, drawn, M, t) for h, _, M, t, drawn in face._hair()] if alone else ())
+            self.edge = Edge(them, self.form, face._hair() if alone else ())
             self._sit(face._in_sight, edged := self.form.edged(self.edge.deep))
         else:
             edged = self.form.edged(lambda q: np.broadcast_to((1.0, 0.0), (len(q), 2)))
@@ -211,22 +211,6 @@ class View:
                 self._widen(h, shape, M, t, drawn)
                 face._bends(h, how, shape, M, t, drawn)
         face._unsettled = True
-
-    def takes(self, there: Mapping[tuple, int]) -> None:
-        """Has what was laid on the face since go along, in the middle of a film: the edge stays where it is. `there`: how many paths of each way of bending there were."""
-        face = self.face
-        for how, them in face._art.items():
-            if how != self.skin:
-                self.ways[how] = face._ways[how]
-            if how not in self.poses:
-                self.poses[how] = self.own.poses(face, how)
-            new = them[there.get(how, 0):]
-            cut = face._cut([drawn for *_, drawn in new], self.own.way, self.poses[how]) if new and how == self.skin else [shape for _, shape, *_ in new]
-            for (h, _, M, t, drawn), shape in zip(new, cut, strict=True):
-                self.art.setdefault(how, []).append((h, shape, M, t))
-                if how == self.skin:
-                    self._widen(h, shape, M, t, drawn)
-                    bend(h, Bent(face, ("art", how), M, t), shape, shape.weights, [(v.node.read("value", 0), v.node.read("value", 1)) for v in self.ways[how][1]])
 
     def _widen(self, h: VMobject, shape: Bendable, M: np.ndarray, t: np.ndarray, drawn) -> None:
         """A line whose width differs has it where the outline is cut now."""

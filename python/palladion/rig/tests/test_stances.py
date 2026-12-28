@@ -367,6 +367,26 @@ def test_a_figure_that_turns_is_seen_as_it_was_drawn_from_there(pld_ir, tmp_path
     assert np.ptp(at["hips"], axis=0).max() < 1e-6, "it turns about what carries it"
 
 
+@pytest.mark.parametrize("group", [P.VGroup, P.Layer])
+def test_a_leg_of_several_drawings_goes_behind_the_other_as_one(group, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A `VGroup` is nothing that is drawn, so its parts take the other leg's place."""
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right", alive=0)
+    g.drawn("other", {j: side(j, -math.pi / 2) for j in (*STANDS, *(j.replace("right", "left") for j in ASIDE))}, turn=-math.pi / 2)
+    boxes = {which: [P.Rectangle(width=.2, height=high, color=P.BLUE, fill_opacity=1, stroke_width=0, key=f"{which} {high}").move_to((side(f"{which} knee", math.pi / 2)[0], .8, 0)) for high in (1.4, .3)]
+             for which in ("left", "right")}
+    legs = {which: group(*them) for which, them in boxes.items()}
+    for which, leg in legs.items():
+        g.add(leg, on=f"{which} leg")
+    s = P.Scene(fps=10)
+    s.add(g)
+    s.play(P.Act(g, {.5: {"turn": -math.pi / 2}}))
+    frames = values(s, tmp_path, pld_ir)
+    for which, leg in legs.items():
+        for node in [leg.node] if leg.node is not None else [b.node for b in boxes[which]]:
+            order = [float.fromhex(f[node.key]["properties"]["paint_order"][0]) for f in (frames[0], frames[-1])]
+            assert order[0] == 0 and order[1] != 0, (which, order)
+
+
 def test_it_walks_to_where_it_is_turned(pld_ir, tmp_path) -> None:  # noqa: F811
     g = turner()
     s = P.Scene(fps=24)
