@@ -1204,9 +1204,11 @@ LinesHere linesHere(float m, uint2 xy) {
     LinedFront cards;
     float4 sent;
     float open;
+    bool among = false;
     if (linesAmong(xy, here, cards, open, sent)) {
         here.front = { cards.ow + open * here.front.ow, cards.s + open * here.front.s };
         to.before = float4(cards.ow.xyz, max(1.0 - open - cards.ow.w, 0.0));
+        among = all <= 0.0 && open > 1.0 / 1024.0;
     }
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
         if (here.of[which].area <= 0.0) continue;
@@ -1216,7 +1218,10 @@ LinesHere linesHere(float m, uint2 xy) {
             [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) hides += those[q] * linedRef()->light[LINE_PARTS * which + q].Load(int3(int2(xy - g.p->margin), 0)).a;
             here.of[which].cover = min(here.of[which].cover * clamp(hides / max(here.of[which].cover * dot(those, float4(1.0)), 1e-20), 0.0, 8.0), 1.0);
         }
-        here.of[which].sent = sent[which];
+        // Among cards nobody has summed the light by quarters: what lies behind the lines is seen while the cards before them leave it.
+        // The rest is as if they were sent as much as that is, so that a line of the colour of what is behind it is not seen.
+        if (among) here.of[which].cover = here.of[which].takes = min(here.of[which].cover * min(sent[which] / open, 8.0), 1.0);
+        here.of[which].sent = among ? open : sent[which];
     }
     to.of = here;
     return to;
