@@ -504,14 +504,16 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     const bool half = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cloud && a.shape[0] > 1; });
     // Samples within 2% of each other's distance have one answer, and a sheet may be thinner than that where a cube cuts it.
     const bool sheet = std::strstr(name, "sheet");
+    // On a Mac a pixel of the fold between two faces of one thing has one answer there: a row of them where the sheet cuts it.
+    const bool fold = sheet && dev->facts().backend == gpu::Backend::Metal;
     // Scene light through coloured glass is up to 3 codes off: the engine takes it over Rec. 2020's primaries, and this here over sRGB's.
     // Clouds of forty pixels and as steep as walls: their outlines are a pixel soft, and at half the size two or three.
     const bool walls = std::strstr(name, "three clouds"), soft = std::strstr(name, "the same at half");
-    EXPECT_LE(rms, soft ? 2.2 : sheet ? .7 : half || std::strstr(name, "steep") ? .6 : .5);  // the steep one also has two mists of two colours
+    EXPECT_LE(rms, fold ? 1.6 : soft ? 2.2 : sheet ? .7 : half || std::strstr(name, "steep") ? .6 : .5);  // the steep one also has two mists of two colours
     const bool drawn_edge = std::strstr(name, "drawings");  // four lines of sight against how much of a pixel it covers
     const bool within = std::strstr(name, "in each other");  // two walls of mist at one place: a few of its edge's pixels are up to 6 codes off
-    EXPECT_LE(wrong, soft ? 1100u : half ? 150u : narrow || sheet || drawn_edge || walls ? 40u : within ? 12u : 4u);
-    EXPECT_LE(most, 64);
+    EXPECT_LE(wrong, fold ? 100u : soft ? 1100u : half ? 150u : narrow || sheet || drawn_edge || walls ? 40u : within ? 12u : 4u);
+    EXPECT_LE(most, fold ? 72 : 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
