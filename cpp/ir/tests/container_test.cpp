@@ -510,22 +510,24 @@ TEST(Container, ReaderRefusesAnotherSchemaVersion) {
   Diagnostics d;
   auto c = parse_container(built.file, Verify::Full, d);
   ASSERT_TRUE(c);
-  std::unique_ptr<S::ScenePackageT> pkg(c->package()->UnPack());
-  pkg->schema_version = kSchemaVersion + 1;
-  const auto ir = test::pack(*pkg);
   std::vector<std::span<const std::uint8_t>> res;
   std::vector<Hash> hashes;
   for (std::size_t i = 0; i < c->resources.size(); ++i) {
     res.push_back(c->resource(i));
     hashes.push_back(c->resources[i].hash);
   }
-  const Hash ir_hash = canonical_hash(*S::GetScenePackage(ir.data()));
-  const auto file = serialize_container(ir, res, hashes, kFlagBuilt, package_hash(ir_hash));
-  for (Verify v : {Verify::Structure, Verify::Full}) {
-    Diagnostics e;
-    EXPECT_FALSE(parse_container(file, v, e));
-    ASSERT_TRUE(e.contains("PACKAGE_INVALID"));
-    EXPECT_NE(e.items()[0].message.find("schema version"), std::string::npos) << e.items()[0].message;
+  std::unique_ptr<S::ScenePackageT> pkg(c->package()->UnPack());
+  // An older one too: what it leaves unsaid may mean something else by now.
+  for (const std::uint32_t version : {kSchemaVersion - 1, kSchemaVersion + 1}) {
+    pkg->schema_version = version;
+    const auto ir = test::pack(*pkg);
+    const auto file = serialize_container(ir, res, hashes, kFlagBuilt, package_hash(canonical_hash(*S::GetScenePackage(ir.data()))));
+    for (Verify v : {Verify::Structure, Verify::Full}) {
+      Diagnostics e;
+      EXPECT_FALSE(parse_container(file, v, e));
+      ASSERT_TRUE(e.contains("PACKAGE_INVALID"));
+      EXPECT_NE(e.items()[0].message.find("schema version"), std::string::npos) << e.items()[0].message;
+    }
   }
 }
 
