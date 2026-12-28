@@ -279,7 +279,8 @@ Vec graded(const Finish& f, const Vec& light, double peak) {
       return std::isfinite(o) ? decode(t * o / (1 + o)) : decode(t);
     });
     Vec own = made;
-    if (const double from = luminance(x), y = luminance(made); from > 0.000001) {
+    const auto shown = [](const Vec& c) { return luminance(each(c, [](double v) { return std::max(v, 0.0); })); };
+    if (const double from = shown(x), y = shown(made); from > 0.000001) {
       own = x * (y / from);
       if (const double held = top(made), most = top(own); most > held) own = Vec{y, y, y} + (own - Vec{y, y, y}) * ((held - y) / (most - y));
     }

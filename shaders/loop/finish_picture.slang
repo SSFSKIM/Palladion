@@ -120,7 +120,7 @@ float steeper(float x, float by, float move, float top) {
 // made of it: the light of all three channels goes up or down by one factor. Where the largest would come out above that of `each`, as a
 // yellow's near white can, the colour goes so far towards the grey of its brightness that it doesn't: nothing is cut off.
 float3 asBright(float3 x, float3 each) {
-    const float from = lumaOf(x), to = lumaOf(each);
+    const float from = lumaOf(max(x, 0.0)), to = lumaOf(max(each, 0.0));  // a channel below 0 could leave next to nothing to go by
     if (!(from > 1e-6)) return each;
     const float3 own = x * (to / from);
     const float most = max(max(own.x, own.y), own.z), top = max(max(each.x, each.y), each.z);

@@ -152,7 +152,7 @@ def graded(x, contrast=1, around=0.18, saturation=1, kept=1, darks=(0, 0, 0), li
         s = np.where(inner, t, 0.5)
         odds = (s / (1 - s)) ** contrast * (q / (1 - q)) ** (1 - contrast)
         each = np.where(inner, decode(top * odds / (1 + odds)), x)
-        was, now = (x @ LUMA)[..., None], (each @ LUMA)[..., None]
+        was, now = (np.maximum(x, 0) @ LUMA)[..., None], (np.maximum(each, 0) @ LUMA)[..., None]
         own = np.where(was > 1e-6, x * now / np.where(was > 1e-6, was, 1), each)
         most, held = own.max(-1, keepdims=True), each.max(-1, keepdims=True)
         own = np.where(most > held, now + (own - now) * (held - now) / np.where(most > held, most - now, 1), own)
