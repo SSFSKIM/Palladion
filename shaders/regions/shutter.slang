@@ -1259,8 +1259,8 @@ bool linesAmong(uint2 xy, LinedHere here, out float4 front, out float4 sent) {
         }
         sum += lasts * now;
         [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
-            if ((ref->pictures >> which & 1u) == 0u) continue;
-            const float cover = lasts * ref->light[LINE_PARTS * which + q].Load(int3(int2(pixel), 0)).a;
+            if ((ref->pictures >> which & 1u) == 0u || here.of[which].area <= 0.0) continue;
+            const float cover = lasts * linedCover(ref->light[LINE_PARTS * which + q].Load(int3(int2(pixel), 0)));
             covers[which] += cover, through[which] += cover * now.w;
         }
     }
@@ -1293,7 +1293,7 @@ float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) {
         if (all > 0.0) {  // what it hides of that, of all: as much as is there while it is
             const float4 those = max(behindThem - here.behind[which] * beforeThem, 0.0);
             float hides = 0.0;
-            [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) hides += those[q] * linedRef()->light[LINE_PARTS * which + q].Load(int3(int2(xy - g.p->margin), 0)).a;
+            [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) hides += those[q] * linedCover(linedRef()->light[LINE_PARTS * which + q].Load(int3(int2(xy - g.p->margin), 0)));
             here.of[which].cover = min(here.of[which].cover * clamp(hides / max(here.of[which].cover * dot(those, float4(1.0)), 1e-20), 0.0, 8.0), 1.0);
         }
         here.of[which].sent = sent[which];

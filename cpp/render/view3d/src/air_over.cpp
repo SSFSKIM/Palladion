@@ -94,13 +94,13 @@ void add_bodies(PassTemplate& p, const NodeShape& n, U port) {
 }
 Address refs_bytes(const Node& n, U port) { return kGivenRef + std::max<Address>(n.inputs[port].size(), 1) * kBodyAt; }
 
-void record_bodies(const Node& node, gpu::Pipeline& puts, gpu::PassEncoder& e, const Named& by, U bodies, Address to) {
+void record_bodies(const Node& node, gpu::Pipeline* puts, gpu::PassEncoder& e, const Named& by, U bodies, Address to) {
   const auto& all = node.inputs[bodies];
   for (U k = 0; k < all.size(); ++k) {
     std::int32_t same = 0;  // what stands still is walked once for both views, and named once (add_bodies)
     while (all[same].node != all[k].node) ++same;
     const OverlayPush p{to + k * kBodyAt, by.address(SlotRef::input(bodies, same, BodiesPlaces)), by.handle(SlotRef::input(bodies, same, BodiesWhole))};
-    e.dispatch(&puts, &p, sizeof p, 1);
+    e.dispatch(puts, &p, sizeof p, 1);
   }
 }
 // The first view's record, and behind it where the walks are.
@@ -116,7 +116,7 @@ void record_views(RecordContext& c, gpu::PassEncoder& e, const Named& by, U bodi
     r.ow = by.handle(light(Ow)), r.s = by.handle(light(S)), r.edge = by.handle(light(Edge));
   }
   put_record(e, c.pipelines[CsRefs], to, r);
-  record_bodies(node, *c.pipelines[CsPuts], e, by, bodies, to + kGivenRef);
+  record_bodies(node, c.pipelines[CsPuts], e, by, bodies, to + kGivenRef);
 }
 // What both kernels that ask the air find where; `block`: the first node's.
 AirPush push_of(const Named& by, SlotRef block) {
@@ -305,7 +305,7 @@ void record_before(RecordContext& c) {
   const Named by{c, e};
   const Node& n = *c.nodes.front();
   const bool walks = !n.inputs[Walks].empty();
-  if (walks && !c.template_index) record_bodies(n, *c.pipelines[0], *e, by, Walks, by.address(SlotRef::own(Refs)));
+  if (walks && !c.template_index) record_bodies(n, c.pipelines[0], *e, by, Walks, by.address(SlotRef::own(Refs)));
   else {
     BeforePush p;
     p.air = by.address(SlotRef::input(InAir, 0, AirBlock)) + kParams;
@@ -325,6 +325,10 @@ void ensure_air_forms(Registry& r) {
   if (!r.add_form({kAirTilesForm, {bytes("asks", 4), bytes("words", 4), bytes("air", 16)}, ""}, &error) ||
       !r.add_form({kAirOverForm, {bytes("words", 4), bytes("knots", U(kRecord), "words")}, ""}, &error))
     throw std::logic_error("ensure_air_forms: " + error);
+  ensure_lines_drawn_form(r);
+  auto pictures = r.form(kLinesDrawnForm)->components;
+  for (U q = 0; q < kLineParts; ++q) pictures[q].format = gpu::Format::RGBA32Uint, pictures[q].defined_by = "more";
+  if (!r.add_form({kAirBeforeForm, std::move(pictures), ""}, &error)) throw std::logic_error("ensure_air_forms: " + error);
 }
 
 void register_air_over(Registry& r) {
@@ -383,7 +387,7 @@ void register_air_over(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kAirBefore;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kLinesDrawnForm, "", {{kLinesDrawnForm}, {kAirTilesForm}, {kBodiesForm}}};
+  i.forms = {kAirBeforeForm, "", {{kLinesDrawnForm}, {kAirTilesForm}, {kBodiesForm}}};
   const auto before = shaders::air_before();
   i.exec.modules = {module, before};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csOverlays", "air.csOverlays"}};
