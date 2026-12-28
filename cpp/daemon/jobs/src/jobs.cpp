@@ -176,7 +176,7 @@ bool quick_light(const W::RenderSettings* s) {
   if (light.empty() || light == "full") return false;
   const bool near = light == "near" || light.starts_with("near:");
   if (light != "quick" && !near) throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick, near");
-  if (all_light(s)) throw JobError("light: \"" + light.substr(0, 40) + "\" is a part of the light, and light_samples or light_grain asks for all of it: one of the two");
+  if (all_light(s)) throw JobError("light: \"" + light.substr(0, 40) + "\" leaves light out, and light_samples or light_grain asks for all of it: one of the two");
   return !near;
 }
 std::string near_light(const W::RenderSettings* s) {
