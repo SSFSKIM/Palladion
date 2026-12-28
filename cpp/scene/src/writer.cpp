@@ -551,7 +551,7 @@ Writer::Nearby Writer::nearby(const Scene& sc, std::uint32_t i) const {
   // Small ones are kept many in one product, which is made anew when any of them goes on: they go on together.
   const auto by = [](std::uint32_t triangles, std::uint32_t whose) { return triangles < kKeyAlone ? 0 : whose; };
   if (p.skin) {
-    auto near = eval::bent_near(*p.skin, eval::key_time(e_.instant_of(sc, i), e_.duration, by(p.skin->triangles, p.skin->rig_node)));
+    auto near = eval::bent_near(*p.skin, eval::key_time(e_.instant_of(sc, i), e_.grid.frame_start(e_.duration), by(p.skin->triangles, p.skin->rig_node)));
     return {0, near ? std::move(near) : p.geometry.bent};
   }
   const auto& of = *p.shape;
