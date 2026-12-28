@@ -35,6 +35,9 @@ constexpr U kMostSeenWords = 1u<<26;  // of a step with the walk, whose deepest 
 // anyway: a drawing's deepest tile has four to six times the average, and that form ends at 512.
 constexpr U kDeepFrame = 100;
 constexpr U kMostRoughWords = 1u<<28;  // of the cover slot, where part of it is sized by what frames need
+// Paints that are made before their tiles are laid: so many of a tile that can be held, over the step, and so many of a step (a
+// dispatch of as many groups is every device's).
+constexpr U kMadeOfTile = 2, kMostMade = 65535;
 constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
 // Rectangle differences for candidate counts; sum of segment bounds
@@ -578,7 +581,7 @@ struct Summary {
 
   // What folding and the coverage of what it leaves can take (bin_layout.h), of draws whose extents are given. Only tiles
   // that are left with a level, a clip's edge or a painted draw take any of it. `paints` has the further ones behind.
-  void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const Extent> of, std::vector<uint8_t>& deep_tiles) {
+  void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const PlacedNet> nets, std::span<const Extent> of, std::vector<uint8_t>& deep_tiles) {
     // By group: how deep it lies, the levels open in it and in its mask, the tiles that its clips leave it, and over the
     // clips around its draws their sums.
     struct In {
@@ -592,7 +595,7 @@ struct Summary {
     std::vector<int64_t> of_borders, of_levels, of_steps;
     Difference borders(frame.r,frame.b,of_borders), levels(frame.r,frame.b,of_levels);  // and in `levels` the tiles of painted draws
     Difference steps_of(frame.r,frame.b,of_steps);
-    const auto weight_of = [](const Paint& p) { return PAINT_DRAWN(p.what) ? kDrawnWeight : p.pictured() || (p.what & PAINT_RARE) ? kRareWeight : 1u; };
+    const auto weight_of = [](const Paint& p) { return PAINT_DRAWN(p.what) && !PAINT_GROWS(p.what) ? kDrawnWeight : p.pictured() || (p.what & PAINT_RARE) ? kRareWeight : 1u; };
     U border_words = 0;
     std::vector<uint8_t> shown(seen ? frame.size() : 0);  // and of painted draws those where they can be seen
     std::vector<uint64_t> seen_weight(seen ? frame.size() : 0);  // instead of `steps_of`
@@ -632,6 +635,12 @@ struct Summary {
       if (painted && seen) each_run(d,[&](const Seen::Run& run) { std::fill_n(shown.begin()+ptrdiff_t(run.y*U(frame.r)+run.x),run.end-run.x,uint8_t(1)); });
       if (!seen) steps_of.insert(of[d].box,weight);
       else each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) seen_weight[size_t(run.y)*size_t(frame.r)+x] += weight; });
+      if (!paints[d].net) continue;
+      const PlacedNet& net = nets[paints[d].net-1];
+      const Rect& r = of[d].box;
+      const U shared = net.shared(paints[d].what);
+      if (!seen) net.each_crease(shared,[&](U x, U y) { if (int(x) >= r.x && int(x) < r.r && int(y) >= r.y && int(y) < r.b) steps_of.insert({int(x),int(y),int(x)+1,int(y)+1},kCreasedWeight); });
+      else if (shared) each_run(d,[&](const Seen::Run& run) { for (U x=run.x; x<run.end; ++x) if (net.creased_in(shared,x,run.y,x,run.y)) seen_weight[size_t(run.y)*size_t(frame.r)+x] += kCreasedWeight; });
     }
     for (Difference* d : {&borders,&levels,&clips,&steps_of}) d->sum();
     // The tiles that can be held, summed from the frame's corner.
@@ -668,6 +677,7 @@ struct Summary {
       return n;
     };
     U layers = 0, masks = 0, entries = 0;
+    const auto dear = [](const Paint& p) { return PAINT_DEAR(p.what); };
     for (U d=0; d<of.size(); ++d) {
       const U all = held_of(d), own = std::min(all,of[d].edges), pixels = std::min(of[d].pixels,times(256,own));
       add(b.covers,own,"P5 covers");
@@ -676,10 +686,12 @@ struct Summary {
       const U g = t.of_draw[d];
       const U edges = seen ? std::min(all,seen->of[d].layers) : g == kNoGroup ? own : U(std::min<Wide>(all,own+in[g].edges));
       add(entries,all,"P5 steps");
+      if (dear(paints[d]) || std::any_of(paints.begin()+t.paint[d],d+1 < of.size() ? paints.begin()+t.paint[d+1] : paints.end(),dear)) b.dear = U(std::min<Wide>(~0u,Wide(b.dear)+all));
       add(layers,edges,"P5 layers");
       add(masks,seen ? std::min(times(256,edges),seen->of[d].laid) : g == kNoGroup ? pixels : U(std::min<Wide>(256ull*edges,pixels+in[g].pixels)),"P5 masks");
     }
     b.held = held.back();
+    b.made = std::min({b.dear,times(kMadeOfTile,b.held),kMostMade});
     // After a tile's steps, two words an edged one and two a clip.
     b.step_words = plus(plus(entries,border_words),times(2,plus(layers,b.covers)));
     b.heads = plus(plus(times(10,b.held),entries),plus(border_words,times(8,layers)));
@@ -747,7 +759,7 @@ struct Summary {
   }
 
   // The entries of a tile stay in `draws` once this has run.
-  void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
+  void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const PlacedNet> nets, std::span<const Extent> extents) {
     auto& c = out.constants;
     U nd = c[C_ND] = U(out.draws.size()), nt = frame.size();
     draws.sum();
@@ -771,7 +783,7 @@ struct Summary {
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
     varied(paints,extents);
-    if (out.folds) grouped(table,paints,extents,deep_tiles);
+    if (out.folds) grouped(table,paints,nets,extents,deep_tiles);
     // One group per scan, at most G2_MAX_BLOCKS steps.
     b.scan_blocks[0] = (nd+G2_BLOCK-1)/G2_BLOCK;
     b.scan_blocks[1] = (nt+G2_BLOCK-1)/G2_BLOCK;
@@ -810,7 +822,7 @@ struct Summary {
     p[B_MAX_ENT] = b.max_entries; p[B_PAIRS] = b.rank_pairs;
     p[B_LIVE] = nt; p[B_ENTRY_CURSOR] = b.path_tiles; p[B_SEG_CURSOR] = b.incidences;
     p[B_STEP_WORDS] = b.step_words; p[B_HELD] = b.held; p[B_COVERS] = b.covers;
-    p[B_HEADS] = b.heads;
+    p[B_HEADS] = b.heads; p[B_MADE] = b.dear;
     p[B_ROUGH] = out.rough;  // B_PIXELS and B_CHUNK_WORDS: lay_cover
   }
 };
@@ -914,7 +926,16 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
     to.insert(to.end(),told->words.begin(),told->words.end());
   }
   while (word()%4) to.push_back(0);
+  for (U i=0; i<u.rows; ++i) {
+    if (!(paints[i].what&PAINT_BENT)) continue;
+    const PlacedNet& net = placed.nets[paints[i].net-1];
+    const U shared = net.shared(paints[i].what), at = shared ? table.nets[paints[i].net-1]+shared : 0;
+    if (i < nd) u.draws[i].paint.color[3] = std::bit_cast<float>(at);
+    else to[size_t(i-nd)*G2_DRAW_WORDS+G2_CREASES] = at;
+    u.creased |= at != 0;
+  }
 }
+static_assert(offsetof(Draw,paint) == 4*(G2_CREASES-3));
 const scene::Path32& square() {
   static const scene::Path32 unit{{0,1,1,1,4},{{0,0},{1,0},{1,1},{0,1}}};
   return unit;
@@ -947,6 +968,7 @@ uint32_t lay_cover(std::span<uint32_t> c, const Bounds& b, uint32_t pixels, uint
     at = plus(at,words);
   };
   part(V_LISTS,times(2*(V_VALUES+1),times(c[C_TX],c[C_TY])));
+  part(V_JOBS,times(2+MADE_CLASSES,b.made));
   part(V_RAW,times(G2_RAW_WORDS,b.covers));
   part(V_PIXELS,times(3,pixels));
   part(V_HEADS,b.heads);
@@ -1264,7 +1286,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.paints = std::move(table);
   Summary& bounds = anew ? *anew : summary;
   bounds.rough = rough;
-  bounds.finish(groups,paints,extents);
+  bounds.finish(groups,paints,drawn.nets.placed,extents);
   if (seen) put_seen(u,*seen,bounds.deep);
   return u;
 } catch (Refused failure) {

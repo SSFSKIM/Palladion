@@ -379,7 +379,8 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
   };
   below(below, blurred.source);
   if (copies) return {-INFINITY, -INFINITY, INFINITY, INFINITY};
-  for (std::size_t k = 0; k < 2; ++k) all.min[k] -= ir::kSoftReach * blurred.sigma[k], all.max[k] += ir::kSoftReach * blurred.sigma[k];
+  if (const std::array<double, 4> shown = ir::soft_box({all.min[0], all.min[1], all.max[0], all.max[1]}, blurred.sigma, blurred.growth); all.min[0] <= all.max[0])
+    for (std::size_t k = 0; k < 2; ++k) all.min[k] = shown[k], all.max[k] = shown[k + 2];
   return box_of(all, composed_affine(m, blurred.place), 0);
 }
 

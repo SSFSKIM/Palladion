@@ -224,9 +224,7 @@ def test_a_lamp_hangs_over_a_place_and_a_window_stands_in_the_wall(made) -> None
 
 
 def test_what_cannot_be_is_said() -> None:
-    with pytest.raises(NotImplementedError, match="light doesn't fall on it yet"):
-        pane().set_light(P.Lamp((0, 0)), form=P.Ground(below=1.6))
-    with pytest.raises(NotImplementedError, match="light doesn't fall on it yet"):
+    with pytest.raises(NotImplementedError, match="has no place in a flat picture"):
         P.Lamp((0, 0), through=pane(), away=P.Ground(below=1.6))
     with pytest.raises(TypeError, match="is a number"):
         P.Lamp((0, 0), through=pane(), away=P.Flat(1))
@@ -269,12 +267,12 @@ def test_a_shadow_goes_with_the_feet_of_who_walks_past(made) -> None:
     assert [fold(v) for v in by.stands.components[:3]] == pytest.approx([0, 0, 1]) and not is_expr(fold(by.stands.components[3]))
 
 
-def test_a_painters_ground_and_a_distance_do_not_go_together_yet() -> None:
+def test_a_painters_ground_and_a_distance_do_not_go_together() -> None:
     girl = pane(1, 2).move_to((0, -1.6, 0))
     floor, wall, ground = room(P.Lamp(direction=(-.5, .6, .8)), casts=girl)
     scene = P.Scene()
     scene.add(wall, floor, girl.at_distance(12))
-    with pytest.raises(SceneInvalid, match="light doesn't go between the two yet"):
+    with pytest.raises(SceneInvalid, match="light doesn't go between the two"):
         scene.to_wire()
 
 

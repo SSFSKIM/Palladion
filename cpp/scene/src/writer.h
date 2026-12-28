@@ -78,11 +78,13 @@ struct KeptPicture {
   std::uint64_t made_at = 0;                      // the scene's advance
   struct Blurred {
     std::array<double, 2> sigma{};
+    ir::Growth growth;
     S::Interpolation light = S::Interpolation::Encoded;
     bool tinted = false, inverse = false;
     SoftPaint paint;
   };
   std::vector<Blurred> blurred;  // of `content`, the oldest dropped past kBlurred
+  std::optional<bool> apart;     // whether its draws lie so (pictures.h as_draws), once it was asked
   static constexpr std::size_t kBlurred = 8;
   /// The narrowed form of each evaluated path in it, by node: a content made again narrows only those that changed.
   struct Narrowed {
@@ -623,6 +625,12 @@ class Writer {
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // draws of an incomplete path, or of a picture with one
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
+  bool direct_ = false;  // even a picture in a mask in a giver sees no WideLight
+  // A receiver can see the same room on a different clock than its neighbour.
+  std::map<std::pair<std::uint32_t, std::int64_t>, EvaluatedScene> room_views_;
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t>, std::shared_ptr<const WideRoom>> rooms_;
+  std::shared_ptr<const WideUse> wide_use(std::uint32_t id, std::uint32_t user, const Affine2d& place,
+                                         const std::array<double, 4>& standing, const Scene& sc);
   bool covers_ = false;  // and it shades a form: a form in it is what it covers,
   bool black_ = false;   // and whatever covers is black, but where a lamp's light takes its colours
   // The frame's sections, taken step by step (run()).
@@ -756,6 +764,9 @@ class Writer {
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);
+  /// `d`, the fill of a node of values `n`, into `out`: where it is a picture without a blur that its content's draws can stand
+  /// for, those (pictures.h as_draws).
+  void filled(Draw2&& d, const EvaluatedNode& n, std::vector<Draw2>& out) const;
   /// What the picture `g` is of, shows in `sc` (package.fbs SoftPicture, FormCaster), kept by the worker.
   std::shared_ptr<const PictureContent> content_of(const eval::EvaluatedPaint& g, const Scene& sc, KeptPicture* kept);
   KeptPicture* kept_picture(const eval::EvaluatedPaint& g) const;  // null: none is kept
@@ -828,7 +839,8 @@ class Writer {
   /// The layers in the world, each with its content (FrameContext::stand); of step 0's scene, the frame's one instant.
   /// The draws of `source`'s content and its groups; of a card's under `stretch`, with its strokes widened.
   std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
-                                       const std::optional<Affine2d>& stretch = std::nullopt, double width = 1);
+                                       const std::optional<Affine2d>& stretch = std::nullopt, double width = 1,
+                                       std::vector<std::uint32_t>* by = nullptr);  // by the draw, the node that it is of
   std::vector<SeenLayer> world_layers(const Scene& sc);
   std::shared_ptr<const OverlayStep> layer_content(std::uint32_t node, const Scene& sc);
   /// The layers on planes, which are the frame's cards, and the eye that sees them (camera_steps_).
