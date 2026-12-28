@@ -54,6 +54,7 @@ UNSEEN = [f"1/{n}" for n in ("accumulation", "fourier", "vector_spaces", "ivt", 
                        "properties_k")] + ["1/cats#trick"]
 SIZES = {1080: (1920, 1080), 2160: (3840, 2160)}
 SECONDS = 5  # that a run in flight should last
+FILE_SECONDS = 3.5  # and a finished file
 PICTURES = 12, 4  # frames of a film, laps
 STILLS = 4, 3  # the same of a shot whose pictures alone are drawn
 ENCODER_NS = {1080: 2.9e6, 2160: 10e6}  # a picture of the M2 Pro's (docs/doperpowers/plans/2026-12-11-p1-c12-n2-gpu-layer.md)
@@ -104,6 +105,31 @@ def pool():
     """As the daemon has them (loop::defaultPoolThreads, defaultWindow)."""
     threads = max(3, (os.cpu_count() or 4) - 3)
     return threads, 2 * threads if sys.platform == "darwin" else max(4, threads + 3)
+
+
+def heat():
+    """macOS's own word on it, which needs no rights: 0 nominal, 1 moderate, 2 heavy, 3 trapping. No temperature, no clocks."""
+    if sys.platform != "darwin":
+        return None
+    said = subprocess.run(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"], capture_output=True, text=True).stdout.split()
+    return int(said[-1]) if said and said[-1].isdigit() else None
+
+
+def commit():
+    synced = ROOT / ".pld-sync-commit"  # a checkout that tools/on made
+    if synced.exists():
+        return synced.read_text().strip()
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    return git("rev-parse", "HEAD") + (" and changes" if git("status", "--porcelain", "--untracked-files=no") else "")
+
+
+def keep_awake():
+    """The machine, not its GPU, for as long as this process lives; and what of both a reader of the times should know."""
+    gpu = "The GPU is kept busy by nothing between two pictures alone: each begins after 50 ms of rest, as an author's preview does."
+    if sys.platform != "darwin":
+        return "The machine as it was. " + gpu
+    subprocess.Popen(["caffeinate", "-dimsu", "-w", str(os.getpid())])  # -u also wakes a display that sleeps
+    return "caffeinate -dimsu from before the first program to the end: no sleep of the machine, its disks or its display. " + gpu
 
 
 class Late(Exception):
@@ -193,10 +219,11 @@ def film(runs, row, name, package, height, block):
     for arm in order + order[::-1]:
         got = runs.program(f"{height}-{name}-{arm}-rate", command(arm, "rate", count, "runs"), count * ns / 1e9, first=first)
         n, at = got["count"], got["delivered_ns"]
+        gaps = [b - a for a, b in zip(at, at[1:])]
         cpu = got["cpu_ns"] - got["copy_cpu_ns"]
         row["flight"][arm].append(dict(fps=1e9 * n / got["elapsed_ns"], steady_fps=1e9 * (n - n // 3 - n // 6 - 1) / (at[-n // 6 - 1] - at[n // 3]),
-                                       drawn=got["drawn"], ms_per_drawn=got["elapsed_ns"] / got["drawn"] / 1e6, first_ms=at[0] / 1e6,
-                                       cpu_ms_per_frame=cpu / n / 1e6, cpu_ms_per_drawn=cpu / got["drawn"] / 1e6, retries=got["retries"], sampled=got["sampled"]))
+                                       drawn=got["drawn"], ms_per_drawn=got["elapsed_ns"] / got["drawn"] / 1e6, first_ms=at[0] / 1e6, longest_gap_ms=max(gaps) / 1e6,
+                                       cpu_ms_per_frame=cpu / n / 1e6, cpu_ms_per_drawn=cpu / got["drawn"] / 1e6, retries=got["retries"], sampled=got["sampled"], heat=heat()))
     row["nodes"], row["rules"], hashes, few = {}, {}, {}, min(count, 240)
     for arm in order:
         got = runs.program(f"{height}-{name}-{arm}-nodes", command(arm, "passes", few, "frames"), 1.5 * few * ns / 1e9, hashes=True, first=first)
@@ -211,13 +238,13 @@ def film(runs, row, name, package, height, block):
             more = pictures(runs, name, package, height, [unseen[i * len(unseen) // min(6, len(unseen))] for i in range(min(6, len(unseen)))], 2, 15)["frames"]
             row["pictures"].update(more=differences(more))
     if executor == "hardware" and not runs.args.no_encode:
-        row["file"], frames = {}, min(count, max(60, int(SECONDS * 1e9 / max(ns, ENCODER_NS[height]))))
-        for arm in order[::-1]:
+        row["file"], frames = {a: [] for a in ARMS}, min(count, max(60, int(FILE_SECONDS * 1e9 / max(ns, ENCODER_NS[height]))))
+        for arm in order[::-1] + order:
             got = runs.program(f"{height}-{name}-{arm}-file", command(arm, "encode", frames, "runs"), frames * max(ns, ENCODER_NS[height]) / 1e9, first=first)
             for left in runs.out.glob("*.mp4"):
                 left.unlink()
-            row["file"][arm] = dict(frames=frames, drawn=got["drawn"], fps=1e9 * frames / got["elapsed_ns"], cpu_ms_per_frame=got["cpu_ns"] / frames / 1e6,
-                                    bytes=got["file_bytes"], most_queued=got["encoder"]["most_queued"], open_ms=got["open_ns"] / 1e6)
+            row["file"][arm].append(dict(frames=frames, drawn=got["drawn"], fps=1e9 * frames / got["elapsed_ns"], cpu_ms_per_frame=got["cpu_ns"] / frames / 1e6,
+                                         bytes=got["file_bytes"], most_queued=got["encoder"]["most_queued"], open_ms=got["open_ns"] / 1e6))
 
 
 def middle(values):
@@ -225,9 +252,16 @@ def middle(values):
     return median(values) if values else None
 
 
+def beside(value, slowest):
+    """A middle and, in brackets, the slowest lap, which it hides."""
+    show = lambda v: f"{v:.0f}" if abs(v) >= 100 else f"{v:.3g}"
+    return None if value is None else show(value) if slowest is None else f"{show(value)} ({show(slowest)})"
+
+
 def lone(frames, arm, later=True):
-    """Milliseconds from a description to the picture: the middle of the frames' own middles, or of their first pictures."""
-    return middle([median(f[arm]["ns"][1:]) / 1e6 if later else f[arm]["ns"][0] / 1e6 for f in frames])
+    """Milliseconds from a description to the picture: the middle of the frames' own middles, or of their first pictures. And the slowest."""
+    laps = [f[arm]["ns"][1:] if later else f[arm]["ns"][:1] for f in frames]
+    return beside(middle([median(ns) / 1e6 for ns in laps]), max((max(ns) / 1e6 for ns in laps), default=None))
 
 
 def overlay_ns(nodes):
@@ -237,12 +271,18 @@ def overlay_ns(nodes):
 
 
 def overlay_ms(row, arm):
-    """The middle of those frames that draw it."""
-    return middle([v / 1e3 for v in overlay_ns(row.get("nodes", {}).get(arm, {})) if v])
+    """The middle of those frames that draw it, and the slowest of them: each is drawn once."""
+    spent = [v / 1e3 for v in overlay_ns(row.get("nodes", {}).get(arm, {})) if v]
+    return beside(middle(spent), max(spent, default=None))
+
+
+def laps(row, what, arm, key, slowest):
+    seen = [x[key] for x in row.get(what, {}).get(arm, [])]
+    return beside(middle(seen), slowest(seen)) if seen else None
 
 
 def tables(report):
-    lines = []
+    lines = [f"commit {report['commit']}", report["awake"], ""]
     for height, rows in report["sizes"].items():
         out = []
         for name, r in rows.items():
@@ -250,11 +290,11 @@ def tables(report):
                 continue
             line = dict(film=name)
             for arm in ARMS:
-                flight = r.get("flight", {}).get(arm)
-                line[f"fps {arm}"] = middle([x["fps"] for x in flight]) if flight else None
+                line[f"fps {arm}"] = laps(r, "flight", arm, "fps", min)
             for arm in ARMS:
-                flight = r.get("flight", {}).get(arm)
-                line[f"cpu ms {arm}"] = middle([x["cpu_ms_per_drawn"] for x in flight]) if flight else None
+                line[f"longest gap {arm}"] = laps(r, "flight", arm, "longest_gap_ms", max)
+            for arm in ARMS:
+                line[f"cpu ms {arm}"] = laps(r, "flight", arm, "cpu_ms_per_drawn", max)
             for arm in ARMS:
                 line[f"2D gpu ms {arm}"] = overlay_ms(r, arm)
             for arm in ARMS:
@@ -262,12 +302,15 @@ def tables(report):
             for arm in ARMS:
                 line[f"first {arm}"] = lone(r["frames"], arm, False)
             for arm in ARMS:
-                line[f"file fps {arm}"] = r.get("file", {}).get(arm, {}).get("fps")
+                line[f"file fps {arm}"] = laps(r, "file", arm, "fps", min)
             p, more = r["pictures"], r["pictures"].get("more", {})
             line.update({"frames": r.get("count"), "compared": max(p["compared"], p.get("whole_compared", 0)), "differ": max(p["different"], p.get("whole_different", 0)),
-                         "worst code": max(p["worst"], more.get("worst", 0)), "left to the CPU": len(p["front_not_drawn"])})
+                         "worst code": max(p["worst"], more.get("worst", 0)), "left to the CPU": len(p["front_not_drawn"]), "load": r.get("load"),
+                         "heat": max((x["heat"] for a in r.get("flight", {}).values() for x in a if x["heat"] is not None), default=r.get("heat"))})
             out.append(line)
-        lines += [f"{height}p, by film. cpu ms: of all threads, for a frame that is drawn. alone: one picture from its description, stores warm; first: stores new to it.", rate.table(out), ""]
+        lines += [f"{height}p, by film: the middle and, in brackets, the slowest lap. longest gap: ms between two frames of a film in flight. cpu ms: of all",
+                  "threads, for a frame that is drawn. 2D gpu ms: each frame once, so the slowest frame. alone: ms for one picture from its description, stores",
+                  "warm; first: stores new to it. heat: macOS's thermal pressure, 0 nominal to 3.", rate.table(out), ""]
     for height, rows in report["sizes"].items():
         out = []
         for name, r in rows.items():
@@ -278,15 +321,15 @@ def tables(report):
                               "front cpu": "front_cpu_ns"}.items():
                     line[k] = g[of] / 1e6 if g.get(of) is not None else None
                 for arm in ARMS:
-                    line[f"alone {arm}"] = median(f[arm]["ns"][1:]) / 1e6
+                    line[f"alone {arm}"] = beside(median(f[arm]["ns"][1:]) / 1e6, max(f[arm]["ns"][1:]) / 1e6)
                 for arm in ARMS:
-                    line[f"gpu {arm}"] = median(f[arm]["gpu_ns"][1:]) / 1e6
+                    line[f"gpu {arm}"] = beside(median(f[arm]["gpu_ns"][1:]) / 1e6, max(f[arm]["gpu_ns"][1:]) / 1e6)
                 at = f["frame"] - r.get("first", 0)
                 for arm in ARMS:
                     spent = overlay_ns(r.get("nodes", {}).get(arm, {}))
                     line[f"2D in flight {arm}"] = spent[at] / 1e3 if at < len(spent) and spent[at] else None
                 out.append(line)
-        lines += [f"{height}p, by frame, in ms: what a rule could go by, and what each executor took", rate.table(out), ""]
+        lines += [f"{height}p, by frame, in ms: what a rule could go by, and what each executor took (in brackets: the slowest lap)", rate.table(out), ""]
     for what in ("left_out", "failed"):
         if report[what]:
             lines += [f"{what.replace('_', ' ')}: " + "; ".join(report[what]), ""]
@@ -317,7 +360,7 @@ def main():
         stills = {}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))  # what there is has been written
     sizes = args.size or list(SIZES)
-    report = dict(cpus=os.cpu_count(), pool=pool(), platform=sys.platform, limit_minutes=args.minutes, whole=args.frames is None, packages={},
+    report = dict(commit=commit(), awake=keep_awake(), cpus=os.cpu_count(), pool=pool(), platform=sys.platform, limit_minutes=args.minutes, whole=args.frames is None, packages={},
                   sizes={h: {} for h in sizes}, left_out=[], failed=[])
 
     def save():
@@ -352,7 +395,7 @@ def main():
         print(f"{len(packages)} packages, {time.monotonic() - runs.began:.0f} s", flush=True)
         save()
         if args.build_only:
-            return
+            sys.exit(len(packages) < len(wanted) // 2)  # a few that a scene's script refuses are named again by the run
 
         def cell(name, height, what):
             row = report["sizes"][height].setdefault(name, {})
@@ -364,7 +407,7 @@ def main():
             except (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
                 report["failed"].append(f"{name} at {height}p: {type(e).__name__}: {str(e)[-1000:]}")
                 print("failed:", report["failed"][-1], flush=True)
-            row.update(seconds=round(time.monotonic() - began, 1), load=os.getloadavg()[0], start_s=round(runs.start, 1))
+            row.update(seconds=round(time.monotonic() - began, 1), load=round(os.getloadavg()[0], 1), heat=heat(), start_s=round(runs.start, 1))
             save()
             print(f"{height} {name}: {row['seconds']} s, {runs.left() / 60:.1f} min left", flush=True)
 

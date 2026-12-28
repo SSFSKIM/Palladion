@@ -122,6 +122,9 @@ python3 -u cpp/render/source/tests/steps.py build/steps --films recap_native pai
 It builds the packages itself, unless `--packages DIR` holds them. It begins nothing that would end after its minutes, and
 writes `steps.json` (everything) and `steps.txt` (the tables) again after every film; `left_out` names what had no time.
 Its programs share the pipelines that they make (`PLD_PIPELINE_CACHE`), as a daemon's jobs do, so only the first ones compile.
+The tables have the slowest lap in brackets behind each middle. The commit stands at the top, with how the machine was kept
+awake (`caffeinate`, by the script itself). `load` and `heat` stand beside each film: the load average, and macOS's own thermal pressure (0 nominal, 1 moderate, 2 heavy,
+3 trapping), the most that was read after its runs in flight. It tells no temperature or clocks without more rights.
 
 - **In flight** (`fps`, `cpu ms`, `2D gpu ms`): `pld-source-2d` with the daemon's threads and window, held frames drawn once, each
   executor twice in the order A B B A. A film whose frames are heavy is cut to those that take about five seconds, the same
@@ -129,9 +132,10 @@ Its programs share the pipelines that they make (`PLD_PIPELINE_CACHE`), as a dae
   node by frame, from a run of its own; the 2D node goes by the name of its first pass, `engine.overlay2d...`, or, where its
   product is published, `published product`.
 - **Alone** (`alone ms`, `first`): `pld-source-steps`, one picture from its description to its bytes on the CPU, as an edit and after
-  50 ms of rest. `first` is a frame whose outlines and paths the stores have not met; the others find them there, as an
+  50 ms of rest, with nothing that keeps the GPU's clocks up meanwhile. `first` is a frame whose outlines and paths the stores have not met; the others find them there, as an
   author's next picture does.
-- **Finished files** (`file fps`): the loop's own encoder, VideoToolbox on a Mac, with the session open before the clock.
+- **Finished files** (`file fps`): the loop's own encoder, VideoToolbox on a Mac, with the session open before the clock, each
+  executor twice.
 - **The pictures:** where all paints are plain colours the two must give the same bytes; elsewhere they may differ by one code of
   255. All frames of the films' node runs are compared by their digests, and those that differ again by pixels. The
   command ends with 1 where a picture is further off, or where something failed.
