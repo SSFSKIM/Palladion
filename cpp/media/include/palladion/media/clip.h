@@ -52,7 +52,8 @@ public:
     ClipCursor(ClipFile clip, std::string ffmpeg, Decoder);
 
     // Where a file is read when nobody says: a picture larger than 1920x1080 of a codec whose decoders all give the same bytes, by the
-    // device, which spares most of the processor's work; a smaller one is there sooner without.
+    // device, which spares most of the processor's work; a smaller one is there sooner without. A device that
+    // has failed once is left aside by whoever doesn't ask for it.
     static Decoder decoderOf(const ClipFile&);
 
     // The clip's frame `n`. The next one is read as fast as it is decoded; a short way on reads past those between; any

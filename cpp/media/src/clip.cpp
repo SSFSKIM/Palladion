@@ -99,20 +99,21 @@ ClipCursor::Decoder ClipCursor::decoderOf(const ClipFile& c) {
     // Their standards say every sample. A decoder of ProRes may give others.
     static constexpr const char* kExact[] = {"h264", "hevc", "vp9", "av1"};
     const bool exact = std::find(std::begin(kExact), std::end(kExact), c.codec) != std::end(kExact);
-    return exact && c.halfDown && !c.alpha && uint64_t(c.width) * c.height > 1920 * 1088 && !g_noDevice ? Decoder::Device : Decoder::Processor;
+    return exact && c.halfDown && !c.alpha && uint64_t(c.width) * c.height > 1920 * 1088 ? Decoder::Device : Decoder::Processor;
 }
-ClipCursor::ClipCursor(ClipFile clip, std::string ffmpeg) : ClipCursor(clip, std::move(ffmpeg), decoderOf(clip)) {}
+ClipCursor::ClipCursor(ClipFile clip, std::string ffmpeg) : ClipCursor(clip, std::move(ffmpeg), g_noDevice ? Decoder::Processor : decoderOf(clip)) {}
 ClipCursor::ClipCursor(ClipFile clip, std::string ffmpeg, Decoder decoder)
     : clip_(std::move(clip)), ffmpeg_(std::move(ffmpeg)), decoder_(decoder), spare_(std::make_shared<Spare>(2)) {}
 
 bool ClipCursor::seek(int64_t n, std::string* error) {
     child_.reset();
     std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-noautorotate"};
-    // Its frames come back to the processor by themselves; what the device cannot decode, ffmpeg decodes without.
+    // Its frames come back to the processor by themselves. Its first error ends it (-xerror): a frame that it left out would
+    // give the next one that frame's place, and the processor's decoder may have it.
 #if defined(__APPLE__)
-    if (decoder_ == Decoder::Device) args.insert(args.end(), {"-hwaccel", "videotoolbox"});
+    if (decoder_ == Decoder::Device) args.insert(args.end(), {"-xerror", "-hwaccel", "videotoolbox"});
 #else
-    if (decoder_ == Decoder::Device) args.insert(args.end(), {"-hwaccel", "cuda"});
+    if (decoder_ == Decoder::Device) args.insert(args.end(), {"-xerror", "-hwaccel", "cuda"});
 #endif
     if (n > 0) {
         // Its own time, less what ffprobe's six decimals may have added: the decoder starts at the key frame before and
