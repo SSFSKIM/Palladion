@@ -83,10 +83,12 @@ float linesLaid(LinedHere all_, inout float3 O, inout float W, inout float3 S, i
     const float own = lightLuminance(frontS);
     O -= front.xyz, W -= front.w, S -= frontS;
     if (C > 0.0) C = max(C - own * (W + front.w) - lightLuminance(S) * front.w, 0.0);  // which goes by both together
+    // Of the pixel they leave a line as much as they don't cover themselves: with more its light would count for more than all there is.
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) all_.of[which].sent = max(all_.of[which].sent - front.w, 0.0);
     [ForceUnroll] for (uint which = 0; which < 2u; ++which) {
         if (all(all_.glow[which] <= 0.0)) continue;
         LineSpot l = (LineSpot)0;
-        l.light = all_.glow[which], l.sent = l.area = l.much = l.high = l.away = 1.0;
+        l.light = all_.glow[which], l.sent = max(1.0 - front.w, 0.0), l.area = l.much = l.high = l.away = 1.0;
         lineLaid(which, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
     }
     [loop] for (uint k = 0; k < kLined; ++k) {
