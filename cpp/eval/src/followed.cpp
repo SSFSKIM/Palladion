@@ -33,7 +33,7 @@ std::optional<std::vector<FollowedBaked>> bake_followed(const ir::Container& pac
     const ValuesOver values(e, of);
     ir::Diagnostics later;
     if (before_layout && !values.goes_by_no_layout()) continue;
-    if (!e.missing_bakes(of, later)) continue;
+    if (!evaluator->bakes_available(of, later)) continue;
     const double step = f.axes()->Get(0)->step() * double(kFlicksPerSecond);
     std::vector<std::int64_t> times;
     for (std::int64_t k = 0; times.empty() || times.back() < end; ++k) times.push_back(std::min<std::int64_t>(std::llround(double(k) * step), end));
