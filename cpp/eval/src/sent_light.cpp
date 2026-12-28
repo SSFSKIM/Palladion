@@ -457,7 +457,8 @@ class Gatherer {
       to.put(look), to.put(place(node)), to.put(to_world.m), to.put(to_own.m), to.put(cuts), to.put(whole), to.put(std::uint8_t(inwards));
       to.put(hashed(*shape));
     }
-    to.all(in.listed);
+    to.put(in.listed.size());
+    for (const char v : in.listed) to.put(std::uint8_t(v));
     to.put(in.cutters.size());
     for (const Cut& c : in.cutters) {
       const auto& [shape, to_own] = c;
