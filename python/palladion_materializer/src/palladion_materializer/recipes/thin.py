@@ -69,7 +69,7 @@ def _stretch(p: Piece) -> float:
     return float(np.linalg.norm(np.ptp(p.drawn.points, axis=0)) / own) if own else 1.0
 
 
-def meant(g: Glb, its: list[Piece]) -> str | None:
+def meant(g: Glb, its: list[Piece], *, tint: bool = False) -> str | None:
     """Why a mesh is taken as somebody's work, in the author's words; None for a plain one, as a generator gives it: each form
     standing once, a picture or none for each of ``PAINTED``, laid over it once. Only that is mended, laid anew and painted anew, and all
     of it relies on this one answer. What glTF can say beyond was meant, and nothing here would carry it: such a mesh keeps its
@@ -95,7 +95,7 @@ def meant(g: Glb, its: list[Piece]) -> str | None:
                 return f"{its_name} has a picture of a kind that isn't read here (KTX2)"
             if _repeats(_uv(g, p.drawn, use), p.drawn.faces):
                 return f"{its_name} repeats its picture as tiles"
-        if uses and "COLOR_0" in p.drawn.primitive["attributes"] and (g.table(p.drawn.primitive["attributes"]["COLOR_0"]) < 0.999).any():
+        if not tint and uses and "COLOR_0" in p.drawn.primitive["attributes"] and (g.table(p.drawn.primitive["attributes"]["COLOR_0"]) < 0.999).any():
             return f"{its_name} has its picture tinted by the colours of its points"
     return None
 
@@ -255,15 +255,20 @@ def laid_anew(g: Glb, its: list[tuple[Piece, np.ndarray, np.ndarray, np.ndarray,
     They are all that wear it, since it is changed in place. Of each piece: its rich triangles, which of them were turned over, which
     close a hole, and the thin ones."""
     uses, seen = _uses(g, material), {}
-    keys = [(u["index"], u.get("texCoord", 0), meaning(n)) for n, u in uses]
+    rich = [_corners(g, p, f, turned, patch, crease) for p, f, turned, patch, _ in its]
+    coloured = any(r.colours is not None and (r.colours < 0.999).any() for r in rich)
+    # A texture used twice can be tinted as the base colour and untinted as emission.
+    keys = [(u["index"], u.get("texCoord", 0), meaning(n), coloured and n == "baseColorTexture") for n, u in uses]
     worn = {k: _worn(g, u, n, seen) for k, (n, u) in zip(keys, uses)}
     bumps = [k for k in worn if k[2] == "normal"]
     relief = relief or bool(bumps)  # one that is there goes along
-    rich = [_corners(g, p, f, turned, patch, crease) for p, f, turned, patch, _ in its]
-    coloured = any(r.colours is not None and (r.colours < 0.999).any() for r in rich)
-    if coloured:  # and then it has no picture
-        worn["colours"] = Worn(np.full((1, 1, 3), 255, "u1"), 0, (10497, 10497), "paint")
     paints = [k for k in worn if k not in bumps]
+    if coloured:  # painted() multiplies the first picture by the colours of the points
+        base = next((k for k in paints if k[3]), None)
+        if base is None:
+            base = "colours"
+            worn[base] = Worn(np.full((1, 1, 3), 255, "u1"), 0, (10497, 10497), "paint")
+        paints = [base, *(k for k in paints if k != base)]
 
     # Normals first, since a hard edge is where the layout may best be cut.
     made = []

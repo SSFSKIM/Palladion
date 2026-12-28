@@ -55,6 +55,24 @@ def film(tmp_path):
     return env, d, lambda script: env.cli("run", script, "--python", python, "--palladion", "/bin/false", cwd=d)
 
 
+def test_a_checkout_without_git_finds_a_linked_build_and_says_where_it_looked(tmp_path):
+    from palladion_materializer.core import UsageError
+    from palladion_materializer.engine import palladion_cli
+
+    root = tmp_path / "source"
+    script = root / "film" / "props.py"
+    script.parent.mkdir(parents=True)
+    binary = tmp_path / "elsewhere/release/bin/palladion"
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    (root / "build").symlink_to(tmp_path / "elsewhere")
+    assert palladion_cli(script, env={}).samefile(binary)
+    binary.unlink()
+    with pytest.raises(UsageError) as missing:
+        palladion_cli(script, env={})
+    assert str(root / "build/release/bin/palladion") in str(missing.value)
+
+
 def test_a_run_says_what_happens_and_prints_the_whole_line_that_approves(film):
     env, d, run = film
     p = run("riemann.py")
@@ -211,3 +229,26 @@ def test_a_long_wait_is_told_again_and_a_line_that_moves_not_at_every_poll(tmp_p
             m._still(row, "waits for the card" + (f": {200 - k} s left" if 5 <= k < 200 else "") if k < 300 else "is being made")
     assert said == ["cup waits for the card", "cup waits for the card: 195 s left", "cup waits for the card: 75 s left (2 min so far)",
                     "cup waits for the card (4 min so far)", "cup is being made", "cup is being made (5 min so far)", "cup is being made (10 min so far)"]
+
+
+def test_materialize_can_go_ahead_on_two_things_beside_a_run(film):
+    import time
+
+    env, d, _ = film
+    doc = json.loads((d / "cast.json").read_bytes())
+    doc["requests"].append(image("cup"))
+    (d / "cast.json").write_bytes(dump_bytes(doc))
+    gate = d / "resume"
+    p = env.spawn("run", d / "cast.py", "--python", d.parent / "python3 of scripts", faults=f"mock:accepted=wait:{gate}")
+    try:
+        deadline = time.monotonic() + 15
+        while not (d / "resume.reached").exists():
+            assert p.poll() is None and time.monotonic() < deadline
+            time.sleep(.01)
+        got = env.cli("materialize", "--scene", "cast.py", "--manifest", "cast.out/requests.json", "lamp", "cup", cwd=d)
+        assert {key: o["outcome"] for key, o in outcomes(got).items()} == {"lamp": "candidate", "cup": "candidate"}
+        assert "to choose while the rest goes on" in got.stderr
+    finally:
+        gate.touch()
+        p.communicate(timeout=30)
+    assert len(env.calls()) == 4  # two of the nurse; lamp and cup were found, not asked for twice

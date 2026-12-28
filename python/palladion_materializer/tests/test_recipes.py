@@ -374,10 +374,41 @@ def test_a_normal_map_is_carried_into_the_new_layout(tmp_path):
     assert (np.sign(-(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])) == t[:, 0, 3]).mean() > 0.999
 
 
-def test_colours_that_points_have_become_a_picture(tmp_path):
+@pytest.mark.parametrize("mode,coverage", [("BLEND", .4), ("OPAQUE", 1)])
+def test_a_glass_pane_lets_what_is_behind_it_show_and_keeps_its_gloss(tmp_path, mode, coverage):
+    p, f, _ = ball(5)
+    name = "KHR_materials_transmission"
+    glass = {"name": "pane", "alphaMode": mode, "extensions": {name: {"transmissionFactor": 1}},
+             "pbrMetallicRoughness": {"baseColorFactor": [.7, .8, .9, .4], "metallicFactor": 0, "roughnessFactor": .2}}
+    source = file(tmp_path / "in.glb", {"points": p, "faces": f, "material": 0}, materials=[glass],
+                  more=lambda g: g.doc.update(extensionsUsed=[name], extensionsRequired=[name]))
+    done, g = made(tmp_path / "job", source)
+    m = g.doc["materials"][0]
+    assert m["alphaMode"] == "BLEND" and name not in m.get("extensions", {}) and name not in g.doc.get("extensionsRequired", ())
+    assert m["pbrMetallicRoughness"]["baseColorFactor"] == pytest.approx([.7, .8, .9, coverage * .04])
+    assert m["pbrMetallicRoughness"]["roughnessFactor"] == .2 and "opacity" in done["tools"]["glass"]
+
+
+def test_a_colour_shared_by_all_points_multiplies_only_their_own_material(tmp_path):
+    p, f, uv = ball(6)
+    part = {"points": p, "faces": f, "uv": uv, "material": 0}
+    picture = np.full((8, 8, 3), 120, "u1")
+    material = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "baseColorFactor": [.5, .8, 1, 1]}}
+    source = file(tmp_path / "in.glb", {**part, "colours": np.ones((len(p), 4))},
+                  {**part, "points": p + 3, "colours": np.tile([.2, .5, 1], (len(p), 1))}, pictures=[picture], materials=[material])
+    _, g = made(tmp_path / "job", source)
+    a, b = [d.primitive for d in g.drawn()]
+    assert all("COLOR_0" not in q["attributes"] for q in (a, b))
+    assert g.doc["materials"][a["material"]] == material
+    assert g.doc["materials"][b["material"]]["pbrMetallicRoughness"]["baseColorFactor"] == pytest.approx([.1, .4, 1, 1])
+    assert g.picture(0) == png(picture)
+
+
+@pytest.mark.parametrize("limit", [2000, 60000])
+def test_colours_that_points_have_become_a_picture(tmp_path, limit):
     p, f, _ = ball(64)
     source = file(tmp_path / "in.glb", {"points": p, "faces": f, "colours": coloured(p)})
-    _, g = made(tmp_path / "job", source, limits(2000))
+    _, g = made(tmp_path / "job", source, limits(limit))
     d = one(g)
     at = d.primitive["attributes"]
     assert "COLOR_0" not in at
@@ -548,8 +579,26 @@ def test_a_texture_that_names_a_sampler_the_file_lacks_is_read_as_one_without(tm
 # --- somebody's work -------------------------------------------------------------------------------
 
 
-def _tinted(g):
-    g.doc["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = g.put(np.zeros((len(g.table(0)), 3), "f4"))
+def test_the_colours_of_points_and_of_the_picture_multiply_in_linear_light(tmp_path):
+    p, f, uv = ball(12)
+    picture = np.full((32, 32, 3), 128, "u1")
+    colour = np.linspace(.1, .8, len(p))[:, None] * np.ones(3)
+    source = file(tmp_path / "in.glb", {"points": p, "faces": f, "uv": uv, "colours": colour, "material": 0}, pictures=[picture],
+                  materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])
+    _, g = made(tmp_path / "job", source)
+    d = one(g)
+    at = d.primitive["attributes"]
+    assert "COLOR_0" not in at
+    got = worn(g, "baseColorTexture", mean(g.table(at["TEXCOORD_0"]).astype(float), d.faces))[:, :3]
+    assert np.quantile(got, [.1, .9]) == pytest.approx([.17 * .216, .73 * .216], abs=.012)
+
+
+def test_glass_with_a_map_is_refused_before_asking_for_approval(tmp_path):
+    p, f, uv = ball(5)
+    glass = {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1, "transmissionTexture": {"index": 0}}}}
+    source = file(tmp_path / "in.glb", {"points": p, "faces": f, "uv": uv, "material": 0}, materials=[glass], pictures=[np.full((8, 8, 3), 120, "u1")])
+    done = run(tmp_path / "job", source)
+    assert not done["ok"] and "transmission" in done["reason"] and "opacity" in done["reason"]
 
 
 def _moved(g):
@@ -570,7 +619,7 @@ def _twice(g):
     g.doc["scenes"][0]["nodes"].append(1)
 
 
-@pytest.mark.parametrize("more, why", [(_tinted, "tinted"), (_moved, "moves its picture"), (_coated, "clearcoatNormalTexture"), (_squares, "squares"), (_twice, "several places")])
+@pytest.mark.parametrize("more, why", [(_moved, "moves its picture"), (_coated, "clearcoatNormalTexture"), (_squares, "squares"), (_twice, "several places")])
 def test_a_mesh_that_says_more_than_a_generator_does_keeps_its_layout_and_its_materials(tmp_path, more, why):
     p, f, uv, picture = painted_ball(48)
     inner = ball(8, 0.5)[:2]  # hidden, and left

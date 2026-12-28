@@ -53,31 +53,57 @@ def bought(env, kind="skeleton"):
 
 
 def test_another_skeleton_is_asked_for_and_the_figure_made_of_it(env):
-    m, lock = begun(env, "bbg")
+    m, lock = begun(env, "bg")
     p = env.materialize(m, lock)
     got = outcomes(p)
     assert [line.partition(" after ")[0] for line in p.stderr.splitlines()][2:] == [
         "nurse/skeleton is asked for", "nurse/skeleton is there", "nurse is being made here", f"nurse/skeleton can't be used: {WHY}",
-        "nurse/skeleton, take 2 is asked for", "nurse/skeleton, take 2 is there", "nurse, take 2 is being made here", f"nurse/skeleton, take 2, can't be used: {WHY}",
-        "nurse/skeleton, take 3 is asked for", "nurse/skeleton, take 3 is there", "nurse, take 3 is being made here", "nurse, take 3 is there"]
+        "nurse/skeleton, take 2 is asked for", "nurse/skeleton, take 2 is there", "nurse, take 2 is being made here", "nurse, take 2 is there"]
     assert got["nurse"]["outcome"] == "candidate" and got["nurse/skeleton"]["outcome"] == "locked" and p.returncode == 0
     assert len(json.loads(p.stdout)["outcomes"]) == 4  # one for each, the last that was made of it
     entry = read_lock(lock).assets["nurse/skeleton"]
-    assert entry["blob"] == got["nurse/skeleton"]["blob"] and entry["provenance"]["attempt"] == 3 == bought(env)
+    assert entry["blob"] == got["nurse/skeleton"]["blob"] and entry["provenance"]["attempt"] == 2 == bought(env)
+
+
+def test_after_a_second_look_at_the_same_mesh_the_author_can_choose_a_better_picture(film):  # noqa: F811
+    env, d, run = film
+    doc = json.loads((d / "cast.json").read_bytes())
+    picture, mesh, skeleton, figure = chain(env, "bbg")["requests"]
+    picture["takes"] = 2
+    figure["recipe"]["parameters"]["body"] = figure["form"]["card"] = "four-legged"
+    store = BlobStore(env.home / "blobs")
+    skeleton["spec"]["gives"] = [store.put_bytes(rig(body, seed=i)) for i, body in enumerate(("bird", "bird", "four-legged"))]
+    doc["requests"] = [picture, mesh, skeleton, figure]
+    (d / "cast.json").write_bytes(dump_bytes(doc))
+    run("cast.py")
+    other, chosen = (r["blob"] for r in env.rows() if r["asset"] == "nurse/picture")
+    approve(env, d / "cast.lock", "nurse/picture", chosen)
+    for _ in range(2):
+        failed = run("cast.py")
+        assert bought(env) == 2 and "four legs" in failed.stderr and "gap" in failed.stderr
+        for name in ("mesh", "picture"):
+            page = f"cast.out/looks/unfit/nurse/{name}.png"
+            assert (d / page).exists() and page in failed.stderr
+    line, = [s.strip() for s in failed.stderr.splitlines() if "approve nurse/picture " in s]
+    assert other in line and chosen not in line
+    assert env.cli(*shlex.split(line)[1:], cwd=d).returncode == 0
+    renew, = [s.strip() for s in failed.stderr.splitlines() if s.strip().endswith("--renew nurse")]
+    assert outcomes(env.cli(*shlex.split(renew)[1:], cwd=d))["nurse"]["outcome"] == "candidate"
+    assert bought(env, "mesh") == 2 and bought(env) == 3
 
 
 def test_where_none_will_do_it_stops_and_says_where_to_look_and_what_to_type(env):
     m, lock = begun(env, "b")
     for _ in range(2):  # and a second run buys none
         got = outcomes(env.materialize(m, lock))["nurse"]
-        assert got["outcome"] == "failed" and bought(env) == 4
+        assert got["outcome"] == "failed" and bought(env) == 2
     why, spent, look, mesh, picture = got["message"].replace("riemann.lock", "LOCK").split(". ")
-    assert (why, spent) == (WHY, "4 takes of nurse/skeleton were refused") and "look there" in look and "nurse/picture and nurse/mesh" in look
+    assert (why, spent) == (WHY, "2 takes of nurse/skeleton were refused") and "look there" in look and "nurse/picture and nurse/mesh" in look
     assert picture.startswith("For another nurse/picture: approve one, then palladion-materializer materialize ") and picture.endswith(" --renew nurse")
     line = shlex.split(mesh.replace("LOCK", "riemann.lock").partition(": ")[2])
     assert line[-4:] == ["--regenerate", "nurse/mesh", "nurse/skeleton", "nurse"]
     assert outcomes(env.cli(*line[1:]))["nurse"]["outcome"] == "failed"
-    assert (bought(env, "mesh"), bought(env)) == (2, 8)  # another mesh has as many
+    assert (bought(env, "mesh"), bought(env)) == (2, 4)  # another mesh has as many
 
 
 def test_a_run_that_was_killed_goes_on_counting(env):
@@ -85,7 +111,7 @@ def test_a_run_that_was_killed_goes_on_counting(env):
     env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
     assert env.materialize(m, lock, faults="mock:accepted=kill").returncode == -9
     assert bought(env) == 2
-    assert outcomes(env.materialize(m, lock))["nurse"]["outcome"] == "failed" and bought(env) == 4
+    assert outcomes(env.materialize(m, lock))["nurse"]["outcome"] == "failed" and bought(env) == 2
 
 
 def test_the_cap_is_kept_with_an_empty_ledger_too(env):
@@ -257,3 +283,15 @@ def test_what_a_run_says_to_type_is_right_for_the_projects_assets(film):  # noqa
     assert line == ("palladion-materializer materialize --scene cast.py --manifest riemann.out/project-requests.json"
                     " --regenerate nurse/mesh nurse/skeleton nurse")
     assert outcomes(env.cli(*shlex.split(line)[1:], cwd=d))["nurse/mesh"]["outcome"] == "locked"
+
+
+def test_a_clone_counts_the_skeleton_it_brought_with_it_as_the_first_look(env):
+    m, lock = begun(env, "b")
+    env.materialize(m, lock, "nurse/mesh", "nurse/skeleton")
+    clone = Env(env.root / "clone")
+    clone.remote, clone.mock_dir = env.remote, env.mock_dir
+    m2, lock2 = clone.checkout("a", json.loads(m.read_bytes()))
+    shutil.copytree(lock, lock2)
+    for _ in range(2):
+        got = outcomes(clone.materialize(m2, lock2))["nurse"]
+        assert got["outcome"] == "failed" and bought(env) == 2

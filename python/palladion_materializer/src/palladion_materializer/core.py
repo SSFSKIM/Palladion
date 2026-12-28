@@ -305,6 +305,7 @@ class Materializer:
         self.say = say  # what happens as it happens, a line each: a purchase or a queue may take an hour
         self.say_aside: Callable[[str], None] | None = None  # what is of no scene at work, where ``say`` names that; none: ``say``
         self.where_to_look: Callable[[str], str] = lambda project: ""  # the command that shows what waits for a choice in a project
+        self.show_unfit: Callable[[LockDirectory, str, str | None, str | None], None] | None = None
         self.command = "palladion-materializer"  # as it is typed again, with the state and the stores that it was told
         self.typed: Callable[[Path], str] = lambda lock_dir: f"{self.command} materialize"  # as it is typed for that lock directory
         self.chain: list[dict] = []  # the requests at hand, in order: what a step waits for is there
@@ -1343,6 +1344,23 @@ class Materializer:
         self.say(f"{rid}: failed, as no take of {its} can be used")
         beneath = [i for i in steps if i in under(its, deps) and steps[i].get("for") == rid]
         again = [i for i in beneath if steps[i].get("approve") == "on-delivery"]
+        if step["kind"] == "skeleton":
+            picture = next((i for i in beneath if steps[i]["kind"] == "image" and i not in again), None)
+            mesh = next((i for i in beneath if steps[i]["kind"] == "mesh"), None)
+            body = (steps[rid].get("form") or {}).get("card")
+            pose = {"four-legged": "four legs long enough to see a gap between every pair, down to the feet",
+                    "bird": "two legs with a gap down to the feet and the beak clear of the breast",
+                    "songbird": "two legs with a gap down to the feet and the beak clear of the breast",
+                    "fish": "fins spread clear of the body and the tail extended",
+                    "snake": "the whole body uncoiled, head to tail"}.get(body, "arms away from the sides and a gap between the legs")
+            self.say(f"{rid}: parts may be hidden or grown together. Look for {pose}; head and any tail clear of the body.")
+            if self.show_unfit:
+                self.show_unfit(lock, rid, picture, mesh)
+            if picture:
+                self.say(f'If none will do, change the description to ask for "{pose}" and run the script through {self.command} run again.')
+            else:
+                self.say("Separate those parts in the source file and run again.")
+            self.say(f"Then renew from the new input:\n  {typed} --renew {rid}")
         said = [f"{o.message}. {spent}",
                 "The fault may be in what they are made from" + (f", {' and '.join(beneath)}: look there for what is hidden, missing or grown together" if beneath else ""),
                 f"For another {again[0] if again else its}: {typed} --regenerate {' '.join([*again, its, rid])}"]

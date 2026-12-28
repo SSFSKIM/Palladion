@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -94,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("candidates", help="delivered results awaiting approval")
     s.add_argument("--project")
     s.add_argument("--scene-name", dest="scene_name")
-    s.add_argument("--export", nargs=2, metavar=("BLOB", "PATH"), help="copy a candidate's blob out for viewing")
+    s.add_argument("--export", nargs=2, metavar=("BLOB", "PATH"), help="copy any delivered take out for viewing, even after a choice")
     s.add_argument("--look", metavar="DIR", help="write a page of pictures there for each asset that waits: the takes of a picture side by "
                                                  "side, a mesh or a figure drawn by the engine all around, near and in motion")
     s.add_argument("--python", help="with --look, the interpreter that has the SDK (default as in `run`)")
@@ -270,8 +271,12 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         ))
         return 0
     if args.cmd == "materialize":
+        from .looks import show_unfit
+
         manifest = load_manifest(args.manifest, m.capabilities)
-        m.where_to_look = _where_to_look(args, Path(args.manifest).resolve().parent / "looks")
+        pages = Path(args.manifest).resolve().parent / "looks"
+        m.where_to_look = _where_to_look(args, pages)
+        m.show_unfit = partial(show_unfit, m, pages, None, {})
         m.typed = lambda lock_dir: _materialize_again(args, lock_dir, Path(args.manifest))
         rep = m.materialize(manifest, _lock_dir(args, manifest),
                             ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate, renew=args.renew)
@@ -283,9 +288,9 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "candidates":
         if args.export:
             blob, dest = args.export
-            rows = [r for r in m.candidates() if r.blob == blob]
+            rows = m.ledger.find("blob = ? AND state IN ('DELIVERED', 'LOCKED', 'SUPERSEDED', 'REJECTED')", (blob,))
             if not rows:
-                raise UsageError(f"no candidate has blob {blob}")
+                raise UsageError(f"no delivered take has blob {blob}")
             if is_list(rows[0].media):  # several files: a folder of them
                 for r in read_files(blob, m.store)["files"]:
                     at = Path(dest) / r["path"]
@@ -445,7 +450,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
     from .formats.jsonio import dump_bytes
     from .formats.lockfile import lock_dir_for
     from .formats.project import assets_script, project_of_directory
-    from .looks import looks, shown
+    from .looks import looks, show_unfit, shown
     from .orchestrate import RunLog, run, run_assets
 
     env = _engine_env(args, m)
@@ -454,6 +459,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
     except MaterializerError:  # the build says it, where it needs one
         own = None
     m.where_to_look = _where_to_look(args, out / "looks")
+    m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
     choose: dict[tuple, Any] = {}
 
     def look(log: RunLog, script: Path, out: Path, env: Mapping[str, str]) -> None:

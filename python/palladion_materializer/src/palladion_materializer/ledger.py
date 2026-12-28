@@ -657,9 +657,12 @@ class Ledger:
             spent = 0
             if r.refused:  # every other take that is paid for was reused above, so the count is of all there are
                 alike = self.find("project=? AND scene=? AND asset=? AND submission_hash=?", (*key, r.submission_hash))
-                spent = sum(row.blob in r.refused for row in alike) or 1  # a clone's ledger may not have the one that its lock names
-                if spent >= REFUSED_PER_INPUT:
-                    return Unfit(spent, None)
+                refused = [row for row in alike if row.blob in r.refused]
+                # A clone's first refusal may be of a take that isn't in its ledger. Its replacement remembers that one.
+                spent = max([1, len(refused), *(1 + (row.extra or {}).get("refused_before", 0) for row in refused)])
+                # A rigger can miss a leg once. After a second look, change the mesh, not its bones.
+                if spent >= (2 if r.kind == "skeleton" else REFUSED_PER_INPUT):
+                    return Unfit(spent, r.cap if r.floor >= r.cap else None)
             # Rule 4, as a high-water mark shared by every checkout of the ledger: the
             # greatest ordinal any attempt that counts carries (it reached SUBMITTING and
             # did not end FAILED on proof that nothing was created), or this checkout's
@@ -704,6 +707,7 @@ class Ledger:
             at = now()
             client_id = new_client_id()
             call = dict(r.call, client_request_id=client_id)
+            extra = {**(r.extra or {}), "refused_before": spent} if spent else r.extra
             cur = db.execute(
                 """INSERT INTO attempts (client_request_id, project, scene, asset, tier, kind, provider, model,
                    account, account_label, period, request_hash, submission_hash, identity, call, ordinal, state, owner,
@@ -712,7 +716,7 @@ class Ledger:
                 (client_id, *key, r.tier, r.kind, r.provider, r.model, r.account, r.account_label, period_of(at),
                  r.request_hash, r.submission_hash, jdump(r.identity), jdump(call), count + 1, RESERVED,
                  self.owner.token, r.lock_dir, r.lock_base, jdump(go_ahead) if go_ahead else None,
-                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at, jdump(r.extra) if r.extra else None),
+                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at, jdump(extra) if extra else None),
             )
             self._event(db, cur.lastrowid, None, RESERVED)
             faults.point(f"{RESERVED}:before-commit")
