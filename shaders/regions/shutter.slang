@@ -565,11 +565,14 @@ void apart(inout float4 ow, inout float3 s) {
     s = ow.xyz;
     ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
 }
+// On the unordered pixel lists, neighbours need not be in the same run of overlays or even in tiles
+// that use the same number of views. Their motion and depth reads can therefore name different textures.
+// The light itself is read one view at a time (lightAt, findAt).
 #ifdef GIVEN
 // A given view's nearness, where a transparent layer is compared with it as that keeps its own (view3d/draw_code.slang).
 static const uint KEPT = 64u;
 float solidNear(ViewRef r, int3 p) {
-    const uint2 v = r.near0.Load(p);
+    const uint2 v = nonuniform(r.near0).Load(p);
     if (v.y == 0u) return -1.0;
     const float near = asfloat(v.x);
     if ((g.flags & KEPT) == 0u) return near;
@@ -579,7 +582,7 @@ float solidNear(ViewRef r, int3 p) {
 }
 float4 storedLight(ViewRef r, int3 p) { return oneLight() ? r.s.Load(p) : r.ow.Load(p); }
 #else
-float solidNear(ViewRef r, int3 p) { return r.near0.Load(p).x; }
+float solidNear(ViewRef r, int3 p) { return nonuniform(r.near0).Load(p).x; }
 float4 storedLight(ViewRef r, int3 p) { return r.ow.Load(p); }
 #endif
 int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->size) - 1), 0); }
@@ -587,7 +590,7 @@ int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->
 // The transparent layer's where it has something, else the solid surface's.
 float2 motionAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
-    return layer == 1u && r.near1.Load(p).x > 0.0 ? r.motion1.Load(p) : r.motion0.Load(p);
+    return layer == 1u && nonuniform(r.near1).Load(p).x > 0.0 ? nonuniform(r.motion1).Load(p) : nonuniform(r.motion0).Load(p);
 }
 // The same in a tile where all moves as one. Where nothing is seen it is what the background goes along with there: the
 // longest that comes to the tile (Params' FOLLOWS).
@@ -601,7 +604,7 @@ static const float kNone = -2.0;  // farther than where nothing solid is; view3d
 float nearAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
     if (layer == 0u) return solidNear(r, p);
-    const float near = r.near1.Load(p).x;
+    const float near = nonuniform(r.near1).Load(p).x;
     return near > 0.0 ? near : kNone;
 }
 // The nearness of the transparent layer at `place` for the pixel `at`: its own where something solid hides the layer there.
@@ -1195,17 +1198,17 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
             // A transparent surface that this view would show, since nothing is before it there, is not there. (A line on a
             // pane's edge is as near as the pane.)
             if (layer == 1u) {
-                const float2 q = at - f * hit.motion, before = r.near1.Load(clamped(q));
+                const float2 q = at - f * hit.motion, before = nonuniform(r.near1).Load(clamped(q));
                 if (solidNear(r, clamped(q)) < hit.near && (before.x <= 0.0 || behind(before.x, hit.near))) hit.near = kNone;
             }
             return hit;
         }
     }
     hit.at = at - f * here;
-    if (layer == 1u && r.near1.Load(clamped(at)).x <= 0.0) {
+    if (layer == 1u && nonuniform(r.near1).Load(clamped(at)).x <= 0.0) {
         // `here` is of something solid. If that is before the transparent surface that lies beside it, it hides the surface
         // here in both views; if not, no transparent surface is known of.
-        hit.near = r.near1.Load(clamped(hit.at)).x;
+        hit.near = nonuniform(r.near1).Load(clamped(hit.at)).x;
         if (hit.near <= 0.0 || hit.near >= solidNear(r, clamped(at))) hit.near = kNone;
         return hit;
     }
