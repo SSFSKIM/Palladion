@@ -845,16 +845,17 @@ class Scene:
                               reference_video=reference_video, tier=tier, resolution=resolution,
                               attempt_cap=attempt_cap, **extra)
 
-    def sound(self, asset_id: str, words: str, *, seconds, loop=False, influence=None, model="eleven_text_to_sound_v3", takes=None, attempt_cap=None,
+    def sound(self, asset_id: str, words: str, *, seconds, loop=False, influence=.7, model="eleven_text_to_sound_v3", takes=None, attempt_cap=None,
               **extra):
         """Asks for a sound by what is heard, an effect or a place's own sound, and gives what goes where a sound file goes:
 
-            door = scene.sound("door", "a heavy oak door slams in a stone hall, a long echo", seconds=3)
-            scene.add_sound(door, at=shut.end)
+            door = scene.sound("door", "Heavy wooden door slam in a cathedral, long reverb tail", seconds=3)
+            scene.add_sound(door, at=shut.end, hit=True)
 
-        Say the source, what happens and in what order, how near it is and the room around it. `seconds`, .5 to 30, is how long it lasts;
+        Say it as short as a sound library names its files: the thing, what happens to it, the room, "Hands plunging into a bucket of water, wet splash,
+        water dripping". A long description with its order of events, and with what is not to be heard, gives knocks and pops. `seconds`, .5 to 30, is how long it lasts;
         until one is there it is silent for so long, and nothing moves when it comes. `loop=True` makes one whose end meets its start:
-        `scene.add_sound(rain, loop=True, until=storm.end)`. `influence`, 0 to 1 (.3 when nothing is said): the higher, the closer it keeps to the
+        `scene.add_sound(rain, loop=True, until=storm.end)`. `influence`, 0 to 1: the higher, the closer it keeps to the
         words and the less two takes differ.
 
         `takes`: how many to choose from by ear (`palladion-materializer candidates --look`), one of which is then approved by name as a picture is:
