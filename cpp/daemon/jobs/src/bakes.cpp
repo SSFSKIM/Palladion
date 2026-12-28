@@ -22,6 +22,7 @@
 #include "palladion/sim/gas.h"
 #include "palladion/sim/liquid.h"
 #include "palladion/sim/stiff.h"
+#include "palladion/sim/afloat.h"
 #include "palladion/sim/together.h"
 #include "palladion/daemon/jobs/points_text.h"
 #include "pieces.h"
@@ -1313,7 +1314,13 @@ std::optional<std::pair<V3, V3>> slab(const sim::ClothBody& b, double cell) {
   return std::pair{V3{(double(low[0]) + high[0]) / 2, (double(low[1]) + high[1]) / 2, high[2] - deep / 2}, V3{(double(high[0]) - low[0]) / 2, (double(high[1]) - low[1]) / 2, deep / 2}};
 }
 
-std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& solver) {
+/// A liquid: by itself, or `beside` loose things, of which it moves those that it fills or meets.
+struct LiquidRun {
+  sim::Liquid liquid;
+  std::function<sim::LiquidGiven(std::uint32_t)> given;
+  std::vector<std::uint32_t> floats;
+};
+LiquidRun liquid_run(const Setup& u, const S::LiquidSolver& solver, const StiffRun* beside) {
   const S::Bake& b = u.bake;
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
   sim::Liquid liquid;
@@ -1325,7 +1332,26 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
   std::vector<std::uint32_t> nodes;
   std::vector<char> body, whole;
   std::vector<std::uint32_t> taps;
+  std::vector<std::uint32_t> floats;
+  constexpr std::size_t kFloats = 1000;  // from here on a number stands for one of these, which lie behind all others
+  if (beside) {
+    if (const Pose& p = beside->space; p.at != V3{} || p.turn != Pose{}.turn) not_yet("meets loose things that lie in a group which is moved or turned; add P.Loose to the scene itself");
+    if (b.settle()) not_yet("has been going for a while when it is first seen, with loose things in it; leave settle= out");
+  }
   const auto thing = [&](std::uint32_t node, bool as_body, bool all) {
+    if (const auto its = beside ? beside->of.find(node) : std::map<std::uint32_t, std::vector<std::uint32_t>>::const_iterator{}; beside && its != beside->of.end()) {
+      std::size_t first = nodes.size();
+      bool loose = false;
+      for (const std::uint32_t i : its->second) {
+        if (!(beside->run.bodies[i].mass > 0)) continue;
+        const std::size_t at = std::size_t(std::ranges::find(floats, i) - floats.begin());
+        if (at == floats.size()) floats.push_back(i);
+        if (!loose) first = kFloats + at;
+        loose = true;
+      }
+      if (loose && all) not_yet("is all of " + called(u.comp, node) + ", which is loose; let it fill another of its shape");
+      if (loose) return first;
+    }
     for (std::size_t k = 0; k < nodes.size(); ++k)
       if (nodes[k] == node && !all && !whole[k]) return body[k] = body[k] || as_body, k;
     nodes.push_back(node), body.push_back(as_body), whole.push_back(all);
@@ -1354,7 +1380,13 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
     if (!q) refuse("is of a liquid, and reads something that a liquid does not");
     thing(q->node(), true, false);
   }
-  if (nodes.size() > 32) not_yet("fills or goes round " + std::to_string(nodes.size()) + " things; there may be 32. Name those that it touches");
+  for (sim::LiquidFill& f : liquid.fills)
+    for (std::uint32_t& k : f.vessel) k = k >= kFloats ? std::uint32_t(k - kFloats + nodes.size()) : k;
+  for (sim::LiquidFill& f : liquid.fills) {  // of one that is made of several parts each is named
+    std::ranges::sort(f.vessel);
+    f.vessel.erase(std::unique(f.vessel.begin(), f.vessel.end()), f.vessel.end());
+  }
+  if (nodes.size() + floats.size() > 32) not_yet("fills or goes round " + std::to_string(nodes.size() + floats.size()) + " things; there may be 32. Name those that it touches");
   std::vector<std::uint32_t> formulas;
   std::vector<std::optional<std::size_t>> asked(nodes.size());
   for (std::size_t k = 0; k < nodes.size(); ++k) {
@@ -1428,7 +1460,7 @@ std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& sol
     if (!all_finite(now.flows)) refuse("comes out of a tap that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
     if (!all_finite(now.poses)) refuse("goes round something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
   }
-  return sim::liquid_plan(std::move(liquid), [given = std::move(given)](std::uint32_t n) { return given.at(std::min<std::size_t>(n, given.size() - 1)); });
+  return {std::move(liquid), [given = std::move(given)](std::uint32_t n) { return given.at(std::min<std::size_t>(n, given.size() - 1)); }, std::move(floats)};
 }
 
 std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
@@ -2395,22 +2427,32 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
         ClothRun its = cloth_run(u, *cloth, nullptr);
         run.plan = sim::cloth_plan(std::move(its.cloth), std::move(its.given), std::move(its.points));
       } else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
-      else if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver()) run.plan = liquid_run(u, *liquid);
+      else if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver()) {
+        LiquidRun its = liquid_run(u, *liquid, nullptr);
+        run.plan = sim::liquid_plan(std::move(its.liquid), std::move(its.given));
+      }
       else if (stiff) {
         StiffRun its = stiff_run(u, *stiff, run.rows);
         for (std::uint32_t k = 0; k < comp.nodes()->size(); ++k)
           if (const S::Bake* c = comp.nodes()->Get(k)->kind_as_Bake(); c && c->with() == i) run.bakes.push_back(k);
         std::vector<sim::StiffOverlap> overlaps;
-        if (run.bakes.size() > 2) not_yet("meets several cloths, and in one run there is one of them yet: sew them into one, or let the others be without these things");
+        if (run.bakes.size() > 2) not_yet("meets several cloths or liquids, and in one run there is one of them yet: sew the cloths into one, or let the others be without these things");
         if (run.bakes.size() == 2) {
           at = run.bakes[1];
           const S::Bake& c = *comp.nodes()->Get(at)->kind_as_Bake();
           if (own_clock(comp, as_of(c)) != own_clock(comp, run.as_of)) not_yet("has another time of its own than the loose things that it meets");
-          ClothRun cloth = cloth_run(Setup{comp, container, evaluator, blobs, c, at}, *c.solver_as_ClothSolver(), &its);
-          at = i;
-          run.shapes.assign(c.gives()->begin(), c.gives()->end()), run.rows.sample = 1;
+          const Setup v{comp, container, evaluator, blobs, c, at};
+          run.shapes.assign(c.gives()->begin(), c.gives()->end());
           run.state.called = called(comp, run.shapes[0]) + " with " + run.state.called;
-          run.plan = sim::together_plan({std::move(cloth.cloth), std::move(its.run), std::move(cloth.meets)}, std::move(cloth.given), std::move(its.given), std::move(cloth.points), &overlaps);
+          if (const S::LiquidSolver* liquid = c.solver_as_LiquidSolver()) {
+            LiquidRun water = liquid_run(v, *liquid, &its);
+            at = i, run.rows.sample = 2;  // behind its points and its faces
+            run.plan = sim::afloat_plan({std::move(water.liquid), std::move(its.run), std::move(water.floats)}, std::move(water.given), std::move(its.given), &overlaps);
+          } else {
+            ClothRun cloth = cloth_run(v, *c.solver_as_ClothSolver(), &its);
+            at = i, run.rows.sample = 1;
+            run.plan = sim::together_plan({std::move(cloth.cloth), std::move(its.run), std::move(cloth.meets)}, std::move(cloth.given), std::move(its.given), std::move(cloth.points), &overlaps);
+          }
         } else {
           run.plan = sim::stiff_plan(std::move(its.run), std::move(its.given), &overlaps);
         }

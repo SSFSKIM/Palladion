@@ -71,6 +71,23 @@ def test_it_comes_out_of_a_tap_that_is_opened_moved_and_turned():
             bad()
 
 
+def test_it_and_loose_things_that_it_meets_are_worked_out_together():
+    s, basin, floor = P.Scene(), cup(), P.Box(1, 1, .1).move_to((0, 0, -.05))
+    cork, die = P.Box(.02, .02, .02).move_to((0, 0, .1)), P.Box(.01, .01, .01).move_to((.02, 0, .12))
+    s.add(basin, floor, loose := P.Loose(cork, die, touches=[basin, floor], kind={cork: "wood", die: "glass"}), P.Liquid(basin, level=.5, touches=[cork, die]))
+    s.wait(1)
+    p = Package(s)
+    bakes = [p.of("Bake", k) for k in range(2)]
+    stiff, wet = (next(b for _, b in bakes if b.SolverType() == t) for t in (fb.BakeSolver.StiffSolver, fb.BakeSolver.LiquidSolver))
+    assert stiff.Step() == wet.Step() and p.nodes[wet.With()].KindType() == fb.NodeKind.Bake and stiff.With() == 0xFFFFFFFF
+    assert sum(r.WhatType() == fb.BakeInput.BakeBody for r in (wet.Reads(k) for k in range(wet.ReadsLength()))) == 2
+    assert loose is not None
+    s, basin = P.Scene(), cup()  # and one that holds it may be loose itself: a glass that is knocked over
+    s.add(basin, P.Loose(basin), P.Liquid(basin))
+    s.wait(1)
+    assert Package(s).of("Bake", 1)
+
+
 def test_it_goes_by_its_vessel_alone_and_a_copy_by_the_copys():
     s = P.Scene()
     glass = cup()

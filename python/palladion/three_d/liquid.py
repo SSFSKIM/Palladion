@@ -64,11 +64,11 @@ class Liquid(SurfaceHandle):
     Or it comes out of a `P.Tap`, for as long as that is open: `P.Liquid(tap, "water", touches=basin)`, `P.Liquid([basin, tap], level=.3, touches=floor)`.
 
     `touches` is what else it meets, one or a list: the glass it is poured into, the table, the floor, moving or not. What isn't named lets it
-    through. `finest` is how small the smallest is that it shows, metres; left out, a fortieth of what it fills. Half of that is about
+    through. What is loose in a `P.Loose` is moved by it, and floats, sinks or is washed away: name it here, and there what it falls onto. `finest` is how small the smallest is that it shows, metres; left out, a fortieth of what it fills. Half of that is about
     ten times as much to work out, and `--draft` takes it coarser. `settle` is how many seconds it has been going when it is first seen.
 
     It lies in the scene: a place, a turn or a size of its own does nothing to it, so a group of a jug and its water may be moved whole. It fades by
-    its `opacity`. A liquid that others act on, two liquids that mix, and one that carries what floats are not worked out yet."""
+    its `opacity`. Two liquids that mix are not worked out yet."""
 
     def __init__(self, fills, kind: str = "water", *, level=None, litres=None, whole: bool = False, touches=None, finest: float | None = None, thick: float | None = None,
                  settle: float = 0, color=None, clear=None, material=None, metalness=0.0, roughness=ROUGHNESS, opacity=None, casts_shadows: bool = True,

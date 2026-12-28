@@ -269,7 +269,7 @@ class Bake(Tracker):
     def __init__(self, gives: Surface | Density | tuple[Table, ...], winds: list[Wind], *, step: int, settle: int, things: tuple[tuple[Node, Node | None], ...] = (), beside: Bake | None = None, **kw):
         super().__init__(**kw)
         self.gives, self.winds, self.step, self.settle, self.things = gives, winds, step, settle, things
-        self.beside = beside  # of a cloth, the stiff bodies' that it meets, which are worked out with it; and of these the cloth's
+        self.beside = beside  # of a cloth or a liquid, the stiff bodies' that it meets, which are worked out with it; and of these the other's
 
 
 def _let_loose(core, run: Loose, things: list[Node]) -> Bake:
@@ -371,7 +371,7 @@ def settle(core) -> None:
     for n in nodes:
         if (thing := n.__dict__.get("loose")) is not None:
             loose.setdefault(id(thing.run), []).append(n)
-    cloths = [n for n in nodes if n.__dict__.get("cloth") is not None]
+    cloths = [n for n in nodes if n.__dict__.get("cloth") is not None or n.__dict__.get("liquid") is not None]
     beside = _together(cloths, loose) if loose else {}
     runs = {run: _let_loose(core, things[0].loose.run, things) for run, things in loose.items()}
     frame = core.frame
@@ -380,9 +380,12 @@ def settle(core) -> None:
         cloth, smoke, liquid = (n.__dict__.get(name) for name in ("cloth", "smoke", "liquid"))
         if liquid is not None:
             _lies_in_the_scene(core, n)
-            n.shape.step = step
-            run = Bake(n, [], step=step, settle=math.ceil(liquid.settle * FLICKS_PER_SECOND / step - 1e-6), type_name=n.type_name)
+            with_it = beside.get(id(n)) and runs[id(beside[id(n)][0].loose.run)]
+            n.shape.step = with_it.step if with_it else step
+            run = Bake(n, [], step=n.shape.step, settle=math.ceil(liquid.settle * FLICKS_PER_SECOND / n.shape.step - 1e-6), beside=with_it, type_name=n.type_name)
             run.site = n.site
+            if with_it:
+                with_it.beside = run
             core.root.add(run)
         if cloth is None and smoke is None:
             continue
@@ -413,22 +416,24 @@ def _lies_in_the_scene(core, n: Surface) -> None:
 
 
 def _together(cloths: list[Surface], loose: dict[int, list[Node]]) -> dict[int, tuple[Node, ...]]:
-    """By a cloth's id, the loose things with which it is worked out in one go, if any: one of them is named by it, as what it meets or hangs from, or names it."""
+    """By a cloth's or a liquid's id, the loose things with which it is worked out in one go, if any: one of them is named by it, as what it meets or hangs from, or names it."""
     out, taken = {}, {}
     for n in cloths:
-        named = {id(run := t.loose.run): run for q in (*n.cloth.touches, *n.cloth.met, *(p.held_to for p in n.cloth.pins if p.held_to is not None)) if (t := _loose_at(q, loose)) is not None}
-        for p in n.cloth.pins:
+        liquid = n.__dict__.get("liquid")
+        meets, pins = ((*liquid.touches, *(q for f in liquid.fills for q in f.of)), ()) if liquid is not None else ((*n.cloth.touches, *n.cloth.met), n.cloth.pins)
+        named = {id(run := t.loose.run): run for q in (*meets, *(p.held_to for p in pins if p.held_to is not None)) if (t := _loose_at(q, loose)) is not None}
+        for p in pins:
             if p.held_to is not None and isinstance(t := _loose_at(p.held_to, loose), Copies):
                 raise NotImplementedError(f"P.{n.type_name}: it is pinned to {t.type_name}, of which there are many and all loose. Pin it to a thing that is loose by itself")
         for things in loose.values():
             if any(n is q or _in(n, q) for q in things[0].loose.run.touches):
                 named[id(things[0].loose.run)] = things[0].loose.run
         if len(named) > 1:
-            raise NotImplementedError(f"P.{n.type_name}: it meets the things of {len(named)} P.Loose. Things that meet one cloth meet each other too: name them all in one P.Loose")
+            raise NotImplementedError(f"P.{n.type_name}: it meets the things of {len(named)} P.Loose. Things that meet one {'liquid' if liquid is not None else 'cloth'} meet each other too: name them all in one P.Loose")
         for run in named:
             if (other := taken.setdefault(run, n)) is not n:
-                raise NotImplementedError(f"P.{n.type_name}: the loose things that it meets meet another cloth, P.{other.type_name}, too, and in one run there is one cloth yet: "
-                                          "sew the two into one, or leave these things out of the touches= of one")
+                raise NotImplementedError(f"P.{n.type_name}: the loose things that it meets meet P.{other.type_name} too, and in one run there is one cloth or one liquid yet: "
+                                          "make the two one, or leave these things out of the touches= of one")
             out[id(n)] = loose[run]
     return out
 
@@ -520,7 +525,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     said = liquid or (n.gives.cloth if cloth else n.gives.smoke)
     solver = (_liquid if liquid else _cloth if cloth else _smoke)(emitter, n, read)
     around, loose = (*said.touches, *said.met) if cloth else said.touches, None
-    if cloth and n.beside is not None:
+    if not isinstance(n.gives, Density) and n.beside is not None:
         things = [thing for thing, _ in n.beside.things]
         loose = things[0].loose.run
         if any(_in(n.gives, q) for q in loose.touches):

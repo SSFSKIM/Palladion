@@ -740,7 +740,8 @@ P.run(scene)
 - **Kinds:** water, tea, coffee, wine, white wine, beer, whisky and oil are clear, syrup and honey clear and thick; milk, cream, juice, ink, blood, chocolate and paint are not. `color=` and `clear=` give another look, `thick=` another thickness, pascal seconds: water .001, honey 8. Thick ones run slowly, pile up and coil.
 - **`finest`** is how small the smallest is that it shows, in metres; a fortieth of its vessel if left out. A thin stream wants three or four of that across it. Half of it takes about ten times as long, so set the shot up with `--draft`.
 - **A tap,** a hose, a spring, a fountain: `tap = P.Tap((0, 0, .4), radius=.006, speed=1)` is a mouth that liquid comes out of, downwards or along `direction=`, and `P.Liquid(tap, "water", touches=[basin, table])` what comes. `scene.play(tap.animate.set(open=0))` shuts it; `speed` and `spread` (a spray) change the same way, and it is moved and turned as any thing is. `P.Liquid([basin, tap], level=.3)` has liquid in the basin from the start. The mouth isn't seen: draw the pipe and put the mouth at its end, leaving the pipe out of `touches`. 6 mm at 1 m/s gives a litre in nine seconds.
-- **It moves nothing** yet: a cork lies in it as if it were held there. Two liquids don't mix.
+- **It moves what is loose:** a cork, a paper boat, ice in a glass, crates that a wave carries off. `loose = P.Loose(cork, die, touches=[tub, floor], kind={cork: "wood", die: "glass"})` and `P.Liquid(tub, "water", level=.6, touches=[cork, die])`: what is lighter than the liquid floats, what is heavier sinks and lies on the bottom, and both splash. A loose vessel that is knocked over spills what it holds. Name all that is loose in one `P.Loose`, added to the scene itself. With all else that a liquid touches 32 things at most.
+- Two liquids don't mix, and air is nothing to it: a bubble closes, a bottle turned over doesn't glug.
 
 ### Smoke, steam and dust
 
