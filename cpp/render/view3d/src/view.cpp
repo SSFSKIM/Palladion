@@ -1602,6 +1602,11 @@ bool card_push(RecordContext& c, gpu::PassEncoder& e, const FrameData& f, abi::R
   if (!f.chunk_count()) std::swap(push.chunks, push.others);  // the raster takes a pass whose first chunk is not the frame's own for the copies'
   return true;
 }
+// Where one of the surfaces that are made for the frame is, whose product is at `product`, as it is at a step.
+abi::Mesh made_mesh(const FrameData& f, std::span<const Bytes> kept, const DrawList::Surface& surface, Bytes product, U step) {
+  const U own = std::min(step, surface.steps() - 1);
+  return {product + surface.vertices(own), surface.is_mesh() ? kept[f.residence->faces.at(surface.faces)] : product + surface.triangles(own)};
+}
 // Where all that a view's triangles are drawn and shaded from is in this recording: the head, and into `to`, which is read at
 // `at`, the meshes, the surfaces given as a formula, whose products are the pass's uses from `first` on (use_surfaces), and the
 // runs. Of `step` and of its uniforms and records at these addresses. None where something cannot be pinned: the recording is
@@ -1616,11 +1621,7 @@ std::optional<abi::Shaded> put_table(RecordContext& c, const gpu::PassEncoder& e
     put(abi::Mesh{mesh, mesh + f.set->meshes[i].packed.index_offset});
   }
   const auto uses = surface_uses(c, first);
-  for (const auto& surface : f.view3d.list->surfaces) {
-    const Bytes product = e.address(c.uses[uses[surface.group]][0]);
-    const U own = std::min(step, surface.steps() - 1);
-    put(abi::Mesh{product + surface.vertices(own), surface.is_mesh() ? kept[f.residence->faces.at(surface.faces)] : product + surface.triangles(own)});
-  }
+  for (const auto& surface : f.view3d.list->surfaces) put(made_mesh(f, kept, surface, e.address(c.uses[uses[surface.group]][0]), step));
   const Records in(f, step);
   const auto& ids = f.triangle_ids();
   const Copies* copies = f.view3d.list->copied.empty() ? nullptr : &Copies::of_frame(c.frame, f);
@@ -2409,7 +2410,15 @@ Sizes sizes(const SizeContext& c) {
 
 void upload(const CpuContext& c) { raster_step::upload(c, false); }
 
-void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool pictures) {
+Later later(const FrameData& f) {
+  return {U(f.set->meshes.size()), U((table_words(f) + 1) / (sizeof(abi::Mesh) / sizeof(Bytes))), U(f.view3d.list->surfaces.size())};
+}
+std::uint64_t later_bytes(const FrameData& f, std::size_t moments) {
+  const Later at = later(f);
+  return moments && at.each ? (at.first + moments * at.each) * sizeof(abi::Mesh) - table_words(f) * sizeof(Bytes) : 0;
+}
+
+void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool pictures, std::span<const U> moments) {
   const auto& f = frame(c.frame);
   const U step = c.nodes.front()->params[2].u;
   auto* e = c.open();
@@ -2426,6 +2435,16 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
   const auto view = put_table(c, *e, f, 4, c.nodes.front()->params[2].u, addr(1), addr(2), addr(0) + Bytes(to - row.bytes.data()) + sizeof(abi::Shaded), to + sizeof(abi::Shaded));
   if (!view) return;
   std::memcpy(to, &*view, sizeof *view);
+  if (const Later at = later(f); at.each) {
+    const auto kept = f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{};
+    const auto uses = surface_uses(c, 4);
+    std::byte* mesh = to + sizeof *view + at.first * sizeof(abi::Mesh);
+    for (const U moment : moments)
+      for (const auto& surface : f.view3d.list->surfaces) {
+        const abi::Mesh made = made_mesh(f, kept, surface, addr(uses[surface.group]), moment);
+        std::memcpy(mesh, &made, sizeof made), mesh += sizeof made;
+      }
+  }
   if (pictures) {
     const auto& cards = *f.pictures.at(step);
     to += sizeof *view + table_words(f) * sizeof(Bytes);

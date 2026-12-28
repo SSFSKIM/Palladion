@@ -9,6 +9,8 @@
 //   MET_THINGS   from there, three words a draw: the number of its first triangle (shade.slang), or 0 and where, from these words'
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
+//   MET_STILL    if at all: how many meshes have one shape. The number of one that changes its shape is no less, and a Hit's `later` leads from there
+//                to it as the ray's moment has it
 //   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows, and last of the frame's table of forms. Then a copy met has its own colour, metalness, roughness and
 //                glow, by the OwnLook that comes after its Chunk; without it all have the draw's
 #pragma once
@@ -24,6 +26,7 @@ struct Hit {
     float2 corner;
     float3x4 placed;     // the thing, from its mesh to the scene
     uint instance;       // of the structure's
+    uint later;          // MET_STILL
 };
 #ifdef GLASS
 // `way`: the ray's in the mesh's space, of one that sees; 0 of one that asks for light (let_by.slang).
@@ -148,7 +151,11 @@ MetTriangle triangleOf(Hit h, Chunk chunk) {
     MetTriangle o;
     o.place.x = h.placed._m00_m10_m20, o.place.y = h.placed._m01_m11_m21, o.place.z = h.placed._m02_m12_m22, o.place.at = h.placed._m03_m13_m23;
     o.place.side = dot(cross(o.place.x, o.place.y), o.place.z) < 0.0 ? -1.0 : 1.0, o.place.mirrored = false;
+#ifdef MET_STILL
+    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh < MET_STILL ? chunk.mesh : chunk.mesh + h.later];
+#else
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
+#endif
     uint* corners = mesh.indices + chunk.indices + 3u * h.triangle;
     o.c = (Corners)0;
     o.c.vertices = mesh.vertices + chunk.points, o.c.at = uint3(corners[0], corners[1], corners[2]);
