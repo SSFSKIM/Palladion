@@ -166,6 +166,12 @@ SweptSize lay_sweep(std::span<U> c, const Upload& u, const Rooms& rooms) {
   return {work,cover,plus(room(Room::Looks),room(Room::DrawnLooks))};
 }
 
+static Swept refused(std::string why) {
+  Swept out;
+  out.refusal = std::move(why);
+  return out;
+}
+
 Swept sweep(const scene::FrameDescription& frame, std::span<const scene::OverlayPart> parts, int width, int height, const CpuResources& resources,
             float tolerance, PathStore* kept, SoftStore* soft, const ResidentPlaces* resident) try {
   Swept out;
@@ -178,7 +184,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
   for (size_t p=0; p<parts.size(); ++p) {
     Swept::Part& part = out.parts.emplace_back();
     part.upload = build(of,p,width,height,resources,tolerance,kept,true,soft,resident,nullptr,true,{},above,See::Never,false);
-    if (!part.upload) return {{},part.upload.refusal};
+    if (!part.upload) return refused(part.upload.refusal);
     shown.push_back(shown_draws(*of.overlay[p]));
   }
   // The outlines at the parts' borders, each made once.
@@ -407,6 +413,6 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
   }
   return out;
 } catch (const Refused& failure) {
-  return {{},failure.why};
+  return refused(failure.why);
 }
 }  // namespace palladion::render::coverage2d::bin

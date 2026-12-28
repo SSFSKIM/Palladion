@@ -57,8 +57,8 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream}, {"work"}, {"report"}, {"found", Bytes, Readback}, {"cover"}, {"places"}, {"looks"}, {"sums"}};
   for (const U s : {Work, Report, Cover, Places, Looks, Sums}) f.slots[s].lifetime_local = true;
   const SlotRef pixels = SlotRef::output(Port::Main, regions::OverlayPixels), tiles = SlotRef::output(Port::Main, regions::OverlayTiles);
-  using Uses = std::vector<PassUse>;
-  const auto own = [](Slot s, gpu::Access a, U stages = gpu::kStageCompute) { return PassUse{SlotRef::own(s), a, stages}; };
+  using Uses = std::vector<UseTemplate>;
+  const auto own = [](Slot s, gpu::Access a, U stages = gpu::kStageCompute) { return UseTemplate{SlotRef::own(s), a, stages}; };
   const auto pass = [&](Kernel k, Uses uses, uint64_t us, U dispatches = 1) {
     PassTemplate p;
     p.name = kNames[k];
