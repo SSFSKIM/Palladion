@@ -1389,13 +1389,8 @@ class Figure:
             elif np.ndim(held):
                 to = to - np.einsum("nij,nj->ni", R, held)
             self.wants[limb] = to
-            if kind == "hand":  # an arm is no longer than it is
-                long = float(np.linalg.norm(self.rig.bones[bone]["rest"][:3, 3] - self.rig.bones[top]["rest"][:3, 3]))
-                d = to - shoulder
-                r = np.sqrt((d * d).sum(-1) + 1e-12)
-                x = np.maximum(r / long - STRETCH[0], 0.0)
-                room = 1.0 + STRETCH[1] - STRETCH[0]
-                to = shoulder + d * (np.minimum(r, STRETCH[0] * long) + long * room * (1.0 - np.exp(-x / room)))[:, None] / r[:, None]
+            if kind == "hand":
+                to = shoulder + self._no_longer(to - shoulder, side)
             ended[limb] = to, R
             if f"{limb}|elbow" not in out and kind == "hand" and "elbow" in self.card.body:
                 if hand is None:
@@ -1509,7 +1504,7 @@ class Figure:
 
         def lower(way):
             """Which way the lower arm goes, and the whole."""
-            d = wrist_at(F) - shoulder
+            d = self._no_longer(wrist_at(F) - shoulder, side)
             far = np.clip(np.sqrt((d * d).sum(-1) + 1e-12), abs(L1 - L2) * 1.0001 + 1e-6, (L1 + L2) * (1 - 1e-7))
             d = T.unit(d)
             up = np.cross(d, T.unit(np.cross(way, d)))
@@ -1526,12 +1521,20 @@ class Figure:
         u = T.unit(usual - (usual * d).sum(-1)[:, None] * d)
         round_ = np.cross(d, u)
         by = -.9 * much * (round_ * f).sum(-1)  # so much further round where it hangs, and none if that would be the other side
-        way = self._out_of_its_trunk(_else(told, u * np.cos(by)[:, None] + round_ * np.sin(by)[:, None]), shoulder, wrist_at(F) - shoulder, side, S)
+        way = self._out_of_its_trunk(_else(told, u * np.cos(by)[:, None] + round_ * np.sin(by)[:, None]), shoulder, self._no_longer(wrist_at(F) - shoulder, side), side, S)
         bend = _turn_to(lower(way)[0], f)
         a = np.sqrt((bend * bend).sum(-1) + 1e-12)
         ramp = np.clip(a - .9, 0.0, .5)
         over = ramp * ramp + np.maximum(a - 1.4, 0.0)
         return _rolled(-(.65 * gives * over / a)[:, None] * bend) @ F, way
+
+    def _no_longer(self, d, side):
+        """The way from a shoulder to its wrist, for an arm that is no longer than it is, and never quite straight: from there on the least bend would throw the elbow out at once."""
+        c, B = self.card, self.rig.bones
+        long = float(numpy.linalg.norm(numpy.asarray(B[c.side(c.body["hand"], side)]["rest"], float)[:3, 3] - numpy.asarray(B[c.side(c.body["arm"], side)]["rest"], float)[:3, 3]))
+        r, room = np.sqrt((d * d).sum(-1) + 1e-12), min(1.0 + STRETCH[1], sum(self._arm_long(side)) / long) - STRETCH[0]
+        x = np.maximum(r / long - STRETCH[0], 0.0)
+        return d * (np.minimum(r, STRETCH[0] * long) + long * room * (1.0 - np.exp(-x / room)))[:, None] / r[:, None]
 
     def _arm_long(self, side) -> tuple:
         """How long the upper and the lower arm are."""
@@ -2475,7 +2478,7 @@ class Figure:
         hands = self._controls.hands
         told = within is not None and (not isinstance(within, Mapping) or within.get("hands", WITHIN["hands"]) != WITHIN["hands"] or any(h in within for h in hands))
         said_of_head = within is not None and (not isinstance(within, Mapping) or "head" in within)
-        usual = WITHIN if self._controls.has - self._controls.words else {**WITHIN, **dict.fromkeys(self._controls.words, WITHIN[...])}  # the words of one without a face are of its body
+        usual = WITHIN if self._controls.has_face else {**WITHIN, **dict.fromkeys(self._controls.words, WITHIN[...])}  # the words of one without a face are of its body
         within = {n: v for n, v in _by_part(usual, within).items() if n != "hands" or hands}
         overlap = {n: v for n, v in _by_part(OVERLAP, overlap).items() if n != "hands" or hands}
         ways = act(keys, start, overlap=overlap, push=push, within=within, begins=begins) if any(len(p) for p in keys.values()) else {}
@@ -2890,7 +2893,7 @@ class Figure:
         for part in ("eyes", "brows", "mouth"):
             says[part] = [n for n in c.shapes[part] if n == "rest" or not c.lacks(part, n)]
         says["one side"] = [f"{s} {n}" for n in ("eye", "brow") for s in ("left", "right")]
-        if not c.has - c.words and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
+        if not c.has_face and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
             says = {}  # one without a face
         says["its own words"] = sorted(w for w in c.words if not c.lacks(w))
         says["single controls of the face"] = [n for n in (*SIDED, *WHOLE) if not c.lacks(n)]
