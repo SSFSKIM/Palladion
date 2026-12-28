@@ -83,7 +83,7 @@ inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;
 
 /// From how many triangles on one is a node of its own for what rays meet of it, and its shape at rest too (at_rest, below).
 /// Smaller ones share both.
-inline constexpr std::uint32_t kRestFrom = 8192;
+inline constexpr std::uint32_t kRestFrom = scene::kKeyAlone;
 
 inline bool same_bend(const scene::Kernel& a, const scene::Kernel& b) {
   return a.kernel == b.kernel && a.outputs == b.outputs && a.params.size() == b.params.size() &&
@@ -331,8 +331,8 @@ inline std::vector<std::shared_ptr<const eval::RowWork>> coarser_works(const sce
   return out;
 }
 
-/// The shape at rest that rays' structure of one is refitted from: its record's first sample, or as its rig has it when it
-/// is told nothing. False where it says none.
+/// The shape at rest that rays' structure of one is refitted from: a sample of its record, or how its rig has it, near the
+/// frame's instant. False where it says none.
 inline bool rests(const scene::Shape& s) { return s.skinned() ? s.bent_rest != nullptr : s.rest != ir::Hash{}; }
 inline scene::Shape at_rest(const scene::Shape& s) {
   scene::Shape out;

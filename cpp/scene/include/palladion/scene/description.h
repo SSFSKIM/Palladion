@@ -567,6 +567,10 @@ struct Kernel {
 /// 1 where the leaves are the same at every shutter step, or there are none; else the frame's shutter steps.
 inline std::uint32_t leaf_steps(const Kernel& k) { return k.steps(); }
 
+/// Of a shape of at least so many triangles what rays meet is made by itself, and what that is refitted from too; of smaller ones that of
+/// many is made together (render/shapes/groups.h).
+inline constexpr std::uint32_t kKeyAlone = 8192;
+
 /// A mesh whose points are data over time (package.fbs SampledMesh) or come from a rig (SkinnedMesh), at each shutter step.
 struct Shape {
   /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0. Of a skin likewise
@@ -580,8 +584,8 @@ struct Shape {
   std::vector<Hash> samples;  // the blocks (ir/shape_block.h) it reads: their blobs' SHA-256, each once
   std::vector<At> at;         // per shutter step, or one
   At middle;                  // of two steps, in the middle between them, for who shows it there (with_middle)
-  /// The first of all of the record's samples, whether the frame reads it or not: what rays meet of a large one is refitted
-  /// from a structure of it, so that it is the same whichever frame came before. Zero: from one of the frame's own.
+  /// One of the record's samples, whether the frame reads it or not: what rays meet of it is refitted from a structure of that. The nearest to
+  /// a time that goes on once a second (eval::key_time), so that it is the same whichever frame came before. Zero: from one of the frame's own.
   Hash rest;
   float step = 0;             // seconds from one sample to the next
   bool carried = false;       // schema::ShapeBetween::Carried
@@ -599,8 +603,8 @@ struct Shape {
   std::shared_ptr<const eval::RowWork> told;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> uses;  // the value, and which of its numbers
   /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
-  /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
-  /// rest, in place of `rest`.
+  /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands at
+  /// such a time (eval::bent_near), in place of `rest`.
   Hash skin;
   std::vector<std::shared_ptr<const std::vector<float>>> bent;
   std::shared_ptr<const std::vector<float>> bent_rest;
