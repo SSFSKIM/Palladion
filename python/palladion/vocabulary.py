@@ -26,6 +26,8 @@ from palladion.geometry import *  # noqa: F401,F403
 from palladion.geometry import __all__ as _geometry
 from palladion.light import *  # noqa: F401,F403
 from palladion.light import __all__ as _light
+from palladion.painting import *  # noqa: F401,F403
+from palladion.painting import __all__ as _painting
 from palladion.timeline import *  # noqa: F401,F403
 from palladion.timeline import __all__ as _timeline
 from palladion.animation import *  # noqa: F401,F403

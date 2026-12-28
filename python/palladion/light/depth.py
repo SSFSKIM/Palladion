@@ -96,6 +96,10 @@ def _plain() -> dict:
 
 
 def _said(ground) -> str:
+    from palladion.ground import Ground
+
+    if not isinstance(ground, Ground):
+        return repr(ground)
     return f"P.Ground({'below' if ground.ground.below > 0 else 'above'}={abs(ground.ground.below):g})"
 
 
@@ -103,7 +107,11 @@ def _is(h, ground: Level) -> bool:
     """Whether what lies there is as high as a ground."""
     from palladion.mobject import planes
 
+    from palladion.ground import Ground
+
     said = planes.of(planes._root(h))
+    if not isinstance(ground, Ground):
+        return said.surface is ground
     return said.height is not None and abs(said.height + ground.ground.below) < 1e-9
 
 

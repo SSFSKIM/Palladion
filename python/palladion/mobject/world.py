@@ -247,6 +247,8 @@ def at_distance(h, distance, seen_at=None, motion_blur=None, **leaning):
         h._distance = ValueTracker(distance)
     else:
         h._distance.set_value(distance)
+    if (painting := vars(h).get("_of_painting")) is not None:
+        painting._laid(h)
     return h
 
 
@@ -616,6 +618,10 @@ def place(compiler) -> None:
     _refuse_ordered(compiler, root, by_node)
     _refuse_at_once(compiler, layers)
     laid = planes.Planes(scene)
+    if any("_of_painting" in vars(x.handle) for x in layers):
+        from palladion.painting import check
+
+        check(layers)
     for x in layers:
         _write(compiler, x, moves, laid)
     _on_grounds(compiler, layers)

@@ -39,6 +39,7 @@ class OnPlane:
     site: tuple
     on: Mobject | None = None
     height: float | None = None  # of a level plane, over the eye
+    surface: object = None  # of one that is found by places of a picture, the `P.Ground` or the surface of one (palladion/ground.py)
     near: float = 0.0  # how far ahead of the eye a plan's (0, 0) is
     ends: tuple | None = None  # of one seen by two distances: "left" or "bottom", and of each the place in the layout and how far it is
     places: tuple = ()  # of one that is seen: in the layout, those by which it may stand
@@ -65,13 +66,17 @@ def named(h) -> str:
 
 
 class _Level(Mobject):
-    """What a `P.Ground(below=...)` is in the scene: a plan without a drawing, whose (0, 0) is under where the camera first stands."""
+    """What a `P.Ground(below=...)` is in the scene, or a wall or a level of a painted one: a plan without a drawing, whose (0, 0) is under where the
+    camera first stands, or where that surface begins."""
 
     def __init__(self, ground):
+        from palladion.ground import Ground
+
         super().__init__(Group(type_name="Ground"))
         self.ground, self.homes = ground, {}  # by the id of a scene, the one that is there
-        self._of = f"P.Ground({'below' if ground.below > 0 else 'above'}={abs(ground.below):g})"
-        _lay(self, OnPlane("plan", call_site(), height=-ground.below), None, "Ground")
+        level = isinstance(ground, Ground)
+        self._of = f"P.Ground({'below' if ground.below > 0 else 'above'}={abs(ground.below):g})" if level else repr(ground)
+        _lay(self, OnPlane("plan", call_site(), height=-ground.below if level else None, surface=ground if ground.ground.is_painted else None), None, "Ground")
 
     def __repr__(self) -> str:
         return self._of
@@ -93,9 +98,9 @@ def level(ground, word: str):
     if _painted(ground):
         raise ValueError(f"{word}: a painted ground is seen by its painter's eye, and has no place before the scene's camera. For what lies or stands in "
                          "the world, take `P.Ground(below=1.6)`, 1.6 under the camera, or a drawing by `x.lay_flat(below=1.6)`")
-    if not isinstance(ground, Ground):
-        raise NotImplementedError(f"{word}: on a wall of a ground in the world nothing lies or stands yet. A drawing gets a wall's place by the distances of "
-                                  "its two edges, `x.at_distance(left=6, right=60)`")
+    if not isinstance(ground, Ground) and not ground.ground.is_painted:
+        raise NotImplementedError(f"{word}: a wall is found by the places of a picture, on a ground that is painted, `P.Ground(below=1.6, horizon=.9)`. A drawing "
+                                  "gets a wall's place by the distances of its two edges too, `x.at_distance(left=6, right=60)`")
     if "_level" not in ground.__dict__:
         ground._level = _Level(ground)
     return ground._level
@@ -104,9 +109,12 @@ def level(ground, word: str):
 def space_of(ground, scene):
     """A ground of the world as a painter's `Space` has it (palladion/ground.py), for the camera as it first stands: the picture's own plane is
     as far as a unit of the world is one of the picture."""
+    return _space(ground, Eye.of(scene))
+
+
+def _space(ground, eye: Eye):
     from palladion.ground import Eye as Painter, Space
 
-    eye = Eye.of(scene)
     far = eye.lens / eye.zoom
     foot = -ground.below * eye.up
     x, y = foot[:2] - eye.middle + eye.horizon
@@ -136,11 +144,12 @@ def _sides(h, word: str, *sides) -> list:
 
     if isinstance(h, Layer) and h.clip is not None:  # what shows of it, not what it holds
         h = h.clip
+    over = vars(h).get("_over", 0.0)  # a part of a painting is cut so much wider than it is
     out = [starts(h.get_critical_point(np.array([*d, 0.0]))[:2]) for d in sides]
     if any(p is None or not np.isfinite(p).all() for p in out):
         raise ValueError(f"{word}: {named(h)} is put there by the edges of its drawing, and the script does not know where they are on the first "
                          "frame: place it by numbers before this")
-    return [tuple(map(float, p)) for p in out]
+    return [tuple(float(v - over * w) for v, w in zip(p, d)) for p, d in zip(out, sides)]
 
 
 def _lay(h, said: OnPlane, motion_blur, word: str) -> Mobject:
@@ -164,6 +173,8 @@ def _lay(h, said: OnPlane, motion_blur, word: str) -> Mobject:
     h._distance, h._on_plane = None, said
     for n in family_nodes([h], word):
         n.__dict__.pop("stood", None)  # where it stood in a flat picture
+    if (painting := vars(h).get("_of_painting")) is not None:
+        painting._laid(h)
     return h
 
 
@@ -185,6 +196,9 @@ def _is_ground(h, said: OnPlane, word: str) -> None:
         if up is h:
             raise ValueError(f"{word}(...): {named(h)} would be on itself")
         up = of(up).on
+    if said.how == "stands" and getattr(of(ground).surface, "is_wall", False):
+        raise ValueError(f"{word}(...): nobody stands on a wall, {named(ground)}: name the ground, or a level of it. What is painted at an angle, a cart along a "
+                         "wall, is laid as it is seen on an upright plane through its foot, `cart.at_distance(on=ground.wall(back_wheel, to=front_wheel))`")
     if of(ground).how == "seen":
         if said.how == "plan":
             raise ValueError(f"{word}(...): {named(ground)} is painted as it is seen, so it has no plan to draw on. Paint this as it is seen too, "
@@ -636,6 +650,10 @@ class Planes:
 
     def _flat(self, h, said: OnPlane) -> Flat:
         eye = self.eye
+        if said.surface is not None:
+            self._painted_from(h, said)
+        if said.surface is not None and said.height is None:
+            return self._found(h, said)
         if said.ends is None:
             return Flat(said.height * eye.up + said.near * eye.level, eye.right, eye.level)
         side, *ends = said.ends
@@ -646,6 +664,33 @@ class Planes:
         across = b - a - np.dot(b - a, along) * along
         across = across / np.linalg.norm(across)
         return Flat(a, *(across, along) if side == "left" else (along, across))
+
+    def _painted_from(self, h, said: OnPlane) -> None:
+        """Refuses a painted surface that is seen by another eye than its painter's: there it is laid where it is drawn (`Eye`), and so the camera has
+        to stand first where that was."""
+        eye, painter = self.eye, said.surface.ground.space().eye
+        far = eye.lens / eye.zoom
+        level = eye.horizon + eye.level[:2] / eye.level[2] * far if eye.level[2] > 1e-6 else np.array([np.inf, np.inf])
+        if max(abs(level[0] - painter.x), abs(level[1] - painter.y), abs(far * painter.k - 1)) < 2e-3:
+            return
+        one = f"stand_where_painted(horizon=({painter.x:g}, {painter.y:g}), eye={1 / painter.k:g})"
+        self.refuse(said, f"{named(h)} is painted by an eye that looks level at ({painter.x:g}, {painter.y:g}) from {1 / painter.k:g} before the picture, and the camera first looks level at "
+                          f"({level[0]:.3g}, {level[1]:.3g}) from {far:.3g}. A painting is laid in the world from where the camera first stands: say "
+                          f"`scene.camera.{one}`. A second painter's eye in one scene is not built yet")
+
+    def _found(self, h, said: OnPlane) -> Flat:
+        """The plane of a wall, a roof or a level of a painted ground, and how a plan lies on it: read as such from the side that the eye sees."""
+        eye, on = self.eye, said.surface
+        space = _space(on.ground, eye)
+        try:
+            at, u, v = (np.asarray(w, float) for w in on.ways(space))
+        except ValueError as e:
+            self.refuse(said, f"{on!r}: {e}")
+        if np.cross(u, v) @ (np.array([space.eye.x, space.eye.y, 1 / space.eye.k]) - at) < 0:
+            u = -u
+        far = eye.lens / eye.zoom
+        at = np.array([*(at[:2] + eye.middle - eye.horizon), eye.on + far - at[2]])
+        return Flat(at, *(w * (1, 1, -1) for w in (u, v)))
 
     def laid(self, h, said: OnPlane) -> Laid:
         """Where `h` is, and what takes it there."""
@@ -681,7 +726,9 @@ class Planes:
         far = eye.on + eye.lens / eye.zoom
         if far <= 1e-9:  # zoomed out so far that this is behind the camera
             far = eye.lens
-        if abs(flat.v[2]) > 1e-3:
+        if (root := of(_root(h))).surface is not None and root.height is None and flat.at[2] > max(eye.on, 0.0) + 1e-6:  # that begins where it is seen
+            at, far = np.zeros(2), float(flat.at[2])
+        elif abs(flat.v[2]) > 1e-3:
             at = np.array([0.0, (far - flat.at[2]) / flat.v[2]])
         elif (far := flat.meets(eye, eye.horizon)) is not None:  # the camera looks straight down
             by = eye.place(eye.horizon, far) - flat.at
