@@ -640,6 +640,29 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
   std::printf("[air] of %u steps %u read another's walk, and %u none where that sees nothing\n", all, one, unseen);
 }
 
+// A volume whose shader is told the time has other inputs at each step. Then each half of the shutter has one walk, by the inputs of a step
+// in it, and not each step its own; and one whose inputs hold has one for all.
+TEST(AirBodies, AVolumeThatTimeDrivesIsWalkedTwice) {
+  const Meshes meshes;
+  for (const bool driven : {false, true}) {
+    auto box = density(Kind::Shader, true, kShown, {1, 1, 1}, 1, placed({}, {1, 1, 1}), 1);
+    auto call = std::make_shared<scene::ShaderCall>();
+    call->values = {0};
+    for (U k = 1; driven && k < 8; ++k) call->later.push_back({k});
+    box.shader = call;
+    box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
+    AirShot s{.air = {box}, .drift = {.05, 0, 0}};
+    s.width = 320, s.height = 180, s.steps = 8;
+    const auto desc = describe(meshes, s);
+    std::set<U> first, second;
+    for (U k = 0; k < 8; ++k) (k < 4 ? first : second).insert(body_areas(*desc, {s.width, s.height}, k).at(0).step);
+    EXPECT_EQ(first.size(), 1u);
+    EXPECT_EQ(second.size(), 1u);
+    if (driven) EXPECT_TRUE(*first.begin() < 4 && *second.begin() >= 4);
+    else EXPECT_EQ(first, second);
+  }
+}
+
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
