@@ -16,7 +16,7 @@ import numpy as np
 from palladion import expr as X
 
 from . import against, breath, gaze, waiting
-from .forces import ANSWERS, FORCES, GIVES, MUCH, works
+from .forces import ANSWERS, FORCES, GIVES, LEFT, MUCH, works
 from .places import AT_ONCE, GROUND, STEP, Round, is_amount, is_place, is_rest, shared, stepping, through
 from .places import told as _place
 from .points import Joint
@@ -205,6 +205,10 @@ class Controls:
                 if isinstance(v, (str, _Mapping)) or np.shape(v) not in ((2,), (3,)):
                     raise TypeError(f"{name!r} is a mark, and a pose says how far it is out of its place, (x, y), not {v!r}")
                 out.update({(name, k): number(name, x) for k, x in zip("xy", v)})
+                continue
+            if v is None and (name in self.skeleton.rest or name in self.skeleton.chains):
+                for j in (name,) if name in self.skeleton.rest else self.skeleton.chains[name]:
+                    out.update({(j, k): u for k, u in _REST.items() if k != "twist" or j in self.skeleton.carriers} | {(ANSWERS, (j, LEFT)): 1.0})
                 continue
             v = dict(v) if isinstance(v, _Mapping) else {"turn": v}
             if odd := set(v) - {"turn", "stretch", "shift", "twist"}:

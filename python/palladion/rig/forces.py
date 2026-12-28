@@ -18,11 +18,13 @@ WORKS = "works", "works x", "works y"
 FORCES = {"pushes": 1.0, "pulls": -1.0, "lifts": 0.0}
 #: That what it works against gives way at the pose, by how much.
 GIVES = "gives"
+#: That a pose leaves a part of the body to that, `{"hips": None}`: it is at rest where nothing else moves it, and not told to be there.
+LEFT = "left"
 
 
 def is_said(c) -> bool:
     """Whether a control of this name is an author's word and not what comes of it."""
-    return c[0] == ANSWERS and (c[1] == "much" or c[1][0] == "stands" or c[1][1] in (*WORKS, GIVES))
+    return c[0] == ANSWERS and (c[1] == "much" or c[1][0] == "stands" or c[1][1] in (*WORKS, GIVES, LEFT))
 
 
 def is_answer(c) -> bool:
@@ -61,4 +63,4 @@ def works(name: str, says: dict, s: Skeleton, number: Callable) -> dict:
     return out
 
 
-__all__ = ["ANSWERS", "FORCES", "GIVES", "MUCH", "WORKS", "is_answer", "is_said", "works"]
+__all__ = ["ANSWERS", "FORCES", "GIVES", "LEFT", "MUCH", "WORKS", "is_answer", "is_said", "works"]

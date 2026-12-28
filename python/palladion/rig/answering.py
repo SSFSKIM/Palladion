@@ -25,7 +25,7 @@ from palladion.mobject.values import fold
 
 from . import balance
 from .balance import HARDEST, Body, Told, solve
-from .forces import ANSWERS, GIVES, MUCH, WORKS, is_answer, is_said
+from .forces import ANSWERS, GIVES, LEFT, MUCH, WORKS, is_answer, is_said
 from .gaze import AT, GAZE, is_share
 from .moving import FALLS_AT, goes
 from .paces import Legs
@@ -303,7 +303,7 @@ class _Asked:
 
         def say(way: str, v: float, *controls) -> None:
             told.wants[0, _W[way]] = v
-            told.held[0, _W[way]] = abs(v) > 1e-9 or not whole and any(c in named for c in controls)
+            told.held[0, _W[way]] = abs(v) > 1e-9 or not whole and any(c in named and (ANSWERS, (c[0], LEFT)) not in named for c in controls)
 
         root = placed[s.root]
         say("hips f" if P else "hips l", frame.sign * (root.x - s.rest[s.root][0]) / L)
