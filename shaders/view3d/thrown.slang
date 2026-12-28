@@ -152,7 +152,7 @@ void csThrow(uint3 t : SV_DispatchThreadID) {
         if (j == 0u) [loop] for (uint k = 0; k < 4u && h.far < 1e9 && ((words() + g.frame->of)[h.draw] & kNoShadow) != 0u; ++k) h = firstOn(from, way, h.far * 1.000002 + 1e-6, 1e6, moment);
         if (h.far >= 1e9) return;
         const uint which = solidOf(h.draw);
-        if (j == 0u && which != pair.which) return;  // shaded by something else, or another pair's
+        if (j == 0u && (which == ~0u || g.bodies[which].round != pair.which)) return;  // shaded by something else, or another pair's
         if (in.rules() != kNobody) through *= exp(-g.bodies[in.rules()].absorbs * h.far);
         if (which == ~0u) {
             const Triangle3 e = triangleOf(h);

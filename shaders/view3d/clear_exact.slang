@@ -76,6 +76,7 @@ void csExact(uint3 t : SV_DispatchThreadID) {
             const float3 w = c.shares(float2(p) + kSurfaceSamples[firstbitlow(bits)] + (by.two() - 0.5) * 0.25, pictureSize()), held = max(w, 0.0) / max(dot(max(w, 0.0), 1.0), 1e-6);
             Face s_;
             s_.at = stands.point(drawnIn(body, c.point(w))), s_.flat = normalize(cross(stands.way(c.pb - c.pa), stands.way(c.pc - c.pa)) * stands.side), s_.n = normalize(stands.normal(c.normal(held)));
+            if (any(w < -1e-4) && !asSeen(s_, body, moment)) s_.at = stands.point(drawnIn(body, c.point(held)));
             float3 v = eye.perspective != 0.0 ? normalize(eye.origin - s_.at) : -normalize(eye.ahead);
             if (dot(s_.flat, v) < 0.0) s_.flat = -s_.flat, s_.n = -s_.n;
             s_.within = false;
