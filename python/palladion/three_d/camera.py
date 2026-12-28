@@ -402,8 +402,9 @@ class Camera(FrameCamera, Mobject):
         is stated, `--at` says so of a lit frame more than two stops from one; stating 0 ends that.
         `P.measured_exposure(clock)` is that number, measured by each run while the scene is built.""")
     finish = property(lambda self: self._finish.name, lambda self, v: self.set(finish=v), doc="""
-        All of these words at once, by a name: "film" is a soft glow, a little more contrast
-        and colour, darker corners and grain, for a lit 3D scene. A word said with it or after it goes by what it says. None: no finish.""")
+        All of these words at once, by a name: "film" is a soft glow, a little more contrast and colour, darker corners and
+        grain, for a lit 3D scene. A word of your own goes before it, whichever is said first; in a play, or on a line after
+        one, it takes each word that it names. None: no finish, and an `exposure` stays.""")
 
     def _quantity(self, name: str):
         self._posed = True

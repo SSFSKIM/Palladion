@@ -208,7 +208,7 @@ def test_a_finish_by_its_name_gives_way_to_a_word(finishes):
     s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
     s.wait(.5)
     half, end = (x for x, _ in finishes(s, 5, 12))
-    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.175) and not half.get("grain") and not half.get("halation")
+    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.175) and not half.get("grain") and half["halation"] == pytest.approx(.15)
     assert half["vignette"] == pytest.approx(.2) and not end.get("vignette")
     s = scene(dot())
     s.play(s.camera.animate(rate_func=P.linear).set(finish="film"))
@@ -221,6 +221,35 @@ def test_a_finish_by_its_name_gives_way_to_a_word(finishes):
     s.camera.finish = None
     s.wait(1)
     assert "FrameFinish" not in Model(s.to_wire()).types
+
+
+def test_a_word_of_ones_own_stands_whichever_line_names_the_finish(finishes):
+    def of(*lines):
+        s = scene(dot())
+        for line in lines:
+            s.camera.set(**line)
+        s.wait(1)
+        return finishes(s, 5)[0][0]
+
+    said = dict(exposure=1, bloom=2, halation=1)
+    first, last, one, other = of(said, {"finish": "film"}), of({"finish": "film"}, said), of({**said, "finish": "film"}), of({"finish": "film", **said})
+    assert first == last == one == other
+    assert first["exposure"] == pytest.approx(2) and first["bloom"] == pytest.approx(.56) and first["halation"] == pytest.approx(.15) and first["contrast"] == pytest.approx(1.175)
+    # None is no finish, and leaves one's own words too; what a name said goes with the name
+    none = of(said, {"finish": "film"}, {"finish": None})
+    assert none == of({"finish": None}, said) == of(said) and "contrast" not in none
+    assert of({"finish": "film"}, {"finish": None}) is None
+
+
+def test_a_finish_named_along_the_way_takes_the_words_that_it_names(finishes):
+    s = scene(dot())
+    s.camera.set(exposure=1, bloom=2, halation=1)
+    s.play(s.camera.animate(rate_func=P.linear).set(finish="film"))
+    s.play(s.camera.animate(rate_func=P.linear).set(finish=None))
+    s.wait(1)
+    film, none = (x for x, _ in finishes(s, 10, 25))
+    assert film["bloom"] == pytest.approx(.14) and film["halation"] == pytest.approx(.15) and film["exposure"] == pytest.approx(2)
+    assert none["exposure"] == pytest.approx(2) and not none.get("bloom") and not none.get("halation") and none.get("contrast", 1) == 1
 
 
 def stone(**look):
