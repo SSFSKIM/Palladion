@@ -87,6 +87,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
+    _PAINTED_ELSEWHERE = False  # what is painted on it is no concern of its own: something else paints what it holds
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
     _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on
@@ -273,17 +274,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
             raise
         finally:
             MEMBERSHIP[0] += 1
-        log = self.__dict__.get("_member_log")
-        if log is not None:
-            log.append(_MEMBER_OP[0] or ("set",))
-
-    def _member_op(self, op: tuple, members: list) -> None:
-        """`_set_members` as Manim's member edit `op` (logged as such)."""
-        _MEMBER_OP[0] = op
-        try:
-            self._set_members(members)
-        finally:
-            _MEMBER_OP[0] = None
 
     def _sync_members_view(self) -> None:
         view = self.__dict__.get("_members_view")
@@ -376,26 +366,25 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
             members = [*old, *new]
         else:
             members = mm.list_update(old, new)
-        self._member_op(("add", parts), members)
+        self._set_members(members)
         return self
 
     def insert(self, index: int, mobject) -> None:
         self._assert_valid_submobjects([mobject])
         members = list(self._submobjects)
         members.insert(index, mobject)
-        self._member_op(("insert", index, mobject), members)
+        self._set_members(members)
 
     def add_to_back(self, *mobjects) -> Mobject:
         mobjects = self._own_values(mobjects)
         self._assert_valid_submobjects(mobjects)
-        self._member_op(("add_to_back", tuple(mobjects)),
-                        list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
+        self._set_members(list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
         return self
 
     def remove(self, *mobjects) -> Mobject:
         if any(m is t for m in mobjects for t in self.trackers):
             self.trackers = tuple(t for t in self.trackers if all(t is not m for m in mobjects))
-        self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
+        self._set_members(_without(self._submobjects, mobjects))
         return self
 
     def attach_to(self, other, *, upright: bool = False) -> Mobject:
@@ -435,21 +424,19 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
         return make_flat(self, "unfix_from_frame")
 
-    def stand_on(self, ground, at=None, *, foot=None) -> Mobject:
-        """Says what the drawing stands on, `girl.stand_on(ground)`, a `P.Ground(...)` or a `ground.level(1.1)`: it stays where it is
-        drawn, and its shadow, and the light that falls on it, go by where that is on the ground. `foot`: what of it touches the ground,
-        a place or an object of it, `foot=shoe`, or two, `foot=(left, right)`, followed at every moment, as for one who walks up the
-        picture; its lowest places as the film begins, if not said."""
-        from palladion.ground import stand
-
-        return stand(self, ground, at, foot)
-
-    def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
+    def at_distance(self, distance=..., seen_at=None, motion_blur: bool | None = None, *, left=None, right=None, bottom=None, top=None,
+                    below=None, above=None, on=None) -> Mobject:
         """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
         What is drawn flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance
         shows as the camera travels (what is near passes faster), as `scene.camera.focus` picks what is sharp, and in what
         covers what: the nearer over the farther. One object, or a `VGroup`, is one flat picture at one distance.
-        `at_distance(None)` makes it flat again, over what stands in the world.
+        `at_distance(None)` makes it flat again, over what stands in the world. With a distance, `rotate(angle, axis=P.UP)` turns it in the
+        world as a card, a door by `about_edge=P.LEFT`; before it has one, that squashes the drawing, as in Manim.
+
+        A drawing in perspective is a plane, and looks as it did too: `houses.at_distance(left=6, right=60)` is a wall whose edges are so
+        far, `road.at_distance(bottom=3, top=80)` a floor or a ramp, `floor.at_distance(below=1.6)` level, 1.6 under the eye of the first
+        camera (`above=3` is a ceiling), and `shadow.at_distance(on=floor)` lies on another's plane. What is drawn as from above goes there
+        by `lay_flat`.
 
         It is laid out for the camera of the first frame, or, made after a play, of that line. On an object already on the
         film, the call keeps it where it is seen at that line. The distance is counted from where the camera first stood all
@@ -463,7 +450,51 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         less opacity."""
         from .world import at_distance
 
-        return at_distance(self, distance, seen_at, motion_blur, bottom, top)
+        return at_distance(self, distance, seen_at, motion_blur, left=left, right=right, bottom=bottom, top=top, below=below, above=above, on=on)
+
+    def lay_flat(self, below=None, *, above=None, near=0.0, motion_blur: bool | None = None) -> Mobject:
+        """Lays a plan down as level ground, `below` under the eye where the camera first stands, in true size: one unit drawn is one of
+        the world, and the plane puts it into perspective. `square = paving.lay_flat(below=1.6, near=2)`: its lower edge is 2 ahead of the
+        camera, its up leads away from it, and x = 0 is straight before it. `above=3` is a ceiling, whose letters read mirrored.
+
+        A plan keeps its own coordinates: `square.get_top()` and `lamp.next_to(...)` count in the drawing, and `lamp.animate.shift(P.UP)`
+        goes 1 ahead. Where a place of it is seen in the frame says `square.point_at((3, 12))`. What lies on it is laid by `lay_on`, who
+        stands on it by `stand_on`."""
+        from .planes import lay_flat
+
+        return lay_flat(self, below, above, near, motion_blur)
+
+    def lay_on(self, ground, *, motion_blur: bool | None = None) -> Mobject:
+        """Lays a plan on a ground, `cover.lay_on(square)`: drawn in the square's own coordinates, and over it by the order of drawing.
+        `ground` is one laid by `lay_flat` or `lay_on`, or a `P.Ground`."""
+        from .planes import lay_on
+
+        return lay_on(self, ground, motion_blur)
+
+    def stand_on(self, ground, at=None, *, foot=None, above=None, motion_blur: bool | None = None) -> Mobject:
+        """Stands the drawing upright on a ground, which never cuts it. `boy.stand_on(square)`: it looks as it did, and is as far away as the
+        ground under its foot. `boy.stand_on(square, at=(3, 12))`: at that place of the square's own drawing (of a `P.Ground(below=1.6)`, 3
+        to the right and 12 ahead), in true size: one unit drawn is one of the world, and a stroke of width 4 is .04 wide there. In a flat picture, `girl.stand_on(ground)` on a
+        painted `P.Ground(-2.6, horizon=.9)`, or on a `ground.level(1.1)`, says for her shadow and the light on her where she stands.
+
+        `foot`: the point of the drawing that is on the ground; the middle of its lower edge, if not said. Say it where a shadow or toes
+        reach lower: an object of it, `foot=heel`, or a place, as they are on the first frame; on a painted ground also two,
+        `foot=(left, right)`, followed at every moment. For one drawn with its 0
+        where it stands, `foot=P.ORIGIN`. `above`: with `at`, so high over the ground, a bird or a picture on a wall; it hangs there, and
+        the ground hides what of it is lower. So `above=0` is for what is painted down past the ground, as a sky or a far shore: without
+        it that lower part is drawn over the ground in front.
+        One who stands `at` a place walks: straight there, `scene.play(boy.animate.stand_on(square, at=(5, 20)))`; along a way drawn as
+        the ground is, from above, `P.MoveAlongPath(boy, P.Circle(2).move_to(table))`; or by values, `at=(x.value, y.value)`."""
+        from .planes import stand_on
+
+        return stand_on(self, ground, at, foot, above, motion_blur)
+
+    def point_at(self, place) -> np.ndarray:
+        """Where a place of a plan is seen in the frame, at each moment: `square.point_at((3, 12))`, in the coordinates it was drawn in.
+        A label follows it, `label.always.next_to(square.point_at((3, 12)), P.UP)`, and the lens, `camera.focus = ...`."""
+        from .planes import point_at
+
+        return point_at(self, place)
 
     def move_to_distance(self, distance) -> Mobject:
         """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes. The
@@ -496,7 +527,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         """Manim's: itself when it has points of its own, then its members. An owner's
         points are its members' (a group's), so an owner lists only its members."""
         own = self._has_own_points() and not self._owns_members()
-        return ([self] if own else []) + list(self._submobjects)
+        now = at_line.regarded(self)
+        return ([self] if own else []) + (list(self._submobjects) if now is None else now)
 
     def __getitem__(self, value):
         # Indexing, `len` and iteration read `split()`, which may declare an equation's
@@ -518,12 +550,15 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         return Group
 
     def get_family(self, recurse: bool = True) -> list:
+        if at_line.plain_reads.HOOK[0] is not None and recurse and (its := at_line.family_asked(self)) is not None:
+            return its
         if not self._submobjects:
             return [self]
         return mm.remove_list_redundancies([self] + [m for s in self._submobjects for m in s.get_family()])
 
     def family_members_with_points(self) -> list:
-        return [m for m in self.get_family() if m._has_own_points()]
+        its = None if at_line.plain_reads.HOOK[0] is None else at_line.family_asked(self)
+        return [m for m in (self.get_family() if its is None else its) if m._has_own_points()]
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> Mobject:
         if submob_func is None:
@@ -677,6 +712,28 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
         return Always(self)
 
+    def attach_to(self, other):
+        """Goes along with `other` from here on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
+        or leans, also in depth, until `detach()`. What is done to it meanwhile is done there. It joins no group and keeps its
+        place in the order. Of a group it goes along with the first that draws. Returns this handle."""
+        return self._attached(other)
+
+    def detach(self):
+        """Goes along with nothing any more (`attach_to`), and stays where it is. Returns this handle."""
+        return self._attached(None)
+
+    def _attached(self, other):
+        from palladion.animation import attach
+        from palladion.expr import call_site
+
+        at_line.stop(self)
+        item = attach.attached(self, other)
+        if (state := at_line.script()) is not None:  # it isn't in the film yet
+            state._scene()._at_line(item, "detach" if other is None else "attach_to")
+        else:
+            attach.before_the_film(self, other, call_site())
+        return self
+
     # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
     def add_updater(self, update_function, index=None, call_updater=False):
         """Manim's `add_updater`: `update_function(m)` or `update_function(m, dt)` steps what
@@ -767,6 +824,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
         distance = self.__dict__.get("_distance")
+        if "_on_plane" in self.__dict__:
+            from .planes import companions
+
+            return [*self.trackers, *(() if distance is None else (distance,)), *companions(self)]
         return [*self.trackers, *(() if distance is None else (distance,))]
 
     def _copied(self) -> None:
@@ -839,13 +900,21 @@ class _Members(list):
     """A handle's members as a list whose every in-place edit is the handle's: the new
     member list goes through `handle.submobjects = ...` (validation, `_set_members`,
     the settlement of owners), and only then does this list take it (`_set_members`
-    writes it in place). Reads are a list's."""
+    writes it in place). A read finds what stands in the handle at that line, whatever has been played since the list
+    was taken (`at_line.regarded`)."""
 
-    __slots__ = ("_handle",)
+    __slots__ = ("_handle", "_stands")  # whether it has what stands there at a line, and not what the handle was given
 
     def __init__(self, handle: Mobject, members) -> None:
         super().__init__(members)
-        self._handle = handle
+        self._handle, self._stands = handle, False
+
+    def _now(self) -> _Members:
+        its = at_line.regarded(self._handle)
+        if self._stands or its is not None:
+            list.__setitem__(self, slice(None), self._handle._submobjects if its is None else its)
+            self._stands = its is not None
+        return self
 
     def _edit(self, change):
         with at_line.regrouping(self._handle):
@@ -897,6 +966,20 @@ class _Members(list):
         return (list, (list(self),))  # pickled or copied, it is a plain list
 
 
+def _read(name: str):
+    read = getattr(list, name)
+
+    def ask(self, *args):
+        return read(self._now(), *args)
+
+    ask.__name__ = name
+    return ask
+
+
+for _name in ("__iter__", "__reversed__", "__len__", "__getitem__", "__contains__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__",
+              "__ge__", "__repr__", "__add__", "__mul__", "__rmul__", "index", "count", "copy"):
+    setattr(_Members, _name, _read(_name))
+
 # Counts the changes of any handle's members through `_set_members`: each change bumps it at least
 # once before and once after (an early raise may leave one bump, which only invalidates). A read that
 # rests on a family's structure (the refusals of `Placement._refuse_point_reads`) holds while it is
@@ -940,10 +1023,6 @@ def settling() -> _Settling:
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
-# The member edit of Manim's in progress (`("add", mobjects)`, ...), else None: a handle with a
-# `_member_log` (one whose members Manim's own lists keep apart, `timeline.scene._ManimLists`)
-# logs each change of its members as that edit, or as ("set",) where none is in progress.
-_MEMBER_OP: list = [None]
 
 
 @contextlib.contextmanager
@@ -1234,7 +1313,7 @@ def family_nodes(mobjects, what: str) -> list[Node]:
         if not isinstance(m, Mobject):
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
-            raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
+            raise TypeError(f"{what}: {getattr(m, '_not_drawn', None) or type(m).__name__ + ' is not a mobject'}")
         _walk(m, out)
     seen: set[int] = set()
     kept = []

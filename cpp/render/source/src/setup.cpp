@@ -24,6 +24,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
@@ -137,6 +138,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   if (parts.two_views) view3d::register_shutter_codes(r, shutter);
   if (parts.rows) rows::add_rows(r, parts.rows);
+  pictures::register_map(r);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
@@ -155,6 +157,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
   materials::add_materials(r, shaders, reads_cards(base));
+  traced::add_materials(r, shaders);
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
 }

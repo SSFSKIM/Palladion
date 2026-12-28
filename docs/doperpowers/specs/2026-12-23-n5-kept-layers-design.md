@@ -86,7 +86,7 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 **2. The grid is the layer's own** (binding). Cells a unit are taken from a ladder of steps of √2 that starts at 2 cells a pixel for a layer at rest: the first at which a pixel is at least 2 cells wide in this frame, or 1.41 in a frame of more than 2560 x 1600 pixels, which are smaller to the eye (`fine_frame`, of the frame itself, whatever part of it asks; layers in the world, and kept pictures inside them, keep 2). The grid starts at the layer's origin. A layer is cut into parts of 2016 x 2016 cells (126 tiles; 253 is the most that the passes take at once, and a frame that zooms made twice as many cells by those, see below), each drawn alone, so that its bytes don't depend on which parts the frame sees.
 
-**3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points with a parabola through them along each axis; or full, 8 bits a channel between the tile's least and most, with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
+**3. Tiles of 16 x 16 cells, by kind** (provisional). A word a tile: empty; one value; smooth, held at 9 points with a parabola through them along each axis; or a value a cell, 8 bits a channel between the tile's least and most (since 2026-12-27 most cells as a place between two of their block, below), with 3 more cells on each side. What a tile is said to be holds for those 3 cells too. So a pixel reads the one tile its middle lies in, and an empty, plain or opaque tile is settled by its word.
 
 **4. The read.** The cells by the shares of them that the pixel covers, up to 4 x 4, summed in whole numbers; and at each of the pixel's four sides, what the side cuts off its cell other than by the share. For that the cells are summed across the pixel to a line of eight, and five of the line say what the cell at the side holds: an edge between the two colours beside it, which lies where the cell's mean says, a slope, or some of each. All four channels have one edge, and a cell of a third colour has none. So an edge that lies along the cells is read as exactly as it was drawn, wherever it lies in its cell. In a smooth tile, the value at the pixel's middle. A turned layer: every cell by the same weight along both of the pixel's own axes, over their sum (measured above).
 
@@ -169,9 +169,9 @@ Read from the profiles of the same run, at parts of 126:
 So the store was never the problem: it has a limit, an eighth of the device, gives the oldest up first, and gives nothing up that a frame in work wants. The scratch was. Each part was a producer unit of its own, and units share none; most of the frame's 100 ms outside the layout went to the driver, for allocating it. Two things cure that, and one bounds the rest:
 - **A frame's own unit writes all the parts it makes** (`graph::Form::together`, which the frame loop heeds in a master too, where other products keep units of their own because other frames wait for them). Then the parts are made one after another in one pack of scratch: 0.27 GB in place of 3.4 for the first four frames at 1080p (lavapipe, which counts as the L4 does), in one unit in place of 42.
 - **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
-- **A frame reads at most 1.5 GB of layers** (`read_layers`), counted by what their parts can take at the most. That leaves half of a 24 GB card's store to the frames beside it: under 2 GB, or counted by first sizes as until 2026-12-26, a zoom into twenty layers pushed out of the store what the next frame read, and took twice as long as without layers. Where the layers would take more, each that does so alone and then the lowest are drawn in the frame, so that they are one run below the others and nearly the same ones from frame to frame. It is a function of the package, the frame and its size.
+- **A frame reads at most 1.5 GB of layers** (`read_layers`), counted by what their parts are taken to need: a tile with an edge in or beside it is full, one of gradients alone is smooth. That leaves half of a 24 GB card's store to the frames beside it. The most that they could take, every tile full, stays below 2.8 GB of the store's 3, so a frame is never refused for want of room. Where the layers would take more, each that does so alone and then the lowest are drawn in the frame, so that they are one run below the others and nearly the same ones from frame to frame. It is a function of the package, the frame and its size. (On 2026-12-26 the limit counted the most that the parts could take, see "What parts hold at 4K".)
 - **A layer over the limit is drawn from its own draws:** the frame is described again without it (`scene::Worker::describe`, `drawn`). A layer that the scene split because it lies deep goes as a whole. Until 2026-12-26 its kept picture stayed in the frame, and the processor made pixels of it every time: `painted` at 4K under a limit of 384 MB took 280 s for 3.7.
-- **Its parts have the most room they can take from the start** (`LayerData::whole`). They began with what smooth tiles need, and one part that needed more had all the parts of its unit made again, each with the room of the largest: 48 to 64 times in that zoom. Layers in the world and cards still begin so, until `c4/world-store`.
+- **A part has half as much room again as it is taken to need** (`LayerStore::room`). One that takes more is made again, and with it all that its unit makes; the other parts and sizes of its content then have as much for their size, so a zoom pays for that once a layer and not at every size. Until 2026-12-26 parts began with exactly what smooth tiles need: 48 to 64 units were made again in a push into twenty layers. The cure of that day, room for the most that they can take, held four times what was in them.
 
 **After that** (7fc1214cd, the L4 under its lock, 600 frames of `orbits`, two runs each):
 
@@ -310,6 +310,72 @@ No film was refused, and each gave one file in all its runs with the same settin
 
 None was refused, and each gave the same file in any company. They took at most 22.2 GB of the card.
 
+### How far such frames are from those drawn without layers (2026-12-27)
+
+`pld-n5-layer-holds FILM WIDTH HEIGHT FIRST,END,STEP pixels`, on the processor, six frames in a row (three at 4K), of 255:
+
+| frames | mean | off by more than 4 | the most | changing from frame to frame |
+|---|---|---|---|---|
+| `fade8`, before the cross-fade | 0.061 | 0.15% | 22 | 0.051 |
+| `fade8`, in it | 0.057 | 0.10% | 19 | 0.047 |
+| `iris8`, the iris open halfway | 0.062 | 0.31% | 40 | 0.042 |
+| `painted` | 0.17 | 0.40% | 36 | 0.096 |
+| `orbits`, frame 500 and 2,600 | 0.010, 0.015 | 0.02%, 0.08% | 15, 31 | 0.005, 0.009 |
+| `fade8` in the cross-fade, 4K | 0.033 | 0.01% | 13 | 0.032 |
+
+### What parts hold at 4K (2026-12-27)
+
+Of all parts that the first frame reads, MB (`LayerCells::words` on the processor, against the counts of the host):
+
+| film | layers | taken to need | the most they can take | hold |
+|---|---|---|---|---|
+| `iris8`, two shots of 8 planes | 16 | 524 | 1,718 | 333 |
+| `fade12`, its first shot | 12 | 497 | 1,337 | 324 |
+| `painted` | 12 | 480 | 1,410 | 424 |
+| `pan24`, of whose 24 layers one is over the limit and drawn | 23 | 1,478 | 2,905 | 1,306 |
+| `orbits`, at 1080p | 4 | 230 | 230 | 98 |
+
+A painted plane is mostly tiles of one value: three in four in the back planes, one in three in the front ones. The count is too high where an edge makes the eight tiles around it full too, and too low where a gradient bends more than a smooth tile can follow. By layer the parts hold 0.2 to 1.24 of it, and by film less than it each time. So the limit counts it. Counted by the most, two shots of 8 planes were past it while they held a third of a gigabyte: some planes were drawn, in a run of their own, for longer than reading them takes.
+
+### Cells between two of their block's (2026-12-27)
+
+A tile with a value a cell took 488 words, and a plane of texture at 4K 127 to 250 MB, so a frame could read 6 to 12 of them. Now such a tile (`LAYER_PAIRS`) holds its cells in 36 blocks of 4 x 4. A block is four words: two of its own cells, and for each cell a place between them in fifteenths. The two are the ends of the line along which the block's cells differ most, in the tile's own 8-bit steps, so an author's plain colours stay themselves. Of the blocks with a cell more than three 255ths off, the fourteen worst keep all of their cells, 16 words each. So a tile takes 148 to 372 words whatever is in it, and the most that a frame's layers can take is near enough to what they are taken to need that the store's share hardly ever decides. The host takes a tile with an edge to need 200 words and at the most 372, one of gradients alone 20 and 148.
+
+What the parts hold, MB, by `pld-n5-layer-holds` on the first frame (six sizes of the push for `push20`):
+
+| film | taken to need | hold | held before |
+|---|---|---|---|
+| `pan24` 4K, all 24 layers | 705 | 472 | 1,403 |
+| `painted` 4K | 221 | 152 | 424 |
+| `fade12` 4K, its first shot | 227 | 119 | 320 |
+| `iris8` 4K, two shots | 247 | 129 | 333 |
+| `orbits` 1080p | 107 | 26 | |
+| `push20` 1080p | 1,206 | 816 | |
+
+What it changes in the picture, of 255 against frames drawn without layers, before and now:
+
+| frames, 1080p | mean | off by more than 4 | the most |
+|---|---|---|---|
+| `fade8`, the first four | 0.080, 0.082 | 0.38%, 0.39% | 39, 39 |
+| `fade8`, in the cross-fade | 0.054, 0.055 | 0.11%, 0.11% | 19, 19 |
+| `push20`, frame 102 | 0.090, 0.092 | 0.06%, 0.06% | 32, 32 |
+
+What it takes, on an L4 (2026-12-27, `pld-source-2d … hardware`, 360 frames, seconds, the mean of three runs within 2% of one another; the clock was asked to hold, and fell in part of them), before and now:
+
+| film | the film | the overlay on the GPU, a frame | making the parts on the GPU, all |
+|---|---|---|---|
+| `pan24` 4K | 5.42, 3.63 | 7.5 ms, 2.1 ms (more of it kept) | 0.28, 0.34 |
+| `fade8` 4K | 2.75, 2.74 | 2.6, 3.5 | 0.09, 0.09 |
+| `painted` 4K | 2.75, 2.76 | 1.5, 2.2 | 0.14, 0.15 |
+| `painted` 1080p | 0.83, 0.84 | 0.43, 0.63 | 0.08, 0.09 |
+
+So a read cell costs about half as much again, which no film shows while the encoder or the processor is what it waits for, and a pan over 24 layers takes a third less. The reader has no branch: which of the 16 raw cells or the two ends it takes is chosen by masks. With a branch `fade8` took 4.4 ms for 3.5. Not done yet: a pixel's window lies in one to nine blocks, and their heads are loaded once for each of its cells.
+
+- **By how much a cell may be off** was chosen on 5,000 tiles of `painted` and `pan24`. At three 255ths one block in twenty keeps its cells. A limit that grows with the block's contrast would leave one in a hundred, 154 words a tile for 180, and pixels up to 9 of 255 off at hard edges.
+- **The places are in 64ths** (`273 k + 32 >> 6`), even to a hundredth. In 16ths one of the fifteen steps is twice as long, and a fifth more blocks keep their cells.
+- **Cards** (`engine.cards2d`) are drawn for one frame and keep `LAYER_FULL`: nothing is saved by packing them.
+- Not taken: BC7 images, read by the texture unit, are as large, and would need images beside the store's buffers. Tiles without borders would save a third more, for a second look-up at a tile's edge.
+
 ## What is worth keeping (2026-12-25)
 
 A layer pays where drawing it takes more than reading it, and that depends on its paints, not on how many shapes it has. 216 forms in twelve layers that pan, each time with another paint, 1080p on an L4, layers off and on:
@@ -334,7 +400,7 @@ The clocks fell below their hold in part of these runs, and a kept film's rate h
 | one fades into the other | 2.2 ms | 2.6 ms | 0.7 ms |
 | an iris opens on the second | 1.6 ms | 2.4 ms | 0.5 ms |
 
-So the rule finds the choice that takes the frame least. A layer that is kept counts three readings, its reading and a share of its making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask; and laying any layers at all takes three more. A layer alone among draws is so kept from nine readings on, and a light one where no draw is left beside it. A frame whose kept layers come to less than nine in all keeps none. With two readings for a layer and none for the laying, `pan` kept three layers worth 7 in all and took 1.35 s for 1.24, and `illustration` three worth 12 and took 0.40 for 0.30.
+So the rule finds the choice that takes the frame least. A layer that is kept counts three readings for each picture it is cut into, their reading and a share of their making. What is drawn counts what it takes, and each stretch of draws between two that are kept three readings besides, as do a group's clip and mask; and laying any layers at all takes three more. A layer alone among draws is so kept from nine readings on, and a light one where no draw is left beside it. A frame whose kept layers come to less than nine in all keeps none. With two readings for a layer and none for the laying, `pan` kept three layers worth 7 in all and took 1.35 s for 1.24, and `illustration` three worth 12 and took 0.40 for 0.30.
 
 Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two runs; "before" keeps layers as #1101 does):
 
@@ -349,7 +415,24 @@ Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two
 | `raindrop` | 4.19 | 3.94 | 3.95 | | | |
 | `pan`, `illustration`: keep nothing | 1.34, 0.49 | 1.34, 0.45 | 1.30, 0.42 | 3.12 | 3.16 | 3.27 |
 
-The clock was not held for all of it. `painted` at 4K gives the same file before and now, so its 1.94 and 2.58 are the spread of one thing. At 4K a cross-fade gains little yet: the most that 16 planes can take is above the limit ("Memory"), so some are drawn, in a run of their own. `orbits` lost what it gained: from frame 2,500 on its main layer, three pictures deep and worth 16, is drawn, for a layer in several pictures must be worth six for each.
+The clock was not held for all of it. `painted` at 4K gives the same file before and now, so its 1.94 and 2.58 are the spread of one thing. At 4K a cross-fade gains little yet: the most that 16 planes can take is above the limit ("Memory"), so some are drawn, in a run of their own. `orbits` lost what it gained: from frame 2,500 on its main layer, three pictures deep and worth 16, is drawn, for a layer in several pictures must be worth six for each. Both are cured:
+
+**After the limit counts what parts are taken to need, and each picture of a layer counts three readings** (2026-12-27, bfebe9ddc4 and shares of room of 1.25 to "the most"; the same daemons on an L4, clock not held, mean seconds of two runs; "before" is ed48d49e69):
+
+| film | no layers | before | room 1.25 of the need | 1.5 | 2 | the most |
+|---|---|---|---|---|---|---|
+| `fade8` 4K | 3.77 | 3.53 | 2.21 | 2.18 | 2.20 | 2.22 |
+| `fade12` 4K | 4.47 | 3.85 | 2.80 | 2.86 | 2.60 | 2.95 |
+| `iris8` 4K | 2.30 | 2.76 | 1.24 | 1.30 | 1.54 | 1.86 |
+| `painted` 4K | 4.20 | 2.48 | 2.68 | 2.46 | 2.67 | 2.74 |
+| `pan24` 4K | 17.6 | 9.76 | 8.15 | 7.82 | 7.83 | 7.95 |
+| `push8` 4K | 3.83 | 2.72 | 2.80 | 3.06 | 2.88 | 2.90 |
+| `push20` 4K | 11.6 | 9.29 | 10.7 | 10.3 | 9.9 | 12.5 |
+| `push20` 1080p | 6.3 (8.2, 4.4) | 4.77 | 4.83 | 4.07 | 3.90 | 3.89 |
+| `orbits` 1080p | 4.90 | 4.52 | 4.48 | 4.42 | 4.43 | 4.41 |
+| `fade8`, `painted`, `push8` 1080p | 1.34, 1.83, 1.35 | 1.00, 1.19, 1.13 | 0.89, 1.21, 1.20 | 0.91, 1.20, 1.20 | 0.91, 1.19, 1.18 | 0.92, 1.17, 1.16 |
+
+Half as much room again is taken: a push into 20 layers makes few parts twice, and an iris at 4K holds no more than it did. A push into 20 layers at 4K is about a second slower than before, as its parts still overflow there, and a tenth faster than drawn. Where `pld-source-2d` renders the same 360 frames alone, `fade8`, `fade12`, `iris8` and `pan24` at 4K take 2.76, 3.09, 2.96 and 5.53 s for 3.65, 3.91, 3.43 and 5.75 before, and 4.25, 3.96, 2.90 and 10.0 without layers.
 
 ## Layers that change: `engine.layers2d` (2026-12-24)
 
@@ -394,6 +477,7 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
 | Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. No film measured is slower for it since 2026-12-26, so 4K keeps layers without it |
+| A picture alone counts the parts that it sees by the window it makes of them, a film by the whole parts (`read_alone`). Under draws that the counts look at for what hides them, its count is the smaller one, so near the limit it may keep a layer that the film draws | the presets of previews keep no layers. Before one does, both take the whole parts' counts |
 | What one picture alone pays | measured above: too much, so `preview` keeps no layers |
 | Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |

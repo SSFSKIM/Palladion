@@ -36,6 +36,7 @@ struct Push {
   A look, seen;
   U row, had;
   A shares[2], tables[2], k, s, form, mood, noise, linear;
+  U alone_room[2];
 };
 static_assert(sizeof(Push) == check::push::check_clouds::gCheckClouds::size);
 constexpr char kCheckClouds[] = "check.clouds";
@@ -120,7 +121,10 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
     p.tables[0] = p.tables[1] = p.look;  // where there are none; no null pointer may be pushed
     for (U k = 0; k <= p.had; ++k) {
       p.shares[k] = e->handle(c.uses[6 + k * (many ? 2 : 1)][0]);
-      if (many) p.tables[k] = e->address(c.uses[7 + 2 * k][0]);
+      if (!many) continue;
+      p.tables[k] = e->address(c.uses[7 + 2 * k][0]);
+      const A bytes = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + 7 + 2 * k].slot].bytes;
+      p.alone_room[k] = U((bytes - view3d::ManyPlaces::of(c.width, c.height).alone) / view3d::kManyAloneBytes);
     }
     p.form = e->handle(c.uses[4][0]), p.mood = e->handle(c.uses[4][1]), p.noise = e->handle(c.uses[5][0]), p.linear = view_of(c.frame).smooth();
     for (; p.row < c.height; p.row += 8) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, 1);

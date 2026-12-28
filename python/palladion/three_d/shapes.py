@@ -239,13 +239,14 @@ def extruded(pieces: list, height: float, bevel: float, steps: int) -> Shape:
         rows = [(0.0, 0.0, 1.0, 0.0), (0.0, height, 1.0, 0.0)]
     parts = []
     for piece in pieces:
-        ends = [outlines.inset(line, bevel) if bevel else line.points for line in piece]
+        ways = [outlines.inwards(line) if bevel else None for line in piece]
+        ends = [outlines.inset(line, bevel, way) if bevel else line.points for line, way in zip(piece, ways)]
         found = _fill(ends, "it")
         flat = np.vstack(ends)
         for z, up in ((0.0, -1.0), (height, 1.0)):
             parts.append((np.column_stack([flat, np.full(len(flat), z)]), found if up > 0 else found[:, ::-1],
                           np.tile((0.0, 0.0, up), (len(flat), 1))))
-        for line in piece:
+        for line, way in zip(piece, ways):
             smooth = line.smooth()
             out = lambda t: np.stack([t[:, 1], -t[:, 0]], 1)  # noqa: E731
             arrive, leave = out(line.arrive), out(line.leave)
@@ -261,7 +262,7 @@ def extruded(pieces: list, height: float, bevel: float, steps: int) -> Shape:
             normal[goes] = np.where(smooth[:, None], both, leave)
             points, normals = [], []
             for by, z, a, up in rows:
-                q = (outlines.inset(line, by) if by else line.points)[at]
+                q = (outlines.inset(line, by, way) if by else line.points)[at]
                 points.append(np.column_stack([q, np.full(len(q), z)]))
                 normals.append(np.column_stack([a * normal, np.full(len(q), up)]))
             pairs = np.stack([goes, np.roll(comes, -1)], 1)
