@@ -9,6 +9,7 @@ AT, PAGE = wide.HERE/"2", wide.HERE.parent/"wide-2.md"
 FILMS = json.loads((AT/"round.json").read_text())["films"]
 FIRST = json.loads((wide.HERE/"1/round.json").read_text())["films"]
 TIMES = json.loads((AT/"reading.json").read_text())["sizes"]["1920x1080"]
+AGAIN, BEST_BEFORE = (json.loads((wide.HERE/f"1/reading-{n}.json").read_text())["sizes"]["1920x1080"] for n in (52, 51))  # the first round's scripts by two landings
 MADE = dict(animals_and_people="by hand: lids, 126,000 hairs, iris", astronomy="none in it", buildings_and_cities="by hand: the statue", chemistry="by hand: tree and crystals", drawn_and_strange="by hand: beast, bird, meadow",
             food="by hand: all the fruit", history="by hand: every man, boat and tree", language_and_letters="none in it", life_and_the_body="by hand: every virus", mathematics_in_space="none in it", medicine="by hand: flesh, vessels, slime",
             music="by hand: both people, as flat cut-outs with a shadow")
@@ -45,10 +46,10 @@ def best_table():
 def time_table():
     """Each film's first video beside the first round's of the field, the slowest first; one that couldn't be made has none."""
     first = lambda rows, field: (rows.get(field, {}).get("first") or {}).get("seconds")
-    out = ["| The film that it is drawn from | **First video, s** | In the first round, of this field | How people, animals and natural things were made |", "|---|---:|---:|---|"]
+    out = ["| The film that it is drawn from | **First video, s** | The first round's film of this field, then and by the fifty-second, s | How people, animals and natural things were made |", "|---|---:|---:|---|"]
     for field in sorted(FILMS, key=lambda f: -(first(TIMES, f) or 1e9)):
         now, old = first(TIMES, field), first(BEFORE, field)
-        out.append(f"| {wide.plain(FILMS[field]['title'])} ([{name(field)}](wide/2/{field}/report.md)) | **{f'{now:.0f}' if now else 'refused'}** | {f'{old:.0f}' if old else '–'} | {MADE[field]} |")
+        out.append(f"| {wide.plain(FILMS[field]['title'])} ([{name(field)}](wide/2/{field}/report.md)) | **{f'{now:.0f}' if now else 'refused'}** | {f'{old:.0f}, {first(AGAIN, field):.0f}' if old else '–'} | {MADE[field]} |")
     return out
 
 
@@ -71,6 +72,15 @@ def test_what_the_page_says_of_the_two_rounds_is_so():
     seconds = sorted((TIMES[f].get("first") or {}).get("seconds", float("inf")) for f in FILMS)
     old = sorted(r["first"]["seconds"] for r in BEFORE.values())
     assert f"{statistics.median(seconds):.0f} s" in flat() and f"{statistics.median(old):.0f} s" in flat()
+
+
+def test_the_wait_is_shared_out_between_the_engine_and_the_authors():
+    middle = lambda rows, films: statistics.median((rows[f].get("first") or {}).get("seconds", float("inf")) for f in films)
+    then, before, again, now = middle(BEFORE, BEFORE), middle(BEST_BEFORE, BEST_BEFORE), middle(AGAIN, AGAIN), middle(TIMES, FILMS)
+    assert [round(v) for v in (then, before, again, now)] == [12, 11, 29, 158] and round(now/then) == 13 and round(again/then, 1) == 2.5 and round(now/again) == 5
+    assert "take 29 s for their first video by the fifty-second (the median of twelve) and took 11 s by the fifty-first" in flat() and "thirteen times as long" in flat()
+    building = [rows["buildings_and_cities"]["first"]["seconds"] for rows in (AGAIN, BEST_BEFORE)]
+    assert f"buildings {building[0]:.0f} s where it was {building[1]:.0f}" in flat()
 
 
 def test_how_many_would_go_out_as_they_move():
