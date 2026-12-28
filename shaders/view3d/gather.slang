@@ -221,6 +221,9 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const Arrived a = nearBy(askerOf(p, f), kOwnRays, turn * kOwnRays, seedOf(g.frame->set, 0xbb67u));
                 matte = matteAt(a, f.normal, s.normal), gloss = glossAt(a, f.normal, float4(lobe.way, lobe.sharp)), sum = 1.0;
             }
+            if (STUDY(2)) matte = float3(.2, 0, 0), gloss = 0.0, sum = 1.0;
+            if (STUDY(3)) gloss = 0.0;
+            if (STUDY(4)) matte = 0.0;
             to[into] = uint2(packRadiance(matte / sum), packRadiance(gloss / sum));
         }
     }
