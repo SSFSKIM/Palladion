@@ -115,10 +115,10 @@ struct ShutterData {
 ///                   and at the edge of something solid before the layer -2 with a code
 ///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows;
 ///                   bit 30: the paint may change, even where the first view lets everything through
+///                   Behind them, of a frame whose see-through surfaces may part (ShutterData::parts): each tile's distinct motions, of all its
+///                   fragments (distinct.slang's List; bit 29 of n: some two of them part), and the fragments of the tiles where they do
+///                   (shaders/regions/kept_sheets.slang)
 ///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
-///   ways           of a frame whose see-through surfaces may part (ShutterData::parts): each tile's distinct motions, of all its fragments
-///                  (distinct.slang's List; bit 29 of n: some two of them part), and else nothing
-///   sheets         of such a frame, the fragments of the tiles where they do (shaders/regions/kept_sheets.slang)
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
@@ -130,7 +130,7 @@ struct ShutterData {
 inline constexpr const char *kShutterNeed = "engine.shutter.need", *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass",
                                   *kShutterMaterialGlass = "engine.shutter.glass.materials";
 inline constexpr char kGlassForm[] = "shutter_glass.v1";
-enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore, GlassWays, GlassSheets };
+enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
 enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than

@@ -120,7 +120,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       case Keep: {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None,
                        {own(Kept, ReadWrite, which == Parting ? cs : cs | gpu::kStageIndirect), own(Motions, Read, cs), own(kOwn(glass_step::Heads), Read, cs), own(kOwn(glass_step::Nodes), Read, cs), own(Ways, Read, cs),
-                        {out(GlassWays), which == Parting ? Write : Read, cs}, {out(GlassSheets), which == Parting ? Write : ReadWrite, cs}}, {}, {}};
+                        {out(GlassTiles), ReadWrite, cs}}, {}, {}};
         p.cost = Cost{fixed, {}, {{"pixels", Cost::Fs::fs(which == Parting ? 100'000 : 50'000)}}};
         return p;
       }
@@ -185,7 +185,10 @@ Address shown_at(const ShutterData& data, U view) { return motion_bytes(data, vi
 // The pool behind the tiles' words in the product. A tile takes 256 words and three for each fragment, of which a pixel has 16 at most: kept_sheets.slang.
 constexpr Address kMostKept = 256 + 3 * 256 * 16;
 Address kept_words(const SizeContext& c) { return std::max<Address>(c.learned[kKeptWords].value_or(Address(c.width) * c.height / 4), kMostKept); }
-Address kept_words(const Sizes& s, U width, U height) { return s.output_bytes[0][GlassSheets] / sizeof(U) - Address(tiles(width)) * tiles(height); }
+Address kept_words(const Sizes& s, U width, U height) {
+  const Address n = Address(tiles(width)) * tiles(height);
+  return (s.output_bytes[0][GlassTiles] - glass_sheets_at(n)) / sizeof(U) - n;
+}
 // ThroughWays in the build's table behind the meshes', then the draws' numbers and their ChangingShapes.
 constexpr Address ways_at(Address meshes) { return (meshes + 15) & ~Address(15); }
 Address ways_bytes(const void* frame) {
@@ -318,9 +321,9 @@ void record(RecordContext& c) {
     const U view = view_of(c.frame, step);
     const Part q = part(view, data.view->view3d.steps3d);
     const SlotRef kept = SlotRef::own(Kept);
-    const Address motions = by.address(SlotRef::own(Motions));
+    const Address motions = by.address(SlotRef::own(Motions)), sheets = by.address(out(GlassTiles)), n = Address(tiles(c.width)) * tiles(c.height);
     const ApartPush p{motions, motions + shown_at(data, view), by.address(SlotRef::own(kOwn(glass_step::Heads))), by.address(SlotRef::own(kOwn(glass_step::Nodes))),
-                      data.ways ? by.address(SlotRef::own(Ways)) : 0, by.address(out(GlassWays)), by.address(out(GlassSheets)), by.address(kept),
+                      data.ways ? by.address(SlotRef::own(Ways)) : 0, sheets + glass_ways_at(n), sheets + glass_sheets_at(n), by.address(kept),
                       c.width, c.height, q.scale, tolerance(data.view->height), float(parts_limit(data.view->width, data.view->height)), depth_range(c.frame, step)};
     if (c.template_index == Parting) e->dispatch(c.pipelines[CsApart], &p, sizeof p, tiles(c.width), tiles(c.height));
     else {
@@ -375,8 +378,7 @@ void register_shutter_glass(Registry& r) {
   using enum gpu::Format;
   require(r.add_form({kGlassForm,
                       {texture("light", RGBA16Float, gpu::kTexColorTarget), texture("display", RGBA16Float, gpu::kTexColorTarget), texture("near", RG16Float, gpu::kTexColorTarget),
-                       bytes("tiles", 4), listed(texture("ow", RGBA16Float)), listed(texture("s", RGBA16Float)), listed(texture("edge", R32Uint)), listed(bytes("store", 64)),
-                       bytes("ways", U(kList)), bytes("sheets", 4)}, "", false}, &error));
+                       bytes("tiles", 4), listed(texture("ow", RGBA16Float)), listed(texture("s", RGBA16Float)), listed(texture("edge", R32Uint)), listed(bytes("store", 64))}, "", false}, &error));
   const NodeKind* wide = r.kind(kWideLit);
   if (!wide) throw std::logic_error("register_shutter_lookup: after register_lit");
   NodeKind k = *wide;
@@ -426,8 +428,7 @@ static void register_glass(Registry& r, bool materials) {
   images_step::with_images(x);
   x.plan = plan;
   x.outputs = [](const SizeContext& c) {
-    return std::vector<std::vector<Address>>{{0, 0, 0, 16 + Address(tiles(c.width)) * tiles(c.height) * 4, 0, 0, 0, edge_records(c) * 64,
-                                      shutter_of(c.frame).parts ? tiles_of(c) * kList : kList, (shutter_of(c.frame).parts ? tiles_of(c) + kept_words(c) : 1) * sizeof(U)}};
+    return std::vector<std::vector<Address>>{{0, 0, 0, shutter_of(c.frame).parts ? glass_sheets_at(tiles_of(c)) + (tiles_of(c) + kept_words(c)) * sizeof(U) : 16 + tiles_of(c) * 4, 0, 0, 0, edge_records(c) * 64}};
   };
   x.sizes = sizes, x.cpu = upload, x.record = record;
   x.judge = [](U point, std::span<const std::span<const std::byte>> words) {

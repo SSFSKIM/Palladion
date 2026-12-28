@@ -30,6 +30,9 @@ inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr Address kPartedLists = 2 * kViews, kParted = kPartedLists + kViews;
 constexpr Address lists_bytes(Address tiles, bool parts) { return tiles * (2 * kLists + kOwn + (parts ? kParted : 0)) * kList; }
 constexpr Address parted_at(Address tiles) { return lists_bytes(tiles, false); }
+// GlassTiles of that frame, behind the tiles: apart.slang's list of each tile, then kept_sheets.slang's words.
+constexpr Address glass_ways_at(Address tiles) { return (16 + tiles * 4 + 15) & ~Address(15); }
+constexpr Address glass_sheets_at(Address tiles) { return glass_ways_at(tiles) + tiles * kList; }
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
 // Two: the frame is described at its views' own instants (scene/moments.h).
@@ -84,9 +87,9 @@ struct GivenRef {
   U records = 0, index = 0;
   U whole_records = 0, layered = 0;
   Address whole_samples = 0;
+  Address sheets = 0, parted = 0;  // where some see-through surfaces part (ShutterData::parts)
   Address sharp_ow = 0, sharp_s = 0;  // the finished picture, of the first view alone
   Address ow = 0, s = 0, edge = 0, motion = 0, near = 0, glass_motion = 0, glass_near = 0, glass = 0, display = 0, whole_ow = 0, whole_s = 0, whole_edge = 0;
-  Address sheets = 0, parted = 0;  // where some see-through surfaces part (ShutterData::parts)
 };
 inline constexpr Address kGivenRef = sizeof(GivenRef);
 static_assert(kGivenRef == 176);
@@ -128,7 +131,8 @@ struct GlassPush {
   Address own, seen;
   float range;
   U pad;
-  Address near, solid, motion, shapes = 0, all = 0, apart = 0;
+  Address all, apart;
+  Address near, solid, motion, shapes = 0;
 };
 
 struct FinishGivenPush {

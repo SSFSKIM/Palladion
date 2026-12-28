@@ -156,7 +156,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       for (U k : {Ow, S, Edge, Store}) p.uses.push_back({lit(v, k), Read, cs});
     for (U v = 0; asked.glass && v < kViews; ++v) {
       p.uses.push_back({moved(v, ViewGlass), Read, cs});
-      for (U k : {GlassLight, GlassDisplay, GlassNear, GlassOw, GlassS, GlassEdge, GlassStore, GlassSheets}) p.uses.push_back({layer(v, k), Read, cs});
+      for (U k : {GlassLight, GlassDisplay, GlassNear, GlassOw, GlassS, GlassEdge, GlassStore, GlassTiles}) p.uses.push_back({layer(v, k), Read, cs});
     }
     if (asked.glass) p.uses.push_back(own(FinishedOw, Read, cs)), p.uses.push_back(own(FinishedS, Read, cs));
     if (asked.below) p.uses.push_back(own(BelowMotion, Read, cs)), p.uses.push_back(own(BelowNear, Read, cs));
@@ -472,6 +472,7 @@ void record(RecordContext& c, const Member& member) {
   }
   const Address refs = by.address(SlotRef::own(Refs));
   if (pass == Views) {
+    const Address n = Address(tiles(width)) * tiles(height);
     for (U v = 0; v < (asked.below ? kViews + 1 : kViews); ++v) {
       const bool below = v == kViews;
       const Part q = part(below ? 0 : v, steps);
@@ -484,7 +485,7 @@ void record(RecordContext& c, const Member& member) {
         p.glass = by.handle(layer(v, GlassLight)), p.display = by.handle(layer(v, GlassDisplay));
         p.whole_ow = by.handle(layer(v, GlassOw)), p.whole_s = by.handle(layer(v, GlassS)), p.whole_edge = by.handle(layer(v, GlassEdge));
       }
-      if (data.parts && !below) p.sheets = by.address(layer(v, GlassSheets)), p.parted = by.address(motion(ViewLists)) + parted_at(Address(tiles(width)) * tiles(height));
+      if (data.parts && !below) p.sheets = by.address(layer(v, GlassTiles)) + glass_sheets_at(n), p.parted = by.address(motion(ViewLists)) + parted_at(n);
       if (asked.glass && !v) p.sharp_ow = by.handle(SlotRef::own(FinishedOw)), p.sharp_s = by.handle(SlotRef::own(FinishedS));
       p.ow = by.handle(lit(v, Ow)), p.s = by.handle(lit(v, S)), p.edge = by.handle(lit(v, Edge));
       p.motion = by.handle(below ? SlotRef::own(BelowMotion) : moved(v, ViewMotion));

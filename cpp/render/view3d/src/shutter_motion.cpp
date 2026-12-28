@@ -129,10 +129,9 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
         return p;
       }
       case MoveGlass: {
-        auto p = compute({own(Motions, Read, cs), product(ViewLists, ReadWrite, cs), {layer(GlassTiles), Read, indirect}, {layer(GlassNear), Read, cs}, product(ViewMotion, Read, cs),
+        auto p = compute({own(Motions, Read, cs), product(ViewLists, ReadWrite, cs), {layer(GlassTiles), Read, cs | indirect}, {layer(GlassNear), Read, cs}, product(ViewMotion, Read, cs),
                           product(ViewGlass, ReadWrite, cs)}, 1, 100'000);
         if (a.shapes) p.uses.push_back(own(Shapes, Read, cs));
-        p.uses.push_back({layer(GlassWays), Read, cs});
         return p;
       }
       case Views: {
@@ -281,8 +280,8 @@ void record(RecordContext& c, bool shapes) {
   }
   if (pass == MoveGlass) {
     const GlassPush p{by.address(SlotRef::own(Motions)), c.width, c.height, q.scale, tolerance(data.view->height), own + view * Address(n) * kList, by.address(layer(GlassTiles)),
-                      depth_range(c.frame, q.step), 0, by.handle(layer(GlassNear)), by.handle(out(ViewMotion)), by.handle(out(ViewGlass)), shapes ? by.handle(SlotRef::own(Shapes)) : 0,
-                      data.parts ? by.address(layer(GlassWays)) : 0, data.parts ? lists + parted_at(n) + (kPartedLists + view) * Address(n) * kList : 0};
+                      depth_range(c.frame, q.step), 0, data.parts ? by.address(layer(GlassTiles)) + glass_ways_at(n) : 0, data.parts ? lists + parted_at(n) + (kPartedLists + view) * Address(n) * kList : 0,
+                      by.handle(layer(GlassNear)), by.handle(out(ViewMotion)), by.handle(out(ViewGlass)), shapes ? by.handle(SlotRef::own(Shapes)) : 0};
     e->dispatchIndirect(c.pipelines[CsGlassMotion], &p, sizeof p, by.use(layer(GlassTiles)), 0);
     e->end();
     return;
