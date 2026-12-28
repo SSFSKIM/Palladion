@@ -3858,6 +3858,11 @@ void Core::onSegmentDone(const Event& e) {
   u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.producer);
   u.reject |= e.reject;
   u.demand = std::max(u.demand, e.demand);
+  if (e.retry && a->death == Death::None) {
+    Round& r = a->rounds[e.round];
+    if (!e.text.empty() && (!r.capacityGrew || e.capacityGrew)) streams_[a->stream].positions[a->pos].lastDemand = e.text;
+    r.capacityGrew |= e.capacityGrew;
+  }
   if (e.reject) learnHeld(*a, u);
   if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
   if (e.errors) readCount();
@@ -4063,8 +4068,12 @@ void Core::judge(Attempt& a) {
       return;
     }
   if (retry || reject) {
-    if (++a.retries > config_.retryLimit * streams_[a.stream].positions[a.pos].pictures) {
-      failJob(a, Failure::RetryLimit, "a frame retried past its bound");
+    // With cold sizes, stages may overflow in sequence instead of together. Don't count
+    // stages as a proof of failure. Keep a distant stop for a faulty ever-growing report.
+    const std::uint64_t limit = r.capacityGrew ? std::max(128u, config_.retryLimit) : config_.retryLimit;
+    if (++a.retries > limit * streams_[a.stream].positions[a.pos].pictures) {
+      failJob(a, Failure::RetryLimit, "after " + std::to_string(a.retries - 1) + " retries " +
+          (r.capacityGrew ? "a frame's demands are still growing" : "a frame asked for no larger capacity"));
       return;
     }
     tally_.add(&CoreCounters::retries);
@@ -4373,6 +4382,7 @@ void Core::onCommitted(const Event& e) {
     unnameSet(pd.stream, pos);
     p.wants.clear();
     p.holdNoLoan.clear();
+    p.lastDemand = {};
     others_.erase({pd.stream, pos});
     if (config_.mutation == Mutation::HoldForgottenAtCommit) holds_.erase(pd.att);
     bindPending_.erase({pd.stream, pos});
@@ -6544,7 +6554,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(a.commitReq);
     h(std::uint64_t(a.surface + 1));
     for (const Round& r : a.rounds) {
-      h(0xabcdull | std::uint64_t(r.reads) << 32);
+      h(0xabcdull | std::uint64_t(r.capacityGrew) << 16 | std::uint64_t(r.reads) << 32);
       for (const Unit& u : r.units) {
         h(u.frame);
         if (u.wait == Unit::Wait::Room) {

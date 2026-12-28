@@ -3622,6 +3622,7 @@ TEST(TraceLoop, AJobThatAskedForTooMuchTeachesNothing) {
   w.add(1, Class::Master, 4, 1, 1, kMoving, kStill);
   ASSERT_TRUE(w.r.engine->wait(1, 30s));
   EXPECT_EQ(w.r.engine->failure(1), Failure::Impossible) << w.r.engine->failureText(1);
+  EXPECT_NE(w.r.engine->failureText(1).find("standin.abuf"), std::string::npos) << w.r.engine->failureText(1);
   ASSERT_TRUE(w.r.engine->settle(10s));
   w.asked.clear();
   const auto sink = w.add(2, Class::Master, 4, 1, 1, named("again"), named("again"));
@@ -5581,8 +5582,28 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   }
 }
 
-// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
-// that one's stages too, so twice as often, and one that never fits ends by name then.
+// The other scene leaves a warm scheduler but no sizes for this one. What a stage
+// asks can grow again once its input fits. It must not fail at the ninth request.
+TEST(TraceLoop, ANewSceneCanGrowPastEightRetries) {
+  ShotRig w;
+  w.sizedAs = named("opening");
+  w.teach();
+  w.r.engine->requestEnded();
+  std::atomic<std::uint32_t> draws{0};
+  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    Decision d;
+    const std::uint32_t n = draws++;
+    d.overflow = n < 11;
+    d.scale = 64 * (n + 1);
+    return d;
+  };
+  w.sizedAs = named("next");
+  const auto sink = w.add(1, Class::Master, 4, 1, 1, kMoving, kMoving);
+  w.delivered(1, *sink, 1);
+  EXPECT_EQ(draws, 12u);
+}
+
+// Without a new demand, each picture still has a bounded number of tries.
 TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
   struct Showing : JobSource {
     std::shared_ptr<ShotSource> of;
@@ -5602,7 +5623,7 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
       Decision d;
       const std::uint32_t n = draws++;
       d.overflow = n < short_of;
-      d.scale = 64 * (n + 1);
+      d.scale = 64;  // a retry that keeps asking for what it was already given
       return d;
     };
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -5614,6 +5635,7 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
     w.r.engine->add(std::move(j));
     ASSERT_TRUE(w.r.engine->wait(1, 30s));
     EXPECT_EQ(w.r.engine->failure(1), end) << w.r.engine->failureText(1);
+    if (end == Failure::RetryLimit) EXPECT_NE(w.r.engine->failureText(1).find("standin.abuf"), std::string::npos);
     EXPECT_EQ(draws, drawn);
   }
 }

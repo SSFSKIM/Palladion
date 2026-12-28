@@ -681,6 +681,7 @@ struct Event {
   bool returning = false;  // Reclaimed: the layer still frees or makes something (idle memory it keeps is no return)
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
+  bool capacityGrew = false;  // SegmentDone: a demand above this frame's prior demand for that capacity; text names it
   // Admitted: nothing was asked for. Frames have needed more since this instance was sized, and it is made again.
   bool outgrown = false;
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
@@ -947,10 +948,7 @@ struct Config {
   std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
-  // Retries of one frame. A frame goes as far as the first of its stages that ran out of room, so a new scene may take one
-  // retry for each: a blurred frame with glass and a sky has eight (its rays' structures and surfaces, the shares and key
-  // views, the sky, the view; and the last four again for what its second view opens). A frame that shows others, as insets or
-  // in a passage, has the stages of each: so many for every one of them (Event::pictures).
+  // Retries per picture after which only a larger demand earns another round. Also the bound on refusals before recording.
   std::uint32_t retryLimit = 8;
   bool transferQueue = false;       // a committed copy goes at once in a submission of its own
   // keep_clean_pack_segments (S7): a serial that is not Completed and has no counted incident (a pack's rejection)
@@ -1265,6 +1263,7 @@ class Core {
   };
   struct Round {
     std::vector<Unit> units;
+    bool capacityGrew = false;
     std::uint32_t reads = 0;  // how many of Attempt::reads there were as it was made: what it made was made of those
   };
   struct Attempt {
@@ -1331,6 +1330,7 @@ class Core {
     std::uint32_t pictures = 1;  // Event::pictures
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
+    std::string lastDemand;  // for a refusal, including one on the cold admission after a growth
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
     bool alone = false;          // it lost its work to another's rejection: never packed again
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
@@ -1749,7 +1749,12 @@ class Core {
   void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
   void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
-  void failJob(const Attempt& a, Failure f, const std::string& text) { failAt(jobs_.at(a.job), streams_[a.stream].index, a.pos, f, text); }
+  void failJob(const Attempt& a, Failure f, const std::string& text) {
+    const auto& stream = streams_[a.stream];
+    const auto& demand = stream.positions[a.pos].lastDemand;
+    const bool sizing = f == Failure::RetryLimit || f == Failure::Impossible || f == Failure::Instantiation;
+    failAt(jobs_.at(a.job), stream.index, a.pos, f, !sizing || demand.empty() ? text : text + "; " + demand);
+  }
   void failAt(Job& j, std::uint32_t stream, std::uint32_t pos, Failure f, const std::string& text) {
     if (!j.stopped) j.failedAt.emplace(stream, pos);
     stopJob(j, f, text);
