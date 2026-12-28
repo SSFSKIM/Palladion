@@ -319,7 +319,8 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
                 const LitRound from = { table()->roundRest, table()->part, table()->a, table()->b, (table()->has & 1u) != 0u ? table()->roundRoom : 0u, table()->roundSize, table()->knots };
                 Round about = allArrives(s.normal.z);
                 if ((table()->has & 1u) != 0u) about = roundIn(from, p, f, leans, s.normal.z);
-                const LitMirror mirror = { table()->mirrorRest, table()->mirror, table()->mirrorRoom };
+                LitMirror mirror = {};
+    mirror.rest = table()->mirrorRest, mirror.first = table()->mirror, mirror.room = table()->mirrorRoom;
                 float4 asked = 0.0;
                 if ((table()->has & 2u) != 0u) asked = mirrorIn(mirror, p, f);
                 round = c->overhead.rgb * about.part.x + c->horizon.rgb * about.part.y + c->ground.rgb * about.part.z + filled(c, table()->sent, about, s.position, s.normal, s.diffuse);
