@@ -147,7 +147,12 @@ U told(const S::BakedShader& row) { return row.reads() | (row.point() == S::Shad
 // material_points.slang's arrivingWords.
 constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told & 0x7fu << 16)) + U(std::popcount(told & 0x43u << 16)) + 4 * (told >> kLampsFrom & 15), told & 1u << 23 ? 9 : 2); }
 constexpr U kThroughWords = 5;  // of a fragment that the author's kernel finds
-constexpr bool written(U told, bool listed) { return listed || (told & (1u << 23)); }  // kStatesPlace
+// The compact path needs neither neighbourhoods nor more records within the shutter. Keep written points wherever
+// the fit matters: changing the order of even the last rounding at a silhouette can move a colour step.
+constexpr U kCompact = 1u << 30;
+constexpr bool written(U told, bool listed) {
+  return listed || !(told & eval::kAffineShares) || (told & (eval::kUsesTogether | eval::kUsesOpen | eval::kUsesHighlight | eval::kUsesShine));
+}
 constexpr U point_words(U told, bool through) {
   if (!(told & kPainted)) return through ? kThroughWords : 1;  // a pixel's goes on its shader's list, and in the pool where that is full
   if (!written(told, through)) return 2 + arriving_words(told);  // materialPlace and look
@@ -528,7 +533,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   const Sizes view = tiled(node) ? Sizes{} : id_step::sizes(c);
   if (!view.error.empty()) return view;
   const bool listed = through(node) || tiled(node);
-  const Bytes pixels = Bytes(c.width) * c.height, rest = rest_room(c), words = widest(d, listed), kBlockWords = block_words(lit);
+  const Bytes pixels = Bytes(c.width) * c.height, rest = rest_room(c), words = widest(d, listed || changes_in(node)), kBlockWords = block_words(lit);
   const Bytes groups = listed ? (rest + kBatch - 1) / kBatch : Bytes((c.width + 7) / 8) * ((c.height + 7) / 8);
   if (listed && (c.width > 65535 || c.height > 65535 || rest > UINT32_MAX / 4)) {
     s.error = "the fragments of a view's see-through surfaces that wear shaders exceed guarded pool addressing";
@@ -916,7 +921,12 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   put(l.view, v);
   const auto word = [&](U at, U value) { put(l.tables + at * sizeof(U), value); };
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
-  for (U i = 0; i < l.codes.size(); ++i) put(l.tables + (kTables + 4 * i) * sizeof(U), l.codes[i]);
+  for (U i = 0; i < l.codes.size(); ++i) {
+    Code code = l.codes[i];
+    if (changes_in(*c.nodes.front()) || through(*c.nodes.front()) || tiles) code.reads &= ~eval::kAffineShares;
+    if (!written(code.reads, false)) code.reads |= kCompact;
+    put(l.tables + (kTables + 4 * i) * sizeof(U), code);
+  }
   const bool casts = (places_of(*c.nodes.front()) & view3d::PlacesInShadow) != 0;
   const auto where = casts ? view3d::shares_where(*f.source->scene3) : std::array<U, 2>{};
   for (U i = 0; i < d.looks().size(); ++i) {
@@ -1045,7 +1055,7 @@ Bytes moved_of(gpu::PassEncoder& e, const RecordContext& c) {
   const U moved = c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
   return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + moved].slot].bytes > sizeof(U) ? e.address(moved) : 0;
 }
-enum Pipeline : U { CsAddresses, CsFind, CsCopied, CsGather, CsFitted, CsMerge, CsBends, DrawList };  // the last of `through` alone; then the shaders'
+enum Pipeline : U { CsAddresses, CsFind, CsCopied, CsGather, CsFitted, CsAffine, CsMerge, CsBends, DrawList };  // the last of `through` alone; then the shaders'
 
 void record(RecordContext& c, const Impl& im) {
   const FrameData& d = data_of(c.frame);
@@ -1164,7 +1174,7 @@ void record(RecordContext& c, const Impl& im) {
       e->dispatch(c.pipelines[CsCopied], &push, sizeof push, std::min(groups, kAcross), (groups + kAcross - 1) / kAcross);
     }
   } else if (at == Find) {
-    const U begin = U(c.chunk.begin), end = U(c.chunk.end), words = widest(d, through(node) || tiles);
+    const U begin = U(c.chunk.begin), end = U(c.chunk.end), words = widest(d, through(node) || tiles || changes_in(node));
     e->bump({c.uses.back().at(0), 0, l.point_room, U(most_blocks(words, lit(node))), 0, gpu::BumpForm::Guarded});
     const bool listed = through(node) || tiled(node);
     const U first = listed ? 3 : 6;  // the addresses, after the pool, the slabs and the view's surfaces
@@ -1267,7 +1277,8 @@ void record(RecordContext& c, const Impl& im) {
       for (std::size_t k = 0; k < l.codes.size(); ++k)
         for (U slab = l.codes[k].slabs; (l.codes[k].reads & kPainted) && slab < (k + 1 < l.codes.size() ? l.codes[k + 1].slabs : l.slab_count); ++slab) {
           push.slab = slabs + slab * sizeof(Slab), push.runs = work + l.runs + (l.codes[k].runs + ((slab - l.codes[k].slabs) << l.codes[k].shift)) * sizeof(Run);
-          e->dispatchIndirect(c.pipelines[CsGather], &push, sizeof push, c.uses[1][0], slab * sizeof(Slab));
+          const bool direct = !written(l.codes[k].reads, through(node) || tiles || changes_in(node));
+          e->dispatchIndirect(c.pipelines[direct ? CsAffine : CsGather], &push, sizeof push, c.uses[1][0], slab * sizeof(Slab));
         }
     }
   } else if (at == Bend) {
@@ -1305,7 +1316,7 @@ void record(RecordContext& c, const Impl& im) {
       const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count ? 0 : address_of(SlotRef::own(Asked));
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
       found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.asking = asking_of(im, of.reads);
-      if ((of.reads & kPainted) && written(of.reads, through(node) || tiles)) found.asking |= 1u << 31;  // kWrittenPoint
+      if ((of.reads & kPainted) && written(of.reads, through(node) || tiles || changes_in(node))) found.asking |= 1u << 31;  // kWrittenPoint
       e->dispatchIndirect(pipeline, &found, sizeof found, c.uses[2][0], record);
     }
   }
@@ -1496,7 +1507,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
                    gpu::ComputePipelineDesc{x.modules[2], tiles ? "csTileCopies" : "csCopiedMaterials", "materials.copies"}};
     const auto gathers = tiles ? view3d::shaders::gather_tiles() : listed ? view3d::shaders::gather_through() : view3d::shaders::gather_painted();
     x.modules.push_back(gathers);
-    for (const char* entry : {"csGather", "csFitted"}) x.pipelines.push_back(gpu::ComputePipelineDesc{gathers, entry, std::string("materials.") + entry});
+    for (const char* entry : {"csGather", "csFitted", listed || tiles ? "csGather" : "csAffine"}) x.pipelines.push_back(gpu::ComputePipelineDesc{gathers, entry, std::string("materials.") + entry});
     x.modules.push_back(tiles ? view3d::shaders::merge_tiles() : listed ? view3d::shaders::merge_through() : view3d::shaders::merge_places());
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csMerge", "materials.places"});
     x.modules.push_back(view3d::shaders::bends());

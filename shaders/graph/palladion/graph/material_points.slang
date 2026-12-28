@@ -369,6 +369,7 @@ static const uint kArrivingParts = 0x7fu << 16, kOfTwoWords = kUsesTogether | kU
 uint wordsOf(uint parts) { return countbits(parts & kArrivingParts) + countbits(parts & kOfTwoWords); }
 // In a painted kernel's asking word: the point was written out (fragments, crowd tiles and stated places).
 public static const uint kWrittenPoint = 1u << 31;
+public static const uint kAffineShares = 1u << 26;  // a proof by the compiler, cleared by the engine for written points
 public static const uint kPaintedHead = 2u;  // materialPlace and look; bends.slang reads the look in either layout
 public static const uint kNextWord = 0u;
 // Not under what is written there before the light is: a painted surface's ask (painted_asks.slang), and a place behind it.

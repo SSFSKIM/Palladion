@@ -19,9 +19,6 @@ import palladion.gpu.push;
 #include "lamps_of.slang"
 #include "painted_points.slang"
 #include "painted_asks.slang"
-#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
-#include "found_point.slang"
-#endif
 #ifdef VIEW_THROUGH
 #include "through_surface.slang"
 #endif
@@ -45,37 +42,15 @@ struct Gather {
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
-uint headWords(uint told) {
-#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
-    if ((told & kStatesPlace) == 0u) return kPaintedHead;
-#endif
-    return materialPointWords(told & 255u);
-}
-
 // Whether it needs a fit, where `Longer` is false.
 bool gathered<let Longer : bool>(uint* from) {
     MaterialLook look = g.looks[from[1] & 0x7fffffffu];
     const uint told = codeReads(g.tables, look.code), reads = told & 255u, lamps = told >> 8 & 15u;
-    const uint head = headWords(told);
-    uint* to = from + head;
-    Lit* lit = litOf(g.shaded);
-    PaintedAsk ask = readPaintedAsk(head == kPaintedHead ? from : to);
-    MaterialPoint at;
-#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
-    const Surface s = surfaceAt(lit->surfaces, ask.pixel, ask.surface);
-    if (head == kPaintedHead) {
-        ask.place = kNoPlace;
-        const Chunk chunk = chunkOf(g.shaded, s.triangle);
-        const uint draw = g.tables[kTables + 4u * g.tables[0] + chunk.draw] - 1u;
-        ImageHead* of = (ImageHead*)(g.tables + g.tables[2]) + draw;
-        const uint moved = movedWord(lit->moved, uint2(pictureSize()), s, ask.pixel);
-        // Light only needs the normal and footprint; mesh attributes are the author's kernel's.
-        at = pointOf(g.shaded, chunk, of, s, surfacePoint(lit->camera, ask.pixel, s), ask.pixel, 0u, moved);
-        at = completed(heldPoint(at, 0u, g.view->none), *g.view, look);
-    } else
-#endif
-        at = readMaterialPoint(from, reads, g.view, look);
+    uint* to = from + materialPointWords(reads);
+    const PaintedAsk ask = readPaintedAsk(to);
+    MaterialPoint at = readMaterialPoint(from, reads, g.view, look);
     at.position -= g.view->scene;
+    Lit* lit = litOf(g.shaded);
     const uint place = placeNumber((PlacesHead*)g.placed.places, ask.place);
     LitSpot spot;
     if (place == kNoPlace) spot = spotOf(at.position, at.normal);
@@ -100,6 +75,7 @@ bool gathered<let Longer : bool>(uint* from) {
     const Arriving light = throughArriving<Longer>(ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
     uint next = 0u;
 #else
+    const Surface s = surfaceAt(lit->surfaces, ask.pixel, ask.surface);
     if (Longer) varied = variedAt(lit, (ShareChanges*)g.changes, ask.pixel, s, spot);
     else fits = changes((ShareChanges*)g.changes, ask.pixel, s);
     Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
@@ -118,13 +94,12 @@ void csGather(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const MaterialRun run = g.runs[n];
     if (i >= writtenIn(run)) return;
     const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code);
-    const uint head = headWords(told);
-    const uint at = run.first + i * (head + arrivingWords(told));
-    // Only a written point overlays its ask with the answer. Keep that ask for the second time.
-    uint* to = g.points + at + (head == kPaintedHead ? 0u : head);
+    const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told));
+    // The ask lies where the answer goes: it is kept for the second time.
+    uint* to = g.points + at + materialPointWords(told & 255u);
     const uint ask[kAskWords] = { to[0], to[1] };
     if (!gathered<false>(g.points + at)) return;
-    if (head != kPaintedHead) for (uint k = 0u; k < kAskWords; ++k) to[k] = ask[k];
+    for (uint k = 0u; k < kAskWords; ++k) to[k] = ask[k];
     const uint place = g.fit->runs.add(1u);
     g.fits[place] = at;
     if ((place & 4095u) == 0u) g.fit->y.add(1u);  // 64 groups to a row
@@ -136,3 +111,41 @@ void csFitted(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const uint n = 64u * (group.x + 64u * group.y) + i;
     if (n < g.fit->runs.load()) gathered<true>(g.points + g.fits[n]);
 }
+
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
+#include "found_point.slang"
+
+// A shader which only sums the lamps and matte light needs no fit, lobes or normal derivatives. Whole tiles
+// bring just the first pixel. Leave each place beside its answer for the package kernel, including its repeats.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAffine(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
+    const uint n = group.x + 64u * group.y;
+    if (n >= g.slab->runs.load()) return;
+    const MaterialRun run = g.runs[n];
+    if (i >= writtenIn(run)) return;
+    const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u]].code);
+    const uint lamps = told >> 8 & 15u;
+    uint* from = g.points + (run.first + i * (kPaintedHead + arrivingWords(told)));
+    const bool fills = (run.count & kFills) != 0u;
+    const uint place = fills ? g.points[run.first] + (i & 7u) + (i >> 3 << 15) : from[0];
+    const int2 p = int2(place & 32767u, place >> 15 & 32767u);
+    Lit* lit = litOf(g.shaded);
+    const Surface s = surfaceAt(lit->surfaces, p, place >> 30);
+    const Chunk chunk = chunkOf(g.shaded, s.triangle);
+    const uint draw = g.tables[kTables + 4u * g.tables[0] + chunk.draw] - 1u;
+    const uint look = isCopy(g.shaded, s.triangle) ? g.tables[4] + chunk.place : draw;
+    if (fills && i != 0u) from[0] = place, from[1] = look;
+    ImageHead* of = (ImageHead*)(g.tables + g.tables[2]) + draw;
+    const uint moved = movedWord(lit->moved, uint2(pictureSize()), s, p);
+    MaterialPoint at = pointOf(g.shaded, chunk, of, s, surfacePoint(lit->camera, p, s), p, 0u, moved);
+    at.normal = heldPoint(at, 0u, g.view->none).normal;
+    at.position = (at.position + g.view->scene) - g.view->scene;
+    const uint uses = (told & (kUsesAround | kUsesRest | kUsesUnshaded | (15u << 8))) | kAffineShares;
+    bool fits = false;
+    Varied varied = variesNot();
+    uint* to = from + kPaintedHead;
+    const Arriving light = arrivingAt<false>(lit, p, s, at, spotOf(at.position, at.normal), uses, g.looks[look].lamps, to, lamps, varied, fits);
+    writeArriving(to, uses, light, 0u);
+}
+#endif

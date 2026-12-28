@@ -32,7 +32,7 @@ struct Code {
     uint runs;   // its first, from the first of all
     uint slabs;  // likewise
 };
-static const uint kPainted = 1u << 31;
+static const uint kPainted = 1u << 31, kCompact = 1u << 30;
 struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // an indirect dispatch's three words, and how many runs it has
 struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
@@ -147,7 +147,9 @@ void addRun(Code c, uint mine, MaterialRun r) {
 
 #if defined(VIEW_PAINTED) && !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
 void writeHead(uint* to, int2 p, uint k, uint look) {
-    const uint triangle = k == 0u ? g.s.Load(int3(p, 0)).y : g.rest[g.more.Load(int3(p, 0)) + k - 1u].w;
+    uint triangle;
+    if (k == 0u) triangle = g.s.Load(int3(p, 0)).y;
+    else triangle = g.rest[g.more.Load(int3(p, 0)) + k - 1u].w;
     to[0] = materialPlace(p, k);
     to[1] = isCopy(SHADED, triangle) ? g.tables[4] + chunkOf(SHADED, triangle).place : look - 1u;
 }
@@ -205,19 +207,17 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             return;
         }
 #ifdef VIEW_PAINTED
-        if ((c.reads & kStatesPlace) == 0u) {
+        if ((c.reads & kCompact) != 0u) {
             // No masks, scans or list traffic on a whole tile. One 64-point run occupies an exact number of blocks.
             const uint words = kPaintedHead + arrivingWords(c.reads);
             if (i == 0u) {
                 const uint block = bumpTakeGuarded(g.pool, words);
-                gPool = bumpRefused(block) ? kNone : block * kBlockWords;
-                if (gPool != kNone) {
-                    const MaterialRun r = { gPool, kRunPoints | kFills };
+                if (!bumpRefused(block)) {
+                    const MaterialRun r = { block * kBlockWords, kRunPoints | kFills };
+                    writeHead(g.points + r.first, p, 0u, look[0]);  // the other 63 places follow from this one
                     addRun(c, one, r);
                 }
             }
-            GroupMemoryBarrierWithGroupSync();
-            if (gPool != kNone) writeHead(g.points + gPool + i * words, p, 0u, look[0]);
             return;
         }
 #endif
@@ -242,7 +242,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         const uint reads = c.reads & 255u;
 #ifdef VIEW_PAINTED
         const bool painted = (c.reads & kPainted) != 0u;
-        const uint own = kThrough || (c.reads & kStatesPlace) != 0u ? materialPointWords(reads) : kPaintedHead, words = painted ? own + arrivingWords(c.reads) : kThrough ? kThroughWords : 1u;
+        const uint own = (c.reads & kCompact) == 0u ? materialPointWords(reads) : kPaintedHead, words = painted ? own + arrivingWords(c.reads) : kThrough ? kThroughWords : 1u;
 #else
         const bool painted = false;
         const uint words = 1u;

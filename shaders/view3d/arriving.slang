@@ -238,7 +238,8 @@ struct Fit {
 // Without `Longer`: what is kept alone, and whether it has to be fitted, in `fits`.
 Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, K kept, uint rings, float grain, inout bool fits) {
     const float here = kept.at(p, s);
-    if (near.raw || kept.alike(p, near.last, here)) return Amount(here);  // all or nothing, as nearly everywhere, whatever surface it is
+    if (near.raw) return Amount(here);
+    if (kept.alike(p, near.last, here)) return Amount(here);  // all or nothing, as nearly everywhere, whatever surface it is
     fits = true;
     if (!Longer) return Amount(here);
     if (!near.found) near.found = true, near.plane = planeOf(lit->camera, p, s);
