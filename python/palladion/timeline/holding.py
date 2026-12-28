@@ -9,8 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from palladion.animation.attach import holder, tops
+from palladion.mobject.values import is_expr
 
+from .led import above
 from .members import _said, each, which
+from .named_order import is_flat
 
 
 @dataclass(eq=False, slots=True)
@@ -66,4 +69,14 @@ def after(held: list[tuple], changes: list) -> list[After]:
     return out
 
 
-__all__ = ["After", "after"]
+def in_space(nodes) -> bool:
+    """Whether how far one of `nodes` lies in depth is seen: of a solid, and of what is drawn in something that leaves the picture's plane.
+    What goes along with a flat shape of the picture has no part in a z that only the shape's points say."""
+    def leaves(n) -> bool:
+        z, (qx, qy, *_) = n.base("translation")[2], n.base("rotation")
+        return any(is_expr(v) or abs(v) > 1e-12 for v in (z, qx, qy))
+
+    return any(not is_flat(n) or any(map(leaves, (x for x in above(n) if "rotation" in x.property_names().values()))) for n in nodes)
+
+
+__all__ = ["After", "after", "in_space"]
