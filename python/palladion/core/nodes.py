@@ -245,6 +245,9 @@ class Tracked:
     def __int__(self): self._raise("int()")
 
 
+SAID_PLACES = [False]  # whether this process has made a live read of a place in the scene (`mobject.inside`)
+
+
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
@@ -1011,6 +1014,7 @@ class Node:
         the local transforms below `frame` down to this node (package.fbs Read.frame)."""
         if not 0 <= element < 16:
             raise ValueError("a world transform has 16 elements")
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
     def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None,
@@ -1021,6 +1025,7 @@ class Node:
         value of its `choice` shows, and of the node alone."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame, drawing))
 
     def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
@@ -1562,6 +1567,7 @@ class _Path2D(_Shape):
     dash_offset = Prop(P.DashOffset, 1)
     choice = Prop(P.Choice, 1)  # of a node with several drawings (`PathSwitch`, `draw`): which it shows, from 1
     drawings: tuple = ()  # outlines captured in the build, after its own (`draw`)
+    switched = False  # whether its `choice` says when it draws its own one (1) and when nothing (0), though it has no other
     NAMES = ("fill_paint", "stroke_paint", "rest", "edge")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None

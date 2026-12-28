@@ -11,6 +11,9 @@
 //    memory host-visible, host-coherent and preferably cached (HOST_COHERENT: no flush or invalidate; the checker's V7
 //    takes it as given), staging host-visible and coherent. The backend keeps nothing back: the core's pools recycle
 //    memory (the frame pool, the staging pool), and only its reclaim step frees.
+//    Where the driver lets memory come to an address of our choice, it all lies in the middle of a wide range of addresses
+//    that has empty buffers everywhere else, so that a wrong index finds nothing instead of holding the card (Moat;
+//    PALLADION_GPU_MOAT=0 leaves it out, to measure it).
 //  * Textures. Optimal tiling, always in VK_IMAGE_LAYOUT_GENERAL (residue 12): an image is created in UNDEFINED and
 //    moved to GENERAL by an image barrier at the head of the first submission after its creation (its contents are dead
 //    then: rule 3), and never changes layout again; one in the queue's memory instead leaves UNDEFINED in every recording
@@ -54,6 +57,7 @@
 #include <array>
 #include <chrono>
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -61,6 +65,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <list>
 #include <map>
 #include <mutex>
 #include <set>
@@ -429,12 +434,29 @@ struct VkStructure {
 };
 class VkBackend;
 
+// A part of the process's addresses in which nothing is unmapped: the memory of buffers lies in the middle of it, and the rest is
+// buffers that no memory is bound to, where a read gives 0 and a write is dropped (residencyNonResidentStrict). On an NVIDIA GPU an
+// address outside of any is no error of its own: it holds the card, and every process on it, for seconds, and ends the one that
+// asked (Xid 109). A kernel that goes by a wrong index stays inside this part instead (DeviceFacts::strayReach).
+//
+// Memory comes to a place of our choice as a capture's replay asks for one, so it is what it would be anywhere, mapped or not. The
+// empty buffer that covers the place goes just before and what is left of it comes back just after: for that long, some tenths of a
+// millisecond, a stray access there is as bad as ever. Beside the middle the empty ones stay.
+struct Moat {
+    uint64_t from = 0, to = 0;                               // the middle
+    // The middle's that no memory lies in: address -> bytes, and the buffer that covers them, or none where the driver refused it.
+    std::map<uint64_t, std::pair<uint64_t, VkBuffer>> empty;
+    static inline std::mutex m;  // of `empty`, and of who makes or frees memory in the middle; the process's, as its addresses are
+    std::vector<VkBuffer> beside;
+};
+
 struct VkBuf {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* map = nullptr;
     uint64_t size = 0, address = 0;
     uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
+    uint64_t placeAt = 0, placeBytes = 0;  // of the moat's middle; 0: elsewhere
     MemKind kind = MemKind::Scratch;
     bool images = false;  // an arena of MemKind::Textures: memory only, in `pieces`
     // Such an arena's memories, each of `pieceBytes` but the last: one, or with a border no texture may lie across
@@ -444,10 +466,23 @@ struct VkBuf {
     uint64_t pieceBytes = 0;
 };
 
+// Memory that products' textures lie in side by side. The driver takes a third of a millisecond to allocate and as long to
+// free, whatever the size, and one at a time for the whole process (an L4), and a film with a lens makes a handful of
+// textures a frame. A block goes back with the last of its textures, so nothing is held for later.
+struct TexBlock {
+    static constexpr uint64_t kBytes = 32ull << 20, kLargest = kBytes / 4;  // larger textures have memory of their own
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint32_t type = 0;
+    uint64_t left = kBytes;
+    std::map<uint64_t, uint64_t> gaps{{0, kBytes}};  // from where, how many bytes
+};
+
 struct VkTex {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory own = VK_NULL_HANDLE;    // a texture of its own memory
-    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, or its arena's
+    TexBlock* block = nullptr;              // or of a share of this one's:
+    uint64_t at = 0, bytes = 0;             // from where, how much
+    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, its block's, or its arena's
     VkImageView view = VK_NULL_HANDLE;      // every level and layer
     std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
     uint32_t sampledSlot = 0, storageSlot = 0;
@@ -503,6 +538,7 @@ public:
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void cull(CullFaces) override;
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void buildBottom(std::span<const BottomView>) override;
     void buildTop(const TopView&) override;
@@ -736,6 +772,12 @@ public:
         if (said && !cacheDir.empty()) ++(hit ? cacheHits : cacheMisses), offeredMisses += !hit && k.offered();
     }
     RayCalls ray;
+    Moat moat;
+    VkBuffer emptyAt(uint64_t at, uint64_t bytes, uint64_t* got = nullptr);  // at: 0 for where the driver likes
+    void coverPlace(uint64_t from, uint64_t to);                             // these three under moat.m
+    uint64_t takePlace(uint64_t bytes);
+    void givePlace(uint64_t at, uint64_t bytes);
+    void openMoat(uint64_t held, uint64_t largest);
     double tsPeriod = 1.0;
     bool validation = false;
     bool guard = false;                      // DeviceOptions::guard: exact buffers, a gap past each (makeBuffer)
@@ -755,7 +797,13 @@ private:
     void destroyBuffer(VkBuf&);
     uint32_t takeSlot();
     void writeSlot(uint32_t slot, VkDescriptorType, VkImageView);
-    bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t);
+    bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t, bool shares = false);
+    bool takeShare(const VkMemoryRequirements&, uint32_t type, VkTex& t);
+    void giveShare(VkTex& t);  // its image is destroyed
+    std::mutex footprintsM;    // no other lock is taken under it
+    std::map<std::array<uint32_t, 7>, TextureFootprint> footprints;
+    std::mutex blocksM;        // no other lock is taken under it
+    std::list<TexBlock> blocks;
     // A texture makeTexture made and then refused (its view, or the table full): undone at once, or, when the caller
     // holds a lock of the layer's (a placement inside the core's record), kept and undone at the backend's next free or
     // at the close: no driver call is made under a layer lock that need not be, and its image goes before any memory
@@ -1374,6 +1422,12 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     qci.queueFamilyIndex = family;
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
+    // Not where a test looks for what it forgives. The variable is there to measure it.
+    const char* const moatAsked = std::getenv("PALLADION_GPU_MOAT");
+    const bool moated = !guard && F.executor == Executor::Hardware && !(moatAsked && std::string_view(moatAsked) == "0") &&
+                        have.f12.bufferDeviceAddressCaptureReplay && have.f2.features.sparseBinding && have.f2.features.sparseResidencyBuffer &&
+                        props.sparseProperties.residencyNonResidentStrict;
+    if (moated) want.f12.bufferDeviceAddressCaptureReplay = want.f2.features.sparseBinding = want.f2.features.sparseResidencyBuffer = VK_TRUE;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &want.f2;
     dci.queueCreateInfoCount = 1;
@@ -1402,6 +1456,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
             if (x.idName == "UNASSIGNED-GPU-Assisted-Validation") return fail("DeviceOptions::guard: " + x.text);
     }
     vkGetDeviceQueue(dev, family, 0, &queue);
+    if (moated) openMoat(localHeap, p13.maxBufferSize);
     if (exportFacts_.surfaces) {
         getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
         if (!getMemoryFd) return fail("no vkGetMemoryFdKHR on a device that exports memory");
@@ -1566,6 +1621,8 @@ VkBackend::~VkBackend() {
     }
     for (auto& [id, t] : textures) destroyTexture(*t);
     for (auto& [id, b] : buffers) destroyBuffer(b);
+    for (const auto& [at, x] : moat.empty) vkDestroyBuffer(dev, x.second, nullptr);
+    for (VkBuffer x : moat.beside) vkDestroyBuffer(dev, x, nullptr);
     vkDestroyPipelineCache(dev, cache, nullptr);
     vkDestroySemaphore(dev, timeline, nullptr);
     vkDestroyPipelineLayout(dev, layout, nullptr);
@@ -1638,6 +1695,93 @@ uint32_t VkBackend::bufferType(MemKind kind, uint32_t bits) const {
 
 constexpr uint64_t kGuardGap = uint64_t(64) << 10;
 
+constexpr uint64_t kPlace = uint64_t(64) << 10;  // a place is whole ones of these, as what an NVIDIA GPU maps is
+constexpr uint64_t kPage = uint64_t(2) << 20;    // its largest page: memory of one or more begins at one
+
+// A buffer without memory at these addresses. None where the driver gives none, or others.
+VkBuffer VkBackend::emptyAt(uint64_t at, uint64_t bytes, uint64_t* got) {
+    VkBufferOpaqueCaptureAddressCreateInfo place{VK_STRUCTURE_TYPE_BUFFER_OPAQUE_CAPTURE_ADDRESS_CREATE_INFO};
+    place.opaqueCaptureAddress = at;
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.pNext = &place;
+    bci.flags = VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT;
+    bci.size = bytes, bci.usage = kBufferUsage, bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VkBuffer out = VK_NULL_HANDLE;
+    if (vkCreateBuffer(dev, &bci, nullptr, &out) != VK_SUCCESS) return VK_NULL_HANDLE;
+    VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    ai.buffer = out;
+    const uint64_t is = vkGetBufferDeviceAddress(dev, &ai);
+    if (got) *got = is;
+    if (is && (!at || is == at)) return out;
+    vkDestroyBuffer(dev, out, nullptr);
+    return VK_NULL_HANDLE;
+}
+
+// Empty from one address to the other. Where the driver says no, a stray access there is what it was without any of this, until a
+// place beside is taken or given back.
+void VkBackend::coverPlace(uint64_t from, uint64_t to) {
+    if (from >= to) return;
+    const VkBuffer b = emptyAt(from, to - from);
+    moat.empty[from] = {to - from, b};
+    if (!b)
+        std::fprintf(stderr, "palladion gpu: %llu KiB at 0x%llx stay uncovered beside a buffer's memory\n", (unsigned long long)(to - from) >> 10,
+                     (unsigned long long)from);
+}
+
+// An address for so many bytes, uncovered: the first there is. 0 where there is none.
+uint64_t VkBackend::takePlace(uint64_t bytes) {
+    const uint64_t align = bytes < kPage ? kPlace : kPage;
+    for (const auto& [at, hole] : moat.empty) {
+        const uint64_t place = (at + align - 1) / align * align, end = at + hole.first;
+        if (place + bytes > end) continue;
+        const uint64_t from = at;
+        vkDestroyBuffer(dev, hole.second, nullptr), moat.empty.erase(from);
+        coverPlace(from, place), coverPlace(place + bytes, end);
+        return place;
+    }
+    return 0;
+}
+
+// Its memory is gone: empty again, and one with what is empty beside it.
+void VkBackend::givePlace(uint64_t at, uint64_t bytes) {
+    uint64_t from = at, to = at + bytes;
+    const auto join = [&](auto it) { vkDestroyBuffer(dev, it->second.second, nullptr), moat.empty.erase(it); };
+    if (const auto after = moat.empty.find(to); after != moat.empty.end()) to += after->second.first, join(after);
+    if (auto before = moat.empty.lower_bound(at); before != moat.empty.begin())
+        if (--before; before->first + before->second.first == at) from = before->first, join(before);
+    coverPlace(from, to);
+}
+
+// `held`: the card's memory. `largest`: the device's largest buffer. Leaves the device as one without where the driver has no room
+// for it, as beside another device of this process.
+void VkBackend::openMoat(uint64_t held, uint64_t largest) {
+    // The part of its addresses that a driver has for replay is its own secret, so it is asked for the largest piece it gives, and
+    // then for the pieces below that.
+    const std::lock_guard<std::mutex> l(moat.m);
+    std::vector<VkBuffer> found;
+    uint64_t low = 0, high = 0, piece = std::bit_floor(std::min<uint64_t>(props.limits.sparseAddressSpaceSize / 16, largest));
+    for (; !low && piece >= uint64_t(1) << 33; piece /= 2)
+        if (const VkBuffer b = emptyAt(0, piece, &low)) found.push_back(b), high = low + piece;
+        else low = 0;
+    for (; low && piece >= uint64_t(1) << 30; piece /= 2)
+        if (const VkBuffer b = low > piece ? emptyAt(low - piece, piece) : VK_NULL_HANDLE) found.push_back(b), low -= piece;
+    for (VkBuffer b : found) vkDestroyBuffer(dev, b, nullptr);
+    // The middle has room for all of the card's memory, for some of the machine's, and for what places leave between them.
+    const uint64_t middle = (held + (uint64_t(8) << 30)) / kPage * kPage;
+    if (high < low + 2 * middle) return;
+    const uint64_t reach = (high - low - middle) / 2;
+    moat.from = (low + reach) / kPage * kPage, moat.to = moat.from + middle;
+    for (const auto& [from, to] : {std::pair{low, moat.from}, std::pair{moat.to, high}})
+        if (const VkBuffer b = emptyAt(from, to - from)) moat.beside.push_back(b);
+    if (moat.beside.size() == 2) coverPlace(moat.from, moat.to);
+    if (!moat.empty.empty() && moat.empty.begin()->second.second) {
+        facts_.strayReach = std::min(moat.from - low, high - moat.to);
+        return;
+    }
+    for (VkBuffer b : moat.beside) vkDestroyBuffer(dev, b, nullptr);
+    moat.beside.clear(), moat.empty.clear();
+}
+
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     const uint64_t size = guard && kind != MemKind::Textures ? bytes : std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
@@ -1698,7 +1842,30 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     if (guard && !exported) mai.allocationSize += kGuardGap;
     mai.memoryTypeIndex = type;
     countDriver(DriverOp::Made, DriverClass::Memory);
-    if (vkAllocateMemory(dev, &mai, nullptr, &out.memory) != VK_SUCCESS) {
+    const auto allocated = [&] {
+        if (facts_.strayReach && !exported) {
+            VkMemoryOpaqueCaptureAddressAllocateInfo place{VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO};
+            VkMemoryAllocateFlagsInfo there = fi;
+            there.flags |= VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT, there.pNext = &place;
+            VkMemoryAllocateInfo whole = mai;
+            whole.pNext = &there, whole.allocationSize = (mai.allocationSize + kPlace - 1) / kPlace * kPlace;
+            std::lock_guard<std::mutex> l(moat.m);
+            place.opaqueCaptureAddress = takePlace(whole.allocationSize);
+            if (place.opaqueCaptureAddress) {
+                const VkResult r = vkAllocateMemory(dev, &whole, nullptr, &out.memory);
+                if (r == VK_SUCCESS) {
+                    out.placeAt = place.opaqueCaptureAddress, out.placeBytes = whole.allocationSize;
+                    return true;
+                }
+                givePlace(place.opaqueCaptureAddress, whole.allocationSize);
+                if (r != VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS) return false;
+            }
+            std::fprintf(stderr, "palladion gpu: %llu KiB of a buffer lie outside the moat: %s\n", (unsigned long long)whole.allocationSize >> 10,
+                         place.opaqueCaptureAddress ? "the driver refused the place" : "it is full");
+        }
+        return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
+    };
+    if (!allocated()) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
         return false;
@@ -1708,6 +1875,9 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     ai.buffer = out.buffer;
     out.address = vkGetBufferDeviceAddress(dev, &ai);
+    if (out.placeBytes && out.address != out.placeAt)
+        std::fprintf(stderr, "palladion gpu: a buffer lies at 0x%llx, not at its place 0x%llx\n", (unsigned long long)out.address,
+                     (unsigned long long)out.placeAt);
     // What gpu.h ("Rays", Buffers) says of every slot and component rests on it: a build's scratch and its instances'
     // records are aligned by their addresses, and a slot's place is aligned in its buffer.
     // Memory of its own starts at a page on every driver met, so another answer is a driver to look at.
@@ -1731,7 +1901,12 @@ void VkBackend::destroyBuffer(VkBuf& b) {
                 uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE) + b.pieces.size());
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
-    if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
+    if (b.placeBytes) {
+        std::lock_guard<std::mutex> l(moat.m);
+        vkFreeMemory(dev, b.memory, nullptr), givePlace(b.placeAt, b.placeBytes);
+    } else if (b.memory) {
+        vkFreeMemory(dev, b.memory, nullptr);
+    }
     for (VkDeviceMemory piece : b.pieces) vkFreeMemory(dev, piece, nullptr);
     b = {};
 }
@@ -1900,28 +2075,88 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
 }
 
 // Without `m`: the driver's calls; tableM for the table, `m` for the image's first-use list.
-bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t) {
+bool VkBackend::takeShare(const VkMemoryRequirements& req, uint32_t type, VkTex& t) {
+    if (type == ~0u || req.size > TexBlock::kLargest) return false;
+    HeldMessages held(*this);  // raised after blocksM is let go
+    std::lock_guard<std::mutex> l(blocksM);
+    const auto from = [&](TexBlock& b) {
+        for (auto it = b.gaps.begin(); b.type == type && it != b.gaps.end(); ++it) {
+            const auto [start, bytes] = *it;
+            const uint64_t at = (start + req.alignment - 1) / req.alignment * req.alignment;
+            if (at + req.size > start + bytes) continue;
+            b.gaps.erase(it);
+            if (at > start) b.gaps[start] = at - start;
+            if (at + req.size < start + bytes) b.gaps[at + req.size] = start + bytes - (at + req.size);
+            b.left -= req.size;
+            t.block = &b, t.at = at, t.bytes = req.size;
+            return true;
+        }
+        return false;
+    };
+    for (TexBlock& b : blocks)  // the oldest first, so that the younger ones empty
+        if (from(b)) return true;
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.allocationSize = TexBlock::kBytes;
+    mai.memoryTypeIndex = type;
+    TexBlock made;
+    made.type = type;
+    countDriver(DriverOp::Made, DriverClass::Memory);
+    if (vkAllocateMemory(dev, &mai, nullptr, &made.memory) != VK_SUCCESS) return false;  // one of its own may still fit
+    return from(blocks.emplace_back(std::move(made)));
+}
+
+void VkBackend::giveShare(VkTex& t) {
+    TexBlock* const b = std::exchange(t.block, nullptr);
+    if (!b) return;
+    VkDeviceMemory empty = VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> l(blocksM);
+        const auto it = b->gaps.emplace(t.at, t.bytes).first;
+        b->left += t.bytes;
+        if (const auto next = std::next(it); next != b->gaps.end() && it->first + it->second == next->first) it->second += next->second, b->gaps.erase(next);
+        if (it != b->gaps.begin())
+            if (const auto last = std::prev(it); last->first + last->second == it->first) last->second += it->second, b->gaps.erase(it);
+        if (b->left == TexBlock::kBytes) empty = b->memory, blocks.remove_if([&](const TexBlock& x) { return &x == b; });
+    }
+    if (!empty) return;
+    countDriver(DriverOp::Released, DriverClass::Memory);
+    vkFreeMemory(dev, empty, nullptr);
+}
+
+bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t, bool shares) {
     t.desc = d;
     VkImageCreateInfo ci = imageInfo(d);
     countDriver(DriverOp::Made, DriverClass::Texture);
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
-        vkBindImageMemory(dev, t.image, mem, offset);
         t.bound = mem;
     } else {
-        VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(dev, t.image, &req);
-        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        VkMemoryDedicatedRequirements alone{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+        VkMemoryRequirements2 req2{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &alone};
+        const VkImageMemoryRequirementsInfo2 which{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, t.image};
+        vkGetImageMemoryRequirements2(dev, &which, &req2);
+        const VkMemoryRequirements& req = req2.memoryRequirements;
+        const bool wantsOwn = alone.requiresDedicatedAllocation || alone.prefersDedicatedAllocation;
+        shares = shares && !wantsOwn;
+        const VkMemoryDedicatedAllocateInfo forIt{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, t.image, VK_NULL_HANDLE};
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, wantsOwn ? &forIt : nullptr};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
-        countDriver(DriverOp::Made, DriverClass::Memory);
-        if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
-            vkDestroyImage(dev, t.image, nullptr);
-            t.image = VK_NULL_HANDLE;
-            return false;
+        if (!shares || !takeShare(req, mai.memoryTypeIndex, t)) {
+            countDriver(DriverOp::Made, DriverClass::Memory);
+            if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
+                vkDestroyImage(dev, t.image, nullptr);
+                t.image = VK_NULL_HANDLE;
+                return false;
+            }
         }
-        vkBindImageMemory(dev, t.image, t.own, 0);
-        t.bound = t.own;
+        t.bound = t.block ? t.block->memory : t.own;
+    }
+    if (const VkResult br = vkBindImageMemory(dev, t.image, t.bound, mem ? offset : t.at); br != VK_SUCCESS) {
+        if (br == VK_ERROR_DEVICE_LOST) lostOnError(br, 0, "binding a texture's memory failed");
+        noteRefusal(std::string("its memory (vkBindImageMemory returned ") + vkResultName(br) + ")", outOfMemory(br));
+        undoMade(t);
+        return false;
     }
     // The whole-image view the descriptors name, made only for a usage that has one: a view of an image whose usage
     // allows none (a copy-only texture) is invalid (VUID-VkImageViewCreateInfo-image-04441). Attachments have their
@@ -1985,6 +2220,7 @@ void VkBackend::undoMade(VkTex& t) {
     if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
     vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
     if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+    giveShare(t);
     t.bound = VK_NULL_HANDLE;
 }
 
@@ -2029,6 +2265,7 @@ void VkBackend::destroyTexture(VkTex& t) {
     }
     if (t.image) vkDestroyImage(dev, t.image, nullptr);
     if (t.own) vkFreeMemory(dev, t.own, nullptr);
+    giveShare(t);
     t = {};
 }
 
@@ -2036,12 +2273,18 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     // A multisampled description the facts deny never reaches the driver (it is invalid usage there): its plain bytes,
     // and the recording that binds it is refused by name (msaaRefusal).
     if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
+    // Asked once of each description: the core asks for every texture of every frame, which with a hundred of them took the
+    // driver milliseconds.
+    HeldMessages held(*this);  // raised after footprintsM is let go
+    std::lock_guard<std::mutex> l(footprintsM);
+    const auto [known, isNew] = footprints.try_emplace({uint32_t(d.format), d.width, d.height, d.layers, d.levels, d.samples, d.usage});
+    if (!isNew) return known->second;
     const VkImageCreateInfo ci = imageInfo(placedDesc(d));
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;
     VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
     vkGetDeviceImageMemoryRequirements(dev, &q, &r);
-    return {r.memoryRequirements.size, r.memoryRequirements.alignment};
+    return known->second = {r.memoryRequirements.size, r.memoryRequirements.alignment};
 }
 
 // A frame's or a product's texture as its image is made: under DeviceOptions::fillLives it takes clears too.
@@ -2106,9 +2349,9 @@ Serial VkBackend::unplaceTexture(uint64_t id) {
     return 0;
 }
 
-bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
+bool VkBackend::allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
     auto t = std::make_unique<VkTex>();
-    if (!makeTexture(placedDesc(d), VK_NULL_HANDLE, 0, *t)) return false;
+    if (!makeTexture(placedDesc(d), VK_NULL_HANDLE, 0, *t, kind == MemKind::Product)) return false;
     out.id = ++nextId;
     out.texture = reinterpret_cast<uint64_t>(t.get());
     out.buffer = reinterpret_cast<uint64_t>(t->image);
@@ -2370,9 +2613,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = uint32_t(blends.size());
     cb.pAttachments = blends.data();
-    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE};
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dy.dynamicStateCount = 2;
+    dy.dynamicStateCount = uint32_t(std::size(dyn));
     dy.pDynamicStates = dyn;
     VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = uint32_t(formats.size());
@@ -2643,6 +2886,7 @@ void VkList::record(const PassOpen& po) {
             VkRect2D sc{{0, 0}, {w, h}};
             if (po.area.width) sc = {{int32_t(po.area.x), int32_t(po.area.y)}, {po.area.width, po.area.height}};
             vkCmdSetScissor(cb, 0, 1, &sc);
+            vkCmdSetCullMode(cb, VK_CULL_MODE_NONE);
             bound = VK_NULL_HANDLE;
             break;
         }
@@ -2753,6 +2997,11 @@ void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const S
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDrawIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset, 1, 16);
     mark(static_cast<VkPipe&>(p));
+}
+void VkList::cull(CullFaces faces) {
+    vkCmdSetCullMode(set.cb, faces == CullFaces::Front  ? VK_CULL_MODE_FRONT_BIT
+                             : faces == CullFaces::Back ? VK_CULL_MODE_BACK_BIT
+                                                        : VK_CULL_MODE_NONE);
 }
 // The offset is a multiple of 4 and the indices lie inside the buffer (the core's checks): VUID-vkCmdBindIndexBuffer-
 // offset-08783 and -08784. No vertex offset, first index or first instance; the pipeline has no primitive restart.
@@ -3368,7 +3617,7 @@ void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock.
     DeliveryWatch watch;
-    const auto bound = facts_.executor == Executor::Cpu ? kProcessorStallBound : guard ? kGuardedStallBound : kStallBound;
+    const auto bound = facts_.executor == Executor::Cpu ? processorStallBound() : guard ? kGuardedStallBound : kStallBound;
     const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {

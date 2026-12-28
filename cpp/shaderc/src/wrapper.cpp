@@ -177,7 +177,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
   for (std::uint32_t l = 0; l < kMostLamps; ++l)
     for (const auto& x : kLampParts) part("lamps[" + std::to_string(l) + "].", x);
   for (const auto& x : kArrivingParts) part("", x);
-  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light).packed(1.0);\n" + kAsksOpacity + "}\n";
+  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light)." + (k.before_packing ? "beforePacking()" : "packed(1.0)") + ";\n" + kAsksOpacity + "}\n";
 }
 
 constexpr const char* kSurfacePush =
@@ -202,6 +202,72 @@ std::string surface_point(const std::string& words) {
 constexpr const char* kStoresRecord =
     "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
     "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n";
+/// A painted point has one of two headers: the whole point for a place, tile, fragment, moving shadow or fitted
+/// light; otherwise the place and look. Both kernels use the same stride and resolve a compact place just once.
+std::string painted_head(const std::string& reads) {
+  return "    const bool pldWritten = (pldPush.asking & kWrittenPoint) != 0u;\n"
+         "    const uint pldHead = pldWritten ? materialPointWords(" + reads + ") : kPaintedHead;\n";
+}
+std::string painted_at(const std::string& at, const std::string& reads, const std::string& surfaces) {
+  return "        if (pldWritten) " + at + " = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"
+         "        else {\n"
+         "            const FoundPoint here = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, 0u, true, pldFrom[0], " + reads + ", " + surfaces + ";\n"
+         "            " + at + " = completed(here.at, pldPush.view[0], look, here.by), pldTo = here.target;\n"
+         "        }\n";
+}
+/// The first answers of a run's points, one each: `slab` is the slab's record, which is its own dispatch too, and `runs` begins with the slab's
+/// first. A kernel beside shipped_surface's, since a compiler doesn't undo that one's loop where it goes round once, and keeps a point's state
+/// across it: a sea took half as long again there, and a wall of carved stone three times as long. With `edges` it leaves what bends.slang
+/// looks at, where the push says where: as shipped_surface does in its first round.
+std::string first_surface(const Kernel& k, const std::string& values, const std::string& fill) {
+  const bool painted = k.point == kPainted, edges = (k.reads & kAskedOnce) == 0;
+  const std::string reads = k.type_name + "::reads", uses = std::to_string(k.told) + "u";
+  const std::string surfaces = "pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved)";
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kFoundPush +
+         (edges ? "groupshared uint gPldFirst;\ngroupshared Atomic<uint> gPldOff;\n" : "") +
+         "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" +
+         (painted ? painted_head(reads) + surface_point("pldHead + arrivingWords(" + uses + ")") + "    uint pldTo;\n" :
+          "    const uint pldRun = g.x + 64u * g.y;\n"
+          "    if (pldRun >= pldPush.slab[0].w) return;\n"
+          "    const MaterialRun run = runOf(pldPush.view, pldPush.runs, pldRun);\n"
+          "    if (i >= pointsIn(pldPush.view, run)) return;\n"
+          "    const FoundPoint pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, false, 0u, " + reads + ", " + surfaces + ";\n"
+          "    const MaterialLook look = pldPush.looks[pldFound.look];\n"
+          "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"
+          "    const uint pldTo = pldFound.target;\n"
+          "    const float3 pldInside = pldFound.light;\n") +
+         "    " + k.type_name + ".Params p;\n" + k.asked + fill +
+         "    const float pldExposure = pldPush.view[0].exposure;\n" +
+         (!painted ? "    const MaterialPoint at = completed(pldFound.at, pldPush.view[0], look, pldFound.by);\n    const Material answer = " + k.type_name + "::eval(p, at).shiningBy(pldInside);\n" :
+          "    MaterialPoint at;\n" + painted_at("at", reads, surfaces) +
+          "    const MaterialNormals normals = { at.normal, at.normalX, at.normalY };\n"
+          "    uint* pldLight = pldFrom + pldHead;\n"
+          "    Answer answer;\n"
+          "    float pldLasts = 1.0;\n"
+          "    [loop] for (uint turn = 0u; turn < 3u; ++turn) {\n"
+          "        const Answer one = " + k.type_name + "::eval(p, at, readArriving(pldLight, " + uses + ", normals, pldExposure));\n"
+          "        if (turn == 0u) answer = one;\n"
+          "        else answer = mixedAnswers(answer, one, pldLasts);\n"
+          "        const uint pldNext = pldLight[kNextWord];\n"
+          "        if (pldNext == 0u) break;\n"
+          "        pldLasts = asfloat(pldPush.points[pldNext]);\n"
+          "        pldLight = pldPush.points + (pldNext + 1u);\n"
+          "    }\n") +
+         "    const uint4 record = answer.packed(pldExposure);\n" + kStoresRecord +
+         (!edges ? "" :
+          "    if (pldPush.asked == nullptr) return;\n"
+          "    const uint pldSeen = seenWord(seenAnswer(answer, pldExposure)), pldAt = " + std::string(painted ? "run.first + i * (pldHead + arrivingWords(" + uses + "))" : "pldFound.look | kByLook") + ";\n"
+          "    if ((pldTo & kOfRest) == 0u) pldPush.asked[askedPlace(kAskedSeen, pldPush.size, pldTo)] = pldSeen;\n"
+          "    pldPush.asked[askedPlace(kAskedAt, pldPush.size, pldTo)] = pldAt + 1u;\n"
+          "    if ((run.count & kFills) == 0u) return;\n"
+          "    if (i == 0u) gPldFirst = pldSeen, gPldOff.store(0u);\n"
+          "    GroupMemoryBarrierWithGroupSync();\n"
+          "    gPldOff.max(uint(255.0 * answersApart(ofSeenWord(gPldFirst), ofSeenWord(pldSeen)) + 0.5));\n"
+          "    GroupMemoryBarrierWithGroupSync();\n"
+          "    if (i == 0u && gPldOff.load() <= kEvenOff) pldPush.asked[evenPlace(pldPush.size, pldTo)] = evenWord(gPldFirst);\n") +
+         "}\n";
+}
 /// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own
 /// dispatch too, and `runs` begins with the slab's first. The material at each point, or of a painted surface what the author's code answers
 /// to the light there, and once more for each further record that the light has where a shadow goes past in the shutter; at a second place of
@@ -217,8 +283,8 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
   const std::string answer = painted ? "Answer" : "Material";
   const auto of = [&](const char* a, const char* b) { return std::string(painted ? a : b); };
   const std::string surfaces = "pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved)";
-  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + (painted ? kSurfacePush : kFoundPush) +
-         "static const bool kPldEdges = (" + reads + " & kAskedOnce) == 0u;\n"  // and else none of what follows for them is in the kernel
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kFoundPush +
+         "static const bool kPldEdges = (" + reads + " & kAskedOnce) == 0u;\n"
          "groupshared Atomic<uint> gPldMore;\n"                  // the points of the run that all places are asked of; or whose two answers part, with
          "groupshared Atomic<uint> gPldLater;\n"                 // those from the 32nd on
          "groupshared uint4 gPldAnswers[kAgainRun * 16u];\n"    // or the points' own answers, a word each, for those who look at a second place (never a component alone: compilers write the whole vector)
@@ -245,7 +311,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    const float pldExposure = pldPush.view[0].exposure;\n"
          "    if (pldLeaves && i == 0u) gPldMore.store(0u), gPldLater.store(0u), gPldOff.store(0u);\n"
          "    uint pldAt = 0u, pldWord = 0u, pldOwn = 0u, pldTo = 0u, pldHas = ~0u, pldMine = 0u, pldMyTo = 0u;\n" +
-         of("    uint* pldFrom = pldPush.points;\n", "") +
+         (painted ? "    uint* pldFrom = pldPush.points;\n" + painted_head(reads) : "") +
          "    MaterialPoint pldHere;\n" + (painted ? "" : "    float3 pldInside = 0.0;\n") + (face ? "    MaterialLook look;\n    PldValues* pldValues;\n    uint pldLook = 0u;\n" : "") +
          "    " + k.type_name + ".Params p;\n"
          "    uint4 record;\n"
@@ -265,16 +331,15 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    if (pldAgain) {\n"
          "        pldAt = pldEntries[kAgainWords * pldPoint], pldWord = pldEntries[kAgainWords * pldPoint + 1u], pldOwn = pldEntries[kAgainWords * pldPoint + 2u];\n"
          "        if (!againHas(pldWord, pldPlace)) continue;\n"
-         "    }" + of(" else {\n        pldAt = run.first + pldPoint * (materialPointWords(", "\n") + (painted ? reads + ") + arrivingWords(" + uses + "));\n    }\n" : "") +
+         "    }" + of(" else {\n        pldAt = run.first + pldPoint * (pldHead + arrivingWords(", "\n") + (painted ? uses + "));\n    }\n" : "") +
          "    if (pldHas != pldPoint) {\n"
          "        pldHas = pldPoint;\n" +
          of("        pldFrom = pldPush.points + pldAt;\n        const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n",
             "        FoundPoint pldFound;\n") + (painted ? std::string() :
-         "        if (pldAgain) pldFound = foundAt(pldPush.shaded, pldPush.view, pldPush.draws, pldAt, " + reads + ", " + surfaces + ";\n"
-         "        else pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, pldPoint, " + reads + ", " + surfaces + ";\n" +
+         "        pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, pldPoint, pldAgain, pldAt, " + reads + ", " + surfaces + ";\n" +
          std::string(face ? "        " : "        const MaterialLook ") + "look = pldPush.looks[pldFound.look];\n") +
          (face ? "        " : "        PldValues* ") + "pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n" + k.asked + fill +
-         (painted ? "        pldHere = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"
+         (painted ? painted_at("pldHere", reads, surfaces)
                   : std::string("        pldHere = completed(pldFound.at, pldPush.view[0], look, pldFound.by), pldTo = pldFound.target, pldInside = pldFound.light;\n        if (!pldAgain) pldAt = pldFound.look | kByLook;\n") + (face ? "        pldLook = pldFound.look;\n" : "")) +
          "    }\n"
          "    if (!pldAgain && pldRound != 0u && !isProbed(pldTo, pldPush.asking)) continue;\n"
@@ -284,11 +349,12 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    float2 pldWay = 0.0;\n"
          "    if (pldAside) pldWay = pldAgain ? againWay(pldWord, pldPlace) : probeWay(pldTo, pldPush.asking), at = pointAside(at, pldPush.view, pldWay, pldFiner);\n" +
          (!painted ? "    const Material answer = " + material + ";\n" :
-         "    uint* pldLight = pldFrom + materialPointWords(" + reads + ");\n"
+         "    uint* pldLight = pldFrom + pldHead;\n"
+         "    const MaterialNormals normals = { pldHere.normal, pldHere.normalX, pldHere.normalY };\n"
          "    float pldLasts = 1.0;\n"
          "    Answer answer;\n"
          "    [loop] for (uint turn = 0u; turn < 3u; ++turn) {\n"
-         "        Arriving pldArrives = readArriving(pldLight, " + uses + ", fromMaterialNormals(pldFrom), pldExposure);\n"
+         "        Arriving pldArrives = readArriving(pldLight, " + uses + ", normals, pldExposure);\n"
          "        if (pldAside) pldArrives = arrivingAside(pldArrives, pldWay, pldFiner);\n"
          "        const Answer one = " + k.type_name + "::eval(p, at, pldArrives);\n"
          "        if (turn == 0u) answer = one;\n"
@@ -324,7 +390,8 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        if (i >= pldCount) return;\n"
          "        pldWord = pldEntries[kAgainWords * i + 1u];\n"
          "        const float4 pldNear = ofSeenWord(pldEntries[kAgainWords * i + 2u]);\n"
-         "        pldTo = " + of("pldPush.points[pldEntries[kAgainWords * i]]", "targetAt(pldEntries[kAgainWords * i], pldPush.more)") + ";\n"
+         "        const uint pldFinal = " + of("pldPush.points[pldEntries[kAgainWords * i]]", "pldEntries[kAgainWords * i]") + ";\n"
+         "        pldTo = " + of("pldWritten ? pldFinal : ", "") + "targetAt(pldFinal, pldPush.more);\n"
          "        const uint pldAsked = (pldMore >> i & 1u) == 0u ? 0x8421u : (pldPush.asking & kFewPlaces) != 0u ? 0x9669u : 0xffffu;\n"  // all places, or the outer ones
          "        uint pldAll = 0u, pldOther = 0u;\n"
          "        bool pldLight = false;\n"  // a drawing's colours have no curve to go through
@@ -643,7 +710,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
   const bool surface = on_surface(k.point);
   const Block b = block_of(fields, k.repeats, k.point);
   const auto [values, pushed, fill, _] = filling(b, fields, tables, far, surface);
-  if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far && k.point == kMaterial ? "import palladion.graph.found_points;\n" : "") + (!far ? examined_surface(k, values, fill) : shipped_surface(k, values, fill));
+  if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far ? "import palladion.graph.found_points;\n" : "") + (!far ? examined_surface(k, values, fill) : (k.reads & kAskedOnce) != 0 ? first_surface(k, values, fill) : shipped_surface(k, values, fill));
   if (b.paint) return head(k) + (far ? shipped_paint(k, values, pushed, fill) : examined_paint(k, values, fill));
   if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
@@ -678,6 +745,11 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
          ", pldPush.seed));\n";
   }
   return s + "}\n";
+}
+
+std::string first_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
+  const auto [values, pushed, fill, _] = filling(block_of(fields, false, k.point), fields, tables, true, true);
+  return head(k) + "import palladion.graph.material_points;\n" + "import palladion.graph.found_points;\n" + first_surface(k, values, fill);
 }
 
 std::string place_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far) {

@@ -200,8 +200,7 @@ struct DeviceOptions {
     // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
     // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
     // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
-    // environment sets it. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with
-    // both, frames came out wrong on NVIDIA, now and then or always, for a reason not found yet.
+    // environment sets it.
     bool shareMemory = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
@@ -984,8 +983,8 @@ struct SurfaceAnswer {
 // The queue's memory. Scratch whose contents live inside one submission need not be each frame's own: the queue runs one
 // frame's work after another's, so they may use the same bytes in turn. Such slots are placed in a chunk the pool lends
 // to the queue: one of bytes and one of textures under each root (or DeviceOptions::queueChunks of each, which the frames
-// take in turn, each as this text says of the one), from its start in every recording, no two slots of one graph in the same
-// bytes.
+// take in turn, each as this text says of the one), from its start in every recording, and there a graph's slots share as
+// anywhere ("Slots that share memory", below).
 //  - Which slots: frame-local, neither carried nor kept, Scratch bytes or a texture (never a Structure, whose driver
 //    object stays with its place). A recording that has any there is submitted whole: every segment in one
 //    Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so
@@ -1046,7 +1045,7 @@ struct SurfaceAnswer {
 // (below); and the trim past the floor once the device has been idle for its time.
 // The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
 // GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
-// in three ways:
+// in four ways:
 //  - A share of it: where no owner set the frame budget's limit, new frames are held to the fraction of the reading that
 //    the limit is of the device's memory (a half), so that on a device others fill, frames leave the rest of what is
 //    there to the other budgets. It follows each reading, down and up, and the limit holds again once the reading is
@@ -1056,6 +1055,9 @@ struct SurfaceAnswer {
 //    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
 //    take, and again each time it passes until the idle time itself; a device at work takes none for it.
 //  - Passed: the process holds more than the budget (below).
+//  - Others hold a part (the budget is more than a sixteenth under the heap's size): the device's refusal is a wait, also
+//    where this process holds nothing that could come back, since they may give theirs back. Nothing tells of it but the next
+//    reading, so a caller that must end sets itself a time (Outstanding::systemOthers).
 // A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
 // tells a process that it is over it: there the last way never acts. It is for a driver that asks for memory back, or
 // keeps a part of the heap out of its budget.
@@ -1192,8 +1194,8 @@ struct SurfaceAnswer {
 // Slots that share memory. A slot needs its memory from its first pass to its last, so slots of one graph that are over
 // before others begin have the same bytes in turn, whatever their sizes, formats and uses:
 //  - Which: frame-local, neither kept nor carried, Scratch bytes or a texture; never a Structure. Byte slots share with
-//    byte slots and textures with textures, in the frame's own memory; those in the queue's lie apart (shareMemory).
-//    Each such group is one block, whose size and the slots' places in it follow from the graph alone (src/lives.h): so what
+//    byte slots and textures with textures, those in the queue's memory apart from those in the frame's own. Each such
+//    group is one block, whose size and the slots' places in it follow from the graph alone (src/lives.h): so what
 //    Device::need reserves, Frame::shortfall counts and record places is one figure.
 //  - When one is over: passes between which the graph has no barrier may run side by side, so a slot takes over only what
 //    was last used before a barrier that comes before its own first use. Sharing then adds few barriers.
@@ -1403,6 +1405,7 @@ constexpr uint32_t kPushBytesUnknown = ~0u;
 struct PushPointer {
     uint32_t offset = 0;
     std::string name;
+    bool operator==(const PushPointer&) const = default;
 };
 using PushPointers = std::vector<PushPointer>;
 
@@ -1440,6 +1443,7 @@ struct ShaderEntry {
     // Written in the Metal Shading Language beside the module's Slang (tools/shaders, `//! metal`): the module's SPIR-V
     // has no such entry, and a Vulkan device refuses a pipeline of it by name.
     bool metalOnly = false;
+    bool operator==(const ShaderEntry&) const = default;
 };
 // A constant of a module (Slang: `[SpecializationConstant] const bool kName = true;`) whose value a pipeline may fix as it
 // is made: the driver then compiles the code without what that value leaves out.
@@ -1447,6 +1451,7 @@ struct ShaderConstant {
     std::string name;
     uint32_t id = 0;  // SPIR-V's SpecId, Metal's function_constant
     enum class Type : uint8_t { Bool, Uint, Int, Float } type = Type::Bool;
+    bool operator==(const ShaderConstant&) const = default;
 };
 
 struct ShaderModule {
@@ -1468,6 +1473,7 @@ struct ShaderModule {
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
     bool mutationSafe = false;
     std::vector<ShaderConstant> constants;
+    bool operator==(const ShaderModule&) const = default;  // the whole code is compared
 };
 
 // The value a pipeline gives one of its module's constants, in its 32 bits (a bool: 0 or 1). One that it doesn't name has the
@@ -1517,6 +1523,7 @@ struct ColorTargetDesc {
     bool operator==(const ColorTargetDesc&) const = default;
 };
 enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
+enum class CullFaces : uint8_t { None, Front, Back };  // PassEncoder::cull
 struct RenderPipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string vertex, fragment;  // entry points; fragment empty: depth only
@@ -1776,6 +1783,9 @@ public:
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // The faces that the draws after it in a Render pass leave out; None as the pass opens. A triangle shows its front where
+    // its corners go counterclockwise on the screen, as a fragment's SV_IsFrontFace says it.
+    virtual void cull(CullFaces) = 0;
     // `indices` uint32 indices of `source` (IndexSource), drawn as a triangle list, `instances` times: each vertex's id
     // is its index (base vertex 0, first index 0, first instance 0, no primitive restart), so a shader that reads
     // SV_VertexID sees the index value on every backend; the pushed block is given as `draw` gives it. Nothing else
@@ -2365,6 +2375,11 @@ struct Outstanding {
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
     uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
+    // As the last reclaim step read them, where the driver tells (0: it doesn't): the size of the heap the GPU's own memory
+    // comes from, what other programs hold of it (0 up to a sixteenth, which the driver keeps of an empty device too), and what
+    // this process holds (0 also where a free ran beside the reading, which may still have counted what it gave back). While
+    // others hold some, no refusal of the device's is final: they may give it back.
+    uint64_t systemHeap = 0, systemOthers = 0, systemUsed = 0;
 };
 
 class Device {

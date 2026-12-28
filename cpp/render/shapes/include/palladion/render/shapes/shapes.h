@@ -14,6 +14,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -79,11 +80,18 @@ class FrameData {
     std::uint64_t floats = 0;  // of the entries' points
   };
   static std::shared_ptr<const FrameData> make(const scene::Scene3&, std::shared_ptr<const Residents>);
+  /// A group's, or a shape's at rest: that is prepared by who first asks for it, since what rays keep of one is made once.
   const Prepared* find(const ir::Hash& hash) const;
   const Residents& residents() const { return *residents_; }
 
  private:
+  struct AtRest {
+    scene::Shape shape;
+    std::once_flag once;
+    Prepared prepared;
+  };
   std::vector<Prepared> prepared_;
+  std::map<ir::Hash, std::unique_ptr<AtRest>> at_rest_;
   std::shared_ptr<const Residents> residents_;
 };
 

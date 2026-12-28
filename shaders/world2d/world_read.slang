@@ -1,7 +1,8 @@
 // How the kernels read a layer in the world (world_layout.h): where the frame's pixels lie in its pictures, what those hold
 // there as light, and which of their tiles say so beforehand. `L` is the layer's record, in the frame's table.
 //
-// The including kernel declares its push block `g` with `uint* table`, `uint64_t* products` (where the pictures are: the
+// The including kernel declares its push block `g` with `uint64_t cells`, where the handles of the copies' textures lie,
+// `smooth`, which reads between their cells, and `uint* table`, `uint64_t* products` (where the pictures are: the
 // kept parts, the copies, then the pixels and the tiles of those drawn for the frame), and `reads` and
 // `copies`, how many there are of the first two.
 #pragma once
@@ -34,16 +35,33 @@ float4 lightOf(float4 v, bool adding, float most) {
 }
 float4 halves4(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
 
-// Where a tile's word lies, of a picture's parts: null where it has none.
-uint* tileWord(uint partsAt, uint2 parts, uint first, int2 tile, uint side) {
-    if (any(tile < 0)) return nullptr;
-    const uint2 of = uint2(tile) / side;
-    if (any(of >= parts)) return nullptr;
-    uint4* part = (uint4*)(g.table + partsAt) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
-    const uint4 where = part[0];
-    const uint2 own = uint2(tile) - where.xy;
-    if (any(own >= where.zw)) return nullptr;
-    return (uint*)g.products[first + part[1].x] + own.y * where.z + own.x;
+// Where a lens's copy of so many tiles holds what one of them is.
+uint2 copyWordAt(uint2 tiles, uint2 tile) {
+    const uint wide = uint(COPY_TILE) * tiles.x + 2u, i = tile.y * tiles.x + tile.x;
+    return uint2(i % wide, uint(COPY_TILE) * tiles.y + 2u + i / wide);
+}
+
+// Where a tile of a picture's parts lies: in which product, and there; or nowhere.
+struct PartTile {
+    bool there;
+    uint product;
+    uint2 own, tiles;  // the place in the part, and how many that has
+    __init(uint partsAt, uint2 parts, int2 tile, uint side) {
+        there = false, product = 0u, own = tiles = uint2(0u);
+        if (any(tile < 0)) return;
+        const uint2 of = uint2(tile) / side;
+        if (any(of >= parts)) return;
+        uint4* part = (uint4*)(g.table + partsAt) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
+        const uint4 where = part[0];
+        own = uint2(tile) - where.xy, tiles = where.zw, product = part[1].x;
+        there = all(own < where.zw);
+    }
+};
+// A kept picture's tile's word: null where it has none.
+uint* tileWord(uint partsAt, uint2 parts, int2 tile) {
+    const PartTile at = PartTile(partsAt, parts, tile, uint(LAYER_PART));
+    if (!at.there) return nullptr;
+    return (uint*)g.products[at.product] + at.own.y * at.tiles.x + at.own.x;
 }
 
 // A tile's cells around p, for one of many reads of a layer that moves: the plain mean over a square along the cells' axes,
@@ -58,12 +76,12 @@ float4 roughIn(uint4* L, uint word, uint* w, float2 p) {
     const float4 at = float4(0.0f, 1.0f, 2.0f, 3.0f);
     const float4 x = clamp(min(b.x - first.x - at, 1.0f) - max(a.x - first.x - at, 0.0f), 0.0f, 1.0f);
     const float4 y = clamp(min(b.y - first.y - at, 1.0f) - max(a.y - first.y - at, 0.0f), 0.0f, 1.0f);
-    uint row = uint(int(first.y) + LAYER_BORDER) * uint(LAYER_PITCH) + uint(int(first.x) + LAYER_BORDER);
+    const uint2 from = uint2(int2(first) + LAYER_BORDER);
     float4 v = float4(0.0f);
-    [ForceUnroll] for (uint j = 0u; j < 4u; ++j, row += uint(LAYER_PITCH)) {
+    [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
         if (y[j] <= 0.0f) break;
-        float4 line = x[0] * layerBytes(cells[row]) + x[1] * layerBytes(cells[row + 1u]) + x[2] * layerBytes(cells[row + 2u]);
-        if (x[3] > 0.0f) line += x[3] * layerBytes(cells[row + 3u]);
+        float4 line = x[0] * layerBytes(layerCell(word, cells, from.x, from.y + j)) + x[1] * layerBytes(layerCell(word, cells, from.x + 1u, from.y + j)) + x[2] * layerBytes(layerCell(word, cells, from.x + 2u, from.y + j));
+        if (x[3] > 0.0f) line += x[3] * layerBytes(layerCell(word, cells, from.x + 3u, from.y + j));
         v += y[j] * line;
     }
     v = layerWide(ends.xy) + (v * (1.0f / (side * side)) * layerWide(ends.zw)) * (1.0f / 255.0f);
@@ -71,6 +89,7 @@ float4 roughIn(uint4* L, uint word, uint* w, float2 p) {
     if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;
     return v;
 }
+#ifndef WORLD_READ_PICTURES_ALONE
 // The kept picture at q, a place among the frame's pixels: its mean over a pixel there. ROUGH: one of many reads.
 float4 keptAt<let TURNS : bool, let ROUGH : bool>(uint4* L, float2 q) {
     const float4 turn = asfloat(L[(WORLD_PLACE + LAYER_TURN) / 4]);
@@ -86,7 +105,7 @@ float4 keptAt<let TURNS : bool, let ROUGH : bool>(uint4* L, float2 q) {
     uint* words = (uint*)g.products[part[1].x];
     const uint word = words[own.y * where.z + own.x];
     if ((word & 7u) == LAYER_EMPTY) return float4(0.0f);
-    if (ROUGH && (word & 7u) == LAYER_FULL) return roughIn(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
+    if (ROUGH && layerFine(word)) return roughIn(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
     return layerIn<TURNS>(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
 }
 
@@ -109,31 +128,66 @@ float4 ownAt(uint4* L, float2 q, bool adding) {
     return v;
 }
 
+// A copy's cells about one place of it.
+struct CopyPart {
+    uint copy;        // which of the frame's
+    float2 size;      // of the part, cells, without those beside it
+    float2 in;        // the place in it
+    float2 per;       // one over the texture's size
+    bool there;
+    // `p`: a place in the copy's cells, from its first part's corner.
+    __init(uint4* C, float2 p) {
+        there = false, in = per = float2(0.0f), size = float2(0.0f), copy = 0u;
+        const int2 tile = int2(floor(p * (1.0f / float(COPY_TILE))));
+        const uint2 of = uint2(tile) / uint(COPY_PART), parts = C[COPY_FROM / 4].zw;
+        if (any(tile < 0) || any(of >= parts)) return;
+        uint4* part = (uint4*)(g.table + C[COPY_PARTS / 4].x) + LAYER_PART_WORDS / 4 * (of.y * parts.x + of.x);
+        const uint4 place = part[0];
+        if (any(uint2(tile) - place.xy >= place.zw)) return;
+        there = true;
+        copy = part[1].x;
+        size = float2(place.zw * uint(COPY_TILE)), in = p - float2(int2(place.xy) * COPY_TILE);
+        per = float2(1.0f / (size.x + 2.0f), asfloat(part[COPY_HIGH / 4][COPY_HIGH % 4]));
+    }
+};
+// Neighbouring pixels can lie in different parts. Every read says so itself: a `nonuniform` in here is lost on the way out.
+DescriptorHandle<Texture2D<float4>> cellsOf(CopyPart part) { return ((DescriptorHandle<Texture2D<float4>>*)g.cells)[part.copy]; }
+float2 inCopy(uint4* C, float2 q) {
+    const float4 turn = asfloat(C[COPY_TURN / 4]);
+    return (turn.xy * q.x + turn.zw * q.y) + asfloat(C[COPY_FROM / 4].xy);
+}
 // A copy at q: the quadratic spline through its cells.
 float4 copyAt(uint4* C, float2 q) {
-    const float4 turn = asfloat(C[COPY_TURN / 4]);
-    const uint4 where_ = C[COPY_FROM / 4], more = C[COPY_PARTS / 4];
-    const float2 p = (turn.xy * q.x + turn.zw * q.y) + asfloat(where_.xy);
-    const int2 tile = int2(floor(p * (1.0f / float(COPY_TILE))));
-    if (any(tile < 0)) return float4(0.0f);
-    const uint2 of = uint2(tile) / uint(COPY_PART);
-    if (any(of >= where_.zw)) return float4(0.0f);
-    uint4* part = (uint4*)(g.table + more.x) + LAYER_PART_WORDS / 4 * (of.y * where_.z + of.x);
-    const uint4 place = part[0];
-    const uint2 own = uint2(tile) - place.xy;
-    if (any(own >= place.zw)) return float4(0.0f);
-    uint* words = (uint*)g.products[g.reads + part[1].x];
-    if ((words[own.y * place.z + own.x] & SEEN_SHOWS) == 0u) return float4(0.0f);
-    const uint across = place.z * uint(COPY_TILE) + 2u;
-    uint2* cells = (uint2*)(words + ((place.z * place.w + 3u) & ~3u));
-    const float2 in = p - float2(int2(place.xy) * COPY_TILE), low = floor(in), f = in - low - 0.5f;
+    const CopyPart part = CopyPart(C, inCopy(C, q));
+    if (!part.there) return float4(0.0f);
+    const float2 low = floor(part.in), f = part.in - low - 0.5f;
     const float3 x = float3(0.5f * (0.5f - f.x) * (0.5f - f.x), 0.75f - f.x * f.x, 0.5f * (0.5f + f.x) * (0.5f + f.x));
     const float3 y = float3(0.5f * (0.5f - f.y) * (0.5f - f.y), 0.75f - f.y * f.y, 0.5f * (0.5f + f.y) * (0.5f + f.y));
-    uint row = uint(low.y) * across + uint(low.x);  // the cell before, both ways, as the first is one beside
     float4 v = float4(0.0f);
-    [ForceUnroll] for (uint b = 0u; b < 3u; ++b, row += across)
-        v += y[b] * (x[0] * halves4(cells[row]) + x[1] * halves4(cells[row + 1u]) + x[2] * halves4(cells[row + 2u]));
-    return asfloat(more.y) * v;
+    [ForceUnroll] for (uint b = 0u; b < 3u; ++b)
+        [ForceUnroll] for (uint a = 0u; a < 3u; ++a)  // from the cell before, both ways, as the first is one beside
+            v += (x[a] * y[b]) * nonuniform(cellsOf(part)).Load(int3(int2(low) + int2(int(a), int(b)), 0));
+    return asfloat(C[COPY_PARTS / 4].y) * v;
+}
+// Its mean over a piece of a pixel's way through it, `way` about q, both in the frame's pixels. The card's filter takes it
+// in one read, along a line up to sixteen cells long.
+float4 copyAlong(uint4* C, float2 q, float2 way) {
+    const float4 turn = asfloat(C[COPY_TURN / 4]);
+    const float2 p = inCopy(C, q), go = turn.xy * way.x + turn.zw * way.y;
+    const float len = length(go), whole = max(len, 1.0f), share = asfloat(C[COPY_PARTS / 4].y);
+    const float2 ahead = len > 1e-4f ? go * (1.0f / len) : float2(1.0f, 0.0f), reach = 0.5f * whole * abs(ahead);
+    const CopyPart part = CopyPart(C, p);
+    if (part.there && all(part.in >= reach) && all(part.in + reach <= part.size)) {
+        return share * nonuniform(cellsOf(part)).SampleGrad(g.smooth, (part.in + 1.0f) * part.per, (whole * ahead) * part.per, float2(-ahead.y, ahead.x) * part.per);
+    }
+    // It goes past the part: by cells.
+    const uint many = min(uint(ceil(whole)), 16u);
+    float4 sum = float4(0.0f);
+    for (uint k = 0u; k < many; ++k) {
+        const CopyPart one = CopyPart(C, p + (((float(k) + 0.5f) / float(many) - 0.5f) * whole) * ahead);
+        if (one.there) sum += nonuniform(cellsOf(one)).SampleLevel(g.smooth, (one.in + 1.0f) * one.per, 0.0f);
+    }
+    return (share / float(many)) * sum;
 }
 
 // The layer's light through the lens, at q, before its opacity and brightness.
@@ -145,8 +199,8 @@ float4 throughLens<let TURNS : bool, let BLURS : bool, let ROUGH : bool>(uint4* 
         else v = lightOf(keptAt<TURNS, ROUGH>(L, q), adding, asfloat(L[WORLD_MOST / 4].w));
         if (BLURS) v *= asfloat(L[WORLD_SHARE / 4].x);
     }
-    if (BLURS && (flags & WORLD_IS_COPY) != 0u) v += copyAt(L + WORLD_COPY / 4, q);
-    if (BLURS && (flags & (2u * WORLD_IS_COPY)) != 0u) v += copyAt(L + (WORLD_COPY + COPY_WORDS) / 4, q);
+    if (BLURS && (flags & WORLD_IS_COPY) != 0u) v += ROUGH ? copyAlong(L + WORLD_COPY / 4, q, float2(0.0f)) : copyAt(L + WORLD_COPY / 4, q);
+    if (BLURS && (flags & (2u * WORLD_IS_COPY)) != 0u) v += ROUGH ? copyAlong(L + (WORLD_COPY + COPY_WORDS) / 4, q, float2(0.0f)) : copyAt(L + (WORLD_COPY + COPY_WORDS) / 4, q);
     return v;
 }
 // What a pixel gains to where the middle of the shutter shows what it sees at its opening (0) and its closing (1).
@@ -173,3 +227,25 @@ float4 together<let TURNS : bool, let BLURS : bool, let ROUGH : bool>(uint top, 
     }
     return float4(light, 1.0f - left);
 }
+// The same over a piece of its way while the shutter is open, about q: what moves is read from copies alone.
+float4 throughLensAlong(uint4* L, uint flags, float2 q, float2 way) {
+    float4 v = float4(0.0f);
+    if ((flags & WORLD_IS_COPY) != 0u) v += copyAlong(L + WORLD_COPY / 4, q, way);
+    if ((flags & (2u * WORLD_IS_COPY)) != 0u) v += copyAlong(L + (WORLD_COPY + COPY_WORDS) / 4, q, way);
+    return v;
+}
+float4 togetherAlong(uint top, uint mask, float2 q, float2 way) {
+    float3 light = float3(0.0f);
+    float left = 1.0f;
+    while (mask != 0u) {
+        uint4* L = layerOf(top - firstbitlow(mask));
+        mask &= mask - 1u;
+        const uint4 head = L[WORLD_FLAGS / 4];
+        const float4 v = throughLensAlong(L, head.x, q, way);
+        light += (left * asfloat(head.w)) * v.xyz;
+        if ((head.x & WORLD_IS_PLUS) == 0u) left *= 1.0f - asfloat(head.z) * v.w;
+        if (left <= 0.0f) break;
+    }
+    return float4(light, 1.0f - left);
+}
+#endif

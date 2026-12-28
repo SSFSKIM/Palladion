@@ -810,7 +810,7 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
 TEST(TraceLoop, TimeoutWhileCommitInFlight) {
   const char* const kName = "TimeoutWhileCommitInFlight";
   constexpr std::uint32_t k = 1;
-  // Shared with the hook and the source (which outlive the test's frame on a failure's exit); opened on every exit.
+  // Shared with the hook (which outlives the test's frame on a failure's exit); opened on every exit.
   struct Hold {
     std::mutex m;
     std::condition_variable cv;
@@ -824,23 +824,7 @@ TEST(TraceLoop, TimeoutWhileCommitInFlight) {
     }
   };
   auto h = std::make_shared<Hold>();
-  // Position k is described only once position 0's check has run.
-  class Gated final : public JobSource {
-   public:
-    Gated(std::shared_ptr<JobSource> inner, std::shared_ptr<Hold> h) : inner_(std::move(inner)), h_(std::move(h)) {}
-    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
-      if (pos == k) {
-        std::unique_lock l(h_->m);
-        h_->cv.wait_for(l, 20s, [&] { return h_->checked || h_->open; });
-      }
-      return inner_->describe(stream, pos);
-    }
-
-   private:
-    std::shared_ptr<JobSource> inner_;
-    std::shared_ptr<Hold> h_;
-  };
-  std::atomic<bool> stopSeen{false}, held{false};  // before the rig: its engine's hook reads them until it goes
+  std::atomic<bool> stopSeen{false}, held{false}, ranOut{false};  // before the rig: its threads use them until it goes
   Rig r;
   struct Opener {
     std::shared_ptr<Hold> h;
@@ -860,10 +844,12 @@ TEST(TraceLoop, TimeoutWhileCommitInFlight) {
       if (!stopSeen) std::this_thread::sleep_for(5ms);
     }
   });
-  r.source = std::make_shared<Gated>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), h);
+  // Position k's work ends only once position 0's check has run.
   r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
     Decision d;
     if (carries(segs, k)) {
+      std::unique_lock l(h->m);
+      if (!h->cv.wait_for(l, 20s, [&] { return h->checked || h->open; })) ranOut = true;
       d.fail = true;
       d.what = "the command queue timed out (the test's)";
     }
@@ -872,6 +858,7 @@ TEST(TraceLoop, TimeoutWhileCommitInFlight) {
   r.start(3, 2);
   EXPECT_EQ(r.end(), Failure::Incident) << r.failureText();
   summary(r, kName);
+  EXPECT_FALSE(ranOut.load());
   EXPECT_TRUE(held.load()) << "position 0's check never passed";
   EXPECT_TRUE(stopSeen.load()) << "the core never stopped the job while position 0's answer was held";
   checkCommitted(r, 1);  // position 0 delivered, by an attempt with no cause
@@ -3854,28 +3841,16 @@ TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
   constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
-  // The memory is as long as two windows of what is described at the time, so no frame ends before the window ahead of it is
-  // described: on a slow host that was less, and the view was forgotten and drawn again.
-  std::mutex m;
-  std::condition_variable more;
-  std::set<std::uint32_t> described;
-  ShotRig w;
-  w.onDescribe = [&](std::uint32_t p) {
-    const std::lock_guard l(m);
-    described.insert(p);
-    more.notify_all();
-  };
-  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
-    const std::uint32_t pos = segs.front().pos;  // the first is described alone
-    std::unique_lock l(m);
-    more.wait_for(l, 2s, [&] { return !pos || described.size() >= std::min(pos + kWindow - 1, kPositions); });
-    return Decision{};
-  };
-  const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
-  const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
-  w.delivered(1, *sink, kPositions);
-  const std::uint32_t moving = kPositions - 1 - kPositions / kApart;
-  EXPECT_EQ(w.draws("standin.abuf"), (moving + 2) * kSteps);
+  // Late: the descriptions take longer than the frames, so few of the window are described at a time.
+  for (const auto late : {0us, 3000us}) {
+    ShotRig w;
+    w.onDescribe = [&](std::uint32_t) { std::this_thread::sleep_for(late); };
+    const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
+    const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
+    w.delivered(1, *sink, kPositions);
+    const std::uint32_t moving = kPositions - 1 - kPositions / kApart;
+    EXPECT_EQ(w.draws("standin.abuf"), (moving + 2) * kSteps) << "a description takes " << late.count() << " us more";
+  }
 }
 
 // A store too small for one frame's views: an edit stores what fits and keeps the rest. With everything published, the
@@ -4405,6 +4380,57 @@ TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
   }
 }
 
+// Another program holds so much of the device that no frame fits what is left: the job waits, says for what, and is drawn once
+// that program gives it back, which nothing tells but the system's own figure. One who stays ends it, after the time the job
+// waits, by that name. What the loop itself holds too much of the device for is final at once.
+TEST(TraceLoop, AJobWaitsForWhatOtherProgramsHold) {
+  constexpr std::uint64_t kCard = 256 * kMiB;
+  const auto with = [&](std::chrono::nanoseconds most, bool products) {
+    auto w = std::make_unique<ShotRig>(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+      o.publishAll = products;
+      o.core.othersForNs = std::uint64_t(most.count());
+      o.core.othersGapNs = 20'000'000;
+    });
+    w->teach();
+    return w;
+  };
+  constexpr std::uint64_t kLeft = 1 << 16;  // no frame fits it
+  const auto leaves = [&](ShotRig& w, std::uint64_t card) { w.r.w.td->memoryBudget(kLeft, card), w.r.w.td->capMemory(kLeft); };
+  for (const bool products : {false, true}) {  // what is refused first
+    SCOPED_TRACE(products ? "products" : "a frame");
+    const auto w = with(60s, products);
+    leaves(*w, kCard);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    EXPECT_FALSE(w->r.engine->wait(1, 300ms)) << w->r.engine->failureText(1);
+    std::optional<Core::OthersWait> waits;
+    ASSERT_TRUE(within(20s, [&] { return (waits = w->r.engine->othersWait(1)) && waits->asks > 2; }));
+    EXPECT_EQ(waits->room.card, kCard);
+    EXPECT_GT(waits->room.others, kCard / 2);
+    EXPECT_GT(waits->refused, 0u);
+    w->r.w.td->memoryBudget(kCard, kCard);
+    w->r.w.td->capMemory(~0ull);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::None) << w->r.engine->failureText(1);
+    EXPECT_FALSE(w->r.engine->othersWait(1));
+  }
+  {
+    const auto w = with(100ms, false);
+    leaves(*w, kCard);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::OthersHold) << w->r.engine->failureText(1);
+    EXPECT_NE(w->r.engine->failureText(1).find("other programs held"), std::string::npos) << w->r.engine->failureText(1);
+    EXPECT_FALSE(w->r.engine->faulted(1));
+  }
+  {
+    const auto w = with(60s, false);
+    leaves(*w, 2 * kLeft);
+    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    ASSERT_TRUE(w->r.engine->wait(1, 20s));
+    EXPECT_EQ(w->r.engine->failure(1), Failure::Impossible) << w->r.engine->failureText(1);
+  }
+}
+
 // Room that comes back without a word, from a thread that is late. The device: what had been made of a frame before the
 // device refused the rest is freed on the layer's reclaim thread, and that free calls nobody. The store: a pool task that
 // recorded or submitted a frame lets go of its instance, and so of the products it names, after its event. Here those
@@ -4551,14 +4577,15 @@ gpu::DeviceOptions frameBudget(std::uint64_t bytes, std::optional<bool> queue = 
 }
 using Members = std::vector<std::string>;
 
-// What a frame needs with only this member beside today's, or with today's alone.
+// What a frame needs with only this member beside today's, or with today's alone: one that keeps no more than its roots, as
+// those after the first do (Engine::learnSettled), and the first where there is no room for two that keep more.
 Charge needWith(std::uint32_t views, std::uint64_t bytes, std::optional<bool> queue = {}) {
   gpu::DeviceOptions device;
   device.queueMemory = queue;
   FoldRig w(views > 1 ? std::map<std::uint32_t, std::uint64_t>{{views, bytes}} : std::map<std::uint32_t, std::uint64_t>{}, device);
-  EXPECT_EQ(w.run(1, 1), Failure::None);
+  EXPECT_EQ(w.run(2, 1), Failure::None);
   EXPECT_EQ(w.members(), Members{views > 1 ? ".views" + std::to_string(views) : ""});
-  return w.made.front().need;
+  return w.made.back().need;
 }
 
 // An earlier job's heavy frame leaves sizes with which a light one fits at one view a pass and not at eight. It is drawn
@@ -4602,7 +4629,9 @@ TEST(TraceLoop, ASizeOfAnEarlierJobCostsNoViews) {
 // down with a byte less. The keys are the same whichever runs. With what frames use in turn in one chunk (gpu.h, "The queue's
 // memory") the room for two has that chunk once.
 TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
-  const std::map<std::uint32_t, std::uint64_t> members{{2, kMiB}, {4, 2 * kMiB}, {8, 4 * kMiB}};
+  // A little under the size of a chunk, which so has room for what a frame keeps or shares there by turns.
+  constexpr std::uint64_t kUnder = 32 * 1024;
+  const std::map<std::uint32_t, std::uint64_t> members{{2, kMiB - kUnder}, {4, 2 * kMiB - kUnder}, {8, 4 * kMiB - kUnder}};
   for (const bool queue : {false, true}) {
     SCOPED_TRACE(queue ? "one chunk in turn" : "each its own");
     std::vector<std::vector<ir::Hash>> keys;
@@ -4624,7 +4653,7 @@ TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
     }
     // One frame needs the room of one.
     FoldRig one(members, frameBudget(below, queue));
-    EXPECT_EQ(one.run(1, 4), Failure::None);
+    EXPECT_EQ(one.run(2, 1), Failure::None);
     EXPECT_EQ(one.members(), Members{".views8"});
     // Where no member fits as often as it should, the one that needs the least runs.
     FoldRig tight(members, frameBudget(needWith(1, 0, queue).whole() + 1, queue));

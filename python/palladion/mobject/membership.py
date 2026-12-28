@@ -36,6 +36,7 @@ method, `Owner._member_groups`.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import weakref
 
@@ -50,6 +51,11 @@ from . import in_frame
 # other): an owner lives exactly as long as something reaches it, a member that is still
 # held included, and an unreferenced owner and its subtree are collected together.
 _OWNER = "_palladion_owner"
+# A node a compile makes in an owner's for what takes the place of a part of it, which stands there where the scene had
+# it (`timeline.seats`): what it holds is in the scene's own coordinates, as something no owner holds.
+SEAT = "_palladion_seat"
+# A node a compile makes above what goes along with something (`timeline.carried`), which is held by what held it before.
+CARRIER = "_palladion_carrier"
 
 
 def everything(handles):
@@ -66,8 +72,8 @@ def everything(handles):
             stack.extend(m._placed_members()[::-1])
 
 
-def register_owner(owner) -> None:
-    setattr(owner.node, _OWNER, owner)
+def register_owner(owner, node: Node | None = None) -> None:
+    setattr(owner.node if node is None else node, _OWNER, owner)
 
 
 def owner_of(handle):
@@ -77,7 +83,9 @@ def owner_of(handle):
     if HELD[0] and n is not None and (worn := n.__dict__.get("_worn")) is not None:  # what lay on a part of a figure and is taken from there (`rig.holding.Worn`)
         return worn.worn
     p = None if n is None else n.parent
-    return None if p is None else getattr(p, _OWNER, None)
+    while p is not None and hasattr(p, CARRIER):
+        p = p.parent
+    return None if p is None or hasattr(p, SEAT) else getattr(p, _OWNER, None)
 
 
 def placed_by_layout(handle) -> bool:
@@ -158,6 +166,25 @@ def member_read(handle) -> None:
 
 HELD = [False]  # whether anything lies in a hand of a figure at some time of the film (`rig.holding`)
 CHANGES: list = []  # who is told that something is about to be edited, or that a play begins: `[f()]` (`rig.holding.Lay`)
+_WITHIN = [0]  # how many of `one_edit` this line is in
+
+
+def about_to() -> None:
+    """Something is about to be edited, or a play begins."""
+    if not _WITHIN[0]:
+        for told in CHANGES:
+            told()
+
+
+@contextlib.contextmanager
+def one_edit():
+    """What is said within is one edit, whose first is told and none after that: things stand there as half of it has them."""
+    about_to()
+    _WITHIN[0] += 1
+    try:
+        yield
+    finally:
+        _WITHIN[0] -= 1
 
 
 def alone(handle) -> bool:

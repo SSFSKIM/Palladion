@@ -2,13 +2,17 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <numbers>
+#include <random>
 #include <thread>
+#include <tuple>
 
 #include "../src/cpu_flat.h"
 #include "palladion/curve/flatten.h"
+#include "palladion/render/coverage2d/stroke_sides.h"
 #include "stroke_lists.h"
 
 namespace palladion::render::coverage2d {
@@ -47,6 +51,11 @@ StrokePlan plan(const Draw2& d, std::optional<OverlayHeader> h, float px = 135) 
 }
 
 bool same(const Path32& a, const Path32& b) { return a.verbs == b.verbs && a.points == b.points; }
+bool same(const Outline& a, const Outline& b) {
+  const auto side = [](const auto& x, const auto& y) { return x.end == y.end && x.curve == y.curve && x.back == y.back; };
+  const auto curve = [](const auto& x, const auto& y) { return x.p == y.p && x.chords == y.chords && x.rest == y.rest; };
+  return same(a.path, b.path) && a.half == b.half && std::ranges::equal(a.sides, b.sides, side) && std::ranges::equal(a.curves, b.curves, curve);
+}
 
 TEST(StrokeOutline, CameraStepIsTheNextPowerOfRootTwo) {
   const double root = std::numbers::sqrt2;
@@ -186,7 +195,19 @@ TEST(StrokeOutline, ThePairIsTheOutlineMadeInPixels) {
     EXPECT_EQ(a.size(), b.size());
     EXPECT_LT(apart(a, b), .04);
     EXPECT_LT(apart(b, a), .04);
+    const auto sides = contours(testing::cut_sides(build_sides(p.key, *d.geometry.path), p.to_px));
+    EXPECT_EQ(sides.size(), b.size());
+    EXPECT_LT(apart(sides, b), .055);  // `made` is as coarse as they are
+    EXPECT_LT(apart(b, sides), .055);
   }
+}
+
+// The stroke of a path that lies in px already.
+OutlineKey in_px(const Path32& path, float width, curve::Cap cap = curve::Cap::Butt, curve::Join join = curve::Join::Miter) {
+  OutlineKey key;
+  key.shape = {{1, 0, 0, 1}, width, 4, .05f, 0, uint32_t(join), uint32_t(cap)};
+  key.closed.assign(path.verbs.size() / 32 + 1, 0u);
+  return key;
 }
 
 // Where the edges that are drawn lie, against the curve they stand for: as px of the output, so that a full contrast's step
@@ -199,10 +220,10 @@ struct Off {
   double rms() const { return std::sqrt(square / length); }
 };
 using Drawn = std::vector<curve::Segment>;
-Drawn drawn(const Path32& path) {
+Drawn drawn(const auto& outline) {
   Drawn out;
   std::vector<curve::Point> buf;
-  cpu::fl::flatten(path, {}, .05f, out, {-1e6f, -1e6f, 1e6f, 1e6f}, buf);
+  cpu::fl::flatten(outline, {}, .05f, out, {-1e6f, -1e6f, 1e6f, 1e6f}, buf);
   return out;
 }
 // `off`: of a point, how far it lies outside; nullopt where the curve says nothing of it.
@@ -276,26 +297,259 @@ TEST(DrawnEdges, AStrokesLieWhereItsPathSaysThem) {
           return std::fabs(across) - .5 * width;
         };
       };
+      const auto told = [&](const Drawn& segments, const char* what, bool left) {
+        const Off off = edges(segments, side(left));
+        std::printf("size %g width %g %s %s: %zu segments, mean %.4f rms %.4f worst %.4f px\n", size, width, what, left ? "left" : "right",
+                    segments.size(), off.mean(), off.rms(), off.worst);
+        return off;
+      };
       const auto of = [&](bool curves, bool left) {
         const auto outline = curve::stroke_outline(path, std::array{0u}, 0, {float(width), curve::Cap::Butt, curve::Join::Miter, 4}, .05f, curves);
         std::vector<uint8_t> verbs;
         std::vector<Vec2> points;
         for (auto v : outline.verbs()) verbs.push_back(uint8_t(v));
         for (auto q : outline.points()) points.push_back({q.x, q.y});
-        const auto segments = drawn(*make_path32(std::move(verbs), std::move(points)));
-        const Off off = edges(segments, side(left));
-        std::printf("size %g width %g %s %s: %zu segments, mean %.4f rms %.4f worst %.4f px\n", size, width, curves ? "curves" : "lines", left ? "left" : "right",
-                    segments.size(), off.mean(), off.rms(), off.worst);
-        return off;
+        return told(drawn(*make_path32(std::move(verbs), std::move(points))), curves ? "curves" : "lines", left);
+      };
+      const auto sides = [&](bool left) {  // as the executors draw it, cut from its curve
+        std::vector<Vec2> points;
+        for (auto q : path.points()) points.push_back({q.x, q.y});
+        const auto drawing = make_path32({0, 3}, std::move(points));
+        const auto outline = build_sides(in_px(*drawing, float(width)), *drawing);
+        EXPECT_FALSE(outline.sides.empty());
+        return told(drawn(outline), "sides", left);
       };
       for (bool left : {false, true}) {
-        const Off now = of(true, left);
         of(false, left);  // for the eye: lines alone, as finely as they stand in for curves
-        EXPECT_LT(now.mean(), .0005);  // chords between points of the curve: .02 and more
-        EXPECT_LT(now.rms(), .014);
-        EXPECT_LT(now.worst, .042);
+        for (const Off& now : {of(true, left), sides(left)}) {
+          EXPECT_LT(now.mean(), .0005);  // chords between points of the curve: .02 and more
+          EXPECT_LT(now.rms(), .014);
+          EXPECT_LT(now.worst, .042);
+        }
       }
     }
+}
+
+// What an outline covers. Of two that differ by a tolerance the edges within are others, and where a stroke crosses itself at
+// a small angle the tips lie far apart, so they are compared by what is covered this far from the rim of the finer one.
+struct Covered {
+  explicit Covered(const std::vector<std::vector<curve::Point>>& c) {
+    for (const auto& p : c)
+      for (size_t i = 0; i < p.size(); ++i) edges.push_back({p[i].x, p[i].y, p[(i + 1) % p.size()].x, p[(i + 1) % p.size()].y});
+  }
+  bool operator()(double x, double y) const {
+    int winding = 0;
+    for (const auto& e : edges)
+      if ((e.y0 <= y) != (e.y1 <= y) && e.x0 + (y - e.y0) * (double(e.x1) - e.x0) / (double(e.y1) - e.y0) < x) winding += e.y0 < e.y1 ? 1 : -1;
+    return winding != 0;
+  }
+  // The points `far` from the rim, and no nearer to any of it.
+  std::vector<std::array<double, 2>> beside(double far) const {
+    Drawn rim;
+    std::vector<std::array<double, 2>> out;
+    for (int pass : {0, 1})
+      for (const auto& e : pass ? Drawn(rim) : edges) {
+        const double dx = double(e.x1) - e.x0, dy = double(e.y1) - e.y0, l = std::hypot(dx, dy), x = e.x0 + .5 * dx, y = e.y0 + .5 * dy;
+        if (l < 1e-3) continue;
+        const double nx = -dy / l, ny = dx / l;
+        if (!pass && (*this)(x + 2e-3 * nx, y + 2e-3 * ny) != (*this)(x - 2e-3 * nx, y - 2e-3 * ny)) rim.push_back(e);
+        if (!pass) continue;
+        for (double side : {far, -far}) {
+          const double px = x + side * nx, py = y + side * ny;
+          if (std::ranges::all_of(rim, [&](const auto& u) {
+                const double ux = double(u.x1) - u.x0, uy = double(u.y1) - u.y0, ll = ux * ux + uy * uy;
+                const double h = ll > 0 ? std::clamp(((px - u.x0) * ux + (py - u.y0) * uy) / ll, 0., 1.) : 0;
+                return std::hypot(u.x0 + h * ux - px, u.y0 + h * uy - py) > .99 * far;
+              }))
+            out.push_back({px, py});
+        }
+      }
+    return out;
+  }
+  Drawn edges;
+};
+
+// How many of the points this far from the rim of either are covered by one alone: with a hole, those beside the hole.
+size_t apart(const Covered& now, const Covered& fine, double far, size_t& probes) {
+  size_t wrong = 0;
+  for (const Covered* of : {&now, &fine})
+    for (const auto& [x, y] : of->beside(far)) {
+      if (++probes, now(x, y) == fine(x, y)) continue;
+      if (!wrong++) std::printf("%g px from a rim, at %.3f %.3f\n", far, x, y);
+    }
+  return wrong;
+}
+
+// Smooth cubics one after another, where they bend tighter than half the width, and where they leave and come back along
+// their own chord beside a corner.
+TEST(DrawnEdges, RunsOfCubicsLeaveNoHoleAndNoNick) {
+  const auto cubics = [](std::vector<uint8_t>& verbs, std::vector<Vec2>& points, int n, auto&& at, auto&& slope) {  // of a parameter from 0 to 1
+    if (points.empty()) verbs.push_back(0), points.push_back({float(at(0.)[0]), float(at(0.)[1])});
+    for (int k = 0; k < n; ++k) {
+      const double a = double(k) / n, b = double(k + 1) / n, h = (b - a) / 3;
+      const auto p = at(a), q = at(b), u = slope(a), v = slope(b);
+      verbs.push_back(3);
+      points.push_back({float(p[0] + h * u[0]), float(p[1] + h * u[1])}), points.push_back({float(q[0] - h * v[0]), float(q[1] - h * v[1])});
+      points.push_back({float(q[0]), float(q[1])});
+    }
+  };
+  using D2 = std::array<double, 2>;
+  constexpr double kTurn = 2 * std::numbers::pi;
+  size_t probes = 0;
+  const auto check = [&](std::vector<uint8_t> verbs, std::vector<Vec2> points, float width, curve::Join join) {
+    const auto path = make_path32(std::move(verbs), std::move(points));
+    auto key = in_px(*path, width, curve::Cap::Butt, join);
+    const Covered now(contours(testing::cut_sides(build_sides(key, *path), {})));
+    key.shape.tolerance = .003f;
+    const Covered fine(contours(testing::curve_path(build_outline(key, *path))));
+    for (double far : {.06, .5, 2.}) EXPECT_EQ(apart(now, fine, far, probes), 0u) << far;
+  };
+  for (const auto join : {curve::Join::Miter, curve::Join::Round, curve::Join::Bevel}) {
+    for (double r : {1., 3., 8., 12.}) for (int n : {16, 64, 150}) {  // a circle and a spiral, 20 px wide, without a join
+      if (join != curve::Join::Miter) break;
+      SCOPED_TRACE(::testing::Message() << "round " << r << " of " << n);
+      std::vector<uint8_t> verbs, open;
+      std::vector<Vec2> points, line;
+      cubics(verbs, points, n, [&](double t) { return D2{r * std::cos(kTurn * t), r * std::sin(kTurn * t)}; },
+             [&](double t) { return D2{-r * kTurn * std::sin(kTurn * t), r * kTurn * std::cos(kTurn * t)}; });
+      points.back() = points.front(), verbs.push_back(4);
+      check(verbs, points, 20, join);
+      const double w = 2 * kTurn;
+      cubics(open, line, n, [&](double t) { return D2{(1 + 3 * r * t) * std::cos(w * t), (1 + 3 * r * t) * std::sin(w * t)}; },
+             [&](double t) { return D2{3 * r * std::cos(w * t) - w * (1 + 3 * r * t) * std::sin(w * t), 3 * r * std::sin(w * t) + w * (1 + 3 * r * t) * std::cos(w * t)}; });
+      check(open, line, 20, join);
+    }
+    for (double dip : {66., -66.}) for (double turn : {150., -150.}) for (bool before : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "dip " << dip << " turn " << turn << (before ? " before" : " after"));
+      const double w = kTurn;
+      const auto at = [&](double t) { return D2{240 * t, dip * (1 - std::cos(w * t))}; };
+      const auto slope = [&](double t) { return D2{240, dip * w * std::sin(w * t)}; };
+      std::vector<uint8_t> verbs{0, 1};
+      std::vector<Vec2> points{before ? Vec2{0, float(turn)} : Vec2{-60, 0}, {0, 0}};
+      cubics(verbs, points, 8, at, slope);
+      points.back() = {240, 0}, points[points.size() - 2][1] = 0, points[2][1] = 0;  // along the chord to the bit
+      verbs.push_back(1), points.push_back(before ? Vec2{300, 0} : Vec2{240, float(turn)});
+      for (float width : {20.f, 36.f}) check(verbs, points, width, join);
+    }
+  }
+  // Hairpins, the two ways so near each other that single precision can't tell a half's points apart.
+  for (double from : {0., 1024.}) for (int k = -13; k <= 6; k += k < 0 ? 3 : 2) for (double lean : {0., .4}) for (bool quad : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "hairpin " << from << " 2^" << k << " lean " << lean << (quad ? " quad" : ""));
+    const auto at = [&](double x, double y) { return Vec2{float(from + x), float(from + lean * x + y)}; };
+    const double gap = std::ldexp(1., k);
+    std::vector<Vec2> points{at(0, 0), at(100, 0)};
+    if (!quad) points.push_back(at(100, gap));
+    points.push_back(at(0, gap));
+    for (float width : {3.f, 20.f}) check({0, uint8_t(quad ? 2 : 3)}, points, width, curve::Join::Miter);
+  }
+  std::printf("%zu points\n", probes);
+}
+
+// Whatever a curve does, the outline whose sides are cut from it is the stroke's, a tolerance from one made far finer.
+TEST(DrawnEdges, SidesCutFromAnyCurveAreItsStrokes) {
+  std::mt19937 random(5);
+  const auto in = [&](double a, double b) { return a + (b - a) * double(random()) / 4294967296.; };
+  size_t sides = 0, lines = 0, chords = 0, quads = 0;
+  size_t probes = 0, wrong_before = 0;
+  for (int i = 0; i < 90; ++i) {
+    SCOPED_TRACE(i);
+    const double size = std::exp2(in(0, 9)), bend = std::exp2(in(-5, 1));
+    const float width = float(std::exp2(in(-1, 4.5)));
+    std::vector<uint8_t> verbs{0};
+    std::vector<Vec2> points;
+    double x = in(0, size), y = in(0, size), heading = in(0, 6.28);
+    points.push_back({float(x), float(y)});
+    const bool plotted = i % 3 == 2, round = plotted && in(0, 1) < .4;
+    if (plotted) {  // a curve through many points of it, with its slope at each, and now and then a corner
+      const int n = 6 + int(in(0, 40));
+      const double waves = in(.3, 3), high = in(.05, .4) * size, turns = 2 * std::numbers::pi / n, corner = in(0, 1) < .3 ? in(0, n) : 1e9;
+      const auto at = [&](double t) -> std::array<double, 2> {
+        const double a = t * turns, h = high * std::sin(round ? std::ceil(waves) * a : waves * a) + (t > corner ? .3 * high * (t - corner) : 0);
+        if (round) return {x + (size / 2 + h) * std::cos(a), y + (size / 2 + h) * std::sin(a)};
+        return {x + size * t / n, y + h};
+      };
+      points[0] = {float(at(0)[0]), float(at(0)[1])};
+      for (int k = 0; k < n; ++k) {
+        constexpr double d = 1e-4;
+        const auto a = at(k), after = at(k + d), before = at(k + 1 - d), b = at(k + 1);
+        verbs.push_back(3);
+        for (int c : {0, 1, 2}) {
+          const auto of = [&](size_t j) { return c == 0 ? a[j] + (after[j] - a[j]) / d / 3 : c == 1 ? b[j] - (b[j] - before[j]) / d / 3 : b[j]; };
+          points.push_back({float(of(0)), float(of(1))});
+        }
+      }
+      if (round) points.back() = points[0], verbs.push_back(4);
+    }
+    // Most of the others go on from one to the next too; some turn about, or stop on their way.
+    for (int k = 0, n = plotted ? 0 : 1 + int(in(0, 4)); k < n; ++k) {
+      const auto go = [&] {
+        heading += in(-bend, bend);
+        x += .3 * size * std::cos(heading), y += .3 * size * std::sin(heading);
+        points.push_back({float(x), float(y)});
+      };
+      const bool quad = in(0, 1) < .2;
+      if (in(0, 1) < .3) heading += in(-3, 3);
+      verbs.push_back(quad ? 2 : 3);
+      x += .3 * size * std::cos(heading), y += .3 * size * std::sin(heading);
+      points.push_back({float(x), float(y)});
+      go();
+      if (!quad) go();
+    }
+    if (!plotted && in(0, 1) < .2) verbs.push_back(4);
+    const auto path = make_path32(std::move(verbs), std::move(points));
+    auto key = in_px(*path, width, curve::Cap(i % 3), curve::Join(i / 3 % 3));
+    const auto made = build_sides(key, *path);
+    const auto before = build_outline(key, *path);
+    quads += before.verbs.size();
+    const Covered now(contours(testing::cut_sides(made, {}))), was(contours(testing::curve_path(before)));
+    key.shape.tolerance = .003f;
+    const Covered fine(contours(testing::curve_path(build_outline(key, *path))));
+    for (double far : {.06, .5}) {
+      const size_t wrong = apart(now, fine, far, probes);
+      EXPECT_EQ(wrong, 0u) << far << " px from a rim, size " << size << " width " << width;
+      for (const auto& [x, y] : fine.beside(far)) wrong_before += was(x, y) != fine(x, y);
+    }
+    sides += made.sides.size(), lines += made.path.verbs.size();
+    for (const auto& s : made.sides) chords += made.curves[s.curve].chords;
+  }
+  std::printf("%zu sides of %zu chords and %zu verbs beside, for %zu verbs with quadratics; of %zu points %zu wrong with those\n", sides, chords, lines - sides, quads, probes, wrong_before);
+}
+
+using Cubic = std::array<std::array<double, 2>, 4>;
+// What a side's inner end is made from, in the side's order.
+sides::SidesCurve mapped(const curve::Contours& of, const curve::Contours::Side& s, const LastMap& map) {
+  auto p = of.curves[s.curve].p, rest = of.curves[s.curve].rest;
+  if (s.back) std::ranges::reverse(p), std::ranges::reverse(rest);
+  return coverage2d::mapped(map, p.data(), of.rests ? rest.data() : nullptr);
+}
+std::array<double, 2> on(const Cubic& e, double t) {
+  const double u = 1 - t;
+  std::array<double, 2> at;
+  for (size_t a : {0, 1}) at[a] = u * u * u * e[0][a] + 3 * u * u * t * e[1][a] + 3 * u * t * t * e[2][a] + t * t * t * e[3][a];
+  return at;
+}
+// Where that end is, j of n on the stretch of the cubic from t0 to t1, in binary64.
+std::array<double, 2> exact_end(const Cubic& e, double t0, double t1, double r, uint32_t j, uint32_t chords) {
+  const double all = 1 / (t1 - t0), n = chords, t = t0 + (t1 - t0) * j / n, u = 1 - t;
+  const auto at = on(e, t);
+  double d1[2], d2[2];
+  for (size_t a : {0, 1}) {
+    d1[a] = 3 * (u * u * (e[1][a] - e[0][a]) + 2 * u * t * (e[2][a] - e[1][a]) + t * t * (e[3][a] - e[2][a])) / all;
+    d2[a] = 6 * (u * (e[2][a] - 2 * e[1][a] + e[0][a]) + t * (e[3][a] - 2 * e[2][a] + e[1][a])) / all / all;
+  }
+  // The normal turns by w a unit of the parameter, so across it the side's second derivative is (|d1| - r w) w.
+  const double l = std::hypot(d1[0], d1[1]), w = (d1[0] * d2[1] - d1[1] * d2[0]) / (l * l);
+  const double side = r - (l - r * w) * w / (n < 4 ? 8 * n * n : 12 * n * (n - 1));
+  return {at[0] - side * d1[1] / l, at[1] + side * d1[0] / l};
+}
+// The parameter of a halving nearest whose point `p` is.
+double halved_at(const Cubic& e, const std::array<double, 2>& p) {
+  double best = 1e300, at = 0;
+  const auto off = [&](double t) { const auto q = on(e, t); return std::hypot(q[0] - p[0], q[1] - p[1]); };
+  for (int k = 0; k <= 64; ++k) if (const double d = off(k / 64.); d < best) best = d, at = k / 64.;
+  for (double step = 1 / 128.; step >= 0x1p-14; step /= 2)
+    for (const double t : {at - step, at + step}) if (t >= 0 && t <= 1) if (const double d = off(t); d < best) best = d, at = t;
+  return at;
 }
 
 // Far into a zoom, a fill's vertex and an outline's land where binary64 puts
@@ -334,6 +588,30 @@ TEST(LastMapOfADraw, HoldsItsPlaceFarIntoAZoom) {
     const auto outline = build_outline(p.key, *d.geometry.path);
     EXPECT_LT(worst(*d.geometry.path, fill_map(d, h, 135, 1920, 1080), fill), 5e-4);
     EXPECT_LT(worst(outline, p.to_px, stroke), 5e-4);
+    // So does every inner end of a side, which is made after the map.
+    const auto cut = build_sides(p.key, *d.geometry.path);
+    curve::Contours all;
+    all.curves = cut.curves, all.rests = cut.rests;
+    EXPECT_LT(worst(cut.path, p.to_px, stroke), 5e-4);
+    double off = 0;
+    for (const auto& s : cut.sides) {
+      const auto& c = cut.curves[s.curve];
+      Cubic e;
+      for (size_t i = 0; i < 4; ++i) {
+        const size_t k = s.back ? 3 - i : i;
+        const auto [x, y] = stroke(double(c.p[k].x) + c.rest[k].x, double(c.p[k].y) + c.rest[k].y);
+        e[i] = {x, y};
+      }
+      const auto q = mapped(all, s, p.to_px);
+      const double r = cut.half * std::hypot(h.transform[0], h.transform[1]);
+      for (uint32_t j = 1; j < c.chords; ++j) {
+        const auto want = exact_end(e, 0, 1, r, j, c.chords);
+        const auto got = sides::sides_end(q, float(cut.half) * sides::sides_scale(p.to_px.a, p.to_px.b), c.chords, j);
+        off = std::max({off, std::fabs(got.x - want[0]), std::fabs(got.y - want[1])});
+      }
+    }
+    std::printf("zoom %g: a side's inner end off by %.6f px at most\n", k, off);
+    EXPECT_LT(off, 1e-3);
     if (k == 2000) {
       const auto t = composed_transform(d, h);
       EXPECT_GT(worst(*d.geometry.path, plain_map(curve::Affine{135, 0, 0, -135, 960, 540} *
@@ -380,6 +658,66 @@ TEST(StrokeOutline, ClosedSubpathsFollowThePosition) {
   EXPECT_FALSE(same(build_outline(open.key, *d.geometry.path), build_outline(closed.key, *d.geometry.path)));
 }
 
+// Every inner end in view against the path's own curve in binary64, at any zoom: of curves as large on the screen, a million px
+// and more from the drawing's origin, and of curves that go on for as far beyond the view; of cubics and quadratics, whole and
+// halved.
+TEST(LastMapOfADraw, HoldsEveryCurveFarIntoAZoom) {
+  std::mt19937 random(23);
+  const auto in = [&](double a, double b) { return a + (b - a) * double(random()) / 4294967296.; };
+  for (const double zoom : {1., 100., 1000., 10000.}) {
+    size_t ends = 0, parts = 0;
+    double most[2] = {0, 0};
+    for (int i = 0; i < 8000; ++i) {
+      const bool quad = i % 4 == 0, large = i % 2 == 1;
+      const double size = large ? std::exp2(in(7, 10)) * zoom : std::exp2(in(2, 8.6)), wide = std::exp2(in(1, 5.3)), ox = in(-1000, 1000), oy = in(-1000, 1000);
+      std::vector<Vec2> points{{float(ox), float(oy)}};
+      double heading = in(0, 6.28), x = ox, y = oy;
+      for (int k = 0; k < (quad ? 2 : 3); ++k) {
+        heading += k ? in(-1.5, 1.5) : 0, x += .4 * size * std::cos(heading) / zoom, y += .4 * size * std::sin(heading) / zoom;
+        points.push_back({float(x), float(y)});
+      }
+      const auto path = make_path32({0, uint8_t(quad ? 2 : 3)}, points);
+      auto key = in_px(*path, float(wide / zoom));
+      key.shape.tolerance = float(.05 / zoom);
+      const auto cut = build_sides(key, *path);
+      Cubic e;  // in the path's space
+      for (size_t k = 0; k < 4; ++k) {
+        const Vec2 p = points[!quad ? k : k < 2 ? 0 : 2];
+        e[k] = {p[0], p[1]};
+        if (quad && (k == 1 || k == 2)) for (size_t a : {0, 1}) e[k][a] += (double(points[1][a]) - e[k][a]) * 2 / 3;
+      }
+      const auto view = on(e, large ? in(0, 1) : 0);
+      const LastMap map{float(zoom), 0, 0, float(zoom), {float(view[0]), float(view[1])}, {500, 300}};
+      curve::Contours all;
+      all.curves = cut.curves, all.rests = cut.rests;
+      for (const auto& s : cut.sides) {
+        const auto& c = cut.curves[s.curve];
+        const auto end = [&](size_t k) { return halved_at(e, {double(c.p[k].x) + c.rest[k].x, double(c.p[k].y) + c.rest[k].y}); };
+        double t0 = end(0), t1 = end(3);
+        Cubic w;
+        for (size_t k = 0; k < 4; ++k) w[k] = {zoom * (e[k][0] - map.about.x) + 500, zoom * (e[k][1] - map.about.y) + 300};
+        if (s.back) std::ranges::reverse(w), t0 = 1 - t0, t1 = 1 - t1;
+        if (s.back) std::swap(t0, t1);
+        ASSERT_LT(t0, t1);
+        const auto q = mapped(all, s, map);
+        parts += t1 - t0 < 1;
+        for (uint32_t j = 1; j < c.chords; ++j) {
+          const auto want = exact_end(w, t0, t1, cut.half * zoom, j, c.chords);
+          if (std::fabs(want[0]) > 2000 || std::fabs(want[1]) > 2000) continue;
+          const auto got = sides::sides_end(q, float(cut.half) * sides::sides_scale(map.a, map.b), c.chords, j);
+          const double off = std::hypot(got.x - want[0], got.y - want[1]);
+          ASSERT_TRUE(std::isfinite(off));
+          most[large] = std::max(most[large], off), ++ends;
+        }
+      }
+    }
+    std::printf("zoom %g: %zu inner ends, %zu sides of parts: off by %.5f px at most, of large curves %.5f\n", zoom, ends, parts, most[0], most[1]);
+    EXPECT_GT(parts, 1000u);
+    EXPECT_LT(most[0], .01);
+    EXPECT_LT(most[1], .01);
+  }
+}
+
 TEST(StrokeOutline, InvalidPathsAreRefused) {
   auto d = in_view();
   for (auto bad : {make_path32({1, 1}, {{0, 0}, {1, 1}}), make_path32({0, 1}, {{0, 0}}), make_path32({0, 9}, {{0, 0}, {1, 1}})}) {
@@ -392,7 +730,7 @@ TEST(StrokeOutline, InvalidPathsAreRefused) {
 
 TEST(OutlineStore, AKeptOutlineIsTheFreshOneByteForByte) {
   OutlineStore store;
-  const Path32* first = nullptr;
+  const Outline* first = nullptr;
   for (int frame = 0; frame < 5; ++frame) {
     const auto d = in_view(frame * .37, -frame);
     const auto p = plan(d, camera(1 - .05 * frame, frame));
@@ -401,7 +739,7 @@ TEST(OutlineStore, AKeptOutlineIsTheFreshOneByteForByte) {
     EXPECT_EQ(got.built, frame == 0);
     if (!first) first = got.outline;
     EXPECT_EQ(got.outline, first);  // the same memory, too
-    EXPECT_TRUE(same(*got.outline, build_outline(p.key, *d.geometry.path)));
+    EXPECT_TRUE(same(*got.outline, build_sides(p.key, *d.geometry.path)));
   }
   EXPECT_EQ(store.built(), 1u);
 }
@@ -419,7 +757,7 @@ TEST(OutlineStore, StaysWithinItsBytesAndCarriesWhatIsStillUsed) {
     const auto p = plan(d, camera(1));
     const auto got = reader.get(p.key, *d.geometry.path);
     EXPECT_TRUE(got.built);
-    EXPECT_TRUE(same(*got.outline, build_outline(p.key, *d.geometry.path)));
+    EXPECT_TRUE(same(*got.outline, build_sides(p.key, *d.geometry.path)));
     EXPECT_LE(store.bytes(), kBytes);
   }
   // One outline larger than a table is drawn and not kept.
@@ -428,7 +766,7 @@ TEST(OutlineStore, StaysWithinItsBytesAndCarriesWhatIsStillUsed) {
     const auto reader = tiny.read();
     const auto got = reader.get(steady_plan.key, *steady.geometry.path);
     EXPECT_TRUE(got.built);
-    EXPECT_TRUE(same(*got.outline, build_outline(steady_plan.key, *steady.geometry.path)));
+    EXPECT_TRUE(same(*got.outline, build_sides(steady_plan.key, *steady.geometry.path)));
   }
   EXPECT_EQ(tiny.bytes(), 0u);
 }
@@ -454,12 +792,12 @@ TEST(OutlineStore, ManyWorkersOneStore) {
     constexpr int kKeys = 60;
     std::vector<Draw2> draws;
     std::vector<StrokePlan> plans;
-    std::vector<Path32> fresh;
+    std::vector<Outline> fresh;
     for (int i = 0; i < kKeys; ++i) {
       draws.push_back(in_view());
       draws[i].width_in_view = .05 + .001 * i;
       plans.push_back(plan(draws[i], camera(1)));
-      fresh.push_back(build_outline(plans[i].key, *draws[i].geometry.path));
+      fresh.push_back(build_sides(plans[i].key, *draws[i].geometry.path));
     }
     std::atomic<int> wrong = 0;
     std::vector<std::thread> workers;

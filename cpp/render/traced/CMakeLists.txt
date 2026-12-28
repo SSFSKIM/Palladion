@@ -15,3 +15,4 @@ if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_render_traced_frames_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
+pld_pushes_test(pld_render_traced_frames)

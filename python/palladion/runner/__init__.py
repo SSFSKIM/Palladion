@@ -346,7 +346,7 @@ def _parser(strict: bool) -> _Parser:
                         "(every; the cleanest and slowest)")
     p.add_argument("--light", type=_light, default=None, metavar="{full,quick,all,all:CODES}",
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
-                        "light's mean at their place, for looks while working (default: full). all: 3D with all of its light, "
+                        "light's mean at their place, and planes that meet out of focus do so less finely, for looks while working (default: full). all: 3D with all of its light, "
                         "every way of it from thing to thing followed, until a picture is off by no more than CODES of 255 "
                         "(2 where none are given); seconds to minutes for each frame, of a video too, on Linux with a GPU that "
                         "traces rays")
@@ -1957,10 +1957,10 @@ def runs(scene, *how) -> bool:
 
 
 def _reads_blobs(core) -> bool:
-    """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`), or a simulation will."""
-    from palladion.core import bakes, shapes
+    """Whether the scene names files of the blob store, or something of the script's was put there (`core.stored`), or a simulation will be."""
+    from palladion.core import bakes, stored
 
-    return bool(core.blobs) or bool(shapes.kept) or bakes.made
+    return bool(core.blobs) or bool(stored.kept) or bakes.made
 
 
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:

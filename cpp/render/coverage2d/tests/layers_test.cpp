@@ -224,23 +224,82 @@ TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
 // Laid about the runs of the other draws they show as one draw after another does, but for the rounding to halves between,
 // whether draws lie on them, add light, or multiply what is below.
 TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
-  size_t laid = 0, between = 0, about = 0, groups = 0;
+  size_t laid = 0, between = 0, about = 0, groups = 0, shades = 0;
   for (const auto& scene : KeptScenes::all()) {
     const auto cells = std::make_shared<LayerCells>();
     const auto layers = frame_layers(*scene.frame, scene.width, scene.height, testing::scene_images, cells);
     ASSERT_TRUE(layers) << scene.name;
-    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->pieces.empty(), between += s->pieces.size() > 1, groups += s->groups;
+    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->pieces.empty(), between += s->pieces.size() > 1, groups += s->groups, shades += s->shades;
     const Overlay a = draw(scene.frame, scene.width, scene.height, cells).overlay, b = draw(scene.frame, scene.width, scene.height, cells, false).overlay;
     // Where more than six fragments meet in a pixel some are taken together, by their colours, which differ here.
     const Off off = apart(a, b);
     if (scene.name == "kept, about others 4") continue;  // light past white, which is cut off later here
-    EXPECT_LT(off.rms, .1) << scene.name;
-    EXPECT_LT(off.most, layers->steps[0].runs ? 6 : .2) << scene.name;
+    const bool many = scene.name == "kept, in shade 12";  // twenty edges
+    EXPECT_LT(off.rms, many ? .2 : .1) << scene.name;
+    EXPECT_LT(off.most, many ? 8 : layers->steps[0].runs ? 6 : .2) << scene.name;
   }
   EXPECT_GT(laid, 60u);
   EXPECT_GT(about, 5u);
   EXPECT_GT(between, 5u);
   EXPECT_GT(groups, 5u);
+  EXPECT_EQ(shades, 13u) << "all but the one in which light is added below the last";
+}
+
+// On a colour a run that multiplies is drawn once, over white, and one that screens once, over black; what is more mixed is
+// drawn over both. And on nothing they take the layers below among their draws.
+TEST(Layers, ShadesAreLaidOnTheLayersBelow) {
+  using enum schema::BlendMode;
+  KeptScenes make(14);
+  const auto ground = KeptScenes::layer(make.content(200, 2, true, false), KeptScenes::even(1, 0, false, 3, 0), 1, 1);
+  const auto cut = [&](std::initializer_list<schema::BlendMode> blends, std::optional<scene::Vec3> base = scene::Vec3{1, 1, 1}) {
+    std::vector<scene::Draw2> all{ground};
+    for (const schema::BlendMode b : blends) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{-9, -9}, {9, -9}, {0, 9}}));
+      d.color = {.2f, .4f, .6f, 1}, d.opacity = 1, d.transform = {1, 0, 0, 1, 5, 5}, d.blend = b;
+      all.push_back(d);
+    }
+    const auto layers = frame_layers(*KeptScenes::frame(std::move(all), 160, 96, {}, base), 160, 96, testing::scene_images, std::make_shared<LayerCells>());
+    return std::pair(layers->steps.at(0).runs, layers->steps[0].stack ? layers->steps[0].stack->pieces.size() : 0);
+  };
+  const std::pair<uint32_t, size_t> once{1, 1}, twice{2, 2}, both{2, 1}, none{1, 0};
+  EXPECT_EQ(cut({Multiply, Multiply}), once);
+  EXPECT_EQ(cut({Screen}), once);
+  EXPECT_EQ(cut({Normal, Multiply}), both);
+  EXPECT_EQ(cut({Multiply, Plus}), twice);
+  EXPECT_EQ(cut({Exclusion}), both);
+  EXPECT_EQ(cut({Multiply, Normal, Multiply}), both);
+  EXPECT_EQ(cut({Plus, Multiply}), none) << "cut off at white before it is multiplied";
+  EXPECT_EQ(cut({Darken}), none);
+  EXPECT_EQ(cut({Multiply}, std::nullopt), none);
+}
+
+// What lies on layers as a shade gives what it does among them: where edges lie on one another, where a group that shades
+// holds added light, where a shade lies on light past white, and beside groups of nothing.
+TEST(Layers, ShadesGiveWhatTheyDoAmongTheLayers) {
+  using enum schema::BlendMode;
+  const auto sheet = [](float half, scene::Vec4 color, schema::BlendMode blend) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-half, -half}, {half, -half * .9f}, {half, half}, {-half * .8f, half}}));
+    d.transform = {1, 0, 0, 1, .3f, .4f}, d.color = color, d.opacity = 1, d.blend = blend;
+    return d;
+  };
+  for (const float ground : {0.f, .5f, 1.f}) {
+    const auto under = KeptScenes::layer(scene::make_picture_content({sheet(300, {ground, ground, ground, 1}, Normal)}), KeptScenes::even(1, 0, false, 0, 0), 1, 1);
+    const auto same = [&](const char* what, std::vector<scene::Draw2> over, std::vector<scene::DrawGroup> groups = {}) {
+      over.insert(over.begin(), under);
+      const auto frame = KeptScenes::frame(std::move(over), 96, 80, std::move(groups), scene::Vec3{1, 1, 1});
+      const Off off = apart(draw(frame, 96, 80).overlay, draw(frame, 96, 80, {}, false).overlay);
+      EXPECT_LT(off.most, 1) << what << " on " << ground;
+    };
+    same("two of one outline", {sheet(20, {1, 1, 1, 1}, Normal), sheet(20, {0, 0, 0, 1}, Multiply)});
+    same("light in a shade", {sheet(20, {.5f, .5f, .5f, 1}, Plus)}, {{.first = 1, .last = 2, .blend = Multiply}});
+    same("a shade on light", {sheet(30, {1, 1, 1, 1}, Plus), sheet(20, {1, 1, 1, 1}, Exclusion), sheet(10, {1, 1, 1, .5f}, Normal)});
+    same("two shades on light", {sheet(30, {1, 1, 1, 1}, Plus), sheet(20, {0, 0, 0, 1}, Multiply), sheet(20, {0, 0, 0, 1}, Multiply),
+                                 KeptScenes::layer(scene::make_picture_content({sheet(8, {.2f, .6f, .4f, 1}, Normal)}), KeptScenes::even(1, 0, false, 0, 0), 1, 9)});
+    same("nothing between", {sheet(20, {.5f, .4f, .3f, 1}, Multiply), sheet(10, {.2f, .4f, .3f, .5f}, Normal)}, {{.first = 2, .last = 2, .isolate = true}});
+    same("nothing after", {sheet(20, {.5f, .4f, .3f, 1}, Multiply)}, {{.first = 2, .last = 2, .isolate = true}});
+  }
 }
 
 // A run's name is of its own draws: not of the layers about it, nor, where none of its draws is in the camera's view, of
@@ -287,7 +346,8 @@ TEST(Layers, LightIsKeptWhereNothingLiesUnderIt) {
   }
 }
 
-// An author's colours are 8 bits a channel. A tile of many keeps each as itself, also as an overlay's halves have it.
+// An author's colours are 8 bits a channel. A tile of many, two in each of its blocks, keeps each as itself, also as an
+// overlay's halves have it.
 TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
   constexpr uint32_t T = LAYER_TILE, W = 3 * T;
   LayerPlace at;  // the middle one of nine
@@ -296,7 +356,7 @@ TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
   cells.width = cells.height = W, cells.colour = true;
   cells.words.resize(size_t(cells.pitch()) * W);
   for (const uint32_t span : {255u, 223u, 200u, 129u, 128u, 90u, 60u, 34u, 5u}) {
-    const auto code = [&](uint32_t x, uint32_t y, uint32_t k) { return 255 - ((y * W + x) * 37 + k * 11) % (span + 1); };
+    const auto code = [&](uint32_t x, uint32_t y, uint32_t k) { return 255 - ((((y + 3) / 4 * 13 + (x + 3) / 4) * 2 + (x + y) % 2) * 37 + k * 11) % (span + 1); };
     for (uint32_t y = 0; y < W; ++y)
       for (uint32_t x = 0; x < W; ++x)
         for (uint32_t k = 0; k < 4; ++k) {
@@ -306,14 +366,53 @@ TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
           w = (w & (k % 2 ? 0xffffu : 0xffff0000u)) | v << (16 * (k % 2));
         }
     const LayerWords words = pack_layer(cells, at);
-    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_FULL));
+    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_PAIRS));
     const uint32_t* const v = words.data() + (words[0] >> 4);
     for (uint32_t y = 0; y < T; ++y)
       for (uint32_t x = 0; x < T; ++x)
         for (uint32_t k = 0; k < 4; ++k) {
           const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
-          const uint32_t byte = v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * k) & 255;
-          ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .08) << span << ' ' << x << ' ' << y << ' ' << k;
+          const uint32_t byte = layer_cell(words[0], v, x + LAYER_BORDER, y + LAYER_BORDER) >> (8 * k) & 255;
+          ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .2) << span << ' ' << x << ' ' << y << ' ' << k;
+        }
+  }
+}
+
+// Where a tile's cells lie between two of their block's they are kept as that: the two as they are, the others within
+// three 255ths. A block where they don't, as about a corner of three colours, keeps each.
+TEST(Layers, ATileOfFewColoursIsKeptByPairs) {
+  constexpr uint32_t T = LAYER_TILE, W = 3 * T;
+  LayerPlace at;
+  at.across = at.down = at.skip_x = at.skip_y = 1, at.drawn_across = at.drawn_down = 3;
+  const std::array<std::array<int, 4>, 3> colours{{{112, 100, 90, 255}, {130, 41, 47, 255}, {60, 60, 220, 255}}};
+  for (const bool corner : {false, true}) {
+    // The edge leans; past it, from the row 24 on, the third colour.
+    const auto value = [&](uint32_t x, uint32_t y, uint32_t k) {
+      const double in = std::clamp(double(x) - 20.3 - .37 * double(y - T) + .5, 0., 1.);
+      const auto& past = colours[corner && y >= 24 ? 2 : 1];
+      return colours[0][k] + in * (past[k] - colours[0][k]);
+    };
+    Cells cells;
+    cells.width = cells.height = W, cells.colour = true;
+    cells.words.resize(size_t(cells.pitch()) * W);
+    for (uint32_t y = 0; y < W; ++y)
+      for (uint32_t x = 0; x < W; ++x)
+        for (uint32_t k = 0; k < 4; ++k) cells.words[size_t(y) * cells.pitch() + 2 * x + k / 2] |= uint32_t(value(x, y, k) * 257 + .5) << (16 * (k % 2));
+    const LayerWords words = pack_layer(cells, at);
+    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_PAIRS));
+    const uint32_t* const v = words.data() + (words[0] >> 4);
+    const uint32_t takes = layer_tile_words(words[0], v);
+    EXPECT_EQ(words.size(), (words[0] >> 4) + takes);
+    if (corner) EXPECT_GT(takes, uint32_t(LAYER_PAIRS_WORDS));
+    else EXPECT_EQ(takes, uint32_t(LAYER_PAIRS_WORDS));
+    EXPECT_LT(takes, uint32_t(LAYER_FULL_WORDS) / 2);
+    for (uint32_t y = 0; y < LAYER_PITCH; ++y)
+      for (uint32_t x = 0; x < LAYER_PITCH; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
+          const double got = (wide(0) + wide(2) * (layer_cell(words[0], v, x, y) >> (8 * k) & 255) / 255) / 257;
+          const double want = value(T + x - LAYER_BORDER, T + y - LAYER_BORDER, k);
+          ASSERT_NEAR(got, want, want == std::floor(want) ? .08 : 3.6) << corner << ' ' << x << ' ' << y << ' ' << k;
         }
   }
 }

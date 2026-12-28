@@ -129,11 +129,12 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
-  /// A thing that glows in the dark and goes from left to right by six metres while half a frame is open.
-  std::shared_ptr<const scene::OpenedScene> glides() {
+  /// Before a black wall a thing that glows and goes from left to right by six metres while half a frame is open.
+  std::shared_ptr<const scene::OpenedScene> glides(double light = .8) {
     eye_above();
+    base(block({0, 0, -1.5}, {12, 9, .5}, {0, 0, 0}), P::Specular, constant({0}));
     const U glows = block({-6, 0, 0}, {.5, 2, .1}, {0, 0, 0});
-    base(glows, P::Emission, constant({.8, .8, .8}));
+    base(glows, P::Emission, constant({light, light, light}));
     const auto way = frames(1);
     t().root = par({way, frames(2)});
     tween(glows, P::Translation, way, constant({-6, 0, 0}), constant({6, 0, 0}));
@@ -223,6 +224,18 @@ struct Film : eval::test::Rows {
     const U metal = block({-2, 0, 0}, {1.2, 1.2, .1}, {.7, .7, .7}), chalk = block({2, 0, 0}, {1.2, 1.2, .1}, {.7, .7, .7});
     base(metal, P::Metalness, constant({1})), base(metal, P::Roughness, constant({.6}));
     base(chalk, P::Roughness, constant({.6})), base(chalk, P::Specular, constant({0}));
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// Before a black wall a pane that glows, of which an eighth is met, a plate that glows as much as is seen of the pane, and a line that glows, a fifth of a
+  /// pixel wide where a metre is ten.
+  std::shared_ptr<const scene::OpenedScene> bright() {
+    eye_above();
+    const auto glows = [&](U n, double light) { base(n, P::Specular, constant({0})), base(n, P::Emission, constant({light, light, light})); };
+    glows(block({0, 0, -1.5}, {12, 9, .5}, {0, 0, 0}), 0);
+    glows(block({-3, 0, 0}, {1, 1, .01}, {0, 0, 0}, .125), 6.4);
+    glows(block({3, 0, 0}, {1, 1, .01}, {0, 0, 0}), .125 * 6.4 * (1 + .875));  // the pane has two sides
+    glows(block({.05, 0, -.01}, {.01, 2, .01}, {0, 0, 0}), 50);
     t().root = par({frames(2)});
     return done();
   }
@@ -671,6 +684,37 @@ TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What is seen of a place goes through the look before it is averaged with the places beside it: a line thinner than a pixel is no brighter than
+// white for its share of that, whatever it sends. But a see-through thing is at the same places as what is behind it, however bright it is
+// where a sample happens to meet it.
+TEST(TracedFrames, ALineIsHeldToWhiteAndAPaneIsNot) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  const auto scene = Film().bright();
+  ASSERT_TRUE(scene);
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
+  Pixels seen;
+  seen.keep(ask);
+  const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
+  ASSERT_EQ(made.failure, "");
+  const auto mean = [&](int left, int right) {
+    double sum = 0;
+    for (int y = 40; y < 50; ++y)
+      for (int x = left; x < right; ++x) sum += seen.bytes.at(std::size_t(y * 160 + x) * 4 + 1);
+    return sum / (10 * (right - left));
+  };
+  const double pane = mean(45, 55), plate = mean(105, 115), line = mean(80, 81);
+  std::printf("[traced] a pane %.2f, a plate as bright %.2f, a line of white a fifth of a pixel wide %.2f\n", pane, plate, line);
+  EXPECT_GT(plate, 150);
+  EXPECT_NEAR(pane, plate, 1.5);
+  EXPECT_NEAR(line, 121, 2);  // a fifth of what the look makes of that light, .95, as sRGB encodes it
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // However many steps the shutter has, each is open as long as the others.
 TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   gpu::DeviceOptions options = tk::options();
@@ -678,26 +722,34 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
-  const auto scene = Film().glides();
-  ASSERT_TRUE(scene);
-  const auto workers = std::make_shared<source::SceneWorkers>(scene);
-  for (const U steps : {2u, 3u, 5u}) {
+  // Along the middle row, where a step's thing lies over no other step's.
+  std::vector<double> bright;
+  const auto draw = [&](double light, U steps) {
+    const auto scene = Film().glides(light);
+    ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024}, ask.steps = steps;
     Pixels seen;
     seen.keep(ask);
-    const auto made = make_frames(*dev, workers, {0}, ask);
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
     ASSERT_EQ(made.failure, "");
-    // Along the middle row, where a step's thing lies over no other step's.
-    std::vector<double> bright;
+    bright.clear();
     for (U k = 0; k < steps; ++k) {
-      const double x = -6 + 6 * (k + .5) / steps;
+      const double x = steps == 1 ? -6 : -6 + 6 * (k + .5) / steps;  // with one step it stands where it is as the shutter opens
       bright.push_back(seen.bytes.at(std::size_t(45 * 160 + int(80 + 10 * x)) * 4 + 1));
     }
+  };
+  for (const U steps : {2u, 3u, 5u}) {
+    ASSERT_NO_FATAL_FAILURE(draw(.8, steps));
     const auto [least, most] = std::ranges::minmax(bright);
     EXPECT_GT(least, 20) << steps;
     EXPECT_LE(most - least, 4) << steps;
   }
+  // What reaches a place is averaged as light before the look: five times as bright for a fifth of the time is as bright, however far over white it is.
+  ASSERT_NO_FATAL_FAILURE(draw(.8, 1));
+  const double still = bright.at(0);
+  ASSERT_NO_FATAL_FAILURE(draw(4, 5));
+  for (const double one : bright) EXPECT_NEAR(one, still, 5);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

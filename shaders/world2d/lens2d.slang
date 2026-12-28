@@ -3,14 +3,14 @@
 //   lensLight   the picture as light, averaged over the copy's cells, as far around the part as the disc reaches;
 //   lensGather  each cell's disc, row by row: as wide as the disc's share of that row, its ends within cells by their part.
 //               A group of 16 x 16 cells loads what all of them reach once, and sums it along the rows;
-//   lensTiles   what each tile of the copy is.
+//   lensTiles   what each tile of the copy is, behind its cells.
+#define WORLD_READ_PICTURES_ALONE 1
 #include "world_read.slang"
 
 struct Lens {
     uint* table;         // Copy::table: the picture's parts, then the disc
     uint64_t* products;  // the picture's parts
     uint2* light;        // halves
-    uint* copy;
     float2 from;         // where `light` begins, in the picture's cells from the first part's corner
     float2 step;         // and a cell of it, in those
     uint2 parts;         // of the picture
@@ -24,10 +24,8 @@ struct Lens {
     uint tile;
     uint width;
     uint height;
-    // What world_read.slang asks for, and nothing here uses.
-    uint reads;
-    uint copies;
     uint pad;
+    DescriptorHandle<RWTexture2D<float4>> cells;  // of the copy: lensGather writes them, lensTiles looks at them
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
 
@@ -47,7 +45,7 @@ struct Source {
             if (kind() == LAYER_ONE) first = same.xy;
             return;
         }
-        uint* w = tileWord(0u, g.parts, 0u, tile, uint(LAYER_PART));
+        uint* w = tileWord(0u, g.parts, tile);
         word = w == nullptr ? LAYER_EMPTY : *w;
         at = nullptr;
         if (kind() == LAYER_EMPTY) return;
@@ -78,7 +76,7 @@ struct Source {
             return halves4(overlayRecord((uint4*)g.products[0] + 256u * g.tile, (uint4*)g.products[1] + g.tile, xy, g.width).xy);
         }
         const uint4 ends = ((uint4*)at)[0];
-        return finished(layerWide(ends.xy) + (layerBytes(at[4u + (in.y + LAYER_BORDER) * LAYER_PITCH + in.x + LAYER_BORDER]) * layerWide(ends.zw)) * (1.0f / 255.0f));
+        return finished(layerWide(ends.xy) + (layerBytes(layerCell(word, at + 4, in.x + LAYER_BORDER, in.y + LAYER_BORDER)) * layerWide(ends.zw)) * (1.0f / 255.0f));
     }
 };
 
@@ -101,7 +99,7 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
             const float2 from = max(a, float2(corner)), to = min(b, float2(corner + 16));
             const float part = max(to.x - from.x, least) * max(to.y - from.y, least);
             const Source source = Source(int2(tx, ty));
-            if (source.kind() != LAYER_FULL) {
+            if (!layerFine(source.word)) {
                 v += part * lightOf(source.smooth(0.5f * (from + to) - float2(corner)), g.adding != 0u, g.most), whole += part;
                 continue;
             }
@@ -116,7 +114,6 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
 }
 
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }
-uint firstCell() { return ((g.tiles & 0xFFFFu) * (g.tiles >> 16) + 3u) & ~3u; }
 
 static const uint kSide = 16u, kMost = kSide + 2u * COPY_REACH, kBlock = 8u, kPitch = kMost + 1u;
 groupshared float4 sBefore[kMost * kPitch];  // by row: of all cells before each
@@ -151,9 +148,8 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const uint2 own = uint2(lane & 15u, lane >> 4), cell = corner + own;
     const bool inside = all(cell < size);
-    uint2* to = (uint2*)(g.copy + firstCell()) + (cell.y * size.x + cell.x);
     if (sDiffers == 0u) {  // nothing there, or one colour
-        if (inside) *to = first;
+        if (inside) g.cells[cell] = halves4(first);
         return;
     }
     if (row < region.y) {
@@ -175,7 +171,7 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     v = max(asfloat(disc[0]) * v, float4(0.0f));
     v.w = v.w > 1.0f - 1.0f / 4096.0f ? 1.0f : v.w;  // the weights add up to one but for their rounding
-    *to = packed(v);
+    g.cells[cell] = roundHalf4(v);
 }
 
 groupshared uint sLeast[4], sMost[4];
@@ -187,10 +183,9 @@ void lensTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane < 4u) sLeast[lane] = 0xFFFFFFFFu, sMost[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     static const uint side = COPY_TILE + 2;
-    uint2* from = (uint2*)(g.copy + firstCell()) + (group.y * COPY_TILE) * cells().x + group.x * COPY_TILE;
     float4 least = float4(1e30f), most = float4(0.0f);
     for (uint i = lane; i < side * side; i += 64u) {
-        const float4 v = halves4(from[i / side * cells().x + i % side]);
+        const float4 v = g.cells[COPY_TILE * group.xy + uint2(i % side, i / side)];
         least = min(least, v), most = max(most, v);
     }
     // Of numbers from 0 on, the order is their words'.
@@ -200,5 +195,6 @@ void lensTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const float4 low = float4(asfloat(sLeast[0]), asfloat(sLeast[1]), asfloat(sLeast[2]), asfloat(sLeast[3]));
     const float4 high = float4(asfloat(sMost[0]), asfloat(sMost[1]), asfloat(sMost[2]), asfloat(sMost[3]));
     const bool shows = any(high > 0.0f), fine = any(high - low > 0.02f * high);
-    g.copy[group.y * across + group.x] = (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u);
+    const uint word = (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u);
+    g.cells[copyWordAt(uint2(across, down), group.xy)] = float4(float(word), 0.0f, 0.0f, 0.0f);
 }

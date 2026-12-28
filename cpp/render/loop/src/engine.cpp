@@ -429,6 +429,7 @@ struct Engine::JobRt {
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier job's sizes kept a frame of it from being made, or from its views
   KeptAsks keptAsks;  // under eM_
+  std::size_t asks = 0;  // under eM_: the most products that one of its positions can ask for
   // Under eM_, by the plan's hash: how many steps' views the composite holds at once in this shape of frame. It only
   // ever goes down.
   struct Views {
@@ -1101,6 +1102,11 @@ std::string Engine::failureText(JobId job) {
   return core_.failureText(job);
 }
 
+std::optional<Core::OthersWait> Engine::othersWait(JobId job) const {
+  std::lock_guard l(coreM_);
+  return core_.othersWait(job);
+}
+
 std::optional<std::uint32_t> Engine::failedAt(JobId job) {
   std::lock_guard l(coreM_);
   const auto at = core_.failedAt(job);
@@ -1237,6 +1243,15 @@ void Engine::worked(const Effect& e, std::uint64_t ns) {
   }
 }
 
+namespace {
+// How many of the job's positions can be described at once.
+std::uint64_t framesAtOnce(const JobSpec& spec) {
+  std::uint64_t n = 0;
+  for (const StreamSpec& s : spec.streams) n += s.open ? spec.window : std::min(s.positions, spec.window);
+  return n;
+}
+}  // namespace
+
 bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const {
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
@@ -1246,9 +1261,7 @@ bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) con
   std::uint64_t room = c.frameLimit;
   if (spec.cls == Class::Master) room -= c.reserveForm == ReserveForm::Standing ? std::min(room, c.reserveBytes) : 0;
   else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
-  std::uint64_t most = 0;  // of its frames at once
-  for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
-  const std::uint64_t n = std::min<std::uint64_t>(most, enoughFrames(gpuNs, of));
+  const std::uint64_t n = std::min<std::uint64_t>(framesAtOnce(spec), enoughFrames(gpuNs, of));
   return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
 }
 
@@ -1806,10 +1819,17 @@ void Engine::schedulerLoop() {
     {
       std::unique_lock l(in.m);
       requireNonWorker("scheduler inbox");
-      in.cv.wait(l, [&] { return in.closed || !in.q.empty(); });
+      const auto comes = [&] { return in.closed || !in.q.empty(); };
+      if (!dueNs_) in.cv.wait(l, comes);
+      else in.cv.wait_until(l, start_ + std::chrono::nanoseconds(dueNs_), comes);
       if (in.closed) return;
-      e = std::move(in.q.front());
-      in.q.pop_front();
+      if (in.q.empty()) {
+        e.kind = Event::Kind::Tick;
+        e.ns = std::max(in.now(), dueNs_);
+      } else {
+        e = std::move(in.q.front());
+        in.q.pop_front();
+      }
       drained = in.q.empty();
       ++in.stepping;
     }
@@ -1825,6 +1845,7 @@ void Engine::schedulerLoop() {
       std::lock_guard l(coreM_);
       const bool was = core_.loadPaused();
       core_.step(e, out);
+      dueNs_ = core_.dueNs();
       held = core_.loadPaused();
       guard = held != was;
       if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
@@ -2059,8 +2080,14 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   return keep;
 }
 
+void Engine::mayAsk(JobRt& j, std::size_t products) {
+  const std::size_t frames = framesAtOnce(j.job.spec);
+  windowAsks_ += frames * products, windowAsks_ -= frames * j.asks;
+  j.asks = products;
+}
+
 void Engine::trimKept() {
-  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
+  while (keptBefore_.size() > std::max(kKeptBefore, 2 * windowAsks_)) {
     keptAt_.erase(keptBefore_.front().key);
     keptBefore_.pop_front();
   }
@@ -2188,7 +2215,7 @@ void Engine::reclaim() {
     }
     for (const JobId id : accepted_) {
       JobRt& j = *jobs_.at(id);
-      if (core_.jobDone(id)) j.ended = true;
+      if (!j.ended && core_.jobDone(id)) j.ended = true, mayAsk(j, 0), trimKept();
       ended |= j.ended;
       if (j.ended) continue;  // what it has left is the reaper's
       for (std::uint32_t local = 0; local < j.job.spec.streams.size(); ++local) {
@@ -2338,13 +2365,12 @@ void Engine::reapJob(JobId job) {
     for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
     std::swap(gone, j->job);
     while (!j->picks.empty()) dropWants(*j, {job, j->picks.begin()->first.first, j->picks.begin()->first.second});
-    trimKept();  // not at each commit: the described positions are few for a moment then, and the job goes on
     described.swap(j->described);
     j->current.clear();
     j->cancelled.clear();
     j->committed.clear();
   }
-  if (const Failure how = failure(job); how == Failure::Impossible || how == Failure::Instantiation) capacities_->forget(job);
+  if (const Failure how = failure(job); how == Failure::Impossible || how == Failure::OthersHold || how == Failure::Instantiation) capacities_->forget(job);
   for (StreamRt* s : streams) {
     {
       std::lock_guard l(s->m);
@@ -2822,6 +2848,7 @@ void Engine::execSched(const Effect& e) {
         // is read after pressure has evicted the store entries no live instance still holds.
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
                             dev_.derivedBudget().used(), dev_.residentBudget().used()};
+        r.room->card = o.systemHeap, r.room->others = o.systemOthers, r.room->used = o.systemUsed;
         // A release can already be visible under the device lock while its callback has not yet
         // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
@@ -2953,6 +2980,7 @@ void Engine::execPool(const Effect& e) {
           for (const auto& [first, far] : ever) ever_[first] = std::max(ever_[first], far);
           if (!in.job->ended) {
             for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k], chain[k], before[k]});
+            if (wants.size() > in.job->asks) mayAsk(*in.job, wants.size());
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             d.wants = wants;
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
@@ -3179,7 +3207,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.pipelines = j.pipelines;
   c.device = &dev_;
   c.submitted_whole = true;
-  c.placed_by_lifetime = dev_.options().shareMemory && !dev_.options().queueMemory.value_or(false);  // no slots share in the queue's memory
+  c.placed_by_lifetime = dev_.options().shareMemory;
   return c;
 }
 
@@ -3228,12 +3256,10 @@ void Engine::layOut(const Ahead& a) {
   if (options_.onLayout) options_.onLayout(a.job, a.pos, false);
 }
 
-std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
-  if (!job.pipelines || job.pipelines->complete()) return {};
-  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);
-  const Described& d = *desc;
+std::optional<graph::Instance> Engine::instanceAhead(const EngineJob& job, const Described& d) const {
   if (!d.refusal.empty() || !d.graph || !d.canonical || !d.plan) return {};
   graph::InstanceContext ctx = contextOf(job, d);
+  ctx.keep_roots_only = ctx.placed_by_lifetime;  // as a frame is made that has no room to keep more
   KeepsAll resolver;
   ViewsChooser chooser(severalSteps(ctx));
   ctx.resolver = &resolver;
@@ -3244,11 +3270,32 @@ std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t p
   Builders& own = builders();
   const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);
   try {
-    const graph::Instantiated made = graph::instantiate(ctx);
-    return made.instance ? graph::unmade(*made.instance, dev_) : std::vector<gpu::Pipeline*>{};
+    graph::Instantiated made = graph::instantiate(ctx);
+    return std::move(made.instance);
   } catch (...) {  // the frame's own walk throws it too, and answers for it
     return {};
   }
+}
+
+std::vector<gpu::Pipeline*> Engine::unmade(const EngineJob& job, std::uint32_t pos) const {
+  if (!job.pipelines || job.pipelines->complete()) return {};
+  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);  // which the instance reads as its passes are seen
+  const std::optional<graph::Instance> made = instanceAhead(job, *desc);
+  return made ? graph::unmade(*made, dev_) : std::vector<gpu::Pipeline*>{};
+}
+
+std::optional<Engine::Weight> Engine::weigh(const EngineJob& job, std::uint32_t pos) const {
+  const std::shared_ptr<const Described> desc = describe(*job.source, 0, pos);
+  const std::optional<graph::Instance> made = instanceAhead(job, *desc);
+  if (!made) return std::nullopt;
+  Weight out;
+  for (const graph::Unit& u : made->units) out.bytes += dev_.frameCharge(u.reservation);
+  std::set<std::string> kinds;
+  for (const graph::PlanNode& n : desc->plan->nodes) kinds.insert(n.shape.kind + "=" + n.group);
+  std::string all;
+  for (const std::string& k : kinds) all += k + ";";
+  out.kinds = ir::blake3({reinterpret_cast<const std::uint8_t*>(all.data()), all.size()});
+  return out;
 }
 
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unmade& unmade) {
@@ -3425,13 +3472,16 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     Chosen chosen;
     const auto make = [&] { made = retry ? sharingOne(graph::retry(*prev, outcomes, ctx), prevFrames) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
     make();
-    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
-    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+    // What it keeps for a retry leaves no room for another of its kind beside it, or costs it views a pass, which the frames
+    // after it would go without too: it keeps its roots alone.
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error &&
+        (chosen.undo || !fitsAFrame(*made.instance, e.job, 2))) {
       made = {};  // its handles go before the next walk asks
       ctx.keep_roots_only = true;
       if (chosen.undo) {
         std::lock_guard l(eM_);
         chosen.undo();
+        chosen.undo = nullptr;
       }
       resolver->restart(e.req);
       make();
@@ -3785,7 +3835,7 @@ void Engine::doRecord(const Effect& e) {
   gpu::Recording* raw = rec.get();
   std::weak_ptr<UnitTrack> wt = t;
   rec->onSegment([in = inbox_, wt, raw, sizes = capacities_, sizedAs = keep ? keep->sizedAs : std::string(),
-                  refuse = options_.refuseHold](gpu::SegmentEvent& ev) {
+                  refuse = options_.refuseHold, rejects = options_.onReject](gpu::SegmentEvent& ev) {
     auto tr = wt.lock();
     if (!tr) return;
     const gpu::Completion& c = ev.completion();
@@ -3809,6 +3859,7 @@ void Engine::doRecord(const Effect& e) {
         tr->told.assign(told.begin(), told.end());
       }
       if (so.verdict.reject) {
+        if (rejects) rejects(tr->pos);
         ev.reject("overflowed");
       } else {
         // The output's readback holds (S2): constant work, no copy. A hold refused for good ends the job by name; any

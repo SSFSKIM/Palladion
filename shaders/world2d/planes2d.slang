@@ -1,10 +1,11 @@
 // engine.planes2d: all that lies in one plane, laid on one another as light on the frame's pixels, from the back
-// (world_layout.h, PLANE_WORDS; docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "In the engine"). Each layer comes from
+// (world_layout.h, WORLD_PLANE_WORDS; docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "In the engine"). Each layer comes from
 // engine.cards2d, drawn through the plane's map with one cell for a pixel.
 #include "../../cpp/render/world2d/include/palladion/render/world2d/world_layout.h"
 #include "../coverage2d/coverage2d_arith.slang"
 float inverse(float v) { return 1.0f / v; }
 #define LAYER_READ_ALONE 1
+#define LAYER_CELLS_PLAIN 1  // its sheets are pictures of engine.cards2d
 #include "../coverage2d/coverage2d_layer.slang"
 #include "../coverage2d/coverage2d_light.slang"
 #include "../tier1/half16.slang"
@@ -39,7 +40,7 @@ float4 sheetCell(uint word, uint* w, uint2 in) {
     } else {
         const uint4 ends = ((uint4*)w)[0];
         const uint2 at = in + uint(LAYER_BORDER);
-        v = layerWide(ends.xy) + layerBytes(w[4u + at.y * uint(LAYER_PITCH) + at.x]) * layerWide(ends.zw) * (1.0f / 255.0f);
+        v = layerWide(ends.xy) + layerBytes(layerCell(word, w + 4, at.x, at.y)) * layerWide(ends.zw) * (1.0f / 255.0f);
     }
     v = clamp(v * (1.0f / 65535.0f), float4(0.0f), float4(1.0f));
     if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;

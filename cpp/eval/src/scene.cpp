@@ -33,6 +33,7 @@
 #include "palladion/ir/named.h"
 #include "palladion/eval/view_scene.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/picture_file.h"
 #include "equal_steps.h"
 #include "node_marks.h"
 #include "polyline.h"
@@ -289,8 +290,11 @@ class Preparer {
               std::int32_t(node));
       return nullptr;
     }
+    const T* data = flatbuffers::GetRoot<T>(bytes.data());
     if (hash) *hash = e_.container->resources[ref->index()].hash;
-    return flatbuffers::GetRoot<T>(bytes.data());
+    if constexpr (std::is_same_v<T, S::ImageData>)
+      if (hash && data->file()) *hash = ir::picture_file_name(*hash), e_.picture_files.emplace(*hash, ref->index());
+    return data;
   }
 
   using Named = std::function<std::string()>;  // what a message names, put together only for one
@@ -485,6 +489,7 @@ class Preparer {
   std::vector<char> flat_copies_;                           // copies.h's
   std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
+  std::map<const S::RigPart*, RigPartOf> rig_parts_;  // in their resources' bytes
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
@@ -554,6 +559,9 @@ bool Preparer::run() {
     e_.shines = may_shine(*comp_), e_.above_white = e_.shines || may_pass_white(*comp_), e_.grain = may_have_grain(*comp_);
   }
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
+  e_.seen_by_several = comp_->laid_for() != nullptr;
+  for (std::uint32_t i = 0; comp_->nodes() && !e_.seen_by_several && i < comp_->nodes()->size(); ++i)
+    if (const S::Footage* f = comp_->nodes()->Get(i)->kind_as_Footage()) e_.seen_by_several = f->view() && !f->view()->shot();
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
   // 2160 lines; Manim's 8-unit frame where none is set), carried into each curve's
@@ -662,8 +670,10 @@ bool Preparer::run() {
   if (!ok) return false;
   e_.ordered = ordered_nodes(*comp_);
   for (const Ordered& o : e_.ordered) e_.nodes[o.node].ordered = &o;
-  for (std::uint32_t i = 0; i < count; ++i)
+  for (std::uint32_t i = 0; i < count; ++i) {
     if (!paints(i)) return false;
+    if (e_.vertex_paint < 0 && e_.nodes[i].vertex_colors) e_.vertex_paint = std::int32_t(i);
+  }
   if (baked && baked->layout()) {
     for (const S::LayoutBox* box : *baked->layout()) {
       if (box->node() >= count) return invalid("a layout box names a node out of range");
@@ -1593,7 +1603,12 @@ bool Preparer::paints(std::uint32_t i) {
   if (surface) {
     p.cut = float(surface->cut());
     for (const S::SurfaceMap* m : *surface->maps())
-      if (auto paint = of(m->paint())) p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
+      if (auto paint = of(m->paint())) {
+        const auto* image = comp_->nodes()->Get(paint->node)->kind_as_ImagePaint();
+        if (image && image->data() && flatbuffers::GetRoot<S::ImageData>(e_.container->resource(image->data()->index()).data())->file())
+          return invalid(node_name(i) + "'s image " + node_name(paint->node) + " is a file: a surface's is its pixels", std::int32_t(i));
+        p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
+      }
     return ok;
   }
   p.fill_paint = of(path->fill_paint(), path->rest());
@@ -4498,11 +4513,23 @@ bool Preparer::rig(std::uint32_t i) {
   if (from->outputs()) out->outputs.assign(from->outputs()->begin(), from->outputs()->end());
   std::vector<std::uint32_t> outputs;
   if (s.values() && s.values()->outputs()) outputs.assign(s.values()->outputs()->begin(), s.values()->outputs()->end());
-  if (!outputs.empty()) {
-    out->values = compile(outputs, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
-    if (!out->values) return false;
-    out->timed = timed(outputs);
-    if (!column_reads_of(e_.graph, outputs).empty()) out->rows = e_.rows;
+  // Together those that go by the same of the numbers that rigs give: these are there one after another.
+  std::map<std::vector<std::uint32_t>, std::vector<std::uint32_t>> together;
+  for (std::uint32_t k = 0; k < outputs.size(); ++k) {
+    std::vector<std::uint32_t> rigs = reads_of(e_.graph, std::span(outputs).subspan(k, 1));
+    std::erase_if(rigs, [&](std::uint32_t r) { return comp_->reads()->Get(r)->channel() != S::ReadChannel::RigNumber; });
+    together[std::move(rigs)].push_back(k);
+  }
+  for (auto& [_, of] : together) {
+    std::vector<std::uint32_t> some;
+    for (const std::uint32_t k : of) some.push_back(outputs[k]);
+    RigPrep::Told told;
+    told.values = compile(some, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
+    if (!told.values) return false;
+    told.of = std::move(of), told.timed = timed(some), out->timed = out->timed || told.timed;
+    if (!column_reads_of(e_.graph, some).empty()) told.rows = e_.rows;
+    told.reads = reads_of(e_.graph, some);
+    out->values.push_back(std::move(told));
   }
   // A reading waits for all the inputs that reach it, or it would be taken before what it goes by.
   std::size_t at = 0;
@@ -4597,7 +4624,9 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   std::vector<std::uint32_t> places = out.numbers;
   for (const std::uint32_t at : out.joints)
     for (std::uint32_t k = 0; k < 12; ++k) places.push_back(at + k);
-  out.part = rig_part(out.rig->program, places);
+  const auto [of, unknown] = rig_parts_.try_emplace(&part);  // a crowd has few programs
+  if (unknown) of->second = rig_part(out.rig->program, places);
+  out.part = of->second;
   out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
@@ -4985,16 +5014,14 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
+bool SceneEvaluator::has_world() const { return impl_->in_world; }
 bool SceneEvaluator::Impl::draws_3d() const {
   if (sees_sky()) return true;
   for (std::size_t i = 0; i < nodes.size(); ++i)
     if (const NodePrep& p = nodes[i]; !p.beside && (p.kind == schema::NodeKind::Surface || holds_density(i) || p.space_lines || p.card == std::int32_t(i))) return true;
   return false;
 }
-std::int32_t SceneEvaluator::colored_by_vertices() const {
-  const auto at = std::ranges::find_if(impl_->nodes, [](const NodePrep& p) { return p.vertex_colors; });
-  return at == impl_->nodes.end() ? -1 : std::int32_t(at - impl_->nodes.begin());
-}
+std::int32_t SceneEvaluator::colored_by_vertices() const { return impl_->vertex_paint; }
 std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }
@@ -5126,6 +5153,7 @@ std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::
                              [](const ir::ResourceSlot& s, const ir::Hash& h) { return s.hash < h; });
   if (it != slots.end() && it->hash == hash) return impl_->container->resource(std::size_t(it - slots.begin()));
   if (auto d = impl_->derived.find(hash); d != impl_->derived.end()) return std::span<const std::uint8_t>(d->second);
+  if (auto f = impl_->picture_files.find(hash); f != impl_->picture_files.end()) return impl_->container->resource(f->second);
   return std::nullopt;
 }
 

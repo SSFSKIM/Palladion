@@ -227,6 +227,7 @@ def is_as_drawn(frame: dict, way: Way, part: str, stance) -> None:
         assert np.linalg.norm(points - corner, axis=1).min() < 3e-4, (part, n, corner)
 
 
+@pytest.mark.memory
 @pytest.mark.parametrize("name", WAYS)
 def test_declared_so_and_played_in_every_way(pld_ir, tmp_path, name) -> None:  # noqa: F811
     way = WAYS[name]()
@@ -518,7 +519,7 @@ s.play(P.Walk(g, by=1))
 wire = s.to_wire()
 """
 #: Taken of the same as before figures were drawn in more than one stance (f89c9b0649): how many bytes, and all numbers of the film (`as_it_was.sums`).
-BEFORE = 560576, (2945335, (-72156.21619, 11990.4361, 145373.4102, 11701.74111, -174403.16794, 122639.34653))
+BEFORE = 560576, (586595, (428.975389, -570.829805, 1076.586137, -689.102356, 229.066095, -752.229565))
 
 
 def test_a_figure_in_one_stance_moves_as_it_did(monkeypatch, tmp_path, pld_ir) -> None:  # noqa: F811

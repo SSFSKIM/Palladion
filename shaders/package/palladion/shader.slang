@@ -145,6 +145,10 @@ public float3 linear(float3 encoded) {
 // they glitter as the camera moves. mean(place, right, down) takes the two sides of a cell that is longer than wide, as a
 // pixel of a floor far away is: how the place changes to the next pixel to the right and to the next one below. A field that
 // a shader makes has smaller copies of itself for it; of any other a few places are read, enough for a cell of four by four of them.
+//
+// Several fields that a shader makes on one grid are read over one cell for less: cell(place, right, down) works out once
+// which of their numbers it takes, and mean(cell, sampler) of each has the card mix them, whose weights go in steps of 1/256
+// from one number to the next: enough for slopes and colours, too coarse for how high a thing stands.
 public interface IFieldValue { static This of(float4 v); }
 public extension float : IFieldValue { public static float of(float4 v) { return v.x; } }
 public extension float2 : IFieldValue { public static float2 of(float4 v) { return v.xy; } }
@@ -168,6 +172,8 @@ public struct Field2<T : IFieldValue> {
     public T sample(int2 index) { return T.of(grid.sample<2>(int3(index, 0))); }
     public T mean(float2 place, float width) { return T.of(grid.mean<2>(place, float2(width, 0.0), float2(0.0, width))); }
     public T mean(float2 place, float2 right, float2 down) { return T.of(grid.mean<2>(place, right, down)); }
+    public FieldCell cell(float2 place, float2 right, float2 down) { return grid.cell(place, right, down); }
+    public T mean(FieldCell cell, Sampler sampler) { return T.of(grid.mean(cell, sampler)); }
     public property int2 count { get { return grid.count.xy; } }
     public property float2 first { get { return grid.first.xy; } }
     public property float2 step { get { return grid.step.xy; } }
@@ -180,6 +186,14 @@ public struct Field3<T : IFieldValue> {
     public property int3 count { get { return grid.count; } }
     public property float3 first { get { return grid.first; } }
     public property float3 step { get { return grid.step; } }
+}
+
+// A cell of a field with smaller copies, as places of the two of them that it is read from.
+public struct FieldCell {
+    internal float2 first, step;  // the first place it is read at, in numbers from the grid's first, and from it to the next
+    internal int many, level;     // how many places; the larger of the two copies
+    internal float share;         // how much the smaller one counts
+    internal float2 place, right, down;
 }
 
 // A rule that the script says once: a function of 1 to 4 numbers that it gives for this field, `way=lambda x, y, t: ...`, and by which
@@ -308,6 +322,46 @@ public struct FieldGrid {
         return o;
     }
     static const int kMostProbes = 8, kSide = 4;
+    FieldCell cell(float2 place, float2 right, float2 down) {
+        FieldCell c;
+        c.place = place, c.right = right, c.down = down;
+        const float2 q = (place - first.xy) / step.xy, r = right / step.xy, d = down / step.xy;
+        const float x = length(r), y = length(d), longer = max(x, y), shorter = max(min(x, y), 1.0);
+        c.many = clamp(int(ceil(longer / shorter - 0.1)), 1, kMostProbes);
+        c.step = (x >= y ? r : d) / float(c.many);
+        c.first = q - c.step * (0.5 * float(c.many - 1));
+        const int last = int(firstbithigh(uint(max(max(count.x, count.y) - 1, 1)))) + 1;
+        const float level = clamp(log2(max(shorter, longer / float(c.many))), 0.0, float(last));
+        c.level = min(int(level), last - 1);
+        c.share = level - float(c.level);
+        return c;
+    }
+    // One place of one copy, mixed by the card; across the seam of a field that starts again, by hand.
+    float4 mixedByCard<let D : int>(Tex2D t, float2 place, int l, Sampler s, float2 extent) {
+        const int2 n = ((count.xy - 1) >> l) + 1;
+        const uint2 past = uint2(form >> 5 & 3u, form >> 7 & 3u);
+        float2 q = (place + 0.5) / float(1 << l) - 0.5;
+        if (past.x == 2u) q.x -= floor(q.x / float(n.x)) * float(n.x);
+        if (past.y == 2u) q.y -= floor(q.y / float(n.y)) * float(n.y);
+        if (past.x == 0u) q.x = clamp(q.x, 0.0, float(n.x - 1));
+        if (past.y == 0u) q.y = clamp(q.y, 0.0, float(n.y - 1));
+        if (any(q < 0.0) || any(q > float2(n - 1))) return copied<D>(t, place, form, l);
+        const int2 corner = l == 0 ? int2(0) : count.x >= count.y ? int2(before(count.x, l), count.y) : int2(count.x, before(count.y, l));
+        return t.SampleLevel(s, (float2(corner) + q + 0.5) / extent, 0.0);
+    }
+    float4 mean(FieldCell c, Sampler s) {
+        if ((form & (kCopied | kNearest | kLight)) != kCopied || (form & 3u) != 0u) return mean<2>(c.place, c.right, c.down);
+        const int most = max(count.x, count.y), end = before(most, int(firstbithigh(uint(max(most - 1, 1)))) + 1) + 1;  // of the texture
+        const float2 extent = float2(count.x >= count.y ? int2(max(count.x, end), count.y + (count.y + 1) / 2) : int2(count.x + (count.x + 1) / 2, max(count.y, end)));
+        float4 all = 0.0;
+        for (int i = 0; i < kMostProbes && i < c.many; ++i) {
+            const float2 p = c.first + c.step * float(i);
+            float4 v = mixedByCard<2>(now, p, c.level, s, extent);
+            if (c.share > 0.0) v = between(v, mixedByCard<2>(now, p, c.level + 1, s, extent), c.share);
+            all += v;
+        }
+        return told(all / float(c.many));
+    }
     [ForceInline] float4 mean<let D : int>(float2 place, float2 right, float2 down) {
         const float2 q = (place - first.xy) / step.xy, r = right / step.xy, d = down / step.xy;
         const float x = length(r), y = length(d), longer = max(x, y);
@@ -915,6 +969,9 @@ public struct Answer {
         giveOpacity();
         return a;
     }
+
+    // For the compiler: follow the shares up to the answer, before packing clips and quantizes even a linear one.
+    public uint4 beforePacking() { return uint4(asuint(colour), asuint(share) | (light ? 0x80000000u : 0u)); }
 
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {

@@ -151,6 +151,45 @@ class KeptScenes {
       if (i != 5) put(2, 40);
       out.push_back({"kept, about others " + std::to_string(i), frame(std::move(all), 150, 100, std::move(groups), i % 3 == 1 ? std::optional(scene::Vec3{.9f, .8f, .6f}) : std::nullopt), 150, 100});
     }
+    // On a colour, layers under draws, groups and clips that multiply or screen, as a film's shadows and shafts of light, and
+    // layers that do; beside such as add light, and modes that take other factors, or none.
+    for (uint32_t i = 0; i < 14; ++i) {
+      using enum schema::BlendMode;
+      KeptScenes film(150 + i);
+      std::vector<scene::Draw2> all;
+      std::vector<scene::DrawGroup> groups;
+      const auto put = [&](schema::BlendMode blend, uint32_t entity) {
+        all.push_back(layer(film.content(blend == Normal ? 110 : 45, 2, blend == Normal && entity == 1, entity), even(1, i % 4 == 3 ? .2 : 0, false, film.signed_(30), film.signed_(30)), 1, entity, .85f));
+        all.back().blend = blend;
+      };
+      const auto draws = [&](std::initializer_list<schema::BlendMode> blends) {
+        for (const schema::BlendMode b : blends) {
+          scene::Draw2 d = film.paints_.draw(40, false);
+          if (i % 2) d.paint = scene::PaintKind::Solid, d.gradient = nullptr, d.color = {.3f, .5f, .8f, 1}, d.opacity = .8f;
+          d.blend = b, d.entity = 100 + uint32_t(all.size());
+          all.push_back(d);
+        }
+      };
+      const auto group = [&](scene::DrawGroup g, std::initializer_list<schema::BlendMode> blends) {
+        g.first = uint32_t(all.size());
+        draws(blends);
+        g.last = uint32_t(all.size());
+        groups.push_back(g);
+      };
+      put(Normal, 1), put(Normal, 2);
+      if (i == 0 || i == 1) draws({Multiply, Multiply});
+      if (i == 2 || i == 3) draws({Screen, Screen}), put(Normal, 3), draws({Multiply});
+      if (i == 4 || i == 5) draws({Normal, Multiply, Screen, Normal, Exclusion, HardLight, Atop});
+      if (i == 6) draws({Multiply, Plus, Screen});
+      if (i == 7) group({.blend = Multiply, .opacity = .6f}, {Normal, Normal}), put(Normal, 3), group({.clipped = true}, {Normal, Multiply, Multiply});
+      if (i == 8 || i == 9) put(Multiply, 3), put(Normal, 4), put(Screen, 5);
+      if (i == 10) group({.clipped = true}, {Normal, Plus, Multiply}), put(Normal, 3), draws({Multiply});
+      if (i == 11) draws({SoftLight}), put(Normal, 3), draws({Normal, Multiply});
+      if (i == 12)
+        for (uint32_t k = 0; k < 5; ++k) draws({Multiply, Screen, Normal}), put(k % 2 ? Normal : Multiply, 10 + k);
+      if (i == 13) put(Multiply, 3), draws({Multiply});
+      out.push_back({"kept, in shade " + std::to_string(i), frame(std::move(all), 150, 100, std::move(groups), scene::Vec3{.9f, .8f, .6f}), 150, 100});
+    }
     // Layers inside groups, as a shot of several planes has them that an iris opens on, or that fades or is masked: beside a
     // draw of the frame's own, in a clip, under a mask of a layer, in a group of a mode, in one group and in one inside it.
     for (uint32_t i = 0; i < 8; ++i) {
