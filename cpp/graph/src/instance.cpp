@@ -1,6 +1,9 @@
 #include "palladion/graph/instance.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdlib>
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +20,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/scene/encoder.h"
 
+namespace palladion::gpu { const std::vector<std::array<uint64_t, 6>>& probeLivesOf(); }
 namespace palladion::graph {
 
 const char* name(NeededInput::Verdict v) {
@@ -4122,6 +4126,29 @@ class Build {
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
+    if (static const char* const out = std::getenv("PLD_LIVES"); out && ctx_.device && u.reservation.total() > (32u << 20)) {
+      static std::atomic<int> left{std::atoi(out)};
+      if (left.fetch_sub(1) > 0) {
+        const auto& lives = gpu::probeLivesOf();
+        std::string line = "unit: scratch " + std::to_string(u.reservation.scratch >> 20) + " textures " + std::to_string(u.reservation.textures >> 20) + " stream " + std::to_string(u.reservation.stream >> 20) + " queue " + std::to_string(u.reservation.queueScratch >> 20) + " + " + std::to_string(u.reservation.queueTextures >> 20) + " MB, passes " + std::to_string(g.passes.size()) + ", segments " + std::to_string(g.segments.size()) + ", pieces " + std::to_string(g.pieces) + "\n";
+        const char* const names[] = {"frame bytes", "frame textures", "queue bytes", "queue textures"};
+        for (std::size_t k = 0; k < 4; ++k) {
+          const auto& b = lives[g.slots.size() + k];
+          line += std::string("  block ") + names[k] + ": " + std::to_string(b[0] >> 20) + " MB, live " + std::to_string(b[1] >> 20) + ", apart " + std::to_string(b[2] >> 20) + ", slots " + std::to_string(b[3]) + ", waits " + std::to_string(b[4]) + " -> " + std::to_string(b[5]) + "\n";
+        }
+        for (std::size_t s = 0; s < g.slots.size(); ++s) {
+          const gpu::SlotDecl& d = g.slots[s];
+          if (d.own != gpu::Ownership::FrameLocal) continue;
+          gpu::PassGraph one;
+          one.slots.push_back(d), one.slots[0].carried = false;
+          const std::uint64_t bytes = gpu::needOf(one, cls_).total();
+          if (bytes < (2u << 20)) continue;
+          const auto& l = lives[s];
+          line += "  slot " + std::to_string(bytes) + " " + (d.kind == gpu::SlotKind::Bytes ? d.memory == gpu::Memory::Stream ? "stream" : "bytes" : d.kind == gpu::SlotKind::Structure ? "structure" : "texture") + (d.carried ? "-carried" : "") + (d.kept ? "-kept" : "") + " class " + std::to_string(l[0]) + " at " + (l[1] == ~std::uint64_t(0) ? std::string("-") : std::to_string(l[1] >> 20)) + " steps " + std::to_string(l[2]) + "-" + std::to_string(l[3]) + " passes " + std::to_string(l[4]) + "-" + std::to_string(l[5]) + " " + u.labels.slots[s] + " | " + (l[4] < u.labels.passes.size() ? u.labels.passes[l[4]] : "") + " .. " + (l[5] < u.labels.passes.size() ? u.labels.passes[l[5]] : "") + "\n";
+        }
+        std::fputs(line.c_str(), stderr);
+      }
+    }
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) {

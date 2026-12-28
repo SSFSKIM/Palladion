@@ -7674,10 +7674,27 @@ std::shared_ptr<const Layout> DeviceImpl::layoutFor(const PassGraph& g) {
     return made;
 }
 
+// The probe's: where each slot lies and when it lives, of the last graph that this thread asked for.
+static thread_local std::vector<std::array<uint64_t, 6>> probeLives;
 Reservation DeviceImpl::need(const PassGraph& g) {
     Reservation r = needOf(g, class_);
     r.textures = 0;
     const std::shared_ptr<const Layout> at = layoutFor(g);
+    static const bool probed = std::getenv("PLD_LIVES") != nullptr;
+    if (probed) {
+        probeLives.clear();
+        const Derivation& dv = *at->derived;
+        for (size_t s = 0; s < g.slots.size(); ++s) {
+            const auto& ds = dv.slots[s];
+            const bool used = ds.firstPass >= 0;
+            probeLives.push_back({uint64_t(at->of[s]), at->offset[s], used ? dv.step[size_t(ds.firstPass)] : ~uint64_t(0), used ? dv.step[size_t(ds.lastPass)] : ~uint64_t(0), used ? uint64_t(ds.firstPass) : 0, used ? uint64_t(ds.lastPass) : 0});
+        }
+        for (const LifeClass c : {LifeClass::Frame, LifeClass::Queue})
+            for (const LifeKind k : {LifeKind::Bytes, LifeKind::Textures}) {
+                const auto& b = at->blockOf(c, k);
+                probeLives.push_back({b.bytes, b.live, b.apart, b.slots, at->waitsApart, at->waits});
+            }
+    }
     for (size_t s = 0; s < g.slots.size(); ++s)
         if (at->of[s] != LifeClass::Apart && g.slots[s].kind != SlotKind::Texture) r.scratch -= alignUp(g.slots[s].bytes);
     for (const LifeClass c : {LifeClass::Frame, LifeClass::Queue}) {
@@ -10711,3 +10728,7 @@ Pipeline::~Pipeline() {
 }
 }  // namespace palladion::gpu
 #endif
+
+namespace palladion::gpu {
+const std::vector<std::array<uint64_t, 6>>& probeLivesOf() { return detail::probeLives; }
+}  // namespace palladion::gpu
