@@ -131,7 +131,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
         return reuse::Subject{std::string(loop::name(form)) + (camera ? " elsewhere" : ""), f.built.graph ? &*f.built.graph : nullptr,
                               f.data ? f.data->context() : nullptr, {}, &f.capacities};
       };
-      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f), {lists + ".air", lists + ".opaque.air"}});
+      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f), {lists + ".air", lists + ".opaque.air", lists + ".pictures"}});
       ASSERT_FALSE(HasFatalFailure());
     }
     const reuse::Compared c = reuse::compare_forms(bench, cases);
