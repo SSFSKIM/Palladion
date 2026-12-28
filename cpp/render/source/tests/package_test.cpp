@@ -2097,6 +2097,7 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
       ball(p), fog(p);
       const auto lamp = from(p, p.group(), 41);  // the glow of it, which the SDK made
       const auto glow = p.density(schema::DensityKind::Halo, false, lamp);
+      p.pkg->composition->nodes[glow]->provenance = nullptr;
       p.base(glow, P::LightColor, constant({4, 2, 1})), p.base(from(p, p.density(schema::DensityKind::Halo), 41), P::LightColor, constant({4, 2, 1}));
     }, "of", {"the haze `fog` (scene.py:12)", "the glow (scene.py:41)"});
     one([&](auto& p) { p.mesh(0), fog(p); }, "", {});  // where all of it rests
