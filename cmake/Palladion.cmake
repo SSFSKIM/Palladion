@@ -352,7 +352,7 @@ function(pld_rust_staticlib name)
            -- "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag} ${features})
   add_custom_target(${name}_cargo ALL
     COMMAND ${CMAKE_COMMAND} -E env ${wrapper} ${prebuilt} build ${args}
-    BYPRODUCTS "${lib}"
+    BYPRODUCTS "${lib}" "${lib}.placed"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "cargo build ${A_CRATE} (${profile})"
     VERBATIM)
@@ -365,7 +365,8 @@ function(pld_rust_staticlib name)
     add_dependencies(${name}_rust_tests ${name}_cargo)
   endif()
   add_library(${name}_static STATIC IMPORTED GLOBAL)
-  set_target_properties(${name}_static PROPERTIES IMPORTED_LOCATION "${lib}")
+  # A library from the store can be older than what was linked here from another one: its .placed file says it changed.
+  set_target_properties(${name}_static PROPERTIES IMPORTED_LOCATION "${lib}" INTERFACE_LINK_DEPENDS "${lib}.placed")
   target_link_libraries(${name}_static INTERFACE ${A_NATIVE_LIBS})
   add_dependencies(${name}_static ${name}_cargo)
   # The same code as one shared library, exporting the C interface (pld_*) alone. A build has some sixty tests that

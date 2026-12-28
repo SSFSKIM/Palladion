@@ -147,11 +147,14 @@ inline bool mirrored_alone(const NodePrep& p) {
 class LightSteps {
  public:
   /// `lights`: the scene's Light nodes in node order. `all`: for what follows all the light from thing to thing: a sky gives
-  /// all of its own, and there is no fill.
+  /// all of its own, and there is no fill. The daylight that an automatic one has beside suns alone is then a sky, even all round.
   LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false) : e_(e), sent_on_(e.sent && !all) {
     for (const std::uint32_t i : lights) {
       if (never_shown(e, i)) continue;  // a light that a view leaves out: it is there for whoever reads it, and lights nothing
-      else if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
+      else if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) {
+        if (e.nodes[i].automatic) day_ = i, automatic_ = true;
+        else alone_ = false;
+      }
       else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
@@ -181,6 +184,19 @@ class LightSteps {
       shining_[k] = {};
       if (n.visible) shining_[k] = light_of(n, P::Emission);
     }
+  }
+
+  /// Before the steps of a frame, whose instants lie from `from` to `to`: whether what surfaces send on is another at some of them than as
+  /// the frame opens. Where nothing of the scene varies among them it is not: it goes on to what is there from the next frame on.
+  bool within(std::int64_t from, std::int64_t to) {
+    held_.reset();
+    if (!sent_on_ || from == to) return false;
+    const std::int64_t opens = e_.grid.frame_start(e_.grid.frame_at(from));  // the first step is later
+    const auto a = e_.sent->between(e_.grid, opens), b = e_.sent->between(e_.grid, to);
+    if (a.one == b.one && a.next == b.next && a.share == b.share) return false;
+    if (!e_.varying_steps(from, to).empty()) return true;
+    held_ = opens;
+    return false;
   }
 
   /// The next step, at `time`: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.
@@ -269,12 +285,16 @@ class LightSteps {
         else add(&Round::horizon, P::LightColor), add(&Round::ground, P::LightColor);
       }
     }
+    if (day_ && alone_ && node(*day_).visible)
+      for (std::size_t k = 0; k < 3; ++k)
+        matte.even[k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k] * node(*day_)[P::Illuminance][0], matte.horizon[k] = matte.ground[k] = matte.even[k];
+    if (day_ && alone_) glints = matte;
     given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
     const bool around = sent_on_ && measured_;  // what a surface gets of the fills is among what was measured
     if (around) given[lamp + 5] = matte.fill, matte.fill = {};
-    if (sent_on_) send(time, given, scale);
+    if (sent_on_) send(held_.value_or(time), given, scale);
     else  // nothing was seen that sends any on or darkens
       for (Round* of : {&matte, &glints})
         for (std::size_t k = 0; k < 3; ++k) of->fill[k] += scale * given[lamp + 4][k];
@@ -369,10 +389,12 @@ class LightSteps {
   };
   const SceneEvaluator::Impl& e_;
   const bool sent_on_;      // what surfaces send on is asked of what was measured
+  std::optional<std::int64_t> held_;  // and when, for all of the frame's steps
   std::vector<Lamp> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all automatic fills
   bool automatic_ = false;  // one of them is
+  std::optional<std::uint32_t> day_;  // of all the light: the automatic fill, of which nothing counts but its daylight
   bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
   std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine
   std::vector<std::array<double, 3>> shining_;    // and how each does in the frame

@@ -1,0 +1,372 @@
+{
+ "pairs": [
+  {
+   "pair": 1,
+   "field": "astronomy",
+   "A": "first",
+   "B": "second"
+  },
+  {
+   "pair": 2,
+   "field": "food",
+   "A": "second",
+   "B": "first"
+  },
+  {
+   "pair": 3,
+   "field": "history",
+   "A": "second",
+   "B": "first"
+  },
+  {
+   "pair": 4,
+   "field": "buildings_and_cities",
+   "A": "first",
+   "B": "second"
+  },
+  {
+   "pair": 5,
+   "field": "language_and_letters",
+   "A": "second",
+   "B": "first"
+  },
+  {
+   "pair": 6,
+   "field": "music",
+   "A": "first",
+   "B": "second"
+  },
+  {
+   "pair": 7,
+   "field": "life_and_the_body",
+   "A": "second",
+   "B": "first"
+  },
+  {
+   "pair": 8,
+   "field": "mathematics_in_space",
+   "A": "first",
+   "B": "second"
+  },
+  {
+   "pair": 9,
+   "field": "medicine",
+   "A": "first",
+   "B": "second"
+  },
+  {
+   "pair": 10,
+   "field": "animals_and_people",
+   "A": "first",
+   "B": "second"
+  }
+ ],
+ "judges": {
+  "Claude Opus": [
+   {
+    "pair": 1,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "The woman is a mannequin: in A2 and A3 the hair sits on her head like a moulded cap with a sawtooth hairline at the temple, over a waxy cheek without pores or down, so give her a real hairline and skin and lift the fill light on the shadowed side of the face.",
+    "B_lacks": "Where the aurora hangs in front of the ground (B3, and the whole middle of B-moves-2) its lower edges break into square steps and pasted-looking green blocks; the curtains need continuous folded hems that follow the curve of the Earth.",
+    "A_best": "the pull of focus from her camera to a crisp, cratered Moon with the Earth slipping behind its limb",
+    "B_best": "Europe's lights going out country by country while the red and green storm climbs over the horizon"
+   },
+   {
+    "pair": 2,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "The strawberry, the hero, hovers: in A1, A2 and A3 it balances on its tip with no contact shadow under it, so lay it down on its flank with weight and a dark line of contact on the board.",
+    "B_lacks": "The vine across the middle of B1 and B3 is a flat green ribbon that floats over the tomatoes and ends in a cut-paper tip at the right; give it a round section, hairs and knuckles, and join it visibly to every tomato.",
+    "A_best": "the low warm window light raking over tiles, pears and avocado skin",
+    "B_best": "each tomato turning in its own time while the leaf shadows race over the board and the white strawberry stays as it was"
+   },
+   {
+    "pair": 3,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "The general is a wooden toy in the one shot that brings him close: in A1 his face is a smooth orange block with painted eyes and his fists hold nothing properly, so give him a sculpted, snow-bitten face there or keep him a silhouette until A3.",
+    "B_lacks": "The sky fights the story: the thick wavering rings round the moon in B1 to B3 swirl like a fingerprint and are louder than ship and steeple, so cut the sky lines finer and calmer and keep the strong contrast for the lanterns.",
+    "A_best": "the pull back from one lantern to a whole fleet in the ice, with gold and moonlight on the water in A3",
+    "B_best": "an engraving that lives, in which the only colour is the second lantern and its path on the water"
+   },
+   {
+    "pair": 4,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "The statue is moulded plastic: in A1 the sleeve and robe are inflated rolls under a crude face, one flat mint green without seams, streaks or verdigris, so resculpt the drapery and give the copper its age and plate joints.",
+    "B_lacks": "The face lets the statue down: in B2 and B3 it is a heavy-lidded mask with a wedge of a nose under a helmet of hair, and it sits at the centre of the picture, so resculpt it after the original and catch it with a little warm light.",
+    "A_best": "the torn copper edges opening on stairs with people climbing them",
+    "B_best": "the glowing copper inside, laid out like two wings against the dusk while the torch takes fire"
+   },
+   {
+    "pair": 5,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "level",
+    "A_lacks": "The neighbouring signs are wrecked: in A2 and A3 the wedges around the empty field run into one another as torn, folded spikes, and a patch of ruled concentric rings sits right of centre like a fault in the model, so cut every sign cleanly as separate wedges and remove the rings.",
+    "B_lacks": "The crumbs in B1 and in B-moves-1 are tiny identical cubes with hard shadows, scattered over the stone without falling anywhere; make them irregular chips and dust that break out of the groove being cut and roll away from it.",
+    "A_best": "the reed sinking into wet clay and leaving one clean star with raised edges",
+    "B_best": "the ox head turning on its side until it is our A, with its older shapes still faint in the stone"
+   },
+   {
+    "pair": 6,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "The sound is not visible where the film is about it: in A2 and in both strips only two pale, hard-ended bars slide along strings that stay dead straight, with the focus on nothing in particular, so let the struck strings really swing and blur and hold focus on them.",
+    "B_lacks": "The two people do not live up to the landscape: in B3 the man raising his hat is a lumpy cut-out with a swollen back and no neck, and in B2 his feet stand clear of their own shadow, so redraw the silhouette and join foot to shadow.",
+    "A_best": "warm iron and cold blue strings seen from the height of a mouse, opening on the hall in A3",
+    "B_best": "the sheet of music turning into dunes with a walker on the staves and a woman waiting in the sun"
+   },
+   {
+    "pair": 7,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "The opening shows nothing alive: in A1 the blue shell is an even field of identical hexagonal nuts between plastic pipes, machined rather than grown, so vary the capsomers in height, tilt and wear and let soft light pass through their edges.",
+    "B_lacks": "The climax is muddled: in B3 the phage hangs in front of the opening as a small dull cut-out while the inside is a flat yellow disc scribbled with straight threads, so give the inside depth and coiled strands and light the phage from it.",
+    "A_best": "the shell folding open like petals and throwing its orange light through the dark water in A3",
+    "B_best": "the drop in scale from a phage that fills the view to a speck above a furry giant"
+   },
+   {
+    "pair": 8,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "The opening cannot be read: in A1 the folded strip is a heap of red box walls cutting through one another, so start from one clean strip with one fold and hold each doubling long enough to be counted.",
+    "B_lacks": "The lower half drowns: in B2 and B3 the feet at the back and right sink into black on black with no floor under them, just where the curve becomes finest; put a rim light and a readable ground shadow there.",
+    "A_best": "the patterned ribbon swinging open over its own soft shadow",
+    "B_best": "the whole family of curves standing as one sculpture, from a single glowing line down to the frilled feet"
+   },
+   {
+    "pair": 9,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "A3 has no place to look: dozens of glowing red rings, white antibodies and the bright wave front compete in the lower half, so quiet the rings and the foreground and let the edge between red and blue lead the eye.",
+    "B_lacks": "Nobody can tell where we are: B1 is a smeared red wall with stretched texture and burnt-in highlights, without scale or landmark, so open on a readable shape of the passage and give the tissue wet, unstretched detail.",
+    "A_best": "the antibody landing on two receptors and the blue running down their stalks into the membrane",
+    "B_best": "the relief when the passage opens to white daylight in B3"
+   },
+   {
+    "pair": 10,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "The bear is a stuffed toy with stumps: in A1 the forepaws are round balls without pads or claws and the head turns into a shapeless wedge, so remodel paws and muzzle and let the paws really grip the rope.",
+    "B_lacks": "The point of the film, the cat in the tiger's pupil in B3, is a flat clip-art silhouette on a ruler-straight horizon; bend it over the cornea, soften it and let the iris show through as a real reflection would.",
+    "A_best": "the leap over the fence in front of the huge sun in A3",
+    "B_best": "the lid lifting and the new coat spreading hair by hair out from the eye"
+   }
+  ],
+  "Astra": [
+   {
+    "pair": 1,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "Turn the photographer and lens a little away from us in A1 so she appears to be aiming through the window at Earth rather than across the cabin to screen right.",
+    "B_lacks": "Break up the square-ended green bars over the Mediterranean in B-moves-2, especially the isolated one right of centre, into thinner, overlapping folds that fade at different heights.",
+    "A_best": "The handoff of focus from the lowering camera to the crater rims as Earth slips behind the Moon",
+    "B_best": "The boot of Italy picked out in gold beneath the advancing green curtain"
+   },
+   {
+    "pair": 2,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "In A-moves-1 the front tomato on the left turns red in a straight horizontal band; let the blush spread in uneven patches around its lobes so it doesn't look dipped in paint.",
+    "B_lacks": "In B3 bring the seeds up out of the deep pits along the strawberry's lower left edge and give them some colour so the close-up reads as fruit rather than foam.",
+    "A_best": "The little pink blush and glints on the seeds of the still-pale strawberry",
+    "B_best": "The tomatoes turning red one by one under travelling leaf shadows while the strawberry stays white"
+   },
+   {
+    "pair": 3,
+    "rather": "B",
+    "other": "level",
+    "moves": "A",
+    "A_lacks": "In A-moves-2 give the four near oar blades a little wake or falling spray as they sweep past the ice so we can feel the crew working against the water.",
+    "B_lacks": "Quiet the tightly rippling sky lines immediately behind the rigging in B1–B2 so the spars stay distinct and the moon doesn't compete so hard with the first signal.",
+    "A_best": "The pullback from one candle to a whole fleet fading into the snow",
+    "B_best": "Two pinpricks of amber and their reflection telling the story in an otherwise monochrome engraving"
+   },
+   {
+    "pair": 4,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Keep neighbouring plates in register as they turn out in A-moves-1 and settle in A2, so we can still trace the folds of the robe rather than losing them in two clouds of confetti.",
+    "B_lacks": "In B3 knock back the bright copper behind the staircase and pick out the climbers against it so we can follow a person up through the dense lattice.",
+    "A_best": "The bright double spiral and tiny figures giving the hollow statue a human scale",
+    "B_best": "The robe opening from the hem up in two coherent copper wings around the glowing stair"
+   },
+   {
+    "pair": 5,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Soften the silvery mirror highlights across the centre of A2 and show a little clay squeezing up around the reed in A-moves-2 so the fresh tablet feels soft enough to write on.",
+    "B_lacks": "In B1 and the last row of B-moves-1 keep one face of the crossing stroke in shadow as it turns, because the pale scallops nearly erase the line we need to follow into the A.",
+    "A_best": "The fingerprint beside the fresh wedges in A3, putting the writer in the shot without showing a hand",
+    "B_best": "The faint horned head still visible behind the sharply cut Roman A"
+   },
+   {
+    "pair": 6,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "In A1, hold the focus just below the two bright groups of strings long enough to see a felt hammer strike and fall back before pulling away.",
+    "B_lacks": "In B3, shift the man a little to the right so the staff lines clear the tiny gap between his raised hand and his hat and we can read the gesture.",
+    "A_best": "The glint of cold steel against warm brass as the piano opens out in A3",
+    "B_best": "The staff lines rolling up into hills to reveal the second figure against the sun"
+   },
+   {
+    "pair": 7,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "In A3, ease off the orange bloom at the left lip of the opening so we can follow the last flap back and see where the coiled mass separates from the shell.",
+    "B_lacks": "Keep the gold phage from B1 distinct from its doubles along the top of B2 so we can follow it to the mouth of the opening in B3.",
+    "A_best": "The thin gold seams in A2 showing precisely where the blue shell will split",
+    "B_best": "The sweep past the big blue foreground particle in B-moves-1 that makes the pink surface feel immense"
+   },
+   {
+    "pair": 8,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Raise the camera earlier in A2 and slow the swing of the left branch so we can see which corners are joined instead of a blurred band passing in front of the fold.",
+    "B_lacks": "Put a little reflected light under the right arch in B3 so the successive forks at its foot stay distinct from the black floor.",
+    "A_best": "The sudden recognition in A3 of the same little stepped shape at three different scales",
+    "B_best": "That bright continuous edge you can follow from a maze of turns in B1 to one straight line in B3"
+   },
+   {
+    "pair": 9,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "In A3, move the focus down from the distant blue crest to the advancing white line so we can see the next red receptor change colour as it passes.",
+    "B_lacks": "In B3, bring the spray tip closer in frame and tame the white glare behind it so the source of the droplets is unmistakable before it withdraws.",
+    "A_best": "The two pink tips docking on separate blue forks in A2 and the two ripples joining below them",
+    "B_best": "The sliver of light around the swollen tissue in B2 that makes the obstruction palpable"
+   },
+   {
+    "pair": 10,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "A",
+    "A_lacks": "In A1, lower the bear a few inches in the mesh so we can see its eye turn to the sign instead of losing the whole expression behind a rope.",
+    "B_lacks": "In B3, bow the reflected horizon slightly and carry a faint glint across the pupil edge so the little sunset sits on a wet, curved eye rather than in a flat round cutout.",
+    "A_best": "The cut from the conspirators nose to nose in cold blue water to that exuberant breach in gold",
+    "B_best": "The same blink revealing a window in one eye and a moonlit forest in the next"
+   }
+  ],
+  "Gemini Neon": [
+   {
+    "pair": 1,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Rebuild the astronaut's waxy mannequin face, stiff tube-like fingers beneath the lens barrel in A1–A2, and frozen zero-G ponytail that never moves across A-moves-1 and A-moves-2.",
+    "B_lacks": "Curve the flat vertical screen-space green aurora curtains sweeping across central Europe and Italy in B3 and B-moves-2 so they follow Earth's spherical magnetic field lines instead of hanging like straight flat sheets.",
+    "A_best": "the rack focus onto the crisply cratered Mare Orientale as Earth slips behind the lunar limb",
+    "B_best": "watching Europe's dense city lights black out beneath the surging geomagnetic aurora"
+   },
+   {
+    "pair": 2,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Lift the crushed-black nighttime exposure hiding the avocado and tomatoes in A2, and ease the abrupt single-frame sunlight snap onto the strawberry between frames 2–3 of A-moves-1 and frames 3–4 of A-moves-2.",
+    "B_lacks": "Give the hero unripe strawberry in the lower-right foreground of B1–B3 distinct darker seeds and subtle botanical variation so it stops reading like a monochrome dimpled clay prop.",
+    "A_best": "the recessed golden seeds on the foreground strawberry and matte pebbly avocado skin in A1",
+    "B_best": "the sequential ripening along the tomato vine alongside bananas developing authentic brown sugar spots"
+   },
+   {
+    "pair": 3,
+    "rather": "B",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "Re-sculpt Washington's smooth toy-like face and stubby hands in A1 and simulate his rigid triangular cape so it actually flutters instead of staying frozen across A-moves-1 and A-moves-2.",
+    "B_lacks": "Add subtle wind motion to the frozen clouds, warship rigging, and stern flag across B-moves-1 and B-moves-2, and integrate the soft airbrushed orange belfry halo in B2–B3 into the crisp engraved linework.",
+    "A_best": "the atmospheric wide pullback across the misty, lantern-lit fleet and ice-strewn river in A3",
+    "B_best": "the woodcut-engraved two-lantern reveal reflected in gold across the harbor as Revere stands in B3"
+   },
+   {
+    "pair": 4,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Pull the framing back so the torch flame is not cropped off at the top of A1 and A3, and choreograph the scattered floating copper squares flanking the statue in A2–A3 into a cohesive peel.",
+    "B_lacks": "Replace the flat, haze-free clipart skyline with uniform white-dot windows sitting on a harsh black horizon stripe across B1–B3, and re-sculpt Liberty's pinched, distorted face.",
+    "A_best": "the atmospheric hazy New York skyline and clean classical sculpting of the face and tablet",
+    "B_best": "the ordered bottom-to-top cascade of gleaming raw-copper panels unveiling the warmly backlit iron skeleton"
+   },
+   {
+    "pair": 5,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "B",
+    "A_lacks": "Add glistening displaced wet-clay ridges along the rims of the freshly stamped cuneiform wedges in A3 and A-moves-2 so the stylus feels like it is genuinely pressing soft clay rather than cutting clean geometric grooves.",
+    "B_lacks": "Fix the broken bevel geometry folding into a dark reddish flap at the top apex of the carved A in B2, along with the jagged ribbed groove artifacts on the vertical stroke in B1.",
+    "A_best": "the tactile macro wet clay, potter's fingerprint, and drifting palm-leaf sunlight in A2–A3",
+    "B_best": "the fluid stone-carved morph rotating the Proto-Sinaitic ox-head into Phoenician aleph in B-moves-1"
+   },
+   {
+    "pair": 6,
+    "rather": "B",
+    "other": "level",
+    "moves": "A",
+    "A_lacks": "Replace the uniform cyan-white emissive glow on the struck strings in A1 and A2 with physically motion-blurred standing-wave vibration so they read as resonant steel wires rather than lit bars.",
+    "B_lacks": "Clean up the traveler's awkward raised-arm silhouette bunched against his hat brim in the lower-left of B3 and add subtle coat sway and weight shift to his stiff-backed stride in B-moves-2.",
+    "A_best": "the lush macro lighting and tactile golden-harp damper mechanics sweeping across A1–A2",
+    "B_best": "the poetic metamorphosis of flat sheet music into sunlit rolling stave hills in B2–B3"
+   },
+   {
+    "pair": 7,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "level",
+    "A_lacks": "Rebuild the crude, flat-shaded pink and teal bacteriophages with stiff wire legs flanking the Mimivirus in A2 and A3, and soften the hard straight cutoff on the orange light rays above the capsid in A3.",
+    "B_lacks": "Move the stray yellow-headed bacteriophage out of the center foreground of B3 where its legs dangle directly across the top lip of the newly opened stargate and obscure the reveal.",
+    "A_best": "the sharp molecular detail of the red coronavirus beside the indigo hexagonal capsid in A1",
+    "B_best": "the teeming depth-hazed fluid world and delicate glowing DNA helices inside the open stargate in B3"
+   },
+   {
+    "pair": 8,
+    "rather": "B",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Raise the camera angle and tighten the shutter blur during the mid-swing in A2 and frames 7–8 of A-moves-1 so the pivoting left wing does not smear into an unreadable streak across the foreground.",
+    "B_lacks": "Subdivide and smooth the coarsely faceted polygon shading visible on the yellow-gold lower-left lobe and central crimson arches of B2 and B3, and lift the near-black hollows beneath the canopy.",
+    "A_best": "the gold-rimmed wave-patterned paper ribbon in A1 unfolding into the jewel-like fractal in A3",
+    "B_best": "the sculptural crimson-and-gold homotopy loft rising from fractal base to a single glowing line in B3"
+   },
+   {
+    "pair": 9,
+    "rather": "A",
+    "other": "clearly",
+    "moves": "A",
+    "A_lacks": "Refine the hero monoclonal antibody's lumpy cotton-ball domains in A2 and give its locked Fab arms subtle Brownian molecular tremor instead of freezing it rigidly across all eight frames of A-moves-1.",
+    "B_lacks": "Fix the heavy horizontal UV stretching and flat painted ink-line veins across the right-hand turbinate wall in B1 and B2, and replace the uniform white dash particles and cryptic stick in the nostril opening of B3.",
+    "A_best": "the clear red-to-blue signaling ripple and cell-wide neutralization wave sweeping across A2–A3",
+    "B_best": "the delicate translucent mucus strands stretching as the backlit red turbinate pulls open in B2"
+   },
+   {
+    "pair": 10,
+    "rather": "A",
+    "other": "nearly",
+    "moves": "B",
+    "A_lacks": "Animate the polar bear's frozen torso and hovering paws in A-moves-1 so it genuinely grips the net and paddles, and replace the uniform glitter-like spray dots behind the breaching whale in A3 with cohesive ocean foam.",
+    "B_lacks": "Reflect the environment across a curved, wet corneal dome over both iris and pupil instead of masking flat 2D scenes—like the cat silhouette in B3 and window pane in B-moves-1—strictly inside the sharp pupil border.",
+    "A_best": "the joyful sunset silhouette of the detailed humpback whale breaching with the cheering bear in A3",
+    "B_best": "the ultra-fine macro fur strands and seamless blink-and-coat morphs across feline species in B-moves-1 and B-moves-2"
+   }
+  ]
+ }
+}
