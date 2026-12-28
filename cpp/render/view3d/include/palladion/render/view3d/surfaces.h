@@ -106,8 +106,8 @@ inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
 /// raster's depth, and by more than its own depth changes in a pixel. `near` is an engine.shutter.need's of one view in the
 /// middle of the shutter, whose x is such a depth.
 inline constexpr char kWideBehindSurfaces[] = "engine.surfaces.behind.wide";
-/// Their kinds; and their implementations, for Vulkan alone.
-void register_under_surfaces_kind(graph::Registry&);
+/// Their kinds, the second where it is asked for; and the implementations of those that there are, for Vulkan alone.
+void register_under_surfaces_kind(graph::Registry&, bool behind = true);
 void register_under_surfaces(graph::Registry&);
 
 /// The kinds and the three forms; after register_today_kinds.

@@ -1482,29 +1482,30 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
 }
 
 // One view finds a thing by a depth near the one that it has there. A propeller seen from ahead goes round in its own plane, and has one; seen
-// aslant it has none, once it turns far, and is drawn at every step.
+// aslant it has none, once it turns far, and is drawn at every step; a formula's surface as well.
 TEST_F(PackageTest, WhatTurnsFarAboutASlantedAxisIsDrawnAtEveryStep) {
   using eval::test::constant;
-  for (const double aslant : {0., .95})
-    for (const double degrees : {60., 170.}) {
-      eval::test::Package p;
-      const auto span = p.frames(1);
-      p.t().root = span;
-      p.base(p.camera(), schema::PropertyId::Translation, constant({0, 0, 7}));
-      const double a = aslant / 2, b = degrees * std::numbers::pi / 360;
-      p.tween(p.mesh(0), schema::PropertyId::Rotation, span, constant({0, std::sin(a), 0, std::cos(a)}),
-              constant({std::sin(a) * std::sin(b), std::sin(a) * std::cos(b), std::cos(a) * std::sin(b), std::cos(a) * std::cos(b)}));
-      const auto package = eval::test::build(p);
-      ASSERT_TRUE(package);
-      ir::Diagnostics diag;
-      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
-      ASSERT_TRUE(scene) << eval::test::messages(diag);
-      const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {320, 180}, .lit = true, .middle = true}, diag);
-      ASSERT_TRUE(d) << eval::test::messages(diag);
-      const bool far = aslant != 0 && degrees > 90;
-      EXPECT_EQ(scene::scene3_steps(*d), far ? 8u : 3u) << aslant << ' ' << degrees;
-      EXPECT_EQ(d->not_one.contains("about an axis aslant to the camera"), far) << d->not_one;
-    }
+  for (const auto [formula, aslant, degrees] : {std::tuple{false, 0., 60.}, {false, 0., 170.}, {false, .95, 60.}, {false, .95, 170.},
+                                                 {true, 0., 170.}, {true, .95, 60.}, {true, .95, 170.}}) {
+    eval::test::Package p;
+    const auto span = p.frames(1);
+    p.t().root = span;
+    p.base(p.camera(), schema::PropertyId::Translation, constant({0, 0, 7}));
+    const double a = aslant / 2, b = degrees * std::numbers::pi / 360;
+    const auto turns = formula ? p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0) * p.b.param(1)) : p.mesh(0);
+    p.tween(turns, schema::PropertyId::Rotation, span, constant({0, std::sin(a), 0, std::cos(a)}),
+            constant({std::sin(a) * std::sin(b), std::sin(a) * std::cos(b), std::cos(a) * std::sin(b), std::cos(a) * std::cos(b)}));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {320, 180}, .lit = true, .middle = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    const bool far = aslant != 0 && degrees > 90;
+    EXPECT_EQ(scene::scene3_steps(*d), far ? 8u : 3u) << formula << ' ' << aslant << ' ' << degrees;
+    EXPECT_EQ(d->not_one.contains("about an axis aslant to the camera"), far) << d->not_one;
+  }
 }
 
 // Whether another draw has copies must not multiply a changing surface's points and ray structures by the shutter length.

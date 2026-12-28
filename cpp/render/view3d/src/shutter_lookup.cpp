@@ -795,7 +795,7 @@ const char* lookup_id(bool shapes, bool middle, bool one) {
 void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   register_shutter_glass(r), register_shutter_motion(r, with);
   register_crowd_kinds(r);
-  register_under_surfaces_kind(r), register_under_surfaces(r);
+  register_under_surfaces_kind(r, with.middle || with.crowds), register_under_surfaces(r);
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
   const NodeKind *whole = r.kind(kShutter);

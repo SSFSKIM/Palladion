@@ -8,7 +8,7 @@
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
 // GPU layer's own cache, where each is kept as it is made; without it that cache is off. $PLD_OVERLAY: the
 // 2D function by name (Parts::overlay), where it is not the usual one. $PLD_VIEWS: "two" for motion blur in 3D from two views too (Parts::two_views),
-// and "one" for that from one view as well (Parts::middle), as a film is drawn by default.
+// as a film is drawn by default, and "one" for that from one view as well (Parts::middle), as `--blur-views one` asks.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

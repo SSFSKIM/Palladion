@@ -397,7 +397,7 @@ void register_surfaces_kernels(Registry& r, const exprnodes::Package& package) {
   for (U k = 1; k <= kMostDivide; ++k) add(key_surfaces(k), Of::View, false);
 }
 
-void register_under_surfaces_kind(Registry& r) {
+void register_under_surfaces_kind(Registry& r, bool behind_too) {
   const NodeKind* wide = r.kind(kWideSurfaces);
   if (!wide) throw std::logic_error("register_under_surfaces_kind: after register_surfaces_kind");
   NodeKind k = *wide;
@@ -412,9 +412,12 @@ void register_under_surfaces_kind(Registry& r) {
   apart.name = "apart", apart.type = ParamType::F32;
   behind.params.push_back(apart);
   std::string error;
-  if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(behind), &error)) throw std::logic_error("register_under_surfaces_kind: " + error);
+  if (!r.add_kind(std::move(k), &error) || (behind_too && !r.add_kind(std::move(behind), &error))) throw std::logic_error("register_under_surfaces_kind: " + error);
 }
-void register_under_surfaces(Registry& r) { implement(r, kWideUnderSurfaces, Of::Under, true), implement(r, kWideBehindSurfaces, Of::Behind, true); }
+void register_under_surfaces(Registry& r) {
+  implement(r, kWideUnderSurfaces, Of::Under, true);
+  if (r.kind(kWideBehindSurfaces)) implement(r, kWideBehindSurfaces, Of::Behind, true);
+}
 
 std::string key_surfaces(U divide) { return kKeySurfaces + std::to_string(divide); }
 void register_key_surfaces(Registry& r) {
