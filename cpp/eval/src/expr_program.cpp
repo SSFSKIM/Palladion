@@ -224,6 +224,13 @@ struct Program::Laid {
             case ExprOp::Neg:
               for (std::uint32_t i = 0; i < n; ++i) out[i] = -a[i];
               break;
+            case ExprOp::Sin:
+            case ExprOp::Cos:
+              if (k.sine_points) {
+                k.sine_points(out, a, o.op == ExprOp::Sin, false, n);
+                break;
+              }
+              [[fallthrough]];
             default: {
               const Node& node = p.nodes_[o.node];
               const auto rule = op_row(o.op).value;
