@@ -326,6 +326,9 @@ std::vector<std::shared_ptr<Surface>> surfaces(Device&, Format, uint32_t width, 
 // Metal: the commits of a recently completed submission, in order, each its GPU start and end in host seconds (from its
 // commit feedback; 0 where Metal reported none). Empty elsewhere, and for a submission long done.
 std::vector<std::pair<double, double>> commitTimes(Device&, Serial);
+// Metal: builds submitted after this call cannot begin until the last copy of the hold goes. Null on a device
+// without a separate queue for builds (including one opened without rays).
+std::shared_ptr<void> holdBuildQueue(Device&);
 // The submissions the device has recorded timing work of their own for (Vulkan: a submission's two timestamp writes,
 // their query set and command buffers; DeviceOptions::submissionTiming). Zero elsewhere.
 uint64_t submissionTimingWork(Device&);

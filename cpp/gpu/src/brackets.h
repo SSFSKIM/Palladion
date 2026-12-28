@@ -31,9 +31,8 @@ struct Submission {
     uint64_t doneAtCommit = 0;   // the latest serial seen complete when it was committed
     std::vector<std::pair<double, double>> times;  // per commit: GPU start and end, host seconds (0: not reported)
     std::vector<uint32_t> stampCommits;            // per timestamp: the commit it ends
-    // Per commit, whether it is of structure builds (empty: none is), on Metal's older queue. Such a command buffer's
-    // start is when it begins to wait for its turn, some 50 us before the end of what it waits for (the mini's M2 Pro),
-    // so it says nothing here. Its wait does not run out silently either: the command buffer then ends in an error.
+    // Per commit, whether it is of structure builds (empty: none is), on Metal's older queue. The completion thread
+    // commits it only once all preceding work has ended, so its start cannot break a timestamp's bracket.
     std::vector<uint8_t> built;
     bool builds(size_t commit) const { return commit < built.size() && built[commit]; }
     bool complete = false;                         // its commit feedback is all in
@@ -76,9 +75,9 @@ inline std::optional<std::vector<bool>> refused(const Submission& s, const std::
     return out;
 }
 
-// The turns that commits of structure builds take among the Metal 4 queue's (device_mtl.mm, Rays), which waits for each
-// build before it goes on. A wait that ran out, which it does no sooner than kQueuedWaitHolds after it was queued, lets a
-// commit start before the builds that it follows have ended, and nothing else says so.
+// The completion thread commits the work after a build only once that build has ended (device_mtl.mm, Rays).
+// The GPU times still check the case that broke this order when the two queues waited on one another: a late
+// Metal 4 commit that started before a preceding build ended.
 struct Turns {
     double lastBuildEnd = 0;  // of what has completed
 

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -20,6 +21,11 @@ namespace palladion::gpu::detail {
 // off a command buffer that runs too long, so honest work completes something sooner. On Metal it is twice the
 // commit-feedback bound, which acts first.
 constexpr std::chrono::seconds kStallBound{20};
+// On Metal a submission none of whose commits has begun is given six times the bound (120 s) before the queue
+// is taken for dead. The bound is a judgement, not a measurement: on a 16 GB Mac bringing a daemon back from swap
+// the longest wait seen through was 16 s for 0.1 s of work; the waits the old bound ended have no known length.
+// A loss Metal reports ends the process at once (the feedback's handler); this bound is for a queue that says nothing.
+constexpr int kServiceBoundFactor = 6;
 // Under DeviceOptions::guard every access is checked, and a submission can take a hundred times as long.
 constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
 // A processor's driver translates a program while it runs it first, a large one in half a minute, draws a frame in minutes beside
@@ -163,10 +169,23 @@ public:
     // It is read on this thread only while a stall runs: an observation with work outstanding and no delivery since the
     // last.
     explicit DeliveryWatch(RunWaitSource runWait = runWaitSource()) : runWait_(runWait) {}
-    // One observation. `deviceEnded`: the newest serial the device has ended. True once the bound is reached (for a
-    // stall that reads starved, kStarvedBoundFactor times the bound), with the abort's line written to `line`.
+    // Where the backend sees service separately: the latest serial it has seen begin, and the serial of a
+    // commit that ended since the last observation (zero for none).
+    struct Service {
+        uint64_t began, moved = 0;
+    };
+    // The first sign of service and each end of a commit of the oldest undelivered submission start the ordinary
+    // bound afresh. Once every commit of that submission has ended, only its delivery restarts the bound. Without
+    // a start counter the ordinary bound runs from the outset. True at the bound, with the abort's line.
     bool observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line, size_t size,
-                 const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs());
+                 const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs(),
+                 std::optional<Service> service = {});
+    // A wait for service is reported at the ordinary bound and at each doubling before the abort.
+    struct Notice {
+        uint64_t serial;
+        double seconds;
+    };
+    std::optional<Notice> serviceNotice();
     // Delivered in the last whole window of kRateWindow before now (delivery's rate), and since that window ended.
     uint64_t lastWindow() const { return lastWindow_; }
     // The periodic line, from the same wake (only where deliveryLinesAsked()): once `every` has passed since the last
@@ -179,6 +198,9 @@ public:
 private:
     RunWaitSource runWait_;
     uint64_t lastDelivered_ = 0;
+    bool waiting_ = false;
+    Clock::duration reportAt_{};
+    uint64_t served_ = 0;
     StallClock stall_;
     bool marked_ = false;
     Clock::time_point markAt_{};
@@ -248,7 +270,7 @@ private:
 // `bound` is the bound that was reached; `kind` names what the process did over the stall (judgeStall).
 int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,
                       uint64_t made, uint64_t deviceEnded, uint64_t lastWindow, uint64_t sinceWindow,
-                      StallClock::Clock::duration bound, StallKind kind);
+                      StallClock::Clock::duration bound, StallKind kind, const char* state);
 
 // The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then SIGABRT, raised so
 // that it takes no stdio lock (status 134, as abort()). On an

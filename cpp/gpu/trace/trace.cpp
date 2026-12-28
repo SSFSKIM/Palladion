@@ -238,7 +238,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             while (!watchCv.wait_for(l, std::chrono::milliseconds(50), [&] { return watchStop; })) {
                 char line[1024];
                 const auto now = detail::DeliveryWatch::Clock::now();
-                if (watch.observe(delivery, ended.load(), now, line, sizeof line, "trace", bound))
+                // On the Metal trace, taking the submission is the start: the test can park it just before that.
+                std::optional<detail::DeliveryWatch::Service> service;
+                if (facts_.backend == gpu::Backend::Metal) service = detail::DeliveryWatch::Service{lastSubmitted.load()};
+                if (watch.observe(delivery, ended.load(), now, line, sizeof line, "trace", bound, detail::processCpuNs(), service))
                     detail::stallAbort("%s", line);
                 if (lines && watch.periodic(delivery, now, line, sizeof line, "trace", every))
                     detail::watchdogWrite(line, std::strlen(line));
