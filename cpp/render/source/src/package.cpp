@@ -874,7 +874,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return lit->mirror(b, formulas, surfaces, shares, around, sent, materials, step, light, whole, by_node);
       };
   }
-  if (!roots.samples && description->scene3 && view3d::sends(*description->scene3) && registry_->kind(description->scene3->sent.beyond ? view3d::kSentGrids : view3d::kSentGrid))
+  if (!roots.sums && description->scene3 && view3d::sends(*description->scene3) && registry_->kind(description->scene3->sent.beyond ? view3d::kSentGrids : view3d::kSentGrid))
     roots.sent = [&](graph::GraphBuilder& b, std::uint32_t light) { return view3d::add_sent_grid(b, *description->scene3, light); };
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
