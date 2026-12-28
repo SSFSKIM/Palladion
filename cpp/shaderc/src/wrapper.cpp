@@ -177,7 +177,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
   for (std::uint32_t l = 0; l < kMostLamps; ++l)
     for (const auto& x : kLampParts) part("lamps[" + std::to_string(l) + "].", x);
   for (const auto& x : kArrivingParts) part("", x);
-  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light).packed(1.0);\n" + kAsksOpacity + "}\n";
+  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light)." + (k.before_packing ? "beforePacking()" : "packed(1.0)") + ";\n" + kAsksOpacity + "}\n";
 }
 
 constexpr const char* kSurfacePush =

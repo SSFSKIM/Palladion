@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "pointers.h"
+#include "palladion/shaderc/pushed.h"
 
 #define SPV_ENABLE_UTILITY_CODE
 #include <spirv/unified1/spirv.hpp>
@@ -799,6 +800,67 @@ std::vector<bool> pushed_leaves_read(const Module& m, const Given& given) {
   }
   read.resize(std::max<std::size_t>(read.size(), given.handles_to));
   return read;
+}
+
+bool affine_shares(const Module& m, const Given& given) {
+  using namespace spv;
+  using U = std::uint32_t;
+  // Optimized SSA. Storing a dependent value, handing it to an opaque function, branching by it or doing
+  // anything else we do not prove affine disqualifies the whole shader. Iterate for back edges of loops.
+  const auto to = pointers(m, given);
+  std::vector<bool> depends(m.where.size());
+  for (const Instruction& i : m.instructions) {
+    if (i.op != OpLoad) continue;
+    for (const Pointer& p : to[m.operands(i)[0]]) {
+      const auto& var = m.instructions[std::size_t(m.where[p.variable])];
+      if (m.operands(var)[0] != StorageClassPushConstant) continue;
+      for (U j = 0; j < m.types[i.type].leaves; ++j) {
+        // kLampParts and kArrivingParts (wrapper.h). Each Amount is value, slope.x, slope.y.
+        const U at = p.leaf + j - kPointWords;
+        if (at >= 4 * 12 + 21) continue;
+        const U field = at < 48 ? (at % 12) / 3 : 4 + (at - 48) / 3;
+        if ((field <= 1 || field == 4 || field == 5 || field == 10) && at % 3) return false;
+        if (field == 0 || (field >= 4 && field != 9)) depends[i.result] = true;
+      }
+    }
+  }
+  const auto first = std::ranges::find(m.instructions, std::uint16_t(OpFunction), &Instruction::op);
+  for (bool more = true; std::exchange(more, false);) {
+    for (const Instruction& i : std::span(first, m.instructions.end())) {
+      const auto o = m.operands(i);
+      const auto any = [&](std::span<const U> ids) {
+        return std::ranges::any_of(ids, [&](U id) { return id < depends.size() && depends[id]; });
+      };
+      if (!any(o)) continue;
+      switch (i.op) {
+        case OpLine: case OpNoLine: case OpImageWrite: continue;
+        case OpCompositeExtract:
+          if (!depends[o[0]]) continue;
+          break;
+        case OpCompositeInsert: case OpVectorShuffle:
+          if (!depends[o[0]] && !depends[o[1]]) continue;
+          break;
+        case OpSelect:
+          if (depends[o[0]]) return false;
+          break;
+        case OpFDiv:
+          if (depends[o[1]]) return false;
+          break;
+        case OpFMul: case OpDot: case OpVectorTimesScalar: case OpMatrixTimesScalar: case OpMatrixTimesVector: case OpVectorTimesMatrix:
+          if (depends[o[0]] && depends[o[1]]) return false;
+          break;
+        case OpExtInst:
+          if (!any(o.subspan(2))) continue;
+          if (o[0] != m.standard || o[1] != GLSLstd450Fma || (depends[o[2]] && depends[o[3]])) return false;
+          break;
+        case OpFAdd: case OpFSub: case OpFNegate: case OpPhi: case OpCompositeConstruct:
+        case OpCopyObject: case OpCopyLogical: case OpBitcast: break;
+        default: return false;
+      }
+      if (!depends[i.result]) depends[i.result] = more = true;
+    }
+  }
+  return true;
 }
 
 bool draws_by_place(const Module& m, const Given& given) {
