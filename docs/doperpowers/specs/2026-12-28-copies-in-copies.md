@@ -22,3 +22,9 @@ and composes skew exactly, which a product table's turn and size cannot.
 It costs nodes and draws: at most 4096 nodes per set, then a build diagnostic.
 Larger moving sets need nested instance transforms in the engine. Marks
 and lights among the inner parts need their own instance bindings too.
+
+Later, behind the same words: inner copies of a `P.Sphere` as a list of
+centres and radii in the prototype, met by a ray's formula under the outer
+table. Exact outlines at any distance, and a molecule doesn't weigh what its
+finest ball needs. The science study measured 7,700 molecules of 4,516 atoms:
+1.5 ms at 1080p and 5.9 ms at 4K on an L4, as a kernel by itself.
