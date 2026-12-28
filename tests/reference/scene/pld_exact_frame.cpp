@@ -1012,7 +1012,7 @@ int run(int argc, char** argv) {
     if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", shown.look_bias).kv("most", shown.look_bias_most).end();
     if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
     j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
-    if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("fill_light", *sends.rbegin()).kv("fill_light_least", *sends.begin()).kv("fill_light_said_by", choices.surfaces_send ? "the caller" : reading.says_what_surfaces_send ? "the package" : "nobody").kv("color_past_range", "matte");
+    if (choices.all_light && !sends.empty()) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("fill_light", *sends.rbegin()).kv("fill_light_least", *sends.begin()).kv("fill_light_said_by", choices.surfaces_send ? "the caller" : reading.says_what_surfaces_send ? "the package" : "nobody").kv("color_past_range", "matte");
     else if (!all.stages.empty()) j.kv("fill_rule", "measured-" + std::to_string(int(choices.fill_rule) + 1)).kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
     std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
     for (const auto& stage : all.stages)
