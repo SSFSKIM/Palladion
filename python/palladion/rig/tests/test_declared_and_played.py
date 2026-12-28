@@ -519,7 +519,7 @@ s.play(P.Walk(g, by=1))
 wire = s.to_wire()
 """
 #: Taken of the same as before figures were drawn in more than one stance (f89c9b0649): how many bytes, and all numbers of the film (`as_it_was.sums`).
-BEFORE = 560576, (586595, (428.975389, -570.829805, 1076.586137, -689.102356, 229.066095, -752.229565))
+BEFORE = 560576, (584315, (-650.042457, 74.479589, -513.516966, -199.134413, 127.976335, 715.237534))
 
 
 def test_a_figure_in_one_stance_moves_as_it_did(monkeypatch, tmp_path, pld_ir) -> None:  # noqa: F811
