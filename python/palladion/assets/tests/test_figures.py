@@ -202,7 +202,7 @@ def test_a_creature_that_never_lands_banks_and_glides(scene, body):  # noqa: F81
     bank = way.rows["hips", "tilt"]
     assert np.abs(np.diff(np.interp(np.arange(0, way.seconds, 1 / 24), way.times, bank))).max() < .25
     glide = P.Walk(it.copy(), by=2, much=0, lands=False)._way
-    assert ("word", "flaps") not in glide.rows and glide.rows["word", "in flight"].max() > .9
+    assert np.ptp(glide.rows["word", "flaps"]) < .2 and it.plain.stands._says["face", ("number", "in flight")] == 1
     for how in (dict(lands=True), dict(flies=False)):
         with pytest.raises(ValueError, match="cannot land"):
             P.Walk(it.copy(), by=2, **how)

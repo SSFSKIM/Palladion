@@ -240,7 +240,7 @@ def _winged(its: bones.Named, pieces: list[Piece], body: str, form: Mapping[str,
     for p in pieces:
         some = slice(at, at := at + len(p.points))
         out.append(p._replace(points=points[some], turns=np.einsum("ij,njk,kl,nlm->nim", GLTF, turns[some], OURS, p.turns)))
-    return lost, new.how, out
+    return lost, {**new.how, "volume": new.how["volume"] * by ** 3}, out
 
 
 def _eyes(its: bones.Named, pieces: list[Piece], eyes: dict[str, list[Piece]], origin: np.ndarray, body: str, card: dict) -> None:
