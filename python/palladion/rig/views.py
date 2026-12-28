@@ -8,6 +8,9 @@ comes toward us and is shorter.
 **In the pose in which it was drawn it is seen as it was drawn**: where a drawing from another side has a joint a little elsewhere than that
 says, which every drawn one has, the joint goes there as far as the figure is turned that way (`Stance.out`).
 
+**A part of it may be turned farther than the whole** (`Views.frame`): the hips, the chest, each foot, each by a number of its own, that is added to the
+figure's. What a part carries goes with it, and what lies between the hips and the chest goes between.
+
 A turn is told as a head's: 0 at us, 1.57 to positive x, -1.57 the other way."""
 
 from __future__ import annotations
@@ -22,12 +25,17 @@ from .stances import Stance
 DOWN = .12
 #: Up to which sine of its turn a figure faces us, so that both of its arms are before it as the nearer one is from the side.
 FACES = .35
+#: What a pose calls the turn of a part, after the joint: "chest turn".
+OF = " turn"
+
+#: By which parts' own turns something is turned besides the figure's, and by how much of each.
+Frame = tuple[tuple[str, float], ...]
 
 
 class Views:
     """Where the joints of a figure are in depth. `own`: from where it was drawn first; `across`: how far each joint is to its left."""
 
-    def __init__(self, s: Skeleton):
+    def __init__(self, s: Skeleton, legs: Sequence[tuple[str, str, str]] = ()):
         if not s.profile:
             raise ValueError("turn=: a figure that turns is made of its drawing from the side, `profile=\"right\"` or \"left\", since what it does it does in that plane; "
                              "give the drawings from the other sides with `drawn(..., turn=...)`")
@@ -35,6 +43,35 @@ class Views:
         self.across = dict.fromkeys(s.rest, 0.0)
         self.said: dict[str, tuple[float, dict]] = {}
         self.good: dict[str, float | None] = {}
+        self.legs, self.feet = tuple(legs), tuple(leg[-1] for leg in legs)
+        #: The joints whose part has a turn of its own: what carries the legs, what carries the arms, and each foot.
+        self.parts: tuple[str, ...] = tuple(dict.fromkeys((s.root, *s.carriers, *self.feet)))
+        self._frames: dict[str, Frame] = {}
+
+    def frame(self, j: str) -> Frame:
+        """By which parts what hangs from a joint is turned."""
+        if j not in self._frames:
+            s = self.s
+            if j in self.parts:
+                out = (j, 1.0),
+            elif leg := next((leg for leg in self.legs if j == leg[1]), None):  # a knee, between its hip and its foot
+                out = _mixed(self.frame(leg[0]), self.frame(leg[2]), .5)
+            elif over := next((c for c in s.carriers if j in _up(s, c)), None):  # the back, on the way to what it carries
+                out = self.between(self.part_of(j), over, s.rest[j])
+            else:
+                out = self.frame(s.parent[j])
+            self._frames[j] = out
+        return self._frames[j]
+
+    def part_of(self, j: str) -> str:
+        """The first joint with a turn of its own on the way from this one to what carries the figure."""
+        return next(a for a in _up(self.s, j) if a in self.parts)
+
+    def between(self, low: str, over: str, at: Sequence[float]) -> Frame:
+        """By which parts what is at a place is turned that goes with these two joints, by how far along from the one to the other it is."""
+        (x, y), (a, b) = self.s.rest[low], self.s.rest[over]
+        long = (a - x) ** 2 + (b - y) ** 2
+        return _mixed(self.frame(low), self.frame(over), min(max(((at[0] - x) * (a - x) + (at[1] - y) * (b - y)) / long, 0.0), 1.0) if long else 1.0)
 
     def forward(self, j: str) -> float:
         """How far before what carries the figure a joint is as it was drawn."""
@@ -104,4 +141,18 @@ class Views:
         return (left, right) if abs(aside) <= FACES else (right,) if aside > 0 else (left,)
 
 
-__all__ = ["DOWN", "Views"]
+def _up(s: Skeleton, j: str | None):
+    while j is not None:
+        yield j
+        j = s.parent[j]
+
+
+def _mixed(a: Frame, b: Frame, share: float) -> Frame:
+    out: dict[str, float] = {}
+    for of, much in ((a, 1.0 - share), (b, share)):
+        for part, v in of:
+            out[part] = out.get(part, 0.0) + much * v
+    return tuple(sorted((part, round(v, 6)) for part, v in out.items() if v > 1e-6))
+
+
+__all__ = ["DOWN", "Frame", "OF", "Views"]

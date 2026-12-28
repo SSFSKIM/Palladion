@@ -378,9 +378,11 @@ class Chooser:
             return a / (a + b)
         return a if a is not None else 1 - b
 
-    def write(self, rig, words: Sequence[Mapping[object, object]] = ()) -> None:
-        """Its values follow the figure. `words`: how much its poses say of each stance, by name, the last of them over those before."""
-        places, turned, view = rig._stands_now()
+    def write(self, rig, words: Sequence[Mapping[object, object]] = (), view=None) -> None:
+        """Its values follow the figure. `words`: how much its poses say of each stance, by name, the last of them over those before; `view`: to where what it is of is turned, where that isn't as
+        the whole figure is."""
+        places, turned, whole = rig._stands_now()
+        view = whole if view is None else view
         n, words = len(self.names), [[word.get(name, 0.0) for name in self.names] for word in words]
         far = {p: b.told(places, turned, view) for p, b in self.between.items()}
 

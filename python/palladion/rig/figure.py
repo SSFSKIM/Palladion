@@ -955,10 +955,9 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             return tuple(node.read("value", i) for i in range(n))
 
         placed = s.placed(moves, keep=keep if self._views is None else flat, loose={j: loose(j, *how) for j, how in self._loose.items()})
-        aside, stands = 1.0, placed
+        aside, stands = lambda j: 1.0, placed
         if self._views is not None:
-            placed = self._seen_from(stands, moves.at, keep)
-            aside = s.profile * self._facing.node.read("value", 0)
+            placed, aside = self._seen_from(stands, moves.at, keep), self._sideways
         for name, bones in hung.items():
             on, ground, lands = self._lands[name]
             its, ups, lies, nodes, springs, shapes = map(list, zip(*bones))
@@ -967,14 +966,15 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             for t in (n for three in nodes for n in three):
                 t._stepped = stepped
         if self._goes_by:
-            for t, (x, y) in zip(self._goes_by, self._trunk.taken(moves, out_by, stands, bow=self._bows(moves, stands))):
-                write(t.node, "value", (x if self._views is None else aside * x, y))
+            sides = [aside(self._trunk.pairs[n].on if n else s.carriers[-1]) for n, _ in self._trunk.names]
+            for t, seen, (x, y) in zip(self._goes_by, sides, self._trunk.taken(moves, out_by, stands, bow=self._bows(moves, stands))):
+                write(t.node, "value", (x if self._views is None else seen * x, y))
             for name, values in self._goes_on_by.items():
-                for t, v, (n, _), (x, y) in zip(values, self._goes_by, self._trunk.names, self._body_in(name).tolist()):
+                for t, v, seen, (n, _), (x, y) in zip(values, self._goes_by, sides, self._trunk.names, self._body_in(name).tolist()):
                     a = stands[self._trunk.pairs[n].on].turn
                     c, k = X.cos(a), X.sin(a)
                     there = c * x - k * y, k * x + c * y
-                    write(t.node, "value", tuple(v.node.read("value", i) - (there[i] if i or self._views is None else aside * there[i]) for i in (0, 1)))
+                    write(t.node, "value", tuple(v.node.read("value", i) - (there[i] if i or self._views is None else seen * there[i]) for i in (0, 1)))
         for n, m in self._marks.items():
             placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage, stands, aside)), 0.0)
         self._write_stances()
@@ -1056,17 +1056,17 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         return Stage(lambda p, q: (a * p + c * q + x, b * p + d * q + y), lambda p, q: ((d * p - c * q) / size, (a * q - b * p) / size),
                      X.where(det < 0, -1.0, 1.0) * X.arctan2(-c, d))
 
-    def _mark_at(self, name: str, m: "_Hung", placed: Mapping[str, Placed], stage: Stage, stands: Mapping[str, Placed], aside) -> tuple:
+    def _mark_at(self, name: str, m: "_Hung", placed: Mapping[str, Placed], stage: Stage, stands: Mapping[str, Placed], aside: Callable) -> tuple:
         """Where a mark is: with what it is on, moved in it as the pose says, on what it reaches for, and after all that if it is loose. `stands`: how the figure
         stands in the plane in which it is posed, of which so much is seen `aside`."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
         ox, oy = (read(self._said[name, k]) if (name, k) in self._said else 0.0 for k in "xy")
         ox, oy = (v + by if isinstance(by, X.Expr) or by else v for v, by in zip((ox, oy), self._off_there(name)))
-        x, y = self._by_stances("off", name, True)
+        x, y = self._by_stances("off", name, True, () if self._views is None else self._frame_of(self._joint_under(name)))
         for on, share in m.by.items():
             j, turn, (rx, ry) = placed[on], stands[on].turn if on in stands else placed[on].turn, self._rest(on)
             dx, dy, c, s = m.at[0] - rx + ox, m.at[1] - ry + oy, _cos(turn, X), _sin(turn, X)
-            along = j.x + c * dx - s * dy if self._views is None else j.x + aside * (c * dx - s * dy)
+            along = j.x + c * dx - s * dy if self._views is None else j.x + aside(self._joint_under(on)) * (c * dx - s * dy)
             x, y = x + share * along, y + share * (j.y + s * dx + c * dy)
         if self._on_body({*m.by}):
             x, y = (v + by for v, by in zip((x, y), self._body_goes(m.at)))
