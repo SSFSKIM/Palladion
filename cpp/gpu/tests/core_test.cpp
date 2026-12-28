@@ -4744,6 +4744,11 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_NE(std::string(line).find("submission 7 is finished on the device and not delivered"), std::string::npos)
         << line;
     EXPECT_GT(detail::processCpuNs(), 0u);
+    // A long submission whose parts end one after another is none: each part has the bound.
+    DeliveryWatch w3(nullptr);
+    for (uint64_t part = 0; part < 8; ++part)
+        for (int ms = 0; ms < 1000; ms += 250) EXPECT_FALSE(w3.observe(p, 6, at(int(part) * 1000 + ms), line, sizeof line, "metal", bound, 0, part));
+    EXPECT_TRUE(w3.observe(p, 6, at(8000), line, sizeof line, "metal", bound, 0, 7));
 }
 
 // The lines a stall prints of a submission's marks (PALLADION_MARKS=1): the totals, and the work around the first mark
@@ -13448,6 +13453,46 @@ TEST(FramePool, ItsBoundFollowsWhatTheSystemLetsTheProcessHold) {
     EXPECT_NE(said.find(": idle memory goes, and new frames get 16 MiB of the frame pool's 64 MiB\n"), std::string::npos) << said;
     EXPECT_NE(said.find("the system has device memory again"), std::string::npos) << said;
     EXPECT_EQ(std::count(said.begin(), said.end(), '\n'), 2) << said;
+}
+
+// Another program holds what a range needs. Its refusal is no final one though nothing here could come back, and once that
+// program gives memory back the same request, which the gate held back till then, is made.
+TEST(Device, WhatAnotherProgramGivesBackOpensTheGate) {
+    DeviceOptions o;
+    o.budgets.resident = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    constexpr uint64_t kCard = 256 * MiB;
+    f.t->memoryBudget(1 * MiB, kCard);
+    f.t->capMemory(1 * MiB);
+    (void)f.d().reclaim();
+    EXPECT_EQ(f.d().outstanding().systemOthers, kCard - 1 * MiB);
+    Lineage of;
+    const auto ask = [&] {
+        auto r = f.d().allocate(f.d().residentBudget(), 8 * MiB, "r", of);
+        of = r->refused().lineage();
+        return r;
+    };
+    for (int k = 0; k < 3; ++k) {
+        const auto r = ask();
+        ASSERT_TRUE(r->refused().waits()) << k << ": " << r->refusal();
+        (void)f.d().reclaim();
+    }
+    f.t->capMemory(8 * MiB);
+    EXPECT_TRUE(ask()->refused().waits()) << "nothing told of it yet";
+    f.t->memoryBudget(1 * MiB + 4096, kCard);  // however little it is
+    (void)f.d().reclaim();
+    EXPECT_FALSE(ask()->refused());
+    // Nobody else's now: what is refused is refused for good.
+    f.t->memoryBudget(kCard, kCard);
+    (void)f.d().reclaim();
+    f.t->capMemory(1 * MiB);
+    of = {};
+    bool never = false;
+    for (int k = 0; k < 4 && !never; ++k) {  // what it kept of the last goes first
+        never = ask()->refused().never();
+        (void)f.d().reclaim();
+    }
+    EXPECT_TRUE(never);
 }
 
 // A range replaced every frame, as an animated mesh is: its memory comes back to it, with no allocation and no free

@@ -65,6 +65,7 @@ def main(argv):
         if head_of(s, pr) != want:
             sys.exit("head moved")
         subject = argv[argv.index("--subject") + 1]
+        s.setdefault("bodies", []).append(argv[argv.index("--body") + 1])
         with tempfile.TemporaryDirectory() as tmp:
             git("clone", "-q", s["origin"], tmp)
             git("config", "user.email", "m@example.invalid", cwd=tmp)

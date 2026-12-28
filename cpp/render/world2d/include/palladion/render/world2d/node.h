@@ -22,10 +22,10 @@
 
 namespace palladion::render::world2d {
 
-inline constexpr char kGroup[] = "world2d";
-inline constexpr char kCopyForm[] = "world2d.copy.v1";
+inline constexpr char kGroup[] = "world2d", kQuickGroup[] = "world2d.quick";
+inline constexpr char kCopyForm[] = "world2d.copy.v3";
 inline constexpr char kPlaneForm[] = "world2d.plane.v1", kPlanePass[] = "planes2d.lay", kHalvePass[] = "planes2d.halve", kLensPlanePass[] = "lens2d.plane";
-inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
+inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kAskPass[] = "world2d.ask", kLooksPass[] = "world2d.looks", kOverPass[] = "world2d.over";
 inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
 
 /// What the frame's graph reads (graph::build_today).
@@ -47,6 +47,14 @@ struct Options {
   std::uint32_t exact = 0;
   /// Test-only, for the time it saves: each layer's mean over the shutter by itself, and then one on another.
   bool alone = false;
+  /// For the pixels in which planes meet, or their covers do, and which are laid by many looks each: how many words of the GPU's
+  /// memory there are, for each pixel of the frame. From three quarters of it on the frame passes over to how its layers' means
+  /// lie on one another, which costs no more than a frame where nothing meets and is blurred where things do; with no room left
+  /// all of it is laid so. 0: 6 where anything is out of focus or moves, else 2, at most about 5 ms on an L4 at 1080 lines.
+  double room = 0;
+  /// A pixel's things that a lens or the shutter spreads are laid by 16 looks in place of 64. The member's group is kQuickGroup then,
+  /// since it draws other pictures.
+  bool quick = false;
 };
 /// The kinds, their forms and members, and the presets' lines. On a registry with the composite's forms
 /// (regions::register_composite), engine.layer2d's (coverage2d::register_coverage2d) and add_package_picture's.
