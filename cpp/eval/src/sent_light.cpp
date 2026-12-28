@@ -58,6 +58,7 @@ constexpr std::uint64_t kAskSteps = 32'000'000, kAskShare = 4, kAskWave = 8, kAs
 constexpr std::size_t kAskFew = 16, kAskMost = 128;
 // What the picture's height covers where a shader is asked, in the scene's units: as in a scene drawn flat, and of a smaller thing all of it.
 constexpr float kAskFrame = 8;
+constexpr float kEven = .75f;             // of the ways on from a surface where something hot is near by, those that go to all sides
 constexpr float kDullest = .3f;           // the square of a roughness
 constexpr double kEnough = 2.5, kNoStep = 4;
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
@@ -1947,10 +1948,110 @@ struct Seen {
   }
 };
 
+/// What a lamp near by lights strongly, the inside of a shade, the wall behind a candle: seen from across the room it is a small spot
+/// that gives as much as all the rest, and of ways to all sides hardly one would find it.
+struct Hot {
+  V3 at;
+  float radius = 0, much = 0;
+};
+std::vector<Hot> hot_places(const Instant& in, const Tracer& tracer) {
+  constexpr std::uint32_t kLight = 256;  // ways of each lamp's light
+  constexpr float kFew = .02f;           // of its light: what gets less isn't looked for
+  std::vector<Hot> out;
+  if (std::getenv("NOHOT")) return out;  // TRIAL
+  float all = 0, lamps = 0;
+  for (std::size_t l = 0; l < in.lamps.size(); ++l)
+    if (!in.lamps[l].sun && in.lamps[l].lit) all += luminance(in.much[l]), lamps += 1;
+  for (std::size_t l = 0; l < in.lamps.size(); ++l) {
+    const Lamp& lamp = in.lamps[l];
+    if (lamp.sun || !lamp.lit) continue;
+    const V3 z = lamp.way, x = unit(cross(z, std::fabs(z.x) < .7f ? V3{1, 0, 0} : V3{0, 1, 0})), y = cross(z, x);
+    std::map<int, std::vector<V3>> lit;  // by how far it is, each twice as far as the one before
+    Random r(std::uint64_t(l) + (std::uint64_t(1) << 41));
+    for (std::uint32_t k = 0; k < kLight; ++k) {
+      const float share = (float(k) + .5f) / float(kLight), turn = 2 * std::numbers::pi_v<float> * r();
+      V3 from = lamp.at;
+      float up;
+      if (lamp.radius >= 0) {
+        up = 1 - share * (1 - float(lamp.cone.outer));
+        if (r() >= float(lamp.cone.at(double(up)))) continue;
+      } else {
+        from = from + lamp.x * (2 * r() - 1) + lamp.y * (2 * r() - 1), up = std::sqrt(1 - share);
+        if (lamp.two_sided && r() < .5f) up = -up;
+      }
+      const V3 way = unit(z * up + (x * std::cos(turn) + y * std::sin(turn)) * std::sqrt(std::max(0.f, 1 - up * up)));
+      const Hit h = tracer.meet(from, way, Extent::kFar, Tracer::Of::Back, r, lamp.node);
+      if (h.any() && h.t > 0) lit[int(std::floor(std::log2(h.t)))].push_back(from + way * h.t);
+    }
+    std::size_t met = 0;
+    for (const auto& [_, at] : lit) met += at.size();
+    // One that is off now may be on at another moment, whose numbers are held to these.
+    const float weighs = .5f / lamps + (all > 0 ? .5f * luminance(in.much[l]) / all : 0);
+    for (const auto& [_, at] : lit) {
+      const float share = float(at.size()) / float(met);
+      if (share < kFew) continue;
+      Hot one{{0, 0, 0}, 0, share * weighs};
+      for (const V3 p : at) one.at = one.at + p * (1 / float(at.size()));
+      for (const V3 p : at) one.radius = std::max(one.radius, dot(p - one.at, p - one.at));
+      one.radius = std::sqrt(one.radius) * 1.05f;
+      out.push_back(one);
+    }
+  }
+  return out;
+}
+
+/// The ways from a point of a surface towards those that are small from there.
+class Towards {
+ public:
+  void from(const std::vector<Hot>& hot, V3 o, V3 n) {
+    cones_.clear();
+    float all = 0;
+    for (const Hot& h : hot) {
+      const V3 to = h.at - o;
+      const float square = dot(to, to), radius = h.radius * h.radius;
+      if (!(radius < kSmall * square) || dot(to, n) < -h.radius) continue;
+      const float off = 1 - std::sqrt(1 - radius / square);
+      all += h.much / square, cones_.push_back({to * (1 / std::sqrt(square)), std::max(off, 1e-7f), all, h.much / square});
+    }
+    for (Cone& c : cones_) c.until /= all, c.much /= all * 2 * std::numbers::pi_v<float> * c.off;
+  }
+  bool any() const { return !cones_.empty(); }
+  V3 way(Random& r) const {
+    const float one = r();
+    const Cone* c = &cones_.back();
+    for (const Cone& k : cones_)
+      if (one < k.until) {
+        c = &k;
+        break;
+      }
+    const float off = c->off * r(), turn = 2 * std::numbers::pi_v<float> * r();
+    const V3 x = unit(cross(c->to, std::fabs(c->to.x) < .7f ? V3{1, 0, 0} : V3{0, 1, 0})), y = cross(c->to, x);
+    return unit(c->to * (1 - off) + (x * std::cos(turn) + y * std::sin(turn)) * std::sqrt(off * (2 - off)));
+  }
+  /// How likely `way` gives that one, for each unit of the angle.
+  float chance(V3 way) const {
+    float out = 0;
+    for (const Cone& c : cones_) {
+      const V3 beside = way - c.to;
+      if (dot(beside, beside) <= 2 * c.off) out += c.much;
+    }
+    return out;
+  }
+
+ private:
+  static constexpr float kSmall = .25f;  // the square of a radius against the distance's: past it, ways to all sides find it
+  struct Cone {
+    V3 to;
+    float off = 0, until = 0, much = 0;  // 1 less the cosine; the chances up to it; its own for each unit of the angle
+  };
+  std::vector<Cone> cones_;
+};
+
 /// `points` of them, evenly over the picture of `eye`; those from `first` on of a sequence that never repeats itself.
 Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads) {
   const Tracer tracer(in);
   const std::size_t L = in.lamps.size(), lights = in.much.size();
+  const std::vector<Hot> hot = hot_places(in, tracer);
   struct One {
     bool any = false;
     V3 x, n;
@@ -1962,6 +2063,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
   std::vector<V3> sent(std::size_t(points) * lights);
   constexpr std::uint32_t kBatch = 32;
   each((points + kBatch - 1) / kBatch, threads, [&](std::size_t batch) {
+    Towards towards;
     for (std::uint32_t i = std::uint32_t(batch) * kBatch; i < std::min(points, (std::uint32_t(batch) + 1) * kBatch); ++i) {
       Random r(first + i);
       const double fx = (first + i) * .7548776662466927, fy = (first + i) * .5698402909980532;
@@ -2005,16 +2107,26 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
       };
       const double at_u = double(r()), at_v = double(r());
       const std::uint64_t point = first + i;
-      for (std::uint32_t k = 0; k < rays; ++k) {
+      towards.from(hot, p.x, p.n);
+      const std::uint32_t all = towards.any() ? rays + rays / 2 : rays;  // the last of them go towards what is hot
+      for (std::uint32_t k = 0; k < all; ++k) {
         r = Random(point * 1024 + k + (std::uint64_t(1) << 40));  // its own, so that where one ends says nothing of the next
         V3 n = p.n, o = p.x + n * off(p.x), left{1, 1, 1};
         // The first ways of a point lie evenly among each other: how open it is, and which way, is told by these few.
         const float u = float(at_u + k * .7548776662466927), v = float(at_v + k * .5698402909980532);
-        V3 way = evenly_about(n, u - std::floor(u), v - std::floor(v));
+        towards.from(hot, p.x, n);
+        V3 way = k < rays ? evenly_about(n, u - std::floor(u), v - std::floor(v)) : towards.way(r);
+        float even = float(rays) / float(all);  // the share of the ways that go evenly; of each it counts how likely both kinds were to take it
         bool mirrored = false;  // the way is one that a metal mirrors
         float dull = 1;         // how rough that metal is
         for (int bounce = 0; bounce < 16; ++bounce) {
           const V3 v = way;
+          const auto likely = [&](V3 to, float evenly) { return even < 1 ? even * evenly + (1 - even) * towards.chance(to) : evenly; };
+          const float facing = dot(n, v), evenly_so = facing * std::numbers::inv_pi_v<float>, taken = mirrored ? evenly_so : likely(v, evenly_so);
+          if (!mirrored && even < 1) {
+            if (!(facing > 0)) break;
+            left = left * (evenly_so / taken);
+          }
           // Of what shines a point is asked for by its power, and the way that light comes from finds some too: each counts by how
           // likely it was to find the point, against both.
           const auto shone = [&](const Hit& hit, V3 along, V3 x, V3 light) {
@@ -2031,14 +2143,13 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             const float mine = dot(n, to), its = std::fabs(dot(tracer.normal(from->first, to), to));
             if (mine > 0 && its > 1e-6f && square > 0) {
               const float asked = tracer.asked(from->first) * square / its, found = mine * std::numbers::inv_pi_v<float>;
-              const float light = tracer.opacity(from->first, to) * found / (asked + found);
+              const float light = tracer.opacity(from->first, to) * found / (asked + likely(to, found));
               if (light > 0 && !tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r).any()) shone(from->first, to, from->second, left * light);
             }
           }
-          const float facing = dot(n, v);
           const auto met = [&](const Hit& hit, float far) {
-            const float its = std::fabs(dot(tracer.normal(hit, v), v)), asked = tracer.asked(hit) * far * far / std::max(its, 1e-6f), found = facing * std::numbers::inv_pi_v<float>;
-            shone(hit, v, o + v * hit.t, mirrored ? left : left * (found / (asked + found)));
+            const float its = std::fabs(dot(tracer.normal(hit, v), v)), asked = tracer.asked(hit) * far * far / std::max(its, 1e-6f);
+            shone(hit, v, o + v * hit.t, mirrored ? left : left * (taken / (asked + taken)));
           };
           float went = 0;
           Hit h = tracer.meet(o, v, Extent::kFar, Tracer::Of::Back, r);
@@ -2048,7 +2159,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             o = o + v * on, went += on;
             h = tracer.meet(o, v, Extent::kFar, Tracer::Of::Back, r);
           }
-          if (bounce == 0) free[std::size_t(i) * rays + k] = h.any() ? went + h.t : Extent::kFar, ways[std::size_t(i) * rays + k] = v;
+          if (bounce == 0 && k < rays) free[std::size_t(i) * rays + k] = h.any() ? went + h.t : Extent::kFar, ways[std::size_t(i) * rays + k] = v;
           if (!h.any()) {
             e[L + 4] = e[L + 4] + left;
             if (bounce && v.z < 0) e[L + 2] = e[L + 2] + left;
@@ -2095,7 +2206,9 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             if (!(dot(way, n) > 0)) break;
             left = left * fresnel(dot(way, about)) * (Gloss::seen(width, dot(way, n), out) / share);
           } else {
-            left = left * evenly * (1 / (1 - share)), way = turned(n);
+            left = left * evenly * (1 / (1 - share));
+            towards.from(hot, o, n), even = towards.any() ? kEven : 1;
+            way = even < 1 && r() >= even ? towards.way(r) : turned(n);
           }
           if (bounce > 1) {
             const float stay = std::min(.95f, std::max({left.x, left.y, left.z}));
@@ -2104,7 +2217,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           }
         }
       }
-      for (std::size_t l = 0; l < lights; ++l) e[l] = e[l] * (1.f / float(rays));
+      for (std::size_t l = 0; l < lights; ++l) e[l] = e[l] * (1.f / float(all));
     }
   });
   Seen out;
