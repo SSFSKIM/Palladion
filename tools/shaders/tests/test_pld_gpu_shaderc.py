@@ -116,6 +116,43 @@ def test_entries_threads_and_the_metal_buffer_of_each_pushed_block(tmp_path):
     assert sets and all(n.startswith("__slang_resource_heap") and s == "0" for n, s in sets)
 
 
+GROUPS = """
+%s
+struct Push { uint* out; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+struct Kept { float3 light; bool on; float2 at[3]; };  // 16, then 1 padded to 8, then 24, in all 48
+groupshared float3 gsLight[1000];
+groupshared Kept gsKept[%d];
+[shader("compute")]
+[numthreads(%s)]
+void csGroup(uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) {
+    gsLight[i] = float3(t);
+    gsKept[i %% %d].light = gsLight[i], gsKept[i %% %d].on = t.x > 1u, gsKept[i %% %d].at[1] = float2(t.xy);
+    GroupMemoryBarrierWithGroupSync();
+    const Kept k = gsKept[(i + 1u) %% %d];
+    g.out[i] = uint(gsLight[(i + 1u) %% 64u].x + k.light.y + k.at[1].x + (k.on ? 1.0 : 0.0));
+}
+"""
+
+
+def groups_of(threads, kept, targets=""):
+    return GROUPS % (targets, kept, threads, *[kept] * 4)
+
+
+@pytest.mark.parametrize("threads, kept, why", [
+    ("8, 8, 4", 349, None),  # 16,000 bytes and 349 times 48: 32,752
+    ("8, 8, 4", 350, "csGroup has 32800 bytes of groupshared memory in Metal"),
+    ("8, 8, 8", 8, "csGroup has groups of 512 threads, and a Mac may give a kernel no more than 256"),
+])
+def test_a_kernel_whose_groups_a_mac_would_not_take_is_refused(tmp_path, threads, kept, why):
+    if why is None:
+        gpu_compile(tmp_path, groups_of(threads, kept))
+        return
+    with pytest.raises(shaderc.ShaderError, match=why):
+        gpu_compile(tmp_path, groups_of(threads, kept))
+    gpu_compile(tmp_path, groups_of(threads, kept, "//! targets spirv"))  # a module that no Mac draws with
+
+
 RAYS = """
 struct AskPush { uint* out; DescriptorHandle<RaytracingAccelerationStructure> scene; };
 [[vk::push_constant]] ConstantBuffer<AskPush> gAsk;
