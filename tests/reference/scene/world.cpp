@@ -663,6 +663,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
       if (b >= lamps_.size() || !std::is_sorted(l.stands_in.begin(), l.stands_in.end())) throw std::runtime_error(l.name + ": stands in what is not there");
       lamps_[b] = 1;
     }
+  passed_ = !world_.cards.empty() || !std::ranges::all_of(world_.bodies, [](const Body& b) { return casts(b); });
   double upto = 0;
   for (std::uint32_t k = 0; (world_.all_light || world_.steps) && k < world_.bodies.size(); ++k) {
     const Body& b = world_.bodies[k];
@@ -1671,6 +1672,7 @@ Stage::Eye Stage::ahead(const Spot& s, const Vec& way, std::vector<Met>& met, Fa
   walk(ray, end, [&](const Meeting& m, double& reach) {
     if (own_grain(s, way, m) || (m.body == s.body && m.at <= own)) return;
     const Body& body = world_.bodies[m.body];
+    if (matte && body.display_referred) return;
     const double o = seen_opacity(body, m, -way, eye);
     if (!(o > 0)) return;
     met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
@@ -1848,13 +1850,14 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Ve
   thread_local std::vector<Met> met;
   Vec light, left{1, 1, 1};  // what the path has brought, and what it lets through of what it still meets
   Vec glint = mirrored_share;  // the part of `left` that the last thing mirrors
+  Vec straight{1, 1, 1};       // the share of `left` that has come from the eye by mirrors alone as far as the last thing
   Spot s = from;
   Vec l = along;
   for (int depth = 0;; ++depth) {
     const Vec way = s.way(l);
     Faces clears;
     bool matte = false;
-    if (uncast_ && largest(left - glint) > 0) {
+    if (passed_ && largest(left - glint) > 0) {
       // The matte part's way and the mirrored one's may part, here or past a face, and one of them is gone.
       const Vec dull = left - glint;
       const double by = largest(glint) / (largest(glint) + largest(dull));
@@ -1872,13 +1875,29 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Ve
     double glows = 1, at = 0, throws = 1, dulled = 0;  // by dull glass on the way
     for (std::size_t i = 0; i < met.size() && !any; ++i) {
       double opacity;
-      if (!shown(met[i], {s.start(way), way}, -way, eye, y, opacity, display)) continue;
+      if (!shown(met[i], {s.start(way), way}, -way, eye, y, opacity, display) || (matte && display)) continue;
       if (u < opacity) {
         any = true, at = met[i].at, glows = own_share(s, l, met[i], way, density), lamps = !met[i].card && lamps_[met[i].of];
         if (lamps) glows *= own_glow(s, way, met[i].of);
         else if (!met[i].card) throws = world_.bodies[met[i].of].lights_others;
       }
       else u = (u - opacity) / (1 - opacity);
+    }
+    // To a matte part the sky comes by a way of its own past what keeps no light off, where this one may have met such a thing.
+    const bool aside = matte && (clears.first() || std::ranges::any_of(met, [&](const Met& m) { return !casts(m); }));
+    if (aside) {
+      Track t;
+      track({s.start(way), way}, nullptr, eye, {.casting = true, .lamps = false, .from = &s}, point, k, t), k += 5;
+      if (!t.any && largest(t.left) > 0) {
+        Vec sky = left * t.left * world_.sky.from(t.way);
+        for (const Track::Leg& leg : t.legs)
+          if (!world_.air.empty() && leg.airy) {
+            Air air(lighting_far_, leg.ray);
+            air.to(leg.length < 1e299 ? leg.length : 1e300);
+            sky = sky * Hazed(air, 1 / world_.camera.exposure(), world_.primaries).leaves;
+          }
+        light += sky;
+      }
     }
     const Face* const first = any ? nullptr : clears.first();
     if (!clears.all.empty() || clears.start >= 0) {
@@ -1944,12 +1963,20 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Ve
       }
     }
     if (last) y = spread(s.start(way) + way * at, -way, last->by, eye), display = lamps = false, throws = 1, glows = 1;
+    if (!any && aside) return light;
     if (!any) {
       const Vec out = turned ? *turned : s.frame.out(l);
       return light + (world_.sky_mirrored ? (left - glint) * world_.sky.from(out) + glint * world_.sky_mirrored->from(out) : left * world_.sky.from(out));
     }
     if (display) return light + left * lit_in(world_.primaries, y.color) / world_.camera.exposure();  // white at 1 after the exposure
     light += (lamps ? glint : throws == 1 ? left : (left - glint) * throws + glint * (s.thrown(l, throws) * (1 - dulled) + Vec{1, 1, 1} * (throws * dulled))) * y.emission * glows;
+    if (world_.surfaces_send != 1 && !last) {
+      const Vec dull = left - glint, shown = glint * straight;
+      left = glint + dull * (Vec{1, 1, 1} + straight * (world_.surfaces_send - 1));
+      if (!(largest(left) > 0)) return light;
+      const auto over = [](double a, double b) { return b != 0 ? a / b : 0; };
+      straight = {over(shown.x, left.x), over(shown.y, left.y), over(shown.z, left.z)};
+    }
     if (y.inside || y.through) {  // on from where light came in, or from the other side, or from here, by what each sends
       const double shine = y.coat || y.cloth ? y.gloss : largest(y.f0) * largest(y.bounce), here = largest(y.matte) + shine, there = y.inside ? largest(y.inside->sent) : largest(*y.through);
       const double by = here > 0 ? std::clamp(there / (here + there), 0.1, 0.9) : 1;
@@ -2309,19 +2336,19 @@ void Stage::track(const Ray& start, const Face* first, const Eye& from, const As
     if (eye.only < 0) {
       walk(ray, end, [&](const Meeting& m, double& reach) {
         const Body& body = world_.bodies[m.body];
-        if (!asked.things && body.display_referred) return;
+        if (((!asked.things || eye.matte) && body.display_referred) || (asked.casting && !casts(body))) return;
         if (self && (own_grain(*self, ray.along, m) || (m.body == self->body && m.at <= own))) return;
         const double o = seen_opacity(body, m, -ray.along, eye);
         if (!(o > 0) || (!asked.things && o < 1 && !body.casts_shadows)) return;
         met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
         if (o >= 1) reach = end = std::min(end, m.at + near_to(met.back(), ray, false));
       });
-      if (asked.things) put_cards(ray, end, !asked.seen || out.turned, met);
+      if (asked.things && !asked.casting) put_cards(ray, end, !asked.seen || out.turned, met);
       else std::sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
     }
     for (const Met& m : met) {
       double opacity;
-      if (!shown(m, ray, -ray.along, eye, out.spot, opacity, out.display) || (opacity < 1 && !(next().a < opacity))) continue;
+      if (!shown(m, ray, -ray.along, eye, out.spot, opacity, out.display) || (eye.matte && out.display) || (opacity < 1 && !(next().a < opacity))) continue;
       out.any = true, out.met = m;
       break;
     }

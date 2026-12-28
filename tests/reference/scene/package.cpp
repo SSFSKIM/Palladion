@@ -1894,8 +1894,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (l.kind == Lamp::Kind::Sun) suns += luminance(l.color, choices.primaries) * l.lux * l.diffuse;
     far = lit_in(choices.primaries, {0.70, 1.036, 1.53}) * (suns / 8 / kPi);
   }
+  out.says_what_surfaces_send = automatic;
   if (choices.all_light) {
-    for (Sky* sky : {&world.sky, &sky_mirrored}) sky->overhead += far * scale, sky->horizon += far * scale, sky->ground += far * scale;
+    world.surfaces_send = choices.surfaces_send.value_or(automatic ? scale : 1);
+    far = far * world.surfaces_send;
+    for (Sky* sky : {&world.sky, &sky_mirrored}) sky->overhead += far, sky->horizon += far, sky->ground += far;
   } else {
     const Vec stated_light = world.fill.radiance;
     sent_on(world, package, evaluator, now, then, given, scale, far);
