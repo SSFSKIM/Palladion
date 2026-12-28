@@ -12,6 +12,8 @@
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/prepare.h"
+#include "palladion/render/view3d/lines_tiles.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -92,6 +94,15 @@ void add_bodies(PassTemplate& p, const NodeShape& n, U port) {
 }
 Address refs_bytes(const Node& n, U port) { return kGivenRef + std::max<Address>(n.inputs[port].size(), 1) * kBodyAt; }
 
+void record_bodies(const Node& node, gpu::Pipeline& puts, gpu::PassEncoder& e, const Named& by, U bodies, Address to) {
+  const auto& all = node.inputs[bodies];
+  for (U k = 0; k < all.size(); ++k) {
+    std::int32_t same = 0;  // what stands still is walked once for both views, and named once (add_bodies)
+    while (all[same].node != all[k].node) ++same;
+    const OverlayPush p{to + k * kBodyAt, by.address(SlotRef::input(bodies, same, BodiesPlaces)), by.handle(SlotRef::input(bodies, same, BodiesWhole))};
+    e.dispatch(&puts, &p, sizeof p, 1);
+  }
+}
 // The first view's record, and behind it where the walks are.
 void record_views(RecordContext& c, gpu::PassEncoder& e, const Named& by, U bodies, bool lit) {
   const Node& node = *c.nodes.front();
@@ -105,13 +116,7 @@ void record_views(RecordContext& c, gpu::PassEncoder& e, const Named& by, U bodi
     r.ow = by.handle(light(Ow)), r.s = by.handle(light(S)), r.edge = by.handle(light(Edge));
   }
   put_record(e, c.pipelines[CsRefs], to, r);
-  const auto& all = node.inputs[bodies];
-  for (U k = 0; k < all.size(); ++k) {
-    std::int32_t same = 0;  // what stands still is walked once for both views, and named once (add_bodies)
-    while (all[same].node != all[k].node) ++same;
-    const OverlayPush p{to + kGivenRef + k * kBodyAt, by.address(SlotRef::input(bodies, same, BodiesPlaces)), by.handle(SlotRef::input(bodies, same, BodiesWhole))};
-    e.dispatch(c.pipelines[CsPuts], &p, sizeof p, 1);
-  }
+  record_bodies(node, *c.pipelines[CsPuts], e, by, bodies, to + kGivenRef);
 }
 // What both kernels that ask the air find where; `block`: the first node's.
 AirPush push_of(const Named& by, SlotRef block) {
@@ -257,6 +262,60 @@ void record(RecordContext& c) {
   }
   e->end();
 }
+// ---- The air up to the picture's own distance. A body has the very same walk here as it has for the view behind it.
+enum BeforePort : U { Picture, InAir, Walks };
+struct BeforePush {
+  Address air = 0, bodies = 0;
+  U width = 0, height = 0, shown = 0, pictures = 0;
+  Address from[kLineParts + 2]{}, to[kLineParts + 2]{};
+};
+static_assert(sizeof(BeforePush) == shaders::push::air_before::g::size && sizeof(BeforePush) <= gpu::kPushBytes);
+SlotRef picture(U k) { return SlotRef::input(Picture, 0, k); }
+SlotRef seen(U k) { return SlotRef::output(graph::Port::Main, k); }
+Fragment plan_before(const NodeShape& n) {
+  Fragment f;
+  auto pixels = compute("air.before", {use(SlotRef::input(InAir, 0, AirBlock), Read)}, {{"pixels", Cost::Fs::fs(300'000)}});
+  for (U k = 0; k < kLinePictures; ++k) {
+    pixels.uses.push_back(use(picture(k), Read));
+    pixels.uses.push_back(use(seen(k), Write));
+  }
+  if (!n.inputs[Walks].empty()) {
+    f.slots = {{"walks"}};
+    auto walks = compute("air.walks", {use(SlotRef::own(Refs), Write)}, {}, U(n.inputs[Walks].size()));
+    add_bodies(walks, n, Walks);
+    f.passes.push_back(std::move(walks));
+    add(pixels, {SlotRef::own(Refs)});
+    add_bodies(pixels, n, Walks);
+  }
+  f.passes.push_back(std::move(pixels));
+  return f;
+}
+Sizes sizes_before(const SizeContext& c) {
+  Sizes s;
+  const auto& n = *c.nodes.front();
+  const auto& d = *regions::FrameContext::from(c.frame).description;
+  if (n.inputs[Walks].size() != body_count(*d.scene3) * scene::scene3_steps(d)) s.error = "the air before a picture takes the walks of every step";
+  if (!n.inputs[Walks].empty()) s.slots = {n.inputs[Walks].size() * kBodyAt};
+  s.counts = {{"pixels", Address(c.width) * c.height, std::nullopt}};
+  return s;
+}
+void record_before(RecordContext& c) {
+  auto* e = c.open();
+  if (!e) return;
+  const Named by{c, e};
+  const Node& n = *c.nodes.front();
+  const bool walks = !n.inputs[Walks].empty();
+  if (walks && !c.template_index) record_bodies(n, *c.pipelines[0], *e, by, Walks, by.address(SlotRef::own(Refs)));
+  else {
+    BeforePush p;
+    p.air = by.address(SlotRef::input(InAir, 0, AirBlock)) + kParams;
+    if (walks) p.bodies = by.address(SlotRef::own(Refs));
+    p.width = c.width, p.height = c.height, p.shown = n.params[2].u, p.pictures = kLinePictures;
+    for (U k = 0; k < p.pictures; ++k) p.from[k] = by.handle(picture(k)), p.to[k] = by.handle(seen(k));
+    e->dispatch(c.pipelines[walks ? 2 : 1], &p, sizeof p, (p.width + 7) / 8, (p.height + 7) / 8);
+  }
+  e->end();
+}
 }  // namespace
 
 void ensure_air_forms(Registry& r) {
@@ -313,6 +372,27 @@ void register_air_over(Registry& r) {
     require(r.add_implementation(std::move(i), &error));
     require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));
   }
+  NodeKind k;
+  k.id = kAirBefore;
+  k.stage = Stage::Data;
+  k.inputs = {port("picture", false), port("air", false, Structure::Records), port(kBodiesPort, true)};
+  k.params = r.kind(kLinesDrawn)->params;
+  k.output = r.kind(kLinesDrawn)->output;
+  k.reuse = Reuse::Frame;
+  require(r.add_kind(std::move(k), &error));
+  Implementation i;
+  i.kind = i.id = i.group = kAirBefore;
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {kLinesDrawnForm, "", {{kLinesDrawnForm}, {kAirTilesForm}, {kBodiesForm}}};
+  const auto before = shaders::air_before();
+  i.exec.modules = {module, before};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csOverlays", "air.csOverlays"}};
+  for (bool bodies : {false, true}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{before, "csBefore", bodies ? "air.before.bodies" : "air.before", false, {{"kAirBodies", bodies}}});
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan_before(nodes.front()); };
+  i.exec.sizes = sizes_before;
+  i.exec.record = record_before;
+  require(r.add_implementation(std::move(i), &error));
+  require(r.prefer(kAirBefore, gpu::DeviceClass::VulkanCore, {kAirBefore}, &error));
 }
 
 }  // namespace palladion::render::view3d

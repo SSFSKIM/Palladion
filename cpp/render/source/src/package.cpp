@@ -288,8 +288,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
   if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
-  if (!still && !two->scene3->densities.empty() && view3d::has_lines(*two)) return nullptr;  // nor do lines ask what is in the air before them
-  // Nor do cards that are read as pictures: they are drawn from their paths then, which these can't be.
+  // Cards in air are drawn from their paths, which these cannot be.
   if (!still && !two->scene3->densities.empty() && std::ranges::any_of(two->scene3->cards, [](const scene::Card& c) { return view3d::only_as_picture(c.content->draws, c.content->groups); })) return nullptr;
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;

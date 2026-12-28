@@ -6,6 +6,7 @@
 //                      engine.solids.tiles; and the walks through the frame's bodies, those of a step after those of the step before
 //   engine.air.over    kAirOverForm: for the pixels of the tiles that have something in their air one to sixteen knots (shaders/view3d/air_knots.slang). Inputs: the
 //                      same with the tiles' product, engine.solids, or none where nothing asks it, and the first view as it is lit
+//   engine.air.before  the same form as its input (lines_drawn.v1), seen through the air to its own distance. Also takes the tiles' block and the walks.
 #pragma once
 #include <cstdint>
 
@@ -13,7 +14,7 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr char kAirTiles[] = "engine.air.tiles", kAirOver[] = "engine.air.over";
+inline constexpr char kAirTiles[] = "engine.air.tiles", kAirOver[] = "engine.air.over", kAirBefore[] = "engine.air.before";
 /// asks    what engine.solids is asked for
 /// words   air_knots.slang's, with how often in the place's stead
 /// air     AirShutter's block, and before it the shutter's values
