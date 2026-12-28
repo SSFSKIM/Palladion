@@ -17,11 +17,13 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { PLamps, PThrough, PFirst, PStep, PWhole, PMoving, PSheer, PExpected };
+enum : U { PLamps, PThrough, PFirst, PStep, PWhole, PMoving, PSheer, PExpected, POnce };
 enum : U { Places, Scenes, Copied };              // ports
 enum : U { Values, List, Report };                // own slots
 enum : U { Clear, Few, Many, Say };               // passes
 enum : U { UValues, UPlaces, UShares, UList, UMore };  // a dispatch's uses; then the scenes and the copies
+
+constexpr U kOnces = 8;  // after placed::pipelines
 
 using placed::How, placed::Push, placed::kListHead;
 static_assert(sizeof(Push) == sizeof(A) * 8 && sizeof(Push) == shaders::push::placed::gPlaced::size && sizeof(Push) <= gpu::kPushBytes);
@@ -47,8 +49,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     pass(name, gpu::PassKind::Compute, std::move(uses));
   };
   pass("clear", gpu::PassKind::Fill, {{SlotRef::own(List), Write, copy}});
-  dispatch("few", true);
-  dispatch("many", false);
+  const bool once = nodes[0].param("once")->u != 0;
+  dispatch(once ? "once" : "few", true);
+  if (!once) dispatch("many", false);
   pass("report", gpu::PassKind::Copy, {{SlotRef::own(List), Read, copy}, {SlotRef::own(Report), Write, copy}});
   f.judged = {{"placed_light", {Report}}};
   f.capacities = {"places"};
@@ -83,7 +86,8 @@ void upload(const CpuContext& c) {
 
 void record(RecordContext& c) {
   if (c.template_index == Clear) return void(c.list.fill(c.pass, 0, kListHead, 0));
-  if (c.template_index == Say) return void(c.list.copy(c.pass, 0, 0, kListHead));
+  const bool once = c.nodes[0]->params[POnce].u != 0;
+  if (c.template_index == (once ? Many : Say)) return void(c.list.copy(c.pass, 0, 0, kListHead));
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const Node& n = *c.nodes[0];
@@ -95,7 +99,7 @@ void record(RecordContext& c) {
   if (scenes) p.scene = e->handle(c.uses[UMore][0]), p.glass = e->handle(c.uses[UMore + scenes - 1][0]);
   if (!n.inputs[Copied].empty()) p.copies = address(UMore + scenes);
   const bool first = c.template_index == Few;
-  e->dispatchIndirect(c.pipelines[placed::pipeline(how(n), how(n).glass) + !first], &p, sizeof p, c.uses[first ? UPlaces : UList][0], 0);
+  e->dispatchIndirect(c.pipelines[once ? kOnces + placed::pipeline(how(n), how(n).glass) / 2 : placed::pipeline(how(n), how(n).glass) + !first], &p, sizeof p, c.uses[first ? UPlaces : UList][0], 0);
   e->end();
 }
 
@@ -153,7 +157,7 @@ std::vector<gpu::ComputePipelineDesc> pipelines() {
 
 }  // namespace placed
 
-std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescription& d, NodeRef places, std::span<const CastScenes> scenes, U step, bool whole, U expected) {
+std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescription& d, NodeRef places, std::span<const CastScenes> scenes, U step, bool whole, U expected, bool once) {
   const auto nodes = view3d::share_nodes(*d.scene3);
   if (scenes.size() != nodes.size()) throw std::invalid_argument("placed_light: scenes of " + std::to_string(scenes.size()) + " nodes for " + std::to_string(nodes.size()));
   const Reads reads = reads_of(d, scenes, step, whole);
@@ -163,7 +167,7 @@ std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescrip
     const ir::Hash through = scenes[node].translucent ? reads.through : ir::Hash{};
     out.push_back(b.add(kPlacedLight,
                         {Value::of(lamps_hash(d, {nodes[node], step, whole})), Value::of(through), Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::of(reads.moving),
-                         Value::boolean(through != ir::Hash{}), Value::u32(expected)},
+                         Value::boolean(through != ir::Hash{}), Value::u32(expected), Value::boolean(once)},
                         {{Input::of(places)}, inputs_of(scenes[node]), copies}));
   }
   return out;
@@ -196,6 +200,7 @@ void register_placed(Registry& r) {
   param("whole", ParamType::Bool), param("moves", ParamType::Hash);
   param("sheer", ParamType::Bool), k.params.back().shape = true;
   param("expected", ParamType::U32);
+  param("once", ParamType::Bool), k.params.back().shape = true;
   k.output = fixed({Domain::Data, Structure::Records, Coverage::None, {}});
   k.reuse = Reuse::Frame;  // read by the places' own numbers, as the shares are by the surfaces'
   require(r.add_kind(std::move(k), &error));
@@ -209,6 +214,7 @@ void register_placed(Registry& r) {
   auto& x = i.exec;
   x.modules = placed::modules();
   for (auto& p : placed::pipelines()) x.pipelines.push_back(std::move(p));
+  for (const auto& m : placed::modules()) x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csOnce", "placed_light.csOnce"});
   x.plan = plan;
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{8 * room_of(c)}}; };
   x.cpu = upload, x.sizes = sizes, x.record = record, x.judge = judge;

@@ -138,6 +138,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.material.throws != 1) n += 4;
   if (d.material.in_air != 0) n += 4;
   if (d.layers) n += sizeof(SurfaceLayers);
+  if (const auto& w = d.wanders) n += 1 + sizeof w->color + sizeof w->way + sizeof w->forward + sizeof w->size + sizeof w->place;
   if (is_sheet(d)) n += 4 + 12 + 1;
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
@@ -228,6 +229,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
     if (c->looks) put(c->looks->hash), put(c->own);
     if (!c->params.empty()) vec(c->params);
   }
+  if (const auto& w = d.wanders) byte(1), put(w->color), put(w->way), put(w->forward), put(w->size), put(w->place);  // what follows otherwise begins with a 0
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 

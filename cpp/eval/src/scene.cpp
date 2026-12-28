@@ -1491,6 +1491,7 @@ bool Preparer::paints(std::uint32_t i) {
     for (const std::uint32_t shader : shaders) takes(shader);
     if (inside != 0xFFFFFFFFu) {
       p.inside = std::int32_t(inside), values(inside);
+      p.inside_forward = comp_->nodes()->Get(inside)->kind_as_Inside()->forward();
       for (const std::uint32_t c : e_.nodes[inside].children)
         if (const S::ShaderValue* v = comp_->nodes()->Get(c)->kind_as_ShaderValue())
           for (std::size_t k = 0; k < 3; ++k)

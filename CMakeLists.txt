@@ -32,6 +32,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/traced                                 # C12 all the light, by paths
   cpp/render/light                                  # C5 lamps
   cpp/render/cuts                                   # C5 solids cut open: the faces that are left
+  cpp/render/inside                                 # C5 light inside things: where it is kept
   cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/coverage2d                             # N5 2D function (C12)
   cpp/render/world2d                                # layers in the world (C4)
@@ -61,6 +62,7 @@ set(PALLADION_DIRECTORIES
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/rays                                      # C5
+  shaders/inside                                    # C5 light inside things
   shaders/shadows                                   # C5 shadows
   shaders/sky                                       # C5 light from all round
   shaders/light                                     # C5 lamps

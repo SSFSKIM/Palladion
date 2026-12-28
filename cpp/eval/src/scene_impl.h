@@ -894,6 +894,7 @@ struct NodePrep : SourcePrep {
   /// space lies in the body at rest, before RestSize: three rows of four (package.fbs Surface.at_rest).
   std::int32_t inside = -1, matter = -1;
   std::array<std::uint32_t, 3> inside_values{kNone, kNone, kNone};  // the Inside's own: its color, way and light
+  double inside_forward = 0;
   std::array<double, 12> at_rest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
   std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values
   bool shader_further_in = false;
