@@ -57,9 +57,8 @@ extension<let F : RAY_FLAG> RayQuery<F> {
         if (asked == 0u) return false;
         if (isCut(base, word, CandidateObjectRayOrigin() + CandidateTriangleRayT() * CandidateObjectRayDirection())) return true;
         if (!a.some) a.some = true, a.words = wordsOfRay(true);
-        if (a.words == 0u) return true;
-        OpacityAsk e;
-        e.word = a.words, e.triangle = CandidatePrimitiveIndex(), e.corner = CandidateTriangleBarycentrics();
+        OpacityAsk e;  // without words of its ray it is written all the same, or the frame drawn again would learn late how many there are
+        e.word = a.words != 0u ? a.words : kAsksNobody, e.triangle = CandidatePrimitiveIndex(), e.corner = CandidateTriangleBarycentrics();
         e.instance = sAsks->instances[sScene] + CandidateInstanceIndex(), e.look = 0u, e.wide = wide, e.way = way, e.moment = moment;
         askOpacity(sAsks->lists, asked, e);
         return true;
