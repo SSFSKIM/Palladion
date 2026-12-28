@@ -155,6 +155,10 @@ bin::Rooms rooms_of(const Sizes& s, size_t parts) {
   }
   return r;
 }
+// Whether the frame has to do with fewer looks than its pixels ask for.
+bool few_of(const Sizes& s) {
+  return std::ranges::any_of(s.counts, [](const Count& n) { return (n.name == kMovingRooms[size_t(bin::Room::Looks)] || n.name == kMovingRooms[size_t(bin::Room::DrawnLooks)]) && n.total > bin::kMostFrameLooks; });
+}
 
 Sizes sizes(const SizeContext& c) {
   Sizes s;
@@ -166,15 +170,18 @@ Sizes sizes(const SizeContext& c) {
     const size_t parts = swept.parts.size();
     for (size_t k = 0; k < bin::kRooms.size(); ++k) {
       uint64_t room = 0;
+      const bool looks = k == size_t(bin::Room::Looks) || k == size_t(bin::Room::DrawnLooks);
       for (const auto& part : swept.parts) room = std::max<uint64_t>(room, part.first[k]);
       if (by_frame(k)) room *= parts;
       if (k < c.learned.size() && c.learned[k]) {
         // One pass after the other says what it lacks, so a frame that needs more than those before it would be drawn again for each: it
         // has what such parts take at the least, but for the looks, which are the most of it.
         const uint64_t before = c.demanded(U(k)) ? *c.learned[k] : *c.learned[k] + *c.learned[k] / 4 + 256 * parts;
-        room = k == size_t(bin::Room::Looks) || k == size_t(bin::Room::DrawnLooks) || c.demanded(U(k)) ? before : std::max(room, before);
+        room = looks || c.demanded(U(k)) ? before : std::max(room, before);
       }
-      s.counts.push_back({kMovingRooms[k], std::min<uint64_t>(UINT32_MAX / 32, room), std::nullopt});
+      // A demand past the most says that this very frame lacks looks (few_of), as it would if it were drawn alone.
+      const uint64_t most = looks ? bin::kMostFrameLooks : k == size_t(bin::Room::Near) ? bin::kMostNear : UINT32_MAX / 32;
+      s.counts.push_back({kMovingRooms[k], room > most && looks && c.demanded(U(k)) ? most + parts : std::min(most, room), std::nullopt});
     }
     const Laid laid = lay(swept, rooms_of(s, parts));
     s.slots.assign(laid.at.back().begin(), laid.at.back().end());
@@ -193,9 +200,11 @@ Sizes sizes(const SizeContext& c) {
 void cpu(const CpuContext& c) {
   const bin::Swept& swept = swept_of(c.frame, c.nodes);
   Laid laid = lay(swept, rooms_of(c.sizes, swept.parts.size()));
+  const bool few = few_of(c.sizes);
   for (size_t i = 0; i < swept.parts.size(); ++i) {
     const bin::Upload& u = swept.parts[i].upload;
     auto& constants = laid.constants[i];
+    if (few) constants[C_MOST_LOOKS] = std::min(constants[C_MOST_LOOKS], bin::few_looks(constants[C_TX] * constants[C_TY], U(swept.parts.size())));
     for (const size_t e : {0, 1})
       constants[C_POSES + e] = U(laid.ends[i][e] ? (int64_t(laid.ends[i][e]) - int64_t(laid.at[i][Draws])) / 4 : 0);
     std::memcpy(c.stream[Constants].data() + laid.at[i][Constants], constants.data(), sizeof constants);

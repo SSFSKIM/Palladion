@@ -156,10 +156,10 @@ void lookTimes(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       t.add(at_,corner);
     }
   }
-  const uint parts = cU(C_PARTS), kind = (what>>28)&3u;
+  const uint kind = (what>>28)&3u;
   const bool sampled = (what&H_SAMPLED) != 0u, several = !moves && touched >= (sampled ? 1u : 2u);
   // Even times lie .55 px of its way apart at most, and an edge that is slower than that gets two or three.
-  uint even = t.most <= 0.125f ? 1u : min(uint(ceil(1.0f+1.8f*t.most)),SW_MOST_LOOKS/parts), looks = 0u;
+  uint even = t.most <= 0.125f ? 1u : min(uint(ceil(1.0f+1.8f*t.most)),cU(C_MOST_LOOKS)), looks = 0u;
   bool evenly = even == 1u || t.many >= SW_EVENTS;
   if (!evenly) {
     int inside = t.inside;

@@ -18,6 +18,11 @@ enum class Room : uint32_t { Near, Looks, DrawnLooks, Segments, Pieces, Covers, 
 inline constexpr std::array<uint32_t, 7> kRooms{B_NEAR, B_LOOKS, B_LOOKS_DRAWN, B_SLOTS, B_PIECES, B_COVERS, B_CHORDS};
 using Rooms = std::array<uint32_t, kRooms.size()>;
 
+// The most of them that a frame has room for, in all its parts: 2 GB each. A frame that asks for more looks than that has fewer of
+// each pixel, so many that they fit whatever its pixels ask for (0: not even one a part).
+inline constexpr uint32_t kMostNear = 1u << 29, kMostFrameLooks = 1u << 28;
+constexpr uint32_t few_looks(uint32_t tiles, uint32_t parts) { return uint32_t(uint64_t(kMostFrameLooks) / (uint64_t(256) * tiles * parts)); }
+
 struct Swept {
   struct Part {
     Upload upload;

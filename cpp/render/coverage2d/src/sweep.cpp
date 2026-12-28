@@ -14,8 +14,8 @@
 
 namespace palladion::render::coverage2d::bin {
 namespace {
-constexpr U kMostWorkWords = 1u<<27, kMostCoverWords = 1u<<28, kMostLooks = 1u<<26;
-constexpr double kMostMet = 1u<<23;  // tiles that all pieces of a frame meet: past that no pixel would find its times in time
+constexpr U kMostWorkWords = 1u<<27, kMostCoverWords = 1u<<28, kMostLooks = 1u<<28;
+constexpr double kMostMet = kMostNear/256;  // tiles that all pieces of a frame meet: each may come near every pixel there
 
 const PathWords& path_of(std::span<const Path> paths, U offset) {
   const auto at = std::ranges::lower_bound(paths,offset,{},&Path::offset);
@@ -363,6 +363,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
     }
   }
   if (met > kMostMet) return refused("P5 pieces");
+  if (few_looks(U(nt),U(out.parts.size())) == 0) return refused("P5 looks");
   if (all_move) std::ranges::fill(moving,uint8_t(1));
   out.still = U(std::ranges::count(moving,0));
   if (out.still == nt) return {};
@@ -396,7 +397,7 @@ Swept sweep(const scene::FrameDescription& frame, std::span<const scene::Overlay
     u.constants[C_STILL] = word();
     u.tables.insert(u.tables.end(),still.begin(),still.end());
     while (word()%4) u.tables.push_back(0);
-    u.constants[C_PART] = U(p), u.constants[C_PARTS] = U(out.parts.size());
+    u.constants[C_PART] = U(p), u.constants[C_MOST_LOOKS] = SW_MOST_LOOKS/U(out.parts.size());
     const size_t W = size_t(R)+1;
     for (int y=0; y<B; ++y) {
       int64_t run = 0;

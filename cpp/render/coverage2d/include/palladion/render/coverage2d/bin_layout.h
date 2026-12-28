@@ -108,12 +108,12 @@
 #define C_UNNAMED (C_ABOVE + 8)   // whether the step folds for this alone: then no tile's record says that all of it is opaque, as the CPU's don't
 #define C_CELLS (C_ABOVE + 9)     // whether a pixel is a cell of a blurred picture: sixteen bits a channel in place of halves, and no alphas at its points
 // Of a sweep, else 0. By how many words its draws at its begin, and those at its end, lie behind those in its middle (int); words
-// there: by draw the tiles that it sweeps, and by tile a bit where nothing moves in the frame; and which part of how many it is.
+// there: by draw the tiles that it sweeps, and by tile a bit where nothing moves in the frame; which part it is, and the most looks that a pixel has in it.
 #define C_POSES (C_ABOVE + 10)
 #define C_SWEPT (C_ABOVE + 12)
 #define C_STILL (C_ABOVE + 13)
 #define C_PART (C_ABOVE + 14)
-#define C_PARTS (C_ABOVE + 15)
+#define C_MOST_LOOKS (C_ABOVE + 15)
 #define C_WORDS (C_ABOVE + 16)
 #define G2_RUN_WORDS 4   // x | end << 16, first path tile, draw, row of tiles
 #define G2_DEEP_WORDS 4  // tile, first word in R_ROOM, entries and steps at most
@@ -193,7 +193,7 @@
 // counts, 2^-12 of it << 12 | the first edged entry that shows << 25.
 #define SW_LOOK_WORDS 2
 #define SW_EVENTS 14
-#define SW_MOST_LOOKS 512   // of a pixel in a frame
+#define SW_MOST_LOOKS 512   // of a pixel in a frame, where all of them have room
 // What the looks add up to. By tile eight words: three sums of light, its mark, and whether pixels have looks of their own; then by
 // pixel of a tile four: the sums and the mark. A mark is 0, or that of the one value seen (it lies in the output then), with
 // SW_VARIES where there were several.
