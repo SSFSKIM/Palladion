@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
+import weakref
 from fractions import Fraction
 from typing import Mapping, NamedTuple, Sequence
 
@@ -190,6 +192,7 @@ class Act(Animation):
         hands = dict.fromkeys(c[0] for m in self._moments for c, v in m.pose.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
         self._how, self._rig = {**how, "about": about, "arc": arc, **rig._by_order()}, rig
+        self._is_of(self._how)
         self._work_out(rig._starts([*self._says_now().values()]))
         self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
@@ -203,9 +206,15 @@ class Act(Animation):
         """Another time that it is done: with a timing of its own, and the script has not come to it yet."""
         new = super()._copy_tree(made)
         new.__dict__["_how"] = {**self._how, **self._rig._by_order()}
+        new._is_of(new._how)
         for name in ("_comes", "_known", "_short", "_others"):
             new.__dict__.pop(name, None)
         return new
+
+    def _is_of(self, how) -> None:
+        """What is known of when it is played knows it too, for acts that go by what it does (`holding.When.goes_by`)."""
+        if (when := how.get("when")) is not None:
+            when.act = weakref.ref(self)
 
     def _moves(self) -> None:
         for c in self._ways:  # each has its value from here on, whichever play comes first
@@ -598,7 +607,35 @@ def _said(rig, poses, fps: float) -> list[_Said]:
                 raise
             out.append(_Said(t + float(gone / fps) if gone else t, p, begins, float(frames / fps), n))
             gone += frames
+    _hurries(rig, out)
     return rig._spelled(out)
+
+
+class HurriedWarning(UserWarning):
+    """The way to a pose of an act begins later than its author said, for a part is still on its way to the one before."""
+
+
+def _hurries(rig, said: list) -> None:
+    """Says so of each pair of moments whose way begins before what it names has come where an earlier pose has it: no still says that it took less time."""
+    them = sorted((m for m in said if not isinstance(m.at, _Anchor)), key=lambda m: float(m.at))
+    was, out, last = {}, {}, {}  # `was`: by what a pose names, when it was last said and what
+    for m in them:
+        t, begins = float(m.at), None if m.begins is None or isinstance(m.begins, _Anchor) else float(m.begins)
+        says: dict = {}
+        for c, v in m.pose.items():  # where something goes and what is looked at is said as a whole
+            says.setdefault((c[0], ...) if c[0] == GAZE or is_place(c[1]) or isinstance(c[1], tuple) and c[1][0] == "on" else c, {})[c] = v
+        for name, v in says.items():
+            u, had = was.get(name, (0.0, v))
+            if begins is not None and u - begins > max(.1, .15 * (t - begins)) and had != v:
+                out.setdefault((begins, t), {})[str(name[0])], last[begins, t] = u, max(u, last.get((begins, t), 0.0))
+            was[name] = t, v
+    for (begins, t), parts in out.items():
+        u = last[begins, t]
+        names = " and ".join(repr(n) for n in parts)
+        warnings.warn_explicit(HurriedWarning(
+            f"{rig!r}: the way to the pose at {t:g} s is to begin at {begins:g} s, while {names} {'is' if len(parts) == 1 else 'are'} still on the way to the pose at {u:g} s. So it begins "
+            f"there and takes {t - u:.2g} s, not {t - begins:.2g}: begin it at {u:g} s or later, have the earlier pose there sooner, or leave {names} out of one of the two"),
+            HurriedWarning, *X.call_site())
 
 
 def _until_the_next(them: list) -> list[tuple]:

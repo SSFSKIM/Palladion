@@ -824,20 +824,23 @@ class ScriptState:
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
-        top = _top(h)
-        with Off(), shadowing():  # a copy reads what the objects hold, never the script's state
+        def made(top) -> None:
             family = _shadow_family(top)
+            under.add(id(top))
             # A selection can hold just one child of a transformed owner.
             # Keep that owner's frame: lowered writes are child-local, not
-            # scene coordinates as in an author's detached copy.
+            # scene coordinates as in an author's detached copy. And so what
+            # that owner holds beside its members, or a hand has of them.
             for member in family:
                 root = _top(member)
-                if root is not member and root is not top and not self.shadowed(root):
-                    other = _shadow_family(root)
-                    copy_placed(root, self.memo, family=other)
-                    self.pinned.extend(other)
+                if root is not member and id(root) not in under and not self.shadowed(root):
+                    made(root)
             copy_placed(top, self.memo, family=family)
             self.pinned.extend(family)
+
+        top, under = _top(h), set()
+        with Off(), shadowing():  # a copy reads what the objects hold, never the script's state
+            made(top)
             got = self.memo.get(id(h))
             if got is None:  # not reached from its owner (a part an owner holds beside its members)
                 family = _shadow_family(h)
@@ -1264,7 +1267,7 @@ class ScriptState:
         the build knows a frame, after what is proved to be over by then. `_has_played()`: all of
         the play is over. (The speed that an act leaves a value with is met where the clips are written, `rests`.)"""
         from palladion.mobject.making_order import SEQ
-        from palladion.mobject.membership import CHANGES
+        from palladion.mobject.membership import about_to
 
         from .order import Order
 
@@ -1279,8 +1282,7 @@ class ScriptState:
         self._clock = self._when_of(item) if len(leaves) > 1 or holds or any(hasattr(leaf.item, "_in_play") for leaf in leaves) else None
         order = Order(item, self._scene().core, self.assumed, when=self._clock) if len(leaves) > 1 or holds else None
         self._acting = leaves, order
-        for told in CHANGES:
-            told()
+        about_to()
         self._comes_to(leaves, order)
         for leaf in leaves:
             self._note_over(leaf.item, item)

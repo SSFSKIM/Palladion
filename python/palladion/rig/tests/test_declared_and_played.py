@@ -16,6 +16,7 @@ from palladion.rig.reads import now
 from palladion.rig.stances import composed
 
 from .as_it_was import NEAR, evaluated, sums
+from .evaluation import iter_values
 from .test_figure import place, values, watched
 from .test_stances import BENDS, CHAINS, COATS, SEATED, STANDS, outline
 
@@ -191,19 +192,18 @@ def much(frame: dict, g: P.Rig, part: str) -> dict:
     return out
 
 
-def always(frames: list[dict], way: Way, dots: dict[str, list[str]]) -> None:
+def always(i: int, f: dict, way: Way, dots: dict[str, list[str]]) -> None:
     """What holds in every frame of every film."""
     g = way.g
     for name, its in dots.items():
-        all_of = np.array([[place(f, k) for k in its] for f in frames])  # frame, stance, (as it stands, as the shapes go)
-        assert all_of.min() >= 0 and np.abs(all_of.sum(axis=1) - 1).max() < 1e-9, f"{name}: what there is of its drawings is one whole"
+        all_of = np.array([place(f, k) for k in its])  # stance, (as it stands, as the shapes go)
+        assert all_of.min() >= 0 and np.abs(all_of.sum(axis=0) - 1).max() < 1e-9, f"{name}: what there is of its drawings is one whole"
         if g._staged[name].part.apart is None:
             continue
-        c, before = g._choosers[name], None
-        for i, f in enumerate(frames):
-            there = {c.names.index(st): v for st, v in much(f, g, name).items() if v > 0}
-            assert max(there.values()) == 1.0, f"{name}, frame {i}: one of them is there whole"
-            assert len(there) == 1 or tuple(sorted(there)) in {tuple(sorted(p)) for p in c.proven}, f"{name}, frame {i}: {there} at once, which were never laid on each other"
+        c = g._choosers[name]
+        there = {c.names.index(st): v for st, v in much(f, g, name).items() if v > 0}
+        assert max(there.values()) == 1.0, f"{name}, frame {i}: one of them is there whole"
+        assert len(there) == 1 or tuple(sorted(there)) in {tuple(sorted(p)) for p in c.proven}, f"{name}, frame {i}: {there} at once, which were never laid on each other"
 
 
 def stands_so(frame: dict, way: Way, name: str, at: dict[str, str], but: tuple = ()) -> None:
@@ -290,10 +290,12 @@ def test_declared_so_and_played_in_every_way(pld_ir, tmp_path, name) -> None:  #
                 stands_so(f, way, st, at, ("right foot", "right knee", "right toe"))
             then(aside, {.5: g.pose(stance, {"right foot": {"at": (.4, 1)}})})
         then(at_rest, {.6: g.rest})
-    frames = values(s, tmp_path, pld_ir)
-    always(frames, way, dots)
-    for i, check in checks:
-        check(frames[i])
+    pending = dict(checks)
+    for i, f in enumerate(iter_values(s, tmp_path, pld_ir)):
+        always(i, f, way, dots)
+        if i in pending:
+            pending.pop(i)(f)
+    assert not pending, "the film ended before the last checks"
 
 
 @pytest.mark.parametrize("name", WAYS)
@@ -310,7 +312,8 @@ def test_a_film_begins_with_what_it_would_hold(pld_ir, tmp_path, name) -> None: 
         dots = shares(s, g)
         s.wait(.5)
         frames = values(s, tmp_path, pld_ir)
-        always(frames, way, dots)
+        for i, f in enumerate(frames):
+            always(i, f, way, dots)
         for part in way.drawn:
             if g._staged[part].part.apart is not None:
                 assert len({tuple(much(f, g, part).items()) for f in frames}) == 1, (part, share)

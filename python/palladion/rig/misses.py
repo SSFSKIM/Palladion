@@ -43,7 +43,7 @@ def misses(act, only: Mapping | None = None) -> dict:
     figure, out = getattr(act._rig, "_itself", None), {}
     s, moments = getattr(figure, "skeleton", None), sorted(act._poses)
     if s is None:
-        return out
+        return figure._short_of(act, only) if hasattr(figure, "_short_of") else out
     ways, looks = {**act._stay, **act._ways}, _Looks(act)
     for hand in dict.fromkeys(c[0] for p in act._poses.values() for c, v in p.items() if c[1] == "reach" and v and c[0] in s.rest):
         its = [t for t in moments if (hand, "reach") in act._poses[t]]

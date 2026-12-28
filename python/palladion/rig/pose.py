@@ -409,6 +409,8 @@ class Controls:
             raise KeyError(f"{part!r} has no drawing {odd[0]!r}: {_near(odd[0], names)}")
         if part in self.left:  # what isn't said is left to how the figure stands
             return {(part, ("drawing", d)): given.get(d, 0.0) for d in names}
+        if names[0] in given and all(isinstance(w, (int, float)) and bool(w) == (d == names[0]) for d, w in given.items()):  # so much of what it is with nothing else is all of it
+            given = {names[0]: 1.0}
         return {(part, ("drawing", d)): w for d, w in self.weights(names, given, whole=True).items()}
 
     @staticmethod

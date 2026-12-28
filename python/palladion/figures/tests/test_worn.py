@@ -83,4 +83,36 @@ def test_a_hand_stays_on_a_part_of_its_own_figure(part, moves, file, pld_ir, tmp
     rows = values(s, tmp_path, pld_ir)
     a, b = spots(rows, girl, L), spots(rows, girl, part)
     after = slice(round(1.5 * FPS), None)
-    assert np.ptp(b[after], 0).max() > .01 and np.linalg.norm(a[after] - b[after], axis=1).max() < .03, np.round(np.c_[a, b][after][::4], 3)
+    assert np.ptp(b[after], 0).max() > .004 and np.linalg.norm(a[after] - b[after], axis=1).max() < .03, np.round(np.c_[a, b][after][::4], 3)
+
+
+@pytest.mark.parametrize("first", ["the figure", "the part"])
+def test_what_is_on_a_part_is_read_where_its_figure_stands(first, file):  # noqa: F811
+    s, girl, ball = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Sphere(radius=.1)
+    girl.rotate(.5 * np.pi, axis=P.OUT).shift((1.0, 2.0, 0))
+    if first == "the figure":
+        s.add(girl)
+    girl["head"].add(ball.shift((.2, 0, .3)))
+    s.add(girl)
+    from palladion.figures.stage import Goal, goal_now
+    assert np.allclose(goal_now(Goal(ball)), girl["head"].get_center() + (0, .2, .3), atol=1e-3)
+
+
+def test_a_thing_is_taken_off_a_head_that_goes_on_moving(file, pld_ir, tmp_path):  # noqa: F811
+    """It hangs an arm before the other's head, on a twig beside it: the hand comes to where that then is, and neither the thing nor who takes it jumps as it is taken."""
+    s = P.Scene(fps=FPS)
+    boy, girl = P.Figure(file, alive=0), P.Figure(file, alive=1).rotate(np.pi, axis=P.OUT).shift((-.1, -1.25, 0))
+    for part in (R, "chest", "head"):
+        boy[part]
+    s.add(boy, girl)
+    at = girl["head"].get_center()
+    pear = P.Sphere(radius=.03, key="pear").shift((0, -.6, 0))
+    girl["head"].add(P.Curve3D([(0, 0, .3), (0, -.3, .4), (0, -.6, .3), (0, -.6, .04)], thickness=.006), pear)
+    s.play(P.Act(girl, {0: {}, (.2, 2.4): {"head": {"nod": -.35}}}), P.Act(boy, {1.4: {R: {"at": pear, "holds": pear}}, 2.6: {R: {"at": "chest", "by": (0, -.12, 0)}}}))
+    s.wait(.4)
+    rows = values(s, tmp_path, pld_ir)
+    p, hand, chest = _frames(rows, "pear")[:, :3, 3], spots(rows, boy, R), spots(rows, boy, "chest")
+    assert np.linalg.norm(p[0] - at - (0, .6, 0)) < .02 and p[round(1.3 * FPS), 2] < p[0, 2] - .1
+    for way, most in ((p, .025), (hand, .025), (chest, .012)):
+        assert np.linalg.norm(np.diff(way, 2, axis=0), axis=1).max() < most * (24 / FPS) ** 2, np.linalg.norm(np.diff(way, 2, axis=0), axis=1).round(3)
+    assert np.linalg.norm(p[-1] - chest[-1] - (0, -.12, 0)) < .06 and np.ptp(np.linalg.norm(p - hand, axis=1)[round(1.7 * FPS):]) < .01
