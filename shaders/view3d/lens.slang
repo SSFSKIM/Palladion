@@ -2451,7 +2451,7 @@ float beforeOf(Come* come, uint poses, float until) {
 float farthestOf(Come* come, uint poses, float until) {
     float most = until + 1e4;
     for (uint j = 0; j < poses; ++j) if (come->its[j].first > until) most = min(most, come->its[j].last);
-    return max(most - 0.5, until);
+    return max(most - 1.0, until);
 }
 float wayOfLamp(Lamp x) { return length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]); }
 uint momentsOf(float before, float way) { return before < 1.0 ? 1u : clamp(uint(ceil(max(before, way) / 3.0)), 1u, kMoments); }
