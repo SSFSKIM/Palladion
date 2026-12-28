@@ -6441,6 +6441,7 @@ TEST_P(ThrowingAhead, IsLeftToItsFrame) {
   EXPECT_EQ(sink->committed().size(), 4u);
   EXPECT_GE(calls, 5);
   EXPECT_GE(packs, 3u);
+  EXPECT_TRUE(r.engine->settle(10s));
   EXPECT_EQ(r.engine->holding().described, 0u);
 }
 INSTANTIATE_TEST_SUITE_P(Calls, ThrowingAhead, ::testing::Values(LeaseLog::Call::Sizes, LeaseLog::Call::Cpu, LeaseLog::Call::Record));
