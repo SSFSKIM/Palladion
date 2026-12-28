@@ -23,7 +23,7 @@ header = """#pragma once
 namespace fine {
 inline std::uint64_t address = 0;
 inline const std::uint32_t* data = nullptr;
-inline constexpr unsigned tiles = 80*50, stride = 448, draws = 65536;
+inline constexpr unsigned tiles = 80*50, stride = 480, draws = 65536;
 inline constexpr unsigned bytes = 4 * (tiles*stride + draws*8*3 + 16);
 inline bool clear = false, read = false;
 }
@@ -102,11 +102,11 @@ bool fineSkip(uint2 p) {
     v = (v ^ (v >> 15)) * 0x846ca68bu;
     return ((p.x >> 3) & 3u) + 4u * ((p.y >> 3) & 3u) != (v >> 28);
 }
-uint fineTile(uint2 p) { return 448u * ((p.y >> 5) * 80u + (p.x >> 5)); }
+uint fineTile(uint2 p) { return 480u * ((p.y >> 5) * 80u + (p.x >> 5)); }
 uint* fineData(uint x, uint y) { return (uint*)(uint64_t(x) | (uint64_t(y) << 32)); }
 void fineAdd(uint* v, uint2 p, uint field, uint n = 1u) {
     if (v == nullptr) return;
-    if (p.x >= 2560u || p.y >= 1600u || field >= 64u) { InterlockedOr(v[448u * 4000u + 65536u * 24u], 1u); return; }
+    if (p.x >= 2560u || p.y >= 1600u || field >= 64u) { InterlockedOr(v[480u * 4000u + 65536u * 24u], 1u); return; }
     if (!fineSkip(p)) InterlockedAdd(v[fineTile(p) + field], n);
 }
 """
@@ -193,6 +193,16 @@ void measure10(Lit* lit, Surface f, int2 p, float3 total, Scattering s, ArrivesA
     if (fineSkip(id)) return;
     fineAdd(v,id,51u);
     uint thing = drawOf(SHADED, f.triangle);
+    if (id.x >= 2560u || id.y >= 1600u) return;
+    uint base10 = fineTile(id)+448u;
+    InterlockedMax(v[base10],thing);
+    InterlockedMax(v[base10+1u],~thing);
+    if (f.samples != 15u) InterlockedOr(v[base10+2u],1u);
+    for (uint j=0u; j<3u; ++j) {
+        uint n = uint(65535.0*saturate(0.5*s.normal[j]+0.5));
+        InterlockedMax(v[base10+3u+2u*j],n);
+        InterlockedMax(v[base10+4u+2u*j],65535u-n);
+    }
     const float3 x = max(total, 0.0);
     const float3 y = x*(1.0 + x/16.0)/(1.0+x);
     const float3 gain = min(12.92, .4395833 * pow(max(y, .0031308), float3(-.583333))) *
@@ -214,8 +224,17 @@ void measure10(Lit* lit, Surface f, int2 p, float3 total, Scattering s, ArrivesA
         const float3 g = abs(one.total()) * gain;
         const float w = one.cosine > 0.0 ? max(g.x,max(g.y,g.z)) : 0.0;
         constrain10(v,id,i,sh,1.0/max(w,.0001));
+        if (w > 1.0) {
+            const Lamp l = lights[i];
+            const float angular = l.kind == kLampRectangle ?
+                  max(length(l.x), length(l.y))/max(1e-6,length(l.at-s.position)) : l.size;
+            const float3 gloss = gain * one.mirroredPart();
+            const bool bright = s.width < .25 && max(gloss.x,max(gloss.y,gloss.z)) > 1.0;
+            InterlockedOr(v[base10+9u+i], (sh*w>1.0 && (1.0-sh)*w>1.0 ? 1u : 0u) |
+               (angular<.02 ? 2u : 4u) | (bright ? 8u : 0u));
+        }
         if (thing < 65536u && w > 1.0) {
-            uint b = 448u*4000u + 3u*(8u*thing+i);
+            uint b = 480u*4000u + 3u*(8u*thing+i);
             InterlockedAdd(v[b],1u);
             InterlockedMax(v[b+1u], uint(65535.0 * saturate(sh - 1.0/w)+.5));
             InterlockedMax(v[b+2u], uint(65535.0 * saturate(1.0-sh - 1.0/w)+.5));

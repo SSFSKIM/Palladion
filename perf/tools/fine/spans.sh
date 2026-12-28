@@ -12,7 +12,9 @@ for f in before_play lens_aperture reading_room saddle hub_gear after_rain conta
         echo "$f $start $(date -u)"
         PLD_COUNTS=1 PLD_FINE=$s.txt timeout --foreground 100 ./sparse pk80/"$f".pldn "$s".jsonl "$start-$((start+7))" > "$s".log 2>&1 || { tail -30 "$s".log; exit 1; }
         awk -v first=$((start+4)) '$1 >= first' "$s".txt > "$s".kept
-        test -s "$s".kept
+        # The lens is stationary at 13s. There may be no light work;
+        # rows.py checks every such absence against the control passes.
+        test -s "$s".jsonl
         touch "$s".done
     done
     cat short/"$f"-*.kept >results/"$f".txt

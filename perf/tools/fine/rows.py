@@ -59,7 +59,10 @@ def get(times, counts, film, omit=None):
             frames[int(f)][int(row)] = list(map(int,vals))
     time = [r for r in map(json.loads, (times/(film+".jsonl")).read_text().splitlines()) if not r.get("replay")]
     expected = {start+k for start in [60,780,1140,1500,2220] for k in range(4,8)}
-    assert set(frames)==expected, (film,len(frames),len(time))
+    working = {r["f"] for r in time if any(group(n) for n in r["p"])}
+    for f in expected - working:
+        frames.setdefault(f,{})
+    assert set(frames)==expected, (film,expected-set(frames),len(time))
     if omit is not None:
         for k in range(4,8):
             del frames[omit+k]
@@ -130,7 +133,7 @@ def series(c,keys):
     return [sum(c[k,i] for k in keys) for i in range(9)]
 
 
-def bound(c, rate, *, mode="all", penalty=True):
+def bound(c, rate, *, mode="all", penalty=True, scattered=False):
     # Leave key work alone. Filters, joins and lists in wholly uniform
     # tiles vanish; dim lamps send no rays. Do not charge the 1.8/3.0
     # multiplier to the untouched fine path: also optimistic. Floor fixed
@@ -139,14 +142,17 @@ def bound(c, rate, *, mode="all", penalty=True):
     for k in passes(c):
         sky = "." in k
         filt = k not in ("first","extra","own","second","sky.ask","sky.own","now.ask","now.own")
-        for i,t in enumerate(series(c,[k])):
+        before = cost
+        group_work = series(c,[k])
+        for i,t in enumerate(group_work):
             if i>=7 or (i==6 and mode=="no spread") or (i==5 and mode=="no cells"):
-                cost += t
+                cost += t * ((3. if sky else 1.8) if scattered and i==7 else 1.)
             elif i==0 or (filt and i<=3) or (mode=="free binary" and i<=2):
                 continue
             else:
                 m = (3. if sky else 1.8) if penalty else 1.
-                cost += t * min(1.,m / (4 if i==5 and mode!="all" else rate))
+                cost += t * min(1.,m / (4 if i==5 and mode=="cell4" else rate))
+        if scattered: cost = min(cost,before + sum(group_work))
     return cost
 
 
@@ -189,6 +195,7 @@ def tables(table):
     fixed = series(avg,passes(avg))[-1]
     floor = max(0., (1.2-fixed)/(total-fixed))
     print(f"common reserve: {floor:.5f} of each charged pass; {fixed:.4f} already fixed")
+    print("film L% S% fast% base q s sCells4 sNoSpread sFreeBinary delete rawDelete qScattered sScattered rays/rest")
     def summarize(f,c):
         ps = passes(c)
         def pc(k):
@@ -203,7 +210,7 @@ def tables(table):
         ray = [k for k in ps if parts.get(k) in rays]
         prices = [adjust(bound(c,4)), adjust(bound(c,16)), adjust(bound(c,16,mode="cell4")),
                   adjust(bound(c,16,mode="no spread")), adjust(bound(c,16,mode="free binary")),
-                  adjust(hard), hard]
+                  adjust(hard), hard, adjust(bound(c,4,scattered=True)),adjust(bound(c,16,scattered=True))]
         def form(seq): return " ".join(f"{x:5.2f}" for x in seq)
         print(f"{f:16} {co(4):5.1f} {co(9):5.1f} {100*hours([44])/max(1,hours([42])):5.1f}",
               form([hours(ps),*prices]), "ray pass / non",form([hours(ray),hours(ps)-hours(ray)]))

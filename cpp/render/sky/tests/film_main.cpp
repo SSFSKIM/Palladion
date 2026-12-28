@@ -154,7 +154,7 @@ TEST(Package, Film) {
     void learn(const CapacityId& id, std::uint64_t demand) override { of.learn(id, demand); }
   } capacities;
   const Card card;
-  // The next frames are described ahead, by a few threads, as the frame loop has it.
+  // The test resident store is serial. Defer every description to the retrieving thread.
   constexpr std::size_t kAhead = 6;
   std::map<U, std::future<std::shared_ptr<const loop::Described>>> ahead;
   std::map<ir::Hash, U> last_asked;
@@ -166,7 +166,7 @@ TEST(Package, Film) {
     if (warm_up && k % range == 0 && std::chrono::duration<double>(Clock::now() - begun).count() >= warm) { k = U(warming) - 1; continue; }
     std::erase_if(ahead, [&](auto& of) { return of.first < k || of.first > k + kAhead; });
     for (U next = k; next <= k + kAhead && next < all.size(); ++next)
-      if (!ahead.contains(next)) ahead[next] = std::async(std::launch::async, [&source, next] { return source.describe(0, next); });
+      if (!ahead.contains(next)) ahead[next] = std::async(std::launch::deferred, [&source, next] { return source.describe(0, next); });
     const auto f = ahead.at(k).get();
     if (std::getenv("PLD_COUNTS")) std::fprintf(stderr, "frame %lld\n", (long long)all[k]);
     ahead.erase(k);

@@ -54,6 +54,9 @@ inline void report(long long frame) {
   for (unsigned t=0; t<tiles; ++t) {
     const U10* p=data+t*stride;
     const bool blur=p[48] && !p[49];
+    const bool mixed=p[51] && (p[448]!=~p[449] || p[450]);
+    bool bends=false;
+    for (int j=0; j<3; ++j) bends |= p[451+2*j]+p[452+2*j]>65535u+572u;
     Type group=Weak;
     for (unsigned i=0; i<8; ++i) {
       auto cls = test(p+64+32*i);
@@ -64,6 +67,18 @@ inline void report(long long frame) {
         stats[30+i][cls]+=p[i*4+q];
       }
       if (p[56+i]) {
+        const auto kind=p[457+i];
+        const unsigned rays=p[i*4]+p[i*4+1]+p[i*4+2]+p[i*4+3];
+        // Overlapping evidence. 49/50 are multiple draws or partial cover;
+        // 51/52 partial visibility; 53/54 small source; 55/56 glossy bend.
+        const bool flags[4]={mixed, bool(kind&1u), (kind&6u)==2u, bends && bool(kind&8u)};
+        for (int q=0; q<4;++q) if (flags[q]) {
+          ++stats[49+2*q][cls]; stats[50+2*q][cls]+=rays;
+        }
+        if (p[51] && !mixed) {
+          ++stats[bends?57:58][cls];
+          for (int q=0;q<4;++q) stats[59+q][cls]+=p[i*4+q];
+        }
         ++stats[4][cls]; ++stats[20+i][cls];
         if (blur) ++stats[28][cls];
       }
