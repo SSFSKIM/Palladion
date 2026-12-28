@@ -308,7 +308,7 @@ Numbers numbers_of(const Scene3& s, const Clouds& c, std::size_t step) {
         }
         if (off[0] == kInfinity) off = {1, 0, 0}, by = 0;  // all of them are flat
         const bool ball = l.kind == schema::LightKind::Ball;
-        const double far = std::max(length(off), 1e-3), size = ball ? v.radius : std::hypot(l.width, l.height);
+        const double far = std::max(length(off), 1e-3), size = ball ? v.radius : std::hypot(double(l.width), double(l.height));
         axis = ball ? (1 + v.angle + v.softness) * way : D3{v.place[8], v.place[9], v.place[10]};
         way = 1 / far * off, by /= far * far + size * size;
       }
