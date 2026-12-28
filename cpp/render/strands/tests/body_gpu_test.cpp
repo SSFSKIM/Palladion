@@ -187,6 +187,7 @@ TEST_F(BodyOnTheGpu, NoLightIsLostOrMade) {
 }
 
 TEST_F(BodyOnTheGpu, TheSameStrandsGiveTheSameBytes) {
+  if (world().dev->facts().executor != gpu::Executor::Hardware) GTEST_SKIP() << "two bodies: a quarter of an hour on a processor";
   const Strands s = tuft(6000, 5, .002, false);  // thin ground
   Body a, b;
   ASSERT_NO_FATAL_FAILURE(world().make(s, a));

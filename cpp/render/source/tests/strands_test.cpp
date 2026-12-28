@@ -121,6 +121,9 @@ class StrandsOnTheGpu : public ::testing::Test {
     }
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore || !device->facts().rays.enabled) GTEST_SKIP() << "drawn on Vulkan with rays alone so far";
   }
+  /// Why a case is left to cards: a body's light takes a processor's driver five to ten minutes, and these make two bodies or a large one. The others go through the
+  /// same kernels there. Nothing on a card.
+  static const char* too_long() { return device->facts().executor == gpu::Executor::Hardware ? nullptr : "ten minutes and more on a processor"; }
   /// The first frame, in RGB of 8 bits; or where it is asked for, why it isn't drawn.
   static void draw(const Shot& s, std::vector<std::uint8_t>& out, std::string* refused = nullptr) {
     Drawing drawing(s);
@@ -204,6 +207,7 @@ Coat ball(U strands, double wide, U each = 5) {
 }
 
 TEST_F(StrandsOnTheGpu, WhiteOnesInAWhiteSkyAreWhite) {
+  if (const char* why = too_long()) GTEST_SKIP() << why;
   Shot s;
   s.coats = {ball(120000, .006)}, s.plates = {{{3.6, 0, 0}, .8}}, s.sky = 1;
   std::vector<std::uint8_t> got;
@@ -242,6 +246,7 @@ TEST_F(StrandsOnTheGpu, SoAreThoseOfAWideMeadow) {
 }
 
 TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
+  if (const char* why = too_long()) GTEST_SKIP() << why;
   // Black ones that lie flat, every way alike, in a sheet over a plate; the sun comes over the camera's shoulder at 45 degrees, so that their shade lies beside them.
   std::mt19937 rng(4);
   std::uniform_real_distribution<double> u(0, 1);
@@ -273,6 +278,7 @@ TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
 }
 
 TEST_F(StrandsOnTheGpu, ALampThatThrowsNoShadowsLightsThemToo) {
+  if (const char* why = too_long()) GTEST_SKIP() << why;
   // And it is the frame's only one, so nothing has a shade.
   Shot s;
   s.coats = {ball(60000, .008)}, s.lux = 1, s.sun = {1, 0, -.6};
@@ -325,6 +331,7 @@ TEST_F(StrandsOnTheGpu, ALampLowOverThemIsShadedOnEverySide) {
 }
 
 TEST_F(StrandsOnTheGpu, OfFewRowsTheyAreAsRoundAsOfMany) {
+  if (const char* why = too_long()) GTEST_SKIP() << why;
   Shot s;
   s.coats = {curls(500, 1)}, s.sky = 1, s.eye = 6, s.width = 1280, s.height = 720;
   std::vector<std::uint8_t> few, many;
@@ -378,6 +385,7 @@ TEST_F(StrandsOnTheGpu, NothingShowsBeforeTheCamerasNearPlane) {
 }
 
 TEST_F(StrandsOnTheGpu, AFlatBodyOfThemIsNotThere) {
+  if (const char* why = too_long()) GTEST_SKIP() << why;
   Shot s;
   s.sky = 1, s.coats = {ball(5000, .02), ball(5000, .02)};
   s.coats[1].scale = {1, 0, 1};
@@ -400,6 +408,7 @@ TEST_F(StrandsOnTheGpu, WhatIsNoThinThingIsRefusedAndHoldsNobodyUp) {
 }
 
 TEST_F(StrandsOnTheGpu, AFrameIsTheSameWheneverItIsDrawn) {
+  if (const char* why = too_long()) GTEST_SKIP() << why;
   Shot s;
   s.coats = {ball(40000, .008)}, s.plates = {{{0, 0, -1.5}, 3}}, s.sky = .3, s.lux = 2, s.sun = {1, -.6, -1}, s.turns = .3;
   s.coats[0].casts = true, s.coats[0].color = {.4, .2, .1};

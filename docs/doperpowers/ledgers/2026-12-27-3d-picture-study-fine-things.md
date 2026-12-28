@@ -161,6 +161,23 @@ instead of .2) the stage's rabbit differs by .011 a pixel at middle distance and
 - **Thinning keeps the mean and not each strand.** Of strands .05 pixels wide a quarter is drawn, four times as wide. A strand's width for that is read at its root and its middle.
 - At most 2^22 rows in a frame, and 2^16 in one strand.
 
+## Ready for the 56th landing
+
+Read on `e52f56876c`, which has what the 55th gathered up to `e7b7a616a6` and the lines' glow of `1bbc3a9f1d`; what the branch has after it is this page, the scripts of the stage and, in two test files, which cases a
+processor's driver leaves out.
+
+| | |
+|---|---|
+| build, all targets | done, no errors |
+| CTests without a card | 331 of 332. `pld_overlay2d_check_script_test` failed once, a shell test beside 31 others; alone it passes, and nothing of this branch is in it |
+| Python | 32,629 passed, none failed |
+| GPU tests on Mesa's processor driver (strands, lines and their glow, forms, views, neighbours, materials, frames of the sky, seven of view3d's) | 304 of 308. The other four are strands' own, which that driver didn't end in ten minutes. SLOWCASES |
+| on cards (L4 and L40S): strands 11, their body 5, one strand's light 4, lines 44, glow 16, forms 1, views 27, neighbours 9 | all passed on both |
+| materials, on an L40S | MATERIALS |
+| older films before and after, 640 x 360, sharp and with a shutter of 180 degrees | FILMS |
+
+Not read: anything on a Mac, where strands are refused; `tools/gate`; and the times above are of `052ec106e4`, not of this head.
+
 ## Next steps
 
 In the order in which I would take them.
