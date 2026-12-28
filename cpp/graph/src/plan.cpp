@@ -9,6 +9,7 @@
 #include <tuple>
 
 #include "palladion/graph/instance.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::graph {
@@ -1526,6 +1527,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;
   P.picture = s.picture;
+  P.from = scene::Encoder("palladion.graph.plan.from.v1").hash(s.hash).hash(preset.key).hash(tuning_hash(preset)).done();
   return {plan, {}, std::nullopt};
 }
 
@@ -1550,13 +1552,23 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
 ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const probe::Span probed("plan: memo");
   const PlanKey key{graph.order_key(), preset.key, tuning_hash(preset), registry.content_hash()};
+  std::optional<ShapedPlan> found;
   {
     std::lock_guard<std::mutex> l(m_);
     if (auto it = ordered_.find(key); it != ordered_.end()) {
       ++order_hits_;
       it->second.asked = ++asked_;
-      return it->second.plan;
+      if (it->second.by == &registry || !ir::self_check()) return it->second.plan;
+      it->second.by = &registry;
+      found = it->second.plan;
     }
+  }
+  if (found) {
+    const Lowered again = lower(found->canonical->shape, preset, registry);
+    ++checked_;
+    if (!again.plan || !(*again.plan == *found->plan))
+      throw std::logic_error("the plan's memo: two registries of one content hash lower a graph differently (Executable::plan_reads)");
+    return *found;
   }
   probe::Span walked("plan: canonical");
   auto c = std::make_shared<const Canonical>(canonical(graph));
@@ -1565,7 +1577,7 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
-    ordered_.insert_or_assign(key, Ordered{out, ++asked_});
+    ordered_.insert_or_assign(key, Ordered{out, &registry, ++asked_});
     if (most_ && ordered_.size() > most_) {
       ordered_.erase(std::ranges::min_element(ordered_, {}, [](const auto& x) { return x.second.asked; }));
       std::erase_if(plans_, [](const auto& x) { return x.second.use_count() == 1; });  // no built graph's any more, nor a frame's

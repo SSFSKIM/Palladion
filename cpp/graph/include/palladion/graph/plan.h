@@ -51,6 +51,7 @@
 // is regional and lies inside the run; the rows, the band height and the lags are the instance's (instance.h, L8),
 // since a reach is a function of parameter values, which the plan never sees.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -198,6 +199,9 @@ struct Plan {
   std::vector<PlanRun> runs;      // every run, by its first node
   std::vector<Root> roots;
   std::uint32_t picture = 0;
+  /// H over what it was lowered from: the shape's hash, the preset key and the tuning's. What the loop learns of a plan's
+  /// frames goes by it (Estimates), over scenes whose registries differ in their own kernels too.
+  ir::Hash from;
 
   bool operator==(const Plan&) const = default;
   /// Every field, one line per node, product and chain, each fragment beneath its owner.
@@ -299,7 +303,8 @@ struct ShapedPlan {
 /// walk; on a miss the walk runs and the plan is looked up by the shape's hash, so graphs built in other orders share
 /// one plan. Thread-safe. `most`: it holds the plans of so many built graphs, those that were asked for last, for one that
 /// lives as long as a daemon; 0: of all. A plan reads neither the frame nor the device beyond its class, which the preset key
-/// holds, so one memo serves every job of a process.
+/// holds, so one memo serves every job of a process. Under ir::self_check() a plan that another registry object of the same
+/// content hash made is lowered again, and std::logic_error names a hash that leaves out what the plan reads.
 class PlanMemo {
  public:
   explicit PlanMemo(std::size_t most = 0) : most_(most) {}
@@ -308,6 +313,7 @@ class PlanMemo {
   std::size_t size() const;
   std::uint64_t hits() const { return hits_; }  // by the shape's hash
   std::uint64_t misses() const { return misses_; }
+  std::uint64_t checked() const { return checked_; }  // lowered again and compared
   std::uint64_t order_hits() const { return order_hits_; }  // by the order key, with no walk
 
  private:
@@ -315,11 +321,13 @@ class PlanMemo {
   std::map<PlanKey, std::shared_ptr<const Plan>> plans_;
   struct Ordered {
     ShapedPlan plan;
+    const RegistrySnapshot* by = nullptr;  // that it was lowered under, never read through: it may be gone
     std::uint64_t asked = 0;  // when it was last, by asked_
   };
   std::map<PlanKey, Ordered> ordered_;  // PlanKey::shape holds the order key here
   const std::size_t most_;
   std::uint64_t asked_ = 0;
+  std::atomic<std::uint64_t> checked_ = 0;
   std::uint64_t hits_ = 0, misses_ = 0, order_hits_ = 0;
 };
 

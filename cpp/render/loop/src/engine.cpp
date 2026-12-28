@@ -1234,6 +1234,13 @@ bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) con
   return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
 }
 
+// What the loop learns of a plan's frames goes by.
+static std::uint64_t learnedAs(const graph::Plan& plan) {
+  std::uint64_t out;
+  std::memcpy(&out, plan.from.bytes.data(), sizeof out);
+  return out;
+}
+
 graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver& resolver,
                                           const Described& desc, std::uint64_t estimate, Chosen& chosen) {
   chosen = {};
@@ -1241,12 +1248,8 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   ViewsChooser* chooser = nullptr;
   JobRt::Views at;  // the shape's, or the last member tried that needs less than the ones before it
   std::uint64_t least = 0;  // what this frame needs with that member
-  std::uint64_t shape = 0;
+  const std::uint64_t shape = learnedAs(*desc.plan);
   bool worked = false;  // whether the pool's time for a frame is known
-  {
-    std::lock_guard l(estM_);
-    shape = planHash(desc.plan);
-  }
   {
     std::lock_guard l(eM_);
     worked = jobs_.at(e.job)->workNs != 0;
@@ -1614,23 +1617,7 @@ Estimates::Key Engine::estimateKey(const std::shared_ptr<const graph::Plan>& pla
     const ir::Hash h = ir::blake3({reinterpret_cast<const std::uint8_t*>(of.data()), of.size() * sizeof of[0]});
     std::memcpy(&makes, &h, sizeof makes);
   }
-  std::lock_guard l(estM_);
-  return Estimates::Key{planHash(plan), makes, extent};
-}
-
-std::uint64_t Engine::planHash(const std::shared_ptr<const graph::Plan>& plan) {
-  // Memoised by address while the plan the address names is alive (a freed plan's address may name another).
-  if (!planHash_.count(plan.get()))  // a new plan: the entries of plans gone are dropped (each holds its allocation)
-    for (auto it = planHash_.begin(); it != planHash_.end();) it = it->second.first.expired() ? planHash_.erase(it) : std::next(it);
-  auto& [owner, hash] = planHash_[plan.get()];
-  if (owner.lock() != plan) {
-    const graph::probe::Span probed("plan: hash");
-    const ir::Hash h = plan->hash();
-    hash = 0;
-    std::memcpy(&hash, &h, std::min(sizeof hash, sizeof h));
-    owner = plan;
-  }
-  return hash;
+  return Estimates::Key{learnedAs(*plan), makes, extent};
 }
 
 // S6's estimates learn from each submission's final completion (the scheduler thread, in order of completion).
@@ -2858,10 +2845,7 @@ void Engine::execPool(const Effect& e) {
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name, d.pictures = std::uint32_t(std::max<std::size_t>(desc->contexts.size(), 1));
-        if (desc->plan) {
-          std::lock_guard l(estM_);
-          d.shape = planHash(desc->plan);
-        }
+        if (desc->plan) d.shape = learnedAs(*desc->plan);
         std::vector<Key> wants, over, chain;
         std::vector<std::uint32_t> before;
         std::map<Key, std::string> forms;
@@ -3481,11 +3465,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     d.units.push_back(s);
   }
   if (timed && gpuNs && !retry) {
-    std::uint64_t shape = 0;
-    {
-      std::lock_guard l(estM_);
-      shape = planHash(desc->plan);
-    }
+    const std::uint64_t shape = learnedAs(*desc->plan);
     std::lock_guard l(eM_);
     JobRt& j = *jobs_.at(e.job);
     JobRt::Enough& of = j.enough[shape];
