@@ -40,7 +40,7 @@ Asker askerOf(uint2 p, Surface f) {
     o.moment = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u ? g.frame->alone : 0u;
     // A lobe that is narrower has rays of its own in the frame.
     const float mirrors = dot(o.lobe.reflected * o.lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(o.lobe.matte, float3(1)), 1e-6);
-    o.least = cellWidth(*camera(), g.frame->grid, f.depth);
+    o.least = cellWidth(camera(), g.frame->grid, f.depth);
     o.lobed = o.s.width >= .8 * kArrivedGlossy ? clamp(share, .2, .8) : 0.0;
     return o;
 }
