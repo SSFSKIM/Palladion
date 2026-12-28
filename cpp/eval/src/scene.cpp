@@ -2555,6 +2555,7 @@ bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
     out->formula = compile(outputs, 2, [&] { return node_name(i) + "'s colour"; }, std::int32_t(i), !c.automatic());
     if (!out->formula) return false;
   }
+  e_.valued = e_.valued || c.value() > S::SurfaceValue::Z;
   e_.nodes[i].color_by = std::move(out);
   return true;
 }
