@@ -23,7 +23,7 @@ struct Head {
   U cut[kMostCodes + 2][2] = {};
   U counts[2][kMostCodes + 2] = {};
 };
-static_assert(sizeof(Head) == 1360);
+static_assert(sizeof(Head) == 1376);
 struct GroupsPush {
   Bytes asks, groups;
   U turn, across;
