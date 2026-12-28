@@ -49,7 +49,7 @@ TEST(FormsGpu, EveryOneOfADaemonsRegistriesIsMade) {
     std::shared_ptr<const graph::RegistrySnapshot> (*add)(const graph::RegistrySnapshot&);
     bool here;
   };
-  for (const Further& f : {Further{"kept layers", add_kept_layers, vulkan}, {"drawings in the world", add_world, true}, {"drawings on planes", add_planes, true},
+  for (const Further& f : {Further{"kept layers", add_kept_layers, vulkan}, {"drawings in the world", add_world, true}, {"drawings on planes", [](const graph::RegistrySnapshot& r) { return add_planes(r); }, true},
                            {"a film's two views", add_two_views, vulkan}, {"all the light", add_all_light, vulkan && parts.rays},
                            {"a finish", add_finish, true}, {"a meter", add_meter, true}, {"coats, sheens and glosses", add_layers, true}}) {
     if (!f.here) continue;

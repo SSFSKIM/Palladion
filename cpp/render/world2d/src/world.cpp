@@ -313,7 +313,7 @@ void Maker::lay(const Source& of, CopyName name, std::size_t which, double share
                          y1 = std::min(tiles[3], (y + 1) * COPY_PART);
       LayerPlace p;
       p.x = std::int32_t(x0), p.y = std::int32_t(y0), p.across = p.drawn_across = std::uint32_t(x1 - x0), p.down = p.drawn_down = std::uint32_t(y1 - y0);
-      name.x = std::int32_t(x), name.y = std::int32_t(y);
+      name.x = std::int32_t(x), name.y = std::int32_t(y), name.size = {p.across * COPY_TILE + 2, p.down * COPY_TILE + 2};
       const std::uint32_t product = copy(name, of, p);
       write_part(parts, at + LAYER_PART_WORDS * std::uint32_t((y - all[1]) * across + (x - all[0])), p, x0 - all[0] * COPY_PART, y0 - all[1] * COPY_PART,
                  product);
@@ -492,7 +492,7 @@ void Maker::places(const scene::FrameDescription& frame, std::span<const std::ui
   for (std::size_t n = 0; n < out.planes.pictures.size(); ++n) {
     const PlanePicture& p = out.planes.pictures[n];
     if (n == 0 || p.leans || p.number != out.planes.pictures[n - 1].number) name = std::uint32_t(n + 1);
-    std::array<std::uint32_t, PLANE_WORDS> w{};
+    std::array<std::uint32_t, WORLD_PLANE_WORDS> w{};
     for (std::size_t i = 0; i < 2; ++i) w[PLANE_CORNER + i] = std::uint32_t(16 * p.shown_first[i]), w[PLANE_ACROSS + i] = p.shown_tiles[i];
     for (std::size_t i = 0; i < 3; ++i) w[PLANE_FAR + i] = bits(p.far[i]), w[PLANE_DISC + i] = bits(p.disc[i]);
     w[PLANE_WIDEST] = bits(p.widest);
@@ -534,11 +534,11 @@ bool world_alone(const scene::FrameDescription& frame) {
 }
 
 graph::Params copy_params(const CopyName& n) {
-  return {Value::of(n.content), Value::f32s(n.cells), Value::f32s(n.cell), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y)};
+  return {Value::of(n.content), Value::f32s(n.cells), Value::f32s(n.cell), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y), Value::u32(n.size[0]), Value::u32(n.size[1])};
 }
 CopyName copy_name(std::span<const Value> p) {
-  if (p.size() != 6) throw std::invalid_argument("world2d: a copy's node has six parameters");
-  return {p[0].hash, {p[1].f[0], p[1].f[1]}, {p[2].f[0], p[2].f[1]}, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i};
+  if (p.size() != 8) throw std::invalid_argument("world2d: a copy's node has eight parameters");
+  return {p[0].hash, {p[1].f[0], p[1].f[1]}, {p[2].f[0], p[2].f[1]}, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i, {p[6].u, p[7].u}};
 }
 
 Disc disc_rows(double rx, double ry) {
