@@ -2151,6 +2151,20 @@ table LiquidSolver {
   wets:double = 0.7 (id: 4);      // the cosine of the angle in which its surface meets what it touches: 1, it creeps over all; -1, it draws up into a ball
   thick:double (id: 5);           // pascal seconds: how hard its parts drag on each other. Oil .07, honey 8
   sea:LiquidSea (id: 6);          // or it is a part of one, and fills nothing
+  heap:HeapStuff (id: 7);         // or it is no liquid at all: sand, snow, mud. `thick` drags on it as it flows; `tension` and `wets` are nothing to it
+}
+/// What keeps its shape until too much is asked of it, and then flows. It bears shear up to friction (pressure + pull) + cohesion, tension up to `pull`
+/// and pressure up to `cap`, beyond which it gets smaller for good. Pascals.
+table HeapStuff {
+  friction:double = 0.6 (id: 0);  // the tangent of the angle in which it stands
+  cohesion:double (id: 1);
+  pull:double (id: 2);
+  cap:double (id: 3);             // 0: nothing presses it together
+  hard:double (id: 4);            // cohesion, pull and cap grow as exp(hard (1 - J)), J being the part of its room that it has left
+  brittle:double (id: 5);         // cohesion and pull go as exp(-brittle strain), and come back where it is pressed together
+  lump:double (id: 6);            // metres: how large the pieces are of which one is stronger than the next; 0: it is the same all over
+  rough:double = 0.6 (id: 7);     // its friction on what it touches,
+  clings:double (id: 8);          // and how much of `pull` it holds on there with
 }
 /// An open sea of which a box is worked out, whose sides and bottom go as the sea's waves do. What it gives is a Surface that is open where the
 /// box ends, and `top`. Metres.

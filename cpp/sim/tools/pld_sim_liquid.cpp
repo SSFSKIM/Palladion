@@ -1,6 +1,7 @@
 // pld_sim_liquid SCENE CELL SECONDS DIR [key=value ...]: a liquid worked out alone, for measuring it and for looking at it: numbers of each
 // moment, and plain pictures in which stripes are mirrored, so that a ripple is seen. The scenes are the study's
 // (docs/doperpowers/ledgers/2026-12-27-liquid-study.md).
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -71,7 +72,7 @@ struct View {
   V look;
   double far, round, up, wide;
 };
-void picture(const std::string& name, const Grid& g, const std::vector<Cup>& cups, const std::vector<std::array<double, 4>>& balls, double floor, const View& v, int w) {
+void picture(bool matte, const std::string& name, const Grid& g, const std::vector<Cup>& cups, const std::vector<std::array<double, 4>>& balls, double floor, const View& v, int w) {
   const int h = w * 3 / 4;
   std::vector<unsigned char> img(std::size_t(w) * std::size_t(h) * 3);
   const V f{-std::cos(v.up) * std::sin(v.round), std::cos(v.up) * std::cos(v.round), -std::sin(v.up)}, eye = v.look - f * v.far, r = unit(cross(f, {0, 0, 1})), u = cross(r, f), sun = unit({-.4, -.6, .8});
@@ -102,7 +103,8 @@ void picture(const std::string& name, const Grid& g, const std::vector<Cup>& cup
           const double k = .8 * g.e;
           const V n = unit({g.at(q + V{k, 0, 0}) - g.at(q - V{k, 0, 0}), g.at(q + V{0, k, 0}) - g.at(q - V{0, k, 0}), g.at(q + V{0, 0, k}) - g.at(q - V{0, 0, k})}), m = d - n * (2 * dot(d, n));
           const double fr = .04 + .96 * std::pow(1 - std::max(0., -dot(d, n)), 5.), stripe = m[2] > 0 ? (std::sin(m[0] / (m[2] + .1) * 9) * std::sin(m[1] / (m[2] + .1) * 9) > 0 ? 1. : .35) : .1;
-          col = V{.05, .22, .33} * (.45 + .55 * std::max(0., dot(n, sun))) + V{1, 1, 1} * (stripe * (fr + .12)) + V{1, 1, 1} * (.8 * std::pow(std::max(0., dot(m, sun)), 200.));
+          if (matte) col = V{.62, .52, .4} * (.12 + .88 * std::max(0., dot(n, sun)) * (.6 + .4 * std::max(0., n[2])));
+          else col = V{.05, .22, .33} * (.45 + .55 * std::max(0., dot(n, sun))) + V{1, 1, 1} * (stripe * (fr + .12)) + V{1, 1, 1} * (.8 * std::pow(std::max(0., dot(m, sun)), 200.));
           break;
         }
       double glass = 0;  // its edges, in front of all
@@ -136,7 +138,7 @@ void picture(const std::string& name, const Grid& g, const std::vector<Cup>& cup
 int main(int argc, char** argv) try {
   if (argc < 5) return std::fprintf(stderr, "pld_sim_liquid SCENE CELL SECONDS DIR [key=value ...]\n"), 2;
   const std::string scene = argv[1], dir = argv[4];
-  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}, {"thick", 0}, {"weight", 1000}, {"hole", .005}, {"high", .1}};
+  std::map<std::string, double> o{{"tip", 20}, {"tipping", 1}, {"back", 1}, {"litres", 1}, {"wall", .003}, {"tension", 0}, {"each", 4}, {"W", 480}, {"block", .25}, {"slow", 1}, {"mesh", 0}, {"g", 9.81}, {"R", .02}, {"wets", .7}, {"mu", .6}, {"coh", 0}, {"pull", 0}, {"cap", 0}, {"hard", 0}, {"brittle", 0}, {"lump", 0}, {"rough", .6}, {"clings", 0}, {"a", 1.5}, {"v", 8}, {"thick", 0}, {"weight", 1000}, {"hole", .005}, {"high", .1}};
   if (scene == "jug") o["tip"] = 105, o["tipping"] = 3;
   for (int i = 5; i < argc; ++i) {
     const std::string a = argv[i];
@@ -193,6 +195,40 @@ int main(int argc, char** argv) try {
     l.fills = {{.shape = 1}}, l.bodies = {0, 2};
     way = {[](double) { return tipped(0, .0007, .0004, 0); }, [](double) { return tipped(0, .0007, .0004, 0); }, [](double) { return tipped(0, 0, 0, -.1); }};
     view = {{0, 0, .5 * z}, 2.6 * z, .5, .12, .6}, floor = 0;
+  } else if (scene == "column" || scene == "foot" || scene == "ball" || scene == "mud" || scene == "glass") {  // what keeps its shape: the study's (docs/doperpowers/specs/2026-12-28-heaps.md)
+    l.heap = {.is = true, .friction = o["mu"], .cohesion = o["coh"], .pull = o["pull"], .cap = o["cap"], .hard = o["hard"], .brittle = o["brittle"], .lump = o["lump"], .wall_friction = o["rough"], .clings = o["clings"]};
+    const auto box = [&](float x, float y, float z) { sim::GasShape s; s.kind = sim::GasShape::Kind::Box, s.size = {x, y, z}; return s; };
+    const auto at = [&](double x, double y, double z) { way.push_back([=](double) { return tipped(0, x, y, z); }); };
+    l.shapes = {box(5, 5, .5f)}, l.bodies = {0}, at(0, 0, -.5);
+    floor = 0;
+    if (scene == "column") {
+      const double H = .1 * o["a"];
+      l.shapes.push_back(sim::testing::turned({{0, .0001}, {.05, .0001}, {.1, .0001}, {.1, H / 2}, {.1, H}, {.05, H}, {0, H}}, 96, float(l.cell / 2))), at(0, 0, 0), l.fills = {{.shape = 1}};
+      view = {{0, 0, .05}, 1.2, .4, .35, .6};
+    } else if (scene == "foot") {
+      l.shapes.push_back(box(.5f, .5f, .11f)), at(0, 0, .1101), l.fills = {{.shape = 1}};
+      l.shapes.push_back(box(.13f, .08f, .1f)), l.bodies.push_back(2);
+      way.push_back([](double t) { return tipped(.0001, 0, 0, .1 + (t < .4 ? .24 - t * .3 : std::min(.12 + (t - .4) * .8, .6))); });
+      view = {{0, 0, .1}, 1.6, .5, .55, .6};
+    } else if (scene == "ball") {
+      sim::GasShape b;
+      b.size = {.11f, 0, 0};
+      l.shapes.push_back(b), at(0, 0, .3), l.fills = {{.shape = 1}};
+      l.shapes.push_back(box(.05f, 1, 1)), l.bodies.push_back(2);
+      const double v = o["v"];
+      way.push_back([v](double t) { return tipped(0, .2 - v * std::min(t, .1), 0, .5); });  // the wall comes to it
+      view = {{0, 0, .25}, 1.6, .9, .25, .6};
+    } else if (scene == "mud") {
+      sim::GasShape b;
+      b.size = {.12f, 0, 0};
+      l.shapes.push_back(b), at(0, 0, .35), l.shapes.push_back(box(.4f, .4f, .02f)), at(0, 0, .0201), l.fills = {{.shape = 1}, {.shape = 2}};
+      view = {{0, 0, .1}, 1.6, .4, .4, .6};
+    } else {
+      const double r = .02, z = .3, R = .12, e = std::max(.004, 1.6 * l.cell);
+      l.shapes.push_back(sim::testing::ringed({{r, z}, {r + e, z}, {R + e, z + 1.2 * R}, {R + e, z + 3 * R}, {R, z + 3 * R}, {R, z + 1.2 * R}}, 96, float(l.cell / 2))), at(0, 0, 0), l.bodies.push_back(1);
+      l.shapes.push_back(sim::testing::turned({{0, z + r}, {r, z + r}, {R * .97, z + 1.25 * R}, {R * .97, z + 2.6 * R}, {0, z + 2.6 * R}}, 96, float(l.cell / 2))), at(0, 0, 0), l.fills = {{.shape = 2}};
+      view = {{0, 0, .3}, 1.8, .4, .15, .6};
+    }
   } else return std::fprintf(stderr, "no scene %s\n", scene.c_str()), 2;
   const auto plan = sim::liquid_plan(l, [&](std::uint32_t n) {
     sim::LiquidGiven q;
@@ -261,6 +297,15 @@ int main(int argc, char** argv) try {
     double ke = 0;
     for (const auto& v : s.speeds) ke += .5 * (double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]);
     const auto m = solver->measures();
+    if (l.heap.is && !s.particles.empty()) {
+      std::vector<double> far;
+      double most = 0;
+      for (const auto& x : s.particles) far.push_back(std::hypot(x[0], x[1])), most = std::max<double>(most, x[2]);
+      std::ranges::nth_element(far, far.begin() + std::ptrdiff_t(far.size() * 995 / 1000));
+      double all = 0;
+      for (const float v : g.v) all += std::clamp(.5 - v / g.e, 0., 1.) * std::pow(g.e, 3) * 1e3;
+      std::printf("        %.4f l seen; 99.5 %% within %.4f m, the highest at %.4f; mean speed %.4f m/s; %zu particles\n", all, far[far.size() * 995 / 1000], most, std::sqrt(2 * ke / double(far.size())), far.size());
+    }
     std::printf("%5.2f s: %4.0f ms, steps of %.2f ms, %u rounds, %zu bricks, fastest %.3f m/s, %.2e J, %.4f l and %.4f flying; level %.5f, %.3f to %.3f mm off, slopes %.4f\n", k / 24., took * 1e3, m.shortest * 1e3, m.touching, s.bricks.size(), m.fastest,
                 ke * 125 * std::pow(l.cell, 3), s.litres, s.flying / 8 * std::pow(l.cell, 3) * 1e3, cols ? top / cols : 0, cols ? (lo - top / cols) * 1e3 : 0, cols ? (hi - top / cols) * 1e3 : 0, cols ? std::sqrt(slope / cols) : 0);
     if (scene == "drop" || scene == "bead") {  // half its axes, as an ellipsoid of the same spread has them
@@ -281,7 +326,7 @@ int main(int argc, char** argv) try {
       if (!cups.empty()) cups[0].to = way[0](k / 24.);
       char name[32];
       std::snprintf(name, sizeof name, "/%05u.ppm", k);
-      picture(dir + name, g, cups, balls, floor, view, int(o["W"]));
+      picture(l.heap.is, dir + name, g, cups, balls, floor, view, int(o["W"]));
     }
   }
   std::printf("%s: %.2f s a second of film\n", d->facts().adapter.c_str(), stepped / l.steps * 24);

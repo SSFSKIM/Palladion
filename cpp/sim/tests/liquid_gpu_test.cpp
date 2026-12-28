@@ -31,8 +31,9 @@ struct Folder {
   ~Folder() { fs::remove_all(at); }
 };
 /// Half a litre in a cup that is turned by `tip` within half a second, over a floor. As `thick` as it is said, pascal seconds.
-std::unique_ptr<Plan> plan_of(double tip, std::uint32_t steps = kSteps, double thick = 0) {
+std::unique_ptr<Plan> plan_of(double tip, std::uint32_t steps = kSteps, double thick = 0, const LiquidHeap& heap = {}) {
   Liquid l;
+  l.heap = heap;
   l.thick = thick, l.tension = thick > 0 ? .06 : 0;
   l.cell = kCell, l.steps = steps;
   l.shapes = {cup(.05, .1, .003), {}}, l.bodies = {0, 1};
@@ -92,10 +93,10 @@ double held(const LiquidMesh& m) {
   return v * 1e3;
 }
 
-void the_same_stopped(double thick) {
+void the_same_stopped(double thick, const LiquidHeap& heap = {}) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
   const Folder whole, parts;
-  const auto plan = plan_of(1.9, kSteps, thick);
+  const auto plan = plan_of(1.9, kSteps, thick, heap);
   EXPECT_TRUE(go(whole.at, *plan, *d).whole);
   EXPECT_EQ(d->errorCount(), 0u) << gpu::testkit::options().adapter;
   std::uint32_t turns = 0;
@@ -120,6 +121,7 @@ void the_same_stopped(double thick) {
 }
 TEST(Liquid, WhatIsSpiltIsTheSameInOneGoStoppedAndGoneOnWith) { the_same_stopped(0); }
 TEST(Liquid, AThickOneToo) { the_same_stopped(3); }
+TEST(Heap, WhatIsTippedOutIsTheSameInOneGoStoppedAndGoneOnWith) { the_same_stopped(0, {.is = true, .friction = .5, .cohesion = 200, .pull = 100, .cap = 2000, .hard = 8, .brittle = 5, .lump = .03}); }
 
 /// A long drop that nothing pulls, two centimetres in radius: at each forty-eighth of a second how much longer it is than wide, by its own size.
 std::vector<double> swings(gpu::Device& d, double thick, std::uint32_t steps) {
@@ -185,6 +187,41 @@ TEST(Liquid, ItStandsStillAndLevel) {
   EXPECT_NEAR(lo, .2 + .5e-3 / (M_PI * .05 * .05), 1e-3);
   EXPECT_LT(hi - lo, 1e-4);
   EXPECT_LT(fast, 5e-3);
+}
+
+/// A cylinder of dry sand let go on a floor: it runs out by 1.24 times its height (Lube and others, J. Fluid Mech. 508, 2004), and what is left of it is a heap
+/// that lies still.
+TEST(Heap, ACylinderOfSandRunsOutAsFarAsInTheLaboratoryAndLiesStill) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Liquid l;
+  l.cell = .0125, l.steps = 36, l.weight = 1600, l.heap.is = true;
+  l.shapes = {turned({{0, .0001}, {.05, .0001}, {.1, .0001}, {.1, .075}, {.1, .15}, {.05, .15}, {0, .15}}, 64, .006f), {}}, l.bodies = {1};
+  l.shapes[1].kind = GasShape::Kind::Box, l.shapes[1].size = {5, 5, .1f}, l.fills = {{.shape = 0}};
+  const auto plan = liquid_plan(l, [](std::uint32_t) {
+    LiquidGiven g;
+    g.poses.resize(2);
+    g.poses[0].at0 = g.poses[0].at1 = tipped(0, 0, 0, 0), g.poses[1].at0 = g.poses[1].at1 = tipped(0, 0, 0, -.1);
+    return g;
+  });
+  const auto solver = plan->solver(d.get());
+  solver->begin();
+  const auto far = [&] {
+    std::vector<double> r;
+    for (const auto& x : dynamic_cast<LiquidState&>(*solver).seen().particles) r.push_back(std::hypot(x[0], x[1]));
+    std::ranges::nth_element(r, r.begin() + std::ptrdiff_t(r.size() * 995 / 1000));
+    return r[r.size() * 995 / 1000];
+  };
+  for (std::uint32_t k = 1; k <= 24; ++k) solver->step(plan->given(k), {});
+  const double ran = far();
+  EXPECT_GT(ran, .25);
+  EXPECT_LT(ran, .30);
+  for (std::uint32_t k = 25; k <= 36; ++k) solver->step(plan->given(k), {});
+  EXPECT_NEAR(far(), ran, .002);
+  double fast = 0;
+  const LiquidSeen s = dynamic_cast<LiquidState&>(*solver).seen();
+  for (const auto& v : s.speeds) fast += std::hypot(v[0], v[1], v[2]) / double(s.speeds.size());
+  EXPECT_LT(fast, 1e-3);
+  held(liquid_mesh(solver->samples().at(0).bytes, solver->samples().at(1).bytes));  // it is closed
 }
 
 // Round the foot of a glass, where the gap to the table goes to nothing, no flow feeds itself: a block of water that falls apart beside it goes nowhere

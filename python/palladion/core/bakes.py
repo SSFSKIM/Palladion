@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
@@ -176,6 +176,21 @@ class OfSea:
 
 
 @dataclass(frozen=True)
+class Stuff:
+    """What keeps its shape until too much is asked of it: package.fbs HeapStuff. Pascals."""
+
+    friction: float = .6
+    cohesion: float = 0.
+    pull: float = 0.
+    cap: float = 0.
+    hard: float = 0.
+    brittle: float = 0.
+    lump: float = 0.
+    rough: float = .6
+    clings: float = 0.
+
+
+@dataclass(frozen=True)
 class Liquid:
     """What is said of a surface that is a liquid's: `Surface.liquid`. The numbers are package.fbs LiquidSolver's."""
 
@@ -190,6 +205,7 @@ class Liquid:
     taps: tuple[Vent, ...] = ()  # and what more of it comes out of
     draft: bool = False
     sea: OfSea | None = None  # in place of `fills`
+    heap: Stuff | None = None  # of no liquid at all
 
 
 @dataclass(eq=False)
@@ -801,6 +817,11 @@ def _liquid(emitter, n: Bake, read) -> int:
         fills.append(fb.LiquidFillEnd(b))
     fills = emitter.vector(fb.LiquidSolverStartFillsVector, fills)
     sea = None if liquid.sea is None else _sea(emitter, liquid.sea)
+    if liquid.heap is not None:
+        fb.HeapStuffStart(b)
+        for f in fields(liquid.heap):
+            getattr(fb, f"HeapStuffAdd{f.name.capitalize()}")(b, float(getattr(liquid.heap, f.name)))
+        heap = fb.HeapStuffEnd(b)
     fb.LiquidSolverStart(b)
     fb.LiquidSolverAddCell(b, liquid.cell)
     fb.LiquidSolverAddWeight(b, liquid.weight)
@@ -810,6 +831,8 @@ def _liquid(emitter, n: Bake, read) -> int:
     fb.LiquidSolverAddFills(b, fills)
     if sea is not None:
         fb.LiquidSolverAddSea(b, sea)
+    if liquid.heap is not None:
+        fb.LiquidSolverAddHeap(b, heap)
     return fb.LiquidSolverEnd(b)
 
 

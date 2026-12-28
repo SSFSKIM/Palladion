@@ -12470,8 +12470,18 @@ class LiquidSolver(object):
             return obj
         return None
 
+    # LiquidSolver
+    def Heap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = HeapStuff()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def LiquidSolverStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def LiquidSolverAddCell(builder, cell):
     builder.PrependFloat64Slot(0, cell, 0.0)
@@ -12497,7 +12507,132 @@ def LiquidSolverAddThick(builder, thick):
 def LiquidSolverAddSea(builder, sea):
     builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(sea), 0)
 
+def LiquidSolverAddHeap(builder, heap):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(heap), 0)
+
 def LiquidSolverEnd(builder):
+    return builder.EndObject()
+
+
+
+# What keeps its shape until too much is asked of it, and then flows. It bears shear up to friction (pressure + pull) + cohesion, tension up to `pull`
+# and pressure up to `cap`, beyond which it gets smaller for good. Pascals.
+class HeapStuff(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = HeapStuff()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsHeapStuff(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def HeapStuffBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # HeapStuff
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # HeapStuff
+    def Friction(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.6
+
+    # HeapStuff
+    def Cohesion(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Pull(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Cap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Hard(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Brittle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Lump(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Rough(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.6
+
+    # HeapStuff
+    def Clings(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def HeapStuffStart(builder):
+    builder.StartObject(9)
+
+def HeapStuffAddFriction(builder, friction):
+    builder.PrependFloat64Slot(0, friction, 0.6)
+
+def HeapStuffAddCohesion(builder, cohesion):
+    builder.PrependFloat64Slot(1, cohesion, 0.0)
+
+def HeapStuffAddPull(builder, pull):
+    builder.PrependFloat64Slot(2, pull, 0.0)
+
+def HeapStuffAddCap(builder, cap):
+    builder.PrependFloat64Slot(3, cap, 0.0)
+
+def HeapStuffAddHard(builder, hard):
+    builder.PrependFloat64Slot(4, hard, 0.0)
+
+def HeapStuffAddBrittle(builder, brittle):
+    builder.PrependFloat64Slot(5, brittle, 0.0)
+
+def HeapStuffAddLump(builder, lump):
+    builder.PrependFloat64Slot(6, lump, 0.0)
+
+def HeapStuffAddRough(builder, rough):
+    builder.PrependFloat64Slot(7, rough, 0.6)
+
+def HeapStuffAddClings(builder, clings):
+    builder.PrependFloat64Slot(8, clings, 0.0)
+
+def HeapStuffEnd(builder):
     return builder.EndObject()
 
 

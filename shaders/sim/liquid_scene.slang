@@ -17,6 +17,9 @@ struct Shape { uint kind, open; V3 size; float cell; V3 low; uint across[3]; uin
 struct Pose { float own[12], rate[12]; float scale, none; };  // takes the scene to the shape's space; from a place in the scene its point's speed there, metres a second
 struct Brick { int at[3]; uint near, up, nb[27]; };           // near: a bit for each shape that comes near it within the step
 struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where it flies by itself, out of the surface that is kept, 2 where it has been let go; c: how its speed changes, a row for each component; of one that flies by itself, c[0]: how large a drop it is drawn as, from 0 to 1
+/// Of what keeps its shape (liquid_heap.slang), beside its particle: what it is pushed with by its density, xx yy zz xy yz zx; how much it has been pressed
+/// together, 1 as it lay down; how whole it is, and how strong of itself.
+struct Grain { float s[6]; float J, D, own, none; };
 struct Said { int full, parts, rim; uint tied[3], none[2]; };  // of a brick: how much is in it by the surface, 1/4096 cells, and by its particles, 1/256 of one; places at the surface; the slots below it along each axis, where they hang together with it
 
 struct Point { V3 x, n, v; };
@@ -70,6 +73,11 @@ struct Scene {
     Pose* poses;
     float* sea;                      // of an open sea about it: how its columns stand, see `Sea`
     float2* foam;                    // twice for each cell of the sheet that lies over its box: how much foam covers it, and how young that is
+    // Of what keeps its shape, see liquid_heap.slang.
+    Grain* grains0; Grain* grains1;
+    float* stress;                   // 6 a cell, by its density, times dt / h
+    float* moment;                   // 8 a cell: how much is in it, 1 a full one; that by its place in the cell from its middle, x, y, z, x y, y z, z x; and how many particles, 1 a full one
+    float* touch;                    // 48 a cell: where it stands on walls
     // What never changes.
     Shape* shapes;
     float* grids;
@@ -107,7 +115,11 @@ struct Scene {
     float amount[12], seconds[12];   // of each lot of waves
     float drift[2];                  // how far it has gone as a whole, metres
     float driftBy[2];                // and how fast
-    float none;
+    // Of what keeps its shape: strengths by its density, metres squared a second squared.
+    uint heap;                       // whether it does
+    float friction, cohesion, pull, cap, hard, brittle;
+    float wallFriction, clings;      // of a wall; and how much of `pull` it holds on there with
+    float close, crowd, lies, none;  // how full it is when it begins to push; and when its particles are moved apart; the speed below which it lies still
 };
 struct Push {
     Scene* scene;
@@ -134,6 +146,7 @@ int3 corner(int i) { return int3(i & 1, i >> 1 & 1, i >> 2 & 1); }
 
 // ---- Halves: `o` is 0 for what is, 1 for what was -------------------------------------------------------------------------
 Particle* parts(uint o) { return ((G.turn ^ o) & 1) != 0 ? G.p1 : G.p0; }  // these take turns of their own, as they are put in order
+Grain* grains(uint o) { return ((G.turn ^ o) & 1) != 0 ? G.grains1 : G.grains0; }
 float* phi(uint o) { return ((G.half ^ o) & 1) != 0 ? G.phi1 : G.phi0; }
 Brick* bricks(uint o) { return ((G.half ^ o) & 1) != 0 ? G.bricks1 : G.bricks0; }
 uint* table(uint o) { return ((G.half ^ o) & 1) != 0 ? G.table1 : G.table0; }
@@ -431,9 +444,19 @@ float wallOf(uint k, int a, int3 n) {
     return (of(G.floats[b].v) + cross(of(G.floats[b].w), placeOf(a, n) - of(G.floats[b].at)))[a];
 }
 
+static const uint kPulls = 48;
+/// Adds to one of a float's sums. In whole numbers of 2^-40, by sixteen bits, the next sixteen and all above them, so that no order shows and nothing runs over.
+void tell(uint at_, float v) {
+    const float q = v * 1099511627776.0, up = trunc(q / 4294967296.0), rest = q - up * 4294967296.0, next = trunc(rest / 65536);
+    InterlockedAdd(G.pulls[at_], int(rest - next * 65536)), InterlockedAdd(G.pulls[at_ + 1], int(next)), InterlockedAdd(G.pulls[at_ + 2], int(up));
+}
+float told(uint at_) { return float(G.pulls[at_ + 2]) / 256 + (float(G.pulls[at_ + 1]) / 16777216 + float(G.pulls[at_]) / 1099511627776.0); }
+float3 told3(uint b, uint k) { const uint i = kPulls * b + 3 * k; return float3(told(i), told(i + 3), told(i + 6)); }
+float3 by9(float m[9], float3 v) { return float3(m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z, m[6] * v.x + m[7] * v.y + m[8] * v.z); }
+
 // ---- Of thick liquids (liquid_drag.slang) ----------------------------------------------------------------------------------
 /// So thick that no drop comes off it and nothing in it goes 1 m/s over a cell by itself: honey, syrup.
-bool ropes() { return G.drag > G.h; }
+bool ropes() { return G.heap == 0 && G.drag > G.h; }
 // In each brick's 512 of `work`, while speeds are made: how full each cell is, by 64; of each edge along x, y, z what is about it; about each
 // face; and the pressure so far.
 static const uint kEdges = 64, kFaces = 256, kSoFar = 448;

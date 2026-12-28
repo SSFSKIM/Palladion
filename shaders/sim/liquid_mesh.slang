@@ -36,7 +36,8 @@ float longest(float c[6], out float3 e) {
 void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
     if (i >= G.particles) return;
-    const Particle p = parts(0)[i];
+    Particle p = parts(0)[i];
+    if (G.heap != 0) p.free = 1, p.c[0] = .5, p.c[1] = 0;  // the surface of what keeps its shape is that of its particles, wherever they are
     lone()[i] = 0, parts(1)[i].x = p.x, parts(1)[i].free = p.free;
     for (uint k = 0; k < 7; k++) parts(1)[i].c[k] = 0;
     const float3 x = of(p.x);

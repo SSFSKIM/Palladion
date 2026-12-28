@@ -1345,6 +1345,7 @@ LiquidRun liquid_run(const Setup& u, const S::LiquidSolver& solver, const StiffR
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
   sim::Liquid liquid;
   liquid.cell = solver.cell(), liquid.weight = solver.weight(), liquid.tension = solver.tension(), liquid.wets = solver.wets(), liquid.thick = solver.thick();
+  if (const S::HeapStuff* h = solver.heap()) liquid.heap = {true, h->friction(), h->cohesion(), h->pull(), h->cap(), h->hard(), h->brittle(), h->lump(), h->rough(), h->clings()};
   liquid.step = eval::FrameGrid::seconds(b.step()), liquid.steps = b.steps(), liquid.settle = b.settle();
   const S::Vec3* const g = b.gravity();
   if (g && (g->x() != 0 || g->y() != 0)) not_yet("is pulled sideways, which is not done yet; a liquid falls along z");

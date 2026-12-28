@@ -168,7 +168,9 @@ void lqPlace(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint k = min(G.key[i], G.flows * 64 - 1);
     uint n;
     InterlockedAdd(G.tally[k], 1, n);
-    parts(1)[min(G.first[k] + n, G.most - 1)] = parts(0)[i];
+    const uint to_ = min(G.first[k] + n, G.most - 1);
+    parts(1)[to_] = parts(0)[i];
+    if (G.heap != 0) grains(1)[to_] = grains(0)[i];
 }
 
 // ---- Walls ----------------------------------------------------------------------------------------------------------------

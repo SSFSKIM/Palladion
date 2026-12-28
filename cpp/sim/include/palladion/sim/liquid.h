@@ -48,6 +48,19 @@ struct LiquidSeaAt {                 // at a moment
   std::array<double, 12> amount{}, seconds{};  // of each lot how much there is of it, and its own time
 };
 
+/// What keeps its shape until too much is asked of it, and then flows: sand, snow, mud (docs/doperpowers/specs/2026-12-28-heaps.md). It bears shear up to
+/// friction * (pressure + pull) + cohesion, tension up to pull, and pressure up to cap: pressed harder it gets smaller for good and stronger. Pascals.
+struct LiquidHeap {
+  bool is = false;
+  double friction = .6;                    // the tangent of the angle in which it stands
+  double cohesion = 0, pull = 0;
+  double cap = 0;                          // 0: it can't be pressed together
+  double hard = 0;                         // cohesion, pull and cap grow as exp(hard (1 - J)), J being how small it has got
+  double brittle = 0;                      // cohesion and pull go as exp(-brittle strain), and come back where it is pressed
+  double lump = 0;                         // metres: how large the pieces are that are stronger than what is about them; 0: it is the same all over
+  double wall_friction = .6, clings = 0;   // on what it lies on; and how much of `pull` it holds on there with
+};
+
 struct Liquid {
   double cell = .005;    // metres: of the flow. The surface is kept twice as fine
   double tension = 0;    // newtons a metre
@@ -62,6 +75,7 @@ struct Liquid {
   std::vector<LiquidFill> fills;  // none, where all of it comes out of taps
   std::vector<LiquidTap> taps;
   LiquidSea sea;
+  LiquidHeap heap;                    // what it is of, where it is no liquid at all; `thick` drags on it above its yield
   double step = 1. / 24;  // seconds
   std::uint32_t steps = 1, settle = 0;
 };

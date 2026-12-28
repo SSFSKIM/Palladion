@@ -35,6 +35,7 @@ class _Kind:
     roughness: float = .12
     thick: float = .001  # pascal seconds
     wets: float = .7  # the cosine of the angle in which it meets what it touches: 1, it creeps over all
+    heap: bakes.Stuff | None = None  # of what is no liquid at all, see heap.py
 
 
 KINDS = {
@@ -77,6 +78,8 @@ class Liquid(SurfaceHandle):
     It lies in the scene: a place, a turn or a size of its own does nothing to it, so a group of a jug and its water may be moved whole. It fades by
     its `opacity`. Two liquids that mix are not worked out yet."""
 
+    _kinds = KINDS
+
     def __init__(self, fills, kind: str = "water", *, level=None, litres=None, whole: bool = False, touches=None, finest: float | None = None, thick: float | None = None,
                  settle: float = 0, color=None, clear=None, material=None, metalness=0.0, roughness=ROUGHNESS, opacity=None, casts_shadows: bool = True,
                  around=None, size=None, key: str | None = None, **over):
@@ -85,9 +88,9 @@ class Liquid(SurfaceHandle):
         sea = fills if isinstance(fills, SurfaceHandle) and hasattr(type(fills), "_bears") else None
         if sea is None and (around is not None or size is not None):
             _refuse(f"P.{what}(around=, size=): they say which part of a P.Sea is worked out, P.Liquid(sea, touches=...)")
-        if kind not in KINDS:
-            _refuse(f"P.{what}(kind={kind!r}): there are {', '.join(KINDS)}")
-        k = KINDS[kind]
+        if kind not in self._kinds:
+            _refuse(f"P.{what}(kind={kind!r}): there are {', '.join(self._kinds)}")
+        k = self._kinds[kind]
         for name, v, low, high, says in (("level", level, 0, 1, "from 0, the hollow's bottom, to 1, its brim"), ("litres", litres, 0, math.inf, "a number above 0"),
                                          ("finest", finest, 0, math.inf, "metres, a number above 0"), ("thick", thick, 0, math.inf, "pascal seconds, a number above 0")):
             if v is not None and (is_expr(v) or isinstance(v, bool) or not (math.isfinite(v) and (low < v <= high or v == 0 == low and name == "level"))):
@@ -128,7 +131,7 @@ class Liquid(SurfaceHandle):
 
         node = _drawn_by_run(what, casts_shadows, key)
         cell = max(size / (fine * _DRAFT / _FINE if invocation.draft() else fine), _LEAST) if finest is None else float(finest)
-        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick if thick is None else float(thick), settle=float(settle), touches=tuple(touched), taps=tuple(t._vent for t in taps), draft=invocation.draft() and finest is None)
+        node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick if thick is None else float(thick), settle=float(settle), touches=tuple(touched), taps=tuple(t._vent for t in taps), draft=invocation.draft() and finest is None, heap=k.heap)
         if clear is None and material is None and roughness is ROUGHNESS:
             roughness = k.roughness
         surface_look(node, what, material=material, clear=clear, color=color, default=k.color if k.clear is None else WHITE, metalness=metalness, roughness=roughness, **over)

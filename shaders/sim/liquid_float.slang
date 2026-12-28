@@ -4,16 +4,6 @@
 // about the height of the surface there: exact for what is under, and even as a waterline goes from cell to cell.
 #include "liquid_scene.slang"
 
-static const uint kPulls = 48;
-/// Adds to one of a float's sums. In whole numbers of 2^-40, by sixteen bits, the next sixteen and all above them, so that no order shows and nothing runs over.
-void tell(uint at_, float v) {
-    const float q = v * 1099511627776.0, up = trunc(q / 4294967296.0), rest = q - up * 4294967296.0, next = trunc(rest / 65536);
-    InterlockedAdd(G.pulls[at_], int(rest - next * 65536)), InterlockedAdd(G.pulls[at_ + 1], int(next)), InterlockedAdd(G.pulls[at_ + 2], int(up));
-}
-float told(uint at_) { return float(G.pulls[at_ + 2]) / 256 + (float(G.pulls[at_ + 1]) / 16777216 + float(G.pulls[at_]) / 1099511627776.0); }
-float3 told3(uint b, uint k) { const uint i = kPulls * b + 3 * k; return float3(told(i), told(i + 3), told(i + 6)); }
-float3 by9(float m[9], float3 v) { return float3(m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z, m[6] * v.x + m[7] * v.y + m[8] * v.z); }
-
 /// The bricks that touch one, in no order that matters. P.a 1: how many there are, for who goes over them.
 [shader("compute")]
 [numthreads(64, 1, 1)]
