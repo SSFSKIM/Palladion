@@ -770,7 +770,7 @@ Writer::Nearby Writer::nearby(const Scene& sc, std::uint32_t i) const {
   // Small ones are kept many in one product, which is made anew when any of them goes on: they go on together.
   const auto by = [](std::uint32_t triangles, std::uint32_t whose) { return triangles < kKeyAlone ? 0 : whose; };
   if (p.skin) {
-    auto near = eval::bent_near(*p.skin, eval::key_time(e_.instant_of(sc, i), e_.duration, by(p.skin->triangles, p.skin->rig_node)));
+    auto near = eval::bent_near(*p.skin, eval::key_time(e_.instant_of(sc, i), e_.grid.frame_start(e_.duration), by(p.skin->triangles, p.skin->rig_node)));
     return {0, near ? std::move(near) : p.geometry.bent};
   }
   const auto& of = *p.shape;
@@ -4327,7 +4327,7 @@ void Writer::tier1_opening(const Scene& s0) {
       if (d->kind == Draw3::Kind::Kernel)
         kernels3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
       if (d->kind == Draw3::Kind::Shape)
-        shapes3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}, {}, {}, told_by(i)});
+        shapes3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}, {}, {}, {}, told_by(i)});
       if (prep(i).copied >= 0) copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), rows_over(s0, i), {}});
       if (!prep(i).marks.empty())
         if (Marks3 m = marks(s0, i); !m.marks.empty()) m.run = std::uint32_t(runs3_.size()), m.draw = std::uint32_t(draws.size()), marks3_.push_back(std::move(m));
