@@ -230,20 +230,24 @@ class Edit:
     def _one_map(self, nodes, seed, p) -> bool:
         there, first = _Anywhere(seed, turned=True), None
         for n in nodes:
-            new = []
-            for prop in _PLACE:
-                was = there.prop(n, prop)[0]
-                new.append(_numbers(self.template(n, prop), there.leaf(n, prop, p)) if (id(n), prop) in self.values else was)
-            here, now = there.world(n, n.parent)[0], np.identity(4)
-            place, turn, (angle,), *rest = new
-            now[:3, :3] = linear_part(turn, angle, *rest)
-            now[:3, 3] = here[:3, 3] + place - there.prop(n, "translation")[0]
-            above = there.world(n.parent, None)[0]
-            m = above @ now @ np.linalg.inv(above @ here)
+            m = self.takes_to(n, there, p)
             first = m if first is None else first
-            if not np.allclose(m, first, rtol=1e-6, atol=1e-6):
+            if not same_way(m, first):
                 return False
         return True
+
+    def at(self, n, prop, there, p) -> np.ndarray:
+        """What it makes of `n`'s `prop` at progress `p`, `there` being where all stands."""
+        return _numbers(self.template(n, prop), there.leaf(n, prop, p)) if (id(n), prop) in self.values else there.prop(n, prop)[0]
+
+    def takes_to(self, n, there, p) -> np.ndarray:
+        """The map of the scene by which it takes `n` along."""
+        here, now = there.world(n, n.parent)[0], np.identity(4)
+        place, turn, (angle,), *rest = (self.at(n, prop, there, p) for prop in _PLACE)
+        now[:3, :3] = linear_part(turn, angle, *rest)
+        now[:3, 3] = here[:3, 3] + place - there.prop(n, "translation")[0]
+        above = there.world(n.parent, None)[0]
+        return above @ now @ np.linalg.inv(above @ here)
 
     def reads(self, node) -> list:
         """What it read, where it started, of the nodes it moves."""
@@ -305,6 +309,11 @@ class Edit:
     @property
     def instant(self) -> bool:
         return self.first == self.last
+
+
+def same_way(a, b) -> bool:
+    """Whether two maps of the scene are one."""
+    return np.allclose(a, b, rtol=1e-6, atol=1e-6)
 
 
 def in_order(edits) -> list:

@@ -479,6 +479,14 @@ struct Window {
   double enough = 1;   // of what an integral may be off by, the part it may be here; on a plane 20 times it where a cell
                        // has whole periods in it, as its errors there fall out by chance over a pixel's many
   bool pixels = true;  // the cells are the picture's own pixels
+  // Or they are parts of this one of its pixels, the first at `corner`, which lie `finer` halvings of a pixel's chords deep in it.
+  std::optional<std::array<int, 2>> part_of;
+  int finer = 0;
+  // The level at which the blurred pictures and images are made that a part of a pixel shows: finer ones than these take the time of
+  // all their cells and change it by less than 0.003 codes (kFineInside).
+  int deep(int level) const { return finer == 0 ? level : std::min(level + finer, kFineInside); }
+  // The pixel that what is read once for one is read for.
+  std::array<int, 2> whose(int i, int j) const { return part_of.value_or(std::array{i, j}); }
   // Of a drawing on a plane (slant.h) the cells lie on the frame: from there to the picture's coordinates and back.
   const Stack* stack = nullptr;
   // The edges in a cell from which on `unsure` is told of it in place of making it: smaller cells have fewer each, and
@@ -589,6 +597,10 @@ struct Window {
     const std::function<Rgba(const Rgba&)>* gives = nullptr;
     int cells = 1;
     std::vector<Rgba> parts;
+    bool leaves = false;     // a cell with a torn light too fine for it isn't made, but told of as not sure, and is then `left_out`
+    bool left_out = false;
+    bool unknown = false;    // what is read once for all of the pixel, or beyond a horizon, can't be known
+    std::size_t more = 250;  // into so many parts may an integral of it be cut, at level 0
     double loose = 1;  // so many times as much as else may its integrals be off by
   };
 
@@ -601,7 +613,7 @@ struct Window {
   int points(int level) const { return pixels ? std::min(2 + level, 5) : 1; }
 
   // The level at which the points of a cell are painted.
-  int painted(int level) const { return pixels ? level : stack != nullptr ? 2 : std::min(level, kFineInside); }
+  int painted(int level) const { return pixels ? deep(level) : stack != nullptr ? 2 : std::min(level, kFineInside); }
 
   bool filled(std::uint32_t region, int wind) const {
     const Region& r = picture.regions[region];
@@ -667,7 +679,9 @@ struct Window {
   void add_seams(Work& w, int i, int j, int level) const {
     w.lines.clear();
     w.detail.clear();
-    w.near = false;
+    w.near = w.unknown = false;
+    const auto own = whose(i, j);
+    const P2 middle{own[0] + 0.5, own[1] + 0.5};
     for (std::uint32_t d : w.candidates) {
       const mix::Shader& shader = shaders[d];
       if (shader.constant()) continue;
@@ -675,7 +689,7 @@ struct Window {
       const auto& about = w.boxes[box_of(d)];
       const Nine *back = back_of(d), *forth = forth_of(d);
       if (!about) {
-        if (!shader.constant()) w.detail.emplace_back(d, INFINITY);
+        if (!shader.constant()) w.detail.emplace_back(d, INFINITY), w.unknown = true;
         continue;
       }
       const auto put = [&](const std::vector<std::pair<P2, P2>>& chords) {
@@ -696,21 +710,21 @@ struct Window {
         }
       };
       if (pixels && shader.by_pixel()) {
-        if (!shader.known({i + 0.5, j + 0.5})) w.detail.emplace_back(d, INFINITY);
+        if (!shader.known(middle)) w.detail.emplace_back(d, INFINITY), w.unknown = true;
         w.chords.clear();
         if (const double periods = shader.edge_seams(about->first, about->second, painted(level), w.chords); periods > 0) w.detail.emplace_back(d, periods);
         put(w.chords);
         continue;
       }
-      if (pixels && shader.has_beside() && !shader.known({i + 0.5, j + 0.5})) {
-        w.detail.emplace_back(d, INFINITY);
+      if (pixels && shader.has_beside() && !shader.known(middle)) {
+        w.detail.emplace_back(d, INFINITY), w.unknown = true;
         continue;
       }
       w.circles.clear();
       w.chords.clear();
       // Of an image on a plane a cell is one of many to a pixel: two points to each of its pixels do.
       std::optional<lit::Beside> beside;
-      if (pixels && shader.has_beside()) beside = shader.beside(i, j, level);
+      if (pixels && shader.has_beside()) beside = shader.beside(own[0], own[1], deep(level));
       if (const double periods = shader.seams(about->first, about->second, level, painted(level), w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
         w.detail.emplace_back(d, among() && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
       put(w.chords);
@@ -899,7 +913,7 @@ struct Window {
           }
         }
         const Trapezoid part{ys[k], ys[k + 1], side[0][0], side[0][1], side[1][0], side[1][1]};
-        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), w.loose * enough, least);
+        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), w.loose * enough, least, w.more);
       }
     };
     const std::function<void(std::vector<P2>, std::size_t)> cut = [&](std::vector<P2> q, std::size_t n) {
@@ -1042,7 +1056,7 @@ struct Window {
                                                   // What changes is itself of small cells, which a rule that asked for more would only find: halving them tells what is left.
                                                   // Each level looks at other places, so that what one misses the next finds.
                                                   ? integral(t, level, mix, 0, 1, 10 * w.loose * enough, 1 + std::min(level, 3), 12)
-                                                  : integral(t, level, mix, periods, points(level), w.loose * (code ? 10 * enough : periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least, 250, code);
+                                                  : integral(t, level, mix, periods, points(level), w.loose * (code ? 10 * enough : periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least, w.more, code);
             sum = sum + part;
             if (w.cells > 1) {
               const auto of = [&](double at) { return std::size_t(std::clamp(int(at * w.cells), 0, w.cells - 1)); };
@@ -1131,6 +1145,7 @@ struct Window {
           const bool rays = stack != nullptr && stack->by_ray;  // what is behind a cell is then its own
           plain = !rays && constant(w.candidates);
           w.detail.clear();
+          w.unknown = false;
           w.middle = corner + P2{(i + 0.5) * cell_size.x, (j + 0.5) * cell_size.y};
           if (fading)
             for (std::size_t n = 0; n < w.left.size(); ++n)
@@ -1151,7 +1166,12 @@ struct Window {
             });
             add_seams(w, i, j, k);
           }
-          if (w.cell.size() > crowded && unsure) {
+          // A torn light has too many of the strokes' image's pixels in the cell for each to be named. What smaller cells would not
+          // resolve, or by so few points that they may miss it, stays not sure.
+          const auto torn = [&](const auto& d) { return shaders[d.first].torn(); };
+          w.left_out = w.leaves && !w.unknown && std::any_of(w.detail.begin(), w.detail.end(), [&](const auto& d) { return d.second >= 1 && torn(d); }) &&
+                       std::all_of(w.detail.begin(), w.detail.end(), [&](const auto& d) { return d.second <= kMostPeriods || torn(d); });
+          if ((w.cell.size() > crowded || w.left_out) && unsure) {
             plain = false;
             unsure(i);
             return;

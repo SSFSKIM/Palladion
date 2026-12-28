@@ -9,6 +9,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/fields.h"
 #include "palladion/eval/time.h"
+#include "sparing.h"
 
 namespace palladion::reference::scene {
 namespace {
@@ -82,7 +83,7 @@ TEST(ExactFormulas, TheMeanOverAWidthIsThatOfWhatLiesBetweenThePlaces) {
   const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
   const std::array pasts{S::Spread::Pad, S::Spread::Reflect, S::Spread::Repeat};
   int asked = 0, missed = 0;
-  for (int n = 0; n < 120; ++n) {
+  for (int n = 0; n < steps(120); ++n) {
     std::vector<eval::GridField::Axis> axes;
     for (std::uint32_t a = 0; a < 1 + random() % 2; ++a) axes.push_back({std::uint32_t(random() % 5 == 0 ? 1 : 2 + random() % 9), pasts[random() % 3], any(-3, 3), any(.2, 2) * (random() % 3 ? 1 : -1)});
     const bool light = n % 4 == 0;
@@ -117,7 +118,7 @@ TEST(ExactFormulas, TheMeanOverAWidthIsThatOfWhatLiesBetweenThePlaces) {
       for (std::size_t a = 0; a < 2; ++a) ++asked, missed += std::fabs(sloped.d[a] - along[a]) > 1e-3 * (1 + std::fabs(sloped.d[a]));
     }
   }
-  EXPECT_EQ(asked, 9600);
+  EXPECT_EQ(asked, 80 * steps(120));
   EXPECT_LE(missed, 6);
 }
 
