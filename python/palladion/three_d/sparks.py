@@ -107,10 +107,10 @@ class Sparks(SpaceHandle):
     `bursts` is the share of them that end in a small star, as those of steel with much carbon in it do and most of a sparkler's: 0 for
     stainless steel, a welder, a fire.
 
-    `rate` is how many are born a second, 1,000 unless said. It may follow a value, `rate=600*pressed.value`, with `most=600` the most that this ever
-    is. Or `count` says how many a blow throws, all at once. `begins` and `ends` say when the first and the last are born: a moment
-    of the script (`hit.end`, a word of the narration) or seconds. Those in the air fly on. What is on the scene from its start and
-    has no `begins` has been going on before it; what comes on later begins then.
+    `rate` is how many are born a second, 1,000 unless said. It may follow a value, `rate=600*pressed.value`, with `most=600` the
+    most that this ever is. Or `count` says how many a blow throws, all at once. `begins` and `ends` say when the first and the last
+    are born: a moment of the script (`hit.end`, a word of the narration) or seconds. Those in the air fly on. What is on the scene
+    from its start and has no `begins` has been going on before it; what comes on later begins then.
 
     `at` and `direction` may follow a value or a thing: each spark keeps the place and the way that it was born with. The whole
     moves, turns, grows and fades as one thing, and falls and bounces by its own axes. The same `seed` throws the same sparks."""
