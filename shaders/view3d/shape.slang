@@ -76,18 +76,11 @@ Corner vsShape(uint v : SV_VertexID) {
     const Mesh mesh = g.meshes[chunk.mesh];
     float* at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u]);
     const float3 p = float3(at[0], at[1], at[2]);
-    float3 now;
-    if (!placed(g.ends, g.now, chunk.place, p, now)) return o;
+    CopyWay copy;
+    if (!wayOfCopy(g.ends, g.now, g.from, g.to, chunk.place, g.ahead < 0.0, copy)) return o;
+    const float3 now = cornerIn(copy.now, p), from = cornerIn(copy.first, p), to = cornerIn(copy.last, p);
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
-    float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    const bool had = placed(g.ends, g.from, chunk.place, p, from), has = placed(g.ends, g.to, chunk.place, p, to);
-    if (g.ahead < 0.0) {
-        if (!had) from = 2.0 * now - to;
-        if (!has) to = 2.0 * now - from;
-        const float3 a = from - now, b = to - now;
-        from = now + 3.0 * a + b, to = now + 3.0 * b + a;
-    }
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);
