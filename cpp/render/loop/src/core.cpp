@@ -2580,7 +2580,7 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   const bool fitsAlone = beside <= room.card && refused <= room.card - beside &&
                          config_.mutation != Mutation::OthersAreForGood;
   if (fitsAlone && waitsForOthers(w, refused, room)) return;
-  const Failure how = fitsAlone && room.others ? Failure::OthersHold : Failure::Impossible;
+  const Failure how = fitsAlone && room.others && !streams_[w.stream].makesFor ? Failure::OthersHold : Failure::Impossible;
   const std::uint64_t kept = holdCharged(w.id);
   const std::uint64_t siblings = heldBy(w) - kept - (placement ? frameCharged(u->frame) : 0);
   const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
