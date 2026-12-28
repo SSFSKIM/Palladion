@@ -386,3 +386,56 @@ def test_a_fading_glass_keeps_its_own_transmission_beneath_the_paint(scene):
     glass = next(comp.Nodes(i) for i in range(comp.NodesLength()) if comp.Nodes(i).Key() == b"glass")
     # A pane's own opacity says how much of it shows through the paint. Only an enclosing fade acts on both.
     assert [t.Node() for t in (comp.Tracks(i) for i in range(comp.TracksLength())) if t.Property() == fb.PropertyId.Opacity] == [glass.Parent()]
+
+
+def test_prints_over_two_walls_fade_on_the_one_that_stays(scene):
+    a, b = P.Box(key="a"), P.Box(key="b")
+    paint = P.Mark(P.BLACK, on=[a, b], width=.2)
+    prints = P.Copies(paint, P.Rows(place=[(0, -1, 0)]), key="prints")
+    scene.add(a, b, prints)
+    scene.play(P.FadeOut(P.Group(a, prints)))
+    comp, _ = written(scene)
+    fading = {t.Node() for t in (comp.Tracks(i) for i in range(comp.TracksLength())) if t.Property() == fb.PropertyId.Opacity}
+    seen = {}
+    for i in range(comp.NodesLength()):
+        node = comp.Nodes(i)
+        if node.KindType() != fb.NodeKind.SurfaceMark:
+            continue
+        mark = fb.SurfaceMark()
+        mark.Init(node.Kind().Bytes, node.Kind().Pos)
+        held = []
+        while i >= 0:
+            held.append(i)
+            i = comp.Nodes(i).Parent()
+        assert b"prints" in [comp.Nodes(k).Key() for k in held]
+        seen[frozenset(keys(comp, mark))] = bool(fading.intersection(held))
+    assert seen == {frozenset(["a"]): False, frozenset(["b"]): True}
+
+
+def test_a_painted_shader_takes_its_fade_above_its_own_opacity(scene):
+    from palladion.shader.tests.test_materials import marble
+
+    wall = P.Box(key="glass", material=marble())
+    paint = P.Mark(P.RED, on=wall, at=(0, -1, 0))
+    scene.play(P.FadeIn(P.Group(wall, paint), reverse_rate_function=True))
+    scene.wait()
+    comp, _ = written(scene)
+    glass = next(comp.Nodes(i) for i in range(comp.NodesLength()) if comp.Nodes(i).Key() == b"glass")
+    fade, = (t for t in (comp.Tracks(i) for i in range(comp.TracksLength())) if t.Property() == fb.PropertyId.Opacity)
+    assert fade.Node() == glass.Parent() and not fade.Clips(0).Release()
+
+
+def test_a_painted_pane_uses_the_clock_of_the_enclosing_animation(scene):
+    from palladion.timeline.tests.wiremodel import Model
+
+    pane = P.Box(opacity=.3, key="glass")
+    paint = P.Mark(P.RED, on=pane, at=(0, -1, 0))
+    scene.play(P.AnimationGroup(P.FadeIn(P.Group(pane, paint), rate_func=P.linear), rate_func=lambda t: t * t))
+    model = Model(scene.to_wire())
+    fade = model.comp.Nodes(model.node("glass")).Parent()
+    spans = {i: (0, 10) for i in range(len(model.labels))}
+
+    def read(frame, node, channel, prop, comp, captured, left=False):
+        return model.value(node, prop, frame, spans, left=left)[comp]
+
+    assert model.value(fade, fb.PropertyId.Opacity, 5, spans, unset=(1.,), reads=read) == pytest.approx((.25,))

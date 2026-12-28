@@ -265,63 +265,76 @@ def _unfade(node, common):
             node.drop_clip(clip)
 
 
-def _over_glass(surface, common):
-    """The renderer takes a pane's own opacity for its transmission beneath the paint. Fade the two from above."""
-    base = surface.base("opacity")
-    if not is_expr(base) and base == 1 and not surface.maps and len(surface.clips("opacity")) == len(common):
-        return
-    parent, group = surface.parent, Group()
-    at = parent.children.index(surface)
+def _wrap(node):
+    """An identity group in the same place in paint order, and the same column of a Copies."""
+    parent, group = node.parent, Group()
+    at = parent.children.index(node)
     parent.add(group)
     parent.children[at] = parent.children.pop()
-    surface.parent = None
-    group.add(surface)
-    for i, clip in enumerate(surface.clips("opacity")):
-        if i in common:
-            fade = common[i]
-            group.progress("opacity", lambda p, cur, *, f=fade: f.alpha(p) if f.fade_in else 1 - f.alpha(p),
-                           during=clip.interval, release=True, site=clip.site)
-    _unfade(surface, common)
+    node.parent = None
+    group.add(node)
+    return group
+
+
+def _over(node, fades):
+    group = _wrap(node)
+    for clip, fade in fades:
+        group.progress("opacity", lambda p, cur, *, f=fade: f._paint_fade.read("value"), during=clip.interval, release=clip.release, site=clip.site)
 
 
 def _fade_once(compiler, marks):
     """A Group need not have a node. Its fade then has a clip on each member. Keep the surface's, not both.
     Paint that crosses the group's edge needs a different opacity track on either side of it."""
-    carriers, panes = {}, {}
+    panes, shared, parts = {}, {}, {}
     for mark, receivers in marks:
-        for node in _chain(mark, None):
-            if node.clips("opacity"):
-                carriers.setdefault(node, []).extend(receivers)
-    for node, receivers in carriers.items():
-        fades = dict(_fades(compiler, node))
-        if not fades or not receivers or not isinstance(node, SurfaceMark) and _under(node):
+        fades = {key: (node, i) for node in _chain(mark, None) for key, i in _fades(compiler, node)}
+        if not fades:
             continue
         groups = {}
         for surface in receivers:
-            # What actually holds both is already counted once by the renderer.
             common = set()
-            for n in _chain(surface, _holding(node, surface)):
-                for key, i in _fades(compiler, n):
-                    if key in fades:
-                        common.add((fades[key], key[1]))
-                        if n is surface:
-                            panes.setdefault(surface, {})[i] = key[1]
+            for node in _chain(surface, _holding(mark, surface)):
+                for key, i in _fades(compiler, node):
+                    if key not in fades:
+                        continue
+                    carrier, at = fades[key]
+                    if carrier is not mark and _under(carrier):
+                        continue
+                    common.add(key)
+                    shared.setdefault(carrier, {})[at] = key[1]
+                    if node is surface:
+                        panes.setdefault(surface, {})[i] = key[1]
             groups.setdefault(frozenset(common), []).append(surface)
-        if not isinstance(node, SurfaceMark):
-            _unfade(node, dict(frozenset.intersection(*groups)))
+        parts[mark] = groups, fades
+
+    # Keep the row choice on the original child, even when the paint it carries splits in two.
+    for mark, (groups, fades) in parts.items():
+        if not groups:
             continue
-        if len(groups) > 1:
-            parent = node.parent
-            for i, (common, on) in enumerate(groups.items()):
-                part = node if not i else node.copy(keep_clip=lambda _: True)
-                if i:
+        parent = _wrap(mark) if len(groups) > 1 else None
+        for j, (common, on) in enumerate(groups.items()):
+            part = mark if not j else mark.copy(keep_clip=lambda _: True)
+            if parent:
+                if j:
                     parent.add(part)
-                    parent.children.insert(parent.children.index(node) + i, parent.children.pop())
-                    _unfade(part, dict(common))
                 part.on = tuple(on)
-        _unfade(node, dict(next(iter(groups))))
+            extra = [(node.clips("opacity")[i], key[1]) for key, (node, i) in fades.items()
+                     if node is not mark and i in shared.get(node, {}) and key not in common]
+            if extra:
+                _over(part, extra)
+            if j:
+                _unfade(part, {fades[k][1]: k[1] for k in common if fades[k][0] is mark})
+        shared[mark] = {fades[k][1]: k[1] for k in next(iter(groups)) if fades[k][0] is mark}
+    for node, common in shared.items():
+        _unfade(node, common)
     for surface, common in panes.items():
-        _over_glass(surface, common)
+        # The renderer takes a pane's own opacity for its transmission beneath the paint. Fade the two from above.
+        base = surface.base("opacity")
+        clips = surface.clips("opacity")
+        if not is_expr(base) and base == 1 and not surface.maps and surface.shader is None and len(clips) == len(common):
+            continue
+        _over(surface, [(clips[i], fade) for i, fade in common.items()])
+        _unfade(surface, common)
 
 
 def lie(compiler) -> None:
