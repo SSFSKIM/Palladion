@@ -119,6 +119,7 @@ struct Stage {
     if (!f.error.empty()) return ADD_FAILURE() << shot.name << ": " << f.error, std::nullopt;
     if (rooms)
       for (const char* room : kMovingRooms) f.ic.demands[{kMovingKind, kMoving, room, f.preset->key}] = rooms;
+    std::string asked;
     for (int k = 0; k < 8; ++k) {
       const auto made = graph::instantiate(f.ic);
       if (!made.instance) return ADD_FAILURE() << shot.name << ": " << made.error, std::nullopt;
@@ -129,9 +130,11 @@ struct Stage {
         return ADD_FAILURE() << shot.name << ": " << why, std::nullopt;
       }
       ++again;
+      for (const auto& [room, takes] : got.wanted) asked += " " + room + " " + std::to_string(takes);
+      asked += ";";
       for (const auto& [room, takes] : got.wanted) f.ic.demands[{kMovingKind, kMoving, room, f.preset->key}] = takes;
     }
-    return ADD_FAILURE() << shot.name << ": it asks for room again and again", std::nullopt;
+    return ADD_FAILURE() << shot.name << ": it asks for room again and again:" << asked, std::nullopt;
   }
 };
 std::vector<double> codes(const Pixels& p) {

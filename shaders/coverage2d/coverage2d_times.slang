@@ -64,6 +64,9 @@ struct Times {
     most = max(most,abs(dp-d0)+abs(d0-dn));
     const float half_ = 0.5f*(abs(d.x)+abs(d.y))/size;
     if (abs(dn) < half_+0.004f) ++inside;  // one that is just coming in may have no time of its own: one too many costs a look, one too few an edge
+    // One that turns back in the pixel is a time too: its light, which goes by more than the square of the cover, is no even way there.
+    const float turn = -0.5f*d1/d2;
+    if (abs(d2) > 0.4f && abs(turn) < 0.5f && abs(d0+0.5f*d1*turn) < half_) put(int(round(turn*4096.0f)),0);
     [ForceUnroll] for (uint root=0u; root<4u; ++root) {
       const float side = (root&1u) != 0u ? 1.0f : -1.0f, to = side*half_-d0, under = d1*d1+4.0f*d2*to;
       if (under < 0.0f) continue;
