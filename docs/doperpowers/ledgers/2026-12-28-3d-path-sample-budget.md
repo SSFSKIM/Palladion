@@ -1,8 +1,12 @@
 # Which light paths can three seconds afford?
 
+**Decision after the trials:** more primary looks, narrow fits and reuse of adjacent frames do not buy the required general speedup. Even **free** high-count primary looks leave the 99th-percentile error at 8–14 codes on 32 paths. See the [five-frame tests](#trial-how-much-of-the-light-can-neighbours-supply) below. Wide neighbourhoods show a separate obstacle in the piano: the edges in a reflection do not follow those on the first surface.
+
+### Starting hypothesis
+
 **First separate the cost of seeing detail from the cost of lighting it.** A piano string can cross a pixel many times more cheaply than a full light path can follow it. The same is true for the grass and seed heads in the rabbit film, but the kind of light to share is different. Compute the lamp contribution at **every** hit, including hits seen in a mirror, and sample what the shadow changes. For the rabbit and port, spend that effort on light reaching matte surfaces instead. Keep the material and the visible detail sharp. Filter the difference, not the picture.
 
-This is a CPU study of existing frames. It does not demonstrate a three-second frame or temporal stability. The [reader](../../../perf/tools/fine/path_budget.py) uses the six diagnostic images of `c12/where-samples-go` at `d6f30c9b94` (job 8945) and the five sets of pictures behind the path tracer's plan (`75ffc56cfd`, `docs/doperpowers/plans/2026-12-25-p1-c12-path-tracer.md`). No engine change.
+The first bound is a CPU study of existing frames. It does not demonstrate a three-second frame or temporal stability. The [reader](../../../perf/tools/fine/path_budget.py) uses the six diagnostic images of `c12/where-samples-go` at `d6f30c9b94` (job 8945) and the five sets of pictures behind the path tracer's plan (`75ffc56cfd`, `docs/doperpowers/plans/2026-12-25-p1-c12-path-tracer.md`). No engine change.
 
 ## The first bound: what the records actually allow
 
@@ -80,4 +84,88 @@ The diagnostic sheet went through the automatic film finish. Direct reading of i
 
 The probe stores the sample count n and estimated RMS error e of one 8 × 8 tile, and shares of linear variance in each 2 × 2 cell. Normalize the six shares, assume equal cell weights and apportion covariance in proportion to those shares. If the residual fraction is q, buy `n e² q / 3²` samples, rounding up by fours, at least eight. Check the 99.9th percentile of the re-priced error among active tiles. This is an ideal allocation with final variance known, no neighbour guard, no search and no batching. Forgiving the most expensive one tile in a thousand changes the base by at most eight samples and A+B+C by under two. Changing the missing cell weights can matter much more: the two extremes for A+B+C on rabbit 200 give 8–83. Replacing proportional covariance with the remaining diagonal alone gives 14 there, against 16. These are scenarios, not a reconstruction of unrecorded paths.
 
-**Order of work agreed with the tracer owner:** they have the all-hit lamp and visibility trials; this study owns the CPU price and variance checks. Next measure cheap-look price and paired residual on the same samples, including matte light for rabbit and port. Keep deterministic sample indices across pixel, lens, time and lamp. No separate saving is assigned to changing their order: these records contain no paired sample sequences. Use a guide only on whatever residual remains. Before release, check against the same full-resolution sample pattern at high count, then consecutive frames for grain and flicker. A frame must not use a previously rendered frame as its state.
+**Original order of work agreed with the tracer owner:** they have the all-hit lamp and visibility trials; this study owns the CPU price and variance checks. Next measure cheap-look price and paired residual on the same samples, including matte light for rabbit and port. Keep deterministic sample indices across pixel, lens, time and lamp. No separate saving is assigned to changing their order: these records contain no paired sample sequences. Use a guide only on whatever residual remains. Before release, check against the same full-resolution sample pattern at high count, then consecutive frames for grain and flicker. A frame must not use a previously rendered frame as its state.
+
+## Trial: how much of the light can neighbours supply?
+
+**Do not count the earlier 2–3.5× reduction in error as a denoiser result.** The earlier subtraction used the answer. The available guides do not explain nearly enough of what the reflected image, fine strands and partly covered shadows do inside a pixel. Three local fits help most in the port, where almost three quarters of the light comes indirectly.
+
+This trial used 960 × 540, shutter angle 180°, the records of `c12/sum-told` at `1e25204b04`, two independent seeds with 16/32/64 paths everywhere (nested within a seed), and **two other 4,096-path records**. The target is the mean of their two pictures in display-linear light. Hold bright glints out of the fit and put them back by their share; apply film-2 per quarter, average in display-linear, take the sRGB code of display luminance. No grade, grain or bloom. The CPU reader agreed with the tracer owner's loader within .001 brightness code at the 99.9th percentile on piano 157 at 16 paths. There is no comparison here between a finished PNG and an unfinished estimate.
+
+Each number below is the **99th percentile of 8 × 8 RMS brightness error**, in codes, over all complete tiles, averaged over the two seeds. These are uniform samples, not the earlier adaptive settings. The last column shows the **99.9th percentile at 64**, subtracting the tile mean square of half the reference difference before taking the percentile. That estimates reference noise in expectation, not the error of an individual tile. The 99th is less sensitive to a few noisy reference tiles and is the comparison used here.
+
+| Frame | Raw → fit, 16 | Raw → fit, 32 | Raw → fit, 64 | 99.9th, 64, adjusted |
+|---|---:|---:|---:|---:|
+| Piano 157 | 23.6 → 19.5 | 18.2 → 14.5 | 14.2 → 11.1 | 17.5 → 15.0 |
+| Piano 250 | 35.0 → 32.9 | 23.7 → 21.7 | 16.1 → 15.1 | 19.9 → 18.2 |
+| Piano 400 | 19.6 → 18.4 | 14.9 → 14.1 | 11.0 → 10.4 | 13.0 → 12.3 |
+| Rabbit 200 | 19.1 → 16.4 | 13.1 → 11.8 | 9.5 → 9.3 | 11.8 → 14.8 |
+| Port 700 | 21.7 → 9.2 | 14.6 → 6.7 | 10.1 → 5.1 | 12.6 → 8.4 |
+
+**No frame reaches three at 64.** The gain in the mean is separate from noise. At 64, signed mean errors are +.01 → −.01, −.37 → −.42, +.02 → −.01, −.77 → +.04 and −1.01 → +.04. The standard deviations of the errors are 5.94 → 3.87, 6.51 → 5.39, 3.40 → 2.62, 4.88 → 4.24 and 4.96 → 1.97. At 16 paths the port recovers from −3.55 to −.10, the rabbit from −2.62 to −.71. Removing the darkening of a noisy curve does not guarantee accurate detail: the rabbit's 99.9th gets worse.
+
+**What the fit used.** The base is glow and unobstructed lamps. Fit three RGB fields independently: change due to shadow relative to lamp brightness, matte continuation relative to matte colour, and reflected continuation relative to mirror colour. The trial normalizes the latter two by their respective luminances and keeps a weak carrier's own sample. Use 3 × 3, 5 × 5 and 3 × 3 neighbourhoods respectively. Each local linear model uses the luminances of the base and both material colours, three normal components, log distance and roughness, with a ridge penalty. Average the coefficients of overlapping fits before evaluating them at the centre. Back off the shadow fit where the difference from the original is too large for the recorded variance. Add a positive correction by coverage, subtract a negative correction in proportion to the base of each quarter. This cannot reconstruct arbitrary differences **between** quarters from a pixel-wide record.
+
+Changing the basis matters more than making the window larger. On seed one, 64 paths, 5 × 5 and a single indirect fit, leaving the original shadow, the 99th is 26.1 / 15.8 / 11.4 / 19.9 / 29.4 with only the unblocked light. Adding material gives 22.4 / 15.5 / 10.5 / 11.8 / 5.5. Adding shape gives 13.8 / 15.5 / 10.4 / 9.5 / 5.4. Broadening that fit to 9 × 9 gives 17.0 / 15.4 / 10.4 / 11.8 / 6.5. Doubling the three independent radii and protecting the indirect terms by variance as well gives 13.0 / 14.7 / 10.3 / 8.7 / 5.1. No one radius protects all films.
+
+**Cost and extrapolation.** At 64, if every tile's measured squared error fell inversely with path count and we knew its price ahead of time, the mean of `64 × max(0, tile MSE − reference MSE) / 9` would buy three codes. This gives **249 → 105, 300 → 206, 80 → 47, 171 → 126, 181 → 26** paths per pixel. These are optimistic *adaptive* estimates, not observed sample counts or speedups. They give 2.4×, 1.5×, 1.7×, 1.4× and 6.9× before filter cost. At 16 the fitted estimates are 80, 243, 38, 98 and 24; the drift is a warning against extrapolating the square-root rule. Even the uniform 99th at 64 would extrapolate to roughly 875 / 1,620 / 770 / 620 / 190 paths at three codes. Structured error may not follow that rule at all.
+
+A second seed shows how much error **repeats**. For each pixel take the product of the two signed errors, subtract the square of half the reference difference, and average. Compare this to the mean square of half the difference between the trials times two. At 64, the repeating component is about 24%, 10%, 11%, 36% and 18% of their sum for the fit. It includes bias in the reconstruction and in the look at that count, not just persistent image detail. It need not fall like variance. The rabbit is particularly poor evidence for a speedup.
+
+The three regressions alone took 6.0–6.9 s per frame on one shared CPU core in the Python probe. This is not a GPU timing. There are three 8 × 8 solves with three right-hand sides per pixel. Materializing all the sufficient statistics (72 floats) and coefficients (27) for all three fits at 1080p would write 2.46 GB before reads or intermediate box passes. A GPU trial would need to share solves or reduce intermediate storage. There is no demonstrated saving in wall time here.
+
+### Would a free raster base rescue the fit?
+
+**No: zero of five frames approach three codes at 32 paths.** Give each pixel the unblocked light and emission, material colours and held-glint information of the 4,096-path reference, at zero cost. Use the cheap path record only for three ratios. For each colour channel divide **the sum of shadowed lamp light by the sum of unblocked lamp light**, with both from the same samples, and likewise divide summed matte and mirror contributions by their respective summed material colours. Reapply the three ratios to the high-count base. The [narrow-window test](../../../perf/tools/fine/fit_ratio.py) weights by material, depth and normal, most strictly for the mirror. This even gives away high-count glint information a real raster view may not have. It tests the proposed estimators, not a mathematical lower bound on all estimators.
+
+| Frame | 3 × 3 at 16 / 32 / 64, 99th | 3 × 3 at 32, adjusted 99.9th | 5 × 5 at 32, 99th / adjusted 99.9th |
+|---|---:|---:|---:|
+| Piano 157 | 18.1 / 13.8 / 10.4 | 19.9 | 13.4 / 28.3 |
+| Piano 250 | 17.3 / 13.1 / 10.5 | 19.8 | 12.1 / 30.3 |
+| Piano 400 | 11.5 / 8.9 / 7.2 | 13.6 | 8.1 / 14.5 |
+| Rabbit 200 | 12.9 / 10.6 / 9.3 | 14.4 | 11.2 / 14.5 |
+| Port 700 | 10.9 / 8.3 / 6.3 | 12.3 | 7.6 / 11.6 |
+
+Seed one. Simply transplanting the three **additive** corrections from 32 paths onto the high-count base, without the ratios, gives 12.3 / 29.7 / 12.3 / 23.6 / 9.8 averaged over both seeds. An amount of blocked light sampled against one lamp estimate does not generally cancel another. Taking ratios from the same samples matters, particularly for piano 250, but it does not eliminate the variation in the light itself.
+
+Carrying the local linear fits as ratios to the free base instead gives **11.8 / 13.6 / 8.4 / 9.6 / 6.3** at 32 over both seeds. Even granting the true high-count shadow as well gives 11.5 / 7.6 / 6.9 / 8.5 / 6.2. The conclusion is about the **narrow** fits and buying more looks to help them, not that shadow and diffuse light can never be shared.
+
+The tracer owner tried five successively dilated 5 × 5 filters (steps 1, 2, 4, 8 and 16, reaching a radius of 62 pixels), using normal, distance from the tangent plane, roughness and the reported variation to stop borrowing. On piano 157 at 32 paths their high-count-base comparison gave 18.4 raw and 12.9 sharing all three; the two references themselves differed by 2.7 at the 99th percentile. **With the other two terms known**, the individual errors were 6.4 for shadows, 6.8 for matte light and **12.1 for reflected light**. In that picture what holds up the error is the mirror. A surface can be smooth while the image it reflects has hard edges. What another ray *hit* matters, not just the lacquer that reflected it.
+
+### Five frames, no history buffer
+
+I gathered the two frames on each side of piano 157 and rabbit 200, giving fewer neighbours at the ends. The calculation uses the original records, not the previously filtered frame. Reproject the first sample's 3D position through rigid instance poses and the two cameras at the same shutter moment; apply its **displacement** to the pixel centre, not the jittered sample location. Reject mismatched instance and draw, weight by material, normal and light agreement, and compare the shadow and mirror more strictly. This does not track a reflection's own motion, deforming geometry or individual layers of a mixed pixel. At 64, the nearest neighbours match a draw and instance for 72–90% of piano pixels and about 41% of rabbit pixels.
+
+Seed one, 99th percentile in the centre at 64 paths. Borrowing whole pictures gives **33.3 / 19.3**. Borrowing just the three fitted terms with only the instance/draw test gives 26.6 / 16.8. The material and light tests give **23.8 / 9.6**, against **11.1 / 9.4** in one frame. Using only the immediately adjacent frames gives 17.7 / 9.5. At 16, five frames give 24.5 / 16.3 against 19.7 / 16.3 in one. Matching a glossy surface is not matching the image it shows. Adding a guard on the donor's actual residual versus the predicted variance brings 64-path errors back to 11.5 / 9.3. Retaining part of the quarter variation as well gives 11.0 / 8.7, still short of a reason to carry other frames.
+
+All ten 64-path frames were viewed slowed down against their high-count references (2,048 for the outer frames). With the material/light tests, blue-white stripes on the glossy piano blocks at left are visible too early, then too dim when they should brighten. Narrow strings crawl and the gold fittings flicker. The rabbit's outline stays coherent; seeds sparkle over the ears and scarf, and flecks remain against the sky. Some streaking of the filaments is in the reference too. There is no obvious broad travelling stain in these short clips. Five frames do not establish long-term stability.
+
+### The narrow fits on consecutive frames, each on its own
+
+For five frames each at 64 paths I compared the unfiltered and independently fitted pictures, at native size and slowed down. No other frame contributes light to a picture. Subtract each frame's reference to remove true motion, average **signed** code error in aligned 8 × 8 blocks, then difference consecutive block means. The values below average the four transitions. Peripheral references have 2,048 paths on rabbit and 1,024 on port. Their error is included on both sides of this comparison.
+
+| Shot | RMS change in block error, raw → fitted | 99th of absolute change, raw → fitted |
+|---|---:|---:|
+| Rabbit 198–202 | .95 → 1.04 | 2.96 → 3.43 |
+| Port 698–702 | .90 → .86 | 2.72 → 2.69 |
+
+**Port is the clearer win at equal samples.** Less moving grain on the crane and containers, cables still distinct. Some door ribs are softer, and faint cloudy patches change on the uprights and braces. These patches are much more conspicuous at sixfold error gain than in the picture. Individual pixel error changes come down from 7.09 to 3.09 codes RMS, but the block changes barely improve. Do not extrapolate the sevenfold estimate to a claim of equal motion quality at a seventh the paths.
+
+**Rabbit is marginal.** The belly and ear surfaces look less grainy, but isolated coloured flecks in the sky, by the ears and on the belly sparkle. The larger block changes confirm the shift from fine grain to clusters. No strong broad pulsation is visible in either short shot. Neither the filter nor the comparison justifies changing the exact lighting setting.
+
+### Reproduction
+
+The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
+
+```
+python fit_smoke.py
+python fit_batch.py ROOT basis 64 s1 2
+python fit_batch.py ROOT scores 16,32,64 s1,s2 2
+python fit_extra.py ROOT 32,16,64
+python fit_ratio.py ROOT 32,16,64
+python fit_motion.py ROOT s1 64,16 1
+python fit_play.py ROOT drawn_and_strange_ne 200 64
+python fit_play.py ROOT container_port_ne 700 64
+```
+
+After frame, seed, count and method the score columns are raw 99th and 99.9th, adjusted 99th and 99.9th, signed mean, standard deviation and ideal adaptive count. On the outer motion frames there is only one reference, so no adjustment. The final motion argument writes comparison panels for inspection.

@@ -14,7 +14,9 @@ names = ["music_ne-157", "music_ne-250", "music_ne-400", "drawn_and_strange_ne-2
 
 
 def records(root, name):
-    return next(d for d in [root / "t", root / "tB", root / "tC", root] if next(d.glob(f"{name}-ref-*.told"), None))
+    return next(
+        d for d in [root / "t", root / "tB", root / "tC", root / "tE", root] if next(d.glob(f"{name}-ref-*.told"), None)
+    )
 
 
 def truth(root, name, ref):
