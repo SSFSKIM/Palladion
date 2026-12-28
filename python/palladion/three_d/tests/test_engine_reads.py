@@ -39,7 +39,7 @@ def test_a_play_a_live_read_and_an_updater_agree_on_up(film):  # noqa: F811
     dot = P.Dot(key="dot").move_to((box.live.height, box.live.depth, 0))
     mark = P.Dot(key="mark").add_updater(lambda m: m.move_to((box.get_height(), box.depth, 0)))
     f = film(box, label, dot, mark)(box.animate.stretch_to_fit_height(6))
-    for frame, high in ((0, 3), (3 + LAST, 6)):
+    for frame, high in ((3, 3), (3 + LAST // 2, 4.5), (3 + LAST, 6)):
         for key in ("dot", "mark"):
             assert f.world(key, frame)[1] == pytest.approx((high, 2, 0))
         assert f.world("label", frame)[0][1, 1] == pytest.approx(high)
