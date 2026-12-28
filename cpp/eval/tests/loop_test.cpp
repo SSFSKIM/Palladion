@@ -150,6 +150,24 @@ TEST(Loops, ProgramsThatShareLoopsJoinedGiveEachItsOwn) {
   }
 }
 
+TEST(Loops, MissingRandomOperandsAreZeroEvenWhenTheFirstPlaceIsNot) {
+  Builder b;
+  const E seed = b.constant(17.0);
+  for (std::uint32_t count : {3u, 259u}) {
+    const auto sums = b.loop(count, {seed, seed}, [&](E i, std::span<const E> s) -> std::vector<E> {
+      const E one[] = {i}, two[] = {i, i + 1.0};
+      return {s[0] + b.random(23, one), s[1] + b.random(37, two)};
+    });
+    const std::uint32_t outputs[] = {sums[0].id, sums[1].id};
+    const Program p = compile(b.graph, outputs, 0);
+    double values[2];
+    Dual duals[2];
+    p.evaluate(Point{}, values);
+    p.evaluate(Point{}, duals);
+    for (int j = 0; j < 2; ++j) EXPECT_EQ(bits(values[j]), bits(duals[j].v)) << j << " after " << count;
+  }
+}
+
 TEST(Loops, ZeroIterationsYieldTheInitialValues) {
   Builder b;
   const E x = b.param(0);

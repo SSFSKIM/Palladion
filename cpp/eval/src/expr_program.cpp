@@ -221,7 +221,8 @@ struct Program::Laid {
         case ExprOp::Loop: loop(p, pt, loops[x[0]], v); break;
         default: {
           const Node& n = p.nodes_[o.node];
-          const double a[kMostOperands] = {v[x[0]], v[x[1]], v[x[2]], v[x[3]]};
+          // An omitted operand (Random) is zero, not the value in place zero.
+          const double a[kMostOperands] = {v[x[0]], n.count > 1 ? v[x[1]] : 0, n.count > 2 ? v[x[2]] : 0, n.count > 3 ? v[x[3]] : 0};
           out = op_row(o.op).value(a, n.context());
         }
       }
