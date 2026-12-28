@@ -251,7 +251,10 @@ std::vector<Shot> shots() {
     out.push_back({"light through a window, the camera goes by", window, light, 0, {.6, 0, 0}});
   }
   out.push_back({"balls of mist between things", all(kRoom, posts(.5)), {ball(true, kScene, {.5f, .5f, .55f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kScene, {.1f, .5f, .9f}, 1, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}});
-  out.push_back({"shown mist, and light shown as it is", all({kFar, kRoom[4]}, posts(.5)), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}, 0, {}, false, {}, false, true});
+  // Its posts of the wall's colour end above the black one, which they would else go over: that would be a thing of another colour (Shot::finished).
+  std::vector<Box> above = posts(.5);
+  for (Box& b : above) b.at = [at = b.at](double t) { D3 v = at(t); return v[1] += 9.2, v; };
+  out.push_back({"shown mist, and light shown as it is", all({kFar, {still({1.2, -9.1, 2.5}), {.05, 9, .05}, {.02f, .02f, .02f}}}, above), {ball(true, kShown, {.8f, .8f, .85f}, 1.5f, 1.8, goes({-1, .4, 0}, {1.4, 0, 0})), ball(false, kShown, {.1f, .5f, .9f}, .6f, 1.2, goes({1.6, -.5, 2}, {-.9, .3, 0}))}, 0, {}, false, {}, false, true});
   out.push_back({"a cloud goes by posts", all(kRoom, posts(.3)), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, goes({0, .2, 0}, {1, .2, 0}))}});
   out.push_back({"posts turn and go in thick air", {kFar, {goes({-1, 0, 1}, {1.6, 0, 0}), {.3, 2.4, .3}, {1.2f, .3f, .1f}, true, 1, 0, 1}, {goes({1.5, 0, 3}, {-1, .5, 0}), {.4, .4, .4}, {.02f, .02f, .02f}, true, 1, .3, .6}}, {haze({.35f, .4f, .5f}, .3f)}});
   // What goes by while the overlay is before it isn't there later; and two walls of one colour are two for the light between them.
