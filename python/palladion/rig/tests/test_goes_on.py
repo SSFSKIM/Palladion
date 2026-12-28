@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
 from fractions import Fraction
 
 import numpy as np
@@ -125,11 +123,8 @@ def seen(s, tmp, pld_ir, key="v") -> np.ndarray:  # noqa: F811
 
 def one(s, k: int, tmp, pld_ir, key="v") -> float:  # noqa: F811
     """The value on the frame `k`, of a wire of that frame alone."""
-    (tmp / "k.wire").write_bytes(s.to_wire(at=Fraction(k, FPS)))
-    subprocess.run([pld_ir, "build", str(tmp / "k.wire"), "-o", str(tmp / "k.pldn")], check=True, capture_output=True)
-    ids = {str(n["id"]): n.get("key") for n in json.loads(subprocess.run([pld_ir, "dump", str(tmp / "k.pldn")], check=True, capture_output=True, text=True).stdout)["composition"]["nodes"]}
-    line = subprocess.run([pld_ir, "evaluate", str(tmp / "k.pldn"), "--frames", f"{k}:{k + 1}"], check=True, capture_output=True, text=True).stdout
-    return place({ids[i]: n for i, n in json.loads(line)["nodes"].items()}, key)[0]
+    frame, = values(s, tmp, pld_ir, f"{k}:{k + 1}", at=Fraction(k, FPS))
+    return place(frame, key)[0]
 
 
 def value(s):

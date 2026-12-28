@@ -19,7 +19,7 @@ def test_operators_build_typed_nodes() -> None:
     assert y.op == Op.Sub and y.type == E.Type.F64
     assert (x < 1).type == E.Type.Bool and (x >= 1).op == Op.Le
     assert (-x).op == Op.Neg and abs(x).op == Op.Abs and math.floor(x).op == Op.Floor
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="both of two is `a & b`"):
         (x < 1) + 1  # a boolean is not a number
     with pytest.raises(TypeError):
         E.where(x, 1, 2)  # a number is not a condition
