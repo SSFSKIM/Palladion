@@ -3,9 +3,9 @@
 // and comes out): the samples that a node adds to the sum that engine.light_sum holds, at the places that traced_sums.slang chose.
 //
 // A sample stands for a quarter of a pixel and a moment of the shutter. At each surface it meets, by what that scatters (light/ways.slang):
-// one lamp drawn by what it brings, at one of its places, with what is in its way; and one way on, along which come what the thing met there sends, by the same
-// rule again, the sky, and the lamps that the way finds, each lamp's light by whichever of the two finds it more surely. A see-through
-// thing is met or passed by chance, but takes its share of a lamp's light. So the mean is right, with only noise about it.
+// what its lamps bring, weighed over many ways to them, of which one is asked what is in it; and one way on, along which come what the
+// thing met there sends, by the same rule again, and the sky. A see-through thing is met or passed by chance, but takes its share of a
+// lamp's light. So the mean is right, with only noise about it.
 // There is no fill, and a sky gives all of its light.
 //
 // A thread has one pixel and follows its samples one after another: as one path ends, the next begins, and the threads beside it
@@ -179,11 +179,6 @@ float3 above(float3 way, float3 flat) {
     const float over = dot(way, flat);
     return over < 0.0 ? normalize(way - flat * over) : way;
 }
-// What one of two ways to find the same light counts by, `mine` how thickly it looks there and `other` the other one.
-float counts(float mine, float other) {
-    const float share = other / mine;
-    return 1.0 / (1.0 + share * share);
-}
 float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
     if ((l.flags & kLampCasts) == 0u) return 1.0;
     return open(rayOf(m.from, above(to.way, m.flat), to.far * .99999), path, lamp);
@@ -267,11 +262,50 @@ Sends sendsAlong(Ways ways, Guide u, float3 way) {
     if (u.share > 0.0 && o.density > 0.0) o.density += (1.0 - ways.mirrored) * u.share * (guides(u, way) - dot(ways.axes[2], way) / kLampPi);
     return o;
 }
-// What a surface sends of a lamp's light along a way.
-Sends sendsFrom(Ways ways, Scattering s, Lobe lobe, Lamp l, float least, LobeTableAt table, float3 way) {
-    const Shape as = shapeFor(s, lobe, l, least, table);
-    return sendsAlong(as.s.width == s.width ? ways : waysOf(as.s, as.lobe), way);
-}
+// The light of lamps on a surface, unblocked: weighed over many ways, half of them to places on a lamp laid out evenly and half as the
+// surface sends light, each counted by how thickly both kinds lie there (Veach's balance). A ray costs as much as hundreds of such weights,
+// so what a lamp brings is known nearly without chance, whatever its shape and however sharply the surface mirrors, and one of the ways,
+// each as likely as what it brings, is asked for what is in it: the only chance left in a lamp's light is that of its shadow.
+static const uint kOffers = 8u;    // of each kind
+static const uint kWeighed = 4u;   // so many lamps are all weighed so; of more, one is drawn first by what it brings in closed form
+static const float kOfAll = .05;   // or, this often, any of them: the closed form may miss what a lobe's far reaches send
+struct Offered {
+    float3 light;      // along the way that was taken, over how likely it was
+    LampWay to;
+    uint lamp;
+    float all, pick;
+    // One way more, whose light is `sent`.
+    [mutating] void offer(float3 sent, uint which, LampWay way) {
+        const float one = dot(sent, float3(1));
+        if (!(one > 0.0) || isinf(one)) return;
+        all += one;
+        const float share = one / all;
+        if (pick < share) light = sent / one, to = way, lamp = which, pick /= share;
+        else pick = (pick - share) / (1.0 - share);
+    }
+    // All that a lamp could send, times `by`.
+    [mutating] void lampOf(Ways ways, Lamp l, uint which, float3 at, float2 place, float lobe, float by) {
+        if (l.kind == kLampDirectional) {
+            const LampWay way = lampWay(l, at, place);
+            offer(sendsAlong(ways, way.way).of(l) * way.radiance * by, which, way);
+            return;
+        }
+        for (uint k = 0u; k < kOffers; ++k) {
+            const float2 of = frac(place + float2(k, 5u * k % kOffers) / float(kOffers));  // Fibonacci's lattice
+            const LampWay way = lampWay(l, at, of);
+            const Sends sends = sendsAlong(ways, way.way);
+            if (sends.density > 0.0) offer(sends.of(l) * way.radiance * (by / (float(kOffers) * (way.density + sends.density))), which, way);
+        }
+        for (uint k = 0u; k < kOffers; ++k) {
+            const float2 of = frac(place.yx + float2(k, 5u * k % kOffers) / float(kOffers));
+            float3 along;
+            LampWay way;
+            if (!taken(ways, float3(of, (float(k * 3u % kOffers) + lobe) / float(kOffers)), along) || !lampAlong(l, at, along, way)) continue;
+            const Sends sends = sendsAlong(ways, along);
+            if (sends.density > 0.0) offer(sends.of(l) * way.radiance * (by / (float(kOffers) * (way.density + sends.density))), which, way);
+        }
+    }
+};
 bool taken(Ways ways, Guide u, float3 of, out float3 way) {
     if (!(of.z >= ways.mirrored && of.z - ways.mirrored < (1.0 - ways.mirrored) * u.share)) return taken(ways, of, way);
     way = guided(u, of.xy);
@@ -419,30 +453,43 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     float sentOn = lightLuminance(m.s.emitted) + lightLuminance(max(lobe.matte + lobe.reflected * lobe.bounces, 0.0)) * guide.light;
     const float2 of = w.path.numbers.pair(at), chance = w.path.numbers.pair(at + 1u);
 
-    // One lamp: of those so far, each as likely as what it brings.
-    float all = 0.0, brought = 0.0, pick = w.path.numbers.pair(at + 3u).x;
-    uint which = 0u;
-    for (uint k = 0u; k < f->lamps; ++k) {
-        const float one = k >= 64u || hasLamp(mine, k) ? brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) : 0.0;
-        if (!(one > 0.0)) continue;
-        all += one;
-        const float share = one / all;
-        if (pick < share) which = k, brought = one, pick /= share;
-        else pick = (pick - share) / (1.0 - share);
-    }
-    if (all > 0.0) {
-        const float2 place = w.path.numbers.pair(at + 2u);
-        const LampWay to = lampWay(lamps[which], m.from, place);
-        const float3 sent = sendsFrom(ways, m.s, lobe, lamps[which], least, table, to.way).of(lamps[which]) * to.radiance;
-        if (any(sent != 0.0)) {
-            const float share = brought / all;
-            const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sendsAlong(ways, guide, to.way).density) / (share * to.density);
-            const float3 light = sent * (by * arriving(lamps[which], which, m, to, w.path));
+    if (f->lamps != 0u) {
+        const float2 place = w.path.numbers.pair(at + 2u), picks = w.path.numbers.pair(at + 3u);
+        const bool few = f->lamps <= kWeighed;
+        uint which = 0u;
+        float by = 1.0;
+        if (!few) {  // one lamp: of those so far, each as likely as what it brings
+            float all = 0.0, brought = 0.0, pick = picks.x, lit = 0.0;
+            for (uint pass = 0u; pass < 2u; ++pass) {
+                // First what all bring, and then the one.
+                float so = 0.0;
+                for (uint k = 0u; k < f->lamps; ++k) {
+                    if (k < 64u && !hasLamp(mine, k)) continue;
+                    const float one = brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]);
+                    if (pass == 0u) { all += one, lit += 1.0; continue; }
+                    const float share = (all > 0.0 ? (1.0 - kOfAll) * one / all : 0.0) + (all > 0.0 ? kOfAll : 1.0) / lit;
+                    so += share;
+                    which = k, brought = share;
+                    if (pick < so) break;
+                }
+            }
+            by = brought > 0.0 ? 1.0 / brought : 0.0;
+        }
+        Offered o = {};
+        o.pick = picks.y;
+        if (by > 0.0)
+            for (uint k = few ? 0u : which; k < (few ? f->lamps : which + 1u); ++k) {
+                if (k < 64u && !hasLamp(mine, k)) continue;
+                const Shape as = shapeFor(m.s, lobe, lamps[k], least, table);
+                o.lampOf(waysOf(as.s, as.lobe), lamps[k], k, m.from, place, chance.x, by);
+            }
+        if (o.all > 0.0) {
+            const float3 light = o.light * (o.all * arriving(lamps[o.lamp], o.lamp, m, o.to, w.path));
             w.found.light += w.part * light, sentOn += lightLuminance(light);
         }
     }
 
-    // And a way on, which may find a lamp too.
+    // And a way on, whose light is what things and the sky send: that of lamps is all counted above.
     tell(w, sentOn);
     // Whether it goes on at all, before a way is chosen: a way that is taken often because much light comes along it carries as much less, and
     // to end by what it carries would undo the choice. By what the light still to be found is of all that the pixel gets, as the cells know it.
@@ -464,14 +511,6 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     if (square.z > 0.0) w.told = guide.cell * kWays + partOf(squareOf(square.xy)) + 1u;
     w.ahead = 0.0;
     w.part /= sends.density;
-    for (uint k = 0u; k < f->lamps; ++k) {
-        LampWay to;
-        if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, w.towards, to)) continue;
-        const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) / all * to.density) : 1.0;
-        if (!(by > 0.0)) continue;
-        const float3 light = to.radiance * (by * arriving(lamps[k], k, m, to, w.path));
-        w.found.light += w.part * sendsFrom(ways, m.s, lobe, lamps[k], least, table, w.towards).of(lamps[k]) * light, w.ahead += lightLuminance(light);
-    }
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
     if (now->sends != 1.0 && (w.found.marks & kCounted) == 0u) {
         // What it finds counts one way for what is mirrored and another for the rest: it goes on for one of the two, as likely as each brings light.
