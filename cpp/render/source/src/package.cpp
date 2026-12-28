@@ -349,7 +349,8 @@ static double turns_aslant(const scene::FrameDescription& two, std::uint32_t hei
         for (std::size_t k = 0; k < 3; ++k) middle[k] += m[4 * axis + k] * (box.lo[axis] + box.hi[axis]) / 2;
       const scene::CameraStep& lens = two.view->steps[0];
       const bool flat = lens.projection != schema::Projection::Perspective;
-      V to{middle[0] - (*eye)[12], middle[1] - (*eye)[13], middle[2] - (*eye)[14]};
+      const scene::Vec3d& origin = two.scene3->origin;  // which the camera is counted from, and a draw's pose not
+      V to{middle[0] - origin[0] - (*eye)[12], middle[1] - origin[1] - (*eye)[13], middle[2] - origin[2] - (*eye)[14]};
       const double away = std::sqrt(dot(to, to));
       if (flat) to = {-(*eye)[8], -(*eye)[9], -(*eye)[10]};
       to = unit(to);
