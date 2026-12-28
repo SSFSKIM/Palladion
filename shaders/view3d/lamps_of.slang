@@ -132,10 +132,10 @@ float4 glowIn(LitGlow at, int2 p, Surface s) {
 float3 glintsIn(LitGlow g, SurfaceCamera* camera, int2 p, float depth, Scattering s, Lobe lobe) {
     if (uint64_t(g.glints) == 0u) return 0.0;
     const uint2 tiles = (uint2(camera->width, camera->height) + 15u) / 16u, tile = min(uint2(p) / 16u, tiles - 1u);
-    const uint* t = g.glints + 4u * (tile.y * tiles.x + tile.x);
+    uint* t = g.glints + 4u * (tile.y * tiles.x + tile.x);
     uint list = depth >= asfloat(t[0]) ? t[2] : t[1];
     if (list >> 25 == 0u) list = t[1] | t[2];  // a pixel between those that the lists were made for: one of the two is empty
-    const Glint* all = (Glint*)(g.glints + 4u * tiles.x * tiles.y);
+    Glint* all = (Glint*)(g.glints + 4u * tiles.x * tiles.y);
     float3 light = 0.0;
     for (uint k = list & 0x1ffffffu, end = k + (list >> 25); k < end; ++k) {
         const Glint one = all[k];

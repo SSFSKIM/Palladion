@@ -268,6 +268,9 @@ void spreads(Lit q, Part p, inout float3 way, inout float3 w0, inout float3 w1) 
     const float2 x = wholes(q.spread[0]), y = wholes(q.spread[1]), z = wholes(q.spread[2]);
     way += p.to * p.c, w0 += p.to * p.to * p.c + float3(x, y.x) * f, w1 += p.to.xxy * p.to.yzz * p.c + float3(y.y, z) * f;
 }
+// Whether a surface leans no further than those that a tile's far cells were found for: one that lies between the tile's samples, as a thin wall in a floor's
+// crack, may; then every cell counts as near.
+bool leansSo(Field* f, float3 n) { const float c = dot(n, f->z) * length(f->z) / dot(f->z, f->z); return c > 0 && 1 - c * c <= f->leans * f->leans; }
 // What the far cells give at a place.
 float3 fieldAt(Field* f, float3 at, float3 n) {
     const float3 p = at - f->mid, u = clamp(float3(dot(p, f->x), dot(p, f->y), dot(p, f->z)), -1.5, 1.5) * .5 + .5;
@@ -383,7 +386,7 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     if (lane == 0) {
         const float3 far = max(gTurn[0] * 1.15, 1e-4 * min(zLow, split));
         Field* f = g.view->fields + me;
-        f->mid = mid, f->leans = leans, f->x = ax / far.x, f->y = ay / far.y, f->z = n / far.z, f->reach = length(far), f->half_ = reach;
+        f->mid = mid, f->leans = leans + .1, f->x = ax / far.x, f->y = ay / far.y, f->z = n / far.z, f->reach = length(far), f->half_ = reach;
     }
     // About how much light there is in all, by a coarse cut; then the cut itself, coarser until it fits.
     float total = 0, open = kOpen, openGlints = kOpenGlints;
@@ -669,7 +672,8 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
     const uint2 l = uint2(v.tiles[list_].x, min(v.tiles[list_].y, kMost));
     if (l.y == 0) return o;
     Field* f = v.fields + list_;
-    o.m = fieldAt(f, s.at, s.normal);
+    const bool so = leansSo(f, s.normal);
+    o.m = so ? fieldAt(f, s.at, s.normal) : 0;
     // The near ones, each as it is from here.
     float c[kMost];
     float all = 0, near = 0;
@@ -677,7 +681,7 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
     for (uint k = 0; k < l.y; ++k) {
         const Listed e = v.listed[l.x + k];
         c[k] = e.gives;
-        if (e.gives < 0) {
+        if (e.gives < 0 || !so) {
             const Lit q = v.lit[e.cell];
             const Part p = part(e.cell, q, s.at, s.normal);
             c[k] = p.c, near += p.c, o.m += p.m;
@@ -690,8 +694,8 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
     if (first) {
         o.way = near > 0 ? way / near : 0;
         const float by = 1 / all;
-        way = (way + float3(f->way[0], f->way[1], f->way[2])) * by;
-        w0 = (w0 + float3(f->w0[0], f->w0[1], f->w0[2])) * by - way * way, w1 = (w1 + float3(f->w1[0], f->w1[1], f->w1[2])) * by - way.xxy * way.yzz;
+        if (so) way += float3(f->way[0], f->way[1], f->way[2]), w0 += float3(f->w0[0], f->w0[1], f->w0[2]), w1 += float3(f->w1[0], f->w1[1], f->w1[2]);
+        way *= by, w0 = w0 * by - way * way, w1 = w1 * by - way.xxy * way.yzz;
         const float lx = max(length(s.across), 1e-9), ly = max(length(s.down), 1e-9);
         const float3 x = s.across / lx, y = s.down / ly;
         o.wide = float2(3.46 * sqrt(max(dot(w0, x * x) + 2 * dot(w1, x.xxy * x.yzz), 1e-10)) / lx, 3.46 * sqrt(max(dot(w0, y * y) + 2 * dot(w1, y.xxy * y.yzz), 1e-10)) / ly);
@@ -855,7 +859,9 @@ void csWide(uint3 id: SV_DispatchThreadID) {
     const float fast = narrow.y > 0 ? narrow.x / narrow.y : 0;
     const float2 wide = fast > 0 ? read2(Spread, int2(id.xy)) / fast : float2(1e9);
     const float bent = saturate((kWidest - min(bends.x, bends.y)) / (kWidest - kDense)), slim = saturate(2 - min(wide.x, wide.y) / kLeast);
-    const float2 win = max(min(clamp(kReach * wide, 1, kWidest), bends * (1 - .5 * bent)), 1);
+    // Along a straight edge nothing changes, however narrow its shadow is across: what the blocks find even is told on.
+    const float2 straight = 10 * saturate((bends - 12) / 12);
+    const float2 win = max(min(max(clamp(kReach * wide, 1, kWidest), straight), bends * (1 - .5 * bent)), 1);
     // On a thin thing few places lie to be told of: its pixels ask, and more.
     const float few = 1 - saturate(on / (.6 * 9 * 4 * float(g.view->rays)));
     write4(Wide, int2(id.xy), float4(win, narrow.y > 0 && read4(Way, int2(id.xy)).w > 0 ? max(max(bent, slim), min(2 * few, 1)) : 0, few));
@@ -911,8 +917,8 @@ float readAt(int2 px, Spot s, out float3 light_, out float lets, out float alone
     const uint list_ = listOf(uint2(px), s.depth);
     if (g.view->tiles[list_].y == 0) return 1;
     Field* f = g.view->fields + list_;
-    const float3 far = fieldAt(f, s.at, s.normal) * g.view->scale;
-    const bool some = f->near > 0;
+    const bool so = leansSo(f, s.normal), some = f->near > 0 || !so;
+    const float3 far = so ? fieldAt(f, s.at, s.normal) * g.view->scale : 0;
     const float tol = stepOf(s);
     float sum = 0;
     float3 share = 0;
@@ -933,7 +939,7 @@ float readAt(int2 px, Spot s, out float3 light_, out float lets, out float alone
         const float3 let = read4(Share, q).rgb;
         share += let * w, sum += w;
         if (!some) continue;
-        const float3 near = max(m.rgb - fieldAt(f, at, o.normal) * g.view->scale, 0), way = read4(Way, q).xyz;
+        const float3 near = so ? max(m.rgb - fieldAt(f, at, o.normal) * g.view->scale, 0) : m.rgb, way = read4(Way, q).xyz;
         const float k = (max(dot(way, s.normal), 0) + .1) / (max(dot(way, o.normal), 0) + .1);
         if ((k < .5 || k > 2) && grey(near) > .1 * grey(m.rgb)) alone = 1;  // turned so far that it has to look for itself
         light_ += near * let * (w * k);
