@@ -50,9 +50,13 @@ class _Plays(_Picture):
         return f"<{self._what}>"
 
     # -- how it plays -----------------------------------------------------------------------------------
-    def set(self, *, speed=None, time=None) -> _Plays:
+    def set(self, *, speed=None, time=None, **others) -> _Plays:
         """Plays it at another speed from here on, or from another second of the file, on the timeline over a time:
         `lake.animate.set(speed=0)`."""
+        if others:
+            super().set(**others)
+            if speed is None and time is None:
+                return self
         if speed is None and time is None:
             raise TypeError(f"{self._what}.set(speed=) or .set(time=)")
         if speed is not None and time is not None:

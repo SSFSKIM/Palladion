@@ -26,6 +26,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.membership import everything
 
 from .moments import _Moments, _When
+from .trails import _frame
 
 # Gauss-Legendre on 0 to 1: places and weights.
 _NODES = [(0.5 * (1 + s * x), 0.5 * w) for x, w in ((0.1834346424956498, 0.362683783378362), (0.5255324099163290, 0.3137066458778873),
@@ -384,17 +385,22 @@ class _Sound:
         from .trails import showings
 
         shown = [(frame * self.c.core.frame, on) for _, frame, on in showings(self.c, self.clock.wearer, self.solved)]
-        moving, still, times = [], 1.0, {0, end, *(t for t, _ in shown)}
+        seen, moving, still, times = [], [], 1.0, {0, end, *(t for t, _ in shown)}
         n = self.clock.wearer
         while n is not self.c.core.root:
             if getattr(n, "group_part", None) in (fb.Part.Clip, fb.Part.Mask):  # what it is there for is its outline or its light, and no picture of it is seen
-                return [(0, 0.0), (end + 2 * _RAMP, 0.0)]
-            for name in ("visible", "opacity", "layer_opacity", *(("fill_opacity",) if n is self.clock.wearer else ())):
+                return [(0, 0.0), (end, 0.0)]
+            changes = self._visible(n)
+            seen.append(changes)
+            times |= {t for t, _ in changes if t > 0}
+            if any(isinstance(v, X.Expr) for _, v in changes):
+                times.update(self._steps(0, end))
+            for name in ("opacity", "layer_opacity", *(("fill_opacity",) if n is self.clock.wearer else ())):
                 if name not in n.property_names().values():
                     continue
                 clips, base = n.clips(name), n.base(name)
                 if not clips and _Clock._is_number(base):
-                    still *= float(base) if name != "visible" else float(float(base) > .5)
+                    still *= float(base)
                     continue
                 spans = [self.moments._span(c) for c in clips]
                 if not _Clock._is_number(base):
@@ -410,7 +416,7 @@ class _Sound:
             n = n.parent
 
         def level(t: int) -> float:
-            on = next((on for at, on in reversed(shown) if at <= t), False)
+            on = next((on for at, on in reversed(shown) if at <= t), False) and all(self._is_on(changes, t) for changes in seen)
             return min(max(still * math.prod(self._value(n, name, t) for n, name in moving), 0.0), 1.0) if on else 0.0
 
         out: list[tuple[int, float]] = []
@@ -423,6 +429,21 @@ class _Sound:
                 out.append((t + min(_RAMP, (then - t) // 2), now))
         return out
 
+    def _visible(self, n) -> list[tuple[int, object]]:
+        """What an author says of `n.visible`, from the scene's start and from each moment at which it is said anew."""
+        base, later = self.c.__dict__.get("_visible_said", {}).get(id(n)) or (n.base("visible"), [])
+        at = ((_frame(self.c, self.solved, ev.interval, ev.which), v) for ev, _, v in later)
+        return [(0, base), *((frame * self.c.core.frame, v) for frame, v in at)]
+
+    def _is_on(self, changes: list, t: int) -> bool:
+        said = next((v for at, v in reversed(changes) if at <= t), changes[0][1])
+        if isinstance(said, X.Expr):
+            try:
+                said = self.moments.at(said, _When(_seconds(t), t))
+            except DiagnosticError:  # a function run at every frame: as if it were seen
+                return True
+        return not _Clock._is_number(said) or bool(float(said))
+
     @staticmethod
     def _steps(start: int, stop: int) -> list[int]:
         k = max(8, (stop - start) * 10 // FLICKS_PER_SECOND)
@@ -430,8 +451,7 @@ class _Sound:
 
     def _value(self, node, name: str, t: int) -> float:
         got = self.moments.property(node, name, 0, _When(_seconds(t), t))
-        got = float(got) if _Clock._is_number(got) else 1.0
-        return got if name != "visible" else float(got > .5)
+        return float(got) if _Clock._is_number(got) else 1.0
 
 
 def _between(levels: list, start: int, end: int) -> list[tuple[int, float]]:

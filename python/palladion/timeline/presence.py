@@ -934,10 +934,14 @@ class PresenceMixin:
         with_owner = self._shown_with_owner(own, nodes, events)
         # A node is drawn where it is present and its authored `visible` holds (AD3): read
         # the authored value before presence writes anything.
+        said = self.__dict__["_visible_said"] = {}  # node id -> that value, and `(edge, node, value)` of each later one in time (a video's sound)
         for n, steps in _by_node(shows):
             if id(top_of(n)) in self.present or id(top_of(n)) in introduced:  # else it is never there to show
+                said[id(n)] = _authored_visible(n), [x for g in self._in_time(steps) for x in g]
                 self._write_said(n, "visible", steps, apart=id(n) in own)
         authored = {nid: _authored_visible(nodes[nid]) for nid in own}
+        for nid, v in authored.items():
+            said.setdefault(nid, (v, []))
         targets: dict[int, tuple] = {}
         for nid in list(own):
             n = nodes[nid]

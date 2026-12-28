@@ -325,21 +325,28 @@ def test_what_is_not_seen_of_it_is_not_heard(files):
         s.wait(1)
         lake.visible = False
 
+    def as_told(s, lake):
+        x = P.ValueTracker(0)
+        lake.visible = x.value > .5
+        s.add(lake)
+        s.play(x.animate.set_value(1), rate_func=P.linear)
+
     assert of(hidden) == [] and of(within) == []
+    [(_, _, _, levels, _)] = of(as_told)
+    assert levels[0] == (0, 0) and all(v == (at > .5) for at, v in levels if abs(at - .5) > .11) and levels[-1][1] == 1
     [(start, _, _, levels, _)] = of(till_one)
     assert start == 0 and levels[0] == (0, 1) and levels[-1][1] == 0 and all(v == (at <= 1) for at, v in levels)
     assert len(of(lambda s, lake: s.add(P.Layer(lake, clip=P.Circle())))) == 1
     assert of(lambda s, lake: s.add(P.Layer(P.Square(), clip=lake))) == []
 
 
-def test_a_group_is_put_back_beside_a_video_with_a_voice(files):
+def test_a_group_moves_with_a_video_and_a_part_that_was_drawn_anew(files):
     s = P.Scene(fps=60)
     lake, dot = P.VideoMobject("lake.mp4", width=2, speech=True), P.Square(1)
     group = P.Group(lake, dot)
-    group.save_state()
     s.add(group)
     s.play(P.Transform(dot, P.Circle(1)))
-    s.play(P.Restore(group))
+    s.play(group.animate.shift(P.RIGHT))
     assert len(heard(s)) == 1
 
 
