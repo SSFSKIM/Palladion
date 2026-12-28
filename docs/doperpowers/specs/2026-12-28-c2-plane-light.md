@@ -58,7 +58,17 @@ A lamp over a whole layered scene (`scene.set_light(lamp, ...)`, `C4`) lights dr
 
 ## What it costs
 
-PENDING
+Measured on an L4 with nothing beside it: a film of 300 frames by the frame loop, from the package to the finished video, sharp, warm, the median of three. The camera travels; a floor from above and a wall fill the frame, and two figures stand in it. Milliseconds a frame:
+
+| | 1080p | 4K |
+|---|---:|---:|
+| nothing is lit | 1.2 | 3.3 |
+| floor and wall lit by a near lamp | 1.6 | 4.9 |
+| and one figure's shadow on both | 2.2 | 6.8 |
+| and both figures' | 2.3 | 7.1 |
+| and both figures' drawings change in every frame | 5.4 | 11.1 |
+
+The last is what a row of blurred pictures costs to make: six for each figure, the first at most 1024 cells along its longer side and each half as fine as the one before, about 1.5 ms for a figure at 1080p, processor and card together. A figure that walks, a lamp that moves and a camera that travels make none. **The later gain is there:** a shadow that is as soft everywhere as the third picture never reads the first two, which a frame could know from where the lamp is.
 
 ## Where it caps reach
 
