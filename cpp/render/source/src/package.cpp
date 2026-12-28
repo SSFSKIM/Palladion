@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <future>
@@ -405,6 +406,16 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   return description;
 }
 
+void SceneWorkers::let_go(std::size_t extra) {
+  std::vector<Describer> gone;  // outside the lock
+  std::lock_guard lock(mutex_);
+  for (; extra && idle_.size() > 1; --extra) gone.push_back(std::move(idle_.back())), idle_.pop_back();
+}
+std::size_t SceneWorkers::resting() const {
+  std::lock_guard lock(mutex_);
+  return idle_.size();
+}
+
 // A formula's points at a step of its values, on the CPU as the device works them out; none of one that has no tape.
 static std::vector<float> points_of(const exprnodes::Package& formulas, const scene::Kernel& k, std::size_t step) {
   const exprnodes::Surface* s = formulas.find(k.kernel, k.outputs);
@@ -516,6 +527,7 @@ std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) con
 namespace {
 struct ThreadBeside {
   static inline std::atomic<std::uint32_t> out{0}, most{loop::usableCpus()};
+  static inline std::atomic<std::chrono::microseconds> from{std::chrono::milliseconds(2)};
   struct Back {
     void operator()(const ThreadBeside* one) const { --out, delete one; }
   };
@@ -525,7 +537,7 @@ struct ThreadBeside {
   }
 };
 }  // namespace
-void PackageSource::set_threads_beside(std::uint32_t most) { ThreadBeside::most = most; }
+void PackageSource::set_threads_beside(std::uint32_t most, std::chrono::microseconds from) { ThreadBeside::most = most, ThreadBeside::from = from; }
 
 std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t stream, std::uint32_t pos) {
   auto refused = [](std::string why) {
@@ -540,8 +552,17 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   // A source of one position: a picture that somebody waits for, most often, while the pool's other threads have nothing to do.
   // Those beside it are made on threads of their own, from when its own description says that it reads them, and here what none
   // has begun. With more positions they are described on several threads as it is, and find most of theirs.
-  std::vector<std::future<void>> others;
+  struct Beside : std::vector<std::future<void>> {  // what they were described by goes when they are done
+    explicit Beside(SceneWorkers& of) : workers(of) {}
+    ~Beside() {
+      const std::size_t n = size();
+      clear(), workers.let_go(n);
+    }
+    SceneWorkers& workers;
+  } others(*workers_);
+  const auto began = std::chrono::steady_clock::now();
   const auto it = kept(frame, runs_.size() > 1 ? std::function<void()>() : [&] {
+    if (std::chrono::steady_clock::now() - began < ThreadBeside::from.load()) return;
     for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
       if (at == graph::kNoFrame) continue;
       auto one = ThreadBeside::take();
