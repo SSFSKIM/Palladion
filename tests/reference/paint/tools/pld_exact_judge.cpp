@@ -25,6 +25,7 @@
 #include <thread>
 
 #include "../../scene/clips.h"
+#include "../../scene/package.h"
 #include "../../scene/paints.h"
 #include "../../tools/cli.h"
 #include "palladion/eval/opened_package.h"
@@ -195,6 +196,7 @@ int main(int argc, char** argv) {
       for (const auto& d : said.items()) std::cerr << d.to_json() << "\n";
       return 2;
     }
+    scene::refuse_read_otherwise(opened->container());
     const scene::ShaderPaints paints(threads);
     const Views views(opened);
     const scene::Clips clips(scene::Clips::usual_blobs());

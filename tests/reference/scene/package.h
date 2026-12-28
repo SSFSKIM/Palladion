@@ -101,6 +101,9 @@ struct Choices {
 /// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and
 /// needs no camera.
 bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times);
+/// Refuses a package with numbers that this build's cpp/eval reads otherwise between their samples than the package says. A Reader asks it
+/// itself; for a frame of drawings alone, whose values come from the evaluator without one, the program does.
+void refuse_read_otherwise(const ir::Container& package);
 
 /// Whether the scene has 3D at any moment: a surface, a card in the world, a light or mist in the air, a picture of the sky. What it
 /// shows without a look then gives bloom from white on: in a frame without 3D every place, by finish_of with `flat`.
