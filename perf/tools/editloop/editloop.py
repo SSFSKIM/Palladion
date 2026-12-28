@@ -2,7 +2,7 @@
 daemon, the way an agent iterates, with each run's time split by the child that owns it.
 
     python3 perf/tools/editloop/editloop.py --scene foundation_seams [--runs 7] [--edit 'OLD=NEW{k}']
-        [--flags "--size 1920x1080"] [--no-cache] --out DIR
+        [--file look.slang] [--build] [--flags "--size 1920x1080"] [--no-cache] --out DIR
 
 Each run is `scene.py --lint --sheet` (the build, lint and a twelve-cell contact sheet: what an
 agent looks at after an edit) on a copy of the scene's directory, so the edit never touches the
@@ -29,6 +29,8 @@ Phases, from report.json:
 
 With `--edit OLD=NEW`, each run first replaces the text OLD in the copy with NEW, where NEW must
 hold `{k}`, the run's number, so every run, the warm-up included, sees a scene it has not seen.
+`--file` names another file of the scene's directory that the text is in, as a shader's. `--build` ends each run at the package,
+with no lint and no sheet, which needs no GPU: what an edit costs before anything is drawn.
 Each run records how many sheet cells it rendered (`sheet_rendered`); an edit that reaches the
 sheet's frames with new values renders them; a run that renders none says so (its frames' render
 keys were all seen before, which an edit can also cause). Writes DIR/editloop.json with every run and the medians.
@@ -104,6 +106,8 @@ def probe() -> int:
     ap.add_argument("--scene", required=True)
     ap.add_argument("--runs", type=int, default=7)
     ap.add_argument("--edit", default=None)
+    ap.add_argument("--file", default="scene.py")
+    ap.add_argument("--build", action="store_true")
     ap.add_argument("--flags", default="")
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--out", required=True)
@@ -119,8 +123,8 @@ def probe() -> int:
             ap.error("--edit takes OLD=NEW")
         if "{k}" not in new:
             ap.error("--edit: NEW must hold {k}, so each run's scene is one it has not seen")
-        if old not in (src / "scene.py").read_text():
-            ap.error(f"--edit: {old!r} is not in the scene")
+        if not (src / a.file).is_file() or old not in (src / a.file).read_text():
+            ap.error(f"--edit: {old!r} is not in the scene's {a.file}")
     if not PALLADION.exists():
         ap.error(f"{PALLADION}: build palladion first (the probe stops its own daemon with it)")
     out = Path(a.out).resolve()
@@ -169,13 +173,14 @@ def probe() -> int:
         cancellable(True)
         shutil.copytree(src, work, dirs_exist_ok=True, symlinks=True)
         script = work / "scene.py"
-        text = script.read_text()
+        edited = work / a.file
+        text = edited.read_text()
         for k in range(a.runs + 1):
             if old is not None:
-                script.write_text(text.replace(old, new.replace("{k}", str(k + 1))))
+                edited.write_text(text.replace(old, new.replace("{k}", str(k + 1))))
             run_out = work / "out"
             t0 = time.perf_counter()
-            p = subprocess.run([sys.executable, str(script), "--lint", "--sheet", *flags, "--out", str(run_out)],
+            p = subprocess.run([sys.executable, str(script), *(["--build"] if a.build else ["--lint", "--sheet"]), *flags, "--out", str(run_out)],
                                cwd=ROOT, env=env, capture_output=True, text=True)
             wall = time.perf_counter() - t0
             if p.returncode != 0:
@@ -198,7 +203,7 @@ def probe() -> int:
     for key in median:
         print(f"{key:16s} {median[key] * (1 if key == 'sheet_rendered' else 1000):10.2f}"
               f"{'' if key == 'sheet_rendered' else ' ms'}")
-    if a.edit is not None:
+    if a.edit is not None and not a.build:
         print(f"sheet cells rendered per run: {rendered}"
               + ("" if all(rendered) else " (a run rendered no cell: every one of its frames' render keys was seen before)"))
     return 0
