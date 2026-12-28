@@ -71,6 +71,7 @@ struct CopyDraw {
   std::uint32_t form_words;  // from the points of a form to the next one's; 0: there is one
   std::uint32_t bends;       // kBends, where a form changes its shape in the shutter
   Look look;             // which every copy has but for these
+  std::uint32_t thins;  // far copies may be fewer and larger
 };
 static_assert(sizeof(CopyDraw) == 208);
 struct CopyStep {
@@ -78,8 +79,10 @@ struct CopyStep {
   float box[3][4];
   Place place;
   float below[3][4];
+  float whole[3], focal;  // the middle of the box about all that is copied together, in the copied thing's space; pixels a unit has one unit away
+  float half[3], pad;     // and half its size
 };
-static_assert(sizeof(CopyStep) == 224);
+static_assert(sizeof(CopyStep) == 256);
 struct CopyHead {
   std::uint32_t draws, steps, units, bits;
   std::uint32_t places, looks_at;

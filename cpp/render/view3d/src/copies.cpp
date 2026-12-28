@@ -214,6 +214,11 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
       for (const scene::Copied::Param& p : draw.copied->params)
         out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width | (p.bare ? abi::kBareParam : 0)});
     }
+    // Larger is along the axes of the copied thing, which would draw out a bend with it: what has a part whose points are worked out stays as it is.
+    d.draw.thins = draw.copied->thins && std::ranges::none_of(list.copied, [&](const DrawList::Copied& o) {
+      const scene::Draw3& other = s.draw(o.draw);
+      return other.kind == scene::Draw3::Kind::Shape && other.copied->child == draw.copied->child && other.copied->places->hash == draw.copied->places->hash;
+    });
     if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count);
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;

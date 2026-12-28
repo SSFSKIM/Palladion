@@ -641,6 +641,7 @@ struct NodePrep : SourcePrep {
     bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
     bool moves = false;  // where they are, how large and which show may change
     std::shared_ptr<const RowForms> forms;  // of copies that have forms of their own: those of all the surfaces below it that do
+    bool thins = false;  // far ones may be fewer and larger
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {
