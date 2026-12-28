@@ -326,6 +326,8 @@ Bytes rest_room(const SizeContext& c) {
   return std::min(3 * pixels, c.learned[2].value_or(view3d::first_rest(pixels)));
 }
 
+constexpr Bytes kDearPs = 110, kDearestPs = 1000;  // asking_of
+
 // The least shift of a slab with which `runs` of each of so many codes make no more slabs than there are.
 U least_shift(Bytes runs, std::size_t codes) {
   U shift = 6;
@@ -821,7 +823,11 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
   for (U i = 0; i < l.codes.size(); ++i) put(l.tables + (kTables + 4 * i) * sizeof(U), l.codes[i]);
   put_looks(d, k, {.draws = l.tables + (kTables + 4 * l.codes.size()) * sizeof(U), .codes = l.tables + l.codes_at * sizeof(U), .lamps = l.tables + (l.codes_at + d.looks().size()) * sizeof(U), .heads = l.tables + l.heads_at * sizeof(U), .insides = l.tables + l.insides_at * sizeof(U), .deeps = l.deeps, .looks = l.looks, .values = l.values, .tiles = tiles, .casts = (places_of(*c.nodes.front()) & view3d::PlacesInShadow) != 0}, to);
-  if (!l.twice.empty()) std::memcpy(to + l.twice_at, l.twice.data(), l.twice.size() * sizeof(Layout::Twice));
+  for (U k = 0; k < l.twice.size(); ++k) {
+    Layout::Twice t = l.twice[k];
+    t.count = !t.count ? 0 : point_ps(d, k, gpu::DeviceClass::VulkanCore) > kDearPs ? 2 : 1;  // bends.slang's `asks`
+    put(l.twice_at + k * sizeof t, t);
+  }
   if (!d.wears().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U), d.wears().data(), d.wears().size() * sizeof(FrameData::Wear));
   if (!d.fields().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear), d.fields().data(), d.fields().size() * sizeof(FrameData::Field));
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof camera + c.stream[Initial].size();
@@ -839,9 +845,9 @@ struct Impl {
 /// Marks of one light each (kStatesPlace) are wider than a pixel, or are so many that no line of theirs stands alone: in a film the second place
 /// changed nothing that is seen of three scenes painted with them, and took 1.7 to 4 ms of each frame.
 /// `each_ps`: what the shader says that a point of it costs. In a film one that is dearer than kDearPs goes without the second place and
-/// with fewer of the others, since rock and foam bend at every pixel and took five times their first answers; and one past kDearestPs, an
-/// open sea, is asked once, as kOnce says. It hangs on the shader alone, so that no frame looks unlike the one before it.
-constexpr Bytes kDearPs = 200, kDearestPs = 3000;
+/// with fewer of the others, and its small bends are left (kDearBend, bends.slang), since rock and foam bend at every pixel and took five
+/// times their first answers; and one past kDearestPs, an open sea, is asked once, as kOnce says. It hangs on the shader alone, so that no
+/// frame looks unlike the one before it.
 constexpr U kOnce = ~0u;
 U asking_of(const Impl& im, U told, Bytes each_ps) {
   if ((im.asking & kLooksAll) == 0) {
