@@ -9,12 +9,16 @@ carries it (`body`)."""
 
 from __future__ import annotations
 
+import copy
 import math
 from typing import Mapping, Sequence
+
+import numpy as np
 
 from palladion import expr as X
 
 from . import breath, feels
+from .gaze import LIDS, Falls
 from .pose import FELT, Pose, act
 from .skeleton import Moves, Skeleton
 
@@ -28,6 +32,8 @@ PRESS, ROLL, POUT, FROWN, OPENS = .9, .5, .45, 1.0, 2.5
 COLLAR, SINKS = .35, .6
 #: A drawing that takes another's place stays for so long at the least, in seconds: one that is seen for less is a flicker. And how much there has to be of a shape for it to be that one.
 STAYS, SOME = .14, .28
+#: How near to each other, in seconds, two blinks are one.
+ONE_BLINK = .5
 
 
 def shown(felt: Mapping, seconds, seed: int) -> dict:
@@ -164,7 +170,20 @@ class Feels:
         moves = {t: Pose(says, c, start.figure) for t, says in moves.items() if says}
         if moves:
             out |= act(moves, start, begins=first, overlap=parts, push=how.get("push", 1.0), within=how.get("within"), drawn=how.get("drawn"))
+        if (falls := out.get(LIDS)) is not None and (blink := felt.ways.get((FELT, ("face", "blink")))) is not None:
+            out[LIDS] = _one_blink(falls, blink.times[blink.values > .9])
         return out | felt.ways
+
+
+def _one_blink(falls: Falls, shut: np.ndarray) -> Falls:
+    """The lids through several looks, but for those that fall just before or after a blink of what it feels: two so near each other are a flutter."""
+    def alone(f):
+        if len(shut) and np.abs(shut - f.down).min() < ONE_BLINK:
+            f = copy.copy(f)
+            f.deep = 0.0
+        return f
+
+    return Falls([alone(f) for f in falls.fits])
 
 
 def _at_once(part: str, names: Sequence[str], moves: dict, begins: dict, start: Mapping) -> None:
