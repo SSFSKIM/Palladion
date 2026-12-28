@@ -102,7 +102,7 @@ struct MirrorFrame {
                        // is bright don't say that there is such a thing
     uint pieces;       // room for the things
     uint mixes;        // passes of csMix
-    float narrow, wide, widePlain;  // from the first width of a lobe on what the places say comes in, at the second it is all there is; a metal's, and what is none's
+    float narrow, wide, widePlain;  // of a thing that a ray has met: from the first width of a lobe on the mean of what arrives there comes in, at the second it is all there is; a metal's, and what is none's
     float little;      // what mirrors less than this share of an even light asks nothing, and from two and a half times that on in full
     float widely;      // as `leans`, for what a thing sends that is no mirror itself
     float blends;      // csMix takes a neighbour that mirrors another way by so much of the lobe
@@ -169,7 +169,7 @@ struct Mirror {
     Kept* kept;          // by pixel, and again: csOver reads one of the two and writes the other
     Side* sides;         // by pixel
     uint* tiles;         // a dispatch of those that ask, and from kTilesHead on which they are
-    uint pass;           // csOver's, csEven's and csMix's
+    uint pass;           // csOver's, csEven's, csMix's and csSettle's
 };
 // What a pixel's first surface has heard, a mean over its lobe and how sure it is.
 struct Kept {
@@ -271,6 +271,11 @@ SurfaceCamera camerasPlaces() {
 // A mirror's own, which shows what it meets as sharp as that is: every pixel of one sends rays for itself.
 static const float kAloneWidth = .012;
 bool alone(float width) { return g.frame->own != 0u && width < kAloneWidth; }
+// The passes after the first go over the tiles of 8 x 8 where something asks.
+uint2 tileAt(uint3 group, uint3 thread) {
+    const uint word = g.tiles[kTilesHead + group.x];
+    return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
+}
 uint rayAt(uint2 p) { return (p.y * places().x + p.x) * g.frame->first; }
 
 // What a matte surface of `s`'s colour gets from all round, where `round` says what arrives.
@@ -281,14 +286,16 @@ float3 evenAt(Round round, Scattering s) {
 
 // ---- who asks -----------------------------------------------------------------------------------------------------
 
-// From the first width of a lobe (GGX's alpha) on what the eight numbers say comes in, and at the second it is all there is;
-// a metal's; what is none, whose matte light is most of it, ends before, so that a solid as it comes (roughness .5) asks nothing.
-// And the share of an even light that is mirrored: under the first it is not seen, from the second on it counts in full.
-float widest(float3 f0) { return lerp(g.frame->widePlain, g.frame->wide, saturate(5.0 * max(f0.r, max(f0.g, f0.b)) - .2)); }
-float polished(Scattering s, Lobe lobe) {
+// The share of an even light that is mirrored: under the first it is not seen, from the second on it counts in full. However wide the
+// lobe is: what the eight numbers say of a wide one leaves out what stands beside the surface.
+float mirroring(Lobe lobe) {
     const float mirrors = dot(lobe.reflected * lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(lobe.matte, float3(1)), 1e-6);
-    return (1.0 - smoothstep(g.frame->narrow, widest(s.f0), s.width)) * smoothstep(g.frame->little, 2.5 * g.frame->little, share);
+    return smoothstep(g.frame->little, 2.5 * g.frame->little, share);
 }
+// And of a thing that a ray has met: from the first width of a lobe (GGX's alpha) on the mean of what arrives there comes in, and at the
+// second it is all there is; a metal's; what is none, whose matte light is most of it, ends before.
+float widest(float3 f0) { return lerp(g.frame->widePlain, g.frame->wide, saturate(5.0 * max(f0.r, max(f0.g, f0.b)) - .2)); }
+float polished(Scattering s, Lobe lobe) { return (1.0 - smoothstep(g.frame->narrow, widest(s.f0), s.width)) * mirroring(lobe); }
 
 struct Asking {
     float weight;     // of what the rays say; 0: it asks for nothing
@@ -307,13 +314,6 @@ Asking askingOf(uint2 p, Surface f) {
     Asking o = (Asking)0;
     if (!f.lit) return o;
     const Chunk chunk = chunkOf(SHADED, f.triangle);
-    if (!hasImages(chunk.looks)) {
-        const Look as = lookOf(chunk);
-#ifdef VIEW_MATERIALS
-        if (!wearsShader(as))
-#endif
-        if (as.emission.w * as.emission.w >= (as.params.x > 0.0 ? g.frame->wide : g.frame->widePlain)) return o;
-    }
     Look d;
     bool leans, only;
     float open;
@@ -352,7 +352,7 @@ Asking askingOf(uint2 p, Surface f) {
         held.apart = 0.0, bare.width = layersOver(bare, held).coat.width;
     }
 #endif
-    o.weight = polished(bare, lobe), o.lone = alone(bare.width), o.bare = bare.width;
+    o.weight = mirroring(lobe), o.lone = alone(bare.width), o.bare = bare.width;
     if (o.weight <= 0.0) return o;
     if (leans) round.part = leantSky(round.part, f.normal.z, s.normal.z);
     o.s = s, o.lobe = lobe, o.flat = f.flat, o.round = round;
@@ -919,6 +919,20 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
     return light;
 }
 
+// What marked cells: 0: places' first rays, 1: the list's, 2: the ways to what a view's surfaces mirror.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSettle(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    uint first = id.x, many = 1u;
+    if (g.pass == 0u) {
+        const uint2 p = tileAt(group, uint3(at & 7u, at >> 3, 0u));
+        if (any(p >= places()) || g.rays[rayAt(p)].density < 0.0) return;
+        first = rayAt(p), many = g.frame->first;
+    } else if (g.pass == 1u ? first >= min(g.own[kCount], g.frame->list) * g.frame->own : first >= min(g.tiles[kThings], g.frame->pieces))
+        return;
+    for (uint k = first * g.frame->stops; k < (first + many) * g.frame->stops; ++k) cells().settle(k);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csKeep(uint3 id : SV_DispatchThreadID) {
@@ -1104,11 +1118,6 @@ Kept keptOf(Heard h, float times) {
     return o;
 }
 groupshared uint groupRest, groupAsked;
-// The passes after the first go over the tiles of 8 x 8 where something asks.
-uint2 tileAt(uint3 group, uint3 thread) {
-    const uint word = g.tiles[kTilesHead + group.x];
-    return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
-}
 void begin(uint2 p) {
     if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kCellsGiven] = g.frame->cells, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
 }

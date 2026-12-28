@@ -37,7 +37,7 @@ namespace id_step = view3d::id_step;
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach, kOpaque, kSheer, kSet };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils, Materials, Rows, Told, Others };  // the last two are the view's alone
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, More, Report, Table, Means, Sides, Meshes, Tiles, Marks, Stops, Cells, News };
-enum Pass : U { WriteAddresses, Clear, ClearTiles, ClearMarks, ClearCells, ClearNew, First, Share, List, OwnRays, Join, Tell, Find, See, Mark, Light, Blend, Show, Keep, FirstLit, OwnLit, Over, Even = Over + 5, Mix = Even + 4, Spread = Mix + 3, Copy };
+enum Pass : U { WriteAddresses, Clear, ClearTiles, ClearMarks, ClearCells, ClearNew, First, Share, List, OwnRays, Join, Tell, Find, See, Mark, Light, Blend, Show, Keep, FirstLit, OwnLit, Over, Even = Over + 5, Mix = Even + 4, Spread = Mix + 3, SettleFirst, SettleOwn, SettleMark, Copy };
 constexpr char kRecordForm[] = "mirror_record.v2";
 constexpr U kMostRecords = 6;
 
@@ -98,12 +98,12 @@ constexpr A kOwnHead = 128;                                  // bytes
 constexpr U kCount = 4, kRest = 5, kGiven = 6, kPieces = 19, kPiecesGiven = 20, kCellsTaken = 21, kCellsGiven = 22;  // words of it
 constexpr A kTilesHead = 32;                                // bytes
 // cells.slang's.
-constexpr A kCell = 16, kStop = 24, kCellsHead = 32;  // bytes
+constexpr A kCell = 16, kStop = 28, kCellsHead = 32;  // bytes
 constexpr U kMostCells = 1u << 22;  // no more than one dispatch of 64 a group lights
 constexpr U kStops = 2;
 constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
-// From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
+// From these widths of a lobe on, of a metal and of what is none, what a thing that a ray has met mirrors is the mean of what arrives there (mirror.slang's).
 constexpr float kNarrow = .15f, kWide = .3f, kWidePlain = .25f;
 
 // Whether a record asks another view's before it sends rays.
@@ -128,19 +128,19 @@ U mine_of(U width, U height) { return grid_of(width, height) > 2 ? 4 : kMine; }
 // The passes of a node, in order; `own`: with further rays.
 std::vector<U> passes_of(bool tells, bool own) {
   std::vector<U> out{WriteAddresses, Clear, ClearTiles};
-  if (tells) out.insert(out.end(), {ClearMarks, ClearCells, ClearNew, First, Keep, FirstLit, Share});
+  if (tells) out.insert(out.end(), {ClearMarks, ClearCells, ClearNew, First, SettleFirst, Keep, FirstLit, Share});
   else
     for (const U pass : {U(Find), U(Over), Over + 1, Over + 2, Over + 3, Over + 4, U(Spread)}) out.push_back(pass);
   if (tells && own) out.push_back(List);
-  if (own && tells) out.insert(out.end(), {ClearNew, OwnRays, Keep, OwnLit, Join});
-  if (own && !tells) out.insert(out.end(), {See, ClearMarks, ClearCells, ClearNew, Mark, Keep, Light, Even, Even + 1, Even + 2, Even + 3, Blend, Mix, Mix + 1, Mix + 2, Show});
+  if (own && tells) out.insert(out.end(), {ClearNew, OwnRays, SettleOwn, Keep, OwnLit, Join});
+  if (own && !tells) out.insert(out.end(), {See, ClearMarks, ClearCells, ClearNew, Mark, SettleMark, Keep, Light, Even, Even + 1, Even + 2, Even + 3, Blend, Mix, Mix + 1, Mix + 2, Show});
   if (tells) out.push_back(Tell);
   out.push_back(Copy);
   return out;
 }
 U pass_of(U at, bool tells, bool own) { return passes_of(tells, own).at(at); }
-constexpr U kEntries = Over - First + 4;  // of mirror.slang: those before csOver in the order of Pass, it, csEven, csMix and csSpread
-U entry_of(U pass) { return pass == Spread ? kEntries - 1 : pass >= Mix ? kEntries - 2 : pass >= Even ? kEntries - 3 : std::min(pass, U(Over)) - First; }
+constexpr U kEntries = Over - First + 5;  // of mirror.slang: those before csOver in the order of Pass, it, csEven, csMix, csSettle and csSpread
+U entry_of(U pass) { return pass == Spread ? kEntries - 1 : pass > Spread ? kEntries - 2 : pass >= Mix ? kEntries - 3 : pass >= Even ? kEntries - 4 : std::min(pass, U(Over)) - First; }
 
 Fragment plan(std::span<const NodeShape> nodes, bool own) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
@@ -173,7 +173,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
-  constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.see", "mirror.mark", "mirror.light", "mirror.blend", "mirror.show", "mirror.keep", "mirror.first_lit", "mirror.own_lit", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16", "mirror.even", "mirror.even2", "mirror.even4", "mirror.even8", "mirror.mix", "mirror.mix2", "mirror.mix4", "mirror.spread"};
+  constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.see", "mirror.mark", "mirror.light", "mirror.blend", "mirror.show", "mirror.keep", "mirror.first_lit", "mirror.own_lit", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16", "mirror.even", "mirror.even2", "mirror.even4", "mirror.even8", "mirror.mix", "mirror.mix2", "mirror.mix4", "mirror.spread", "mirror.settle", "mirror.settle2", "mirror.settle3"};
   const SlotRef kept = tells ? SlotRef::output(graph::Port::Main, 1) : SlotRef::own(Cells);  // a record hands its cells on
   for (const U pass : passes_of(tells, own)) {
     if (pass == WriteAddresses) f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}));
@@ -200,6 +200,9 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
         if (n.kind == kMirrorRays)
           for (U e = 0; e < n.inputs[Told].size(); ++e) p.uses.push_back({SlotRef::input(Told, std::int32_t(e)), Read, cs});
         break;
+      case SettleFirst: of(Tiles, Read, indirect), of(Rays, Read), of(Stops, Read), of(Marks, ReadWrite); break;
+      case SettleOwn: of(Own, Read, indirect), of(Stops, Read), of(Marks, ReadWrite); break;
+      case SettleMark: of(Tiles, Read, indirect), of(Stops, Read), of(Marks, ReadWrite); break;
       case Keep: of(News, Read, indirect), of(Marks, Read), of(Stops, Read), of(Own, ReadWrite), keeps(ReadWrite); break;
       case FirstLit: of(Tiles, Read, indirect), of(Rays, ReadWrite), keeps(Read), had(); break;
       case OwnLit: of(Own, Read, indirect), of(More, Write), keeps(Read), had(); break;
@@ -306,10 +309,10 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, tells ? kRay * q.first * places_all : 16, std::max<A>(tells ? kRay * q.own * own : (kPiece + 2 * kSays) * pieces_room(c) + (kApart + 2 * kShown) * own, 16), kOwnHead, sizeof(MirrorTable) + sizeof(A) * c.nodes[0]->inputs[Rows].size(), (tells ? 1 : 2) * kKept * places_all, kSide * places_all + (tells ? 0 : 4 * pixels), view.slots[view3d::raster_step::kMeshes], kTilesHead + 4 * ((A(grid.width) + 7) / 8) * ((A(grid.height) + 7) / 8), 16, 16, 16, 16};
   if (tells) {
     const A cells = cells_of(c, q);
-    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Stops] = kStop * kStops * std::max(q.first * places_all, q.own * own);
+    s.slots[Marks] = kCellsHead + 12 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Stops] = kStop * kStops * std::max(q.first * places_all, q.own * own);
   } else if (q.own != 0) {
     const A pieces = pieces_room(c), cells = cells_of(c, q);
-    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Cells] = kCell * cells, s.slots[Stops] = kStop * kStops * pieces;
+    s.slots[Marks] = kCellsHead + 12 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Cells] = kCell * cells, s.slots[Stops] = kStop * kStops * pieces;
   }
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (std::max(q.first * places_all, pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
@@ -470,14 +473,14 @@ void record(RecordContext& c, bool own) {
       std::memcpy(row.bytes.data() + sizeof to + k * sizeof at, &at, sizeof at);
     }
   }
-  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(More)), row.address, address(SlotRef::own(Means)), address(SlotRef::own(Sides)), address(SlotRef::own(Tiles)), pass >= Mix ? pass - Mix : pass >= Even ? pass - Even : pass >= Over ? pass - Over : 0};
+  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(More)), row.address, address(SlotRef::own(Means)), address(SlotRef::own(Sides)), address(SlotRef::own(Tiles)), pass >= SettleFirst ? pass - SettleFirst : pass >= Mix ? pass - Mix : pass >= Even ? pass - Even : pass >= Over ? pass - Over : 0};
   gpu::Pipeline* pipeline = pipelines[1 + (glass ? kEntries : 0) + entry_of(pass)];
   const Grid grid = places_of(c.width, c.height);
-  const auto of_list = [](U p) { return p == OwnRays || p == OwnLit || p == Join || p == See || p == Blend || p == Show || (p >= Even && p < Spread); };
+  const auto of_list = [](U p) { return p == OwnRays || p == SettleOwn || p == OwnLit || p == Join || p == See || p == Blend || p == Show || (p >= Even && p < Spread); };
   if (of_list(pass)) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
   else if (pass == Keep) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(News))].at(0), 0);
   else if (pass == Spread) e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
-  else if (pass != First && pass != Find) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Tiles))].at(0), pass == Light || pass == Mark ? 4 * kLit : 0);
+  else if (pass != First && pass != Find) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Tiles))].at(0), pass == Light || pass == Mark || pass == SettleMark ? 4 * kLit : 0);
   else e->dispatch(pipeline, &p, sizeof p, (grid.width + 7) / 8, (grid.height + 7) / 8);
   e->end();
 }
@@ -520,7 +523,7 @@ void add_members(Registry& r, bool worn) {
     x.fits = [worn](const FitContext& c) { return c.within(worn ? "surfaces without a package's shader" : "surfaces that wear a package's shader", c.nodes[0]->inputs[Materials].empty() == worn, 0); };
     x.pipelines = {addresses};
     for (const U glass : {1u, 2u})
-      for (const char* entry : {"csFirst", "csShare", "csList", "csOwn", "csJoin", "csTell", "csFind", "csSee", "csMark", "csLight", "csBlend", "csShow", "csKeep", "csFirstLit", "csOwnLit", "csOver", "csEven", "csMix", "csSpread"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("sky_mirror.") + entry});
+      for (const char* entry : {"csFirst", "csShare", "csList", "csOwn", "csJoin", "csTell", "csFind", "csSee", "csMark", "csLight", "csBlend", "csShow", "csKeep", "csFirstLit", "csOwnLit", "csOver", "csEven", "csMix", "csSettle", "csSpread"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("sky_mirror.") + entry});
     const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::mirror(), shaders::mirror_images()}, {shaders::mirror_glass(), shaders::mirror_glass_images()},
         {shaders::mirror_materials(), shaders::mirror_materials_images()}, {shaders::mirror_materials_glass(), shaders::mirror_materials_glass_images()}};
     view3d::images_step::with_images(x, pairs);
@@ -550,11 +553,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
       some = !materials.empty();
       return;
     }
-    const auto& m = d.material;
-    if (things == 1 && d.maps.empty() && m.metalness == 0) return;
-    // A map's own words, or a row's, are known on the GPU alone.
-    some = m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
-           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
+    some = things > 1 || !d.maps.empty() || d.material.metalness > 0;
   });
   if (!some) return std::nullopt;
   const auto of = [](const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; };
