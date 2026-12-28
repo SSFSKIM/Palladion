@@ -151,6 +151,17 @@ def test_words_of_a_lamp_that_lights_a_scene_are_refused_of_one_that_is_given(wo
         s.scene.to_wire()
 
 
+def test_how_large_a_lamp_is_is_a_number_that_moves() -> None:
+    lamp = P.Lamp((0, 0), radius=.2)
+    assert lamp.radius.base == .2 and P.Lamp((0, 0)).radius is None
+    lamp.radius = .3
+    assert lamp.radius.base == .3
+    with pytest.raises(ValueError, match="said once"):
+        P.Lamp((0, 0), radius=.2, soft=.1)
+    with pytest.raises(ValueError, match="angular_size="):
+        P.Lamp(direction=(1, 0, 0)).radius = .2
+
+
 def test_more_lamps_than_a_world_has_room_for() -> None:
     s = stage()
     s.scene.add(*(P.Lamp((k * .1, 0)).at_distance(9) for k in range(33)))

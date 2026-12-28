@@ -1340,6 +1340,40 @@ P.run(scene)
 - **`P.Lamp(sky=("#c9d6e6", "#8f9aa6"))`** is a grey day, one colour from above and one from the horizon; `sky="#26304e"` one for both. By ways it is an evening: `sky=[(P.UP, "#5a78b8"), (P.LEFT, "#ff9a5a")]`, mixed between them. It gives a figure a soft form without any other lamp, with or without a ground, and what stands on the ground, named by `casts=`, gets its dark foot.
 - Such light has no border: it brightens the shade, in the thing's own colour, and the light of the other lamps lies over it. So a sun stays the light that counts, wherever you name it, and `edge=` and `torn=` do nothing to a sky.
 
+### A lamp that lights a drawn world
+
+A room, a street or a wood of plain drawings that [stand at their distances](#grounds-to-stand-on-walls-a-door-that-opens) needs one line: `scene.add(lamp)`. It lights everything there from where it is, and what stands in its way throws its shadow:
+
+```python
+import palladion as P
+
+def cut(shape, color):
+    return shape.set_fill(color, 1).set_stroke(width=0)
+
+scene, ground = P.Scene(), P.Ground(below=1.6)
+floor = cut(P.Rectangle(width=16, height=40), "#a5835f").move_to((0, 20, 0)).lay_on(ground)
+wall = cut(P.Rectangle(width=16, height=6), "#c9b79a").set(form=P.Flat()).stand_on(ground, at=(0, 13))
+girl = P.VGroup(cut(P.Rectangle(width=.55, height=1.3), "#b8433f").move_to((0, .65, 0)), cut(P.Circle(.16), "#e3b08c").move_to((0, 1.45, 0))).stand_on(ground, at=(-1.1, 8))
+boy = girl.copy().stand_on(ground, at=(1.4, 10.5))
+bulb = cut(P.Circle(.09), "#ffe9b0").set(unlit=True).stand_on(ground, at=(0, 9), above=2.3)
+
+scene.add(floor, wall, boy, bulb, girl)
+scene.add(P.Lamp(bulb, color="#ffbf7c"), P.Lamp(direction=(-.5, .6, -.5), color="#6f8cff", strength=.5))
+scene.play(girl.animate.stand_on(ground, at=(1, 8)), scene.camera.animate.travel(2), run_time=4)
+P.run(scene)
+```
+
+- **Draw everything as it looks by day, in its own plain colours,** and paint no light, no shade and no shadow into it. At `strength=1` a thing looks as it is painted where the lamp lights it fully; 2 is twice the light, and what gets brighter than white glows.
+- **What no lamp reaches** keeps a little of its colour, about a third: `P.Scene(fill_light=.1)` for a dark night, `.6` for a grey day, 0 for black.
+- **A wall says that it is one,** `wall.set(form=P.Flat())`: it is bright where the light falls on it straight and fades to its sides. What lies on a floor or a table is flat by itself. Everything else is taken as the picture of something round, a person, a tree: a lamp behind it leaves it dark, one beside it lights it by half.
+- **What shines itself is `unlit=True`**: the bulb, a flame, a screen, the sky in a window, `moon.set(unlit=True)`. It keeps its colours and throws no shadow, so a flame doesn't stand in its own light.
+- **Where it burns:** at a thing that stands there, `P.Lamp(bulb)`, and goes with it; or `lamp.stand_on(ground, at=(3, 12), above=2.4)`, `lamp.at_distance(12)`. One far away needs only its `direction=`.
+- **`reach=`** is how far from it its light is half as strong; by itself that is as far as the middle of what the camera first sees. A candle has a small one.
+- **Shadows are soft by the lamp's size,** and softer the farther they fall: that of the bulb it burns at, or `radius=.3`; a far one's `angular_size=`. `casts_shadows=False` has none, for a second light that only helps.
+- **For some things only:** `P.Lamp(bulb, only=[girl, boy])`, `exclude=floor`. What a lamp doesn't light stands in nobody's way there.
+- **A title is not lit,** nor is anything flat without a distance. A drawing with [a light of its own](#light-on-a-drawing), `girl.set_light(lamp)`, keeps that: with form, marks and an edge in the lamp's colour, in the room that the same lamp lights.
+- A drawing is as thin as paper: a lamp straight above it or beside it in its own plane throws no shadow of it.
+
 ### Light among things that stand in the world
 
 A floor lies [under the camera](#grounds-to-stand-on-walls-a-door-that-opens), people stand on it at their distances, and the camera travels through. The words are the same, and light goes by where each of them is:
