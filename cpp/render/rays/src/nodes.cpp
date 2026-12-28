@@ -698,10 +698,12 @@ struct LayoutPush {
   U count, child;
   float below[12];
   U vertices, corners, first, end;
+  U steps, pad[3];
 };
 struct Push {
   A layout, points, forms, to;
   U vertices, first, form_words, end;
+  U masks, bit;
 };
 static_assert(layout::gLayout::size == sizeof(LayoutPush) && layout::gLayout::offset::below0 == offsetof(LayoutPush, below) &&
               layout::gLayout::offset::vertices == offsetof(LayoutPush, vertices));
@@ -747,7 +749,7 @@ void layout_record(RecordContext& c) {
   auto* e = c.open();
   if (!e) return;
   LayoutPush p{e->address(c.uses[0][0]), pin.address + (m ? m->index_offset : 0), e->address(c.uses[1][0]),
-               f.count, f.child, {}, f.vertices, f.triangles * 3, U(c.chunk.begin), U(c.chunk.end)};
+               f.count, f.child, {}, f.vertices, f.triangles * 3, U(c.chunk.begin), U(c.chunk.end), f.row_steps, {}};
   std::ranges::copy(f.below, p.below);
   launch(*e, c.pipelines[0], p, p.end - p.first);
   e->end();
@@ -764,12 +766,12 @@ struct Way {
 Way way(const gpu::Device* device, const Field& f, const Node& n) {
   Way w;
   w.refit = !n.inputs[3].empty();
-  w.steps = moment_steps(w.refit ? f.posed.layout.steps : 1, n.params[2].u);
+  w.steps = moment_steps(w.refit ? f.steps() : 1, n.params[2].u);
   gpu::TriangleDesc t;
   t.vertices = f.count * f.vertices, t.triangles = f.count * f.triangles;
   t.stride = 12, t.opaque = n.params[1].u != 0;
   w.desc.triangles.push_back(t);
-  w.desc.refit = w.desc.fastBuild = !f.rigid;
+  w.desc.refit = w.desc.fastBuild = f.changes();
   const auto z = measured(device, w.desc);
   w.positions = up(12ull * t.vertices, 16), w.structure = up(z.structure, 256);
   w.scratch = up(std::max<A>(256, w.refit ? z.refit : z.build), 256);
@@ -821,8 +823,11 @@ void record(RecordContext& c) {
     const A forms = formed ? e->address(at(3)) + 4ull * f.forms : 0;
     if (points)
       for (U k = 0; k < w.steps.size(); ++k) {
-        const Push p{e->address(at(0)), points + f.posed.layout.vertices_at(w.steps[k]), forms, e->address(at(1)) + k * w.positions,
-                     f.vertices, U(c.chunk.begin), formed ? U(f.posed.layout.bytes() / 4) : 0, U(c.chunk.end)};
+        const U step = f.posed.layout.steps > 1 ? w.steps[k] : 0;
+        const bool masked = w.refit && f.row_steps > 1;
+        const Push p{e->address(at(0)), points + f.posed.layout.vertices_at(step), forms, e->address(at(1)) + k * w.positions,
+                     f.vertices, U(c.chunk.begin), formed ? U(f.posed.layout.bytes() / 4) : 0, U(c.chunk.end),
+                     masked ? 12 * f.count : 0, masked ? 1u << w.steps[k] : 0};
         launch(*e, c.pipelines[0], p, p.end - p.first);
       }
   } else {

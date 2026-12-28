@@ -33,6 +33,24 @@ TEST(FormsFrames, AFieldIsOneStructureButAFlightIsInstances) {
   }
 }
 
+TEST(FormsFrames, VisibilityChangesWhileTheShutterIsOpen) {
+  Film f;
+  const auto scene = f.open({.changes = true});
+  ASSERT_TRUE(scene);
+  scene::Worker worker(scene);
+  ir::Diagnostics said;
+  const auto d = worker.describe(1, {8, 360}, said);
+  ASSERT_TRUE(d && !said.has_errors()) << eval::test::messages(said);
+  const auto casters = rays::Casters::of(d, 8);
+  ASSERT_TRUE(casters);
+  std::size_t changes = 0;
+  d->scene3->each_draw([&](auto, const scene::Draw3& draw) {
+    if (draw.copied && draw.copied->places->steps > 1) ++changes;
+  });
+  ASSERT_EQ(changes, 2);
+  EXPECT_EQ(casters->instances, 17);
+}
+
 struct How {
   std::uint32_t steps;
   bool film;

@@ -91,7 +91,7 @@ inline constexpr char kSheetRays[] = "engine.sheet_rays";
 inline constexpr char kPosedRays[] = "engine.posed_rays";
 inline constexpr char kRestRays[] = "engine.rest_rays";
 inline constexpr char kFieldLayout[] = "engine.field_layout";
-inline constexpr char kFieldForm[] = "rays.field.v1";  // 12 floats per row, then 3 indices per triangle of the field
+inline constexpr char kFieldForm[] = "rays.field.v1";  // matrices, optional visibility masks, indices (Field)
 inline constexpr char kFieldRays[] = "engine.field_rays";
 inline constexpr char kSceneRays[] = "engine.scene_rays";
 inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
@@ -174,7 +174,10 @@ struct Field {
   std::uint32_t count = 0, child = 0, vertices = 0, triangles = 0, forms = 0;  // forms: first word, if any
   bool rigid = false;
   Posed posed;
-  std::uint64_t indices() const { return 48ull * count; }
+  std::uint32_t row_steps = 1;  // for several, the matrices are followed by one visibility mask per row
+  std::uint32_t steps() const { return std::max(row_steps, posed.layout.steps); }
+  bool changes() const { return !rigid || row_steps > 1; }
+  std::uint64_t indices() const { return (row_steps > 1 ? 52ull : 48ull) * count; }
 };
 
 /// What casts in a frame, from its description alone.

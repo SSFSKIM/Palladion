@@ -168,6 +168,8 @@ struct Film : eval::test::Rows {
           for (std::uint32_t r = 0; r < kRows; ++r) child.push_back((r + frame) % 4 == 0 ? 2 : (r + frame) % 2);
           samples(of, {child});
         }
+        // One change within the shutter of the second frame, as well as between frames.
+        along(of, min(1.5 * b.time(), b.constant(3. / 24)));
       } else constants(of, "which", Kind::Whole, 1, which);
       S::CopiesT c;
       c.table = of, c.place = 0, c.turn = 1, c.size = 2, c.which = 5;

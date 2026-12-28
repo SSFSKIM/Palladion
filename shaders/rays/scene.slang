@@ -116,6 +116,7 @@ struct FieldLayoutPush {
     uint count, child;
     float4 below0, below1, below2;
     uint vertices, corners, first, end;
+    uint steps, pad0, pad1, pad2;
 };
 [[vk::push_constant]] ConstantBuffer<FieldLayoutPush> gLayout;
 
@@ -124,17 +125,31 @@ struct FieldLayoutPush {
 void csFieldLayout(uint3 id: SV_DispatchThreadID) {
     const uint i = gLayout.first + id.y * (32768u * 64u) + id.x;
     if (i >= gLayout.end) return;
-    gLayout.to[12u * gLayout.count + i] = gLayout.indices[i % gLayout.corners] + i / gLayout.corners * gLayout.vertices;
-    if (i >= gLayout.count) return;
+    const uint rows = gLayout.count, steps = gLayout.steps;
+    gLayout.to[(steps > 1u ? 13u : 12u) * rows + i] = gLayout.indices[i % gLayout.corners] + i / gLayout.corners * gLayout.vertices;
+    if (i >= rows) return;
+    // The row stays put but may show a different child or none. A hidden row's matrix can be zero:
+    // take it from a step where the row is visible. Collapse only the steps where it isn't.
+    uint shown = 0u, row = i;
+    for (uint s = 0; s < steps; ++s) {
+        const uint at = s * rows + i;
+        if (gLayout.rows[12u * rows * steps + at] == gLayout.child) {
+            shown |= 1u << s;
+            row = at;
+        }
+    }
+    if (steps > 1u) gLayout.to[12u * rows + i] = shown;
     Matrix m, below;
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
-        m[k] = asfloat(gLayout.rows[12u * i + k]);
-        m[4 + k] = asfloat(gLayout.rows[12u * i + 4 + k]);
-        m[8 + k] = asfloat(gLayout.rows[12u * i + 8 + k]);
-        below[k] = gLayout.below0[k], below[4 + k] = gLayout.below1[k], below[8 + k] = gLayout.below2[k];
+        m[k] = asfloat(gLayout.rows[12u * row + k]);
+        m[4 + k] = asfloat(gLayout.rows[12u * row + 4 + k]);
+        m[8 + k] = asfloat(gLayout.rows[12u * row + 8 + k]);
+        below[k] = gLayout.below0[k];
+        below[4 + k] = gLayout.below1[k];
+        below[8 + k] = gLayout.below2[k];
     }
     m = through(m, below);
-    const bool casts = gLayout.rows[12u * gLayout.count + i] == gLayout.child && thick(m);
+    const bool casts = shown != 0u && thick(m);
     [ForceUnroll] for (uint k = 0; k < 12; ++k)
         gLayout.to[12u * i + k] = casts || k % 4u == 3u ? asuint(m[k]) : 0u;
 }
@@ -145,6 +160,7 @@ struct FieldPush {
     [MayBeNull] uint* forms;
     float* to;
     uint vertices, first, formWords, end;
+    uint masks, bit;
 };
 [[vk::push_constant]] ConstantBuffer<FieldPush> gField;
 
@@ -156,7 +172,9 @@ void csField(uint3 id: SV_DispatchThreadID) {
     const uint row = i / gField.vertices, vertex = i % gField.vertices;
     const uint form = gField.formWords == 0u ? 0u : gField.forms[row] & 0x0FFFFFFFu;
     float* v = gField.points + form * gField.formWords + 6u * vertex;
-    const float4 p = float4(v[0], v[1], v[2], 1.0);
+    float4 p = float4(v[0], v[1], v[2], 1.0);
+    if (gField.masks != 0u && (((uint*)gField.layout)[gField.masks + row] & gField.bit) == 0u)
+        p.xyz = 0.0;
     [ForceUnroll] for (uint r = 0; r < 3; ++r) gField.to[3u * i + r] = dot(gField.layout[3u * row + r], p);
 }
 

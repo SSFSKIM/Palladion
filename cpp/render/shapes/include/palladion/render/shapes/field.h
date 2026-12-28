@@ -29,17 +29,18 @@ inline bool field(const scene::Draw3& d) {
   if (!d.copied || d.kind == scene::Draw3::Kind::Kernel) return false;
   const auto& c = *d.copied;
   const auto& w = *c.places;
-  if (w.steps != 1 || c.below.size() != 1 || !d.cut_by.empty() || !d.marks.empty()) return false;
+  if (w.steps > 32 || c.below.size() != 1 || !d.cut_by.empty() || !d.marks.empty()) return false;
   const bool mesh = d.kind == scene::Draw3::Kind::Mesh;
   if (!mesh && (!posed(d) || !rests(*d.shape))) return false;
+  if (!mesh && w.steps > 1 && steps_of(*d.shape) > 1 && w.steps != steps_of(*d.shape)) return false;
   const std::uint64_t rows = w.tables->table(w.ask->table)->rows(), triangles = mesh ? c.triangles : d.shape->triangles;
   const std::uint64_t forms = mesh ? 1 : scene::forms_of(*d.shape);
   if (rows < 32 || triangles > 256 || rows * triangles < 4096 || (rows > 256 * forms && triangles > 32)) return false;
   // Bound the additional arrays, including all eight moments: indices once, a transform per row,
   // and the positions for the build at rest and each refit. Device-specific structure sizes are charged by the graph.
   const std::uint64_t vertices = mesh ? c.vertices : d.shape->vertices;
-  const std::uint64_t poses = mesh ? 1 : 1 + std::min(8u, steps_of(*d.shape));
-  if (rows * triangles > (1u << 20) || rows * (48 + triangles * 12 + vertices * poses * 12) > (128u << 20)) return false;
+  const std::uint64_t poses = mesh && w.steps == 1 ? 1 : 1 + std::min(8u, std::max(w.steps, mesh ? 1u : steps_of(*d.shape)));
+  if (rows * triangles > (1u << 20) || rows * ((w.steps == 1 ? 48 : 52) + triangles * 12 + vertices * poses * 12) > (128u << 20)) return false;
   // The image filter needs a copy's scale at the hit. On a posed surface its area comes with the shape;
   // the row's size column, if any, has to be readable as it lies. Plain meshes ask about the two edges instead.
   if (std::ranges::any_of(d.maps, [&](const auto& m) { return scene::lets_light(d, m); })) {

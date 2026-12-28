@@ -260,7 +260,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = solid(draw);
     if (!mesh && !has_triangles(draw)) continue;
     const bool field = shapes::field(draw);
-    const std::uint32_t of_leaves = std::max(1u, shape_steps(draw));
+    const std::uint32_t of_leaves = std::max(field ? draw.copied->places->steps : 1u, shape_steps(draw));
     std::vector<std::uint32_t> at;  // a surface's steps, in the order of its structures
     std::uint32_t first = ~0u;      // its first structure, named once an instance is
     const auto name = [&] {
@@ -301,13 +301,13 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         const auto& c = *draw.copied;
         auto f = std::make_shared<Field>();
         f->mesh = mesh ? draw.mesh : draw.shape->mesh;
-        f->rigid = mesh, f->rows = c.places->hash;
+        f->rigid = mesh, f->rows = c.places->hash, f->row_steps = c.places->steps;
         f->count = rows::layout_of(*c.places).rows, f->child = c.child;
         f->vertices = mesh ? c.vertices : draw.shape->vertices, f->triangles = mesh ? c.triangles : draw.shape->triangles;
         rows_of(c.below.front(), f->below);
         if (!mesh) f->posed = part.posed.front();
         if (const auto* forms = shapes::words_of(table, i)) f->forms = std::uint32_t(forms->first);
-        f->layout = scene::Encoder("palladion.rays.field.layout.v1").hash(f->mesh).u32(mesh).u32(f->count).u32(f->child)
+        f->layout = scene::Encoder("palladion.rays.field.layout.v1").hash(f->mesh).u32(mesh).u32(f->row_steps).u32(f->count).u32(f->child)
                         .u32(f->vertices).u32(f->triangles).raw(f->below, sizeof f->below).done();
         f->hash = scene::Encoder("palladion.rays.field.v1").hash(f->layout).hash(part.meshes).u32(f->forms).done();
         part.field = std::move(f);
@@ -319,13 +319,13 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       } else {
         first = std::uint32_t(out->structures.size());
       }
-      const std::uint64_t count = mesh ? 1 : at.size() * std::uint64_t(field || part.posed.empty() ? 1 : part.posed[0].forms);
+      const std::uint64_t count = field ? at.size() : mesh ? 1 : at.size() * std::uint64_t(part.posed.empty() ? 1 : part.posed[0].forms);
       if (out->structures.size() + count > (1u << 24)) throw std::length_error("rays: more structures than an instance's 24 bits name");
       for (std::uint32_t k = 0; k < count; ++k) out->structures.push_back({std::uint32_t(out->parts.size()), k});
       part.structures = std::uint32_t(count);
       out->parts.push_back(std::move(part));
     };
-    if (!mesh) at = moment_steps(of_leaves, moments);
+    if (!mesh || field) at = moment_steps(of_leaves, moments);
     if (draw.copied && !field) {
       const scene::Copied& c = *draw.copied;
       const rows::Layout l = rows::layout_of(*c.places);
@@ -540,13 +540,14 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
         return Input::of(b.add(kFieldRays, {Value::of(hash), Value::boolean(p.opaque), Value::u32(moments)},
                                {layout, std::move(points), std::move(forms), std::move(rest)}));
       };
-      if (f->rigid) parts.push_back(build(f->layout, 1, {}, {}, {}));
-      else {
-        const Input rest = build(f->layout, 1, {Input::of(b.add(shapes::kKind, {Value::of(p.rests.front())}))}, {}, {});
-        std::vector<Input> forms;
+      std::vector<Input> points, now, forms;
+      if (!f->rigid) {
+        points.push_back(Input::of(b.add(shapes::kKind, {Value::of(p.rests.front())})));
+        now.push_back(evaluated.at(p.evaluated));
         if (f->posed.forms > 1) forms = forms_table(b, *c.description->scene3);
-        parts.push_back(build(f->hash, c.moments, {evaluated.at(p.evaluated)}, std::move(forms), {rest}));
       }
+      const Input rest = build(f->layout, 1, std::move(points), {}, {});
+      parts.push_back(f->changes() ? build(f->hash, c.moments, std::move(now), std::move(forms), {rest}) : rest);
     } else if (!p.posed.empty()) {
       std::vector<Input> rest, points;
       for (const ir::Hash& at : n.rest.points) points.push_back(Input::of(b.add(shapes::kKind, {Value::of(at)})));
