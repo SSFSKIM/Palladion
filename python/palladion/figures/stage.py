@@ -25,7 +25,7 @@ from palladion.mobject.handle import is_view
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
-from palladion.rig import breath, feels, holding, looks
+from palladion.rig import breath, feels, holding, looks, people
 from palladion.rig.holding import Hands
 from palladion.rig.misses import LATER, SEEN, ReachWarning
 from palladion.rig.pose import Pose, Way
@@ -1189,14 +1189,19 @@ class Figure(Hands, Posable, SpaceHandle):
                     raise ValueError(f"{hand}: at {t:g} s it gives, and it has nothing: have it take a thing first, `\"holds\": cup`")
                 self._out_to[hand, t] = to.of.figure if isinstance(to.of, Part) else to.of
                 with self._as_at(t):
-                    says |= {(hand, ("on", Goal(self._between(hand, to, has[hand], by, t), hand))): 1.0}
+                    says |= {(hand, ("on", Goal(self._between(hand, to, has[hand], by, t, self._borne(plain, t)), hand))): 1.0}
 
-    def _between(self, hand: str, to: Follows, of, by, t: float) -> tuple:
-        """Where a hand holds a thing out to somebody at a second of the act, in the scene, as both then stand: half-way from shoulder to shoulder, no farther than this one reaches and where the other one's elbow is still bent, before the two where they stand side by side, a hand's
-        length and more under their shoulders, below both faces, and over what stands there. (CMU's recordings 22_13 and 23_13: 1.25 m from hips to hips, the one who gives reaches out by .97 of an arm, the other by .6 to .7.)"""
+    def _borne(self, plain, t: float):
+        """How its rig stands by a second of the act but for its hands and its looks: as at this line of the script, with what the poses until then say of its hips, its chest and its head."""
+        says = {c: v for u in sorted(plain) if u <= t for c, v in plain[u].items() if isinstance(c[1], str) and c[0] not in (*self._controls.hands, *self.plain.chains)}
+        return self._state_there(False, says) if says else self._state_now()
+
+    def _between(self, hand: str, to: Follows, of, by, t: float, S) -> tuple:
+        """Where a hand, of a figure whose rig stands as `S`, holds a thing out to somebody at a second of the act, in the scene, as both then stand: so far from either that this one's arm is stretched and the other one's elbow is bent, as
+        `people.PASSES` has it. The nearer they stand, the lower that is under their shoulders, and before the two where they stand side by side; but no lower than elbows, so of two who stand close both bend theirs. Below both faces, and over what stands there."""
         who = getattr(to.of, "figure", to.of)
         A, b = self._stands_at()
-        S, size = self._state_now(), float(np.linalg.norm(A[:, 0]))
+        size = float(np.linalg.norm(A[:, 0]))
         by = A @ np.asarray(by, float)  # as of every place a hand is put to
         goes = lambda f, A: T.unit((A @ (0.0, -1.0, 0.0) * (1, 1, 0))[None])[0]  # noqa: E731  the way that it faces
         if hand in self.plain.chains:
@@ -1213,7 +1218,7 @@ class Figure(Hands, Posable, SpaceHandle):
             if arms_:
                 shoulders = [W @ a[0] + c for a in arms_]
                 k = int(np.argmin([np.linalg.norm(p - mine) for p in shoulders]))
-                theirs, reach = .7 * shoulders[k] + .3 * shoulders[1 - k] if len(shoulders) > 1 else shoulders[k], s * (arms_[k][1] + arms_[k][2])
+                theirs, reach = .5 * (shoulders[k] + shoulders[1 - k]) if len(shoulders) > 1 else shoulders[k], s * (arms_[k][1] + arms_[k][2])
         if self.plain._room is not None:
             last, middle, half = self.plain._room
             faces.append(float((A @ self.plain._goes(S, last, middle)[0] + b)[2]) - size * float(min(half)))
@@ -1230,13 +1235,15 @@ class Figure(Hands, Posable, SpaceHandle):
             before = goes(self, A) + goes(who, W)
             before = before - before @ way * way  # before the two of them, as much as they stand side by side
             much = min(float(np.linalg.norm(before)) / 2, 1.0)
-            along = float(np.clip(max(.5 * far, far - .8 * reach), .3 * min(long, far), 1.12 * long))  # an arm and its palm, and the other's bent and with its own
-            if (short := far - 1.12 * long - .95 * reach) > 0 and reach:  # further apart than two arms are long: each of them comes half of the rest
-                along += short / 2
+            out, comes, most = ((c + PALM) * n for c, n in ((people.PASSES["gives"], long), (sum(people.PASSES["takes"]) / 2, reach), (.95, reach)))
+            if (short := far - out - most) > 0:  # further apart than two arms are long: each of them comes half of the rest
                 if short > .3 * long:
                     warnings.warn(ReachWarning(f"{self._itself!r} holds something out at {t:g} s to one who stands {short:.2g} further off than both their arms reach, so both bend far for it: have them stand that much nearer"), stacklevel=2)
-            p = mine + along * way + .42 * min(long, reach) * much * before / max(float(np.linalg.norm(before)), 1e-9)
-            p[2] = .35 * (mine[2] - .30 * long) + .65 * (theirs[2] - .30 * reach) if hand not in self.plain.chains else theirs[2] - .30 * reach
+            along, off = _apart_by(far, out, comes, LOW * min(long, reach))
+            along = max(along, far - most) + max(short, 0.0) / 2
+            aside = off * much * before / max(float(np.linalg.norm(before)), 1e-9)
+            p = mine + along * way + aside
+            p[2] = mine[2] + (theirs[2] - mine[2]) * min(along / max(far, 1e-9), 1.0) - max(off * (1 - .4 * much), .2 * min(long, reach)) if hand not in self.plain.chains else theirs[2] - .30 * reach
         tris = skin.of(of.thing())
         half = .06 * long if tris is None else float(np.linalg.norm(np.ptp(tris.reshape(-1, 3), 0))) / 2
         p[2] = min([p[2], *(low - half for low in faces if low > mine[2] - long)])
@@ -2328,8 +2335,8 @@ class Figure(Hands, Posable, SpaceHandle):
         """How its rig stands at this line of the script, unrest and breath apart."""
         return once((id(self), "rig", still), lambda: self._state_there(still))
 
-    def _state_there(self, still):
-        values = {c: v for c, v in self._starts([]).items() if c[0] != "holds" and not (still and c[0] == "gaze")}
+    def _state_there(self, still, more=None):
+        values = {c: v for c, v in {**self._starts([]), **(more or {})}.items() if c[0] != "holds" and not (still and c[0] == "gaze")}
         if still is True:  # where two are joined goes by where they are but for that
             values = {c: v for c, v in values.items() if not (isinstance(c[1], tuple) and len(c[1]) > 1 and isinstance(c[1][1], Goal) and isinstance(c[1][1].at, Meets))}
         _looks_ahead(values)
@@ -2621,6 +2628,26 @@ class Figure(Hands, Posable, SpaceHandle):
         self.rig.program = program
         self.rig.values = {i: by[n] for i, n in enumerate(asks)}
         self.rig.readings = tuple((n, count, tuple(sorted(waits))) for n, count, waits in readings)
+
+
+#: From a wrist to the middle of what the hand has, by the length of its arm, and how far under their shoulders two hand each other a thing at the most.
+PALM, LOW = .20, .60
+
+
+def _apart_by(far: float, a: float, b: float, low: float) -> tuple[float, float]:
+    """Of two that are `far` apart, a place that is `a` from the one and `b` from the other: how far along the way between them it is and how far off that. Where that would be further off than `low`, the place that is so far off and
+    whose ways to them go as `a` to `b`; where they are further apart than both, one on the way, `a` along it."""
+    if far >= a + b:
+        return a, 0.0
+    along = (far * far + a * a - b * b) / (2 * max(far, 1e-9))
+    off = math.sqrt(max(a * a - along * along, 0.0)) if along < a else math.inf
+    if off <= low:
+        return along, off
+    k = (a / b) ** 2  # along ** 2 + low ** 2 = k * ((far - along) ** 2 + low ** 2)
+    if abs(k - 1) < 1e-6:
+        return far / 2, low
+    root = max((k * far) ** 2 - (k - 1) * (k * far * far + (k - 1) * low * low), 0.0)
+    return (k * far - math.sqrt(root)) / (k - 1), low
 
 
 #: How far in to its body the fingers point of a hand that goes round a limb, for one length straight on from its shoulder.

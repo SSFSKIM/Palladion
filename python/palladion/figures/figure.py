@@ -105,9 +105,9 @@ START = {"head": -.21, "chest": -.13, "hips": -.06, "shoulders": .34, "knees": .
 #: is not much further than that, from where on and within how many, and so of what lies straight ahead, for which the trunk comes along by itself (`COMES_ALONG`), and not on a table below; how much it leans for each length of the trunk
 #: that it lacks ahead and below, how far at most, in radians, how much of that the hips take, how far the hips go down and how far they go over the feet or back, in lengths of a leg.
 BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = (1.06, .20, 1.30, .35, .12), (.80, .72), 1.45, .52, .76, .20
-#: From how far away on, by its arm's length from the shoulder to the wrist, the trunk comes along with a hand that the arm still reaches, how much further on with one ahead of it, within how much more; and what of that is a bow, and how much more it turns with that shoulder. People
-#: stretch the arm out first: 135 arms in CMU's recordings of people who stand and reach ahead have the shoulder where it was up to .9, then ahead by .04, .15 and .28 at .95, 1.05 and 1.15, and the chest turned by 6, 18 and 24 degrees and bowed by 0, 5 and 13.
-COMES_ALONG, BOWS_ALONG, TURNS_ALONG = (.78, .21, .07), .75, (.42, .12)
+#: From how far away on, by its arm's length from the shoulder as it hangs to the wrist, the trunk comes along with a hand that the arm still reaches, and within how much more; and what of that is a bow, and how much more it turns with that shoulder. People
+#: stretch the arm out first, whichever way it goes (`rig.people.REACHES`).
+COMES_ALONG, BOWS_ALONG, TURNS_ALONG = (.97, .07), .75, (.42, .12)
 #: How far a heel comes up for that, in radians: as one stretches up, and as one squats, from what share of a leg on.
 TIPTOE, SQUATS_ON = .85, (.55, .22)
 #: From what share of its length on an arm that is told to go further goes there less and less, and how much longer than it is it gets.
@@ -857,9 +857,8 @@ class Figure:
             to = to / np.where(np.abs(total) > 1e-6, total, 1.0)[:, None]
             palm = .2 * (1.0 - np.clip(np.asarray(values.get((limb, ("with", "wrist")), 0.0), float), 0.0, 1.0))  # what the hand is longer than the wrist
             size = np.sqrt((to * to).sum(-1) + 1e-9) / long
-            before = np.maximum(-np.einsum("nij,ni->nj", B, to + 0.0 * hangs)[:, 1] / (size * long), 0.0)  # how much it lies ahead
-            far = size - COMES_ALONG[0] - (COMES_ALONG[1] + palm) * before
-            after = .5 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + COMES_ALONG[2] ** 2))
+            far = size - COMES_ALONG[0] - palm
+            after = .5 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + COMES_ALONG[1] ** 2))
             after = (after / np.sqrt(1 + (after / (.45 * long)) ** 2))[:, None] * T.unit(to + 1e-9 * hangs)
             by = after + GOES * long * goes
             went = went + by

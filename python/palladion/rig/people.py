@@ -11,9 +11,9 @@ import numpy as np
 
 from palladion import expr as X
 
-#: Who stands and puts a hand to what is ahead of the shoulder, so many lengths of the arm away: how far the shoulder comes ahead with it, in arms, and how far the chest turns with that shoulder and bows, in degrees.
-#: The middle of 135 arms, 40,000 moments. The arm stretches out first.
-REACHES = ((.0, .0, 0, 0), (.90, .0, 2, 0), (.95, .04, 6, 0), (1.05, .15, 18, 5), (1.15, .28, 24, 13))
+#: Who stands and puts a hand somewhere between the hips and the face, ahead, across or out, so many lengths of the arm from where the shoulder is while the arm hangs: how far the shoulder comes ahead with it, in arms, and how far
+#: the chest turns with that shoulder and bows, in degrees. The middle of 135 arms, 40,000 moments. The arm stretches out first, to .95 and more, whichever way it goes.
+REACHES = ((.0, .0, 0, 0), (.90, .01, 2, 0), (1.0, .05, 8, 1), (1.05, .08, 11, 2), (1.10, .14, 15, 5), (1.15, .19, 23, 8), (1.25, .29, 27, 14))
 #: Who stands and looks aside by so many degrees, as the head is turned from the feet: how far the chest is round and how far the hips. Of 20,000 moments. No head is more than some 57 round on its chest.
 LOOKS = ((0, 0, 0), (60, 13, 6), (90, 35, 15))
 #: Who hits with a hammer, one blow after the other: how long it goes up, how long it is at the top, how long it goes down and how long it rests on what it hit, in seconds, from the least to the most; and how far the head goes up and
