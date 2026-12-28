@@ -102,6 +102,13 @@ def test_a_chain_goes_from_words_to_a_thing_with_two_approvals(env):
     assert tree(lock) == before and len(env.calls()) == 4
 
 
+def test_a_run_that_was_cut_short_goes_on_to_all_the_takes(env):
+    m, lock = env.checkout("a", manifest(*chain(takes=3)))
+    assert env.materialize(m, lock, faults="journal:after-write=kill").returncode == -9 and len(env.calls()) == 1
+    env.materialize(m, lock)
+    assert len(set(candidates(env, "people/nurse/picture"))) == 3 == len(env.calls())
+
+
 def test_a_take_that_was_not_picked_can_be_picked_later_without_a_call(env):
     m, lock = env.checkout("a", manifest(*chain(takes=2)))
     env.materialize(m, lock)
