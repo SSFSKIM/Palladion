@@ -32,13 +32,13 @@ constexpr U kSolid = lit_step::FrontAround + 1;  // the port after lit_step's
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlots = kLayer + 1;
 // And where some see-through surfaces may part (ShutterData::parts), for apart.slang: the draws' motions with a bit for each that is shown as it is; the
-// fragments' own ways, where some have one; the pool's counter with the tiles that are kept, as they begin and as the host reads the first.
-enum Apart : U { Motions = kSlots, Ways, KeptAtFirst, Kept, KeptReport, kAll };
+// fragments' own ways, where some have one; the pool's counter, as it begins and as the host reads it; and the tiles that are kept (tile_list.slang, one class).
+enum Apart : U { Motions = kSlots, Ways, KeptAtFirst, Kept, KeptReport, KeptTiles, kAll };
 constexpr U kKeptWords = 7;  // the capacity, after glass_step's: words of the pool
-constexpr Address kKeptHead = sizeof(gpu::BumpCounterWords) + regions::tile_list::bytes(1, 0);
+constexpr Address kKeptHead = sizeof(gpu::BumpCounterWords);
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
-enum Pass : U { Addresses, ClearHeads, InitPools, ClearTiles, ClearLight, ClearLayer, Build, InitKept, Parting, Keep, ReportKept, Route, Arguments, Layer, Resolve, Report, kPasses };
-constexpr const char* kNames[] = {"addresses", "clear.heads", "pools", "clear.tiles", "clear.light", "clear", "build", "kept", "apart", "keep", "report.kept", "route", "arguments", "layer", "lists", "report"};
+enum Pass : U { Addresses, ClearHeads, InitPools, ClearTiles, ClearLight, ClearLayer, Build, InitKept, ClearKept, Parting, Keep, ReportKept, Route, Arguments, Layer, Resolve, Report, kPasses };
+constexpr const char* kNames[] = {"addresses", "clear.heads", "pools", "clear.tiles", "clear.light", "clear", "build", "kept", "clear.kept", "apart", "keep", "report.kept", "route", "arguments", "layer", "lists", "report"};
 enum Pipeline : U { CsAddresses, CsRoute, CsRefs, CsApart, CsKeep, GlassStep, FsWays = GlassStep + glass_step::kPipelines };
 
 // resolve.slang's GlassLayer.
@@ -53,10 +53,9 @@ static_assert(sizeof(GlassLayer) == 112);
 
 // apart.slang's.
 struct ApartPush {
-  Address draws, shown, heads, nodes, ways, own, kept, pool;
+  Address draws, shown, heads, nodes, ways, own, kept, pool, tiles;
   U width, height;
   float scale, tolerance, limit, range;
-  U pad[2] = {};
 };
 static_assert(sizeof(ApartPush) == shaders::push::view_apart::g::size);
 // through_ways.slang's.
@@ -115,12 +114,14 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         return p;
       }
       case InitKept: return {"", gpu::PassKind::Copy, 0, Axis::None, {own(KeptAtFirst, Read, copy), own(Kept, Write, copy)}, {}, {}};
+      case ClearKept: return {"", gpu::PassKind::Fill, 0, Axis::None, {own(KeptTiles, Write, copy)}, {}, {}};
       case ReportKept: return {"", gpu::PassKind::Copy, 0, Axis::None, {own(Kept, Read, copy), own(KeptReport, Write, copy)}, {}, {}};
       case Parting:
       case Keep: {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None,
-                       {own(Kept, ReadWrite, which == Parting ? cs : cs | gpu::kStageIndirect), own(Motions, Read, cs), own(kOwn(glass_step::Heads), Read, cs), own(kOwn(glass_step::Nodes), Read, cs), own(Ways, Read, cs),
+                       {own(KeptTiles, which == Parting ? ReadWrite : Read, which == Parting ? cs : cs | gpu::kStageIndirect), own(Motions, Read, cs), own(kOwn(glass_step::Heads), Read, cs), own(kOwn(glass_step::Nodes), Read, cs), own(Ways, Read, cs),
                         {out(GlassTiles), ReadWrite, cs}}, {}, {}};
+        if (which == Keep) p.uses.push_back(own(Kept, ReadWrite, cs));
         p.cost = Cost{fixed, {}, {{"pixels", Cost::Fs::fs(which == Parting ? 100'000 : 50'000)}}};
         return p;
       }
@@ -250,11 +251,11 @@ Sizes sizes(const SizeContext& c) {
   }
   const ShutterData& data = shutter_of(c.frame);
   const U view = view_of(c.frame, c.nodes.front()->params[2].u);
-  if (!data.parts) s.absent.insert(s.absent.end(), {Motions, Ways, KeptAtFirst, Kept, KeptReport});
+  if (!data.parts) s.absent.insert(s.absent.end(), {Motions, Ways, KeptAtFirst, Kept, KeptReport, KeptTiles});
   else {
     s.slots[Motions] = shown_at(data, view) + f.view3d.display.size() * sizeof(U);
-    s.slots[KeptAtFirst] = kKeptHead, s.slots[KeptReport] = sizeof(gpu::BumpCounterWords);
-    s.slots[Kept] = kKeptHead + tiles_of(c) * sizeof(U);
+    s.slots[KeptAtFirst] = s.slots[Kept] = s.slots[KeptReport] = kKeptHead;
+    s.slots[KeptTiles] = regions::tile_list::bytes(1, U(tiles_of(c)));
     if (data.ways) s.slots[Ways] = std::ranges::find(s.counts, "place bytes", &Count::name)->total / 4, s.slots[raster_step::kMeshes] = ways_at(s.slots[raster_step::kMeshes]) + ways_bytes(c.frame);
     else s.absent.push_back(Ways);
     if (kept_words(c) + tiles_of(c) * kMostKept > UINT32_MAX) s.error = "a view's glass exceeds guarded pool addressing";
@@ -286,7 +287,6 @@ void upload(const CpuContext& c) {
   put_motions(data, view, {c.width, c.height}, c.stream[Motions]);
   std::memcpy(c.stream[Motions].data() + shown_at(data, view), f.view3d.display.data(), f.view3d.display.size() * sizeof(U));
   const gpu::BumpCounterWords pool{.capacity = U(kept_words(c.sizes, c.width, c.height))};
-  std::memset(c.stream[KeptAtFirst].data(), 0, kKeptHead);
   std::memcpy(c.stream[KeptAtFirst].data(), &pool, sizeof pool);
 }
 
@@ -308,7 +308,8 @@ void record(RecordContext& c) {
     case Build: return glass_step::record_build(c, images_step::of_draws(c.pipelines, shutter_of(c.frame).ways ? U(FsWays) : U(GlassStep)), c.pipelines[GlassStep + 1], 0, step, {c.width, c.height, 0}, false, true,
                                                 shutter_of(c.frame).ways ? [&](gpu::PassEncoder& e) { return put_ways(c, e, Named{c, &e}, view_of(c.frame, step)); } : glass_step::WaysOf{});
     case InitKept: c.list.copy(c.pass, 0, 0, kKeptHead); return;
-    case ReportKept: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
+    case ClearKept: c.list.fill(c.pass, 0, regions::tile_list::bytes(1, 0), 0); return;
+    case ReportKept: c.list.copy(c.pass, 0, 0, kKeptHead); return;
     case Arguments: return glass_step::record_arguments(c, glass(), 0);
     default: break;
   }
@@ -323,12 +324,12 @@ void record(RecordContext& c) {
     const SlotRef kept = SlotRef::own(Kept);
     const Address motions = by.address(SlotRef::own(Motions)), sheets = by.address(out(GlassTiles)), n = Address(tiles(c.width)) * tiles(c.height);
     const ApartPush p{motions, motions + shown_at(data, view), by.address(SlotRef::own(kOwn(glass_step::Heads))), by.address(SlotRef::own(kOwn(glass_step::Nodes))),
-                      data.ways ? by.address(SlotRef::own(Ways)) : 0, sheets + glass_ways_at(n), sheets + glass_sheets_at(n), by.address(kept),
+                      data.ways ? by.address(SlotRef::own(Ways)) : 0, sheets + glass_ways_at(n), sheets + glass_sheets_at(n), c.template_index == Keep ? by.address(kept) : 0, by.address(SlotRef::own(KeptTiles)),
                       c.width, c.height, q.scale, tolerance(data.view->height), float(parts_limit(data.view->width, data.view->height)), depth_range(c.frame, step)};
     if (c.template_index == Parting) e->dispatch(c.pipelines[CsApart], &p, sizeof p, tiles(c.width), tiles(c.height));
     else {
       e->bump({by.use(kept), 0, U(kept_words(c.sizes, c.width, c.height)), U(kMostKept), tiles(c.width) * tiles(c.height), gpu::BumpForm::Unguarded});  // one thread of a tile
-      e->dispatchIndirect(c.pipelines[CsKeep], &p, sizeof p, by.use(kept), sizeof(gpu::BumpCounterWords));
+      e->dispatchIndirect(c.pipelines[CsKeep], &p, sizeof p, by.use(SlotRef::own(KeptTiles)), regions::tile_list::arguments(0));
     }
   } else if (c.template_index == Route) {
     MotionPush p;

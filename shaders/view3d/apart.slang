@@ -22,18 +22,17 @@ struct ApartPush {
     [MayBeNull] uint* ways;     // through_ways.slang's; null: no see-through surface changes its shape
     List* own;                  // [tile]
     uint* kept;                 // kept_sheets.slang's
-    BumpCounter* pool;          // of `kept`, behind the tiles; and then those that are kept, tile_list.slang's of one class
+    [MayBeNullIn("csApart")] BumpCounter* pool;  // of `kept`, behind the tiles
+    uint* tiles;                // those that are kept, tile_list.slang's of one class
     uint2 size;
     float scale;                // of a draw's motion
     float tolerance;            // px between motions that count as one
     float limit;                // and between two that part
     float range;                // draw_code.slang's
-    uint2 pad;
 };
 [[vk::push_constant]] ConstantBuffer<ApartPush> g;
 static const uint kApart = 1u << 29u;  // in List::n: the tile is kept
 static const uint kLongest = 128u;     // links of one pixel that are walked
-uint* tilesKept() { return (uint*)(g.pool + 1); }
 uint tileCount() { return ((g.size.x + 15u) / 16u) * ((g.size.y + 15u) / 16u); }
 
 struct Walk {
@@ -113,7 +112,7 @@ void csApart(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
         taken[have] = sharedTie;
     }
     if (i != 0u) return;
-    if (tile == 0u) openTileList(tilesKept(), 0u, 1u, tileCount());
+    if (tile == 0u) openTileList(g.tiles, 0u, 1u, tileCount());
     bool parts = false;
     for (uint j = 0; j < have; ++j)
         for (uint k = 0; k < j; ++k) parts = parts || distance(unpacked(taken[j]), unpacked(taken[k])) > g.limit;
@@ -122,7 +121,7 @@ void csApart(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
     to->longest = longest;
     for (uint k = 0; k < have; ++k) to->v[k] = taken[k];
     g.kept[tile] = 0u;
-    if (parts) fileTile(tilesKept(), 0u, 1u, tileCount(), gid.xy);
+    if (parts) fileTile(g.tiles, 0u, 1u, tileCount(), gid.xy);
 }
 
 groupshared uint sheetsBefore;
@@ -130,7 +129,7 @@ groupshared uint sheetsBefore;
 [numthreads(16, 16, 1)]
 void csKeep(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
     if (gid.x >= tileCount()) return;
-    const uint2 at = tileOf(tilesKept(), 0u, gid.x), xy = at * 16u + lid.xy;
+    const uint2 at = tileOf(g.tiles, 0u, gid.x), xy = at * 16u + lid.xy;
     const uint tile = at.y * ((g.size.x + 15u) / 16u) + at.x;
     if (i == 0u) sheetsBefore = 0u;
     GroupMemoryBarrierWithGroupSync();
