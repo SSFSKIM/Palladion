@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <future>
@@ -529,6 +530,7 @@ std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) con
 namespace {
 struct ThreadBeside {
   static inline std::atomic<std::uint32_t> out{0}, most{loop::usableCpus()};
+  static inline std::atomic<std::chrono::microseconds> from{std::chrono::milliseconds(2)};
   struct Back {
     void operator()(const ThreadBeside* one) const { --out, delete one; }
   };
@@ -538,7 +540,7 @@ struct ThreadBeside {
   }
 };
 }  // namespace
-void PackageSource::set_threads_beside(std::uint32_t most) { ThreadBeside::most = most; }
+void PackageSource::set_threads_beside(std::uint32_t most, std::chrono::microseconds from) { ThreadBeside::most = most, ThreadBeside::from = from; }
 
 std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t stream, std::uint32_t pos) {
   auto refused = [](std::string why) {
@@ -561,7 +563,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     }
     SceneWorkers& workers;
   } others(*workers_);
+  const auto began = std::chrono::steady_clock::now();
   const auto it = kept(frame, runs_.size() > 1 ? std::function<void()>() : [&] {
+    if (std::chrono::steady_clock::now() - began < ThreadBeside::from.load()) return;
     for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
       if (at == graph::kNoFrame) continue;
       auto one = ThreadBeside::take();

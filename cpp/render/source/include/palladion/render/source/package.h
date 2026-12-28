@@ -4,6 +4,7 @@
 // job's stream is positions() long and not one for each frame.
 #pragma once
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -331,8 +332,9 @@ class PackageSource final : public loop::JobSource {
   // Frames that don't follow one another in the scene never share a position.
   std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
   // How many of those threads the process has at most, over all its sources: until it is said, one a processor that it may
-  // run on. 0: each picture is described on the thread that asks for it.
-  static void set_threads_beside(std::uint32_t most);
+  // run on. 0: each picture is described on the thread that asks for it. `from`: that one describes them too where its own
+  // frame took it less than this. Another thread walks the whole scene first, which this one has done.
+  static void set_threads_beside(std::uint32_t most, std::chrono::microseconds from = std::chrono::milliseconds(2));
   // The strokes' outlines this source's frames share, the caller's where it gave them. Null unless the preset resolved
   // the overlay to N5's group.
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }

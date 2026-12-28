@@ -1106,7 +1106,7 @@ TEST_F(PackageTest, OnePictureIsTheSameWhicheverOfThoseBesideItIsReadyFirst) {
       ASSERT_TRUE(graph::has_record(*serial->graph) && !serial->neighbours.empty()) << "the case is one that reads those beside it";
       read += std::ranges::any_of(serial->graph->nodes(), [](const graph::Node& n) { return n.kind->id == "engine.layer2d"; });
       for (const std::uint32_t threads : {1, 4, 4, 4, 4}) {
-        PackageSource::set_threads_beside(threads);
+        PackageSource::set_threads_beside(threads, {});
         const auto one = described(f);
         ASSERT_EQ(what(*one), what(*serial)) << "frame " << f << " with " << threads;
         EXPECT_EQ(one->plan, serial->plan);
