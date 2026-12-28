@@ -357,7 +357,7 @@ struct Water : ISurfaceMaterial {
         float softness;
         int count;
     };
-    static const uint reads = kReadsUv;
+    static const uint reads = kReadsUv | kAskedOnce;  // waves and threads finer than a pixel are in what it answers
 
     static float lostOf(Params p, int i, float level) {
         const float l = clamp(level, 0.0, 9.0);
