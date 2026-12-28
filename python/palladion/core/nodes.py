@@ -245,6 +245,9 @@ class Tracked:
     def __int__(self): self._raise("int()")
 
 
+SAID_PLACES = [False]  # whether this process has made a live read of a place in the scene (`mobject.inside`)
+
+
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
@@ -1011,6 +1014,7 @@ class Node:
         the local transforms below `frame` down to this node (package.fbs Read.frame)."""
         if not 0 <= element < 16:
             raise ValueError("a world transform has 16 elements")
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
     def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None,
@@ -1021,6 +1025,7 @@ class Node:
         value of its `choice` shows, and of the node alone."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame, drawing))
 
     def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
@@ -2505,6 +2510,17 @@ class SurfaceLines:
     width: float = 0.01  # frame units, as a stroke's
 
 
+@dataclass(frozen=True)
+class ClearBody:
+    """The inside of a clear solid, which light goes through, bent (package.fbs `ClearBody`): its surface's `base_color` is what white
+    light has become after `depth`, and `roughness` that of its faces."""
+
+    ior: float = 1.5     # glass; air is 1, a bubble in another
+    depth: float = 0.0   # in the scene's units; 0: a mesh's own mean thickness
+    thin: bool = False   # one sheet stands for a wall with two faces
+    own: bool = False    # `depth` is a function's own mean thickness, by its own numbers: the package has it as large as its node makes it
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
@@ -2525,7 +2541,8 @@ class Surface(Node):
     out, so where that isn't set, a frame whose camera is in the box round it draws both sides. A surface that is a side of
     something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
 
-    `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
+    `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other, and what falls
+    on it it sends on to what stands about it.
     `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen. So it is
     too in a scene whose lights all throw no shadows (GLOW_LIGHTS_NOTHING): where one of them throws some, or none is stated, it lights others.
 
@@ -2543,6 +2560,8 @@ class Surface(Node):
 
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
+
+    `clear`: it is a clear solid, seen through its bending faces (ClearBody); it then has one colour and nothing on it.
 
     `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
@@ -2595,7 +2614,7 @@ class Surface(Node):
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, values=None, colors=None, holes: bool = False, **kw):
+                 tangents=None, values=None, colors=None, holes: bool = False, clear: ClearBody | None = None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2608,6 +2627,7 @@ class Surface(Node):
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
         self.lights_others = thrown(lights_others)
+        self.clear = clear
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:
@@ -3113,7 +3133,7 @@ class Density(Node):
     NAMES = ("table",)
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
-    maps, color_by, color_scale, shader = (), None, None, None  # what else a surface's colour may come from
+    maps, color_by, color_scale, shader, clear = (), None, None, None, None  # what else a surface's colour may come from
     sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,

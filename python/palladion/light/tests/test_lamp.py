@@ -24,7 +24,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-RECTANGLE, SUN, FILL = fb.LightKind.Rectangle, fb.LightKind.Directional, fb.LightKind.Fill
+RECTANGLE, SUN, FILL, BALL = fb.LightKind.Rectangle, fb.LightKind.Directional, fb.LightKind.Fill, fb.LightKind.Ball
 ONE, WHITE = (lambda main: (main.lux, main.color))(default_light.SETS[default_light.DEFAULT].lamps[0])  # what a scene without a word has
 
 
@@ -58,6 +58,7 @@ class Light:
         self.size = np.array([f64(what["width"]), f64(what["height"])]) * np.linalg.norm(self.M[:, :2], axis=0) if self.kind == RECTANGLE else None
         self.angular_size = f64(what["angular_size"])
         self.color = np.array([float.fromhex(v) for v in p["light_color"]])
+        self.radius, self.angle, self.soft = (float.fromhex(p[k][0]) for k in ("lamp_radius", "cone_angle", "cone_softness"))
         self.power, self.illuminance, self.specular, self.diffuse = (float.fromhex(p[k][0]) for k in ("power", "illuminance", "light_specular", "light_diffuse"))
 
     def lux(self, at, facing=None) -> float:
@@ -66,6 +67,12 @@ class Light:
             return 0.0
         if self.kind == SUN:
             return self.illuminance * (1.0 if facing is None else max(0.0, -float(self.way @ facing)))
+        if self.kind == BALL:
+            to = self.at - np.asarray(at, float)
+            far = np.linalg.norm(to)
+            off = math.acos(min(1.0, float(-to @ self.way) / far)) if self.angle < 6.28 else 0.0
+            assert off <= self.angle / 2 * (1 - self.soft) + 1e-6, "in the cone's soft rim, or out of it"
+            return self.power / (4 * math.pi * far ** 2) * (1.0 if facing is None else max(0.0, float(to @ facing) / far))
         n, at = 400, np.asarray(at, float)
         u = (np.arange(n) + .5) / n - .5
         x, y = np.meshgrid(u * self.size[0], u * self.size[1])
@@ -82,7 +89,7 @@ class Film:
     def __init__(self, pld_ir, scene, tmp_path):  # noqa: F811
         self.ev = Evaluated(pld_ir.exe if hasattr(pld_ir, "exe") else pld_ir, scene, tmp_path)
 
-    def lights(self, frame: int = 0, kind=(RECTANGLE, SUN)) -> list[Light]:
+    def lights(self, frame: int = 0, kind=(RECTANGLE, SUN, BALL)) -> list[Light]:
         kind = kind if isinstance(kind, tuple) else (kind,)
         return [Light(n, self.ev.frames[frame][str(n["id"])]) for n in self.ev.nodes
                 if n["kind"]["type"] == "Light" and n["kind"]["value"]["kind"] in kind]
@@ -143,16 +150,21 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
     (dict(at=(0, 0, 3), size=(2, 1), behind=P.Square(fill_opacity=1)), "behind=.*without a size="),
     (dict(at=(0, 0, 3), size=(2, 1), away=1), "away="),
     (dict(at=(0, 0, 3), size=(2, 1), soft=.1), "size= says"),
+    (dict(radius=.1), "stands at a place"), (dict(angle=1), "stands at a place"),
+    (dict(direction=(1, 0, 0), radius=.1), "angular_size="), (dict(direction=(1, 0, 0), angle=1), "held to a cone"),
+    (dict(at=(0, 0, 3), radius=.1, size=(2, 1)), "is a panel"), (dict(at=(0, 0, 3), angle=1, size=(2, 1)), "is a panel"),
+    (dict(at=(0, 0, 3), radius=.1, front=1), "third number"), (dict(at=(0, 0, 3), radius=.1, reach=1), "reach="),
+    (dict(at=(0, 0, 3), radius=.1, angular_size=1), "radius="), (dict(at=(0, 0, 3), radius=.1, soft=.1), "say angle= too"),
+    (dict(at=(0, 0, 3), radius=-.1), "from 0"), (dict(at=(0, 0, 3), angle=30), "in radians"), (dict(at=(0, 0, 3), angle=0), "in radians"),
+    (dict(at=(0, 0, 3), angle=1, soft=2), "from 0 to 1"), (dict(at=(0, 0, 3), radius=.1, stands_in=(0, 0, 3)), "its bulb or its shade"),
+    (dict(at=(0, 0, 3), size=(2, 1), stands_in=None), "small ball"), (dict(at=(0, 0, 3), stands_in=None), "small ball"),
 ])
 def test_words_that_contradict_each_other_are_refused_at_the_line(words, match) -> None:
     with pytest.raises(ValueError, match=match):
         P.Lamp(**words)
 
 
-def test_the_words_of_later_lamps_are_refused_by_name() -> None:
-    for word in ("radius", "angle"):
-        with pytest.raises(NotImplementedError, match=f"{word}=.*local lamps"):
-            P.Lamp((0, 0, 3), **{word: .1})
+def test_words_that_no_lamp_has_are_refused_by_name() -> None:
     for word in ("picture", "spread"):
         with pytest.raises(TypeError, match=f"unexpected keyword argument '{word}'"):
             P.Lamp((0, 0, 3), size=(2, 1), **{word: .1})
@@ -163,11 +175,117 @@ def test_a_word_of_another_lamp_is_refused_where_it_is_set() -> None:
     for lamp, name, value, match in ((sun, "aim", (0, 0, 0), "direction"), (sun, "size", (1, 1), "angular_size"), (sun, "front", 1, "at a place"),
                                      (panel, "direction", (1, 0, 0), "aim_at"), (panel, "front", 1, "how far"), (panel, "angular_size", .1, "size"),
                                      (candle, "aim", (0, 0, 0), "size="), (candle, "size", (1, 1), "size="), (candle, "power", 5, "size="),
-                                     (sun, "power", 5, "illuminance")):
+                                     (sun, "power", 5, "illuminance"), (panel, "radius", .1, "size="), (sun, "angle", 1, "cone"),
+                                     (candle, "radius", .1, "say radius= where"), (P.Lamp((0, 0, 3), radius=.1), "size", 1, "is a panel")):
         with pytest.raises((ValueError, NotImplementedError), match=match):
             setattr(lamp, name, value)
     with pytest.raises((ValueError, NotImplementedError), match="direction"):
         sun.aim_at((0, 0, 0))
+
+
+# -- a small ball of light -------------------------------------------------------------------------------------------------
+def test_a_ball_and_a_cone_are_what_their_words_say(film) -> None:
+    f = film(scene_of(P.Box(), P.Lamp((-3, -4, 5), radius=.1), P.Lamp((0, 0, 4), angle=.5, aim=(3, 0, 0)), P.Lamp((0, 0, 4), radius=.2, angle=1, soft=.6)))
+    ball, spot, soft = f.lights()
+    assert {x.kind for x in (ball, spot, soft)} == {BALL}
+    close((ball.radius, ball.angle), (.1, 2 * math.pi)), close(ball.at, (-3, -4, 5)), close(ball.color, WHITE)
+    close((spot.radius, spot.angle, spot.soft), (.05, .5, .2)), close(spot.way, (.6, 0, -.8))
+    close((soft.radius, soft.angle, soft.soft), (.2, 1, .6))
+    for lamp in (ball, spot, soft):
+        assert lamp.casts
+
+
+@pytest.mark.parametrize("words", [dict(radius=.05), dict(radius=.4), dict(angle=.3), dict(angle=1.5, soft=1), dict(radius=.1, angle=.8)])
+def test_a_ball_gives_what_it_is_aimed_at_as_much_as_a_panel_does(film, words) -> None:
+    f = film(scene_of(P.Box(.01, .01, .01), P.Lamp((-3, -4, 5), aim=(1, 0, 0), **words)))
+    lamp = f.light()
+    close(lamp.power / (4 * math.pi * 57), ONE, 1e-4)  # and so a cone of any width
+    f = film(scene_of(P.Box(), P.Lamp((0, 0, 5), aim=(0, 0, 1), power=700, **words), P.Lamp((0, 0, 5), aim=(0, 0, 1), illuminance=9, **words)))
+    close([x.power for x in f.lights()], (700, 9 * 4 * math.pi * 16), 1e-2)
+
+
+def test_a_ball_amid_what_is_seen_is_not_measured_at_no_distance(film) -> None:
+    s = scene_of(P.Box(4, 4, .1), P.Lamp((0, 0, 0), radius=.05))
+    lamp = film(s).light()
+    assert lamp.power > 4 * math.pi * ONE
+    s = scene_of(P.Box(4, 4, .1), P.Lamp((0, 0, 0), angle=1))
+    with pytest.raises(SceneInvalid, match="place it before that"):
+        s.to_wire()
+
+
+def test_a_balls_numbers_are_its_own_and_move(film) -> None:
+    lamp = P.Lamp((0, 0, 5), radius=.1, angle=1, aim=(0, 0, 0))
+    assert lamp.angle.base == 1 and lamp.soft.base == .2 and lamp.size is None and P.Lamp((0, 0, 5), size=1).radius is None
+    lamp.radius, lamp.angle = .2, .5
+    s = scene_of(P.Box(.1, .1, .1), lamp)
+    s.play(lamp.animate(rate_func=linear, run_time=1).set(radius=.4, angle=1.5, soft=.6))
+    s.play(lamp.angle.animate(rate_func=linear, run_time=1).set_value(.5))
+    f = film(s)
+    for frame, want in (0, (.2, .5, .2)), (2, (.3, 1, .4)), (4, (.4, 1.5, .6)), (6, (.4, 1, .6)):
+        x = f.light(frame)
+        close((x.radius, x.angle, x.soft), want, 1e-5), close(x.power, f.light().power, 1e-3)
+
+
+def test_a_ball_grows_with_what_holds_it_and_is_the_size_it_says(film) -> None:
+    lamp = P.Lamp((0, 0, 5), radius=.1, aim=(0, 0, 0))
+    lamp.scale(3)
+    s = scene_of(P.Box(.1, .1, .1), lamp)
+    s.wait(.5)
+    lamp.radius = .2
+    s.wait(.5)
+    f = film(s)
+    close(f.light(0).radius, .3), close(f.light(3).radius, .2)
+    group = P.Group(P.Box(.1, .1, .1), P.Lamp((0, 0, 1), radius=.1, aim=(0, 0, 0)))
+    group.scale(2, about_point=(0, 0, 0))
+    close(film(scene_of(group)).light().radius, .2)
+
+
+def stands(scene):
+    """The key of what each lamp of a package stands in."""
+    c = package(scene.to_wire())
+    out = []
+    for n in map(c.Nodes, range(c.NodesLength())):
+        if n.KindType() == fb.NodeKind.Light:
+            t = fb.Light()
+            t.Init(n.Kind().Bytes, n.Kind().Pos)
+            if t.Kind() == BALL:
+                out.append(None if t.StandsIn() == 0xFFFFFFFF else c.Nodes(t.StandsIn()).Key())
+    return out
+
+
+def test_a_ball_stands_in_what_it_is_placed_at_and_follows_it(film) -> None:
+    bulb, shade = P.Sphere(radius=.1, key="bulb").move_to((0, 0, 2)), P.Box(.4, .4, .4, key="shade").move_to((0, 0, 2))
+    lamp = P.Lamp(bulb, radius=.03)
+    assert lamp.stands_in is bulb
+    s = scene_of(P.Box(), bulb, shade, lamp)
+    assert stands(s) == [b"bulb"]
+    s.play(bulb.animate(run_time=1).shift((1, 0, 0)))
+    f = film(s)
+    close(f.light(0).at, (0, 0, 2)), close(f.light(4).at, (1, 0, 2))
+
+    def made(shown=True, **words):
+        bulb, shade = P.Sphere(radius=.1, key="bulb"), P.Box(.4, .4, .4, key="shade")
+        words = {k: shade if v == "shade" else v for k, v in words.items()}
+        return scene_of(P.Box(), *[bulb] * shown, shade, P.Lamp(bulb, radius=.03, aim=(0, 0, -2), **words))
+
+    assert stands(made(stands_in="shade")) == [b"shade"] and stands(made(stands_in=None)) == [None] and stands(made(casts_shadows=False)) == [None]
+    assert stands(made(shown=False)) == [None]  # placed at what is not in the scene, it stands in nothing that is
+    with pytest.raises(DiagnosticError, match="what a lamp stands in"):
+        made(stands_in=P.Box()).to_wire()
+
+
+def test_a_copied_ball_stands_in_the_copy() -> None:
+    bulb = P.Sphere(radius=.1)
+    set_ = P.Group(bulb, P.Lamp(bulb, radius=.03))
+    other = set_.copy().shift((2, 0, 0))
+    assert other[1].stands_in is other[0] and set_[1].stands_in is bulb
+
+
+def test_a_ball_lights_a_drawing_too(film) -> None:
+    fox = P.Square(fill_opacity=1)
+    lamp = P.Lamp((2, 1, 3), radius=.1, power=500)
+    fox.set_light(lamp)
+    scene_of(fox).to_wire()
 
 
 # -- how strong it is ------------------------------------------------------------------------------------------------------
@@ -931,5 +1049,6 @@ def test_the_guides_scene_is_lit_as_it_says(film) -> None:
     lit = [[lamp for lamp in f.lights(frame) if lamp.on] for frame in (0, len(f.ev.frames) - 1)]
     assert [len(x) for x in lit] == [2, 2] and [lamp.casts for x in lit for lamp in x] == [True, True, True, False]
     close(lit[0][0].lux((0, 0, 1)), ONE, 2e-2)
+    said |= dict(candle=P.Sphere(radius=.05), stage=P.Box(), bulb=P.Sphere(radius=.05))
     for words in re.findall(r"`(P\.Lamp\([^`]*\))`", guide.split("\n###")[0]):
         eval(words, said)

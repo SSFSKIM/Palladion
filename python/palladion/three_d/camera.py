@@ -138,7 +138,7 @@ def _drawn(of) -> bool:
     from palladion.core import Node
     from palladion.mobject.style import drawn, is_solid
 
-    if not isinstance(of, Mobject):
+    if not isinstance(of, Mobject) or getattr(vars(of).get("_real", of), "in_world", False):
         return False
     planar, curve = Node.EMBEDDINGS["planar_in_world"], Node.EMBEDDINGS["curve_3d"]
     parts = drawn(vars(of).get("_real", of))

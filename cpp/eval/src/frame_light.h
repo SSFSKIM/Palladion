@@ -311,7 +311,11 @@ class LightSteps {
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
     out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
-    for (const auto& p : e_.sent->places) out.sent.places.push_back({float(p[0] - origin_[0]), float(p[1] - origin_[1]), float(p[2] - origin_[2])});
+    const double step = ir::sent_step(out.sent.reaches);
+    for (const auto& p : e_.sent->places) {
+      auto& at = out.sent.places.emplace_back();
+      for (std::size_t k = 0; k < 3; ++k) at[k] = float(std::nearbyint(p[k] / step) * step - origin_[k]);
+    }
     return out;
   }
 
@@ -350,7 +354,7 @@ class LightSteps {
     const SentLight& s = *e_.sent;
     const std::size_t places = s.places.size(), lights = s.lights.size();
     const auto [one, next, share] = s.between(e_.grid, time);
-    std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{};
+    std::vector<std::array<std::array<double, SentLight::kNumbers>, 3>> sum(places);
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t c = 0; from_[l] != kNoLight && c < 3; ++c) {
         const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine;  // whatever fill there is
@@ -361,7 +365,7 @@ class LightSteps {
           for (std::size_t x = 0; x < SentLight::kNumbers; ++x) sum[k][c][x] += much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
         }
       }
-    ir::SentValue v;
+    ir::SentValue v{std::vector<ir::SentValue::Place>(places)};
     for (std::size_t k = 0; k < places; ++k)
       for (std::size_t c = 0; c < 3; ++c)
         for (std::size_t x = 0; x < SentLight::kNumbers; ++x) v.at[k][c][x] = float(sum[k][c][x]);

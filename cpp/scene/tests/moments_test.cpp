@@ -365,7 +365,7 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
     return std::array<float, 9>{c, s, 0, -s, c, 0, 0, 0, 1};
   };
   const auto sent = [](float much) {
-    ir::SentValue v;
+    ir::SentValue v{std::vector<ir::SentValue::Place>(2)};
     v.at[1][2][0] = much;
     return v;
   };
