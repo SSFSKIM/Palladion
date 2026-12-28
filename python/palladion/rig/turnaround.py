@@ -94,6 +94,7 @@ class Head(Acting):
     _farther = 1.0  # or the hair of two views would not be at one angle where they change
     #: How far round it, and over it, the camera has gone in the world; and how much of that its drawings show.
     _seen_from = _shown_from = None
+    _at_line = False  # whether the first of these is what a line of the script has it go by (`_settle`)
 
     def __init__(self, *views, body: Mobject | None = None, back: Mobject | None = None, collar=None, follows: float | None = None, bends: float | None = None, mirrored: bool = True,
                  alive: float | None = None, key: str | None = None, **layer):
@@ -211,19 +212,20 @@ class Head(Acting):
         seen = gone_round(self, camera) if self._shows_sides else None
         if seen is None and self._seen_from is None:
             return
-        self._seen_from, self._unsettled = seen, True
+        self._seen_from, self._at_line, self._unsettled = seen, False, True
         self._settle()
 
     def _settle(self) -> None:
         """What a line of the script reads of it, or has it do, is of what is seen from where the camera is by then: two values that the script knows and the film
         never asks for, as the scene is handed over with its camera (`_seen_by`)."""
         real = self._itself
-        if _script() is not None:
+        if _script() is not None and (real._seen_from is None or real._at_line):  # else the scene has been handed over
             by = gone_by_now(real) if real._shows_sides else None
             if (by is None) != (real._seen_from is None):
                 if by is not None and "gone round" not in real._does:
                     real._does["gone round"] = real._own(Pair())
-                real._seen_from, real._unsettled = None if by is None else tuple(real._does["gone round"].node.read("value", i) for i in (0, 1)), True
+                real._at_line, real._seen_from = by is not None, None if by is None else tuple(real._does["gone round"].node.read("value", i) for i in (0, 1))
+                real._unsettled = True
             if by is not None:
                 real._does["gone round"].node._says_now = lambda: gone_by_now(real) or by
         super()._settle()
