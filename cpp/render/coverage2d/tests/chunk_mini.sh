@@ -2,13 +2,14 @@
 # THROWAWAY: the composite's prices on the Mac, on the mini. Run from beside a checkout (D is this file's directory).
 #   chunk_mini.sh check    the checkout, the packages and the queue are there
 #   chunk_mini.sh queue    lines up the build
+#   chunk_mini.sh try      once it is built: lines up the trial under validation, beside other jobs; `times` refuses without it
 #   chunk_mini.sh times    lines up the two timed stages, each alone: `prices` (it ends with the fit), then `engine`, which cuts at them
 # Both from outside: what a job of the queue starts ends with it. Any error stops the stage, and the one after it refuses.
 #   chunk_mini.sh dry      all stages here and now on a CPU driver: one lap, small pictures
 # Results, only when a stage is whole: D/prices.jsonl, D/prices.json, D/report.txt, D/engine.jsonl.
 set -Eeuo pipefail
 D=$(cd "$(dirname "$0")" && pwd); R=${CHUNKS_R:-$HOME/c1/n3-mac-rates}; Q=$HOME/.local/bin/mini-run
-LAPS=9 HOW=hardware NAME="N3: the 2D composite's prices on the Mac"
+LAPS=9; HOW=hardware; NAME="N3: the 2D composite's prices on the Mac"
 STAGE=${1:-}; trap 'echo "FAILED in $STAGE at line $LINENO: the next stage refuses" >&2' ERR
 die() { echo "chunk_mini: $*" >&2; exit 1; }
 if [[ -n ${CHUNKS_DRY:-} ]]; then LAPS=1 HOW=cpu; fi
@@ -54,7 +55,20 @@ for n in 125 250 500 1000 2000 4000; do DEEP+=("layers:$n,0,2,8,0,16,16"); HELD+
 case ${1:-} in
 check) placed; echo "in place: $(cat "$D/commit") and $(wc -l < "$D/packages.sha256" | tr -d ' ') packages";;
 queue) placed; [[ ! -e $D/build.out ]] || die "it was queued before: remove $D/*.out first"; line_up build 45 --cores 6 --gb 7;;
-times) placed; [[ -e $D/build.out && ! -e $D/prices.out ]] || die "queue the build first, and the times once"; line_up prices 30 --alone; line_up engine 20 --alone;;
+try) placed; [[ -s $D/built ]] || die "not built yet"; line_up trial 10 --cores 3 --gb 5 --gpu;;
+trial)  # once after the build, beside other jobs: every mode under validation, two laps, on small scenes
+  timed; unset PALLADION_GPU_NO_VALIDATION; export PLD_CHUNK_TRIAL=1; LAPS=2
+  if [[ $HOW != cpu ]]; then export MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert; fi
+  rm -rf "$D/trial" "$D/tried"; mkdir -p "$D/trial"; T=$D/trial/prices.part E=$D/trial/engine.part
+  tool first "$T" - stack:0 heap:1000x3x1
+  tool deep "$T" - "${DEEP[0]}" "${HELD[0]}"
+  tool chunks "$T" - layers:2,0,2,1,0,640,360 layers:9,1,0,1,0,640,360 layers:33,1,0,1,3,640,360
+  tools/env python3 $FIT check $LAPS "$T"
+  tools/env python3 $FIT fit "$D/trial/prices.json" "$D/trial/report.txt" "$T"
+  tool engine "$E" "$D/trial/prices.json" heap:1000x3x1 layers:33,1,0,1,3,640,360
+  tools/env python3 $FIT check $LAPS "$E"
+  tools/env python3 $FIT judge "$D/trial/prices.json" "$D/trial/report.txt" "$E"; cp "$D/commit" "$D/tried"; echo "trial: every mode ran under validation";;
+times) placed; cmp -s "$D/tried" "$D/commit" || die "run the trial first (try)"; [[ -e $D/build.out && ! -e $D/prices.out ]] || die "queue the build first, and the times once"; line_up prices 30 --alone; line_up engine 20 --alone;;
 build)
   placed; rm -f "$D/built"
   tools/env bash -c 'cmake --preset release > /dev/null && nice cmake --build --preset release --target pld-n5-chunk-times -- -j 6' > "$D/build.log" 2>&1 || die "not built: $(tail -5 "$D/build.log")"
@@ -76,6 +90,6 @@ engine)
   tools/env python3 $FIT check $LAPS "$T"
   tools/env python3 $FIT judge "$D/prices.json" "$D/report.txt" "$T"
   mv "$T" "$D/engine.jsonl"; echo "engine: whole";;
-dry) export CHUNKS_DRY=1; for s in build prices engine; do /usr/bin/env bash "$SELF" $s; done; echo "dry: all stages ran";;
+dry) export CHUNKS_DRY=1; for s in build trial prices engine; do /usr/bin/env bash "$SELF" $s; done; echo "dry: all stages ran";;
 *) die "check, queue, times, build, prices, engine or dry";;
 esac

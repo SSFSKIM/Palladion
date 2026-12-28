@@ -1,6 +1,7 @@
 // THROWAWAY (the composite's prices on the Mac): a device, the 2D node's frames on it, and the GPU time of one bracket of the
 // composite, with the device kept awake (graph/check/keep_awake.h) or after a pause.
 #pragma once
+#include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -150,7 +151,8 @@ struct Machine {
     std::string why;
     device = gpu::testkit::open(gpu::testkit::options(), &why);
     if (!device) throw std::runtime_error("no device: " + why);
-    if (device->validationState().on()) throw std::runtime_error("validation is active in a timed run");
+    const bool trial = std::getenv("PLD_CHUNK_TRIAL");  // that everything runs, under validation; its times are no measurement
+    if (device->validationState().on() != trial) throw std::runtime_error(trial ? "a trial without validation" : "validation is active in a timed run");
     if (!device->facts().timestamps) throw std::runtime_error("the device has no timestamps");
     if ((device->facts().executor == gpu::Executor::Cpu) != cpu) throw std::runtime_error("another executor than the one asked for");
     resident.emplace(*device);
