@@ -266,6 +266,23 @@ TEST(Coarser, FlatRockUsesTheBestOriginalCorners) {
   });
 }
 
+// Hills without normals, as an author's own ground: each list a quarter of the last, down to the third.
+TEST(Coarser, FlatHillsHaveEveryList) {
+  Mesh m;
+  constexpr U side = 120;
+  m.grid(side, side, [&](double s, double t) {
+    const double x = 2 * s - 1, y = 2 * t - 1;
+    m.vertex({x, y, .07 * (std::sin(7 * x) + std::cos(5 * y + 2 * x))}, {0, 0, 1});
+  });
+  m.n.clear();
+  const auto r = coarser_of(m.view());
+  std::cout << "  hills " << m.index.size() / 3;
+  for (const Rung& g : r.rungs) std::cout << " -> " << g.count / 3 << " (" << g.far << ")";
+  std::cout << '\n';
+  for (const Rung& g : r.rungs) EXPECT_GT(g.count, 0u);
+  EXPECT_LE(r.rungs[2].count, m.index.size() / 40);
+}
+
 TEST(Coarser, SheetAndSeparateLeaves) {
   for (U pieces : {1, 200}) {
     const Mesh m = pieces == 1 ? sheet(15, 12) : sheet(3, 2, pieces);

@@ -101,6 +101,9 @@ add_executable(pld-view3d-pixels tests/pixels.cpp)
 target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_gpu_testkit
   pld_gpu_trace pld_perf_w3d GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-view3d-pixels PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_executable(pld-coarser tests/coarser_main.cpp)
+target_link_libraries(pld-coarser PRIVATE pld_view3d)
+set_target_properties(pld-coarser PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-view3d-foldgroup tests/fold_group.cpp)
 target_link_libraries(pld-view3d-foldgroup PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_regions_check_shaders
   pld_gpu_testkit pld_gpu_trace pld_perf_w3d GTest::gtest_main pld_gpu_test_guard)

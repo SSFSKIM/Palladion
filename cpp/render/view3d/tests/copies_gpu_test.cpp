@@ -179,7 +179,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     std::vector<Thing> things = {{meshes.fan, 0, nullptr, Kind::Fading, {-1, -1, 0}, {1, 1, 0}},
                                  {meshes.cube, 0, nullptr, Kind::Opaque, {-1, -1, -1}, {1, 1, 1}},
                                  {meshes.cube, 2, nullptr, Kind::Holes, {-1, -1, -1}, {1, 1, 1}},
-                                 {meshes.hills, 1, nullptr, Kind::Opaque, {-1, -1, -.14}, {1, 1, .14}}};
+                                 {c.coarser ? meshes.dunes : meshes.hills, 1, nullptr, Kind::Opaque, {-1, -1, -.14}, {1, 1, .14}}};
     {
       scene::Draw3 d;  // one that is no copy
       d.mesh = meshes.cube;
@@ -541,7 +541,7 @@ TEST_F(CopiesOnTheGpu, SmallOnesAreDrawnByCoarserListsOfTheirMesh) {
   check({.rows = 20000, .wide = 120, .coarser = true, .hard = true});
   check({.rows = 20000, .wide = 60, .coarser = true, .sees = .25f});
   check({.rows = 20000, .wide = 250, .coarser = true});
-  check({.rows = 20000, .wide = 900, .coarser = true});
+  check({.rows = 20000, .wide = 500, .coarser = true});
   for (const std::size_t n : drawn_by) EXPECT_GT(n, 3u) << drawn_by[0] << " " << drawn_by[1] << " " << drawn_by[2] << " " << drawn_by[3];
   check({.rows = 20000, .wide = 600, .thins = true, .coarser = true});  // some of those drawn larger
 }
