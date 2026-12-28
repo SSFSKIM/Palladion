@@ -36,7 +36,8 @@ def bends(figure, s) -> dict:
     if not figure._controls.hands:
         at_ground = {"looks down": {"gaze": (0, -1.2 * s, 0)}, "looks up and round": {"gaze": (2 * s, -.6 * s, 2 * s)}}
         eats = {"eats": {"head": {"at": food_of(figure), "with": mouth}}} if (mouth := next((n for n in MOUTHS if n in figure.own_places), None)) and figure.chains else {}
-        return {"stands": {}, **at_ground, **eats, "low": {"hips": {"shift": (0, 0, -.12 * float(figure.size[1][2]))}}, "rises": {"chest": {"nod": .3}}, "turns": {"chest": {"turn": .35}, "head": {"turn": .5}},
+        room = .8 * max(float(figure.own_places["belly"](figure._at_rest)[0][2]) - figure.card.ground, 0.0) if "belly" in figure.own_places else float("inf")  # one whose belly is on the ground goes no lower
+        return {"stands": {}, **at_ground, **eats, "low": {"hips": {"shift": (0, 0, -min(.12 * float(figure.size[1][2]), room))}}, "rises": {"chest": {"nod": .3}}, "turns": {"chest": {"turn": .35}, "head": {"turn": .5}},
                 **{w: {w: 1} for w in figure._controls.words}}
     p = lambda x, y, z: (x * s, y * s, z * s)  # noqa: E731
     return {

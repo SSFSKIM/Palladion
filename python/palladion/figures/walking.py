@@ -152,6 +152,17 @@ def _knee(top, end, long):
     return (top + end) / 2 + (n if n[0] > 0 else -n) * out
 
 
+def _under_it(leg) -> np.ndarray:
+    """From where a foot stands to under where its leg hangs."""
+    return np.array([0.0, leg.top[1] - leg.end[1], 0.0])
+
+
+def _rolls(leg) -> float:
+    """How far a foot rolls off over its toes: one that is put down out at the side of its body, as a gecko's, whose toes go out all round, is lifted as it lies."""
+    aside = abs(leg.end[0] - leg.top[0]) / max(leg.top[2] - leg.end[2], 1e-9)
+    return float(1.0 - G._smooth((aside - .5) / .4))
+
+
 def from_the_side(F, legs):
     """The figure's legs and back as a drawn one's that looks to the right: forward is x there, and up y."""
     B, c = F.rig.bones, F.card
@@ -159,6 +170,7 @@ def from_the_side(F, legs):
     pairs = _pairs(legs)
     hips = flat(np.asarray(B[c.body["hips"]]["rest"], float)[:3, 3]) if "hips" in c.body else flat(sum(x.top for x in pairs[0]) / 2) + (0, .02)
     joints, chains, sides = {"hips": hips}, {}, []
+    own = "stride" in c.data
     high = flat(np.asarray(B[c.body["chest"]]["rest"], float)[:3, 3]) if "chest" in c.body else hips + (0, .5 * pairs[0][0].long)
     if len(pairs) == 1:
         joints |= {"chest": high, "head": high + (0, .4 * pairs[0][0].long)}
@@ -168,7 +180,7 @@ def from_the_side(F, legs):
         joints["head"] = joints["neck"] + (.3 * pairs[-1][0].long, 0)
         chains["back"] = "hips chest neck head"
     for k, two in enumerate(pairs):
-        top, end, long = flat(sum(x.top for x in two) / 2), flat(sum(x.end for x in two) / 2), sum(x.long for x in two) / 2
+        top, end, long = flat(sum(x.top for x in two) / 2), flat(sum(x.end + (_under_it(x) if own else 0.0) for x in two) / 2), sum(x.long for x in two) / 2
         long = max(long, 1.0005 * math.hypot(*(end - top)))
         name, on = f"leg {k}", "hips" if k < max(len(pairs) - 1, 1) else "chest"
         joints |= {f"hip{k}": top, f"knee{k}": _knee(top, end, long), f"foot{k}": end}
@@ -326,6 +338,11 @@ def _under(v, wide):
     return _blurred(low, wide)
 
 
+def _own_stride(F, gait):
+    """A way of going on four legs with the strides that a figure's own legs reach, where its card says how long those are against the usual ones, `stride = .6`."""
+    return gait.but(stride=F.card.data.get("stride", 1.0) * gait.stride) if isinstance(gait, Paces) else gait
+
+
 class Way:
     """A walk of a figure `F`, in its own space as it stands at the start. `path`: the way, or None for a turn on the spot. `by`: how far along it, below 0 backward.
     `ends`: how far to its left it is turned at last. `seat`: where the seat is to which it turns its back there. `lies`: how far each foot has gone round with a look as it begins, `{leg: (x, y, turn)}`. `keeps`: how far it is to be along the way at which seconds, of one that goes along with another. `how`: its gaits, one after the other. `ground`: the height at a place, in its own space.
@@ -338,6 +355,7 @@ class Way:
         self.side, self.pairs = from_the_side(F, legs)
         self.path = path if path is not None else Path([(0, 0), (0, -1.0)])
         self.leg = min(x.long for x in legs)
+        self.under: dict = {}  # how far ahead of where it stands a foot is put down on the way
         self._bends = by > 0 or isinstance(self.path, Backward)  # whether its way says how it is turned
         last = float(self.path.turn(by)) if self._bends else 0.0
         self.ends = last if ends is None else last + _wrapped(ends - last) if path is not None else ends
@@ -407,16 +425,20 @@ class Way:
     def _more(self, by, how, first, ground):
         if not by:
             raise ValueError("a figure on four legs turns as it goes: give the walk a place too, `to=`")
+        rolls = min(_rolls(leg) for two in self.pairs for leg in two)
+        how = [g.but(fold=rolls * g.fold, toes_off=rolls * g.toes_off) for g in how] if rolls < 1 else how
         limbs = Pairs(self.side, [(f"left leg {k}", f"right leg {k}") for k in range(len(self.pairs))], "back")
         self.walk = Going(limbs, by, how, first=None if first is None else next((f"{SIDES[x.side]} leg {k}" for k, two in enumerate(self.pairs) for x in two if x.name == first or x.name.startswith(first + " ")), first), ground=ground)
         part = self.walk.parts[-1]
+        if "stride" in self.F.card.data:  # its legs may stand apart as it was made: it walks with each foot as far ahead of where its leg hangs as behind
+            self.under = {leg.name: _under_it(leg)[:2] for two in self.pairs for leg in two}
         ahead = .25 * self.leg
         self.turning = lambda q: self.path.turn(np.clip(part.along(q) + ahead * np.minimum(q, 1), 0, None)) + (self.ends - self.path.turn(by)) * G._smooth(q / part.closed) if by > 0 else self.path.turn(part.along(q)) if self._bends else 0.0 * q
         self.feet = {}
         for k, two in enumerate(self.pairs):
             for leg in two:
                 swings = part.swings[f"{SIDES[leg.side]} leg {k}"]
-                self.feet[leg.name] = [(s.off, s.on, s.a[0], s.b.x, float(self.turning(np.array([min(s.on + .3, part.closed + .3)]))[0]), .8 if s is not swings[-1] else 1.0) for s in swings]
+                self.feet[leg.name] = [(s.off, s.on, s.a[0], s.b.x, float(self.turning(np.array([min(s.on + .3, part.closed + .3)]))[0]), 1.0 - .2 * rolls if s is not swings[-1] else 1.0) for s in swings]
 
     # -- what they come to -------------------------------------------------------------------
     def _work_out(self, ground):
@@ -458,7 +480,7 @@ class Way:
                     out[leg.name, "looks"] = G._smooth(q / .2) * back
                     x0, y0, round0 = (v * G._smooth(q / .2) * lifts for v in self.lies.get(leg.name, (0.0, 0.0, 0.0)))
                 for k_, (off, on, a, b, to, narrow) in enumerate(self.feet[leg.name]):
-                    put = self.path.place(b) + _round(np.array(to), rest * (narrow, 1.0))
+                    put = self.path.place(b) + _round(np.array(to), rest * (narrow, 1.0) + (self.under.get(leg.name, 0.0) if k_ < len(self.feet[leg.name]) - 1 else 0.0))
                     beside = float(self.ground(*put) - self.ground(*self.path.place(b))) if ground is not None and k_ < len(self.feet[leg.name]) - 1 else 0.0  # standing it is level
                     go = q >= off
                     u = np.clip((q[go] - off) / (on - off), 0, 1)
@@ -627,7 +649,7 @@ class Walk(Animation):
         how = [acting.Walk._manner(m, ways, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
         if odd := set(gait) - {x.name for x in dataclasses.fields(kind)}:
             raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, along, late, mood, push, first, ground, flies, lands, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
-        self._how = [(h if push == 1 else h.pushed(push)).but(**gait) for h in how]
+        self._how = [_own_stride(f.plain, h if push == 1 else h.pushed(push)).but(**gait) for h in how]
         self._gait, self._behind = gait, float(late)
         self._goes = dict(to=to, by=by, facing=facing, through=through, before=before, first=first, ground=ground)
         self._lies = f._feet_now()
@@ -762,7 +784,7 @@ class Walk(Animation):
     def _as_fast(self, gait, fast: float, back: bool = False):
         """A way of walking for one that is to go so many legs a second: longer steps and quicker ones, and a run where that is no walk any more."""
         if isinstance(gait, Paces):
-            gait = min((gait, *(PACES[k] for k in ("trot", "canter", "gallop"))), key=lambda g: abs(math.log(g.stride * g.pace / fast)) + .3 * (g is not gait))
+            gait = min((gait, *(_own_stride(self._figure.plain, PACES[k]) for k in ("trot", "canter", "gallop"))), key=lambda g: abs(math.log(g.stride * g.pace / fast)) + .3 * (g is not gait))
         elif (runs := min(max((fast - RUNS[0]) / (RUNS[1] - RUNS[0]), 0.0), 1.0)) > 0:
             gait = mix(gait, G.GAITS["jog"], runs)
         gait = gait.backward() if back and isinstance(gait, G.Gait) else gait

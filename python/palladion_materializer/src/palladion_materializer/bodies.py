@@ -179,19 +179,27 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
     if body == "four-legged" and {"left front paw", "left hind paw"} <= set(limbs):
         own |= _down(at, row(bones, "left front leg"), row(bones, "left hind leg"), spots, neck, tail)
         rows = {n: row(bones, n) for n in ("spine", "neck", "tail", *(f"{s} {k} leg" for s in _SIDES for k in ("front", "hind")))}
-        if skin and all(len(rows[f"{s} {k} leg"]) > 2 for s in _SIDES for k in ("front", "hind")):
-            its = resting.Body(bones, skin, spots.get("ground", (0, 0, 0))[2], rows, spots.get("tail's end"))
+        joints = min(len(rows[f"{s} {k} leg"]) for s in _SIDES for k in ("front", "hind"))
+        if hooves:
             own.pop("sits")
+            out["never"] = {"sits": resting.SITS_NOT}
+        if skin and joints > 1:
+            its = resting.Body(bones, skin, spots.get("ground", (0, 0, 0))[2], rows, spots.get("tail's end"))
+            if (far := resting.stride(its)) is not None:
+                out["stride"] = far
             if its.sprawls:
+                own.pop("sits", None)
+                if its.over and "mouth" in spots:
+                    places |= {"food": put("", resting.reaches(its, spots["mouth"])), "breast": put(before[0], resting.breast(its))}
                 out["never"] = {"sits": resting.SPRAWLS_NOT}
             else:
-                own |= resting.words(its, hooves)
+                if joints > 2:  # legs that fold; on others it goes as `_down` has it
+                    own.pop("sits", None)
+                    own |= resting.words(its, hooves)
                 if its.over and "mouth" in spots:
                     own["eats"], food = resting.eats(its, hooves, spots["mouth"], end)
                     places |= {"food": put("", food), "breast": put(before[0], resting.breast(its))}
                 out["takes"] = {w: s for w, s in resting.seconds(its).items() if w in own}
-                if hooves:
-                    out["never"] = {"sits": resting.SITS_NOT}
     if body == "bird" and "left foot" in limbs:
         leg = [at(b) for b in row(bones, "left leg")]
         own["sits"] = [f"hips move.z {_short(-.72 * (leg[0][2] - leg[-1][2]))}"]

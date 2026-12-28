@@ -91,6 +91,8 @@ class Asset(Step):
                              + ", ".join(map(repr, chains.BODIES)))
             if wings and (wings not in (2, True) or body not in chains.WINGED):
                 self._refuse(f"wings={wings!r}: a creature with body=" + " or ".join(map(repr, chains.WINGED)) + " may have wings=2, a pair that opens")
+            if hooves is not None and not isinstance(hooves, bool):
+                self._refuse(f"hooves={hooves!r}: True or False for a creature with body='four-legged'")
             if hooves and body != "four-legged":
                 self._refuse(f"hooves={hooves!r}: a creature with body='four-legged' has them; this one is {body!r}")
             if hooves is None and body == "four-legged" and (its := _HOOFED.search(words or "")):  # asked and not taken for granted: a cow may be a toy on wheels
@@ -141,7 +143,7 @@ class Asset(Step):
         flight = {"lands": False} if lands is False else {}
         if mesh is picture is None:
             said.update(flight)
-        whole = {**said, **flight, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
+        whole = {**said, **flight, **({"hooves": True} if hooves else {}), "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],
                  "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands, **by}
 

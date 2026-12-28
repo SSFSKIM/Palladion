@@ -119,6 +119,96 @@ def test_one_whose_legs_go_out_to_its_sides_sinks_between_them():
     assert "sits" not in card["own"] and "lies down" in card["never"]["sits"]  # it is all but down as it stands
 
 
+def of(b):
+    rows = {n: bodies.row(b.bones, n) for n in ("spine", "neck", "tail", *(f"{s} {k} leg" for s in ("left", "right") for k in ("front", "hind")))}
+    return resting.Body(b.bones, standin_figures.some(b), b.spots["ground"][2], rows, b.spots["tail's end"])
+
+
+def test_a_straight_leg_of_three_parts_bends_to_come_nearer():
+    b = standin_figures.standing(form(FOUR))
+    for leg in ("left front leg", "right front leg"):
+        its = bodies.row(b.bones, leg)
+        first, last = b.bones[its[0]][1], b.bones[its[-1]][1]
+        for k, n in enumerate(its):
+            b.bones[n] = b.bones[n][0], tuple(p + (q - p) * k / (len(its) - 1) for p, q in zip(first, last))
+    its = of(b)
+    leg = its.front[0]
+    assert len(leg.longs) > 2 and leg.straight
+    fold, short = resting._fold(leg, (leg.rest[0][0], leg.rest[0][1], .7 * leg.rest[0][2]), leg.rest[-1], resting.ONE, leg.angles, (1.0,) * 3, None)
+    assert short < 1e-3 * its.high and math.dist(fold.points[-1], leg.rest[-1]) < 1e-3 * its.high
+    rows, _ = resting.eats(its, True, b.spots["mouth"], "snout 1")
+    assert not any(" paw move" in line for line in rows)  # it stands on its feet as it eats
+
+
+def test_a_leg_that_bends_sideways_is_told_about_its_own_axis():
+    b = standin_figures.standing(form(FOUR))
+    its = bodies.row(b.bones, "left front leg")
+    y = b.bones[its[0]][1][1]
+    for k, n in enumerate(its):
+        up, p = b.bones[n]
+        b.bones[n] = up, (p[0] + (.06 if 0 < k < len(its) - 1 else 0.0), y, p[2])
+    body_ = of(b)
+    leg = body_.front[0]
+    assert abs(leg.axis[0]) < 1e-9
+    course = resting._paws(resting.Plan(body_, False), True)
+    rows = {line.rsplit(" turn.", 1)[0]: line for line in resting.lines(body_, course) if line.startswith("left front leg")}
+    folds = [resting._made(body_, *moment).folds[0].lines for moment in course]
+    for k, n in enumerate(leg.bones[1:-1], 1):
+        about, *much = rows[n].rsplit(" turn.", 1)[1].split()
+        for v, fold in zip(much, folds):
+            assert math.remainder(float(v) * leg.axis["xyz".index(about)] - fold[k], 2 * math.pi) == pytest.approx(0, abs=1e-3)
+
+
+def test_one_with_a_leg_without_a_joint_has_the_words_of_its_kind():
+    b = standin_figures.standing(form(FOUR))
+    first, *between, last = bodies.row(b.bones, "left hind leg")
+    for n in between:
+        del b.bones[n]
+    b.bones["left hind leg 2"] = first, b.bones.pop(last)[1]
+    for n, (up, p) in list(b.bones.items()):
+        if up == last or up in between:
+            b.bones[n] = "left hind leg 2", p
+    for s in b.skins.values():
+        for w in s.weights:
+            for n in [n for n in w if n in (*between, last)]:
+                w["left hind leg 2"] = w.get("left hind leg 2", 0) + w.pop(n)
+    for hooves in (False, True):
+        card = bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b), hooves)
+        assert ("sits" in card["own"]) is not hooves and ("sits" in card.get("never", {})) is hooves
+        assert "lies" in card["own"] and card["own"]["eats"] and "food" in card["places"] and "eats" in card["takes"]
+        assert not any(" paw move" in line for line in card["own"]["eats"])
+
+
+def test_a_stride_is_as_long_as_its_legs_reach_that_stand_apart():
+    b = standin_figures.standing(form(FOUR))
+    assert "stride" not in bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b))
+    low = .45 * b.bones["left hind leg 1"][1][2]
+    for n, (up, p) in list(b.bones.items()):  # its hind legs are short, and one is ahead of the other
+        if "hind" in n:
+            k = max(low * 2 - p[2], 0.0) * .4
+            b.bones[n] = up, (p[0], p[1] + (k if n.startswith("left") else -k), p[2])
+    assert .4 <= bodies.card(FOUR, b.bones, b.spots, None, standin_figures.some(b))["stride"] < 1
+
+
+def test_a_stout_one_lies_flat_on_what_hangs_under_its_hips():
+    b = standin_figures.standing(form(FOUR))
+    s = b.skins["body"]
+    for i, w in enumerate(s.weights):
+        if sum(v for n, v in w.items() if n == "hips" or n.startswith("spine")) > .75:
+            x, y, z = s.points[i]
+            mid = b.bones["hips"][1][2]
+            s.points[i] = x, y, mid + (z - mid) * (2.2 if z < mid else 1.8)
+    its = of(b)
+    ends = []
+    for much in (None, 0.0):
+        plan = resting.Plan(its, False)
+        if much is not None:
+            plan.__class__ = type("Firm", (resting.Plan,), {"gives": property(lambda self: 0.0, lambda self, v: None)})
+        pose = resting._paws(plan, True)[-1][0]
+        ends.append(resting._made(its, pose).folds[2].points[0][2])
+    assert ends[0] < ends[1] - .02 * its.high
+
+
 def test_toes_hold_the_skin_of_their_feet():
     its, points, _ = _drawn(standin_figures.standing(form(FOUR)))
     kept = its.weights.copy()

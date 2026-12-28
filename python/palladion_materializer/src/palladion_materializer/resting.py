@@ -161,11 +161,11 @@ class Leg:
 
 
 class Fold(NamedTuple):
-    """How a leg is at a moment: each of its joints, the turn of each of its segments from how it is at rest, what the lines on its bones say, and the way that its joints go out."""
+    """How a leg is at a moment: each of its joints, the turn of each of its segments from how it is at rest, how far each turns on the one before about the axis of its joints, and the way that its joints go out."""
 
     points: list[Vec]
     turns: list
-    lines: list[Vec]
+    lines: list[float]
     way: Vec
 
 
@@ -181,7 +181,7 @@ def _plane(leg: Leg, hang: Vec, to: Vec, body, way: Vec | None) -> tuple[Vec, Ve
 
 def _fold(leg: Leg, hang: Vec, to: Vec, body, wanted: Sequence[float], stiff: Sequence[float], way: Vec | None) -> tuple[Fold, float]:
     """A leg between two places, each part as near as can be to the angle from the line between them that is ``wanted`` of it, the ``stiff`` ones the more. And how much
-    too short it is."""
+    far its end stays from the place."""
     d, up, far = _plane(leg, hang, to, body, way)
     a = list(wanted)
     L, give = leg.longs, [1.0 / s for s in stiff]
@@ -190,6 +190,8 @@ def _fold(leg: Leg, hang: Vec, to: Vec, body, wanted: Sequence[float], stiff: Se
         lean = lambda p, q: math.acos(max(-1.0, min(1.0, (p * p + goal * goal - q * q) / (2 * p * goal))))  # noqa: E731
         a = [lean(*L), -lean(L[1], L[0])]
         a = a if wanted[0] >= wanted[1] else [-v for v in a]
+    if len(L) > 2 and max(a) - min(a) < .05 and goal < .998 * leg.long:  # a straight one doesn't come nearer by any small turn: it bends out to where its joints go
+        a = [w + math.sqrt(3 * (1 - goal / leg.long)) * (1 - 2 * k / (len(L) - 1)) for k, w in enumerate(a)]
     off = lambda a: (sum(l * math.cos(b) for l, b in zip(L, a)) - goal, sum(l * math.sin(b) for l, b in zip(L, a)))  # noqa: E731
     (x, y), soft = off(a), 1e-5 * sum(l * l for l in L)
     for _ in range(60 if len(L) > 2 else 0):  # each step a nearer one, or a shorter one
@@ -217,9 +219,9 @@ def _fold(leg: Leg, hang: Vec, to: Vec, body, wanted: Sequence[float], stiff: Se
         points.append(_add(points[-1], _turn(R, _sub(q, p))))
         turns.append(R)
         by = _within(by)
-        lines.append(tuple(_within(by - was) * v for v in leg.axis))
+        lines.append(_within(by - was))
         was = by
-    return Fold(points, turns, lines, up), far - goal
+    return Fold(points, turns, lines, up), _long(_sub(points[-1], to))
 
 
 class Body:
@@ -682,7 +684,7 @@ class Plan:
             legs = feet(trunk)
             made = _made(b, Pose(*trunk, tuple(legs)))
             skin = _skinned(b, made.bones, self.body_skin)
-            up = [-v if v < 1e8 else 0.0 for v in self._lowest(skin, trunk, 3)]
+            up = [-v if v < 1e8 else 0.0 for v in self._lowest(self._pressed(skin, self.body_skin), trunk, 3)]
             root = b.bones[b.tail[0]] if b.tail else None
             if root is not None and root[0] in made.bones:  # where its tail comes out stays over it as well
                 R, p = made.bones[root[0]]
@@ -717,6 +719,15 @@ class Plan:
                     legs[k] = legs[k]._replace(to=(*legs[k].to[:2], legs[k].to[2] - by))
         return legs
 
+    def _pressed(self, skin: Sequence[Vec], some: Sequence[Point]) -> list[Vec]:
+        """Its skin as it is on the ground: a heavy hind end lies flat there, by as much as it ``gives``."""
+        if not self.gives:
+            return list(skin)
+        b, middle = self.b, (self.b.hang[1] + self.b.withers[1]) / 2
+        return [(p[0], p[1], p[2] + self.gives * _eased(q.at[1], middle - .25 * b.stride, middle)) if b._heavy(q) in b.trunk else p for p, q in zip(skin, some)]
+
+    #: By how much the flesh under its hind end is pressed flat as that lies on the ground: a stout one's, that hangs so deep between its folded legs that its rump would stay up on it.
+    gives = 0.0
     #: Whether its breast is held up, on its forelegs: then what is in the ground comes up by its hips alone.
     props_up = False
     #: Whether its back is rounded so that breast and belly both lie.
@@ -737,7 +748,7 @@ class Plan:
         for (hips, front, *how), feet in moments:
             for _ in range(3):
                 trunk = self.trunk(hips, front, *how)
-                behind, before = self._lowest(_skinned(b, _trunk(b, Pose(*trunk, ())), self.trunk_skin), trunk)
+                behind, before = self._lowest(self._pressed(_skinned(b, _trunk(b, Pose(*trunk, ())), self.trunk_skin), self.trunk_skin), trunk)
                 if min(behind, before) >= 0:
                     break
                 hips, front = hips - min(behind, 0.0), front - min(before, 0.0)
@@ -758,6 +769,8 @@ def _paws(plan: Plan, lies: bool):
     high = b.high
     if lies:
         plan.arches = True
+        rump = [p.at[2] for p in b.skin if b._heavy(p) == "hips"]
+        plan.gives = .4 * max((max(rump) - min(rump) if rump else 0.0) - .9 * high, 0.0)
         # Its forearms lie ahead of it by themselves (``forearm``), so what is on them holds up no breast.
         fore = {n for leg in b.front if leg.elbow is not None for n in leg.bones[leg.joints[leg.elbow]:]}
         plan.body_skin = [p for p in plan.body_skin if b._heavy(p) not in fore]
@@ -850,7 +863,8 @@ def _eats(plan: Plan, mouth: Vec, by: str):
 
     over_it = .03 * b.high  # a head that comes down swings on a little, and not into the ground
     helps, most = 0.0, min(.5 * len(b.over), 2.1)
-    while helps < 1 and lowest((it := made(helps, most))[2], snout) > over_it:
+    bends = all(len(leg.longs) > 1 for leg in b.legs)  # on a leg without a joint its trunk stays where it is
+    while bends and helps < 1 and lowest((it := made(helps, most))[2], snout) > over_it:
         if helps and lowest(it[2], plan.trunk_skin) < .015 * b.high:  # its breast is on the ground
             break
         helps += .05
@@ -901,10 +915,10 @@ def lines(b: Body, course) -> list[str]:
                 put(f"{end} bends.{c}", i, u)
             if leg.toe in b.bones:
                 put(f"{leg.toe} turn.x", i, -foot.level * foot.turn[0])
-            for n, by in list(zip(leg.bones, fold.lines))[1:]:
-                v = _dot(by, leg.axis) / leg.axis[0]  # what of it is about its joints' axis is all that counts
+            about = max(range(3), key=lambda c: abs(leg.axis[c]))  # of a line what is about its joints' axis is all that counts, so one of the three says it
+            for n, v in list(zip(leg.bones, fold.lines))[1:]:
                 v = was[n] = v + 2 * math.pi * round((was.get(n, 0.0) - v) / (2 * math.pi))
-                put(f"{n} turn.x", i, v)
+                put(f"{n} turn.{'xyz'[about]}", i, v / leg.axis[about])
     out = []
     for name, its in rows.items():
         size = b.high if " move." in name else 1.0
@@ -930,6 +944,28 @@ def eats(b: Body, on_hooves: bool, mouth: Vec, by: str) -> tuple[list[str], Vec]
     """The lines of ``eats``, and where its mouth is then, with its face on the ground."""
     course, food = _eats(Plan(b, on_hooves), (mouth[0], mouth[1], mouth[2] - b.ground), by)
     return lines(b, course), food
+
+
+def reaches(b: Body, mouth: Vec) -> Vec:
+    """Where one whose trunk is all but on the ground has its mouth as it takes what lies there, by its neck alone: with its chin on it."""
+    x, y, z = mouth[0], mouth[1], mouth[2] - b.ground
+    root = b.bones[b.over[0]][1]
+    chin = z - min((p.at[2] for p in b.skin if (b._heavy(p) == "head" or b._under(b._heavy(p), "head")) and abs(p.at[1] - y) < .3 * abs(root[1] - y)), default=z)
+    low = min(chin + .03 * b.high, z)
+    far, down = math.hypot(root[1] - y, root[2] - z), low - root[2]
+    return x, root[1] - math.sqrt(max(far * far - down * down, 0.0)), low + b.ground
+
+
+def stride(b: Body) -> float | None:
+    """How long the steps of one are against the usual ones, 1, whose legs are too short for those, or stand too far apart as it was made: it would go down between them at each step, by a
+    quarter of its height and more. None where they do."""
+    usual, down = 1.59, .64  # what the engine's walk has of a leg's height (`palladion.rig.paces`): how far it goes in a round, and for how much of that a foot stands
+    legs = [(leg.rest[0][2] - leg.rest[-1][2], leg.long, abs(leg.rest[0][1] - leg.rest[-1][1])) for leg in b.legs]
+    half = usual * down / 2 * sum(leg.rest[0][2] for leg in b.legs) / 4
+    sinks = max(high - math.sqrt(max(long ** 2 - (off + half) ** 2, 0.0)) for high, long, off in legs)
+    if sinks < .25 * b.high:
+        return None
+    return round(min(max(min(math.sqrt(max(long ** 2 - (high - .065 * b.high) ** 2, 0.0)) for high, long, _ in legs) / half, .4), 1.0), 2)
 
 
 def breast(b: Body) -> Vec:

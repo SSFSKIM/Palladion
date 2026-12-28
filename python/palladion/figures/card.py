@@ -7,7 +7,7 @@ name stands for the side, and `~` before the channel turns the sign over on the 
 moves both, and each side asks half of it. A word may be said for each side by itself (`eyeBlinkLeft`), and `[own]` has words that this figure alone knows (`blush = ["key:cheek 1"]`).
 
 A line of `[own]` may have several amounts: how far it is after each of so many equal parts of the way from 0 to 1, `"hips move.z -.02 -.1 -.3"`, so that a word is a movement and not
-a place alone. And it may name the end of a limb: `"left front paw move.y -.1"` puts that elsewhere than it stands, `turn.x` turns it, and `bends.x` is the way that its joints go out,
+a place alone. And it may name the end of a limb that it stands on: `"left front paw move.y -.1"` puts that elsewhere than it stands, `turn.x` turns it, and `bends.x` is the way that its joints go out,
 all in the figure's own ways, while the lines on the limb's bones say how it is folded; its end then is where it is put (`limbs.Chain`)."""
 
 from __future__ import annotations
@@ -105,6 +105,8 @@ class Card:
         much = [float(v) * (-1 if m["flip"] and side == "right" else 1) for v in m["much"].split()]
         bone, limb = self.side(m["bone"], side), m["bone"].replace("*", side)
         if bone not in self.bones and limb in self.limbs:
+            if not self.limbs[limb].stands:
+                raise ValueError(f"the card's line {line!r}: a word puts the ends of limbs that the figure stands on elsewhere, and {limb!r} is none: say what its bones do")
             if m["what"] == "scale":
                 raise ValueError(f"the card's line {line!r}: the end of a limb has move, turn and bends")
             return (limb, m["what"]), _AXIS[m["axis"]], much
@@ -151,6 +153,10 @@ class Course:
         self.steps = max(by)
         #: Whether it takes the figure off its feet: then nothing else has it shift its weight on them.
         self.settles = any("move" in says for says in self.limbs.values())
+
+    def moves(self, bone: str | None) -> bool:
+        """Whether it brings this bone somewhere."""
+        return any(at == f"{bone}|location" for _, names, _ in self.rows for at, _ in names)
 
     def at(self, much, n: int):
         """`[(what, axis, how far)]` with the word at `much`, a number for each of n moments."""

@@ -15,6 +15,7 @@ from palladion.figures import walking as W
 from palladion.figures.figure import WITHIN
 from palladion.figures.limbs import Chain, Limb
 from palladion.figures.tests.test_stage import spots
+from palladion.generation.generation import RequestRefused
 from palladion.rig import walk as G
 from palladion.rig.paces import PACES
 from palladion.rig.tests.test_figure import values
@@ -299,6 +300,76 @@ def test_a_mouth_that_is_put_where_food_is_goes_there_as_the_word_does(scene):  
     word, put, far = (F.state(p) for p in ({"eats": 1}, {"head": {"at": (x, y, 0), "with": "mouth"}}, {"head": {"at": (x, y - .5, 0), "with": "mouth"}}))
     assert np.abs(word.matrix("spine 1") - put.matrix("spine 1")).max() < .03
     assert _lowest(F, far) > -.03
+
+
+def test_from_sitting_to_lying_it_goes_down_and_not_twice_as_far(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "four-legged")).plain
+    for act in ({0: {"sits": 1}, 2: {"sits": 0, "lies": 1}}, {0: {"lies": 1}, 2: {"lies": 0, "sits": 1}}, {0: {"eats": 1}, 2: {"eats": 0, "lies": 1}}):
+        S = F.act(act, alive=0).state(np.linspace(0, 2.4, 25))
+        for n in F.file.skins.meshes:
+            z = F.file.skins.points(n, S, "skin")[..., 2]
+            assert z.min() > (-.09 if "eats" in act[0] else -.05) and (z < -.03).mean() < .005, act  # between two ways to fold a leg its elbow is a little lower than in either
+    ends = [F.state(p).matrix("hips")[0, 2, 3] for p in ({"sits": 1}, {"lies": 1})]
+    between = F.act({0: {"sits": 1}, 2: {"sits": 0, "lies": 1}}, alive=0).state(np.linspace(0, 2.4, 25)).matrix("hips")[:, 2, 3]
+    assert min(ends) - .02 < between.min() and between.max() < max(ends) + .1
+
+
+def test_a_leg_between_two_ways_to_fold_goes_on_without_a_leap(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "four-legged")).plain
+    S = F.act({0: {"sits": 1}, 2: {"sits": 0, "lies": 1}}, alive=0).state(np.linspace(0, 2.2, 89))
+    for name, chain in F.chains.items():
+        for bone in chain.limb.bones:
+            assert np.linalg.norm(np.diff(S.matrix(bone)[:, :3, 3], axis=0), axis=1).max() < .06, (name, bone)
+
+
+def test_what_a_pose_says_of_its_mouth_stays_beside_the_word_for_eating(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "four-legged")).plain
+    at_food = {"lies": 1, "head": {"at": "food", "with": "mouth"}}
+    alone, before = F.act({0: at_food}, alive=0).state([0.0]), F.act({0: at_food, 3: {"eats": 1}}, alive=0).state([0.0])
+    assert np.allclose(alone.matrix("head"), before.matrix("head"), atol=1e-6)
+
+
+def test_a_breast_keeps_over_the_ground_wherever_its_origin_is(scene):  # noqa: F811
+    for origin in ("ground", "top"):
+        F = P.Figure(asked(scene, "four-legged", f"by-{origin}", origin=origin)).plain
+        x, y, z = F.own_places["food"](F._at_rest)[0]
+        S = F.state({"head": {"at": (x, y - .5, F.card.ground), "with": "mouth"}})
+        assert _lowest(F, S) - F.card.ground > -.03, origin
+
+
+def test_a_tail_that_swings_as_it_lies_stays_over_the_ground(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "four-legged")).plain
+    down = dict(F._controls.pose({"lies": 1})._says)
+    n = len(F.card.hangs["tail"]["bones"])
+    for much in (0.0, .6):
+        S = F.rig(F.said(down | {("hangs", ("tail", i, 2)): -much for i in range(n)} | {("hangs", ("tail", i, k)): 0.0 for i in range(n) for k in (0, 1)}, 1), 1)
+        assert _lowest(F, S) > -.03
+        assert F.own_places["tail's end"](S)[0][2] > -.02
+
+
+def test_hooves_are_said_by_a_yes_or_a_no_and_asked_for_anew_when_that_changes(scene):  # noqa: F811
+    with pytest.raises(RequestRefused, match="True or False"):
+        asked(scene, "four-legged", "odd", hooves="False")
+    said = [P.Scene().creature("it", "a cat", body="four-legged", height=.3, **more).request["asked"] for more in ({}, {"hooves": False}, {"hooves": True})]
+    assert said[0] == said[1] != said[2]
+
+
+def test_a_card_that_puts_a_limb_elsewhere_on_which_nothing_stands_is_refused(scene):  # noqa: F811
+    from palladion.figures.card import Card
+
+    F = P.Figure(asked(scene, "four-legged")).plain
+    limbs = {**F.card.data["limbs"], "left front paw": {**F.card.data["limbs"]["left front paw"], "stands": False}}
+    with pytest.raises(ValueError, match="stands on"):
+        Card({**F.card.data, "limbs": limbs, "own": {"waves": ["left front paw move.z .1 .2"]}}, F.rig.bones)
+
+
+def test_a_stride_of_its_own_keeps_a_back_level_whose_feet_stand_apart(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "four-legged")).plain
+    way = lambda: W.Way(F, W.Path([(0, 0), (0, -5.0)]), 5.0, [W._own_stride(F, PACES["usual"])])  # noqa: E731
+    usual = way()
+    F.card.data["stride"] = .6
+    short = way()
+    assert short.steps > usual.steps and np.ptp(short.rows["hips", "z"]) < .5 * np.ptp(usual.rows["hips", "z"])
 
 
 def test_one_on_hooves_answers_who_has_it_sit(scene):  # noqa: F811

@@ -143,6 +143,8 @@ GOES_UP = .25, .5
 #: As a place of the head is put on a thing: how readily hips, chest and head turn for it, seen from the neck; how much of the first two is left of who stands on more than two feet; how much of what neck and trunk turn
 #: the face doesn't; how readily the hips go over the feet, and down; and by how much of the trunk's length above them they stay where they are as it bows.
 BENDS, KEEPS, MOVES, OVER_HIPS = (.25, .6, .15, .2), .6, (.05, .10), .35
+#: How high a foot comes that steps from where one word has it to where another does, against how far that is.
+STEPS_OVER = .3
 #: How much of all that is between the hips and that place is used readily, stretched out, and at most.
 STRAINS = .94, .99
 #: How long a hand takes at most to what it hits, in seconds.
@@ -602,10 +604,34 @@ class Figure:
                 settled |= {f"{name}, {i}": np.concatenate([at, way], 1) for i, (at, _, way) in enumerate(hung)}
             if ("hangs", (name, 0, 0)) in values:
                 hung = lies(lambda i, k: values["hangs", (name, i, k)])
-            before = R
-            for bone, (_, O, _) in zip(of["bones"], hung):
-                self._turn(out, bone, np.einsum("nji,njk->nik", before, O))
-                before = O
+            before, thick, at, W = R, self._round_as(name) if "breast" in self.card.places else None, first, R
+            for i, (bone, (_, O, _)) in enumerate(zip(of["bones"], hung)):
+                by, before = np.einsum("nji,njk->nik", before, O), O
+                if thick is not None:  # one that lies has its tail along the ground, and not in it as that swings
+                    F, e, q = B[bone]["rest"][:3, :3], out.get(f"{bone}|rotation_euler"), out.get(f"{bone}|rotation_quaternion")
+                    at = at + W @ (starts[i] - starts[i - 1]) if i else at
+                    W = W if q is None else W @ F @ T.from_quat(q) @ F.T
+                    V = W @ by if e is None else W @ by @ F @ T.from_euler(e, "XYZ") @ F.T
+                    now = V @ ways[i]
+                    z = np.minimum(np.maximum((self.card.ground + thick[i] - at[:, 2]) / longs[i], now[:, 2]), .99)
+                    flat = np.sqrt((1.0 - z * z) / np.maximum(1.0 - now[:, 2] ** 2, 1e-4))
+                    raised = _rolled(_turn_to(now, T.unit(np.stack([now[:, 0] * flat, now[:, 1] * flat, z], 1))))
+                    by, W = np.einsum("nji,njk->nik", W, raised @ W) @ by, raised @ V
+                self._turn(out, bone, by)
+
+    @functools.lru_cache(None)
+    def _round_as(self, name) -> list:
+        """How high over the ground each bone's end is of what hangs, as its skin lies on that: as far as the skin goes from it about there, but for single hairs; none higher than it is at rest."""
+        of, out = self.card.hangs[name], []
+        starts = [numpy.asarray(self.rig.bones[b]["rest"], float)[:3, 3] for b in of["bones"]]
+        ends = [*starts[1:], numpy.asarray(of.get("to", starts[-1]), float)]
+        for a, b in zip(starts, ends):
+            v = b - a
+            on = (self.points - b) @ v / max(float(v @ v), 1e-12)
+            off = numpy.linalg.norm(self.points - b - on[:, None] * v, axis=1)
+            near = off[(numpy.abs(on) < .5) & (off < .8 * numpy.linalg.norm(v))]
+            out.append(min(float(numpy.quantile(near, .7)) if len(near) else 0.0, max(float(b[2]) - self.card.ground, 0.0)))
+        return out
 
     def _turn(self, out, bone, R):
         """Turns a bone by a rotation told in the figure's space as it is at rest, over what it is told in its own channels."""
@@ -661,7 +687,7 @@ class Figure:
         up, level = np.array([0.0, 0.0, 1.0]), np.array([1.0, 1.0, 0.0])
         trunk = {b for part in ("hips", "chest") for b, _ in C.shares.get(part, ())}
         # Of one with its breast near the ground that stays over it: what the trunk may not do for the head the neck does, or nothing.
-        breast = next((j for j, (b, *_) in enumerate(rows) if b == C.places["breast"][0]), None) if "breast" in C.places else None
+        under = [(j, name) for name in ("breast", "belly") for j, (b, *_) in enumerate(rows) if name in C.places and b == C.places[name][0]] if "breast" in C.places else []
         may, food = 1.0, float(C.places["food"][3]) if "food" in C.places else None
         for again in range(2):  # what the rig does with its bones is not all told by where they begin
             S = self._so_far(out, n)
@@ -691,7 +717,7 @@ class Figure:
             tall = np.sqrt(((at[-1] - at[0]) ** 2).sum(-1) + 1e-12)[:, None] if hips == rows[0][0] else 0.0
             over = OVER_HIPS * stands[:, None] * tall  # it turns there about what is above its hips, so that these go back
             turns, moved, whole = [np.zeros((n, 3)) for _ in rows], np.zeros((n, 3)), None
-            low_ = self.own_places["breast"](S) if breast is not None else None
+            low_, now = [self.own_places[name](S) for _, name in under], {}
 
             def hips_by(R):
                 """Where the hips go: over the feet as the trunk bows, and lower as they are not above them any longer."""
@@ -711,8 +737,7 @@ class Figure:
                     if not j and hips == rows[0][0]:
                         p = p + hips_by(R)
                     comes, G = comes + by, G @ R
-                    if j == breast:
-                        now = (p + turn(G, low_ - at[j]))[:, 2]
+                    now |= {name: (p + turn(G, v - at[j]))[:, 2] for (i, name), v in zip(under, low_) if i == j}
                 end = p + turn(G, tip - at[-1])
                 if k == rounds:
                     break
@@ -745,9 +770,10 @@ class Figure:
                 if hips is not None and feet:
                     moved = moved + s * pull
                     moved = moved * level + .5 * (moved[:, 2:] - np.sqrt(moved[:, 2:] ** 2 + 1e-7) + 3.1622776e-4) * up
-            if breast is not None:
-                was = np.maximum(low_[:, 2], 0.0)
-                may = np.clip(was / np.maximum(was - now, 1e-6), 0.0, 1.0)
+            for (_, name), v in zip(under, low_):
+                was = np.maximum(v[:, 2] - C.ground, 0.0)
+                may = np.minimum(may, np.clip(was / np.maximum(was + C.ground - now[name], 1e-6), 0.0, 1.0))
+            if under:
                 turns, moved = [t * may[:, None] if row[0] in trunk else t for t, row in zip(turns, rows)], moved * may[:, None]
             comes, by_hips = 0.0, 0.0
             for j, (bone, *_) in enumerate(rows):
@@ -1666,10 +1692,10 @@ class Figure:
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
         said = lambda name: values.get(("face", ("number", name)), 0.0) + steps.get(("word", name), 0.0)  # noqa: E731
         down = [np.clip(full(sits), 0.0, 1.0)] if sits is not None else []
-        down += [np.clip(full(v), 0.0, 1.0) for name, course in self.card.courses.items() if course.settles and np.ndim(v := said(name)) + (np.ndim(v) == 0 and v != 0)]
+        down += [np.clip(full(v), 0.0, 1.0) for name, course in self.card.courses.items() if course.settles and name != "eats" and np.ndim(v := said(name)) + (np.ndim(v) == 0 and v != 0)]
         stands, goals = full(1.0), [(w[1], w[2], v) for (name, w), v in values.items() if name == "head" and isinstance(w, tuple) and w[0] == "on"]
-        for v in down:
-            stands = stands * (1.0 - v)
+        if down:  # from the one to the other it doesn't stand between
+            stands = 1.0 - np.minimum(sum(down), 1.0)
         word = np.clip(full(said("eats")), 0.0, 1.0)
         much = word * stands
         with plainly():  # what it is at rest is kept, and worked out as it is asked for
@@ -1682,7 +1708,8 @@ class Figure:
             near = 1.0 - np.clip(off - .3, 0.0, 1.0)
             much = np.maximum(much, np.clip(full(v), 0.0, 1.0) * low * low * (3 - 2 * low) * near * near * (3 - 2 * near) * stands * (1.0 - full(steps.get(("held", ""), 0.0))))
         if down and np.ndim(said("eats")) + (np.ndim(said("eats")) == 0 and said("eats") != 0):
-            values["head", ("on", self._food, "mouth")] = word * (1.0 - stands)
+            to = "head", ("on", self._food, "mouth")
+            values[to] = np.maximum(full(values.get(to, 0.0)), word * (1.0 - stands))  # beside what a pose says of the same place
         return {"eats": much}
 
     @functools.cached_property
@@ -1692,13 +1719,21 @@ class Figure:
     def _goes_down(self, out, values, steps, n, instead={}) -> tuple:
         """What those of its own words do that get to what they say by steps, or put limbs elsewhere (`card.Course`): their bones into `out`. What they say of limbs comes back,
         `{(limb, "move", "turn", "bends" or a bone's number): (n, 3)}` and how far that is said at all, `{limb: ...}`; and how far it is off its feet by them, as who lies is.
-        `instead`: how far some of them go, whatever is said."""
-        ends, lies = {}, 0.0
-        for name, course in self.card.courses.items():
+        `instead`: how far some of them go, whatever is said. Words that bring its hips down are each instead of the others: from one to the other it goes as far down as both say together,
+        and by as much of each as is said of it."""
+        ends, said, whole = {}, {}, self.card.body.get("hips")
+        for name in self.card.courses:
             much = instead[name] if name in instead else values.get(("face", ("number", name)), 0.0) + steps.get(("word", name), 0.0)
-            if np.ndim(much) == 0 and much == 0:
-                continue
+            if np.ndim(much) or much != 0:
+                said[name] = np.clip(np.broadcast_to(np.asarray(much, float), (n,)), 0.0, 1.0)
+        others = [name for name in said if name == "eats" or self.card.courses[name].settles and self.card.courses[name].moves(whole)]
+        both, puts = sum(said[name] for name in others) if len(others) > 1 else None, {}
+        for name, much in said.items():
+            course, share = self.card.courses[name], 1.0
+            if both is not None and name in others:
+                much, share = np.minimum(both, 1.0), much / np.maximum(both, 1e-9)
             for at, axis, v in course.at(much, n):
+                v = v * share
                 if isinstance(at, str):
                     add(out, [(at, axis, 1.0)], v, n)
                 else:
@@ -1706,12 +1741,20 @@ class Figure:
                     if row is None:
                         row = ends[at] = np.zeros((n, 3))
                     row[:, axis] += v
-            much = np.clip(np.broadcast_to(much, (n,)), 0.0, 1.0)
-            soon = np.minimum(much * course.steps, 1.0)
+                    if both is not None and name in others and at[1] == "move":
+                        puts.setdefault((at[0], name), np.zeros((n, 3)))[:, axis] = v
+            soon = np.minimum(said[name] * course.steps, 1.0)
             for limb in course.limbs:
                 ends[limb] = np.maximum(ends.get(limb, 0.0), soon * soon * (3 - 2 * soon))
-            if course.settles and name != "eats":
-                lies = np.maximum(lies, much)
+        for (limb, a), at in puts.items():  # a foot that the one has elsewhere than the other steps there, and isn't pushed over the ground
+            for b in others[:others.index(a)]:
+                d = at * said[b][:, None] - puts.get((limb, b), 0.0) * said[a][:, None]
+                ends[limb, "move"][:, 2] += STEPS_OVER * 4 * np.sqrt((d[:, 0] ** 2 + d[:, 1] ** 2) + 1e-12) / np.maximum(both, 1e-9)
+            for b in others[others.index(a) + 1:]:
+                if (limb, b) not in puts:
+                    ends[limb, "move"][:, 2] += STEPS_OVER * 4 * np.sqrt((at[:, 0] ** 2 + at[:, 1] ** 2) + 1e-12) * said[b] / np.maximum(both, 1e-9)
+        off = [said[name] for name in said if self.card.courses[name].settles and name != "eats"]
+        lies = np.minimum(sum(off), 1.0) if off else 0.0
         return ends, lies
 
     def _others(self, out, values, n, steps={}, hung=None, ends={}):
