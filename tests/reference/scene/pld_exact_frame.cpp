@@ -95,7 +95,7 @@ const char* kUsage =
     "  --fill-light K        with all the light: so many times as much of what surfaces send on, in place of what the package says\n"
     "                        (its automatic fill's strength). One that says nothing is refused without this, since a scene that wants\n"
     "                        none (fill_light=0) and one that doesn't speak of it are written alike: 0 for the first, 1 for the second\n"
-    "  --without LIGHTS      as if these gave no light: sent (the light that surfaces send on, by the page or all of it), fill, sky, lamps,\n"
+    "  --without LIGHTS      as if these gave no light: sent (the light that surfaces send on, by the page or all of it), fill, sky, lamps, glow,\n"
     "                        lamp:NAME; what the picture then lacks is theirs. The daylight of an automatic fill is in sent where\n"
     "                        something is measured, else in fill, and with all the light in the sky\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
@@ -234,6 +234,11 @@ void put_out(scene::World& w, const std::set<std::string>& lights) {
     w.fill.radiance = {};
     if (w.fill_mirrored) w.fill_mirrored = scene::Vec{};
   }
+  if (lights.contains("glow"))
+    for (scene::Body& b : w.bodies) {
+      if (b.written) throw std::invalid_argument("--without glow: " + b.name + " may glow as its shader says, which isn't put out");
+      b.emission = b.cut_emission = {};
+    }
   if (lights.contains("sky")) {
     w.sky = {};
     if (w.sky_mirrored) w.sky_mirrored = scene::Sky{};
@@ -357,7 +362,7 @@ int run(int argc, char** argv) {
     } else if (a == "--without") {
       std::istringstream all(next());
       for (std::string w; std::getline(all, w, ',');) {
-        if (w != "sent" && w != "fill" && w != "sky" && w != "lamps" && !(w.starts_with("lamp:") && w.size() > 5)) throw std::invalid_argument("--without takes sent, fill, sky, lamps and lamp:NAME");
+        if (w != "sent" && w != "fill" && w != "glow" && w != "sky" && w != "lamps" && !(w.starts_with("lamp:") && w.size() > 5)) throw std::invalid_argument("--without takes sent, fill, glow, sky, lamps and lamp:NAME");
         unlit.insert(w);
       }
     } else if (a == "--mirror") {

@@ -520,6 +520,8 @@ def test_all_the_light(tmp_path):
     said = ("--light", "all", "--fill-light", "1")
     _, picture, record = draw(tmp_path, *content(), options=(*said, "--tolerance", "0.5"))
     assert np.allclose(picture, encoded(whole), atol=0.012)
+    _, dark, _ = draw(tmp_path, *content(), options=(*said, "--without", "glow"))
+    assert np.allclose(dark, 0, atol=1e-6)
     assert record["light"] == record["mirror"] == "all" and record["stated_fills_left_out"] == 1 and "fill_reach" not in record
     _, _, record = draw(tmp_path, *content())
     assert record["light"] == "page"
