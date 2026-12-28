@@ -1530,19 +1530,32 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   return {plan, {}, std::nullopt};
 }
 
-Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
-  const PlanKey key = plan_key(shape, preset, registry);
+void PlanMemo::compare(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
+  if (!ir::self_check()) return;
+  std::shared_ptr<const Plan> held;
   {
     std::lock_guard<std::mutex> l(m_);
-    if (auto it = plans_.find(key); it != plans_.end()) {
-      ++hits_;
-      return {it->second, {}, std::nullopt};
-    }
+    Held& h = plans_.at(plan_key(shape, preset, registry));
+    if (h.by == &registry) return;
+    h.by = &registry, held = h.plan, ++compared_;
   }
-  Lowered out = lower(shape, preset, registry);
+  const Lowered again = lower(shape, preset, registry);
+  if (!again.plan || !(*again.plan == *held))
+    throw std::logic_error("the plan's memo: two registries of one content hash lower a graph differently (Executable::plan_reads)");
+}
+
+Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
+  const PlanKey key = plan_key(shape, preset, registry);
+  Lowered out;
+  {
+    std::lock_guard<std::mutex> l(m_);
+    if (auto it = plans_.find(key); it != plans_.end()) ++hits_, out.plan = it->second.plan;
+  }
+  if (out.plan) return compare(shape, preset, registry), out;
+  out = lower(shape, preset, registry);
   std::lock_guard<std::mutex> l(m_);
   ++misses_;
-  if (out.plan) plans_.emplace(key, out.plan);
+  if (out.plan) out.plan = plans_.emplace(key, Held{out.plan, &registry}).first->second.plan;  // another thread's, where it was first
   return out;
 }
 
@@ -1551,29 +1564,18 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   std::optional<ShapedPlan> found;
   {
     std::lock_guard<std::mutex> l(m_);
-    if (auto it = ordered_.find(key); it != ordered_.end()) {
-      ++order_hits_;
-      it->second.asked = ++asked_;
-      if (it->second.by == &registry || !ir::self_check()) return it->second.plan;
-      it->second.by = &registry;
-      found = it->second.plan;
-    }
+    if (auto it = ordered_.find(key); it != ordered_.end()) ++order_hits_, it->second.asked = ++asked_, found = it->second.plan;
   }
-  if (found) {
-    const Lowered again = lower(found->canonical->shape, preset, registry);
-    if (!again.plan || !(*again.plan == *found->plan))
-      throw std::logic_error("the plan's memo: two registries of one content hash lower a graph differently (Executable::plan_reads)");
-    return *found;
-  }
+  if (found) return compare(found->canonical->shape, preset, registry), std::move(*found);
   auto c = std::make_shared<const Canonical>(canonical(graph));
   Lowered l = get(c->shape, preset, registry);
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
-    ordered_.insert_or_assign(key, Ordered{out, &registry, ++asked_});
+    ordered_.insert_or_assign(key, Ordered{out, ++asked_});
     if (most_ && ordered_.size() > most_) {
       ordered_.erase(std::ranges::min_element(ordered_, {}, [](const auto& x) { return x.second.asked; }));
-      std::erase_if(plans_, [](const auto& x) { return x.second.use_count() == 1; });  // no built graph's any more, nor a frame's
+      std::erase_if(plans_, [](const auto& x) { return x.second.plan.use_count() == 1; });  // no built graph's any more, nor a frame's
     }
   }
   return out;
