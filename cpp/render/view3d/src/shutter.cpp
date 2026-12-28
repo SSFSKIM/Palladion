@@ -1521,6 +1521,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
     const auto& p = parts[1];
     const ClipOf clip(*f.source, f.width, f.height, p.step);
     swept.resize((across * down + 31) / 32);
+    // The sky uses each view's own geometry. Its shadow can move beyond the cut body's footprint.
+    if (f.source->around && scene::cutters_slide(*f.source)) std::ranges::fill(swept, ~0u);
     for (U draw : swept_draws) {
       const auto& d = f.source->scene3->draw(draw);
       const auto& ends = motions[1][draw].end;

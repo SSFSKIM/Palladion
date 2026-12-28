@@ -1279,7 +1279,8 @@ TEST_F(PackageTest, TwoViewsOfACutThroughAStillOrMovingMesh) {
       for (int k = 0; k < 8; ++k)
         for (int a = 0; a < 3; ++a) m.positions.push_back(k >> a & 1 ? 1.f : -1.f);
       m.indices = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
-      if (!closed) m.indices.erase(m.indices.begin() + 6, m.indices.begin() + 12);
+      if (!closed && transient) m.indices = {4, 5, 7, 4, 7, 6};  // the parallel sheet passes all at once
+      else if (!closed) m.indices.erase(m.indices.begin() + 6, m.indices.begin() + 12);
       const auto body = p.mesh(0);
       flatbuffers::FlatBufferBuilder b;
       b.ForceDefaults(true);
@@ -1304,7 +1305,7 @@ TEST_F(PackageTest, TwoViewsOfACutThroughAStillOrMovingMesh) {
       const auto made = source.describe(0, 0);
       ASSERT_TRUE(made->graph) << made->refusal;
       const auto& nodes = made->graph->nodes();
-      EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), !(closed && transient));
+      EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), !transient);
     }
 }
 

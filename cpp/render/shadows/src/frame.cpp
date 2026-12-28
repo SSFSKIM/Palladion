@@ -10,6 +10,7 @@
 
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/cutting.h"
 
 namespace palladion::render::shadows {
 namespace {
@@ -185,6 +186,7 @@ constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16
 
 Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   Movers out;
+  out.any = out.cuts = scene::cutters_slide(d);
   for (const auto& [run, first] : d.scene3->runs)
     for (std::uint32_t k = 0; run->steps > 1 && k < run->draws.size(); ++k) {
       const scene::Draw3& w = run->draws[k];
@@ -205,16 +207,20 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
 }
 
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks) {
-  return taken.bytes() + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) + (m.copies ? sizeof(view3d::abi::CopiedPlaces) : 0) : 0);
+  return taken.bytes(m.cuts ? kMoments : 1) + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) + (m.copies ? sizeof(view3d::abi::CopiedPlaces) : 0) : 0);
 }
 
 std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData* view, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
                       std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame& f, std::byte* base) {
-  taken.put(view, step, base, sizeof(Frame));
-  f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
+  const std::uint32_t steps = std::uint32_t(scene::scene3_steps(d));
+  std::uint32_t then[kMoments];
+  if (m.cuts || m.copies)
+    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
+  if (m.cuts && !taken.cuts.empty()) f.sheer |= 6;  // moves; each ray reads its own cutter
+  taken.put(view, step, base, sizeof(Frame), m.cuts ? std::span<const std::uint32_t>(then) : std::span<const std::uint32_t>{});
+  f.moves = std::uint32_t(sizeof(Frame) + taken.bytes(m.cuts ? kMoments : 1));
   if (!m.any) return taken.bytes();
   std::byte* to = base + f.moves;
-  const std::uint32_t steps = std::uint32_t(scene::scene3_steps(d));
   // The moment that shows the view's step, or the one next to it of a shutter of more steps than moments.
   std::uint32_t shown = 0;
   for (std::uint32_t k = 1; k < kMoments; ++k)
@@ -239,8 +245,6 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   for (std::size_t k = 1; k < of.size(); ++k) of[k] = of[k] < place.size() ? place[of[k]] : 0;
   std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);
   if (m.copies) {
-    std::uint32_t then[kMoments];
-    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
     const auto places = copies->seen_at(step, then);
     std::memcpy(to, &places, sizeof places);
   }

@@ -821,7 +821,7 @@ void each_placed(const scene::Scene3& s, F&& f) {
   s.each_draw([&](uint32_t i, const scene::Draw3& draw) {
     // A cap is a different section of the same cutter in each view. Its model is flattened when another mesh
     // stands for the section. The cutter's unflattened poses give the motion; its mesh-local offset cancels.
-    const auto poses = draw.cap_on ? std::span(s.cutters[*draw.cap_on].place) : std::span(draw.model);
+    const auto poses = draw.cap_on ? std::span(s.cutters[draw.cap_on->cutter].place) : std::span(draw.model);
     f(size_t(i), uint32_t(poses.size()), [&](uint32_t step) { return of(seen_from(poses[step], s.origin)); });
   });
   for (size_t c = 0; c < s.cards.size(); ++c)
@@ -1040,6 +1040,31 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
         put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e], identity(), way.unview);
       }
   each_placed(*d.scene3, [&](size_t i, uint32_t places, const auto& model) {
+    // A plane has no distinguished tangent coordinates. Carry the point with the body, then project
+    // it onto the plane at the end. Translation of the cutter within its own plane changes nothing.
+    const auto& s = *d.scene3;
+    const auto cap = !s.cutters.empty() && i < s.draw_count ? s.draw(uint32_t(i)).cap_on : std::nullopt;
+    if (cap && s.cutters[cap->cutter].shape == schema::CutterShape::HalfSpace) {
+      const auto& body = s.draw(cap->body);
+      const auto at = [&](uint32_t k) { return of(seen_from(scene::step_of(body.model, k), s.origin)); };
+      for (size_t k = 0; k < ways.size(); ++k) {
+        const Way& way = ways[k];
+        const M4 back = inverse(at(way.part.at));
+        for (int e = 0; e < 2; ++e) {
+          const uint32_t step = e ? way.part.to : way.part.from;
+          const M4 plane = inverse(model(places == 1 ? 0 : step));
+          double length2 = 0;
+          for (int r = 0; r < 3; ++r) length2 += plane.at(2, r) * plane.at(2, r);
+          M4 onto = identity();
+          if (length2 > 0)
+            for (int r = 0; r < 3; ++r)
+              for (int c = 0; c < 4; ++c) onto.at(r, c) -= plane.at(2, r) * plane.at(2, c) / length2;
+          auto& rows = out[k][i].end[e];
+          put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e], mul(onto, mul(at(step), back)), way.unview);
+        }
+      }
+      return;
+    }
     const bool moves = places > 1;
     if (!moves) {
       for (size_t k = 0; k < still.size(); ++k) out[k][i] = still[k];

@@ -23,7 +23,7 @@ const auto& step_of(const T& all, std::size_t step) {
 bool slides(const Cutter&, const Draw3&, std::size_t steps);
 
 /// Whether a cutter moves in a body that it cuts while the shutter is open, so that the body's cut faces are others at each
-/// step. Then two moments don't tell what lies between them.
+/// step. Keep those sections for the rays even when the frame uses just two lit views.
 bool cutters_slide(const FrameDescription&);
 
 }  // namespace palladion::scene

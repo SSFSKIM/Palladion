@@ -801,7 +801,19 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
   // Only the wide views carry the tiles of newly uncovered surfaces, even when no visible point moves.
   const bool sliding = scene::cutters_slide(*description);
-  const bool cut_steps = sliding && (description->scene3->intermittent_cap || !registry_->kind(view3d::kShutterLookup));
+  const auto cut_steps = [&]() -> const char* {
+    if (!sliding) return nullptr;
+    if (!registry_->kind(view3d::kShutterLookup)) return "a moving cut needs two separately drawn views";
+    using enum scene::Scene3::CutSteps;
+    switch (description->scene3->cut_steps) {
+      case Transient: return "a cut face or surface appears or disappears while the shutter is open";
+      case Layered: return "a cut moves through transparent layers whose separate edges are not kept";
+      case Deforming: return "a cut goes through a deforming surface whose rim changes shape";
+      case Unbounded: return "a cut moves over an open formula whose extent is known only on the device";
+      case None: return nullptr;
+    }
+    return nullptr;
+  }();
   const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps;
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
   if (view3d::has_lines(*description) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws none
@@ -854,7 +866,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return refuse(e.what());
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
-                       const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
+                       const graph::TodayRoots::FirstView* first) {
+      // Each view sees its own cut in the sky. A union of all the caps would shadow the moving section itself.
+      return lit->add(b, surfaces, step, whole && !sliding, opacity, nearest, sliding ? nullptr : first, copied);
+    };
     if (registry_->kind(sky::kSkyMirror))
       roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
                            const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
@@ -1123,8 +1138,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   if (in_steps_ && !layers_only && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
     std::string why = preset_->group(view3d::kShutter).empty() ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
-    if (why.empty() && cut_steps)
-      why = description->scene3->intermittent_cap ? "a cut face appears or disappears while the shutter is open" : "a moving cut needs two separately drawn views";
+    if (why.empty() && cut_steps) why = cut_steps;
     if (why.empty() && !graph::looked_up(*description, roots))
       why = "a shutter of " + std::to_string(scene::scene3_steps(*description)) + " steps under 2D of " + std::to_string(description->overlay.size()) + " is not looked up in two views";
     if (why.empty()) why = "this renderer lights no view for a whole shutter";

@@ -722,7 +722,8 @@ struct Draw3 {
   bool fleeting = false;
   /// A generated cap: the cutter whose motion carries it, even where its mesh is flattened to hide it in favour
   /// of another section. Derived from the cutters and bodies of the scene, never from a package or snapshot.
-  std::optional<std::uint32_t> cap_on{};
+  struct Cap { std::uint32_t cutter, body; };
+  std::optional<Cap> cap_on{};
   std::uint32_t entity = 0;
 };
 /// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
@@ -1044,7 +1045,9 @@ struct Scene3 {
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
   std::vector<Cutter> cutters;  // the scene's, in node order: all of them in every frame that has a draw
-  bool intermittent_cap = false;  // derived by cuts::Faced: a section exists for only part of this exposure
+  // Derived from the geometry by cuts::Faced, never in the package. A pair of views cannot show these cuts.
+  enum class CutSteps : std::uint8_t { None, Transient, Layered, Deforming, Unbounded };
+  CutSteps cut_steps = CutSteps::None;
   /// Which lamps have to do with a thing, where not every one of them lights every thing and is in the way of none but by its
   /// shape (snapshot.fbs Tier1Section.draw_lamps): the rows, and for each draw and then each card 0, all the lamps, or 1 + its
   /// row. Both empty in any other frame.
