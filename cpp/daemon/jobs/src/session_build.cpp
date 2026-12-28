@@ -17,11 +17,9 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <random>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -61,21 +59,6 @@ T get(const std::uint8_t*& at) {
   std::uint64_t v = 0;
   for (std::size_t i = 0; i < sizeof(T); ++i) v |= std::uint64_t(*at++) << (8 * i);
   return static_cast<T>(v);
-}
-
-
-// A name of this job's own for the staged package, beside `out` (so the rename that publishes
-// stays on one file system): this process, a counter and a random word.
-fs::path staging_path(const fs::path& out) {
-  static std::atomic<std::uint64_t> counter{0};
-  static const std::uint64_t salt = [] {
-    std::random_device rd;
-    return (std::uint64_t{rd()} << 32) ^ rd();
-  }();
-  char name[96];
-  std::snprintf(name, sizeof name, ".pld-stage.%d.%llu.%016llx", static_cast<int>(::getpid()),
-                static_cast<unsigned long long>(counter.fetch_add(1)), static_cast<unsigned long long>(salt));
-  return out.parent_path() / name;
 }
 
 // Whether `s` is UTF-8 with no NUL: a refusal's name goes into a Result's message as text.
