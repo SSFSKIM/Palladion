@@ -20,8 +20,9 @@ Encoding, building the package and compiling shaders are not in these figures.
    edges of authors' shaders, asked again up to 37 ms a frame in medicine. No single pass is dear in every film.
 4. **"Runs a frame" of 3 is two views and a little.** The third run of the light's passes is for what comes out from behind moving things (`surfaces.under`): in 1-life
    it costs .1 ms where each view's costs 1.4 (resolve) and 7 (the sky's openness). A frame lights two views and no more.
-5. **Astronomy's volume may have become dearer.** The same film was drawn whole in 184 s by the 52nd's state 8634724290 (.38 s a frame with
-   blur, building included) against 2.4 to 2.9 s a frame here. The benchmark session draws the same frames by both.
+5. **An author's volume that time drives is walked eight times a frame since the 53rd** (6a25f86fc7: a walk was shared among the shutter's steps only where no input of the
+   shader changes). The 52nd's state 8634724290 walked it once and drew all of astronomy in 184 s, .38 s a frame. `c12/volume-halves` gives each half of the
+   shutter one walk again, for the 54th. Astronomy itself keeps eight: its shader doesn't say where along a ray its light lies, so one walk would smear it.
 
 ## The films
 
