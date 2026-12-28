@@ -9,12 +9,13 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/watch.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/view_scene.h"
-#include "palladion/graph/neighbours.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -172,9 +173,18 @@ static Brought whole(Brought made, const std::shared_ptr<const scene::OpenedScen
   return out;
 }
 
+// As OpenedScene::packages.
+static std::vector<const ir::Container*> containers_of(const scene::OpenedScene& scene) {
+  std::vector<const ir::Container*> out{&scene.container()};
+  for (const auto& v : scene.views())
+    for (const ir::Container* c : containers_of(*v.scene))
+      if (std::ranges::find(out, c) == out.end()) out.push_back(c);
+  return out;
+}
+
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead,
                            std::shared_ptr<const ir::PictureSource> videos)
-    : scene(std::move(opened)), footage(std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
+    : scene(std::move(opened)), footage(scene ? media::openPictures(containers_of(*scene), made.blobs, std::move(videos)) : std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
       brought(whole(std::move(made), scene)), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
@@ -201,6 +211,9 @@ struct Describer::Views {
 };
 
 bool reads_beside(const scene::FrameDescription& d, const Blur& blur) { return blur.beside && has_3d(d); }
+std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene& scene, std::int64_t frame) {
+  return graph::frames_beside(frame, scene.duration(), eval::jumps(*scene.container().package()));
+}
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options), all_light_(options.all_light) {
@@ -277,6 +290,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
       }))
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
+  if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
@@ -421,22 +435,19 @@ std::vector<scene::OpenedScene::Run> PackageSource::runs_of(std::span<const std:
   return out;
 }
 
-// `runs` of [first, end), of a scene of `duration` frames, where a frame reads those beside it: equal only where those are too.
+// `runs` of [first, end) of a scene, where a frame reads those beside it. Two frames are one picture only where all that both read is of
+// their own run: of another, each brings the rays of its own place in the scene, so the same contents at the same offsets are two pictures.
 static std::vector<scene::OpenedScene::Run> runs_beside(std::span<const scene::OpenedScene::Run> runs, std::int64_t first, std::int64_t end,
-                                                        std::int64_t duration) {
+                                                        const scene::OpenedScene& scene) {
   const auto run_of = [&](std::int64_t frame) {
     return std::ranges::upper_bound(runs, frame, {}, &scene::OpenedScene::Run::first) - runs.begin();
   };
-  const auto same = [&](std::int64_t frame) {  // as the one before
-    if (run_of(frame) != run_of(frame - 1)) return false;
-    return std::ranges::all_of(graph::kRecordOffsets, [&](std::int32_t o) {
-      const auto at = [&](std::int64_t f) { return f + o >= 0 && f + o < duration ? f + o : f; };
-      return run_of(at(frame)) == run_of(at(frame - 1));
-    });
+  const auto alone = [&](std::int64_t frame) {  // reads nothing of another run
+    return std::ranges::all_of(frames_beside(scene, frame), [&](std::int64_t at) { return at == graph::kNoFrame || run_of(at) == run_of(frame); });
   };
   std::vector<scene::OpenedScene::Run> out;
   for (std::int64_t f = first; f < end; ++f)
-    if (f > first && same(f)) ++out.back().length;
+    if (f > first && run_of(f) == run_of(f - 1) && alone(f) && alone(f - 1)) ++out.back().length;
     else out.push_back({f, 1});
   return out;
 }
@@ -469,7 +480,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       const auto shutter = eval::Shutter::of(maker_.settings());
       constexpr std::int64_t kReach = std::max(-graph::kRecordOffsets.front(), graph::kRecordOffsets.back());
       const auto runs = maker_.blur().beside && first >= 0 && last <= duration
-                            ? runs_beside(workers_->scene->runs(std::max<std::int64_t>(0, first - kReach), std::min(duration, last + kReach), shutter), first, last, duration)
+                            ? runs_beside(workers_->scene->runs(std::max<std::int64_t>(0, first - kReach), std::min(duration, last + kReach), shutter), first, last, *workers_->scene)
                             : workers_->scene->runs(first, last, shutter);
       runs_.insert(runs_.end(), runs.begin(), runs.end());
     }
@@ -494,9 +505,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   const auto it = kept(frame);
   if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
   std::vector<std::shared_ptr<const loop::Described>> frames;
-  for (const std::int32_t o : graph::kRecordOffsets) {
-    const std::int64_t at = frame + o;
-    frames.push_back(at >= 0 && at < workers_->scene->duration() ? kept(at) : nullptr);
+  for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
+    frames.push_back(at == graph::kNoFrame ? nullptr : kept(at));
     if (!frames.back() || frames.back()->refusal.empty()) continue;
     auto result = refused(it->name + " reads another: " + frames.back()->refusal);
     result->name = it->name, result->fault = frames.back()->fault;
@@ -769,6 +779,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
   const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
   roots.two_views = roots.two_views && !layers_only && by_two && by_two_views(*preset_);
+  if (view3d::has_lines(*description) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws none
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
@@ -878,7 +889,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       graph::TodayRoots::Placed out;
       out.how = view3d::PlacesStated;
       const auto& s = *description->scene3;
-      if (casters.empty() || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
+      const bool shaded = !casters.empty() && view3d::nodes_hold(s);
+      // Per-step views agree on the middle sample's geometry and lights. A wide pair
+      // already integrates one shutter with its motion tables, not a set of sharp steps.
+      const auto steps = scene::scene3_steps(*description);
+      if (!whole && steps > 1) {
+        step = std::uint32_t(steps / 2);
+        out.how |= view3d::PlacesMiddle;
+        out.once = shaded && steps <= 128;
+        if (out.once) out.how |= view3d::PlacesOnce;
+      }
+      if (!shaded) return out;  // no shadow, or as the pixel has it
       const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
       out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
       std::vector<graph::NodeRef> each;
@@ -943,8 +964,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!layers_only && on_planes)
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
-  // in all its frames: its glow reads one.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || given_alone(*preset_));
+  // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description) || given_alone(*preset_));
   view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;
@@ -1066,7 +1087,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (wide) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0 || description->finish->glare > 0));
-      roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
+      roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin}, roots.margin = data.shutter->margin;
     } catch (const std::exception& e) {
       return failed(e);
     }
