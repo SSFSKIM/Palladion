@@ -36,20 +36,21 @@ struct Room : eval::test::Rows {
     const std::vector<std::uint32_t> t{0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
     return thing(eval::test::mesh_data(p, t), at, half, color, metal, rough, glow, parent);
   }
-  /// A rod about y, `thick` from its middle, of `sides` flat sides that are shaded as if it were round.
-  std::uint32_t rod(V at, double thick, double half, V color, double metal, double rough, std::uint32_t sides) {
+  /// A rod about y, or one that `lies` along x, `thick` from its middle, of `sides` flat sides that are shaded as if it were round.
+  std::uint32_t rod(V at, double thick, double half, V color, double metal, double rough, std::uint32_t sides, bool lies = false) {
     std::vector<double> p, n;
     std::vector<std::uint32_t> t;
     for (std::uint32_t k = 0; k < sides; ++k)
       for (const double y : {-1., 1.}) {
         const double turn = 2 * M_PI * k / sides;
-        p.insert(p.end(), {std::cos(turn), y, std::sin(turn)}), n.insert(n.end(), {std::cos(turn), 0, std::sin(turn)});
+        if (lies) p.insert(p.end(), {y, std::sin(turn), std::cos(turn)}), n.insert(n.end(), {0, std::sin(turn), std::cos(turn)});
+        else p.insert(p.end(), {std::cos(turn), y, std::sin(turn)}), n.insert(n.end(), {std::cos(turn), 0, std::sin(turn)});
         const std::uint32_t here = 2 * k, next = 2 * ((k + 1) % sides);
         if (y > 0) t.insert(t.end(), {here, here + 1, next, next, here + 1, next + 1});
       }
     flatbuffers::FlatBufferBuilder fbb;
     fbb.ForceDefaults(true);
-    return thing(eval::test::finish(fbb, S::CreateMeshDataDirect(fbb, &p, &n, nullptr, &t)), at, {thick, half, thick}, color, metal, rough, {}, 0);
+    return thing(eval::test::finish(fbb, S::CreateMeshDataDirect(fbb, &p, &n, nullptr, &t)), at, lies ? V{half, thick, thick} : V{thick, half, thick}, color, metal, rough, {}, 0);
   }
   std::uint32_t thing(std::vector<std::uint8_t> mesh, V at, V half, V color, double metal, double rough, V glow, std::uint32_t parent) {
     S::MeshResourceT m;

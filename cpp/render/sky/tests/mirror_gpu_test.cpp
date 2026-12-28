@@ -222,15 +222,16 @@ TEST(MirrorGpu, AThingHidesALampWhereTheMirrorShowsThatThing) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Metal rods about two pixels wide between a floor and a ceiling of wood, under a blue sky that they shut out of the most of what the rods
-// mirror: as light and of the same colour as in a picture four times as large, though a pixel holds normals that see quite other skies.
-TEST(MirrorGpu, ARodThinnerThanItsMirrorsPixelsHasTheColourOfALargeOne) {
+// Metal rods about two pixels wide that lie between a floor and a ceiling of wood, with a blue sky all about: the sky that such a rod mirrors
+// is another at each of its places in a pixel, and the wood shuts out the most of it. It sends light of the same colour as in a picture
+// four times as large, and about as much.
+TEST(MirrorGpu, ARodOfTwoPixelsHasTheColourOfALargeOne) {
   PLD_MIRROR_OPEN(dev);
   constexpr V kWood{.8, .45, .15};
-  constexpr double kAt[] = {-2, -1, 0, 1, 2}, kThick[] = {.02, .025, .03, .04, .06};
+  constexpr double kAt[] = {-.44, -.22, 0, .22, .44}, kThick[] = {.02, .025, .03, .04, .05};
   Room room;
-  room.block({0, Room::kFloor - .1, 0}, {6, .1, 6}, kWood, 0, 1), room.block({0, 1.6, 0}, {6, .1, 6}, kWood, 0, 1);
-  for (int k = 0; k < 5; ++k) room.rod({kAt[k], .5, 0}, kThick[k], 1, {.9, .9, .9}, 1, .3, 24);
+  room.block({0, Room::kFloor - .1, 0}, {6, .1, 3}, kWood, 0, 1), room.block({0, 1.5, 0}, {6, .1, 3}, kWood, 0, 1);
+  for (int k = 0; k < 5; ++k) room.rod({0, .4 + kAt[k], 0}, kThick[k], 2, {.9, .9, .9}, 1, .3, 24, true);
   const auto scene = room.open();
   ASSERT_TRUE(scene);
   constexpr std::uint32_t kMore = 4;
@@ -238,21 +239,22 @@ TEST(MirrorGpu, ARodThinnerThanItsMirrorsPixelsHasTheColourOfALargeOne) {
   ASSERT_EQ(small.size(), std::size_t(kWide) * kHigh * 4);
   ASSERT_EQ(large.size(), std::size_t(kWide) * kHigh * 4 * kMore * kMore);
   const double pixel = 6 * std::tan(std::atan(1) / 2) / (kHigh / 2.);
+  const auto sent = [](std::uint8_t code) { return std::pow(code / 255., 2.2); };  // about: nothing else is behind them
   for (int k = 0; k < 5; ++k) {
-    // Over some more than the rod, so that where its edges lie in their pixels doesn't count.
-    const int middle = int(kWide / 2 + kAt[k] / pixel), half = int(kThick[k] / pixel) + 2, rows = 50;
+    const int middle = int(std::floor(kHigh / 2. - kAt[k] / pixel)), half = int(kThick[k] / pixel) + 2;
     double is[3] = {}, want[3] = {};
-    for (int y = kHigh / 2 - rows / 2; y < int(kHigh / 2) + rows / 2; ++y)
-      for (int x = middle - half; x <= middle + half; ++x)
+    for (int y = middle - half; y <= middle + half; ++y)
+      for (std::uint32_t x = kWide / 2 - 40; x < kWide / 2 + 40; ++x)
         for (std::size_t c = 0; c < 3; ++c) {
-          is[c] += small[4 * (std::size_t(y) * kWide + std::size_t(x)) + c];
+          is[c] += sent(small[4 * (std::size_t(y) * kWide + x) + c]);
           for (std::uint32_t j = 0; j < kMore; ++j)
-            for (std::uint32_t i = 0; i < kMore; ++i) want[c] += large[4 * ((std::size_t(y) * kMore + j) * kMore * kWide + std::size_t(x) * kMore + i) + c] / double(kMore * kMore);
+            for (std::uint32_t i = 0; i < kMore; ++i) want[c] += sent(large[4 * ((std::size_t(y) * kMore + j) * kMore * kWide + std::size_t(x) * kMore + i) + c]) / double(kMore * kMore);
         }
-    const double count = rows * (2 * half + 1), of_rod = count * 2 * kThick[k] / pixel / (2 * half + 1);  // as if all that is off lay on the rod
-    std::printf("[mirror] a rod %.1f pixels wide: %.0f %.0f %.0f about it, off on it by %+.1f %+.1f %+.1f\n", 2 * kThick[k] / pixel, want[0] / count, want[1] / count, want[2] / count,
-                (is[0] - want[0]) / of_rod, (is[1] - want[1]) / of_rod, (is[2] - want[2]) / of_rod);
-    for (std::size_t c = 0; c < 3; ++c) EXPECT_LT(std::abs(is[c] - want[c]) / of_rod, 6) << k << " " << c;
+    const double all = is[0] + is[1] + is[2], wanted = want[0] + want[1] + want[2];
+    std::printf("[mirror] a rod %.1f pixels wide: %.2f of the light; red %.3f for %.3f, green %.3f for %.3f, blue %.3f for %.3f\n", 2 * kThick[k] / pixel, all / wanted, is[0] / all, want[0] / wanted,
+                is[1] / all, want[1] / wanted, is[2] / all, want[2] / wanted);
+    EXPECT_NEAR(all / wanted, 1, .3) << k;
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(is[c] / all, want[c] / wanted, .02) << k << " " << c;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

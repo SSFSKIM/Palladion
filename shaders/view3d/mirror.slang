@@ -1363,13 +1363,16 @@ float3 placeOf(SurfaceCamera v, int2 p, float depth) {
     return v.origin + v.ahead * depth + (v.across * at.x + v.down * at.y) * (v.perspective != 0.0 ? depth : 1.0);
 }
 // What few rays of a pixel have heard, held between what the same side's places next to it have, which have shared theirs: a dot is chance.
+// Where fewer of the nine than kAmidst are the same side's, on a leg or a rod, one or two that see something else would say what it mirrors.
+static const uint kAmidst = 5u;
 float4 amidst(uint2 p, Surface f, float4 heard) {
     Kept* from = g.kept + places().x * places().y;
     const SurfaceCamera v = *camera();
     const uint draw = drawOf(SHADED, f.triangle) + 1u;
     const float3 at = surfacePoint(camera(), int2(p), f);
     const float near = 4.0 * float(g.frame->grid) * surfacePixel(camera(), f);
-    float4 least[2] = { 1e9, 1e9 }, most[2] = { -1e9, -1e9 };  // of those next to it, and where there are none of those further off
+    float4 least[2] = { 1e9, 1e9 }, most[2] = { -1e9, -1e9 };  // of those next to it, and where they are too few of those further off
+    uint count[2] = { 0u, 0u };
     for (int y = -2; y <= 2; ++y)
         for (int x = -2; x <= 2; ++x) {
             const int2 q = int2(p / g.frame->grid) + int2(x, y);
@@ -1377,14 +1380,14 @@ float4 amidst(uint2 p, Surface f, float4 heard) {
             if (any(q < 0) || any(q >= int2(places()))) continue;
             const uint j = uint(q.y) * places().x + uint(q.x);
             const Side s = g.sides[j];
-            if (s.draw != draw) continue;
+            if (s.draw != draw || unpackHalf2(from[j].off).y <= 0.0) continue;
             const float3 lean = fromOctahedral(s.normal, 16) - f.normal;
             if (dot(lean, lean) > .25 || abs(dot(placeOf(v, pixelOf(q), s.depth) - at, f.normal)) > near) continue;
             const float4 has = brightOf(from[j]);
-            least[ring] = min(least[ring], has), most[ring] = max(most[ring], has);
+            least[ring] = min(least[ring], has), most[ring] = max(most[ring], has), ++count[ring];
         }
-    const uint by = all(least[0] <= most[0]) ? 0u : 1u;
-    return all(least[by] <= most[by]) ? clamp(heard, least[by], most[by]) : heard;
+    const uint by = count[0] >= kAmidst ? 0u : 1u;
+    return count[by] >= kAmidst ? clamp(heard, least[by], most[by]) : heard;
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
