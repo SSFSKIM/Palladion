@@ -69,7 +69,8 @@ std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<c
   return out;
 }
 
-TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
+// It arrives whole beside a fill too, which things keep off.
+TEST(SceneAround, ASkyThatCastsNoShadowsIsNeverDarkened) {
   for (const bool filled : {false, true}) {
     Room r;
     r.pkg->composition->nodes[r.sky]->kind.AsLight()->casts_shadows = false;
@@ -80,7 +81,37 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
     const auto f = Worker(o).describe(0, {}, d);
     ASSERT_TRUE(f) << messages(d);
     EXPECT_EQ(f->around != nullptr, filled);
+    if (f->around) EXPECT_FALSE(f->around->sky);
   }
+}
+
+// What is polished shows what stands about it under every light, whether one casts shadows or none. Only a scene that says it is flat, with
+// an automatic fill of 0 beside lights that cast none, has it by the closed form.
+TEST(SceneAround, WhatIsPolishedMirrorsWhateverCasts) {
+  const auto asked = [](bool polished, bool casts, bool flat) {
+    Room r(false);
+    const auto ball = r.thing(0, 0, 1);
+    for (const auto n : {r.floor, ball}) r.base(n, P::Roughness, constant({polished ? .1 : 1.}));
+    const auto sun = r.light();
+    r.base(sun, P::Illuminance, constant({8})), r.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = casts;
+    if (flat) {
+      const auto n = r.light(0, S::LightKind::Fill);
+      auto& l = *r.pkg->composition->nodes[n]->kind.AsLight();
+      l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(.5, .4, .3), l.area = 12, l.middle = std::make_unique<S::Vec3>(0, 0, 1), l.reach = 2;
+      r.base(n, P::Illuminance, constant({0}));
+    }
+    const auto o = r.open(2);
+    ir::Diagnostics x;
+    const auto d = o ? Worker(o).describe(0, {}, x) : nullptr;
+    EXPECT_TRUE(d) << messages(x);
+    return d && d->around;
+  };
+  for (const bool casts : {false, true}) {
+    EXPECT_TRUE(asked(true, casts, false)) << casts;
+    EXPECT_FALSE(asked(false, casts, false)) << casts;
+  }
+  EXPECT_FALSE(asked(true, false, true));
+  EXPECT_TRUE(asked(true, true, true));
 }
 
 // What glows lights the things beside it with no lamp, no sky and no fill in the scene, by what the build measured: light from all

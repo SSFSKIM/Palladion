@@ -91,15 +91,14 @@ def room_of(n: N.Node) -> N.Node | None:
     return n
 
 
-# Whether a scene that states a lamp, and nothing from all round, gets an automatic fill: with the renderers' first
-# drawing of one, since the build refuses what none draws.
-DEFAULT_FILL = False
-# Whether a sun or a rectangle that says nothing about shadows casts them. It turns on together with DEFAULT_FILL, which
-# lights what then lies in shadow; until then a lamp casts where it states `casts_shadows=True`.
+# Whether surfaces send light on in a scene that states lights of its own and says nothing about it: an automatic fill of 1 is
+# written, but where the author states a fill, which says what comes from all round, where the scene is mathematics on a bare page,
+# or where a surface gives back more than it gets (`_brighter_than_white`).
+DEFAULT_FILL = True
+# Whether a sun or a rectangle that says nothing about shadows casts them; until then it casts where it states `casts_shadows=True`.
 DEFAULT_SHADOWS = False
-# And whether a sky or an environment that says nothing about shadows does. It is judged by itself: a scene whose camera and
-# things move all the time pays for it in every frame.
-DEFAULT_SKY_SHADOWS = False
+# And whether a sky or an environment that says nothing about shadows does.
+DEFAULT_SKY_SHADOWS = True
 
 
 def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
@@ -127,8 +126,8 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones, and with a figure in it
     `default_light.WITH_A_FIGURE`'s. `fill`, or None where the scene doesn't say it, multiplies what surfaces send on and what comes
     from all round with a set: the automatic fill that is written holds the number, 0 as well, whatever is stated beside it. With no
-    word there is one of 1 beside a set's lamps, of 0 beside those of a set that sends nothing on, and beside stated lamps with
-    nothing from all round as DEFAULT_FILL says, or where every one is a `P.Lamp`; and else none, which says nothing about it.
+    word there is one of 1 beside a set's lamps, of 0 beside those of a set that sends nothing on, and beside the author's own lights as
+    DEFAULT_FILL says; beside a stated fill none, which says nothing about it.
     `reflections`: what polished things mirror where nothing stands (`reflections.SAID`, or a light of its own), True for what the
     scene has by itself, before its `background`; with `any_lamps` False these alone. `frames()`: where the intervals of the
     timeline lie and how long it is, in seconds."""
@@ -163,11 +162,21 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
         for n in out:
             if fill is not None and n.light_kind in (fb.LightKind.Fill, fb.LightKind.Sky):  # a set's own sky is light from all round as well
                 n.illuminance = n.illuminance * fill
-        much = fill if fill is not None else 0.0 if not what.sent else 1.0 if alone else None
+        much = fill if fill is not None else 0.0 if not what.sent else 1.0 if fb.LightKind.Fill not in stated else None
         return [*out, *sent(much), *mirrored(what)]
-    if fill is None and not stated - LAMPS and (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light))):
-        fill = 1.0
+    if fill is None and fb.LightKind.Fill not in stated:
+        if all(n.filled for n, _ in order if isinstance(n, N.Light)):  # each a `P.Lamp`
+            fill = 1.0
+        elif DEFAULT_FILL and not _brighter_than_white(order):
+            fill = 0.0 if clean else 1.0
     return [*sent(fill), *mirrored()]
+
+
+def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
+    """Whether a surface in light states a colour that gives back more than all it gets: a way to draw light that the author has worked
+    out by himself, which would grow with every surface that it goes on to."""
+    return any(isinstance(v, (int, float)) and v > 1.01 for n, _ in order if isinstance(n, N.Surface) and n.domain != fb.RadiometricDomain.DisplayReferred
+               for v in (n.base("base_color") or ()))
 
 
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:

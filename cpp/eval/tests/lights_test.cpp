@@ -259,9 +259,9 @@ TEST(Lights, AStatedFillIsItsOwnColour) {
   EXPECT_EQ(root(bytes).tier1()->sent(), nullptr) << "nobody asked for it";
 }
 
-// What shines lights what is round it where some light of the scene throws shadows, or there is none but it. Where none throws any, it
-// is only seen, and the scene has the same light from all round with it as without: none.
-TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
+// What shines lights what is round it in every scene in light, whatever throws shadows. Only in a flat one, which says that surfaces send
+// nothing on and whose lights throw none, it is only seen, and the build says so.
+TEST(Lights, AGlowLightsOthersInEverySceneButAFlatOne) {
   struct Case {
     const char* what;
     bool measured, said;
@@ -271,10 +271,11 @@ TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
   const auto lamp = [](K kind, bool casts) {
     return [=](Package& s) { light_of(s, s.light(0, kind)).casts_shadows = casts; };
   };
-  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", false, true, lamp(K::Directional, false)},
-                        Case{"an environment that casts none", false, true, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
+  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", true, false, lamp(K::Directional, false)},
+                        Case{"an environment that casts none", true, false, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
                         Case{"an automatic fill beside a sun that casts none", true, false, [&](Package& s) { automatic(s), lamp(K::Directional, false)(s); }},
                         Case{"a sky that casts, and a fill of 0", true, false, [&](Package& s) { lamp(K::Sky, true)(s), automatic(s), s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({0})); }},
+                        Case{"a sun that casts none, and a fill of 0", false, true, [&](Package& s) { lamp(K::Directional, false)(s), automatic(s), s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({0})); }},
                         Case{"a sun that casts none, and it lights nothing by its own word", false, false, lamp(K::Directional, false), false}})
     for (const bool shines : {true, false}) {
       Package s;

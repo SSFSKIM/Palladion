@@ -58,6 +58,8 @@ constexpr std::uint64_t kAskSteps = 32'000'000, kAskShare = 4, kAskWave = 8, kAs
 constexpr std::size_t kAskFew = 16, kAskMost = 128;
 // What the picture's height covers where a shader is asked, in the scene's units: as in a scene drawn flat, and of a smaller thing all of it.
 constexpr float kAskFrame = 8;
+constexpr float kShut = .5f;              // of a fill's light where a thing shuts its way: so much of it in that thing's colour wherever it stands, and the
+                                          // rest where it is open to the fill itself. In the open the two are one; all of it left a closed room flat
 constexpr float kDullest = .3f;           // the square of a roughness
 constexpr double kEnough = 2.5, kNoStep = 4;
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
@@ -309,7 +311,7 @@ class Gatherer {
     for (const std::uint32_t i : lights_)
       if (ir::is_lamp(e_.nodes[i].light)) lamps_.push_back(i);
       else if (e_.nodes[i].light == S::LightKind::Fill && e_.nodes[i].automatic) split_ = split_ || !as_it_is(i);
-      else filled_ = filled_ || (is_fill(i) && !std::getenv("PLD_NO_AROUND"));  // the switch is for the trial
+      else filled_ = filled_ || is_fill(i);
     // What changes how it shines has numbers of its own, up to so many; the rest of them are Glow's, moment by moment.
     std::vector<char> tracked(nodes.size(), 0);
     for (const TrackEval& t : e_.tracks)
@@ -1978,7 +1980,6 @@ struct Seen {
 Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uint32_t points, std::uint32_t rays, unsigned threads) {
   const Tracer tracer(in);
   const std::size_t L = in.lamps.size(), lights = in.much.size(), around = in.filled ? lights - 1 : lights;
-  const float shut = std::getenv("PLD_SHUT") ? float(std::atof(std::getenv("PLD_SHUT"))) : 1.f;  // the trial's
   struct One {
     bool any = false;
     V3 x, n;
@@ -2082,7 +2083,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           if (!h.any()) {
             // A thing that shuts a fill's way gives it back in its own colour: so much of it wherever it stands, and the rest where it is
             // open to the fill itself, as its next way tells.
-            if (bounce < 2 && around < lights) e[around] = e[around] + left * (bounce ? 1 - shut : 1);
+            if (bounce < 2 && around < lights) e[around] = e[around] + left * (bounce ? 1 - kShut : 1);
             e[L + 4] = e[L + 4] + left;
             if (bounce && v.z < 0) e[L + 2] = e[L + 2] + left;
             else if (bounce) e[L] = e[L] + left * v.z, e[L + 1] = e[L + 1] + left * (1 - v.z);
@@ -2106,7 +2107,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             const float far = 1 - std::clamp(cosine, 0.f, 1.f), by = far * far * far * far * far;
             return (m.mirror * (1 - by) + V3{1, 1, 1} * (m.grazing * by)) * more;
           };
-          if (!bounce && around < lights) e[around] = e[around] + left * (evenly + once * more) * shut;
+          if (!bounce && around < lights) e[around] = e[around] + left * (evenly + once * more) * kShut;
           for (std::size_t l = 0; l < L; ++l) {
             const Lamp& lamp = in.lamps[l];
             if (!lamp.lit || !tracer.lights(lamp.node, h)) continue;
@@ -2601,7 +2602,9 @@ struct Asks {
   std::optional<std::uint32_t> glows;   // the first surface that shines and lights others
   bool may_glow = false;                // or there is one whose shader can say so, here or there
   bool wears = false;                   // a surface that lights others wears a shader, which may shine
-  bool glow_counts() const { return casts || !lit; }
+  /// A glow lights others in every scene in light, whatever casts shadows. One that says of itself that surfaces send nothing on, by lights
+  /// of which none casts any, is flat: what glows there is only seen.
+  bool glow_counts() const { return casts || !lit || !none; }
   explicit Asks(const S::ScenePackage& package) {
     const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
     // Whether a Matter always says a light of its own: its code then never looks at the one stated for the body. Else it may, at a place.

@@ -108,7 +108,7 @@ def test_a_lamp_casts_where_it_says_so_and_else_as_the_default_has_it(monkeypatc
 def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monkeypatch):
     monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", True), monkeypatch.setattr(lighting, "DEFAULT_SKY_SHADOWS", True)  # the schema's own
     for kind in ("directional", "environment"):
-        (t, _), = written(surface(), Light(kind=kind))
+        (t, _), *_ = written(surface(), Light(kind=kind))
         assert not any(t._tab.Offset(at) for at in range(6, 22, 2))  # no field after the kind
         assert (t.AngularSize(), t.Width(), t.Height(), t.TwoSided(), t.CastsShadows(), t.Automatic(), t.Area()) == (
             0.0093, 0, 0, False, True, False, 0)
@@ -512,11 +512,11 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
     whole = fills()
     assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == [0]
     assert fills(light="clean")[-1] == 0 and fills(light="clean", fill_light=2)[-1] == 2  # it sends nothing on, but where it is asked for
-    assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == []  # beside a lamp of one's own it is asked for
+    assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == [1]  # beside a lamp of one's own as well
     assert fills(Light(), fill_light=0) == [0] and fills(Light(kind="fill"), fill_light=2) == [1.0]  # an automatic fill of one's own is the word
-    # Whatever is said is written, 0 as well: beside a sky or an environment that casts it is there without a word.
+    # Whatever is said is written, 0 as well.
     for kind in ("sky", "environment"):
-        assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[], [0], [.5]]
+        assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[1], [0], [.5]]
         assert fills(Light(kind=kind), fill_light=0, light="evening") == [0]
     # The sky that a named light has is the scene's own and goes with it; what is only mirrored doesn't.
     def polished() -> Surface:
@@ -530,13 +530,17 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
     assert fb.LightKind.Sky not in none and fb.LightKind.Environment in none
 
 
-def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):
-    monkeypatch.setattr(lighting, "DEFAULT_FILL", True)
+def test_surfaces_send_light_on_in_every_scene_in_light_unless_its_author_says_otherwise():
     kinds = lambda *lamps, **kw: [t.Kind() for t, _ in written(surface(), *lamps, **kw)]
     assert kinds(Light()) == [fb.LightKind.Directional, fb.LightKind.Fill]
     assert kinds(Light(), fill_light=0) == [fb.LightKind.Directional, fb.LightKind.Fill]
-    assert kinds(Light(), Light(kind="environment")) == [fb.LightKind.Directional, fb.LightKind.Environment]
-    assert kinds(Light(kind="sky")) == [fb.LightKind.Sky]
+    assert kinds(Light(), Light(kind="environment")) == [fb.LightKind.Directional, fb.LightKind.Environment, fb.LightKind.Fill]
+    assert kinds(Light(kind="sky")) == [fb.LightKind.Sky, fb.LightKind.Fill]
+    assert kinds(Light(kind="fill")) == [fb.LightKind.Fill]  # which says what comes from all round
+    much = lambda lamp, s, **kw: [constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(s, lamp, **kw) if t.Automatic()]
+    baked = surface()
+    baked.base_color = (30, 20, 10)  # light that the author has worked out himself, drawn as a colour that gives back more than it gets
+    assert much(Light(), surface()) == [1] and much(Light(), baked) == [] and much(Light(), baked, fill_light=1) == [1]
 
 
 def test_lines_and_the_shadow_a_surface_throws():
