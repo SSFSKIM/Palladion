@@ -322,7 +322,7 @@ Spot spotOf(int2 p, Surface s, bool rays) {
     Spot o;
     o.at = surfacePoint(eye(), p, s), o.flat = s.flat, o.normal = s.normal, o.depth = s.depth, o.lit = s.lit;
     sides(c, sight(c, float2(p) + s.place), s.depth, s.flat, o.across, o.down);
-    o.off = !rays ? 0 : rayBegins(c, o.at, s.depth, o.across, o.down, g.view->starts == nullptr ? 0.0 : asfloat(surfaceDraw(g.view->starts, s)));
+    o.off = !rays ? 0 : rayBegins(c, o.at, s.depth, o.across, o.down, s.lift, g.view->starts == nullptr ? 0.0 : asfloat(surfaceDraw(g.view->starts, s)));
     return o;
 }
 // How far off a plane a neighbour may lie and be on it: some one and a half pixels' step along it.

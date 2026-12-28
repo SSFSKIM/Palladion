@@ -51,6 +51,7 @@ struct TracedMoment {
     float near, far;                   // along the camera's axis: what an eye sees lies between
     uint lamps;
     uint bit;                          // as the structures have it
+    SkyPicture picture;                // the sky where it is one, in place of the six
 };
 struct TracedFrame {
     uint seed;
@@ -332,9 +333,12 @@ uint follow(inout Walk w, inout Hit h) {
     if (w.step == kMostSteps) return kEnds;
     h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
     if (h.far >= 1e9) {
-        tell(w, lightLuminance(skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb)));
-        if (w.step != 0u)
-            w.found.light += (w.part - w.glint) * skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb) + w.glint * skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+        tell(w, lightLuminance(skyBy(now->picture, now->overhead.rgb, now->horizon.rgb, now->ground.rgb, w.towards, 1e-3)));
+        if (w.step != 0u) {
+            const Along there = { w.towards, 1e7 };
+            const float3 seen = now->picture.color.w > 0.0 ? pictureAlong(now->picture, there) : skyRadiance(w.towards.z, now->mirrored[0].rgb, now->mirrored[1].rgb, now->mirrored[2].rgb);
+            w.found.light += (w.part - w.glint) * skyBy(now->picture, now->overhead.rgb, now->horizon.rgb, now->ground.rgb, w.towards, 1e-3) + w.glint * seen;
+        }
         return kEnds;
     }
     Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);

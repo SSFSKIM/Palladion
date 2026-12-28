@@ -61,8 +61,9 @@ struct Moment {
   float overhead[4], horizon[4], ground[4], mirrored[3][4];
   float near, far;
   U lamps, bit;  // the shutter's moment that a structure knows it by
+  view3d::GlintLight::Picture picture;
 };
-static_assert(sizeof(Moment) == 176);
+static_assert(sizeof(Moment) == 256);
 struct Frame {
   U seed, lamps, lobes, takes, things, has, reach, casting, steps;
   float cell;
@@ -70,7 +71,7 @@ struct Frame {
   float background[4];
   Moment moment[rays::kMoments];
 };
-static_assert(sizeof(Frame) == 64 + 8 * 176);
+static_assert(sizeof(Frame) == 64 + 8 * 256);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
 constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
@@ -302,10 +303,12 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   const auto casting = view3d::casting_lamps(s);
   std::vector<std::byte> one(view3d::lit_step::bytes(view));
   std::vector<view3d::SurfaceCamera> cameras;
+  std::vector<view3d::GlintLight::Picture> pictures(steps.size());
   for (std::size_t k = 0; k < steps.size(); ++k) {
     view3d::lit_step::put(view, steps[k], std::min(steps[k], view.view3d.steps3d - 1), c.width, one.data());
     cameras.emplace_back();
     std::memcpy(&cameras.back(), one.data(), sizeof(view3d::SurfaceCamera));
+    if (s.picture && !view.view3d.glints.empty()) std::memcpy(&pictures[k], one.data() + view3d::lit_step::glints_at(view) + offsetof(view3d::GlintLight, picture), sizeof pictures[k]);
     for (U l = 0; l < f.lamps; ++l) {
       light::LampRecord lamp;
       std::memcpy(&lamp, one.data() + sizeof(view3d::SurfaceCamera) + l * sizeof lamp, sizeof lamp);
@@ -320,7 +323,7 @@ void put(const CpuContext& c, const materials::Asked* asked) {
     Moment& moment = f.moment[k];
     U m = 0;
     while (rays::moment_step(m, all) != step) ++m;
-    moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
+    moment.camera = cameras[k], moment.picture = pictures[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
     const auto& sky = s.sky.at(step);
     const std::array<std::array<float, 3>, 3> matte{sky.overhead, sky.horizon, sky.ground};
     for (std::size_t i = 0; i < 3; ++i)
@@ -487,7 +490,7 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!s.densities.empty(), "light or mist in the air");
   has(!s.lines.empty(), "lines or points in space");
   has(!d.world.empty(), "layers in the world");
-  has(s.picture.has_value(), "a sky that is a picture");
+  has(s.picture && s.picture->seen, "a sky that is a picture and is seen");
   has(scene::shows_views(s), "a view that a surface shows");  // its picture is made in the frame, and the sums read the package's alone
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   if (const char* why = materials::Asked::refusal(s)) what.push_back(why);

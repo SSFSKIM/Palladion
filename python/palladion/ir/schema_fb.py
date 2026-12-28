@@ -901,6 +901,9 @@ class SentLightOf(object):
     Glow = 4
     Even = 5
     Shine = 6
+    Around = 7
+    GlowOn = 8
+    ShineOn = 9
 
 
 # What a field of a shader's Params holds.
@@ -9452,6 +9455,8 @@ class Light(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0093
 
+    # Rectangle: metres. Directional, both or neither: it is a window far away and not a disc, upright, and looks so many radians
+    # wide and high; a renderer without lamps of a shape has the disc of angular_size.
     # Light
     def Width(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -9473,8 +9478,8 @@ class Light(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
-    # in any case beside a Fill, which holds true.
+    # Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, and else
+    # all of it arrives at what is matte. A Fill holds true.
     # Light
     def CastsShadows(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))

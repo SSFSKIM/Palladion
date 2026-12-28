@@ -670,14 +670,14 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_lamps(so_far->container, diagnostics);
 }
 
-/// Says GLOW_LIGHTS_NOTHING of a scene where something shines and no light asks for what surfaces send on.
+/// Says GLOW_LIGHTS_NOTHING of a flat scene where something shines.
 void glow_alone(PackageBuild& build, Diagnostics& diagnostics) {
   if (eval::wants_sent_light(build.view())) return;
   const auto i = eval::glow_that_lights_nothing(build.view());
   if (!i) return;
   const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
   Diagnostic& diag = diagnostics.add(code("GLOW_LIGHTS_NOTHING"), "node " + std::to_string(*i) + (n.key() && n.key()->size() ? " \"" + n.key()->str() + "\"" : "") +
-                                                                      " shines, and lights nothing round it, as none of the scene's lights throws shadows");
+                                                                      " shines, and lights nothing round it: the scene says fill_light=0, and none of its lights throws shadows");
   diag.node_id = n.id();
   if (const auto* p = n.provenance()) {
     if (p->file()) diag.file = p->file()->str();

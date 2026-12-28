@@ -55,7 +55,7 @@ struct MirrorFrame {
   U patches;
   float alike;
   U alone, moves, sets, throws;
-  U grid, none[3];
+  U grid, begins, none[2];
 };
 static_assert(sizeof(MirrorFrame) == 160);
 struct MirrorTable {
@@ -81,9 +81,6 @@ struct Push {
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kOwnHead = 64;                                   // bytes
 constexpr U kCount = 4, kRest = 5, kGiven = 6;               // words of it
-
-// From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
-constexpr float kWide = .3f, kWidePlain = .25f;
 
 bool makes_record(const Node& n) { return n.kind->id != kSkyMirror; }
 // One place in so many pixels along and down has rays (mirror.slang's places): of a picture up to 810 high each pixel, else about as many as
@@ -214,7 +211,7 @@ U set_of(const scene::CameraStep& c) {
 }
 // Where what follows a MirrorFrame begins, in bytes.
 struct Places {
-  std::size_t takes = 0, stands = 0, sets = 0, moves = 0, throws = 0, things = 0, bytes = 0;  // the first five: 0 for none
+  std::size_t takes = 0, stands = 0, sets = 0, moves = 0, throws = 0, begins = 0, things = 0, bytes = 0;  // the first five: 0 for none
 };
 // Whether a draw is elsewhere, or of another shape, from one step of the shutter to another.
 bool moves(const scene::Draw3& d) {
@@ -234,6 +231,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   s.each_draw([&](U, const scene::Draw3& d) { some = some || moves(d), throws = throws || d.material.throws != 1; });
   if (some) p.moves = p.bytes, p.bytes = even(p.bytes + sizeof(U) * ((s.draw_count + 31) / 32));
   if (throws) p.throws = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
+  p.begins = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
@@ -300,6 +298,11 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     std::vector<U> which((s.draw_count + 31) / 32);
     s.each_draw([&](U i, const scene::Draw3& d) { which[i / 32] |= U(moves(d)) << i % 32; });
     std::memcpy(to + at.moves, which.data(), which.size() * sizeof(U));
+  }
+  const auto seen_by = view3d::surface_camera(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)], c.width, c.height);
+  if (const std::vector<float> starts = view3d::draw_starts(view, seen_by, step); !starts.empty()) {
+    f.begins = U(at.begins / 4);
+    std::memcpy(to + at.begins, starts.data(), starts.size() * sizeof(float));
   }
   if (at.throws) {
     f.throws = U(at.throws / 4);
@@ -451,23 +454,7 @@ std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
-  bool some = false;
-  // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
-  U things = 0;
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) { things += d.copied ? 2 : 1; });
-  d_->scene3->each_draw([&](U, const scene::Draw3& d) {
-    if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || scene::answers_light(d)) return;
-    if (d.shader) {  // what it says of its surface is known on the GPU alone
-      some = !materials.empty();
-      return;
-    }
-    const auto& m = d.material;
-    if (things == 1 && d.maps.empty() && m.metalness == 0) return;
-    // A map's own words, or a row's, are known on the GPU alone.
-    some = m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
-           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
-  });
-  if (!some) return std::nullopt;
+  if (!scene::may_mirror(*d_->scene3, !materials.empty())) return std::nullopt;
   const auto of = [](const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; };
   // The scenes of the lamps' nodes, each once.
   std::array<std::vector<Input>, 2> scenes;

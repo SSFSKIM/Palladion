@@ -172,7 +172,7 @@ constexpr A aligned(A bytes) { return (bytes + 15) / 16 * 16; }
 
 // The bytes of what follows the frame's own values, in order: for rays, then for the lamps.
 struct Room {
-  A rays, many, lamps, gives, things, chunks, insides, end;
+  A rays, many, lamps, gives, things, chunks, insides, starts, end;
 };
 Room room_of(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
@@ -185,7 +185,8 @@ Room room_of(const Node& n, const void* frame) {
   r.things = r.gives + sizeof(Gives) * lamps;
   r.chunks = r.things + sizeof(Thing) * (A(d.scene3->draw_count) + 1);
   r.insides = r.chunks + aligned(4 * chunks);
-  r.end = r.insides + aligned(8 * A(d.scene3->draw_count));
+  r.starts = r.insides + aligned(8 * A(d.scene3->draw_count));
+  r.end = r.starts + aligned(4 * chunks);
   return r;
 }
 
@@ -266,7 +267,8 @@ void upload(const CpuContext& c, const Rays& rays) {
     for (float& p : gives[l].parts) p = 0;
     for (const scene::LampValue& v : lamp.value.values) gives[l].parts[0] = std::max(gives[l].parts[0], v.diffuse), gives[l].parts[1] = std::max(gives[l].parts[1], v.specular);
     const CastLamp& o = cast[std::size_t(kMoments / 2) * lamps + l];
-    if (lamp.kind == schema::LightKind::Directional) gives[l].light = much;
+    if (lamp.window()) gives[l].light = float(much / light::window_of({-o.away[0], -o.away[1], -o.away[2]}, lamp.width, lamp.height).gives);
+    else if (lamp.kind == schema::LightKind::Directional) gives[l].light = much;
     else if (lamp.kind == schema::LightKind::Ball) {
       const auto lit = std::ranges::find_if_not(lamp.value.values, [](const auto& v) { return ir::same_light(v, scene::LampValue{}); });
       const scene::LampValue& v = lit == lamp.value.values.end() ? lamp.value.at(0) : *lit;
@@ -293,6 +295,7 @@ void upload(const CpuContext& c, const Rays& rays) {
     for (const U draw : scene.lamps[l].stands_in) in[draw] |= std::uint64_t(1) << l;
   std::memcpy(base + at.insides, in.data(), 8 * in.size());
   f.insides = U(at.insides), f.reach = U(at.many);
+  if (const std::vector<U> starts = view3d::chunk_starts(view, f.camera, step); !starts.empty()) f.starts = U(at.starts), std::memcpy(base + at.starts, starts.data(), 4 * starts.size());
 
   // The capacities as this instance has them, by what its slots came to.
   const ManyPlaces t = ManyPlaces::of(c.width, c.height);
