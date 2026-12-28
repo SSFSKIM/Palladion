@@ -125,8 +125,8 @@ TILTS, ARCHES, HEAD_ALONG = ((.145, .16), (.035, .075)), ((.06, .13), (.015, .05
 #: How much longer a hand takes to a place on its own face, in seconds.
 TO_FACE = .22
 #: How an arm goes down that was held up, and comes up: how much shorter it is halfway than it would be, how much of its way out from the body it leaves, and how far it goes by the front, in arms; from how
-#: high a hand on, in arms over its shoulder; and in what share of the time its fingers and wrist have let go.
-FOLDS, FOLDS_FROM, LOOSE = (.30, .85, .28), (-.55, .05), .5
+#: high a hand on, in arms over its shoulder, and over how long a way wholly, a lap and the edge of a table lie near each other; and in what share of the time its fingers and wrist have let go.
+FOLDS, FOLDS_FROM, FOLDS_OVER, LOOSE = (.30, .85, .28), (-.55, .05), .8, .5
 #: Places that a hand is at with its fingers and not with its palm, unless a pose says with what: the palm would cover mouth or eye.
 BY_FINGERS = "chin", "left cheek", "right cheek"
 #: Which way the bones of a thumb go that lies beside its hand: how far from the way of the fingers, and how far from there to where the palm looks, in radians.
@@ -1340,6 +1340,8 @@ class Figure:
             return to, far
         up = sum((share * d[:, 2] for (g, _), (share, d, _) in zip(goals, places) if g.at != f"{side} side"), 0.0 * far) / np.maximum(1.0 - hangs, 1e-3) / long
         much = 4 * np.clip(hangs, 0.0, 1.0) * (1 - np.clip(hangs, 0.0, 1.0)) * np.clip((up - FOLDS_FROM[0]) / (FOLDS_FROM[1] - FOLDS_FROM[0]), 0.0, 1.0)
+        there = [sum((share[:, None] * d for (g, _), (share, d, _) in zip(goals, places) if (g.at == f"{side} side") == which), 0.0 * to) / np.maximum(hangs if which else 1.0 - hangs, 1e-3)[:, None] for which in (True, False)]
+        much = much * np.clip(np.sqrt(((there[1] - there[0]) ** 2).sum(-1) + 1e-12) / long / FOLDS_OVER, 0.0, 1.0)
         body = S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
         out = np.einsum("nji,nj->ni", body, to)[:, 0] * (1 if side == "left" else -1)  # how far out to its own side
         aside, ahead = (np.einsum("nij,j->ni", body, np.array(v)) for v in ((1.0 if side == "left" else -1.0, 0.0, 0.0), (0.0, -1.0, 0.0)))
@@ -1738,20 +1740,41 @@ class Figure:
 
     def elbow_at(self, S, side):
         """Where an elbow is of a rig that stands so, for one moment; None where the card says nothing of the arm."""
+        return None if (at := self.elbows_at(S, side)) is None else at[0]
+
+    def elbows_at(self, S, side):
+        """The same for all moments of it."""
         body = self.card.body
         if side in self.chains:
             bones = self.chains[side].limb.bones
-            return S.matrix(bones[-2])[0, :3, 3] if len(bones) > 1 else None
+            return S.matrix(bones[-2])[:, :3, 3] if len(bones) > 1 else None
         if (low := body.get("forearm")) is not None:
-            return S.matrix(self.card.side(low, side))[0, :3, 3]
+            return S.matrix(self.card.side(low, side))[:, :3, 3]
         if not {"arm", "elbow"} <= set(body):
             return None
-        first, last, pole = (S.matrix(self.card.side(body[k], side))[0, :3, 3] for k in ("arm", "hand", "elbow"))  # it bends by itself, out to where that is
+        first, last, pole = (S.matrix(self.card.side(body[k], side))[:, :3, 3] for k in ("arm", "hand", "elbow"))  # it bends by itself, out to where that is
         rest = self.rig.bones
         half = .505 * float(np.linalg.norm(rest[self.card.side(body["hand"], side)]["rest"][:3, 3] - rest[self.card.side(body["arm"], side)]["rest"][:3, 3]))
         d = last - first
-        out = pole - first - (pole - first) @ d / max(float(d @ d), 1e-12) * d
-        return (first + last) / 2 + out / max(float(np.linalg.norm(out)), 1e-9) * float(np.sqrt(max(half * half - d @ d / 4, 0.0)))
+        long = (d * d).sum(-1)[:, None]
+        out = pole - first - ((pole - first) * d).sum(-1)[:, None] / np.maximum(long, 1e-12) * d
+        return (first + last) / 2 + out / np.maximum(np.sqrt((out * out).sum(-1)), 1e-9)[:, None] * np.sqrt(np.maximum(half * half - long / 4, 0.0))
+
+    @functools.cached_property
+    def arm_thick(self) -> float:
+        """How thick a lower arm is with its sleeve, from its middle out."""
+        body, B, P, out = self.card.body, self.rig.bones, self.points, []
+        for side in ("left", "right"):
+            a, b = (numpy.asarray(B[self.card.side(body[k], side)]["rest"], float)[:3, 3] for k in ("forearm" if "forearm" in body else "arm", "hand"))
+            d = b - a
+            if "forearm" not in body:
+                a, d = a + d / 2, d / 2
+            long = float(numpy.linalg.norm(d))
+            on = (P - a) @ d / long ** 2
+            far = numpy.linalg.norm(P - a - on[:, None] * d, axis=1)[(on > .15) & (on < .85)]
+            far = far[far < .32 * long]
+            out.append(float(numpy.quantile(far, .8)) if len(far) > 8 else .16 * long)
+        return sum(out) / 2
 
     def _put(self, out, bone, at, R, n):
         """Has a control of the rig's own space stand somewhere."""

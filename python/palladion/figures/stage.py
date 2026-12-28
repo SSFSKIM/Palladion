@@ -7,6 +7,7 @@ import contextlib
 import copy
 import functools
 import hashlib
+import itertools
 import math
 import os
 import pickle
@@ -29,6 +30,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
 from palladion.rig import breath, feels, holding, looks, people
 from palladion.rig.holding import Hands
+from palladion.expr import call_site
 from palladion.rig.misses import LATER, SEEN, ReachWarning
 from palladion.rig.pose import Pose, Way
 from palladion.rig.posed import Posable
@@ -38,10 +40,10 @@ from palladion.three_d.coloring import SpaceHandle, SurfaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import arms, drives, grasp, lamps, leaning, made, record, riding, skin, usual
+from . import arms, clear, drives, grasp, lamps, leaning, made, record, riding, skin, usual
 from . import turns as T
 from .bones import Row
-from .figure import HAPPENS, OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, happens, held_faces, not_wide, shifts, speaks, spoken, sways, turned, went
+from .figure import HAPPENS, OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, happens, held_faces, not_wide, shifts, speaks, round_box, spoken, sways, turned, went
 from .figure import Figure as Plain
 from .hand_in_hand import Meets
 from .words import HANDS, Follows, Goal, look_anew
@@ -379,8 +381,12 @@ class Figure(Hands, Posable, SpaceHandle):
 
     # -- what is in its way ------------------------------------------------------------------
     def keep_off(self, *things) -> Figure:
-        """Its hands go round these things, over the nearest edge, instead of through them: `girl.keep_off(table)`. Each is taken for the box about it, as it
-        stands at the line of an act. It holds for the acts after this line, and `girl.keep_off()` ends it."""
+        """Its hands go round these things, over the nearest edge, instead of through them: `girl.keep_off(table)`. Each is taken for the box about it, in its own ways, as it
+        stands at the line of an act. It holds for the acts after this line, and `girl.keep_off()` ends it. What stands about it its arms go round by themselves as well as they can (`clear`);
+        `girl.keep_off(None)` has them go through all, a ghost's."""
+        if things == (None,):
+            self._itself._off = None
+            return self
         for thing in things:
             if not hasattr(thing, "get_zenith"):
                 raise TypeError(f"keep_off: a thing of the scene, a table or a shelf, not {thing!r}")
@@ -391,11 +397,19 @@ class Figure(Hands, Posable, SpaceHandle):
         """The boxes about the things that its hands go round: the middle, the box's own ways and half its size, in the scene. Those it was told, and what it
         `takes` a thing from, a table, a shelf, if that is larger than a hand and neither the thing nor the figure is in it, as they would be in a room."""
         out = []
+        if self._itself._off is None:
+            return out
         for thing in self._itself._off:
-            half = Goal(thing).across()
+            half, tris = Goal(thing).across(), None if thing.node is None else skin.of(thing)
             if half is None:
                 raise ValueError(f"keep_off: how large {thing!r} is isn't known at this line")
-            out.append((np.asarray(goal_now(Goal(thing)), float), np.eye(3), np.asarray(half)))
+            if tris is None:
+                out.append((np.asarray(goal_now(Goal(thing)), float), np.eye(3), np.asarray(half)))
+                continue
+            turn = _own_ways(thing)
+            p = tris.reshape(-1, 3) @ turn
+            low, high = p.min(0), p.max(0)
+            out.append((turn @ ((low + high) / 2), turn, (high - low) / 2))
         told = {id(m) for thing in self._itself._off for m in thing.get_family()}
         for thing in takes:
             if (its := holding.held(thing)) is not None and its.hands and its.who_now() or (half := Goal(thing).across()) is None or not any(half):
@@ -729,7 +743,7 @@ class Figure(Hands, Posable, SpaceHandle):
         gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, start, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
         off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
         self._stood = {}
-        through = _Asked(self, lambda keys, place, there: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=place, there=there, stops=stops, off=off, laden=laden, gives=gives))
+        through = _Asked(self, lambda keys, place, there: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=place, there=there, stops=stops, off=() if self._can_clear() else off, laden=laden, gives=gives))
         faces = self._rests(plain, start, through, when)
         self._fits(plain, takes, start, through, late, when)
         steps = self._through_hands(plain, takes, start, through, late, when) if takes or has else {}
@@ -738,6 +752,8 @@ class Figure(Hands, Posable, SpaceHandle):
         self._elbows_home(plain, start)
         if takes or has:
             self._comes_over(plain, takes, start, through, late, off)
+        self._keeps_clear(plain, start, through, late, when)
+        if takes or has:
             steps = steps | self._clears(plain, takes, start, through, late, when)
         ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Happens(at, c) for word, at in (("startled", starts), ("greets", greets)) for c in happens(word, at, 0.0)} | self._sinks(plain, takes, start, when, late) | felt | faces
         if not seen and not blinks:
@@ -1116,6 +1132,171 @@ class Figure(Hands, Posable, SpaceHandle):
                             on_way = Goal(tuple(float(v) for v in M[n, :3, 3] + (deep[n] + .1 * long) * way), hand)
                             on_way.passes = True
                             plain[u] = {**plain.get(u, {}), (hand, ("on", on_way)): 1.0}
+
+    def _stands_about(self, near, reach: float) -> list:
+        """What stands within `reach` of some places and may be in an arm's way (`clear`): `(the solid, its boxes)`. Nothing that is no larger than a hand, or in a hand, or on somebody, and nothing that it is in itself."""
+        F, hand = self.plain, self._hand_long()
+        own = {id(m) for h in on_stage(self._itself.node) for f in h.get_family() if isinstance(f, Figure) for m in f.get_family()}
+        A, b = self._stands_at()
+        body = np.array([A @ np.asarray(F.rig.bones[F.card.body[k]]["rest"], float)[:3, 3] + b for k in ("hips", "chest") if isinstance(F.card.body.get(k), str)]).reshape(-1, 3)
+        large = lambda size: (size := np.sort(size))[2] > 3 * hand and size[1] > .3 * hand  # noqa: E731
+        out = [(thing, [box]) for thing, box in zip(self._itself._off, self._kept_off())]
+        own |= {id(m) for thing, _ in out for m in thing.get_family()}
+        for m, tris in self._others(None):
+            p = tris.reshape(-1, 3)
+            low, high = p.min(0), p.max(0)
+            if id(m) in own or not large(high - low) or (np.maximum(np.maximum(low - near, near - high), 0.0) ** 2).sum(-1).min() > reach ** 2:
+                continue
+            turn = _own_ways(m)
+            those = [box for box in once((id(m), "boxes"), lambda tris=tris, turn=turn: clear.boxes(tris, turn))
+                     if large(2 * box[2]) and not (len(body) and (clear.depth(body, box)[0] > 0).any())]
+            if those:
+                out.append((m, those))
+        return out
+
+    def _hand_long(self) -> float:
+        """How long a hand of it is in the scene, to its knuckles."""
+        A, _ = self._stands_at()
+        return max((float(np.linalg.norm(A[:, 0]) * np.linalg.norm(h.knuckles - h.wrist)) for hand in self._controls.hands if (h := self.plain.hand(hand.split(" ")[0])) is not None), default=0.0)
+
+    def _can_clear(self) -> bool:
+        """Whether its arms are known well enough to go round things: one of another make has its hands go round what they take things from (`figure.round_box`)."""
+        body = self.plain.card.body
+        return {"arm", "hand", "chest"} <= set(body) and bool({"forearm", "elbow"} & set(body)) and any(self.plain.hand(h.split(" ")[0]) is not None for h in self._controls.hands)
+
+    def _keeps_clear(self, plain, start, through, late, when=None) -> None:
+        """Has the arms of an act go round what stands about its figure and not through that (`clear`): a hand by a place more on its way, an elbow by a side that it goes out to. What is left is said, `when` it is played."""
+        F, c = self.plain, self._controls
+        body, hands = F.card.body, [h for h in c.hands if F.hand(h.split(" ")[0]) is not None]
+        if not plain or self._itself._off is None or not self._can_clear():
+            return
+        hand_long, size = self._hand_long(), float(np.linalg.norm(self._stands_at()[0][:, 0]))
+        ends = max(plain) + .5
+        t = np.linspace(0.0, ends, max(int(ends * clear.RATE), 1) + 1)
+        fine = np.interp(np.arange(4 * (len(t) - 1) + 1) / 4, np.arange(len(t)), t)  # a board is thinner than a hand goes from one look to the next
+        arm_long = size * sum(F._arm_long("left"))
+        near = np.array([A @ np.asarray(F.rig.bones[body["chest"]]["rest"], float)[:3, 3] + b for A, b in (self._stands_then(u) for u in t[::6])])
+        carried = {id(m) for _, _, what in self._all_takes if what is not None for m in what.of.get_family()}  # goes with them
+        about = [(m, its) for m, its in self._stands_about(near, 1.6 * arm_long) if id(m) not in carried]
+        if not about:
+            return
+        lies = {(of, hand): there for (hand, _), (of, there) in reversed(self._taken_at.items())}
+        foreseen, thick, moved, left = self._foresees(plain, start, through), size * F.arm_thick, False, []
+        seen: dict = {}
+
+        def looks(hand):
+            """The way of an arm through the act as the poses now are."""
+            if not seen:
+                seen.update({h: [np.stack([np.interp(fine, t, v[:, i]) for i in range(3)], 1) for v in ways] for h, ways in foreseen.arms(hands, t, lies).items()})
+            return seen[hand]
+
+        on_ = lambda says, hand: next((k[1][1] for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == "on" and v > .5), None)  # noqa: E731
+        for hand in hands:
+            side = hand.split(" ")[0]
+            goals = [g for g in (on_(start, hand), *(on_(says, hand) for says in plain.values())) if g is not None]
+            goes_to = {id(m) for g in goals if isinstance(g.at, Follows) and hasattr(g.at.of, "get_family") for m in g.at.of.get_family()}
+            those = [(m, box) for m, its in about for box in its]
+            hangs = lambda says: says.get((hand, ("off",)), 0.0) > .5 or (g := on_(says, hand)) is not None and g.at == f"{side} side"  # noqa: B023, E731
+            comes = lambda: sorted((late(hand, u), u) for u, says in plain.items() if hangs(says) or on_(says, hand) is not None)  # noqa: B023, E731  when it is somewhere that a pose says
+            rests = any(k[0] == f"{side} elbow" and isinstance(k[1], tuple) and k[1][0] == "against" for says in (start, *plain.values()) for k in says)
+            if not those:
+                continue
+            for _ in range(5):  # the hand's own way
+                shoulder, elbow, wrist, tip, _ = looks(hand)
+                worst = None
+                for ends_, (_, box) in itertools.product(((wrist,), (wrist, tip)), those):
+                    if worst is not None and len(ends_) == 2:  # first where the hand itself goes, since its fingers may be told to be there
+                        break
+                    deep = np.max([clear.depth(p, box)[0] for p in ends_], 0)
+                    runs = clear.stretches(deep > .0)
+                    for n in range(len(runs) - 1, 0, -1):  # in and out again on one way from pose to pose is one way through it
+                        if not any(fine[runs[n - 1][1]] - .04 < v < fine[runs[n][0]] + .04 for v, _ in comes()):
+                            runs[n - 1:n + 1] = [(runs[n - 1][0], runs[n][1])]
+                    for i, j in runs:
+                        k = i + int(deep[i:j + 1].argmax())
+                        there = [u for v, u in comes() if fine[i] - .04 < v < fine[j] + .04 and (hangs(plain[u]) or not on_(plain[u], hand).passes)]
+                        if i == 0 or not all(hangs(plain[u]) for u in there) or worst is not None and deep[k] <= worst[0]:
+                            continue  # there it is told to be
+                        before, after = max((v for v, _ in comes() if v < fine[k]), default=0.0), min((v for v, _ in comes() if v > fine[k]), default=ends)
+                        if not there and after - before < .3:
+                            continue
+                        out_ = np.flatnonzero(clear.depth(wrist, box)[0] < 0)
+                        i_, j_, clears = max(out_[out_ < i], default=0), min(out_[out_ > j], default=len(fine) - 1), clear.CLEAR * hand_long
+                        shift = clear.way_out(np.concatenate([p[i:j + 1] for p in ends_]), box, clears, wrist[[i_, j_]] if not there or j_ > j else wrist[[i_]])
+                        if shift is not None:
+                            by_way = [(fine[k], wrist[k] + shift)] if np.linalg.norm(shift) < 4 * hand_long else []
+                        else:  # from one side of it to another: round the edge
+                            over = round_box(wrist[i_], wrist[j_], *box, clear=clears)
+                            if len(over) == 2 and np.linalg.norm(over[1] - over[0]) < 2 * hand_long:  # round a board by one place, if one is enough
+                                one = [m for m in (over.mean(0), *over) if clear.depth(np.concatenate([clear.along(wrist[[i_]], m[None], np.linspace(0, 1, 24))[0], clear.along(m[None], wrist[[j_]], np.linspace(0, 1, 24))[0]]), box)[0].max() < 0]
+                                over = one[0][None] if one else over
+                            far = np.cumsum([0.0, *np.linalg.norm(np.diff([wrist[i_], *over, wrist[j_]], axis=0), axis=1)])
+                            by_way = [(fine[i_] + (fine[j_] - fine[i_]) * f / far[-1], p) for f, p in zip(far[1:], over)] if far[-1] - np.linalg.norm(wrist[j_] - wrist[i_]) < 1.5 * arm_long else []
+                        if by_way and not there and after < ends:  # when it is where on the longer way, as it then sets out sooner
+                            a_, b_ = (int(np.abs(fine - v).argmin()) for v in (before, after))
+                            far = np.cumsum(np.linalg.norm(np.diff([wrist[a_], *(p for _, p in by_way), wrist[b_]], axis=0), axis=1))
+                            takes = min(.32 + .38 * min(far[-1] / arm_long, 2.0), after - before)
+                            by_way = [(after - takes * (1.0 - min(max(f / far[-1], .3), .75)), p) for f, (_, p) in zip(far, by_way)]
+                        if by_way:
+                            worst = deep[k], [(min(max(v, before + .12), after - .12), p) for v, p in by_way], there, float(fine[j])
+                if worst is None:
+                    break
+                _, by_way, there, until = worst
+                goals_ = [Goal(tuple(float(v) for v in p), hand) for _, p in by_way]
+                seen.clear()
+                if there:  # it hangs there: it hangs down again once its body is no longer over that
+                    for u in there:
+                        plain[u] = {c: v for c, v in plain[u].items() if c != (hand, ("off",)) and not (c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on")}
+                    u, after = there[0], round(until + .5, 4)
+                    plain[u][hand, ("on", goals_[-1])] = 1.0
+                    if until < fine[-1] - .05 and not any(u < v <= after for _, v in comes()):
+                        plain[after] = {(hand, ("off",)): 1.0, **plain.get(after, {})}
+                    continue
+                for (v, _), on_way in zip(by_way, goals_):
+                    on_way.passes = True
+                    u = round(float(v - late(hand, 1.0) + 1.0), 4)
+                    plain[u] = {**plain.get(u, {}), (hand, ("on", on_way)): 1.0}
+            if rests:
+                continue
+            tried: set = set()
+            for _ in range(6):  # and the arm behind it
+                shoulder, elbow, wrist, tip, over = looks(hand)
+                deep = clear.arm_in(shoulder, elbow, wrist, [box for _, box in those], thick)
+                runs = [(i + int(deep[i:j + 1].argmax()), i, j) for i, j in clear.stretches(deep > clear.GIVES * hand_long)]
+                runs = [r for r in runs if r[0] not in tried]
+                if not runs:
+                    break
+                k, i, j = max(runs, key=lambda r: deep[r[0]])
+                tried.add(k)
+                u = min((u for u in plain if abs(late(hand, u) - fine[k]) < .2 and u > 0), key=lambda u: abs(late(hand, u) - fine[k]), default=round(float(fine[k]), 4))
+                if self._elbow_told(hand, u, plain, start):
+                    continue
+                by, at, _ = clear.goes_round(shoulder[k], elbow[k], wrist[k], [box for _, box in those], thick, hand_long, np.array((0.0, 0.0, 1.0)), over[k])
+                if abs(by) < .05:
+                    continue
+                plain[u] = {**plain.get(u, {}), **self._elbow_out(hand, foreseen.then(late(hand, u), lies)[1], at - shoulder[k])}
+                self._elbows.add((hand, u))
+                seen.clear()
+                moved = True
+            if when is not None:
+                shoulder, elbow, wrist, tip, _ = looks(hand)
+                for m, box in those:
+                    deep = np.maximum(np.maximum(clear.depth(wrist, box)[0], clear.depth(tip, box)[0]), clear.arm_in(shoulder, elbow, wrist, [box], thick) - thick)
+                    if deep.max() > .5 * hand_long and id(m) not in goes_to:
+                        left.append((hand, m, float(fine[deep.argmax()]), float(deep.max())))
+        if moved:
+            self._elbows_home(plain, start)
+        for hand in dict.fromkeys(h for h, *_ in left):
+            _, m, at, deep = max((e for e in left if e[0] == hand), key=lambda e: e[3])
+            warnings.warn_explicit(clear.InTheWayWarning(f"{self._itself!r}: its {hand.split(' ')[0]} arm is {deep:.2g} deep in {m!r} at {at:.2g} s. Have the hand go somewhere else or by another place, `\"by\"`, or the figure stand further from that; "
+                                                "`figure.keep_off(None)` has its arms go through things"), clear.InTheWayWarning, *call_site())
+
+    def _elbow_out(self, hand: str, S, way) -> dict:
+        """What a pose says of an elbow that is to go out to a `way` of the scene from its shoulder, of one that nobody has told that."""
+        chest = self.plain.card.body["chest"]
+        about = S.matrix(chest)[0, :3, :3] @ np.asarray(self.plain.rig.bones[chest]["rest"], float)[:3, :3].T
+        out = T.unit(np.linalg.solve(self._stands_at()[0], np.asarray(way, float))[None])[0]
+        return {**dict(zip([(f"{hand.split(' ')[0]} elbow", k) for k in "xyz"], ((about.T @ out) * (1, -1, 1)).tolist())), (hand, ("eased",)): 1.0}
 
     def _clears(self, plain, takes, start, through, late, when=None) -> None:
         """Has the fingers of a hand that has a thing lie on what that is taken from or put down on, a table, and close under it as it leaves that (`grasp.cleared`). One that came on it from above
@@ -1986,7 +2167,7 @@ class Figure(Hands, Posable, SpaceHandle):
     def _others(self, thing):
         """What stands in the scene besides a thing, the figures and what is in hands: `(a member, its triangles)`."""
         state = _script()
-        family = {id(m) for h in (thing, thing if state is None else state.state(thing)) for m in h.get_family()}
+        family = {id(m) for h in (() if thing is None else (thing, thing if state is None else state.state(thing))) for m in h.get_family()}
         for h in on_stage(self._itself.node):
             for m in () if isinstance(h, Figure) else h.get_family():
                 if id(m) in family or isinstance(m, Figure) or m.node is None or (of := holding.held(m)) is not None and of.hands and of.who_now():
@@ -2931,6 +3112,10 @@ class _Ahead:
 
     def hands(self, hand: str, seconds, lies=None) -> np.ndarray:
         """Where a hand is in the scene at some seconds of the act, and how it is turned as its grips are told (`M`, from its own frame). `lies` as for `then`."""
+        return self._hand(hand, *self._through(seconds, lies))
+
+    def _through(self, seconds, lies=None) -> tuple:
+        """How it stands at some seconds of the act, a row each: the rig, its size and turn in the scene and its place there."""
         f, F, t = self.figure, self.figure.plain, np.asarray(seconds, float)
         ways = self.through({s: Pose({k: v for k, v in says.items() if k != ("gaze", "at")}, f._controls) for s, says in self.plain.items()})
         told = {c: np.full(t.shape, float(v)) for c, v in self.start.items() if c[0] not in ("gaze", "holds")} | {c: np.asarray(w(t), float) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
@@ -2941,13 +3126,28 @@ class _Ahead:
         if len(t) > 1 and max(np.ptp(A, 0).max(), np.ptp(b, 0).max()) > 1e-9:  # it walks
             for g, as_ in over.items():
                 values |= {("place", (as_, i)): v for i, v in enumerate(np.linalg.solve(A, (np.asarray(f._goal_now(g, lies or {}), float) - b)[..., None])[..., 0].T)}
-        S = F.rig(F.said(values, len(t), looks=False), len(t))
+        return F.rig(F.said(values, len(t), looks=False), len(t)), A, b
+
+    def _hand(self, hand: str, S, A, b) -> np.ndarray:
+        F = self.figure.plain
         shape = F.hand(hand.split(" ")[0])
         bone = F.card.side(F.card.body["hand"], shape.side)
         M = np.array(S.matrix(bone))
-        out = np.tile(np.eye(4), (len(t), 1, 1))
+        out = np.tile(np.eye(4), (len(A), 1, 1))
         out[:, :3, :3] = A / np.linalg.norm(A[:, :, 0], axis=1)[:, None, None] @ record._upright(M[:, :3, :3])[0] @ np.asarray(F.rig.bones[bone]["rest"], float)[:3, :3].T @ shape.frame
         out[:, :3, 3] = np.einsum("nij,nj->ni", A, M[:, :3, 3]) + b
+        return out
+
+    def arms(self, hands, seconds, lies=None) -> dict:
+        """By hand, where a shoulder, an elbow, a wrist and the first joints of the fingers are in the scene at some seconds of the act, and which way of the scene the other shoulder is then."""
+        F, out = self.figure.plain, {}
+        S, A, b = self._through(seconds, lies)
+        there = lambda p: np.einsum("nij,nj->ni", A, p) + b  # noqa: E731
+        ends = {side: there(S.matrix(F.card.side(F.card.body["arm"], side))[:, :3, 3]) for side in ("left", "right")}
+        for hand in hands:
+            side, M = hand.split(" ")[0], self._hand(hand, S, A, b)
+            tip = M[:, :3, 3] + M[:, :3, 0] * (np.linalg.norm(A[:, :, 0], axis=1) * grasp._long(F.hand(side)))[:, None]
+            out[hand] = ends[side], there(F.elbows_at(S, side)), M[:, :3, 3], tip, T.unit(ends["right" if side == "left" else "left"] - ends[side])
         return out
 
     def at(self, hand: str, stands: _Stands) -> tuple:
@@ -2966,6 +3166,13 @@ def _looks_ahead(told: dict) -> bool:
         if shares or any_ and which == "body":  # a body that has never come along with a look stays where it is
             told["gaze", ahead], any_ = 1.0 - sum(shares), True
     return any_
+
+
+def _own_ways(it) -> np.ndarray:
+    """Three ways of the scene, in columns, along which something of it lies: its own, or the scene's for one that is slanted."""
+    turn = _lies_so(it)[0]
+    turn = turn / np.maximum(np.linalg.norm(turn, axis=0), 1e-12)
+    return turn if np.abs(turn.T @ turn - np.eye(3)).max() < 1e-3 else np.eye(3)
 
 
 def _lies_so(it) -> tuple:
