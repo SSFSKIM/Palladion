@@ -14,6 +14,8 @@ from ._base import ManimAnimation
 # What draws and goes along from the film's start -> (what was named to, if that is still there; with what; what draws that, the first
 # of which it goes by; how that lay; the line).
 FIRST: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# What draws and goes along since some line -> what that line named: what goes along, and with what. Hands take a group as the whole that it is.
+NAMED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class AttachRefused(DiagnosticError, NotImplementedError):
@@ -124,6 +126,7 @@ def attached(h, to) -> Attach:
         mine, its = ({id(x) for x in m.get_family()} for m in (h, to))
         if id(holder(to)) in mine or id(h) in its:
             raise AttachRefused(f"{h!r}.attach_to({to!r}): one of the two is a part of the other, and goes with it as it is", site)
+        NAMED.update({x: (weakref.ref(h), weakref.ref(to)) for x in tops(h)})
     return Attach(h, to)
 
 
