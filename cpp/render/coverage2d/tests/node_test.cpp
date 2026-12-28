@@ -19,6 +19,7 @@
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 
@@ -929,6 +930,64 @@ TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
   ASSERT_TRUE(reads[0].layers);
   EXPECT_GT(reads[0].layers->parts(), 0u);
   EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
+}
+
+// The pictures of cards that are drawn for every frame lie in resident memory from the second frame on that has them: not one that comes for one frame, nor one without room.
+TEST(CoverageNode, ThePicturesOfDrawnCardsThatStandLieInResidentMemory) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  view3d::TestStore residents(*dev);
+  PicturesSeen seen;
+  const auto spot = scene::make_picture_content({square(200, {1, 0, 0, 1, 0, 0}, {1, .5f, .2f, 1}, 0)});
+  const auto cards = [&](std::vector<double> blurs) {
+    std::vector<DrawnCard> all;
+    std::vector<DrawnCards::Input> laid;
+    for (const double by : blurs) {
+      scene::Draw2 blurred = square(200, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 0);
+      scene::paint_with(blurred, scene::make_soft_picture(spot, {by, by}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
+      DrawnCard& c = all.emplace_back();
+      c.content = scene::make_picture_content({blurred}), c.to = {1, 0, 0, -1, 320, 200};
+      c.place = drawn_place({-100, -100, 100, 100}, c.to, 640, 400);
+      laid.push_back(DrawnCards::lay(c, coverage2d::testing::scene_images));
+      EXPECT_TRUE(laid.back().upload) << laid.back().upload.refusal;
+    }
+    return std::make_shared<DrawnCards>(std::move(all), std::move(laid));
+  };
+  // By card, how many of its pictures lie there, and whether the frame carries words of its own.
+  const auto after = [&](std::vector<double> blurs, uint64_t room) {
+    const auto frame = cards(std::move(blurs));
+    DrawnCards::keep_pictures({&frame, 1}, residents, seen, room);
+    std::vector<std::pair<size_t, bool>> out;
+    for (const auto& in : frame->laid()) {
+      const auto& of = in.upload.paints.sources;
+      EXPECT_FALSE(of.empty());
+      out.push_back({size_t(std::ranges::count_if(of, [](const auto& s) { return s.resident.has_value(); })), in.upload.paints.own_words != 0});
+    }
+    EXPECT_EQ(frame->residents() != nullptr, std::ranges::any_of(out, [](const auto& o) { return o.first > 0; }));
+    return out;
+  };
+  using Out = std::vector<std::pair<size_t, bool>>;
+  constexpr uint64_t kRoom = uint64_t(1) << 30;
+  EXPECT_EQ(after({9, 12}, kRoom), (Out{{0, true}, {0, true}}));
+  EXPECT_EQ(after({9, 15}, kRoom), (Out{{1, false}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, 100), (Out{{0, true}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {1, false}}));
+  DrawnCards::keep_pictures({}, residents, seen, kRoom);  // a frame without any
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{0, true}, {0, true}}));
+  // What comes beside them has none of theirs written again.
+  const auto lie = [&](const std::vector<double>& blurs) {
+    std::set<ir::Hash> out;
+    for (int frames = 2; frames--;) {
+      const auto frame = cards(blurs);
+      DrawnCards::keep_pictures({&frame, 1}, residents, seen, kRoom);
+      for (uint32_t i = 0; frame->residents() && i < frame->residents()->size(); ++i) out.insert(frame->residents()->key(i).content);
+    }
+    return out;
+  };
+  const auto two = lie({9, 12}), three = lie({15, 9, 12});
+  EXPECT_EQ(two.size(), 2u);
+  EXPECT_EQ(three.size(), 3u);
+  EXPECT_TRUE(std::ranges::includes(three, two));
 }
 
 // What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.

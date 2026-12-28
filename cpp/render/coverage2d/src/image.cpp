@@ -122,18 +122,53 @@ Deep deepened(const uint8_t* rgba, uint32_t width, uint32_t height, bool light =
   return d;
 }
 
-// The sum over eight neighbours, `step` apart, whose fourth and fifth are the pixel's own two.
-int32_t eight(const auto* v, size_t step) {
-  const auto pair = [&](size_t i) { return int32_t(v[i * step]) + int32_t(v[(7 - i) * step]); };
-  return (222 * pair(3) + 58 * pair(2) - 18 * pair(1) - 6 * pair(0) + 256) >> 9;
+// The sum over eight neighbours, whose fourth and fifth are the pixel's own two.
+[[gnu::always_inline]] inline int32_t eight(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, int32_t g, int32_t h) {
+  return (222 * (d + e) + 58 * (c + f) - 18 * (b + g) - 6 * (a + h) + 256) >> 9;
 }
+// Along a row, the first of a pixel's eight being those at `wide` + 8 x.
+[[gnu::always_inline]] inline void halve_along(const int32_t* __restrict wide, size_t n, int32_t* __restrict out) {
+  for (size_t i = 0; i < n; i += 4)
+    for (size_t c = 0; c < 4; ++c) {
+      const int32_t* v = wide + 2 * i + c;
+      out[i + c] = eight(v[0], v[4], v[8], v[12], v[16], v[20], v[24], v[28]);
+    }
+}
+// Down eight rows. No colour is above its alpha.
+[[gnu::always_inline]] inline void halve_down(const std::array<const int32_t*, 8>& rows, size_t n, int32_t* __restrict sums, uint16_t* __restrict out) {
+  const auto [a, b, c, d, e, f, g, h] = rows;
+  for (size_t x = 0; x < n; ++x) sums[x] = eight(a[x], b[x], c[x], d[x], e[x], f[x], g[x], h[x]);
+  for (size_t x = 0; x < n; x += 4) {
+    const int32_t top = std::clamp(sums[x + 3], 0, 65535);
+    for (size_t k = 0; k < 4; ++k) out[x + k] = uint16_t(std::min(std::max(sums[x + k], 0), top));
+  }
+}
+struct Halving {
+  void (*along)(const int32_t* __restrict, size_t, int32_t* __restrict) = [](const int32_t* __restrict wide, size_t n, int32_t* __restrict out) { halve_along(wide, n, out); };
+  void (*down)(const std::array<const int32_t*, 8>&, size_t, int32_t* __restrict, uint16_t* __restrict) =
+      [](const std::array<const int32_t*, 8>& rows, size_t n, int32_t* __restrict sums, uint16_t* __restrict out) { halve_down(rows, n, sums, out); };
+};
+#if defined(__x86_64__)
+__attribute__((target("avx2"))) void along_avx2(const int32_t* __restrict wide, size_t n, int32_t* __restrict out) { halve_along(wide, n, out); }
+__attribute__((target("avx2"))) void down_avx2(const std::array<const int32_t*, 8>& rows, size_t n, int32_t* __restrict sums, uint16_t* __restrict out) { halve_down(rows, n, sums, out); }
+const Halving& halving() {
+  static const Halving how = __builtin_cpu_supports("avx2") ? Halving{along_avx2, down_avx2} : Halving{};
+  return how;
+}
+#else
+const Halving& halving() {
+  static const Halving how;
+  return how;
+}
+#endif
 
 // The copy after copy `k`, which is `from`.
 Deep halved(const Deep& from, const ImageSides& sides, std::array<uint32_t, 2> whole, size_t k) {
+  const Halving& how = halving();
   const uint32_t W = (from.width + 1) / 2, H = (from.height + 1) / 2;
   Deep to{W, H, std::vector<uint16_t>(size_t(W) * H * 4)};
-  const size_t n = size_t(W) * 4;
-  std::vector<int32_t> wide((size_t(from.width) + 9) * 4), rows(n * 8), column(n * 8);
+  const size_t n = size_t(W) * 4, own = size_t(from.width) * 4;
+  std::vector<int32_t> wide((size_t(from.width) + 9) * 4), rows(n * 8), mixed(n * 8), sums(n);
   const auto across = beyond(sides.u, from.width, std::ldexp(whole[0], -int(k)), 3, 6);
   const auto down = beyond(sides.v, from.height, std::ldexp(whole[1], -int(k)), 3, 6);
   std::array<int64_t, 8> held;
@@ -141,30 +176,34 @@ Deep halved(const Deep& from, const ImageSides& sides, std::array<uint32_t, 2> w
   const auto along = [&](int64_t at) {  // row `at` of it, halved
     int32_t* out = rows.data() + size_t(at & 7) * n;
     if (std::exchange(held[size_t(at & 7)], at) == at) return out;
-    const uint16_t* row = from.values.data() + size_t(at) * from.width * 4;
-    for (size_t x = 0; x < across.size(); ++x) {
+    const uint16_t* row = from.values.data() + size_t(at) * own;
+    const auto past = [&](size_t x) {
       const auto [a, b, share] = across[x];
       for (size_t c = 0; c < 4; ++c) wide[4 * x + c] = (row[4 * a + c] * (256 - share) + row[4 * b + c] * share + 128) >> 8;
-    }
-    for (size_t x = 0; x < W; ++x)
-      for (size_t c = 0; c < 4; ++c) out[4 * x + c] = eight(wide.data() + 8 * x + c, 4);
+    };
+    for (size_t x = 0; x < 3; ++x) past(x);
+    std::copy_n(row, own, wide.data() + 12);
+    for (size_t x = 3 + from.width; x < across.size(); ++x) past(x);
+    how.along(wide.data(), n, out);
     return out;
   };
   for (uint32_t y = 0; y < H; ++y) {
+    std::array<const int32_t*, 8> eight;
+    const Beyond* const at = down.data() + 2 * size_t(y);
+    uint32_t low = UINT32_MAX, high = 0;
+    for (size_t i = 0; i < 8; ++i) low = std::min({low, at[i].first, at[i].second}), high = std::max({high, at[i].first, at[i].second});
+    const bool near = high - low < 8;  // else one of them may take another's place among `rows`
     for (size_t i = 0; i < 8; ++i) {
-      const auto [a, b, share] = down[2 * size_t(y) + i];
-      int32_t* to_row = column.data() + i * n;
-      std::copy_n(along(a), n, to_row);
+      const auto [a, b, share] = at[i];
+      eight[i] = along(a);
+      if (!share && near) continue;
+      int32_t* const mix = mixed.data() + i * n;
+      std::copy_n(eight[i], n, mix), eight[i] = mix;
       if (!share) continue;
       const int32_t* second = along(b);
-      for (size_t x = 0; x < n; ++x) to_row[x] = (to_row[x] * (256 - share) + second[x] * share + 128) >> 8;
+      for (size_t x = 0; x < n; ++x) mix[x] = (mix[x] * (256 - share) + second[x] * share + 128) >> 8;
     }
-    uint16_t* out = to.values.data() + size_t(y) * n;
-    for (size_t x = 0; x < n; x += 4) {
-      const int32_t a = std::clamp(eight(column.data() + x + 3, n), 0, 65535);
-      for (size_t c = 0; c < 3; ++c) out[x + c] = uint16_t(std::clamp(eight(column.data() + x + c, n), 0, a));
-      out[x + 3] = uint16_t(a);
-    }
+    how.down(eight, n, sums.data(), to.values.data() + size_t(y) * n);
   }
   return to;
 }
@@ -209,13 +248,25 @@ std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int widt
 }
 
 struct ImageStore::Impl {
+  // What the next copy is made from: copy `level` and, with ImageSides.spread, that of its squares, in sixteen bits.
+  struct Halves {
+    uint32_t level = 0;
+    Deep deep, squares;
+    size_t bytes() const { return (deep.values.size() + squares.values.size()) * 2; }
+  };
   struct Entry {
-    std::mutex mutex;
+    std::mutex mutex;  // of one who makes something of it
     Extent extent{};
-    std::vector<std::shared_ptr<const ImageCopy>> copies;
-    Deep deep, squares;  // the last of them, where there is one past the first
     std::list<ImageSides>::iterator used;
-    size_t bytes = 0, counted = 0;  // of so many copies
+    size_t counted = 0;  // the bytes of what is known, once `known` has them; under the store's
+  };
+  // What is held of an image: copy `k`; all of them from `k` on, one after another; or the last halves made.
+  enum class What : uint8_t { Copy, Chain, Halves };
+  struct Key {
+    ImageSides image;
+    What what;
+    uint32_t k = 0;
+    bool operator==(const Key&) const = default;
   };
   struct Hashed {
     size_t operator()(const ImageSides& s) const {
@@ -223,12 +274,20 @@ struct ImageStore::Impl {
       std::memcpy(&v, s.image.bytes.data(), sizeof v);
       return v + size_t(s.u) + 3 * size_t(s.v) + 9 * size_t(s.spread) + 18 * size_t(s.light);
     }
+    size_t operator()(const Key& k) const { return (*this)(k.image) + 36 * (size_t(k.what) + 3 * size_t(k.k)); }
+  };
+  struct Item {
+    std::shared_ptr<const void> of;
+    size_t bytes = 0;
+    std::list<Key>::iterator used;
   };
   size_t limit;
   mutable std::mutex mutex;
   std::unordered_map<ImageSides, std::shared_ptr<Entry>, Hashed> entries;
+  std::unordered_map<Key, Item, Hashed> items;
   std::list<ImageSides> order;  // the last used first
-  size_t held = 0;
+  std::list<Key> items_order;   // likewise
+  size_t held = 0, known = 0;   // by the items; and by what the entries know of their images
   std::atomic<uint64_t> made{0};
 
   std::shared_ptr<Entry> find(const ImageSides& image) {
@@ -238,7 +297,93 @@ struct ImageStore::Impl {
     else order.splice(order.begin(), order, it->second->used);
     return it->second;
   }
-  static const schema::ImageData* open(const ir::Hash& image, const CpuResources& resources) {
+  template <class T>
+  std::shared_ptr<const T> held_of(const Key& key) {
+    std::lock_guard lock(mutex);
+    const auto it = items.find(key);
+    if (it == items.end()) return nullptr;
+    items_order.splice(items_order.begin(), items_order, it->second.used);
+    return std::static_pointer_cast<const T>(it->second.of);
+  }
+  void hold(const Key& key, std::shared_ptr<const void> of, size_t bytes) {
+    std::vector<std::shared_ptr<const void>> gone;  // freed outside the lock
+    std::lock_guard lock(mutex);
+    const auto drop = [&](auto it) {
+      held -= it->second.bytes, gone.push_back(std::move(it->second.of));
+      items_order.erase(it->second.used), items.erase(it);
+    };
+    if (const auto it = items.find(key); it != items.end()) drop(it);
+    if (bytes > limit) return;
+    items_order.push_front(key), held += bytes;
+    items[key] = {std::move(of), bytes, items_order.begin()};
+    while (held > limit) drop(items.find(items_order.back()));
+  }
+  // Where an image is seen and covers is asked by every frame that shows it, wherever its copies are. So it is held by itself: some
+  // hundredth of the pixels, in at most a sixteenth of the limit.
+  std::shared_ptr<Entry> open(const ImageSides& image, const CpuResources& resources, std::unique_lock<std::mutex>& making) {
+    const auto e = find(image);
+    making = std::unique_lock(e->mutex);
+    if (e->extent.width) return e;
+    read(*e, image.image, resources);
+    const size_t bytes = e->extent.alphas ? e->extent.alphas->bytes() : 0;
+    std::vector<std::shared_ptr<Entry>> gone;
+    std::lock_guard lock(mutex);
+    if (const auto it = entries.find(image); it == entries.end() || it->second != e) return e;
+    known += e->counted = bytes;
+    while (known > limit / 16 && order.back() != image) {
+      const auto old = entries.find(order.back());
+      known -= old->second->counted;
+      gone.push_back(std::move(old->second));
+      entries.erase(old), order.pop_back();
+    }
+    return e;
+  }
+  // Under the entry's lock: copy `k` in sixteen bits, from `last` where that is one before it.
+  static std::shared_ptr<const Halves> halves(const Entry& e, const ImageSides& image, uint32_t k, const CpuResources& resources, std::shared_ptr<const Halves> last) {
+    const std::array whole{e.extent.width, e.extent.height};
+    if (last && last->level == k) return last;
+    auto h = std::make_shared<Halves>();
+    if (last && last->level < k) {
+      h->level = last->level + 1;
+      h->deep = halved(last->deep, image, whole, last->level);
+      if (image.spread) h->squares = halved(last->squares, image, whole, last->level);
+    } else {
+      const Pixels own = pixels(image.image, resources);
+      h->deep = deepened(own.data, whole[0], whole[1], image.light);
+      if (image.spread) {
+        h->squares = deepened(own.data, whole[0], whole[1]);
+        for (size_t i = 0; i < h->squares.values.size(); i += 4) {
+          const uint32_t b = h->squares.values[i + 2];
+          h->squares.values[i] = uint16_t((b * b + 32767) / 65535);
+        }
+      }
+    }
+    last = nullptr;
+    for (; h->level < k; ++h->level) {
+      h->deep = halved(h->deep, image, whole, h->level);
+      if (image.spread) h->squares = halved(h->squares, image, whole, h->level);
+    }
+    return h;
+  }
+  // Likewise the copy itself; `last` is then what it was made from.
+  std::shared_ptr<const ImageCopy> make(const Entry& e, const ImageSides& image, uint32_t k, const CpuResources& resources, std::shared_ptr<const Halves>& last) {
+    const std::array whole{e.extent.width, e.extent.height};
+    ++made;
+    if (k) {
+      last = halves(e, image, k, resources, std::move(last));
+      return pack(last->deep, image, whole, k, image.spread ? &last->squares : nullptr);
+    }
+    const Pixels own = pixels(image.image, resources);
+    if (image.light) return pack(deepened(own.data, whole[0], whole[1]), image, whole, 0);  // IMAGE_CODES
+    return pack(whole[0], whole[1], image.image, image, whole, 0, [p = own.data, width = size_t(whole[0]), spread = image.spread](uint32_t x, uint32_t y) {
+      const uint8_t* v = p + (y * width + x) * 4;
+      const uint32_t a = v[3];
+      if (spread) return uint32_t(v[0]) | uint32_t(v[1]) << 8 | uint32_t(v[2]) << 16;  // one blue
+      const auto of = [&](size_t c) { return (v[c] * a * 257 + 32768) >> 16; };  // v a / 255, to the nearest
+      return of(0) | of(1) << 8 | of(2) << 16 | a << 24;
+    });
+  }
+  static const schema::ImageData* data_of(const ir::Hash& image, const CpuResources& resources) {
     const auto bytes = resources ? resources(image) : std::span<const uint8_t>{};
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());
     if (bytes.empty() || !verifier.VerifyBuffer<schema::ImageData>(nullptr)) throw std::invalid_argument("coverage2d: missing or invalid ImageData " + image.hex());
@@ -254,19 +399,18 @@ struct ImageStore::Impl {
     std::shared_ptr<const std::vector<uint8_t>> made;  // of one that lies in no resource
   };
   static Pixels pixels(const ir::Hash& image, const CpuResources& resources) {
-    if (!resources.made(image)) return {open(image, resources)->pixels()->data(), nullptr};
+    if (!resources.made(image)) return {data_of(image, resources)->pixels()->data(), nullptr};
     auto made = resources.pixels(image);
     return {made->data(), made};
   }
   static uint32_t copies_of(uint32_t width, uint32_t height) { return 1 + uint32_t(std::bit_width(std::max(width, height) - 1)); }
   static void read(Entry& e, const ir::Hash& image, const CpuResources& resources) {  // under its lock
-    if (e.extent.width) return;
     if (const auto made = resources.made(image)) {
       e.extent = {made->width, made->height, copies_of(made->width, made->height), made->opaque, {}};
       if (!made->opaque) e.extent.alphas = alphas(*made, resources.pixels(image)->data());
       return;
     }
-    const auto* data = open(image, resources);
+    const auto* data = data_of(image, resources);
     const uint8_t* p = data->pixels()->data();
     uint8_t all = 255;
     for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
@@ -286,74 +430,23 @@ size_t ImageStore::bytes() const {
 }
 
 ImageStore::Extent ImageStore::extent(const ImageSides& image, const CpuResources& resources) {
-  const auto e = impl_->find(image);
-  std::lock_guard lock(e->mutex);
-  Impl::read(*e, image.image, resources);
-  return e->extent;
+  std::unique_lock<std::mutex> making;
+  return impl_->open(image, resources, making)->extent;
 }
 
 std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint32_t k, const CpuResources& resources) {
-  Impl& s = *impl_;
-  const auto e = s.find(image);
-  std::shared_ptr<const ImageCopy> out;
-  size_t bytes = 0, counted = 0;
-  {
-    std::lock_guard lock(e->mutex);
-    Impl::read(*e, image.image, resources);
-    if (k >= e->extent.copies) throw std::out_of_range("coverage2d: an image's copy past its last");
-    if (k < e->copies.size()) return e->copies[k];
-    const std::array whole{e->extent.width, e->extent.height};
-    Impl::Pixels own;
-    if (e->copies.empty() || (e->copies.size() == 1 && !image.light && k > 0)) own = Impl::pixels(image.image, resources);
-    if (e->copies.empty() && image.light) {
-      e->deep = deepened(own.data, whole[0], whole[1], true);
-      e->copies.push_back(pack(deepened(own.data, whole[0], whole[1]), image, whole, 0));  // IMAGE_CODES
-      ++s.made;
-    } else if (e->copies.empty()) {
-      const uint8_t* p = own.data;
-      const size_t width = e->extent.width;
-      e->copies.push_back(pack(e->extent.width, e->extent.height, image.image, image, whole, 0, [&](uint32_t x, uint32_t y) {
-        const uint8_t* v = p + (y * width + x) * 4;
-        const uint32_t a = v[3];
-        if (image.spread) return uint32_t(v[0]) | uint32_t(v[1]) << 8 | uint32_t(v[2]) << 16;  // one blue
-        const auto of = [&](size_t c) { return (v[c] * a * 257 + 32768) >> 16; };  // v a / 255, to the nearest
-        return of(0) | of(1) << 8 | of(2) << 16 | a << 24;
-      }));
-      ++s.made;
-    }
-    while (e->copies.size() <= k) {
-      const size_t n = e->copies.size();
-      if (n == 1 && !image.light) e->deep = deepened(own.data, whole[0], whole[1]);
-      e->deep = halved(e->deep, image, whole, n - 1);
-      if (image.spread) {
-        if (n == 1) {
-          e->squares = deepened(own.data, whole[0], whole[1]);
-          for (size_t i = 0; i < e->squares.values.size(); i += 4) {
-            const uint32_t b = e->squares.values[i + 2];
-            e->squares.values[i] = uint16_t((b * b + 32767) / 65535);
-          }
-        }
-        e->squares = halved(e->squares, image, whole, n - 1);
-      }
-      e->copies.push_back(pack(e->deep, image, whole, n, image.spread ? &e->squares : nullptr));
-      ++s.made;
-    }
-    out = e->copies[k];
-    for (const auto& c : e->copies) bytes += c->words.size() * 4;
-    bytes += (e->deep.values.size() + e->squares.values.size()) * 2, counted = e->copies.size();
-  }
-  std::vector<std::shared_ptr<Impl::Entry>> gone;  // freed outside the lock
-  std::lock_guard lock(s.mutex);
-  const auto it = s.entries.find(image);
-  if (it == s.entries.end() || it->second != e || counted <= e->counted) return out;
-  s.held = s.held - e->bytes + bytes, e->bytes = bytes, e->counted = counted;
-  while (s.held > s.limit && s.order.back() != image) {
-    const auto old = s.entries.find(s.order.back());
-    s.held -= old->second->bytes;
-    gone.push_back(std::move(old->second));
-    s.entries.erase(old), s.order.pop_back();
-  }
-  return out;
+  const Impl::Key key{image, Impl::What::Copy, k};
+  if (auto there = impl_->held_of<ImageCopy>(key)) return there;
+  std::unique_lock<std::mutex> making;
+  const auto e = impl_->open(image, resources, making);
+  if (k >= e->extent.copies) throw std::out_of_range("coverage2d: an image's copy past its last");
+  if (auto there = impl_->held_of<ImageCopy>(key)) return there;  // another made it meanwhile
+  const Impl::Key halves{image, Impl::What::Halves};
+  auto last = impl_->held_of<Impl::Halves>(halves);
+  auto made = impl_->make(*e, image, k, resources, last);
+  if (last) impl_->hold(halves, last, last->bytes());  // the next one is often asked for with it
+  impl_->hold(key, made, made->words.size() * 4);
+  return made;
 }
 
 std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ImageSides& image, uint32_t k, const CpuResources& resources) {
@@ -373,17 +466,24 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::chain(const ImageSides& imag
   for (uint32_t n = k; n < whole.copies; ++n) words += words_of(n);
   const ir::Hash name = scene::Encoder("palladion.coverage2d.image-chain.v1").hash(image.image).u8(uint8_t(image.u)).u8(uint8_t(image.v) | uint8_t(image.spread) << 7 | uint8_t(image.light) << 6).u32(k).done();
   if (words > UINT32_MAX) throw std::length_error("coverage2d: too many words in an image's copies");
-  return std::make_shared<Later<ImageCopy>>(name, side(whole.width, k), side(whole.height, k), words, [store = *this, image, k, resources, whole, words, side, words_of]() mutable {
+  return std::make_shared<Later<ImageCopy>>(name, side(whole.width, k), side(whole.height, k), words, [store = impl_, image, k, resources, words, side, words_of]() -> std::shared_ptr<const ImageCopy> {
+    const Impl::Key key{image, Impl::What::Chain, k};
+    if (auto there = store->held_of<ImageCopy>(key)) return there;
+    std::unique_lock<std::mutex> making;
+    const auto e = store->open(image, resources, making);
+    if (auto there = store->held_of<ImageCopy>(key)) return there;
     auto out = std::make_shared<ImageCopy>();
-    out->width = side(whole.width, k), out->height = side(whole.height, k), out->name = image.image;
+    out->width = side(e->extent.width, k), out->height = side(e->extent.height, k), out->name = image.image;
     out->words.reserve(words);
-    size_t at = 2 * size_t(whole.copies - k);
-    for (uint32_t n = k; n < whole.copies; ++n) out->words.insert(out->words.end(), {uint32_t(at), ImageCopy::pitch(side(whole.width, n))}), at += words_of(n);
-    for (uint32_t n = k; n < whole.copies; ++n) {
-      const auto copy = store.copy(image, n, resources);
+    size_t at = 2 * size_t(e->extent.copies - k);
+    for (uint32_t n = k; n < e->extent.copies; ++n) out->words.insert(out->words.end(), {uint32_t(at), ImageCopy::pitch(side(e->extent.width, n))}), at += words_of(n);
+    std::shared_ptr<const Impl::Halves> last;
+    for (uint32_t n = k; n < e->extent.copies; ++n) {
+      const auto copy = store->make(*e, image, n, resources, last);
       out->words.insert(out->words.end(), copy->words.begin(), copy->words.end());
     }
-    return std::shared_ptr<const ImageCopy>(std::move(out));
+    store->hold(key, out, out->words.size() * 4);
+    return out;
   });
 }
 

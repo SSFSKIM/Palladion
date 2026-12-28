@@ -373,20 +373,19 @@ struct Several {
   bool folds = false;
   uint64_t bytes = 0;  // of the product
 };
+const DrawnCards& cards_of(const void* frame, const Node& node) {
+  const auto& ctx = regions::FrameContext::from(frame).producers;
+  const auto& hash = node.params[0].hash;
+  if (ctx.drawn && ctx.drawn->find(hash)) return *ctx.drawn;
+  for (const auto& step : ctx.drawn_steps)
+    if (step->find(hash)) return *step;
+  throw std::invalid_argument("the frame context holds no such cards (coverage2d::DrawnCards)");
+}
 Several several_of(const void* frame, std::span<const Node* const> nodes) {
   Several out;
   if (nodes.front()->kind->id == kCardsKind) {
-    const auto& ctx = regions::FrameContext::from(frame).producers;
-    const auto& hash = nodes.front()->params[0].hash;
-    const DrawnCards* of = ctx.drawn.get();
-    for (const auto& step : ctx.drawn_steps)
-      if (step->find(hash)) {
-        of = step.get();
-        break;
-      }
-    const DrawnCards::Maker* maker = of ? of->find(hash) : nullptr;
-    if (!maker) throw std::invalid_argument("the frame context holds no such cards (coverage2d::DrawnCards)");
-    const DrawnCards& cards = *of;
+    const DrawnCards& cards = cards_of(frame, *nodes.front());
+    const DrawnCards::Maker* maker = cards.find(nodes.front()->params[0].hash);
     for (const uint32_t i : maker->cards) {
       const DrawnCard& c = cards.cards()[i];
       out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c, c.light});
@@ -930,6 +929,7 @@ void record(RecordContext& c, const Options& o) {
     const loop::ResidentSet* lie = nullptr;  // (what another picture that the frame draws is painted by is the frame's too)
     if (!all[0].layer && !soft) lie = frame_data(ctx).residents().get();
     else if (c.nodes.front()->kind->id == kLayerKind) lie = layers(ctx).residents().get();
+    else if (c.nodes.front()->kind->id == kCardsKind) lie = cards_of(c.frame, *c.nodes.front()).residents().get();
     return record_places(c, places, c.pipelines[PicturePlaces], lie);
   }
   gpu::PassEncoder* e = c.open();

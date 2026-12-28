@@ -83,15 +83,17 @@ class PictureWords {
   const ir::Hash name;
   const size_t words;
   const uint32_t nanos;  // about what a byte of it takes a core to make
+  // It is made of an image alone, not of how a frame shows it: a drawing of a film, which other frames may well show too.
+  const bool drawing;
 
  protected:
-  PictureWords(const ir::Hash& n, size_t w, uint32_t ns) : name(n), words(w), nanos(ns) {}
+  PictureWords(const ir::Hash& n, size_t w, uint32_t ns, bool d) : name(n), words(w), nanos(ns), drawing(d) {}
 };
 template <class T>
 class Later : public PictureWords {
  public:
   Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
-      : PictureWords(name, words, T::kNanos), width(w), height(h), from_(std::move(from)) {}
+      : PictureWords(name, words, T::kNanos, T::kDrawing), width(w), height(h), from_(std::move(from)) {}
   std::shared_ptr<const std::vector<uint32_t>> make() const override {
     auto made = at_.load(std::memory_order_acquire) ? kept_ : from_();
     return {made, &made->words};
@@ -116,6 +118,7 @@ class Later : public PictureWords {
 // A blurred picture's cells (soft.h makes them).
 struct Cells {
   static constexpr uint32_t kNanos = 4;  // PictureWords::nanos, with the drawing of its content
+  static constexpr bool kDrawing = false;
   uint32_t width = 0, height = 0;
   bool colour = false;
   std::vector<uint32_t> words;  // paint_layout.h
@@ -132,6 +135,7 @@ class AlphaMap;    // paint_tiles.h
 // A field's set as the kernels read it (paint_layout.h).
 struct FieldCells {
   static constexpr uint32_t kNanos = 1;  // PictureWords::nanos
+  static constexpr bool kDrawing = true;
   uint32_t width = 0, height = 0;
   std::vector<uint32_t> words;
 };

@@ -31,6 +31,7 @@ class CpuReuse;
 class LayerStore;
 class OutlineStore;
 class PictureHistory;
+class PicturesSeen;
 class ProcessorTally;
 class SoftStore;
 namespace bin { class PathStore; }
@@ -324,6 +325,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::PicturesSeen> seen_;
   std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 
@@ -347,7 +349,7 @@ class PackageSource final : public loop::JobSource {
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
                 std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
                 std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {},
-                Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {});
+                Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {}, std::uint32_t beside = 1);
 
   // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
   static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,
@@ -369,6 +371,7 @@ class PackageSource final : public loop::JobSource {
 
   const std::shared_ptr<SceneWorkers> workers_;
   const FrameMaker maker_;
+  const std::uint32_t beside_;  // how many scenes' frames are drawn as one: two of a film in a passage
   std::vector<scene::OpenedScene::Run> runs_;
   std::mutex m_;
   std::deque<std::pair<std::int64_t, std::shared_future<std::shared_ptr<const loop::Described>>>> kept_;  // the last asked for last
