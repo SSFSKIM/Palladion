@@ -147,8 +147,10 @@ U told(const S::BakedShader& row) { return row.reads() | (row.point() == S::Shad
 // material_points.slang's arrivingWords.
 constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told & 0x7fu << 16)) + U(std::popcount(told & 0x43u << 16)) + 4 * (told >> kLampsFrom & 15), told & 1u << 23 ? 9 : 2); }
 constexpr U kThroughWords = 5;  // of a fragment that the author's kernel finds
+constexpr bool written(U told, bool listed) { return listed || (told & (1u << 23)); }  // kStatesPlace
 constexpr U point_words(U told, bool through) {
   if (!(told & kPainted)) return through ? kThroughWords : 1;  // a pixel's goes on its shader's list, and in the pool where that is full
+  if (!written(told, through)) return 2 + arriving_words(told);  // materialPlace and look
   return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 6 : 0) + (told & kReadsValue ? 3 : 0) + arriving_words(told);
 }
 struct FindPush {
@@ -1302,13 +1304,9 @@ void record(RecordContext& c, const Impl& im) {
       const Bytes runs = repeats ? work + l.again_runs + (l.twice[code].runs + ((slab - l.twice[code].slabs) << l.twice[code].shift)) * sizeof(Run) : work + l.runs + (of.runs + ((slab - of.slabs) << of.shift)) * sizeof(Run);
       const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count ? 0 : address_of(SlotRef::own(Asked));
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
-      if (of.reads & kPainted) {
-        const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width | c.height << 16, asking_of(im, of.reads), first};
-        e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[2][0], record);
-      } else {
-        found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.asking = asking_of(im, of.reads);
-        e->dispatchIndirect(pipeline, &found, sizeof found, c.uses[2][0], record);
-      }
+      found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.asking = asking_of(im, of.reads);
+      if ((of.reads & kPainted) && written(of.reads, through(node) || tiles)) found.asking |= 1u << 31;  // kWrittenPoint
+      e->dispatchIndirect(pipeline, &found, sizeof found, c.uses[2][0], record);
     }
   }
   e->end();

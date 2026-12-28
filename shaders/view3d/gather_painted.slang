@@ -19,6 +19,9 @@ import palladion.gpu.push;
 #include "lamps_of.slang"
 #include "painted_points.slang"
 #include "painted_asks.slang"
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
+#include "found_point.slang"
+#endif
 #ifdef VIEW_THROUGH
 #include "through_surface.slang"
 #endif
@@ -42,15 +45,37 @@ struct Gather {
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
+uint headWords(uint told) {
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
+    if ((told & kStatesPlace) == 0u) return kPaintedHead;
+#endif
+    return materialPointWords(told & 255u);
+}
+
 // Whether it needs a fit, where `Longer` is false.
 bool gathered<let Longer : bool>(uint* from) {
     MaterialLook look = g.looks[from[1] & 0x7fffffffu];
     const uint told = codeReads(g.tables, look.code), reads = told & 255u, lamps = told >> 8 & 15u;
-    uint* to = from + materialPointWords(reads);
-    const PaintedAsk ask = readPaintedAsk(to);
-    MaterialPoint at = readMaterialPoint(from, reads, g.view, look);
-    at.position -= g.view->scene;
+    const uint head = headWords(told);
+    uint* to = from + head;
     Lit* lit = litOf(g.shaded);
+    PaintedAsk ask = readPaintedAsk(head == kPaintedHead ? from : to);
+    MaterialPoint at;
+#if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
+    const Surface s = surfaceAt(lit->surfaces, ask.pixel, ask.surface);
+    if (head == kPaintedHead) {
+        ask.place = kNoPlace;
+        const Chunk chunk = chunkOf(g.shaded, s.triangle);
+        const uint draw = g.tables[kTables + 4u * g.tables[0] + chunk.draw] - 1u;
+        ImageHead* of = (ImageHead*)(g.tables + g.tables[2]) + draw;
+        const uint moved = movedWord(lit->moved, uint2(pictureSize()), s, ask.pixel);
+        // Light only needs the normal and footprint; mesh attributes are the author's kernel's.
+        at = pointOf(g.shaded, chunk, of, s, surfacePoint(lit->camera, ask.pixel, s), ask.pixel, 0u, moved);
+        at = completed(heldPoint(at, 0u, g.view->none), *g.view, look);
+    } else
+#endif
+        at = readMaterialPoint(from, reads, g.view, look);
+    at.position -= g.view->scene;
     const uint place = placeNumber((PlacesHead*)g.placed.places, ask.place);
     LitSpot spot;
     if (place == kNoPlace) spot = spotOf(at.position, at.normal);
@@ -75,7 +100,6 @@ bool gathered<let Longer : bool>(uint* from) {
     const Arriving light = throughArriving<Longer>(ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
     uint next = 0u;
 #else
-    const Surface s = surfaceAt(lit->surfaces, ask.pixel, ask.surface);
     if (Longer) varied = variedAt(lit, (ShareChanges*)g.changes, ask.pixel, s, spot);
     else fits = changes((ShareChanges*)g.changes, ask.pixel, s);
     Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
@@ -94,12 +118,13 @@ void csGather(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const MaterialRun run = g.runs[n];
     if (i >= writtenIn(run)) return;
     const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code);
-    const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told));
-    // The ask lies where the answer goes: it is kept for the second time.
-    uint* to = g.points + at + materialPointWords(told & 255u);
+    const uint head = headWords(told);
+    const uint at = run.first + i * (head + arrivingWords(told));
+    // Only a written point overlays its ask with the answer. Keep that ask for the second time.
+    uint* to = g.points + at + (head == kPaintedHead ? 0u : head);
     const uint ask[kAskWords] = { to[0], to[1] };
     if (!gathered<false>(g.points + at)) return;
-    for (uint k = 0u; k < kAskWords; ++k) to[k] = ask[k];
+    if (head != kPaintedHead) for (uint k = 0u; k < kAskWords; ++k) to[k] = ask[k];
     const uint place = g.fit->runs.add(1u);
     g.fits[place] = at;
     if ((place & 4095u) == 0u) g.fit->y.add(1u);  // 64 groups to a row

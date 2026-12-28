@@ -36,6 +36,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     // Of all lamps: 1 is what the strongest alone gives a surface square to it.
     if (spot.stated) at.normalX = at.normalY = 0.0;
     Near near = nearOf(lit);
+    near.raw = !Longer && (uses & (1u << 26)) != 0u;  // eval::kAffineShares. A moving shadow is always redone with Longer.
     float strongest = 0.0;
     uint2 mine = 0u;   // a bit for each lamp that is named
     float3 sum = 0.0;  // of the light by its luminance, and its slope
@@ -50,7 +51,8 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         }
         const Lamp lamp = spot.lamps(lit)[k];
         const float3 from = spot.from(lamp), way = toLampFrom(lamp, from), light = matteLight(lamp, from, way, pixel);
-        const float strong = lightLuminance(light), facing = dot(spot.normal, way), falls = lightLuminance(matteLight(lamp, from, spot.normal, pixel));
+        const float strong = lightLuminance(light), facing = dot(spot.normal, way);
+        const float falls = (uses & kUsesTogether) != 0u ? lightLuminance(matteLight(lamp, from, spot.normal, pixel)) : 0.0;
         strongest = max(strongest, strong);
         const bool named_here = any(which == k);
         if (named_here) mine |= lampBit(k);
@@ -80,6 +82,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     if ((uses & kUsesOpen) != 0u) o.open = openness<Longer>(lit, p, s, near, fits);
     if ((uses & kUsesAround) != 0u) o.around = aroundLight(lit, p, s, at.normal);
     if ((uses & (kUsesRest | kUsesHighlight | kUsesShine)) == 0u) return o;
+    if ((uses & (kUsesHighlight | kUsesShine)) == 0u && all((forIt & ~mine) == 0u)) return o;
     const Look d = lookOf(chunkOf(SHADED, s.triangle));
     // As wide in the highlight as the pixel's own normals lie apart (widthInPixel): what is polished and bent holds still.
     const Footprint turns = { at.positionX, at.positionY, at.normalX, at.normalY };

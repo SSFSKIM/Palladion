@@ -4,8 +4,8 @@
 // tile, where one material shows all over the group; what is left goes on a list for each material, which surface of which pixel,
 // that all groups fill together, so that its runs are full. The lists have a bounded room between them; what one has none left
 // for goes into the pool, in runs of the group's own.
-// VIEW_PAINTED: for a frame where some of them are painted surfaces', whose points other kernels read too: they are written down,
-// and followed by room for what arrives there (gather_painted.slang). VIEW_THROUGH: of a view's see-through fragments
+// VIEW_PAINTED: for painted surfaces keep the place and look, or the whole point for a stated place, tile or fragment,
+// followed by room for what arrives there (gather_painted.slang). VIEW_THROUGH: of a view's see-through fragments
 // (through.slang) in the place of its pixels, 256 of the list a group.
 import palladion.shader;
 import palladion.graph.material_points;
@@ -145,6 +145,14 @@ void addRun(Code c, uint mine, MaterialRun r) {
     if ((run & 63u) == 0u) slab->y.add(1u);  // a slab has 64 runs at least
 }
 
+#if defined(VIEW_PAINTED) && !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
+void writeHead(uint* to, int2 p, uint k, uint look) {
+    const uint triangle = k == 0u ? g.s.Load(int3(p, 0)).y : g.rest[g.more.Load(int3(p, 0)) + k - 1u].w;
+    to[0] = materialPlace(p, k);
+    to[1] = isCopy(SHADED, triangle) ? g.tables[4] + chunkOf(SHADED, triangle).place : look - 1u;
+}
+#endif
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
@@ -196,6 +204,23 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             if (i == 0u) addRun(c, one, r);
             return;
         }
+#ifdef VIEW_PAINTED
+        if ((c.reads & kStatesPlace) == 0u) {
+            // No masks, scans or list traffic on a whole tile. One 64-point run occupies an exact number of blocks.
+            const uint words = kPaintedHead + arrivingWords(c.reads);
+            if (i == 0u) {
+                const uint block = bumpTakeGuarded(g.pool, words);
+                gPool = bumpRefused(block) ? kNone : block * kBlockWords;
+                if (gPool != kNone) {
+                    const MaterialRun r = { gPool, kRunPoints | kFills };
+                    addRun(c, one, r);
+                }
+            }
+            GroupMemoryBarrierWithGroupSync();
+            if (gPool != kNone) writeHead(g.points + gPool + i * words, p, 0u, look[0]);
+            return;
+        }
+#endif
     }
     GroupMemoryBarrierWithGroupSync();  // before the next turn writes what this one read
 #endif
@@ -217,7 +242,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         const uint reads = c.reads & 255u;
 #ifdef VIEW_PAINTED
         const bool painted = (c.reads & kPainted) != 0u;
-        const uint own = materialPointWords(reads), words = painted ? own + arrivingWords(c.reads) : kThrough ? kThroughWords : 1u;
+        const uint own = kThrough || (c.reads & kStatesPlace) != 0u ? materialPointWords(reads) : kPaintedHead, words = painted ? own + arrivingWords(c.reads) : kThrough ? kThroughWords : 1u;
 #else
         const bool painted = false;
         const uint words = 1u;
@@ -299,6 +324,10 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
 #ifdef VIEW_PAINTED
 #if !defined(VIEW_THROUGH) && !defined(VIEW_TILES)
             uint* to = g.points + gPool + before[k] * words;
+            if (own == kPaintedHead) {
+                writeHead(to, p, k, look[k]);
+                continue;
+            }
             const Surface s = surfaceAt(surfaces, p, k);
             const uint target = k == 0u ? materialTarget(p) : kOfRest | s.index;
 #endif

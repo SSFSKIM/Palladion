@@ -174,6 +174,7 @@ void eightOf<K : IQuick>(K kept, int2 p, uint2 ring, int2 last, out float share[
 // What all that is fitted at a surface shares.
 struct Near {
     bool found;
+    bool raw;  // affine answer, no slope and no shadow moving through the shutter
     SeenPlane plane;
     int2 last;
 }
@@ -237,7 +238,7 @@ struct Fit {
 // Without `Longer`: what is kept alone, and whether it has to be fitted, in `fits`.
 Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, K kept, uint rings, float grain, inout bool fits) {
     const float here = kept.at(p, s);
-    if (kept.alike(p, near.last, here)) return Amount(here);  // all or nothing, as nearly everywhere, whatever surface it is
+    if (near.raw || kept.alike(p, near.last, here)) return Amount(here);  // all or nothing, as nearly everywhere, whatever surface it is
     fits = true;
     if (!Longer) return Amount(here);
     if (!near.found) near.found = true, near.plane = planeOf(lit->camera, p, s);

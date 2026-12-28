@@ -217,7 +217,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
   const std::string answer = painted ? "Answer" : "Material";
   const auto of = [&](const char* a, const char* b) { return std::string(painted ? a : b); };
   const std::string surfaces = "pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved)";
-  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + (painted ? kSurfacePush : kFoundPush) +
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kFoundPush +
          "static const bool kPldEdges = (" + reads + " & kAskedOnce) == 0u;\n"  // and else none of what follows for them is in the kernel
          "groupshared Atomic<uint> gPldMore;\n"                  // the points of the run that all places are asked of; or whose two answers part, with
          "groupshared Atomic<uint> gPldLater;\n"                 // those from the 32nd on
@@ -245,7 +245,9 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    const float pldExposure = pldPush.view[0].exposure;\n"
          "    if (pldLeaves && i == 0u) gPldMore.store(0u), gPldLater.store(0u), gPldOff.store(0u);\n"
          "    uint pldAt = 0u, pldWord = 0u, pldOwn = 0u, pldTo = 0u, pldHas = ~0u, pldMine = 0u, pldMyTo = 0u;\n" +
-         of("    uint* pldFrom = pldPush.points;\n", "") +
+         (painted ? "    uint* pldFrom = pldPush.points;\n"
+                    "    const bool pldWritten = (pldPush.asking & kWrittenPoint) != 0u;\n"
+                    "    const uint pldHead = pldWritten ? materialPointWords(" + reads + ") : kPaintedHead;\n" : "") +
          "    MaterialPoint pldHere;\n" + (painted ? "" : "    float3 pldInside = 0.0;\n") + (face ? "    MaterialLook look;\n    PldValues* pldValues;\n    uint pldLook = 0u;\n" : "") +
          "    " + k.type_name + ".Params p;\n"
          "    uint4 record;\n"
@@ -265,7 +267,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    if (pldAgain) {\n"
          "        pldAt = pldEntries[kAgainWords * pldPoint], pldWord = pldEntries[kAgainWords * pldPoint + 1u], pldOwn = pldEntries[kAgainWords * pldPoint + 2u];\n"
          "        if (!againHas(pldWord, pldPlace)) continue;\n"
-         "    }" + of(" else {\n        pldAt = run.first + pldPoint * (materialPointWords(", "\n") + (painted ? reads + ") + arrivingWords(" + uses + "));\n    }\n" : "") +
+         "    }" + of(" else {\n        pldAt = run.first + pldPoint * (pldHead + arrivingWords(", "\n") + (painted ? uses + "));\n    }\n" : "") +
          "    if (pldHas != pldPoint) {\n"
          "        pldHas = pldPoint;\n" +
          of("        pldFrom = pldPush.points + pldAt;\n        const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n",
@@ -274,7 +276,11 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        else pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, pldPoint, " + reads + ", " + surfaces + ";\n" +
          std::string(face ? "        " : "        const MaterialLook ") + "look = pldPush.looks[pldFound.look];\n") +
          (face ? "        " : "        PldValues* ") + "pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n" + k.asked + fill +
-         (painted ? "        pldHere = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"
+         (painted ? "        if (pldWritten) pldHere = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"
+                    "        else {\n"
+                    "            const FoundPoint here = foundAt(pldPush.shaded, pldPush.view, pldPush.draws, pldFrom[0], " + reads + ", " + surfaces + ";\n"
+                    "            pldHere = completed(here.at, pldPush.view[0], look), pldTo = here.target;\n"
+                    "        }\n"
                   : std::string("        pldHere = completed(pldFound.at, pldPush.view[0], look), pldTo = pldFound.target, pldInside = pldFound.light;\n        if (!pldAgain) pldAt = pldFound.look | kByLook;\n") + (face ? "        pldLook = pldFound.look;\n" : "")) +
          "    }\n"
          "    if (!pldAgain && pldRound != 0u && !isProbed(pldTo, pldPush.asking)) continue;\n"
@@ -284,11 +290,12 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    float2 pldWay = 0.0;\n"
          "    if (pldAside) pldWay = pldAgain ? againWay(pldWord, pldPlace) : probeWay(pldTo, pldPush.asking), at = pointAside(at, pldPush.view, pldWay, pldFiner);\n" +
          (!painted ? "    const Material answer = " + material + ";\n" :
-         "    uint* pldLight = pldFrom + materialPointWords(" + reads + ");\n"
+         "    uint* pldLight = pldFrom + pldHead;\n"
+         "    const MaterialNormals normals = { pldHere.normal, pldHere.normalX, pldHere.normalY };\n"
          "    float pldLasts = 1.0;\n"
          "    Answer answer;\n"
          "    [loop] for (uint turn = 0u; turn < 3u; ++turn) {\n"
-         "        Arriving pldArrives = readArriving(pldLight, " + uses + ", fromMaterialNormals(pldFrom), pldExposure);\n"
+         "        Arriving pldArrives = readArriving(pldLight, " + uses + ", normals, pldExposure);\n"
          "        if (pldAside) pldArrives = arrivingAside(pldArrives, pldWay, pldFiner);\n"
          "        const Answer one = " + k.type_name + "::eval(p, at, pldArrives);\n"
          "        if (turn == 0u) answer = one;\n"
@@ -643,7 +650,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
   const bool surface = on_surface(k.point);
   const Block b = block_of(fields, k.repeats, k.point);
   const auto [values, pushed, fill, _] = filling(b, fields, tables, far, surface);
-  if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far && k.point == kMaterial ? "import palladion.graph.found_points;\n" : "") + (!far ? examined_surface(k, values, fill) : shipped_surface(k, values, fill));
+  if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far ? "import palladion.graph.found_points;\n" : "") + (!far ? examined_surface(k, values, fill) : shipped_surface(k, values, fill));
   if (b.paint) return head(k) + (far ? shipped_paint(k, values, pushed, fill) : examined_paint(k, values, fill));
   if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
