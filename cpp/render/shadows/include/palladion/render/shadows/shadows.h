@@ -134,7 +134,7 @@ struct LightPlacesHead {
   std::uint32_t groups[3];  // of 64 places, a dispatch's arguments: {(count + 63) / 64, 1, 1}
   std::uint32_t count, room;  // those asked for, and how many the list holds: with more the frame is drawn again
   std::uint32_t slots;        // of a table that the list's maker keeps for itself (merge_places.slang)
-  std::uint32_t rays, pad;    // `rays`: 0, or how many each place and lamp has at first, and where those disagree << 16, multiples of 64
+  std::uint32_t rays, pad;    // `rays`: 0, or how many each place and lamp has at first, and where those disagree << 16, multiples of 32
 };
 static_assert(sizeof(LightPlacesHead) == 32);
 inline constexpr std::uint32_t kPlaceOfCopy = 1u << 30;

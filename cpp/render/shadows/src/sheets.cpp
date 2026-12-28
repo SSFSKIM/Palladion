@@ -230,7 +230,7 @@ std::vector<Input> add_sheet_light(GraphBuilder& b, const scene::FrameDescriptio
 namespace swept {
 enum : U { Pictures, Cells, Light };                                    // ports; the last two of kSweptPixels
 enum : U { UValues, UAddresses, UPlaces, UMore };                       // of the third pass; then the cells and their light, and the pictures
-constexpr U kFewRays = rays(8, 64);                                     // a moment: a quarter of a sharp frame's, eight times over
+constexpr U kFewRays = rays(8, 32);                                     // a moment: a quarter of a sharp frame's, eight times over
 struct Frame {
   U cards, thens, draws;
   float faint;
