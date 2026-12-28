@@ -1,10 +1,12 @@
 # Between paintings: how a figure goes on from one whole painting to the next
 
-A trial of 27 December 2026, made before anything is built for good. `tools/` is its code as it stands; it is not part of the package.
+A trial of 27 and 28 December 2026, made before anything is built for good. `tools/` is its code as it stands; it is not part of the package.
+
+**How it ended.** The owner watched the films (as it is above, going on smoothly below) and answered "Not good enough yet": "smooth is still awkward. I'm not sure if this is what we should work on now, or defer to later rigging, but because smooth feels awkward drawing feels comparably natural." So held drawings stay the default, no film changes, and the smooth way is put off, not dropped. What has to come first when it is taken up again stands under "Times" in [the design](../../specs/2026-12-28-c2-between-pictures-design.md).
 
 **Goal.** A figure, creature or thing that exists as a row of whole paintings moves continuously between them at any frame rate: every frame looks painted, nothing is doubled, swims or stands half clear, and the author does little by hand. The held beat of 8 or 12 drawings a second stays there as a choice.
 
-**The films** (judged from their frames, not yet by an eye watching them play; on the MacBook, `~/.local/share/palladion-rigs/between/`, at 60 a second): `smith-four-ways.mp4` and `girl-four-ways.mp4` show ways 1, 3 and 4 of the table beside the film as it is; `smith-moves-given-time.mp4` shows what "Time" below says; `…-full-before.mp4` and `…-full-after.mp4` are the whole picture.
+**The films** (judged from their frames, not yet by an eye watching them play; on the MacBook, `~/.local/share/palladion-rigs/between/`, at 60 a second): `smith-four-ways.mp4` and `girl-four-ways.mp4` show ways 1, 3 and 4 of the table beside the film as it is; `smith-moves-given-time.mp4` shows what "Time" below says; `…-full-before.mp4` and `…-full-after.mp4` are the whole picture; `smith-pictures-added.mp4` and `girl-pictures-added.mp4` show "Pictures added to the held film".
 
 **The two samples**, from the film "Light comes in lumps": the smith wipes his forearm (0:10 to 0:14.6, 13 paintings, a big figure, cloth, an arm across the body), and the girl runs in, kneels and plunges her arms in the bucket (0:24, 15 paintings, crossing legs, a swinging dress, splashing water).
 
@@ -31,11 +33,32 @@ Way 4 is the one to build.
 
 `ask.py` shows a vision model eight moments of a gap and asks what is wrong. 58 gaps, two passes with Claude Sonnet 5.6, one cent a gap: all 13 that I hold for wrong were named both times (three with a third leg, two with a leg or foot no body has, eight with a limb half clear or melted), and two or three more, among them a hand that was there. Claude Haiku 5.5 at a fifteenth of the price missed the longest third leg. Two figures of one film, and the judge of what is wrong was I.
 
-## The way without finished pictures
+## The way without finished pictures: two forms
 
-`way.py` cuts each painting into pieces that move alike, lays them on nets, gives every place the moment when it is handed over, and carries what neither painting shows as patches. Six gaps: 22 to 65 KB for the nets, edges and moments, 21 to 204 KB for the patches. Frames made so look like way 4's, but with thin ragged bits at the edge of a sleeve and faint cracks on the wall at four times the size, and in the two hardest gaps 3.4 and 5.9 % of the picture is still the guide's. The design that follows from it: [the way between two pictures](../../specs/2026-12-28-c2-between-pictures-design.md).
+Both start from the same maps (`raw.py`: for each frame of the guide where in either painting its paint lies, the motion, and patches of what neither shows). They were compared on the smith's arm coming down and on the girl's going down, in close-ups at 2.5 times, which is about 4K. "The ideal" is the same maps used for every pixel.
 
-On an L4, the whole 2D node, the least of 80 with other jobs beside it (`nets.py`, two paintings over the frame, one half clear over the other):
+- **Pieces on nets** (`way.py`, better edges in `nets2.py`): each painting cut into pieces that move alike, on nets, with the moment at which each place is handed over.
+- **A field** (`field.py`, then `held.py`): a few steps of the way are kept. At each, a cell of 4 pixels says where in two of (this painting, that painting, patches) its paint lies, how much either counts, what colour is to be there, how the cell goes on and what else passes over it: 20 bytes. A pixel whose four cells differ takes the one whose paint is nearest the colour that is to be there, so an edge doesn't follow the cells.
+
+| | Nets | Field |
+|---|---|---|
+| Edges at a kept step | torn scraps at sleeve and shoulder, a spot on the forearm; on the girl scraps on the arms, holes at the fingers, bits of dress out of place | clean; by the numbers off the ideal by .5 to 1.2 of 255 on the smith and .8 to 2.4 on the girl |
+| Edges between two kept steps | the same scraps; the girl's eye and mouth doubled | arm, sleeve, dress and face hold, with small steps along an edge. **The smith's hand breaks into blocks of about ten pixels, and his forearm at two thirds of the way.** Off by 2 to 6 of 255, the worst hundredth of the pixels by 22 to 51. Not solved |
+| Bytes of a gap | 65 and 59 KB packed (22 to 65 over six gaps); some .3 MB as they lie | cells of 4: 4.1 and 4.3 MB, packed .6 and 1.1 MB. Cells of 6: 2.1 and 2.0 MB, packed .33 and .57 MB, nearly as good |
+| Patches | three, some 200 KB together as WebP; .8 and 5.9 % of the picture uncovered at worst | up to eight, so that .4 and 1.1 % is uncovered at worst; 1.3 and 2.7 times the area of a painting, which is too much |
+| Time on an L4 | 1080p .68 ms, 4K 2.42 ms, each painting in 12 pieces (below) | **not measured.** By count some 40 reads a pixel for a step where its cells agree, twice that between two steps, over 200 at a moving edge |
+| New in the engine | nothing for the nets; the hand-over and the patches weren't tried there | nothing: a `ShaderPaint` with textures. `way.slang` compiles and has drawn no frame |
+
+**The field is the better picture**, plainly on the girl. It also needs no pieces, so water and flames could go the same way (not tried).
+
+What was learnt about the field:
+
+- **Its steps go by motion and not by the guide's time.** A clip repeats frames and then jumps 50 pixels: of 17 frames 5 and 11 were different ones. Those that stand still are dropped, and where the fastest things go further than 14 pixels frames are put between. 8 and 12 steps were then kept, no more than 24 pixels apart.
+- **Tiles where nothing moves are left out**, half to two thirds of them.
+- **What passes over a place between two steps has to be kept with it.** Looked for at the frame it isn't found where a thing goes further than its cell.
+- An early error of half a pixel in the maps made all pictures before the last run look a little worse than they are (`smoke.py` finds such errors in a made-up gap with a known answer).
+
+The card's times (the whole 2D node, the least of 80 with other jobs beside it; `nets.py`, two paintings over the frame, one half clear over the other):
 
 | | 1080p | 4K |
 |---|---|---|
@@ -47,8 +70,22 @@ On an L4, the whole 2D node, the least of 80 with other jobs beside it (`nets.py
 
 The film's paintings stand for half a second and change within a tenth. A figure that goes on moving at those moments still darts from pose to pose, however good the frames between. When each move is given a part of the standing before and after it (up to 0.26 s before, 0.14 s after), neighbouring frames lie closer together and the arm no longer crosses in four of them. So the timing of the moves is the author's as much as the paintings are, and the default has to be the one for continuous motion.
 
+## Pictures added to the held film
+
+The other use of the same pictures: nothing goes on smoothly, and only a change that is a large step (the fastest parts go more than 55 pixels of 1024) gets one to three pictures between, each held for a twelfth of a second, slow, fast, slow (`added.py`; the pictures are way 4's). The smith's next painting is reached two frames of 60 earlier than before, and the time comes from the painting that stood before. Of the girl only her going down and reaching in were done.
+
+Looked at picture by picture, with how long each stands. I can't watch a film play.
+
+- **The girl going down is better.** One change of 148 pixels is now three, and both pictures are clean but for a soft calf. She was running at 11 paintings a second with no rest to take the time from, so she lands and reaches in ten frames later (.17 s) and the last painting stands that much shorter. The run itself is as it was: a picture more in each step would make it 22 a second.
+- **The girl reaching in is worse.** The added picture shows splashes in the air before her hands touch the water. It needs repainting, or to be left out.
+- **The smith's strokes and the cloth drawn off are a little better**: the way of the cloth can be read. In one picture the cloth and a hand are soft.
+- **The smith's arm swinging out is not better.** The picture near its end has a stub of a forearm and a soft hand, and at a twelfth of a second it can be seen.
+- **The smith's rests are lost**: where he stands with the arm lifted and his eyes shut goes from .60 to .27 s, and before the cloth is drawn off from .61 to .32 s. The pauses were his acting.
+
+**So as a whole it is better than the held film for her going down, and not for him.** What makes it worth using: the added pictures get time of their own in the film and don't take it from a rest, and a picture that isn't right is repainted, $0.05 each, as the painted in-betweens of the film were made.
+
 ## Cost
 
 On the L40S. Match and paint: about 0.6 s a frame of film, once, 6 to 8 GB of the card. The video model: 131 s for nine gaps, 6 GB of the card with its weights read in from main memory (22 GB of it), 24 GB of the card without. The eye and six tries of the three drawings cost $1.60 together; no paid video model was used.
 
-**The trial's scripts**, in the order in which they run: `prep.py` puts the paintings in the room as the film does, `stepped.py` makes the film as it is, `vfi.py` way 1, `roma.py` and `carry2.py` way 2, `ltx.py` way 3, `matte.py` cuts the figures out, `pick.py` measures the doubt of each gap and chooses its guide (0.11), `film.py` makes way 4, `films.sh` the films side by side; `drawn.py` puts a drawing made later into the room, `strips.py` and `ask.py` are the eye, `way.py` and `nets.py` the two trials for the design. The guides, paintings and scripts stay on the L40S in `~/.local/share/c2-between/` (3 GB); its `setup.sh` sets a new machine up in a few minutes and says where the video model is to be had again.
+**The trial's scripts**, in the order in which they run: `prep.py` puts the paintings in the room as the film does, `stepped.py` makes the film as it is, `vfi.py` way 1, `roma.py` and `carry2.py` way 2, `ltx.py` way 3, `matte.py` cuts the figures out, `pick.py` measures the doubt of each gap and chooses its guide (0.11), `film.py` makes way 4, `films.sh` the films side by side; `drawn.py` puts a drawing made later into the room, `strips.py` and `ask.py` are the eye, `way.py` and `nets.py` the first trials for the design; `raw.py`, `nets2.py`, `field.py`, `held.py`, `smoke.py` and `way.slang` the two forms, `sheet2.py` their close-ups; `few.sh` and `added.sh` the held film with pictures added. The guides, paintings and scripts stay on the L40S in `~/.local/share/c2-between/` (1.3 GB); its `setup.sh` sets a new machine up in a few minutes and says where the video model is to be had again.

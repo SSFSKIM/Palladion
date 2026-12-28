@@ -12,7 +12,8 @@ def more(row, *new):
     for a, n, u in new: i = [m for _, m in row].index(a); j = next(k for k in range(i + 1, len(row)) if row[k][1] in old); row = sorted(row + [(row[i][0] + u * (row[j][0] - row[i][0]), n)])
     return row
 GIRL2 = more(GIRL, ("j_w1_b", "q_1b", .5), ("g_w1b", "q_2b", .55)); GIRL3 = more(GIRL, ("j_w1_b", "q_1b", .5), ("g_w1b", "q_pb", .36), ("g_w1b", "q_2b", .68))
-SHOTS = dict(wipe=(WIPE, 4.4), girl=(GIRL, 1.9), girl2=(GIRL2, 1.9), girl3=(GIRL3, 1.9))
+even = lambda names: ([(.17 * k, n) for k, n in enumerate(names)], .17 * len(names))  # every way once, for pictures from the middle of them
+SHOTS = dict(wipefew=even("s_rag i_rag_w1 s_w1 i_w1_w2 s_w2 i_w2_w3 s_w3 i_w3_w4 s_w4 i_w4_w5 s_w5 i_w5_see s_see".split()), girlfew=even([n for _, n in GIRL3]), wipe=(WIPE, 4.4), girl=(GIRL, 1.9), girl2=(GIRL2, 1.9), girl3=(GIRL3, 1.9))
 def keys(shot, inbetweens=True):
     k, end = SHOTS[shot]
     return [x for x in k if inbetweens or x[1][:2] not in ("i_", "j_")], end

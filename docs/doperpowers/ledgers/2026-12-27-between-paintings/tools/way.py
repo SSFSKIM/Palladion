@@ -10,7 +10,7 @@ roma = RoMaV2(); roma.apply_setting("precise"); roma.bidirectional = False
 sys.path.insert(0, f"{ROOT}/Practical-RIFE"); from train_log.RIFE_HDv3 import Model
 rife = Model(); rife.load_model(f"{ROOT}/Practical-RIFE/train_log", -1); rife.eval(); rife.device()
 read = lambda p, box=None: torch.from_numpy(np.asarray(Image.open(p).convert("RGB"))[:, slice(*box) if box else slice(None)].copy()).to(D).permute(2, 0, 1).float() / 255
-def at(f, p, mode="bilinear"): H, W = p.shape[1:]; return F.grid_sample(f[None], torch.stack([p[0] / W * 2 - 1, p[1] / H * 2 - 1], -1)[None], mode=mode, padding_mode="border", align_corners=False)[0]
+def at(f, p, mode="bilinear"): H, W = f.shape[1:]; return F.grid_sample(f[None], torch.stack([p[0] / W * 2 - 1, p[1] / H * 2 - 1], -1)[None], mode=mode, padding_mode="border", align_corners=False)[0]
 def blur(x, s):
     if s > 6: k = int(s // 3); y = F.avg_pool2d(x[None], k, ceil_mode=True)[0]; return F.interpolate(blur(y, s / k)[None], x.shape[-2:], mode="bilinear", align_corners=False)[0]
     r = int(3 * s) + 1; k = torch.exp(-torch.arange(-r, r + 1, device=D).float() ** 2 / (2 * s * s)); k = k / k.sum(); n = len(x)
@@ -66,7 +66,7 @@ class Side:
         s = torch.stack(seen) > .45; s[1:-1] = s[1:-1] | s[2:] & s[:-2]; gone = (~s).float().cumsum(0) > 0; self.until = torch.where(gone.any(0), gone.float().argmax(0).float(), torch.full((H, W), self.n + 3., device=D)) - .5
         q = self.until[None]; self.until = -F.max_pool2d(-q[None], 3, 1, 1)[0, 0]
     def on(self, f, j, p):
-        a = int(min(np.floor(j), self.n - 1)); g = f[a] * (1 - (j - a)) + f[a + 1] * (j - a); H, W = p.shape[1:]; return F.grid_sample(g[None], torch.stack([p[0] / W * 2 - 1, p[1] / H * 2 - 1], -1)[None], mode="bicubic", padding_mode="border", align_corners=True)[0]
+        a = int(min(np.floor(j), self.n - 1)); g = f[a] * (1 - (j - a)) + f[a + 1] * (j - a); H, W = self.P.shape[1:]; return F.grid_sample(g[None], torch.stack([p[0] / W * 2 - 1, p[1] / H * 2 - 1], -1)[None], mode="bicubic", padding_mode="border", align_corners=True)[0]
     def shown(self, j):
         """The painting on its way after j steps, and how much of it there is at each place."""
         num, den, top = 0, 1e-6, torch.zeros_like(self.until)
@@ -83,26 +83,27 @@ class Side:
             v = f[:, :, near].reshape(len(f), -1).double().cpu().numpy(); U, S, V = np.linalg.svd(v, full_matrices=False); k = next(k for k in range(1, len(S) + 1) if np.abs(v - (U[:, :k] * S[:k]) @ V[:k]).max() < .75); ks.append(k); q = np.round((S[:k, None] * V[:k]) * np.abs(U[:, :k]).max(0)[:, None] * 8).astype(np.int16); nets += len(zlib.compress(np.diff(q, axis=1, prepend=0).astype(np.int16).tobytes(), 9)) + k * len(f) * 2; corners += int(near.sum())
         return dict(edges=len(b.getvalue()), hands=len(u), nets=nets, corners=corners, columns=ks, pieces=len(self.fields))
 disc = lambda m: float(N.distance_transform_edt(m.cpu().numpy()).max())
-res = {}
-for a_ in sys.argv[1:]:
-    a_, *by = a_.split(":"); s, d = a_.split("/"); shot = s.split("_")[0]; box = dict(wipe=(0, 1024), girl=(640, 1536))[shot[:4]]; W, H = box[1] - box[0], 864; Y, Xx = torch.meshgrid(torch.arange(H, device=D) + .5, torch.arange(W, device=D) + .5, indexing="ij"); G = torch.stack([Xx, Y]).float(); a, c = d.split("__"); P, Q = (read(f"{ROOT}/comp/{n}.png", box) for n in (a, c)); n = 16; t0 = time.time()
-    if by: pad = lambda x: F.pad(x[None], (0, -W % 64, 0, 32), mode="replicate"); fr = [P] + [rife.inference(pad(P), pad(Q), j / n, 1.0)[0, :, :H, :W].clamp(0, 1) for j in range(1, n)] + [Q]
-    else: fr = [P] + [read(f"{ROOT}/guide/{s}/{d}/{j:02d}.png") for j in range(1, n)] + [Q]
-    A, B = Side(P, fr, G), Side(Q, fr[::-1], G); o = f"{ROOT}/out/way/{d}"; os.makedirs(o, exist_ok=True); rest, mix, outs, haves = [], [], [], []
-    for j in range(n + 1):
-        (x, ca), (y, cb) = A.shown(j), B.shown(n - j); s_ = j / n; e = s_ * s_ * (3 - 2 * s_); ka, kb = ca * (1 - e), cb * e; have = ((torch.maximum(ca, cb) - .1) / .5).clamp(0, 1); al = (ka + kb).clamp(min=1e-5); ka, kb = ka / al, kb / al; r = x * ka + y * kb
-        un = torch.minimum(ka, kb) * 2 * (tone(box_(x, 7)) - tone(box_(y, 7))).norm(dim=0) / (box_(r.mean(0, keepdim=True), 21)[0] + .07) * have; near = blur(have[None], 24)[0]; off = blur((r - fr[j]) * have, 24) / near.clamp(min=.02); g = fr[j] + off * (near / .2).clamp(0, 1); out = r * have + g * (1 - have); rest.append((round(float((have < .5).float().mean()), 4), disc(have < .5))); mix.append((round(float((un > .15).float().mean()), 4), disc(un > .15)))
-        outs.append((r, have, out, un)); haves.append(have)
-    # what neither shows is cut out of the guide where there is most of it, and goes along on nets of its own, both ways; once more for what is still left
-    left = [(h < .5).float() for h in haves]; patches, bytes_, was = [], 0, [round(float(x.mean()), 4) for x in left]
-    for _ in range(3):
-        j0 = max(range(n + 1), key=lambda j: float(left[j].sum())); 
-        if disc(left[j0] > .5) < 6: break
-        only = blur((F.max_pool2d(left[j0][None, None], 9, 1, 4)[0]), 1.)[0]; R = outs[j0][2]; fw = Side(R, fr[j0:], G, only) if n - j0 > 1 else None; bw = Side(R, fr[:j0 + 1][::-1], G, only) if j0 > 1 else None; b = io.BytesIO(); m = (only > .02).cpu().numpy(); ys, xs = np.nonzero(m); cut = np.dstack([(R.clamp(0, 1).permute(1, 2, 0) * 255).byte().cpu().numpy() * m[..., None], (only * 255).byte().cpu().numpy()])[ys.min():ys.max() + 1, xs.min():xs.max() + 1]; Image.fromarray(cut).save(b, "WEBP", quality=88, method=6); bytes_ += len(b.getvalue()) + sum(sum(v for k, v in x.size().items() if k in ("edges", "hands", "nets")) for x in (fw, bw) if x) // 3
-        patches.append((j0, R, only, fw, bw)); last = None
+if __name__ == "__main__":
+    res = {}
+    for a_ in sys.argv[1:]:
+        a_, *by = a_.split(":"); s, d = a_.split("/"); shot = s.split("_")[0]; box = dict(wipe=(0, 1024), girl=(640, 1536))[shot[:4]]; W, H = box[1] - box[0], 864; Y, Xx = torch.meshgrid(torch.arange(H, device=D) + .5, torch.arange(W, device=D) + .5, indexing="ij"); G = torch.stack([Xx, Y]).float(); a, c = d.split("__"); P, Q = (read(f"{ROOT}/comp/{n}.png", box) for n in (a, c)); n = 16; t0 = time.time()
+        if by: pad = lambda x: F.pad(x[None], (0, -W % 64, 0, 32), mode="replicate"); fr = [P] + [rife.inference(pad(P), pad(Q), j / n, 1.0)[0, :, :H, :W].clamp(0, 1) for j in range(1, n)] + [Q]
+        else: fr = [P] + [read(f"{ROOT}/guide/{s}/{d}/{j:02d}.png") for j in range(1, n)] + [Q]
+        A, B = Side(P, fr, G), Side(Q, fr[::-1], G); o = f"{ROOT}/out/way/{d}"; os.makedirs(o, exist_ok=True); rest, mix, outs, haves = [], [], [], []
         for j in range(n + 1):
-            side, d_ = (fw, j - j0) if j > j0 else (bw, j0 - j) if j < j0 else (None, 0); x, a = (R, only) if j == j0 else side.shown(d_) if side else (R, only * 0); r, have, out, un = outs[j]; add = (1 - have) * a.clamp(0, 1); r = (r * have + x * add) / (have + add).clamp(min=1e-4); have = have + add; near = blur(have[None], 24)[0]; off = blur((r - fr[j]) * have, 24) / near.clamp(min=.02); g = fr[j] + off * (near / .2).clamp(0, 1); outs[j] = (r, have, r * have + g * (1 - have), un); left[j] = (have < .5).float()
-    for j in range(n + 1): r, have, out, un = outs[j]; Image.fromarray((torch.cat([out, fr[j], torch.stack([(have < .5).float(), (un > .15).float(), ((haves[j] < .5) & (have >= .5)).float()])], 2).clamp(0, 1).permute(1, 2, 0) * 255).round().byte().cpu().numpy()).save(f"{o}/{j:02d}.png", compress_level=1)
-    za, zb = A.size(), B.size(); res[d] = dict(by="interpolated" if by else "model", rest=max(rest, key=lambda v: v[1]), mix=max(mix, key=lambda v: v[1]), a=za, b=zb, bytes=sum(za[k] + zb[k] for k in ("edges", "hands", "nets")), patches=len(patches), patch_bytes=bytes_, left=(max(round(float(x.mean()), 4) for x in left), max(disc(x > .5) for x in left)))
-    for i, S_ in enumerate((A, B)): Image.fromarray((S_.lab * 16).byte().cpu().numpy()).save(f"{o}/lab{i}.png"); Image.fromarray((S_.until * 12).clamp(0, 255).byte().cpu().numpy()).save(f"{o}/until{i}.png")
-    print(d, json.dumps(res[d]), round(time.time() - t0, 1), "s", flush=True); json.dump(res, open(f"{ROOT}/way.json", "w"))
+            (x, ca), (y, cb) = A.shown(j), B.shown(n - j); s_ = j / n; e = s_ * s_ * (3 - 2 * s_); ka, kb = ca * (1 - e), cb * e; have = ((torch.maximum(ca, cb) - .1) / .5).clamp(0, 1); al = (ka + kb).clamp(min=1e-5); ka, kb = ka / al, kb / al; r = x * ka + y * kb
+            un = torch.minimum(ka, kb) * 2 * (tone(box_(x, 7)) - tone(box_(y, 7))).norm(dim=0) / (box_(r.mean(0, keepdim=True), 21)[0] + .07) * have; near = blur(have[None], 24)[0]; off = blur((r - fr[j]) * have, 24) / near.clamp(min=.02); g = fr[j] + off * (near / .2).clamp(0, 1); out = r * have + g * (1 - have); rest.append((round(float((have < .5).float().mean()), 4), disc(have < .5))); mix.append((round(float((un > .15).float().mean()), 4), disc(un > .15)))
+            outs.append((r, have, out, un)); haves.append(have)
+        # what neither shows is cut out of the guide where there is most of it, and goes along on nets of its own, both ways; once more for what is still left
+        left = [(h < .5).float() for h in haves]; patches, bytes_, was = [], 0, [round(float(x.mean()), 4) for x in left]
+        for _ in range(3):
+            j0 = max(range(n + 1), key=lambda j: float(left[j].sum())); 
+            if disc(left[j0] > .5) < 6: break
+            only = blur((F.max_pool2d(left[j0][None, None], 9, 1, 4)[0]), 1.)[0]; R = outs[j0][2]; fw = Side(R, fr[j0:], G, only) if n - j0 > 1 else None; bw = Side(R, fr[:j0 + 1][::-1], G, only) if j0 > 1 else None; b = io.BytesIO(); m = (only > .02).cpu().numpy(); ys, xs = np.nonzero(m); cut = np.dstack([(R.clamp(0, 1).permute(1, 2, 0) * 255).byte().cpu().numpy() * m[..., None], (only * 255).byte().cpu().numpy()])[ys.min():ys.max() + 1, xs.min():xs.max() + 1]; Image.fromarray(cut).save(b, "WEBP", quality=88, method=6); bytes_ += len(b.getvalue()) + sum(sum(v for k, v in x.size().items() if k in ("edges", "hands", "nets")) for x in (fw, bw) if x) // 3
+            patches.append((j0, R, only, fw, bw)); last = None
+            for j in range(n + 1):
+                side, d_ = (fw, j - j0) if j > j0 else (bw, j0 - j) if j < j0 else (None, 0); x, a = (R, only) if j == j0 else side.shown(d_) if side else (R, only * 0); r, have, out, un = outs[j]; add = (1 - have) * a.clamp(0, 1); r = (r * have + x * add) / (have + add).clamp(min=1e-4); have = have + add; near = blur(have[None], 24)[0]; off = blur((r - fr[j]) * have, 24) / near.clamp(min=.02); g = fr[j] + off * (near / .2).clamp(0, 1); outs[j] = (r, have, r * have + g * (1 - have), un); left[j] = (have < .5).float()
+        for j in range(n + 1): r, have, out, un = outs[j]; Image.fromarray((torch.cat([out, fr[j], torch.stack([(have < .5).float(), (un > .15).float(), ((haves[j] < .5) & (have >= .5)).float()])], 2).clamp(0, 1).permute(1, 2, 0) * 255).round().byte().cpu().numpy()).save(f"{o}/{j:02d}.png", compress_level=1)
+        za, zb = A.size(), B.size(); res[d] = dict(by="interpolated" if by else "model", rest=max(rest, key=lambda v: v[1]), mix=max(mix, key=lambda v: v[1]), a=za, b=zb, bytes=sum(za[k] + zb[k] for k in ("edges", "hands", "nets")), patches=len(patches), patch_bytes=bytes_, left=(max(round(float(x.mean()), 4) for x in left), max(disc(x > .5) for x in left)))
+        for i, S_ in enumerate((A, B)): Image.fromarray((S_.lab * 16).byte().cpu().numpy()).save(f"{o}/lab{i}.png"); Image.fromarray((S_.until * 12).clamp(0, 255).byte().cpu().numpy()).save(f"{o}/until{i}.png")
+        print(d, json.dumps(res[d]), round(time.time() - t0, 1), "s", flush=True); json.dump(res, open(f"{ROOT}/way.json", "w"))

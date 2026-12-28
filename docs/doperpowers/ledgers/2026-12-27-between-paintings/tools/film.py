@@ -102,6 +102,7 @@ for f in fs:  # the guide at the film's own frames
     else:
         G_, L = gapof(p, q); tau = k / L[-1]; j = min(int(np.searchsorted(L, k, side="right")) - 1, len(G_) - 2); u = (k - L[j]) / (L[j + 1] - L[j]); widest = max(widest, (L[j + 1] - L[j])); g = G_[j] if u < .04 else G_[j + 1] if u > .96 else mid(G_[j], G_[j + 1], float(u))
     shots.append((f, i, p, q, tau, g)); save(g, og, f, p)
+import json; json.dump(dict(shares=[(r[0], r[2], r[3], round(r[4], 3)) for r in shots], far={f"{p}__{q}": round(float(v[1][-1]), 1) for (p, q), v in runs.items()}), open(f"{op}.json", "w"))
 print("guide", len(shots), "frames; the widest step it had to fill", round(widest, 1), "px;", round(time.time() - t0, 1), "s", flush=True)
 def sources(i, tau):
     """Whose paint: of the two paintings it lies between, or of the two keys; and how far it has gone from the one to the other."""
