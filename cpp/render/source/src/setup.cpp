@@ -12,6 +12,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/clear/clear.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
@@ -116,6 +117,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
     if (parts.rays && parts.mirrors) sky::register_mirror(r);
+    // Its kernels are not on Metal yet: there a clear solid is drawn as thin films.
+    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) clear::register_clear(r, !parts.mirrors);
     if (parts.rays && parts.traced) traced::register_traced(r);
   }
   if (parts.folds) {
@@ -244,6 +247,9 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
         if (line->node == node) line->implementations = {group};
       if (line->node == graph::kRecord) line->implementations.clear();  // a frame looked at alone has none beside it to share rays with
     }
+  if (name == "master-4k")
+    for (auto& line : preset->class_preferences)
+      if (const std::vector film{clear::clear_group(clear::kClearQualities[0])}; line->node == clear::kClear && line->implementations == film) line->implementations = {clear::clear_group(clear::kClearQualities[2])};
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;
