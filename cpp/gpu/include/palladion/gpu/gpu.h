@@ -1031,15 +1031,18 @@ struct SurfaceAnswer {
 //    four times what is asked. So a few small products hold little, and one that lives on keeps a chunk that was a small
 //    part of what stood beside it.
 //  - Alone: a larger one has a chunk of its own size class, eight a doubling, which stays when the product goes and takes the
-//    next of the class. A texture too: its image is made anew there.
-//  - Apart, in memory of its own as the driver makes it: a texture that the driver says requires or prefers that, and
-//    structures, whose driver objects stay with their place (Rays). Under poison every component is alone, and under
-//    DeviceOptions::guard apart, at its exact size.
+//    next of the class. A texture's keeps its image as well: the next one of the same description asks nothing of the driver, and
+//    for another the image is made there. A structure is alone at any size, since driver objects stay with its place (Rays),
+//    and under poison every component is.
+//  - Apart, in memory of its own as the driver makes it: a texture that the driver says requires that, one larger than
+//    DeviceLimits::textureBorder, and under DeviceOptions::guard every component, at its exact size.
 //  - What a share costs: a buffer's is a range of the chunk's one buffer, which was made, mapped and given its address with
 //    the chunk, so nothing (Product::location says where it begins). A texture's is its image and that image's views.
 //  - When a place is free again: a buffer's as the product's last holder lets it go, the recordings that bound it among
-//    them, since by then no work names it. A texture's once the reclaim step has destroyed the image, which the backend
-//    puts off while a submission not yet delivered prepares the image at its head, whosever recordings that one carries.
+//    them, since by then no work names it. A texture's once no submission not yet delivered prepares its image at its head,
+//    whosever recordings that one carries: whoever looks for a place asks the backend that, and else the reclaim step that
+//    destroys the image finds it. Where the place comes later than the product's credit it is a credit of its root's too
+//    (Room), so that one refused in between is called.
 //  - A chunk with nothing in it is kept memory (Release, above) of its kind and size: the next product that wants such a
 //    chunk takes it, and it goes for kept memory's reasons. One that holds a product stays, whatever the reason.
 //  - Who is charged what. A product is charged its bytes, aligned, along its budget's chain, and that is credited as its last
@@ -1048,7 +1051,9 @@ struct SurfaceAnswer {
 //    *hold* is counted at the root alone: every chunk whole, with its gaps, its places not free yet and its class's rounding;
 //    textures at the driver's size, which may be a seventh more than their bytes; what is kept, and what is on its way to its
 //    free. For the derived root that may come to the limit and a quarter, for another to the limit and an eighth: *its hold*.
-//  - What keeps it there. What is kept goes first, the longest kept before the rest, whatever puts the root past it. A
+//  - What keeps it there. What is kept goes first, the longest kept before the rest, whatever puts the root past it. While
+//    the system is short of memory (its warning level, Release above) what is kept goes from the limit on, with nothing more,
+//    on a Mac before a new scene's frames ask for what it had; at its critical level all of it goes. A
 //    shared chunk is made only where it fits there whole, else the component is alone, and where its class doesn't fit
 //    either, alone at its exact size. Chunks thinned out by what was let go can still stand where new products of other
 //    sizes don't fit; then the root holds more than that, and Budget::used() of the root says how much more, beside what
@@ -1057,13 +1062,15 @@ struct SurfaceAnswer {
 //  - A refusal by the device: a call refused a larger chunk asks for the component's exact size before it counts as
 //    refused; then it waits as any creation does (Room), and at the next step every kept chunk goes to its free. A place that
 //    comes free in a chunk is no memory of the device's: the credit that goes with it calls its root's tickets, and
-//    nothing calls another's.
+//    nothing calls another's. A call that came to nothing gives back the places it took; one that an image of its was in is
+//    speculative memory till the image is gone, as what such a call made is, and calls nobody as a credit does.
 //  - Ahead (Device::makeAhead): an owner that knows what it will ask for next, as after an edit, whose next one makes
 //    the same sizes again, has the chunks made in its pause that such products would find missing. They are kept memory,
-//    charged to nobody, and of all that is kept they go first. None is made that would send anything to its free, or
-//    while the device is short of memory.
+//    charged to nobody, and of all that is kept they go first. None is made that would send anything to its free, nor
+//    while the device refuses memory, a wait on it stands, or the system is short (its warning level: on a Mac the memory
+//    pressure that every program there adds to). It waits for nothing, and a make the device refuses is nobody's refusal.
 //  - A lowered limit sends kept chunks to their free until the hold is kept; a device's refusal, a wait on the device,
-//    and a system short of memory or with its budget passed, all of them.
+//    and a system at its critical level or with its budget passed, all of them.
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
 // queue's memory, if it makes one; or a placement's one chunk), under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
@@ -2582,10 +2589,10 @@ public:
                                              Lineage retryOf = {}) = 0;
     // Memory for products to come (Budget, "A product's memory", "Ahead"): makes and keeps the chunks that products of these
     // components, one a component, would have to make if they were asked for now, one after another. The bytes made; 0
-    // where they would find all of it, where the root's hold has no room for more beside what it has, and while the device
-    // is under pressure or a wait on it stands. It makes driver calls on the calling thread, one a chunk, so it is for an owner's thread in a
-    // pause and is refused (0, an error counted) on a frame's path. It promises nothing: another owner's product may
-    // take what it made, and pressure frees it.
+    // where they would find all of it, where the root's hold has no room for more beside what it has, and where the device or
+    // the system is short of memory. It makes driver calls on the calling thread, one a chunk, so it is for an owner's thread
+    // in a pause: on a frame's path it makes nothing and answers 0. It promises nothing: another owner's product may take
+    // what it made, and pressure frees it.
     virtual uint64_t makeAhead(Budget&, std::span<const ComponentDesc>) { return 0; }
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
     // allocation) and, for tests, by testing::surfaces (M5) and the trace device (trace.h).

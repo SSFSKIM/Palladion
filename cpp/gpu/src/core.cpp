@@ -1081,11 +1081,11 @@ public:
     // others than products are charged. What is kept goes to its free while they hold more.
     ProductsHeld products;
     uint64_t productsMore = products::kOtherMore;
-    uint64_t productsHold() const {
-        const uint64_t most = satAdd(lim(), lim() / productsMore), others = used_ - std::min(used_, products.charged);
+    uint64_t productsHold(bool more = true) const {
+        const uint64_t most = more ? satAdd(lim(), lim() / productsMore) : lim(), others = used_ - std::min(used_, products.charged);
         return most - std::min(most, others);
     }
-    bool productsWithin() const { return !products.kept || products.held - products.leaving <= productsHold(); }
+    bool productsWithin() const;  // whether what is kept may stay: past the limit itself only while the system has memory
     // Whether `bytes` more fit once everything kept has gone.
     bool productsFit(uint64_t bytes) const { return within(products.standing(), bytes, productsHold()); }
     uint64_t productsPast() const {
@@ -3406,6 +3406,7 @@ public:
         DeviceLock l(m_);
         criticalDue_ = level == SystemMemory::Critical && (criticalDue_ || systemMemory_ != level);
         systemMemory_ = level;
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->boundKept();
         reclaimCv_.notify_all();
     }
     void becameIdle() {
@@ -3775,6 +3776,10 @@ void BudgetImpl::credit(uint64_t bytes) {
     uncharge(bytes);
     roomCameBack();
     boundKept();  // what was let go under a limit lowered past it
+}
+
+bool BudgetImpl::productsWithin() const {
+    return !products.kept || products.held - products.leaving <= productsHold(dev_->systemLevelLocked() == SystemMemory::Normal);
 }
 
 void BudgetImpl::boundKept() {
@@ -7529,6 +7534,7 @@ Reclaimed DeviceImpl::reclaimStep() {
         // Given back for the system's sake, not for a need of the device's or its own idle time: said in the log. A trim
         // is, at the critical level (it leaves no floor), and at the warning before the idle time itself has passed.
         level = systemLevelLocked(), heard = systemMemory_.value_or(SystemMemory::Normal);
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->boundKept();
         forSystem = critical ||
                     (trim && (level == SystemMemory::Critical ||
                               (level == SystemMemory::Warning &&
@@ -10489,7 +10495,7 @@ uint64_t DeviceImpl::makeAhead(Budget& budget, std::span<const ComponentDesc> co
     {
         DeviceLock l(m_);
         BudgetImpl* const b = ours(budget);
-        if (!b || pressureState_.gated || pressure_ || !gateAvailable() || deviceWaitStands()) return 0;
+        if (!b || pressureState_.gated || pressure_ || deviceWaitStands() || systemLevelLocked() != SystemMemory::Normal) return 0;
         place(b->root(), placing);
         if (placing.fresh.empty()) return undo(b->root(), placing), 0;
         call.b = b, call.entry = enterMaker(b, false), call.active = true;
