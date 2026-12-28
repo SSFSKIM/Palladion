@@ -51,9 +51,9 @@ if how == "hangs":
     time.sleep(60)
 if how == "dies once":
     print("palladiond pid 5 went away while running job render, which may have executed; the job is replayable, so running it again", file=sys.stderr)
-if how == "not on Metal" and os.environ["PALLADION_FRAME_PATH"] == "loop":
+if how == "not by the loop" and os.environ["PALLADION_FRAME_PATH"] == "loop":
     sys.exit("palladion: job render: light in the air is not drawn yet; without PALLADION_FRAME_PATH=loop the present renderer draws it")
-renderer = "present" if how in ("another renderer", "not on Metal") else "loop"
+renderer = "present" if how in ("another renderer", "not by the loop") else "loop"
 w, h = map(int, at("--size").split("x"))
 p = np.full((h, w, 4), 30, np.uint8)
 if how != "empty":
@@ -93,14 +93,14 @@ def ask(tmp_path):
         (root / f).write_text(text)
         (root / f).chmod(0o755)
 
-    def go(*scenes, metal=False, **how):
+    def go(*scenes, **how):
         (root / "how.json").write_text(json.dumps(how))
         for f in ("asked", "stopped"):
             (root / f).unlink(missing_ok=True)
         out = tmp_path / "out"
         shutil.rmtree(out, ignore_errors=True)
         code = ("import sys; sys.path.insert(0, 'tests/landing'); import first; "
-                f"first.METAL = {metal}; first.FIRST_S = first.LIMIT_S = first.Bounded.limit = 8; sys.exit(first.main())")
+                "first.FIRST_S = first.LIMIT_S = first.Bounded.limit = 8; sys.exit(first.main())")
         p = subprocess.run([sys.executable, "-c", code, "--out", out, *scenes], cwd=root, capture_output=True, text=True,
                            env={**os.environ, "PYTHONPATH": f"{root}/python", "__GL_SHADER_DISK_CACHE_PATH": "kept"})
         return p, out, (root / "asked").read_text().splitlines() if (root / "asked").exists() else []
@@ -139,19 +139,16 @@ def test_a_scene_without_a_package_says_what_the_sdk_said(ask, how, why):
     assert [x.split()[0] for x in asked] == ["view", "view"]
 
 
-def test_on_metal_a_scene_that_the_loop_does_not_draw_there_is_asked_for_without_naming_a_renderer(ask):
-    p, _, _ = ask("water", "default", metal=True, water="not on Metal", default="not on Metal")
-    assert p.returncode == 1 and "drawn water still" in p.stdout and "drawn water film" in p.stdout, p.stdout + p.stderr
-    assert "FAILED default still: palladion: job render: light in the air" in p.stdout, p.stdout
-    p, _, _ = ask("water", water="not on Metal")  # on Vulkan the loop draws it, or it fails
-    assert p.returncode == 1 and "FAILED water still" in p.stdout, p.stdout + p.stderr
+def test_a_scene_that_the_loop_does_not_draw_fails_though_another_renderer_would_draw_it(ask):
+    p, _, _ = ask("water", "default", water="not by the loop")
+    assert p.returncode == 1 and "FAILED water still: palladion: job render: light in the air" in p.stdout, p.stdout + p.stderr
+    assert "FAILED water film" in p.stdout and "drawn default film" in p.stdout, p.stdout
 
 
 def test_every_scene_of_the_list_is_in_the_repository():
     sys.path.insert(0, str(REPO / "tests/landing"))
     import first
 
-    assert first.NOT_ON_METAL < set(first.SCENES)
     own = (REPO / first.OWN).read_text()
     for name, (script, args, *_) in first.SCENES.items():
         assert (REPO / script).is_file() and all(f"def {a}(" in own for a in args), name
