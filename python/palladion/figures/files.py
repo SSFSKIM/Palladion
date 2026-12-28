@@ -13,6 +13,7 @@ from .bones import Rig
 from .skins import Skins, _around
 
 AT_REST = np.eye(4).tolist()
+UNDER = "cloth: body"
 
 
 def bone(name, parent, rest, length, **more) -> dict:
@@ -138,7 +139,7 @@ class Record:
 
 
 #: The files of a figure's folder, each after the figure's name and a dot. One that is read from now on belongs here too, or the library refuses it.
-PARTS = ("rig.json", "skin.npz", "look.npz", "card.toml")
+PARTS = ("rig.json", "skin.npz", "look.npz", "under.npz", "card.toml")
 
 
 class FigureFile(Record):
@@ -150,6 +151,12 @@ class FigureFile(Record):
         at = lambda what: self.folder / f"{name}.{what}" if held is None else held[what]  # noqa: E731
         self.rig = Rig(json.loads(at("rig.json").read_text()))
         self.skins = Skins(dict(np.load(at("skin.npz"), allow_pickle=False)), self.rig)
+        under = at("under.npz") if held is None or "under.npz" in held else None
+        if under is not None and under.exists():  # the body under its clothes, which these meet and nobody sees
+            U = np.load(under, allow_pickle=False)
+            n, W = len(U["points"]), U["weights"]
+            m = dict(points=U["points"].astype(float), normals=np.zeros((n, 3)), faces=U["faces"].astype(np.int64), uv=np.zeros((3 * len(U["faces"]), 2)), bones=np.tile(np.arange(W.shape[1]), (n, 1)), weights=W, keys=[])
+            self.skins.hide(UNDER, *mesh_data(m, [str(b) for b in U["bones"]].__getitem__, UNDER))
         beside, ours = at("card.toml"), Path(__file__).parent / "cards" / f"{name}.card.toml"
         self.card = beside if held is not None or beside.exists() else ours
         self.says = tomllib.loads(self.card.read_text())

@@ -59,6 +59,23 @@ TEST(Rigs, BendAMeshAndAreReadByAnyNode) {
   }
 }
 
+TEST(Rigs, OnTheWayFromTheirRestTakeAllThatGoesWithThem) {
+  for (const auto& [rests, told] : std::vector<std::pair<bool, double>>{{true, 0}, {true, .5}, {true, 1}, {false, 0}, {false, .5}}) {
+    BentSheet s;
+    if (rests) s.its().rest = 0;
+    const std::uint32_t held = s.group(0);
+    s.base(held, P::Rotation, expr({s.number(1).id, s.number(2).id, s.number(3).id, s.number(0).id}));
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto scene = e->evaluate_as(s.mesh, 60 * s.frame, told);
+    const double angle = rests ? .5 * told : .5;  // no other input says where its rest is
+    EXPECT_NEAR(scene.nodes[held][P::Rotation][0], std::sin(angle / 2), 1e-9);
+    EXPECT_NEAR(e->skin_inputs(s.mesh, scene)[24], angle, 1e-6);
+  }
+}
+
 TEST(Rigs, WhatIsWrongIsRefusedByName) {
   struct Case {
     const char* what;
@@ -70,6 +87,7 @@ TEST(Rigs, WhatIsWrongIsRefusedByName) {
   const std::vector<Case> cases{
       {"is told 1 values for 0 inputs", "RIG_INVALID", {}, {}, [](BentSheet& s) { s.its().inputs.clear(); }},
       {"is told an input that its program has not", "", {}, {}, [](BentSheet& s) { s.its().inputs = {3}; }},
+      {"by an input that it is not told", "RIG_INVALID", {}, {}, [](BentSheet& s) { s.its().rest = 1; }},
       {"two readings of one name", "RIG_INVALID", {}, {}, [](BentSheet& s) { s.its().readings[1]->name = "elbow"; }},
       {"readings of more numbers than its program gives", "", {}, {}, [](BentSheet& s) { s.its().readings[1]->count = 7; }},
       {"does not say that it waits for input 0", "", {}, {}, [](BentSheet& s) { s.its().readings[0]->waits.clear(); }},

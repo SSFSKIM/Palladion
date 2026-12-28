@@ -106,7 +106,8 @@ def begins_at(node, *said, **how) -> tuple:
 def sheeted(values) -> tuple:
     """What is read of where things are in the world, on the sheet that each lies on."""
     values = tuple(values)
-    return tuple(X.replace_leaves(list(values), on_its_card)) if any(map(is_expr, values)) else values
+    said = iter(X.replace_leaves([v for v in values if is_expr(v)], on_its_card))
+    return tuple(next(said) if is_expr(v) else v for v in values)
 
 
 def _live(at) -> tuple:

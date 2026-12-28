@@ -31,7 +31,7 @@ struct MotionPush {
     DescriptorHandle<WTexture2D<float4>> ow;
     DescriptorHandle<WTexture2D<float4>> s;  // bound where a pixel can have both lights alone (regions/shutter.slang's ONE_LIGHT and NO_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
-    DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
+    DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none, below 0 where the samples differ
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
@@ -49,6 +49,7 @@ float2 resolve<let lights : uint>(int2 xy) {
             ow.w += 1.0;
         } else ow.rgb += c[k].rgb;
     }
+    const bool same = all(c[1] == c[0]) && all(c[2] == c[0]) && all(c[3] == c[0]);
     float near = loadMS(g.depth, xy, 0), code = c[0].w;
     // Inside a surface one sample's depth stands for the four.
     if (any(float3(c[1].w, c[2].w, c[3].w) != code))
@@ -70,7 +71,7 @@ float2 resolve<let lights : uint>(int2 xy) {
     g.ow.Store(xy, roundHalf4(ow * 0.25));
     if (lights == kTwo) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
     g.motion.Store(xy, motion);
-    g.near.Store(xy, float2(code != 0.0 ? roundHalf(keptDepth(near, g.range)) : -1.0, abs(code)));  // -1: farther than any surface
+    g.near.Store(xy, float2(code != 0.0 ? roundHalf(keptDepth(near, g.range)) : -1.0, same ? abs(code) : -abs(code)));  // -1: farther than any surface
     return motion;
 }
 // A ticket for each pixel with transparent surfaces, in the queue of its list's length (tail_route.slang). A quarter of

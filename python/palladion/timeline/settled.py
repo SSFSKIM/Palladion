@@ -20,6 +20,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
+from palladion.expr import reads_in
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.cuts import counted
@@ -308,11 +309,24 @@ class Cut:
             leaf.place is x for x in play.items)  # whether it starts as the play does
         self.handles = {}
         self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
+        self.moves = {}  # `Move`, by the id of the chain
         self.reason = ""
         self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         self.paints = []  # `(handle, change)` of any other property
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
+            if (stood := vars(leaf.item).get("_acts_on")) is not None:
+                vars(stood[0])["_paints_as"] = [(h, self._by_the_whole(its)) for h, its in stood[1]]
+
+    def _by_the_whole(self, h) -> list:
+        """For each outline of `h`, `{property: the numbers it is given}` where these go by more than its own paint (a gradient over
+        all that it is drawn as by now, a width that is the whole's): what the film gives it too (`shapes.Shapes.as_the_whole`)."""
+        ends = {}
+        for x, c in self.paints:
+            to = _components(self._end(x, c))
+            if not any(r.node is c.node for r in reads_in([v for v in to if isinstance(v, X.Expr)])):
+                ends.setdefault(id(c.node), {})[c.prop] = tuple(map(self._number, to))
+        return [ends.get(id(m.node), {}) for m in h.family_members_with_points()]
 
     def _capture(self, e):
         from palladion.paint.node import LightPart, light_with
@@ -492,6 +506,14 @@ class Cut:
             return node.base(prop)
         return (node if h is None else self.state.state(h).node).base(prop)
 
+    def _left_at(self, node, prop, at) -> tuple | None:
+        """What the plays before this line have left `node`'s `prop` at, where that is numbers."""
+        if (h := self.handles.get(id(node)) or self.state.of_node(node)) is not None and prop in getattr(
+                self.state.unknown.get(id(h)), "fields", ()):
+            return None
+        v = _components(self._base(node, prop))
+        return None if any(isinstance(x, X.Expr) for x in v) else v
+
     def _map(self, h, change, item):
         """Resolve captures at this cut, but keep the map's input live."""
         from palladion.mobject.values import fold
@@ -499,7 +521,9 @@ class Cut:
         def value(p, *cur):
             return change.value(p, cur)
 
-        edit, inputs = Move(item, change.chain, self._base).expression(change, value, self.at)
+        if id(change.chain) not in self.moves:
+            self.moves[id(change.chain)] = Move(item, change.chain, self._base, lay=self._left_at)
+        edit, inputs = self.moves[id(change.chain)].expression(change, value, self.at)
 
         def substitute(e):
             if e.op == X.Op.Param:
@@ -542,7 +566,7 @@ class Cut:
             item._prepare()
             if isinstance(item, MoveAlongPath):
                 # A path moving beside its follower fails the apart check.
-                item._path_moves, item._as_built = False, None
+                item._path_moves, item._path_shown, item._as_built = False, True, None
             chain = getattr(item, "target", None)
 
         self.casts = []
