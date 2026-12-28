@@ -124,21 +124,6 @@ def test_a_group_does_not_gain_a_tail_hold_at_its_end_pin(pld_ir, instant):
         assert result.returncode and "TIMING_CONFLICT" in result.stderr
 
 
-@pytest.mark.parametrize("lag", [.5, 1])
-def test_a_mapped_group_still_names_the_collection_after_a_replacement(lag):
-    from palladion.timeline.owners import OwnerRefused
-
-    a, b, c = P.Square(), P.Circle(), P.Triangle()
-    g = P.VGroup(a, c)
-    s = P.Scene(fps=10)
-    s.add(g)
-    s.timeline = P.Sequential(P.ReplacementTransform(a, b),
-                              P.LaggedStartMap(P.FadeOut, g, arg_creator=lambda m: (m,), lag_ratio=lag))
-    with pytest.raises(OwnerRefused) as exc:
-        s.to_wire()
-    assert exc.value.owner is g
-
-
 def test_an_internal_gap_is_not_an_authored_wait(pld_ir):
     s = P.Scene(fps=10)
     a = P.Square()

@@ -8,16 +8,24 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <time.h>
 
@@ -25,6 +33,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/outline.h"
@@ -94,7 +103,7 @@ class Watched final : public loop::JobSource {
 class Previews {
  public:
   Previews(gpu::Device& device, std::shared_ptr<const scene::OpenedScene> scene, const media::VideoFormat& format, const ir::Hash& build)
-      : device_(device), format_(format), makes_(std::make_shared<source::SceneWorkers>(scene)),
+      : device_(device), format_(format), makes_(std::make_shared<source::SceneWorkers>(scene, source::Brought{.blobs = media::usualBlobs()})),
         given_(std::make_shared<source::SceneWorkers>(scene, makes_->brought, "", [this](std::int64_t) { return described_; })),
         engine_(device, options()) {
     for (const char* name : {coverage2d::kFront, coverage2d::kRecords}) arms.push_back({name, prepare(device, format, build, name, false, scene->may_finish(), *makes_)});

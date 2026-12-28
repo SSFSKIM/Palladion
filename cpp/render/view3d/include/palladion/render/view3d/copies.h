@@ -6,7 +6,7 @@
 //   Parameters, values: `view`, `scene3`, their hashes; `width`, `height`, and `margin`: the pixels past the picture's edges
 //   that something is still asked for.
 //   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of four kinds (opaque ones,
-//   those with holes, those that fade, glass); the chunks (shaders/view3d/shade.slang) of each kind
+//   those with holes, those that fade, glass), and twice more (abi::kCopiesFacing); the chunks (shaders/view3d/shade.slang) of each kind
 //   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
 //   an abi::Place; and, where copies have colours or a finish of their own, an abi::Look for each place; and where one of them
 //   wears a package's shader, CopyHead::own_stride words for each place: its draw, and then the numbers of the row that the
