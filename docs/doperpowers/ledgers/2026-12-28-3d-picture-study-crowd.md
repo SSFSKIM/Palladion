@@ -2,13 +2,13 @@
 
 **In short:** the time went into working out what each man does, again and again, and not into the card. With what is offered for the 55th landing, describing 43 acting people takes 22 ms a frame sharp and 47 blurred on one thread, where it took 186 and 624; the same 43 in a film with two more cameras take 71 and 121, where they took 299 and 2,338. The pictures are the same. The card has not been timed since: before, 43 people took 54 ms sharp and 107 blurred on an L4, so the bar below isn't reached, and what is left is structures for rays, light and what neighbouring frames share, not posing.
 
-Written 27 to 29 December 2026, at the owner's pause. Where the heads stand then, all one commit each and offered for the 55th: `c12/crowd-told` (574ec48c41), `c12/hidden-in-space` (8aa0d54bb3) and `c12/skin-on-card-55` (916c4785b4) are in `c1/55-next`, `c12/crowd-lights-55` (860a7558ee) stands on it. Open of these: `pld_shapes_gpu_test` on a Mac, which the landing's gate is asked for.
+Written 27 to 29 December 2026, at the owner's pause. Where the heads stand then, all one commit each and offered for the 55th: `c12/crowd-told` (574ec48c41), `c12/hidden-in-space` (8aa0d54bb3), `c12/skin-on-card-55` (916c4785b4) and `c12/crowd-lights-55` (860a7558ee) are all in `c1/55-next`. Open of these: `pld_shapes_gpu_test` on a Mac, which the landing's gate is asked for.
 
 The bar: 43 acting people at 1080p60 with an open shutter under 40 ms a frame on an L4 and under 4 GB, and 200 as copies of eight.
 
 ## 1. The scenes
 
-`perf/workloads/men/men.py` stands N people of C6's in rows and lets each act by himself: 1, 4, 12 or 43. The film is the 43 with a woman before them, whose photograph on a wall is two views of the same scene, of her alone and of her with one other, each with the other people hidden. A person has 48,000 triangles in 14 meshes, a rig of 16,330 to 18,187 numbers, and skins of keys and joints. No two poses in a frame are the same, since everybody breathes: nothing is shared but the meshes at rest.
+`perf/workloads/men/men.py` stands N people of C6's in rows and lets each act by himself: 1, 4, 12 or 43. The film is the 43 with a woman before them, whose photograph on a wall is two views of the same scene, of her alone and of her with one other, each with the other people hidden; it is C5-cinematic-3d's, and lies with the script that times both (`perf/workloads/men/film/times.sh`) on `c12/crowd-views`. All are drawn without their cloths, whose tables were taken out of the figures' cards. A person has 48,000 triangles in 14 meshes, a rig of 16,330 to 18,187 numbers, and skins of keys and joints. No two poses in a frame are the same, since everybody breathes: nothing is shared but the meshes at rest.
 
 ## 2. Where the time went
 
@@ -78,7 +78,7 @@ C5-cinematic-3d's wood w1 (some 48 birches with ferns and grass, each plant's st
 The crowd's:
 
 1. **The card's table anew** on the 55th's line with `c12/n4-crowd`, clocks held (`PALLADION_HOLD_MHZ=1200 perf/tools/hold_clocks.sh`), sharing on, from the tenth frame on. Everything after it depends on which column is left.
-2. **One evaluation for a scene and its views.** `c12/crowd-views` (845cc4cb0d, six commits not yet squashed, not reviewed) lets a view take a figure's row from the scene where both stand at one instant. In sharp frames it shares all of them; in blurred ones it gained nothing measurable (three rounds within 2 ms of 210), because the views looked at hidden people at eight instants, which section 4 ends. Measure it again on top of that before deciding; if the film is then under its scene and a half, drop it.
+2. **One evaluation for a scene and its views.** `c12/crowd-views` (on the 54th's line, its commits not yet squashed, not reviewed) lets a view take a figure's row from the scene where both stand at one instant. In sharp frames it shares all of them; in blurred ones it gained nothing measurable (three rounds within 2 ms of 210), because the views looked at hidden people at eight instants, which section 4 ends. Measure it again on top of that before deciding; if the film is then under its scene and a half, drop it.
 3. **Coarser bodies by size in the frame**, with the same joints and keys: gpu-driven-rendering's index lists over the same vertices serve the raster and rays; only the choice by size is missing. It is the one step that goes at posing, structures and drawing at once.
 4. **200 as copies of eight.** Rigs and the meshes that they bend are refused below a Copies (`check_rigs` in `cpp/eval/src/rigs.cpp`). C5-3d-content's forms (`c5/copies-own-forms`) already lay a skinned mesh's points out by form. Eight prototypes chosen by the row (`Copies.which`) need no more than that refusal lifted where a rig's values read no row, and a test that a copied skin draws; eight forms of one prototype, each copy at an instant of its own, need the rows of a rig by form and step.
 5. **The bake**: the light that surfaces send on takes 14 s for the film, since each looked-at instant bends all 611 meshes at full fineness on the processor. It should take the coarse bodies.
@@ -87,7 +87,7 @@ The crowd's:
 
 The wood's:
 
-1. **First one run of a few minutes that says which cure is the right one**: C5-cinematic-3d has the package `w1-54-walk` (the same tree, frames and haze, no wind, the camera gliding forward some 14 cm a second). Run it with `c12/air-blur-54` at 72e2691e62 or later and `w1-54` beside it, which took 634 ms with the head before the mend. If it costs nearly as much, the sky's light asked anew in every frame is the whole matter; if far less, it is what moving copies cost.
+1. **First one run of a few minutes that says which cure is the right one**: C5-cinematic-3d has the package `w1-54-walk` (the same tree, frames and haze, no wind, the camera gliding forward some 14 cm a second); `pld-sky-times <package> 2-21 1920 1080 8` times it by pass. Run it with `c12/air-blur-54` at 72e2691e62 or later and `w1-54` beside it, which took 634 ms with the head before the mend. If it costs nearly as much, the sky's light asked anew in every frame is the whole matter; if far less, it is what moving copies cost.
 2. **The sky's light on leaves**, 332 of 609 ms. It is the same item as fur's: many small moving things whose light is worked out anew each frame. One cure should serve both.
 3. **Leaves drawn five times for the blur**: the opening, the closing and what lies under take 137 of the 198 ms of drawing.
 
