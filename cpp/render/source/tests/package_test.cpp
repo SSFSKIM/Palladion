@@ -819,6 +819,26 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
   }
 }
 
+// A sky that casts nothing but differs by side: engine.view3d would mirror it by the surface's normal alone, where a film's two views, which
+// engine.lit3d lights, have it in the mirrored direction. An even one is engine.view3d's.
+TEST_F(PackageTest, ASkyWithAHorizonOfItsOwnIsLitAsAFilmLightsIt) {
+  for (const bool even : {false, true}) {
+    eval::test::Package p;
+    p.camera();
+    p.pkg->composition->nodes[p.mesh(0)]->domain = schema::RadiometricDomain::SceneReferred;
+    const auto sky = p.light(0, schema::LightKind::Sky);
+    p.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    p.base(sky, schema::PropertyId::Illuminance, eval::test::constant({1}));
+    for (const auto side : {schema::PropertyId::LightColor, schema::PropertyId::HorizonColor, schema::PropertyId::GroundColor})
+      p.base(sky, side, eval::test::constant({.1, .2, even || side == schema::PropertyId::LightColor ? .4 : .2}));
+    const auto [refusal, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(refusal, "");
+    EXPECT_EQ(nodes.contains(view3d::kLitClean), !even);
+    EXPECT_EQ(nodes.contains(view3d::kClean), even);
+    EXPECT_FALSE(nodes.contains("engine.sky_light"));
+  }
+}
+
 // A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
 // the other pipelines are shared.
 TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {

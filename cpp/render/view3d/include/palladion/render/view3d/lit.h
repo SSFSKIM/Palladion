@@ -118,8 +118,9 @@ inline constexpr bool kManyDrawn = true;
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
-/// Whether a frame has a lamp of a size, a rectangle or a ball; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
-/// of a stated width, whose highlight is as wide.
+/// Whether a frame has a lamp of a size, a rectangle or a ball; and whether it has any light that engine.lit3d alone draws, shadows aside: such a lamp,
+/// a sun of a stated width, whose highlight is as wide, or a sky with a horizon or a ground of its own. A film's two views are always lit by
+/// engine.lit3d, so whatever engine.view3d would light otherwise has to be named here, or a still differs from its film.
 bool has_panel(const scene::Scene3&);
 bool needs_lit(const scene::Scene3&);
 /// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have

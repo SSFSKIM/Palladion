@@ -406,7 +406,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
                    uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
   const bool apart = lit_apart(s);
-  const bool around = darkened || apart || has_layers(s) || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
+  const bool around = darkened || apart || has_layers(s) || sky_by_side(s);
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
@@ -859,6 +859,9 @@ bool drawn_out(const scene::Scene3& s) {
   return std::ranges::any_of(s.runs, [](const auto& placed) {
     return placed.run->layers && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.layers && d.layers->anisotropy > 0; });
   });
+}
+bool sky_by_side(const scene::Scene3& s) {
+  return std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
 }
 bool lit_apart(const scene::Scene3& s) {
   const auto apart = [](const auto& v) { return v.apart != 0; };
