@@ -214,5 +214,26 @@ TEST(SheetsGpu, ItIsTheLightThatPathsFind) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A plate of polished metal that shows the floor with the light on it, and the panes from their other side.
+TEST(SheetsGpu, AMirrorShowsItToo) {
+  PLD_SHEETS_OPEN(dev);
+  const auto scene = [](const char* lamp, double rough) {
+    Still s = panes(lamp, rough);
+    const U plate = s.block({0, 3.4, 1.7}, {3.2, .05, 1.7}, {.95, .95, .95});
+    s.base(plate, P::Metalness, constant({1})), s.base(plate, P::Roughness, constant({.05}));
+    return s;
+  };
+  // The plate stands in the picture's upper middle; under it lies the floor itself.
+  const auto plate = [](U x, U y) { return x >= 60 && x < 260 && y >= 20 && y < 70; };
+  for (const char* lamp : {"sun", "ball"})
+    for (const double rough : {0., .5}) {
+      const Off o = off(picture(*dev, scene(lamp, rough)), by_paths(*dev, scene(lamp, rough), 4096), plate);
+      say(std::string(lamp) + ", roughness " + std::to_string(rough).substr(0, 4) + ", in a mirror beside all the light", o);
+      EXPECT_LE(std::abs(o.mean), 2.5) << lamp << rough;
+      EXPECT_LE(o.patch, 6) << lamp << rough;
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::sheets::test
