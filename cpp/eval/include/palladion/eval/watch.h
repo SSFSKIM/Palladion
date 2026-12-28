@@ -21,8 +21,9 @@ struct SceneWatch {
   /// Ascending: f is one where the whole picture is seen or lit otherwise from here on: the camera, a lamp or a sky changes by far more
   /// from f - 1 to f than it does before and after that, by a cut, a switch, a step of a track or of a formula. What moves fast and evenly
   /// doesn't jump, nor does one that begins to. And one where a body that is seen large, a twentieth of the picture's height, can't have come
-  /// by moving: it is there at once or no longer, or its way is longer than half its own box's diagonal and far longer than beside. Its
-  /// place is its node's, a rigged one's its bones' too. None is what changes its look, shape or turn, and the copies that rows place.
+  /// by moving: more than half of it is there at once, or no longer, or the middle of its box is farther off than half the box's diagonal,
+  /// and far farther than it goes beside that. It is taken where its node has it, a rigged one where its bones do. Another look is no
+  /// jump, nor another shape or turn as long as its box stays about there; and the copies that rows place are not looked at.
   std::vector<std::int64_t> jumps;
 };
 /// Both empty for one frame, or where the scene has no camera. `answers`: of the shaders that surfaces wear; with them what one is asked

@@ -469,6 +469,14 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
          s.base(group, P::Translation, expr({from(s, 46, -1, 1).id, s.b.constant(0).id, s.b.constant(0).id}));
          s.base(s.mesh(group), P::Translation, constant({0, 0, 1}));
        }},
+      {"where it lies goes by how two others lie", {40}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) {
+         const auto one = s.group(), other = s.group();
+         s.base(other, P::Translation, expr({from(s, 40, 0, 2).id, s.b.constant(0).id, s.b.constant(0).id}));
+         auto place = std::make_unique<S::ReadT>();
+         place->node = one, place->channel = S::ReadChannel::PlaceIn, place->property = P::Translation, place->component = 0, place->frame = other;
+         s.pkg->composition->reads.push_back(std::move(place));
+         s.base(thing, P::Translation, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id, s.b.constant(1).id}));
+       }},
       {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
       {"another colour", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
       {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},

@@ -346,7 +346,7 @@ class Gatherer {
     const std::size_t kStretch = cuts ? std::max<std::size_t>(32, (many + threads_ - 1) / threads_) : 32;
     Gatherer about(*this, Watching{});
     about.stands(cuts);
-    const std::function<bool(const EvalStep&)> asked = cuts ? about.stood_by() : [by = followed()](const EvalStep& s) { return by[s.node] != 0; };
+    const std::vector<char> asked = cuts ? about.stood_by() : steps_of(followed());
     each((many + kStretch - 1) / kStretch, threads_, [&](std::size_t k) {
       Gatherer watch(about, Watching{});
       // Of the frame before the stretch and the one after it, too.
@@ -541,32 +541,47 @@ class Gatherer {
     }
     return out;
   }
-  /// The steps that the camera and the lights follow, and those that say where a body stands and whether it is there: not its shape, but a
-  /// rigged one's, whose bones may carry it, nor its look.
-  std::function<bool(const EvalStep&)> stood_by() const {
+  /// By step: those of the camera, the lights and all that they go by, and those that say where a body stands and whether it is there: not
+  /// its shape, but a rigged one's, whose bones may carry it, nor its look.
+  std::vector<char> stood_by() const {
     using K = EvalStep::Kind;
-    std::vector<char> whole = lit_by(), stands(e_.nodes.size(), 0);
-    std::set<std::pair<std::uint32_t, P>> read;
-    for (const auto& r : e_.read_entries)
-      if (r.channel == S::ReadChannel::Property) read.insert({r.node, r.property});
-      else (r.channel == S::ReadChannel::World ? stands : whole)[r.node] = 1;
-    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)  // a box holds all that lies below
-      if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && whole[std::size_t(up)]) whole[i] = 1;
-    for (const auto& [i, box] : leapers_) stands[i] = 1;
-    for (std::uint32_t i = std::uint32_t(e_.nodes.size()); i-- > 0;)
-      if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && (stands[i] || whole[i])) stands[std::size_t(up)] = 1;
-    return [this, whole = std::move(whole), stands = std::move(stands), read = std::move(read)](const EvalStep& s) {
-      if (whole[s.node]) return true;
-      switch (s.kind) {
-        case K::Property:
-          if (s.property == P::Visible || s.property == P::Opacity || s.property == P::Order || s.property == P::Choice) return true;
-          return (stands[s.node] && std::ranges::find(kTransformProps, s.property) != std::end(kTransformProps)) || read.contains({s.node, s.property});
-        case K::Transform: return stands[s.node] != 0;
-        case K::Paint: return true;
-        case K::Geometry: return e_.nodes[s.node].skin && stands[s.node];
-        default: return false;
+    std::vector<char> out = steps_of(lit_by());
+    if (!e_.clip_graph || e_.clip_graph->steps().waits.empty()) {  // nothing reads anything: by itself and what it hangs on
+      std::vector<char> stands(e_.nodes.size(), 0);
+      for (const auto& [i, box] : leapers_)
+        for (std::int32_t n = std::int32_t(i); n >= 0 && !stands[std::size_t(n)]; n = e_.nodes[std::size_t(n)].parent) stands[std::size_t(n)] = 1;
+      for (std::size_t s = 0; s < out.size(); ++s) {
+        const EvalStep& step = e_.order[s];
+        const auto one_of = [&](std::span<const P> these) { return std::ranges::find(these, step.property) != these.end(); };
+        if (stands[step.node] && (step.kind == K::Transform || step.kind == K::Paint || (step.kind == K::Geometry && e_.nodes[step.node].skin) ||
+                                  (step.kind == K::Property && (one_of(kTransformProps) || one_of(kPaintProps) || step.property == P::Choice))))
+          out[s] = 1;
       }
+      return out;
+    }
+    const ReadGraph& graph = e_.clip_graph->steps();
+    std::vector<char> seen(graph.order.size(), 0);
+    std::vector<std::uint32_t> stack;
+    const auto wants = [&](std::uint32_t q) {
+      if (!std::exchange(seen[q], char(1))) stack.push_back(q);
     };
+    for (const auto& [i, box] : leapers_) {
+      wants(graph.position[step_index(i, K::Transform)]), wants(graph.position[step_index(i, K::Paint)]);
+      if (e_.nodes[i].skin) wants(graph.position[step_index(i, K::Geometry)]);
+    }
+    while (!stack.empty()) {
+      const std::uint32_t q = stack.back();
+      stack.pop_back();
+      if (e_.order_of[q] >= 0) out[std::size_t(e_.order_of[q])] = 1;
+      for (const std::uint32_t w : graph.waits[q]) wants(w);
+    }
+    return out;
+  }
+  /// By step of the evaluation: whether its node is one of these.
+  std::vector<char> steps_of(std::span<const char> nodes) const {
+    std::vector<char> out(e_.order.size(), 0);
+    for (std::size_t s = 0; s < out.size(); ++s) out[s] = nodes[e_.order[s].node];
+    return out;
   }
   /// Of those that watch: which nodes a change in a surface, a lamp or the camera may come from. All but what draws flat things that
   /// nothing reads and nothing solid lies below.
@@ -696,9 +711,9 @@ class Gatherer {
     return out;
   }
   static constexpr float kLarge = .05f;  // of the picture's height, as a body would be seen that is as far from the eye
-  /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: it is there at one of them alone,
-  /// or its way is longer than half its box's diagonal, and far more than beside. What begins to move goes on as fast, so it is none; nor
-  /// is a turn, another look or shape. A small one's leap is none: a mirror shows it wrongly for a frame, but over few pixels.
+  /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: more than half of it comes or goes
+  /// at once, or its way is longer than half its box's diagonal, and either is far more than beside. What begins to move goes on as fast, so
+  /// it is none. A small one's leap is none either: a mirror shows it wrongly for a frame, but over few pixels.
   static bool leaps(const Stood* before, const Stood& a, const Stood& b, const Stood* after) {
     const auto size = [](V3 v) { return std::sqrt(dot(v, v)); };
     const auto way = [&](const Stood::One& x, const Stood::One& y) { return x.shows > 0 && y.shows > 0 ? size(y.at - x.at) + std::fabs(y.size - x.size) : 0; };

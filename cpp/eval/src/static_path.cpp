@@ -353,7 +353,7 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
   for (std::size_t k = 1; k < times.size(); ++k) run_again(*this, first, out.rerun, owned, out.place, times[k], out.scenes[k]);
 }
 
-void SceneEvaluator::Impl::evaluate_stretch(std::span<const std::int64_t> times, const std::function<bool(const EvalStep&)>& asked, const std::function<void(std::span<const char> written)>& begin,
+void SceneEvaluator::Impl::evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::function<void(std::span<const char> written)>& begin,
                                             const std::function<void(std::size_t k, const EvaluatedScene&)>& each) const {
   const EvaluatedScene first = [&] {
     EvaluatedScene out = evaluate(times[0]);
@@ -361,7 +361,7 @@ void SceneEvaluator::Impl::evaluate_stretch(std::span<const std::int64_t> times,
     return out;
   }();
   std::vector<std::uint32_t> run = times.size() > 1 ? varying_steps(times.front(), times.back(), &first) : std::vector<std::uint32_t>{};
-  std::erase_if(run, [&](std::uint32_t s) { return !asked(order[s]); });
+  std::erase_if(run, [&](std::uint32_t s) { return !asked[s]; });
   std::vector<std::int32_t> place;
   const std::vector<std::uint32_t> owned = written_by(*this, run, place);
   std::vector<char> written(nodes.size(), 0);

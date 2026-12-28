@@ -1889,9 +1889,9 @@ struct SceneEvaluator::Impl {
   /// first's; the first alone when no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
   /// The scene at each of `times` (ascending, of any frames): the first in full, and each later one with what varies among them run
-  /// again. Of what the steps that `asked` leaves out make, which no other that is asked may read, a later one has the first's values. `begin` is told
+  /// again. Of the steps that `asked`, by step of `order`, leaves out, and that none it asks for may wait for, a later one has the first's values. `begin` is told
   /// before the first which nodes any later one writes.
-  void evaluate_stretch(std::span<const std::int64_t> times, const std::function<bool(const EvalStep&)>& asked, const std::function<void(std::span<const char> written)>& begin,
+  void evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::function<void(std::span<const char> written)>& begin,
                         const std::function<void(std::size_t k, const EvaluatedScene&)>& each) const;
   /// `steps`, evaluated for a frame that opens at `t`, with the opening's values (FrameSteps::opened): a scene of its own
   /// only where a step read there varies between it and the first step's instant.
