@@ -18,6 +18,7 @@ from .lockfile import honour_entry
 from .made import KIND as MADE
 from .made import call_spec
 from .manifest import request_hash
+from .recipes import DEFAULT
 
 PLACEHOLDER = "PLACEHOLDER"
 ON_DELIVERY = "policy:on-delivery"  # who approves a step that is bound as it comes
@@ -144,6 +145,10 @@ def _made_status(request, entry, input_fresh) -> BindingStatus:
     def stale(reason: str) -> BindingStatus:
         return BindingStatus(rid, STALE, entry, reason)
 
+    # One that took a poor input in the end (``RecipeSpec.yields``) answers for that input: it is judged anew when that is another.
+    yields = DEFAULT[now["name"]].yields if now["name"] in DEFAULT else None
+    if yields is not None and yields in then["parameters"] and yields not in now["parameters"]:
+        then = {**then, "parameters": {k: v for k, v in then["parameters"].items() if k != yields}}
     newer = now["version"] != then["version"]
     if any(differ(form.get(k), was.get(k)) for k in ("exact", "origin", "front")) or differ(_met(form), _met(was)):  # layout reads them
         return stale("what the thing is fitted to changed")

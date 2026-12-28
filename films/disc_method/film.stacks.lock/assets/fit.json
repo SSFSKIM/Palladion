@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-26T19:19:31Z", "blob": "sha256:c7f762ff4dd34c9ec94a505b1225a2fd984174198239cadd484f809b8fe64192", "by": "policy:speech-auto"},
+  "blob": "sha256:c7f762ff4dd34c9ec94a505b1225a2fd984174198239cadd484f809b8fe64192",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 7471098600, "sample_rate": 24000, "samples": 254119},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-d8df065fb82dc6f55bedf9bed9380f6d",
+    "cost": {"amount": "68", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:31Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:9d3a74ab1dc881b45716484e6bb92d23850b4743450843fb47e6730e957cd65a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "S2F8BGXD3UxKyZc5JoQl", "request-id": "DiEuNceEi84jcQXnBhRV"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Now fill the pot. First only with discs that fit: twelve of them, one centimetre each. Together, nine hundred and thirty-two cubic centimetres. So it holds more than that.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:9d3a74ab1dc881b45716484e6bb92d23850b4743450843fb47e6730e957cd65a",
+  "size": 508282,
+  "speech": {
+    "alignment_blob": "sha256:d06e327345724b2da534d7313b680745e8b9d32c5596bc03a651ae2912a94e73",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 155937600, "w": "Now"},
+      {"c0": 4, "c1": 8, "t0": 204624000, "t1": 327398400, "w": "fill"},
+      {"c0": 9, "c1": 12, "t0": 368323200, "t1": 417715200, "w": "the"},
+      {"c0": 13, "c1": 17, "t0": 442411200, "t1": 671731200, "w": "pot."},
+      {"c0": 18, "c1": 23, "t0": 1023825600, "t1": 1270080000, "w": "First"},
+      {"c0": 24, "c1": 28, "t0": 1311004800, "t1": 1433779200, "w": "only"},
+      {"c0": 29, "c1": 33, "t0": 1458475200, "t1": 1556553600, "w": "with"},
+      {"c0": 34, "c1": 39, "t0": 1589011200, "t1": 1826798400, "w": "discs"},
+      {"c0": 40, "c1": 44, "t0": 1851494400, "t1": 1949572800, "w": "that"},
+      {"c0": 45, "c1": 49, "t0": 1990497600, "t1": 2187360000, "w": "fit:"},
+      {"c0": 50, "c1": 56, "t0": 2416680000, "t1": 2654467200, "w": "twelve"},
+      {"c0": 57, "c1": 59, "t0": 2678457600, "t1": 2711620800, "w": "of"},
+      {"c0": 60, "c1": 65, "t0": 2752545600, "t1": 2859091200, "w": "them,"},
+      {"c0": 66, "c1": 69, "t0": 2981865600, "t1": 3104640000, "w": "one"},
+      {"c0": 70, "c1": 80, "t0": 3137803200, "t1": 3481430400, "w": "centimetre"},
+      {"c0": 81, "c1": 86, "t0": 3522355200, "t1": 3727684800, "w": "each."},
+      {"c0": 87, "c1": 96, "t0": 4005691200, "t1": 4325328000, "w": "Together,"},
+      {"c0": 97, "c1": 101, "t0": 4399416000, "t1": 4563115200, "w": "nine"},
+      {"c0": 102, "c1": 109, "t0": 4587811200, "t1": 4751510400, "w": "hundred"},
+      {"c0": 110, "c1": 113, "t0": 4776206400, "t1": 4824892800, "w": "and"},
+      {"c0": 114, "c1": 124, "t0": 4858056000, "t1": 5210150400, "w": "thirty-two"},
+      {"c0": 125, "c1": 130, "t0": 5267304000, "t1": 5496624000, "w": "cubic"},
+      {"c0": 131, "c1": 143, "t0": 5537548800, "t1": 5996188800, "w": "centimetres."},
+      {"c0": 144, "c1": 146, "t0": 6348988800, "t1": 6438600000, "w": "So"},
+      {"c0": 147, "c1": 149, "t0": 6487992000, "t1": 6528916800, "w": "it"},
+      {"c0": 150, "c1": 155, "t0": 6569841600, "t1": 6758236800, "w": "holds"},
+      {"c0": 156, "c1": 160, "t0": 6799161600, "t1": 6930403200, "w": "more"},
+      {"c0": 161, "c1": 165, "t0": 6955099200, "t1": 7036948800, "w": "than"},
+      {"c0": 166, "c1": 171, "t0": 7069406400, "t1": 7250040000, "w": "that."}
+    ]
+  },
+  "tier": "final"
+}

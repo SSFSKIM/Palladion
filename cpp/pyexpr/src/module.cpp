@@ -305,7 +305,7 @@ PyObject* of_kind(State& s, PyObject* v, int kind, const char* refusal) {
   Py_DECREF(e);
   return nullptr;
 }
-PyObject* as_f64(State& s, PyObject* v) { return of_kind(s, v, s.type_of.F64, "%R is a boolean; arithmetic needs a number (use where())"); }
+PyObject* as_f64(State& s, PyObject* v) { return of_kind(s, v, s.type_of.F64, "%R is a condition, not a number: both of two is `a & b`, either `a | b`, not one `~a`, and a number by it `where(a, 1, 0)`"); }
 PyObject* as_bool(State& s, PyObject* v) { return of_kind(s, v, s.type_of.Bool, "%R is a number; a condition needs a comparison"); }
 
 PyObject* unary(State& s, int code, PyObject* a) {

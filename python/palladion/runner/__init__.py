@@ -802,11 +802,11 @@ class Runner:
 
     # ---------------------------------------------------------------- jobs
 
-    def build(self, wire: bytes, package: Path, *, show: bool = True, watched: bool = True, until: Fraction | None = None) -> bool:
+    def build(self, wire: bytes, package: Path, *, show: bool = True, watched: bool = True, until: Fraction | None = None, drawn_here: bool = False) -> bool:
         """The package of the scene, its simulations worked out: all of them, or no further than to `until`, seconds into the
         scene. The first build says what there is of them, `bake` works out the rest, and a second takes it in. What there was
         stays, so this costs a scene only what was changed in it."""
-        if not self._build(wire, package, show=show, watched=watched):
+        if not self._build(wire, package, show=show, watched=watched, drawn_here=drawn_here):
             return False
         job = self.report["jobs"][-1]
         there = job.get("bakes", ())
@@ -815,7 +815,7 @@ class Runner:
         ok = self._bake(package, until)
         if ok and [b["done"] for b in self.report["jobs"][-1]["bakes"]] == [b["done"] for b in there]:
             return True  # the package has them all already
-        return self._build(wire, package, show=show, watched=False) and ok  # what there is of one that failed is shown, too
+        return self._build(wire, package, show=show, watched=False, drawn_here=drawn_here) and ok  # what there is of one that failed is shown, too
 
     def _bake(self, package: Path, until: Fraction | None) -> bool:
         """Works out the simulations of a package. The job makes room for others now and then, so it is asked until it is done."""
@@ -855,7 +855,7 @@ class Runner:
                   "(another card or driver, or a fault); what there was is kept", file=sys.stderr)
         return bool(o and o.Ok())
 
-    def _build(self, wire: bytes, package: Path, *, show: bool, watched: bool) -> bool:
+    def _build(self, wire: bytes, package: Path, *, show: bool, watched: bool, drawn_here: bool) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
         shaders = sys.modules.get("palladion.shader.source")
@@ -868,6 +868,7 @@ class Runner:
         J.BuildRequestAddJobsSchema(b, sid)
         J.BuildRequestAddPackage(b, pkg)
         J.BuildRequestAddShaderFiles(b, watching)
+        J.BuildRequestAddDrawnHere(b, drawn_here)
         b.Finish(J.BuildRequestEnd(b))
         files.hand(self.connect(), wire, package=True)
         payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())

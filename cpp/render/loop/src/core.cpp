@@ -3861,6 +3861,8 @@ void Core::onSegmentDone(const Event& e) {
   u.reject |= e.reject;
   u.anew |= e.anew;
   u.demand = std::max(u.demand, e.demand);
+  if (e.retry && !e.holdRefused && !e.text.empty() && a->death == Death::None)
+    streams_[a->stream].positions[a->pos].lastDemand = e.text;
   if (e.reject) learnHeld(*a, u);
   if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
   if (e.errors) readCount();
@@ -4068,8 +4070,13 @@ void Core::judge(Attempt& a) {
   if (retry || reject) {
     const bool anew = config_.mutation == Mutation::RetryNeverCounted ||
                       (std::ranges::any_of(r.units, &Unit::anew) && config_.mutation != Mutation::RetryForNewSizeCounted);
-    if (!anew && ++a.retries > config_.retryLimit * streams_[a.stream].positions[a.pos].pictures) {
-      failJob(a, Failure::RetryLimit, "a frame retried past its bound");
+    // Stages can overflow in sequence instead of together. Give stalled rounds their
+    // own allowance, with a distant stop for a faulty, ever-growing report.
+    const std::uint64_t limit = anew ? 128 : config_.retryLimit;
+    auto& count = anew ? a.growths : a.retries;
+    if (++count > limit * streams_[a.stream].positions[a.pos].pictures) {
+      failJob(a, Failure::RetryLimit, anew ? "a frame's demands kept growing after " + std::to_string(count - 1) + " increases"
+                                         : "a frame retried " + std::to_string(count - 1) + " times without asking for a larger capacity");
       return;
     }
     tally_.add(&CoreCounters::retries);
@@ -4378,6 +4385,7 @@ void Core::onCommitted(const Event& e) {
     unnameSet(pd.stream, pos);
     p.wants.clear();
     p.holdNoLoan.clear();
+    p.lastDemand = {};
     others_.erase({pd.stream, pos});
     if (config_.mutation == Mutation::HoldForgottenAtCommit) holds_.erase(pd.att);
     bindPending_.erase({pd.stream, pos});
@@ -6536,7 +6544,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     // The counters and the bookkeeping that feeds them are the Tally's, which no decision reads (core.h): out of the
     // digest. coverLatch decides only under its mutant, and is digested only there.
     if (config_.mutation == Mutation::CoverWaitLatched) h(a.coverLatch);
-    h(a.retries);
+    h(a.retries | std::uint64_t(a.growths) << 32);
     for (Key k : a.adopted) h(k ^ 0xad00000000ull);
     for (Key k : a.kept) h(k ^ 0xad20000000ull);
     if (a.askAgain != Obstacle::None) h(std::uint64_t(a.askAgain) ^ 0xad10000000ull);

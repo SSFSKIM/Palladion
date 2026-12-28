@@ -1,0 +1,23 @@
+## n_over | n_look | keepn
+Edit this picture: only the man changes, and what he holds: he stands bent forward to the right, his arm with the long tongs stretched out over the zinc pail; the dull red bar hangs from the tongs almost upright, its lower end just above the water in the pail; its light lies red on the water, the pail's rim and inside, his forearm, the girl's face and the cloth. His other hand is on the anvil. The anvil top is empty but for the hammer. He looks down at the pail; the girl looks at the bar too.
+
+## n_dip | n_over | keepn
+Edit this picture: the man has lowered his arm: the bar is in the water of the pail, only a finger's length of it and the tongs show above the rim; under the water it still glows dull red and lights the pail from inside and the first white steam that wells up around the tongs, red from below. Everything else in the room has become darker.
+
+## n_b1 | n_wake n_take | mid
+Draw the in-between half way from the first drawing to the second. The girl's eyes stay open.
+
+## n_b2 | n_take n_look | mid
+Draw the in-between 35 percent of the way from the first drawing to the second: the tongs in his one hand have just lifted the bar from the anvil. The girl's eyes are open.
+
+## n_b3 | n_take n_look | mid
+Draw the in-between 70 percent of the way from the first drawing to the second: the bar in the tongs is on its way up, at the height of his belt; his other hand takes the rag from the anvil down to his side. The girl's eyes are open.
+
+## n_b4 | n_look n_over | mid
+Draw the in-between 35 percent of the way from the first drawing to the second: he turns to the right, the bar in the tongs swings down and to the right in front of him.
+
+## n_b5 | n_look n_over | mid
+Draw the in-between 70 percent of the way from the first drawing to the second: he leans to the right, arm nearly stretched, the bar in the tongs tilting to hang down, not yet over the pail.
+
+## n_b6 | n_over n_dip | mid
+Draw the in-between half way from the first drawing to the second: the bar's lower half is in the water, the first steam leaps up.

@@ -1,0 +1,63 @@
+{
+  "approval": {"at": "2026-12-26T19:19:44Z", "blob": "sha256:a5826b9a96d1e01c23fc5743f6acad1c6263612f752a3bcc46ffeb2683763b45", "by": "policy:speech-auto"},
+  "blob": "sha256:a5826b9a96d1e01c23fc5743f6acad1c6263612f752a3bcc46ffeb2683763b45",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6848524200, "sample_rate": 24000, "samples": 232943},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-3f829d9623b530e6aa31a04a0cffebd8",
+    "cost": {"amount": "55", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:43Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:542f79dc7626c69acfb0d60069e457c74d26935b3133911c40679f60e0627898",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "afbMFlD5BId4gjr6Srkv", "request-id": "lbTcUVbpYh96nOk52vTd"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Can we trust it? Try it on something whose volume you know. Let the wall go straight. That is a cone: at each x the radius is x over two.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:542f79dc7626c69acfb0d60069e457c74d26935b3133911c40679f60e0627898",
+  "size": 465930,
+  "speech": {
+    "alignment_blob": "sha256:99fbd95246a545ed37e541950a23c3eed4815f4b80619cb9cbcb26545e9fabf8",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 131241600, "w": "Can"},
+      {"c0": 4, "c1": 6, "t0": 172166400, "t1": 220852800, "w": "we"},
+      {"c0": 7, "c1": 12, "t0": 254016000, "t1": 433944000, "w": "trust"},
+      {"c0": 13, "c1": 16, "t0": 467107200, "t1": 565185600, "w": "it?"},
+      {"c0": 17, "c1": 20, "t0": 991368000, "t1": 1146600000, "w": "Try"},
+      {"c0": 21, "c1": 23, "t0": 1179763200, "t1": 1228449600, "w": "it"},
+      {"c0": 24, "c1": 26, "t0": 1261612800, "t1": 1311004800, "w": "on"},
+      {"c0": 27, "c1": 36, "t0": 1351929600, "t1": 1572782400, "w": "something"},
+      {"c0": 37, "c1": 42, "t0": 1605945600, "t1": 1728720000, "w": "whose"},
+      {"c0": 43, "c1": 49, "t0": 1753416000, "t1": 1990497600, "w": "volume"},
+      {"c0": 50, "c1": 53, "t0": 2015193600, "t1": 2072347200, "w": "you"},
+      {"c0": 54, "c1": 59, "t0": 2105510400, "t1": 2293905600, "w": "know."},
+      {"c0": 60, "c1": 63, "t0": 2761012800, "t1": 2883787200, "w": "Let"},
+      {"c0": 64, "c1": 67, "t0": 2908483200, "t1": 2957169600, "w": "the"},
+      {"c0": 68, "c1": 72, "t0": 2990332800, "t1": 3161793600, "w": "wall"},
+      {"c0": 73, "c1": 75, "t0": 3211185600, "t1": 3309264000, "w": "go"},
+      {"c0": 76, "c1": 85, "t0": 3358656000, "t1": 3621139200, "w": "straight."},
+      {"c0": 86, "c1": 90, "t0": 3801067200, "t1": 3957004800, "w": "That"},
+      {"c0": 91, "c1": 93, "t0": 3997929600, "t1": 4046616000, "w": "is"},
+      {"c0": 94, "c1": 95, "t0": 4079779200, "t1": 4104475200, "w": "a"},
+      {"c0": 96, "c1": 101, "t0": 4145400000, "t1": 4440340800, "w": "cone:"},
+      {"c0": 102, "c1": 104, "t0": 4694356800, "t1": 4808664000, "w": "at"},
+      {"c0": 105, "c1": 109, "t0": 4858056000, "t1": 5005526400, "w": "each"},
+      {"c0": 110, "c1": 111, "t0": 5201683200, "t1": 5292000000, "w": "x"},
+      {"c0": 112, "c1": 115, "t0": 5373849600, "t1": 5455699200, "w": "the"},
+      {"c0": 116, "c1": 122, "t0": 5496624000, "t1": 5759107200, "w": "radius"},
+      {"c0": 123, "c1": 125, "t0": 5791564800, "t1": 5857185600, "w": "is"},
+      {"c0": 126, "c1": 127, "t0": 5963731200, "t1": 6086505600, "w": "x"},
+      {"c0": 128, "c1": 132, "t0": 6168355200, "t1": 6340521600, "w": "over"},
+      {"c0": 133, "c1": 137, "t0": 6373684800, "t1": 6578308800, "w": "two."}
+    ]
+  },
+  "tier": "final"
+}

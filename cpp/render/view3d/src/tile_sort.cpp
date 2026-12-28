@@ -20,7 +20,7 @@ struct AgainPush { Address params, own, counts, given; U which, zero = 0; };
 struct ListsPush { Address params, own, lists, counts, given, kinds; U which, zero = 0; };
 struct NeedPush { Address params, own, lists, kinds, second, finished; };
 struct KindsPush { Address params, own, lists, kinds, queue, overlays, cards; U moments, zero = 0; };
-struct FilePush { Address params, kinds, queue, overlays, cards, to; U moments, zero = 0; };
+struct FilePush { Address params, kinds, queue, overlays, cards, to, air; U moments, zero = 0; };
 namespace push = regions::shaders::push::shutter_tiles;
 static_assert(sizeof(SweepPush) == push::forSweep::size && sizeof(ClearPush) == push::forClear::size && sizeof(AgainPush) == push::forAgain::size &&
               sizeof(ListsPush) == push::forLists::size && sizeof(NeedPush) == push::forNeed::size && sizeof(KindsPush) == push::forKinds::size &&
@@ -72,6 +72,7 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
     case Pass::File:
       add(at.kinds, Read, cs), add(at.queue, ReadWrite, cs);
       if (at.kept) add(*at.kept, Write, cs);
+      if (at.air) add(*at.air, Read, cs);
       break;
   }
   if (at.overlays && (pass == Pass::Kinds || pass == Pass::File)) add(*at.overlays, Read, cs);
@@ -92,7 +93,7 @@ void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pas
     case Pass::Need: return once(NeedPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.second), may(at.finished)});
     case Pass::Kinds:
       return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), run.moments});
-    case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), may(at.kept), run.moments});
+    case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), may(at.kept), may(at.air), run.moments});
     default: break;
   }
   for (U layer = 0; layer < run.layers; ++layer) {

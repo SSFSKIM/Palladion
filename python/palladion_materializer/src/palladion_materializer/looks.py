@@ -40,17 +40,18 @@ class Look:
     lock_dir: Path | None = None  # what an approval is written into
     of: tuple[str, str, str] | None = None  # project, scene and asset
     heard: tuple[tuple[Path, str], ...] = ()  # of a sound, for each of ``blobs``: a file that plays, and how long it is
+    note: str = ""  # what its recipe couldn't tell and an eye can
 
     def as_json(self) -> dict:
         return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {}),
-                **({"files": [str(f) for f, _ in self.heard]} if self.heard else {})}
+                **({"files": [str(f) for f, _ in self.heard]} if self.heard else {}), **({"look_at": self.note} if self.note else {})}
 
     def line(self) -> str:
         if self.heard:
             return f"hear: {self.asset}: " + ", ".join(f"{f} ({lasts}) {b}" for (f, lasts), b in zip(self.heard, self.blobs))
         if self.page is None:
             return f"look: {self.asset}: no page of it ({self.why}); `candidates --export` copies it out: {self.blobs[0]}"
-        return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1))
+        return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1)) + (f"; {self.note}" if self.note else "")
 
     def to_choose(self, command: str) -> list[str]:
         """What is typed to choose it, whole, a line for each that lies on the page."""
@@ -61,7 +62,7 @@ class Look:
         if self.heard:
             return [f"to take {self.asset}, by ear:", *(f"  {shown(f)} ({lasts}): {line}" for (f, lasts), line in zip(self.heard, lines))]
         if len(lines) == 1:
-            return [f"to take {self.asset} as it is{page}:", f"  {lines[0]}"]
+            return [f"to take {self.asset} as it is{page}:" + (f" {self.note}" if self.note else ""), f"  {lines[0]}"]
         return [f"to take one of the {len(lines)} of {self.asset}{page}:", *(f"  {k}: {line}" for k, line in enumerate(lines, 1))]
 
 
@@ -113,7 +114,7 @@ def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: M
         if sheet is not None:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(m.store.get(sheet), to)
-        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r)))
+        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r), note=((r.extra or {}).get("tools") or {}).get("look at", "")))
     return done
 
 
@@ -154,6 +155,15 @@ def _drawn(m: Materializer, blob: str, media: dict, at: Path, python: str, env: 
         said = (ran.stderr or ran.stdout).strip().splitlines()
         return None, "the engine did not draw it: " + (said[-1] if said else f"status {ran.returncode}")
     return page, ""
+
+
+def show_taken(m: Materializer, out: Path, lock, rid: str) -> None:
+    """Where to see a picture that nobody was asked about, before what is made of it is there."""
+    entry = lock.read_asset(rid)
+    to = out / "taken" / f"{rid}.{entry['media']['container']}"
+    to.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(m.store.get(entry["blob"]), to)
+    m.say(f"{rid}: made from this picture: {shown(to)}")
 
 
 def show_unfit(m: Materializer, out: Path, python: str | None, env: Mapping[str, str], lock, rid: str,

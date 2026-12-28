@@ -154,7 +154,7 @@ def _knee(s: Skeleton, leg: tuple[str, str, str], hip, foot) -> tuple[float, flo
     ux, uy = way / far
     along = min(max((a * a - b * b + far * far) / (2 * far), -a), a) if far < a + b else a * far / (a + b)
     out = math.sqrt(max(a * a - along * along, 0.0)) if far < a + b else 0.0
-    out *= math.copysign(1.0, s.bends(leg[2]) or s.drawn_side(leg[2]))
+    out *= math.copysign(1.0, s.drawn_side(leg[2]))
     return hip[0] + along * ux - out * uy, hip[1] + along * uy + out * ux
 
 
@@ -378,9 +378,11 @@ class Chooser:
             return a / (a + b)
         return a if a is not None else 1 - b
 
-    def write(self, rig, words: Sequence[Mapping[object, object]] = ()) -> None:
-        """Its values follow the figure. `words`: how much its poses say of each stance, by name, the last of them over those before."""
-        places, turned, view = rig._stands_now()
+    def write(self, rig, words: Sequence[Mapping[object, object]] = (), view=None) -> None:
+        """Its values follow the figure. `words`: how much its poses say of each stance, by name, the last of them over those before; `view`: to where what it is of is turned, where that isn't as
+        the whole figure is."""
+        places, turned, whole = rig._stands_now()
+        view = whole if view is None else view
         n, words = len(self.names), [[word.get(name, 0.0) for name in self.names] for word in words]
         far = {p: b.told(places, turned, view) for p, b in self.between.items()}
 

@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-26T19:19:09Z", "blob": "sha256:5eb170b07e7f870f82aa255dc7497aadc877123c7178369d08cf38d578a02dff", "by": "policy:speech-auto"},
+  "blob": "sha256:5eb170b07e7f870f82aa255dc7497aadc877123c7178369d08cf38d578a02dff",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6029322600, "sample_rate": 24000, "samples": 205079},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-ac18cc604a04d55a147ce99f83f20713",
+    "cost": {"amount": "57", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:09Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:50c1df08946ff130335e320685854079102469b14c6f7b349c5188d2eaa14c7c",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "VjpS7r9nRGagRpnESZlP", "request-id": "pLduweZsi9wGSCVYUkuR"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "A point on that wall keeps its height, and it keeps its distance from the middle line, the axis. So take the whole pot away, but for one curve.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:50c1df08946ff130335e320685854079102469b14c6f7b349c5188d2eaa14c7c",
+  "size": 410202,
+  "speech": {
+    "alignment_blob": "sha256:a4cb276c932db08b989a131dff4cbc1716c58a31942676bd9622117d2f2ef1dc",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 1, "t0": 0, "t1": 65620800, "w": "A"},
+      {"c0": 2, "c1": 7, "t0": 122774400, "t1": 286473600, "w": "point"},
+      {"c0": 8, "c1": 10, "t0": 319636800, "t1": 368323200, "w": "on"},
+      {"c0": 11, "c1": 15, "t0": 401486400, "t1": 508032000, "w": "that"},
+      {"c0": 16, "c1": 20, "t0": 565185600, "t1": 737352000, "w": "wall"},
+      {"c0": 21, "c1": 26, "t0": 794505600, "t1": 975139200, "w": "keeps"},
+      {"c0": 27, "c1": 30, "t0": 1007596800, "t1": 1089446400, "w": "its"},
+      {"c0": 31, "c1": 38, "t0": 1138838400, "t1": 1359691200, "w": "height,"},
+      {"c0": 39, "c1": 42, "t0": 1548086400, "t1": 1638403200, "w": "and"},
+      {"c0": 43, "c1": 45, "t0": 1679328000, "t1": 1720252800, "w": "it"},
+      {"c0": 46, "c1": 51, "t0": 1753416000, "t1": 1917115200, "w": "keeps"},
+      {"c0": 52, "c1": 55, "t0": 1949572800, "t1": 2039889600, "w": "its"},
+      {"c0": 56, "c1": 64, "t0": 2080814400, "t1": 2408212800, "w": "distance"},
+      {"c0": 65, "c1": 69, "t0": 2432908800, "t1": 2530987200, "w": "from"},
+      {"c0": 70, "c1": 73, "t0": 2555683200, "t1": 2605075200, "w": "the"},
+      {"c0": 74, "c1": 80, "t0": 2629771200, "t1": 2801937600, "w": "middle"},
+      {"c0": 81, "c1": 86, "t0": 2825928000, "t1": 3088411200, "w": "line,"},
+      {"c0": 87, "c1": 90, "t0": 3170260800, "t1": 3244348800, "w": "the"},
+      {"c0": 91, "c1": 96, "t0": 3293035200, "t1": 3621139200, "w": "axis."},
+      {"c0": 97, "c1": 99, "t0": 3980995200, "t1": 4079779200, "w": "So"},
+      {"c0": 100, "c1": 104, "t0": 4120704000, "t1": 4268174400, "w": "take"},
+      {"c0": 105, "c1": 108, "t0": 4292870400, "t1": 4341556800, "w": "the"},
+      {"c0": 109, "c1": 114, "t0": 4374720000, "t1": 4505256000, "w": "whole"},
+      {"c0": 115, "c1": 118, "t0": 4529952000, "t1": 4669660800, "w": "pot"},
+      {"c0": 119, "c1": 124, "t0": 4702118400, "t1": 4939905600, "w": "away,"},
+      {"c0": 125, "c1": 128, "t0": 5128300800, "t1": 5226379200, "w": "but"},
+      {"c0": 129, "c1": 132, "t0": 5251075200, "t1": 5324457600, "w": "for"},
+      {"c0": 133, "c1": 136, "t0": 5366088000, "t1": 5488862400, "w": "one"},
+      {"c0": 137, "c1": 143, "t0": 5529787200, "t1": 5857185600, "w": "curve."}
+    ]
+  },
+  "tier": "final"
+}
