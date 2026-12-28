@@ -375,7 +375,7 @@ void register_sheets(Registry& r) {
     k.id = pixels ? kSheetPixels : kSheetCells;
     k.stage = Stage::Data;
     PortDecl pictures, seen, cells, shares;
-    pictures = r.kind(view3d::kLit)->inputs.at(8);  // as the view that reads them has it
+    pictures = r.kind("engine.view3d")->inputs.at(1);  // as every view that reads them has them, wherever they lie among its own
     pictures.name = "pictures";
     seen.name = "seen";
     cells.name = "cells", cells.structure = Structure::Records;
@@ -409,7 +409,7 @@ void register_sheets(Registry& r) {
     NodeKind k;
     k.id = pixels ? kSweptPixels : kSweptCells;
     k.stage = Stage::Data;
-    PortDecl pictures = r.kind(view3d::kLit)->inputs.at(8), cells, light;
+    PortDecl pictures = r.kind("engine.view3d")->inputs.at(1), cells, light;
     pictures.name = "pictures";
     cells.name = "cells", cells.structure = Structure::Records;
     light.name = "light", light.structure = Structure::Records;
