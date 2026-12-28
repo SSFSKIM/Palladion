@@ -1455,9 +1455,8 @@ Way wayOf(Line n, float spread, float moves, out float in, out float out_) {  //
 }
 static const float kLeastShare = 0.01;  // of a cell that a thing has in it: less is passed by
 static const float kSlack = 0.25;  // of a cell: how far from the line a thing may stand that counts as on it
-// The next thing that the line meets beyond `c`, by cells, large ones first; what lies nearer than `gone` has been counted. At the last
-// level a cell's bounds are its own two discs.
-bool next(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float gone, float stop, out Met m) {
+// The next thing that the line meets beyond `c`, by cells, large ones first. At the last level a cell's bounds are its own two discs.
+bool next(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float stop, out Met m) {
     m = {};
     bool went = false;
     int2 parent = 0;
@@ -1475,7 +1474,7 @@ bool next(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float gone,
         const float2 to = ((float2(at) + half) * size - w.px) * w.per;  // where the way leaves the cell
         const float end = min(max(to.x, to.y), c) - w.eps, slack = (kSlack * 1.4 * least + 0.3) * w.near;  // in px of disc, by which it goes
         const float4 x = leaf ? discs.Load(int3(levelAt(l) + at, 0)) : bounds.Load(int3(boundsAt(l) + at, 0)), b = leaf ? x.xxyy : x;
-        const bool near = (!leaf || x.z > kLeastShare) && b.x >= end && b.y <= min(c, gone - 2.0 * slack) + slack, far = b.z >= end && b.w <= c + slack;
+        const bool near = (!leaf || x.z > kLeastShare) && b.x >= end && b.y <= c + slack, far = b.z >= end && b.w <= c + slack;
         if (near || far) {
             if (leaf) { m = { at, l, near, near ? b.x : b.z, near ? x.z : 1.0, end, near && far ? b.z : 1e9 }; return true; }
             parent = at; --l; held = l; went = false;
@@ -1570,7 +1569,7 @@ bool bent<let step : uint, let covers : bool>(inout uint set, float2 px, float2 
             c = d.x;
         }
         const float4 way = wayAt(uint2(q), its, layer);
-        const float2 to = px + o * lensOf<step>(c) - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
+        const float2 to = px + o * (covers ? c : lensOf<step>(c)) - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
         if (all(abs(to - q) < 0.5)) {
             at = q;
             if (turn == 0u) return true;
@@ -1627,7 +1626,7 @@ float4 paneOf<let step : uint, let shows : bool>(uint tile, float4 place, float2
         uint l = startOf(length(w.o) * (c - stop));
         Met m;
         for (uint turns = 0; turns < 8u && c >= stop; ++turns) {
-            if (!next(r->paneDiscs, r->paneBounds, w, c, l, 1e9, stop, m)) { if (c < stop) break; continue; }
+            if (!next(r->paneDiscs, r->paneBounds, w, c, l, stop, m)) { if (c < stop) break; continue; }
             if (!has(come->its[j].marks, r->paneSets.Load(int3(levelAt(m.l) + m.at, 0)).x)) { c = m.end; l = min(m.l + 1u, kLevels - 1u); continue; }
             if (m.hit < max(shut, disc)) break;  // behind what another way has met
             disc = m.hit;
@@ -1695,7 +1694,8 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
         Line line;
         if (bend) line = bentLine(goOf(its.whose)->way, place.z, px, place.xy); else line = lineOf(its.set, place.z, px, place.xy);
         float in, out_;
-        const Way w = wayOf(shorter<step>(line, place.xy, about), spread, its.moves, in, out_);
+        if (!covers) line = shorter<step>(line, place.xy, about);  // to a lamp it is one of true discs
+        const Way w = wayOf(line, spread, its.moves, in, out_);
         float c = min(min(first + 0.01, in), gone - w.eps);
         const float stop = max(max(best.c, final - 1.0), out_);
         if (c < stop) continue;
@@ -1703,7 +1703,7 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
         uint l = startOf(length(w.o) * (c - stop));
         Met m;
         for (uint turns = 0; turns < 8u; ++turns) {
-            if (!next(discs, bounds, w, c, l, has(its.marks, whom) ? gone : 1e9, stop, m)) { if (c < stop) break; continue; }  // a long way goes on in the next turn
+            if (!next(discs, bounds, w, c, l, stop, m)) { if (c < stop) break; continue; }  // a long way goes on in the next turn
             float2 on = 0.0;
             bool there = true;
             uint set = its.set;
@@ -1718,6 +1718,8 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
                     best.other = best.other || !there;
                     if (there && set != its.set && !bends(set)) there = byItsOwn<step>(set, px, place, about, m, on);
                 }
+                // What has been counted, but not another thing that touches it and that the line comes to now: after a lid that covers some of a pixel its eye.
+                if (there && m.near && (set == whom || m.hit > c) && m.hit > gone - 2.0 * (kSlack * 1.4 * float(1u << m.l) + 0.3)) there = false;
                 if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, last);
                 if (there || !m.near || m.behind > 1e8) break;
                 m.near = false; m.hit = m.behind; m.a = 1.0;
@@ -1725,7 +1727,7 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
             if (there && m.hit < best.c) break;  // behind what another way has met
             if (there) {
                 best.c = m.hit; best.moves = its.moves; best.a = m.a > 0.98 ? 1.0 : m.a; best.cell = m.at; best.l = m.l; best.near = m.near; best.set = set; best.whose = its.whose; best.steep = length(w.o); best.some = true;
-                best.at = putRight<step>(on, place.xy, m.hit, about);
+                best.at = covers ? on : putRight<step>(on, place.xy, m.hit, about);
                 break;
             }
             c = m.end; l = min(m.l + 1u, kLevels - 1u);  // it goes elsewhere
