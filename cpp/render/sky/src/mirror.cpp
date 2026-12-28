@@ -431,7 +431,9 @@ void record(RecordContext& c, bool own) {
     for (const U port : {U(Told), U(Others)})
       for (U e = 0; e < n.inputs[port].size(); ++e) to.of.at(k++) = address(SlotRef::input(port, std::int32_t(e)));
   }
-  const auto bytes_of = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + use].slot].bytes; };
+  // A pass's uses are fewer than its template's where two of those name one slot, as a lamp's scene and that of all things can.
+  const auto slot_of = [&](U use) -> const auto& { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[use].at(0)].slot]; };
+  const auto bytes_of = [&](U use) { return slot_of(use).bytes; };
   if (n.inputs.size() > Told)
     for (U e = 0; e < std::min(n.inputs[Told].size(), to.lit.size()); ++e) {
       const SlotRef cells = SlotRef::input(Told, std::int32_t(e), 1);
@@ -446,7 +448,7 @@ void record(RecordContext& c, bool own) {
   if (const U moved = find(seen(view3d::SurfacesMoved)); moved < c.tmpl.uses.size() && bytes_of(moved) > sizeof(U)) to.moved = address(seen(view3d::SurfacesMoved));  // else a word that says nothing
   if (lit) {
     to.round_room = U(bytes_of(find(round(view3d::AroundRest))) / view3d::kAroundBytes);
-    const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + find(round(view3d::AroundLightPart))].slot].texture;
+    const auto& of = slot_of(find(round(view3d::AroundLightPart))).texture;
     to.round_size = of.width | of.height << 16;
   }
   if (const SlotRef tables = SlotRef::input(Shares, 0, view3d::ManyTables); find(tables) < c.tmpl.uses.size()) {
