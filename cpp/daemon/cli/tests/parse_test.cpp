@@ -186,6 +186,10 @@ TEST(CliFilm, ReadsShotsWhereTheOnesBeforeEnd) {
   EXPECT_EQ(f->music[0].offset_num, 7);
   EXPECT_EQ(f->music[0].gain_db, -18.5);
   EXPECT_FALSE(f->music[0].loops);
+  EXPECT_LT(f->music[0].under_speech, 0);
+  const auto under = parse_film(film(shot("one", 0, 40), music("40", "[0, 1]", R"(, "under_speech": 12)")), "/films/x", e);
+  ASSERT_TRUE(under) << e;
+  EXPECT_EQ(under->music[0].under_speech, 12);
   const auto round = parse_film(film(shot("one", 0, 40), music("40", "[0, 1]", R"(, "loop": [1, 2], "gain": [[0, -18], [30, -30.5], [31, -1e20]])")), "/films/x", e);
   ASSERT_TRUE(round) << e;
   EXPECT_TRUE(round->music[0].loops);
@@ -268,6 +272,7 @@ TEST(CliFilm, RefusesByName) {
       {film(one, music("20", "[0, 1]", R"(, "gain": [[5, 0], [5, 1]])")), "\"gain\""},
       {film(one, music("20", "[0, 1]", R"(, "gain": [[41, 0]])")), "\"gain\""},
       {film(one, music("20", "[0, 1]", R"(, "gain": [[4, 40.5]])")), "over 40"},
+      {film(one, music("20", "[0, 1]", R"(, "under_speech": -1)")), "0 to 60"},
       {film(one, music("20", "[0, 1]", R"(, "pan": 1)")), "does not know: \"pan\""},
       {film(two, "", "", "3"), "passage 1: its \"kind\""},
       {film(two, "", "", R"({"after": 0, "kind": "wipe", "frames": 3})"), "passage 1: its \"kind\""},

@@ -131,5 +131,6 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: a sound as a stretch of the timeline: SoundClip.until (SoundEnd), loops, overlap, fade_in, fade_out and gain_of, whose
 #     values the build bakes: Baked.sound_gains (SoundGain).
+#     And what makes way for speech: SoundClip.under_speech, speech.
 version = 87
-fingerprint = "a76c18aeab4ebfad728ad5fa6b16f52f2ceaea3c51f46bb6e707dd70f334da0b"
+fingerprint = "fc1990984dc58b793520342df0634b6c0fc08af7f42994fa3ce55ddb95f15209"

@@ -1,6 +1,7 @@
 // Whole files (C7): chunks made with the pinned ffmpeg, joined with a mix, and read back.
 #include "../src/aac.h"
 #include "../src/hevc_syntax.h"
+#include "../src/loudness.h"
 #include "palladion/media/assembly.h"
 
 #include <gtest/gtest.h>
@@ -474,6 +475,94 @@ TEST_F(Assembly, AStemGoesRound) {
     flat.overlap = kS / 10;
     EXPECT_FALSE(mix({flat}, kS, {}, &m, &error));
     EXPECT_NE(error.find("more than half"), std::string::npos) << error;
+}
+
+// Music stays under speech by what is asked, measured on what comes out; and what is under it already is the same to the sample.
+TEST_F(Assembly, MusicMakesWayForSpeech) {
+    const auto noise = [&](const char* name, const char* seed, const char* loud, const char* seconds) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                       std::string("anoisesrc=c=pink:r=48000:seed=") + seed + ":a=" + loud + ":d=" + seconds,
+                                                       "-c:a", "pcm_f32le", at(name)});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    };
+    Stem voice = stem(noise("voice.wav", "1", "0.2", "3"), 3 * kS), music = stem(noise("music.wav", "2", "0.3", "10"), 0);
+    voice.leads = true, music.under = 12;
+    const MixOptions quiet{.loudness = -40};  // the limiter has nothing to do
+    Mix with, voiceAlone, before;
+    std::string error;
+    const auto alone = [&](const Mix& m) {  // the music as it comes out, at the level it went in with
+        std::vector<float> s(m.samples.size());
+        for (size_t k = 0; k < s.size(); ++k)
+            s[k] = float(m.samples[k] / std::pow(10, m.gainDb / 20) - voiceAlone.samples[k] / std::pow(10, voiceAlone.gainDb / 20));
+        return s;
+    };
+    const auto over = [&](std::span<const float> s, size_t first, size_t end) { return measure(s.subspan(first * 48000, (end - first) * 48000), 1).integrated; };
+    ASSERT_TRUE(mix({voice}, 10 * kS, quiet, &voiceAlone, &error)) << error;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &with, &error)) << error;
+    music.under = -1;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &before, &error)) << error;
+    ASSERT_EQ(with.lowered.size(), 1u);
+    const Mix::Lowered& l = with.lowered[0];
+    EXPECT_EQ(l.stem, 1u);
+    EXPECT_NEAR(l.from, 3, 1e-9);
+    EXPECT_NEAR(l.to, 6, 0.11);
+    EXPECT_NEAR(l.by, 12 - (l.front - l.behind), 0.6) << "noise has no loud moments";
+    const std::vector<float> now = alone(with), was = alone(before);
+    EXPECT_NEAR(over(was, 3, 6), l.behind, 0.1);
+    EXPECT_NEAR(over(voiceAlone.samples, 3, 6) - voiceAlone.gainDb, l.front, 0.1);
+    EXPECT_LE(over(now, 3, 6), l.front - 12 + 0.1);
+    EXPECT_GE(over(now, 3, 6), l.front - 12 - 0.7);
+    EXPECT_NEAR(over(now, 0, 2), over(was, 0, 2), 0.01);
+    EXPECT_NEAR(over(now, 8, 10), over(was, 8, 10), 0.01);
+
+    music.gainDb = l.front - l.behind - 13;
+    Mix set, same;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &set, &error)) << error;
+    music.under = 12;
+    ASSERT_TRUE(mix({voice, music}, 10 * kS, quiet, &same, &error)) << error;
+    EXPECT_TRUE(same.lowered.empty());
+    EXPECT_EQ(set.samples, same.samples);
+
+    // Two pieces at once are one group: together they are under it, and neither moves against the other.
+    Stem other = stem(noise("other.wav", "3", "0.3", "10"), 0);
+    other.under = 12, music.gainDb = 0;
+    Mix both;
+    ASSERT_TRUE(mix({voice, music, other}, 10 * kS, quiet, &both, &error)) << error;
+    ASSERT_EQ(both.lowered.size(), 2u);
+    EXPECT_EQ(both.lowered[0].by, both.lowered[1].by);
+    EXPECT_NEAR(both.lowered[0].by, l.by + 3, 0.5);
+}
+
+// Of two pieces one after the other under one voice, each is told by how much it went down itself.
+TEST_F(Assembly, EachPieceIsToldItsOwn) {
+    const auto noise = [&](const char* name, const char* seed, const char* loud, const char* seconds) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                       std::string("anoisesrc=c=pink:r=48000:seed=") + seed + ":a=" + loud + ":d=" + seconds,
+                                                       "-c:a", "pcm_f32le", at(name)});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    };
+    Stem voice = stem(noise("voice.wav", "1", "0.2", "16"), 3 * kS), one = stem(noise("one.wav", "2", "0.1", "13"), 0),
+         two = stem(noise("two.wav", "3", "0.316", "3"), 16 * kS);
+    voice.leads = true, one.under = two.under = 12;
+    const MixOptions quiet{.loudness = -40};
+    Mix m, alone;
+    std::string error;
+    ASSERT_TRUE(mix({voice}, 20 * kS, quiet, &alone, &error)) << error;
+    ASSERT_TRUE(mix({voice, one, two}, 20 * kS, quiet, &m, &error)) << error;
+    ASSERT_EQ(m.lowered.size(), 2u);
+    EXPECT_GT(m.lowered[1].by, m.lowered[0].by + 1);
+    const auto rawOf = [](const Mix& x, size_t k) { return double(x.samples[k]) / std::pow(10, x.gainDb / 20); };
+    Mix before;
+    one.under = two.under = -1;
+    ASSERT_TRUE(mix({voice, one, two}, 20 * kS, quiet, &before, &error)) << error;
+    for (const Mix::Lowered& l : m.lowered) {
+        double most = 0;
+        for (size_t k = size_t(l.from * 48000); k < size_t(l.to * 48000); ++k)
+            if (const double was = rawOf(before, k) - rawOf(alone, k); std::fabs(was) > 0.02) most = std::max(most, -20 * std::log10((rawOf(m, k) - rawOf(alone, k)) / was));
+        EXPECT_NEAR(l.by, most, 0.05) << l.stem;
+    }
 }
 
 TEST_F(Assembly, TheMixIsTheSumAtOneGain) {

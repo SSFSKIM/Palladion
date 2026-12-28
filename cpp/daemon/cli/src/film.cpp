@@ -239,7 +239,7 @@ std::optional<Film> parse_film(std::string_view text, const fs::path& directory,
   names.clear();
   for (const Value& x : top.list("music")) {
     Fields f(x, "music " + std::to_string(film.music.size() + 1),
-             {"name", "blob", "start", "end", "offset", "gain_db", "fade_in", "fade_out"}, {"loop", "gain"});
+             {"name", "blob", "start", "end", "offset", "gain_db", "fade_in", "fade_out"}, {"loop", "gain", "under_speech"});
     Film::Music m;
     f.call(m.name = f.text("name"));
     m.blob = f.hash("blob");
@@ -259,6 +259,10 @@ std::optional<Film> parse_film(std::string_view text, const fs::path& directory,
       const double overlap = double(num) / double(den);
       if (overlap > double(kMostSeconds)) throw Wrong(f.where() + ": its \"loop\" is longer than any file");
       m.loops = true, m.overlap = std::llround(overlap * 705'600'000);
+    }
+    if (f.has("under_speech")) {
+      m.under_speech = f.number("under_speech");
+      if (!(m.under_speech >= 0 && m.under_speech <= 60)) throw Wrong(f.where() + ": its \"under_speech\" is not from 0 to 60 LU");
     }
     if (f.has("gain"))
       for (const Value& p : f.list("gain")) {

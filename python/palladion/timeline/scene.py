@@ -905,7 +905,8 @@ class Scene:
 
         return ConditioningFrame(self, anchor, edge, offset)
 
-    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None, until=None, loop=False, fade_in=0, fade_out=0) -> None:
+    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None, until=None, loop=False, fade_in=0, fade_out=0,
+                  under_speech=False, speech=False) -> None:
         """A sound effect: `sound_file`, a path from the script's directory, is heard from the current point of the
         script, or from `at`, plus `time_offset` seconds, which may be negative (so that a sound's hit, not its first
         sample, meets the event). `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`, or a value of the scene,
@@ -916,13 +917,17 @@ class Scene:
         for half a second, for a file whose ends don't meet. `fade_in` and `fade_out` are seconds, the latter up to
         where it is over: `scene.add_sound("rain.wav", at=storm, until=storm.end, loop=1, fade_in=2, fade_out=3)`.
 
+        For music, `under_speech=True` keeps it quieter than speech while someone speaks, as `P.Music` is by itself, and a
+        number says by how many dB. `speech=True` says that the file is somebody speaking, a recording of your own: music
+        makes way for it as for a narration, and the film's loudness is set by it.
+
         `at` is what an item's `.at()` takes, `fade.start`, `fade.end - .1`, `voice.cue("falls")`, seconds of the
         scene, or an item for its start; a scene with a declared timeline has no current point, so it says one. The
         sound goes along when an edit moves that. It is there exactly: it waits for nothing, nothing waits for it, and
         it may sound over other sounds, speech and the cut to a film's next shot. It adds no time to the scene."""
         from palladion.expr import Expr
         from palladion.mobject.tracker import ValueTracker
-        from palladion.sound import Sound, loop_of, sound_path
+        from palladion.sound import Sound, loop_of, sound_path, under_speech_of
 
         from .animation import TimePoint, _point, _seconds
 
@@ -950,8 +955,13 @@ class Scene:
         loop = loop_of(loop, f"add_sound({path!r})")
         for name, fade in (("fade_in", fade_in), ("fade_out", fade_out)):
             _seconds(fade, f"add_sound({path!r}): {name}")
+        under = under_speech_of(under_speech, f"add_sound({path!r})")
+        if not isinstance(speech, bool) or speech and under is not None:
+            raise ValueError(f"add_sound({path!r}): speech is True or False, and what is speech doesn't stay under it: speech={speech!r}, "
+                             f"under_speech={under_speech!r}")
         self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
-        self._sounds.append(Sound(path, at, time_offset, float(gain), call_site(), until, loop, (fade_in, fade_out), level))
+        self._sounds.append(Sound(path, at, time_offset, float(gain), call_site(), until, loop, (fade_in, fade_out), level,
+                                  under, speech))
 
     def claim(self, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
               unit=None, checked=None, changed=None) -> None:

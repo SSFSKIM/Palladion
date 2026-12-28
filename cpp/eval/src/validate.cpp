@@ -3973,6 +3973,8 @@ bool check_sounds(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics)
     if (c->loops() && c->duration()) fail("it goes round, and has a duration: its end is where it goes on until");
     if (c->with_picture() && (c->until() || c->loops() || c->fade_in() || c->fade_out() || c->gain_of() != 0xFFFFFFFFu))
       fail("a video's own sound ends, fades and goes round with its picture alone");
+    if (c->under_speech() != -1 && !(c->under_speech() >= 0 && c->under_speech() <= 60)) fail("how far it stays under speech is not from 0 to 60 LU");
+    if (c->under_speech() >= 0 && c->speech()) fail("it is speech, and makes way for speech");
     if (c->gain_of() != 0xFFFFFFFFu) {
       if (!comp->nodes() || c->gain_of() >= comp->nodes()->size() || !comp->nodes()->Get(c->gain_of())->kind_as_Tracker())
         fail("its gain is that of node " + std::to_string(c->gain_of()) + ", which is no Tracker");

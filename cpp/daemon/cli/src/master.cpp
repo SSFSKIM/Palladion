@@ -163,6 +163,7 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       s.name = which + "narration " + (n.key() ? "\"" + n.key()->str() + "\"" : std::to_string(k));
       s.start = clock + solved->Get(n.interval())->start() * frame;
       s.duration = n.duration();
+      s.leads = true;
       if (s.start < 0)
         return say(s.name + " starts " + number(-double(s.start) / media::kFlicksPerSecond) +
                    " s before the film does: its picture enters after its sound, and nothing is before the first shot");
@@ -214,6 +215,7 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       media::Stem s;
       s.name = which + "sound " + (c.name() ? "\"" + c.name()->str() + "\"" : std::to_string(k));
       s.gainDb = c.gain_db();
+      s.leads = c.speech(), s.under = c.under_speech();
       s.from = c.from(), s.duration = c.duration();
       if (c.levels())
         for (const S::SoundLevel* l : *c.levels()) s.levels.push_back({l->at(), l->level()});
@@ -245,7 +247,7 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
                      number(double(start) / media::kFlicksPerSecond).c_str(), number(double(*until) / media::kFlicksPerSecond).c_str());
         continue;
       }
-      s.effect = true;
+      s.effect = !c.speech();
       if (until) s.duration = s.duration ? std::min(s.duration, *until - start) : *until - start;
       s.loops = c.loops(), s.overlap = c.overlap();
       if (c.gain_of() != 0xFFFFFFFFu)
@@ -327,6 +329,7 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     s.start = m.start * frame, s.duration = (m.end - m.start) * frame;
     s.from = std::int64_t(std::llround(double(m.offset_num) / double(m.offset_den) * double(media::kFlicksPerSecond)));
     s.gainDb = m.gain_db, s.fadeIn = m.fade_in * frame, s.fadeOut = m.fade_out * frame;
+    s.under = m.under_speech;
     if (m.loops) s.loops = true, s.overlap = m.overlap;
     for (const auto& [at, db] : m.gain) s.decibels.push_back({(at - m.start) * frame, db});
     if (!resolve(o.blobs, m.blob, s.name, &s.file)) return std::nullopt;
@@ -479,6 +482,7 @@ struct Sound {
   double loudness = -1e9, loudness_in = -1e9, gain_db = 0, limited_db = 0;
   bool kept = false;  // an earlier run's
   std::vector<double> music;  // seconds each piece of music plays
+  std::vector<media::Mix::Lowered> lowered;
   double seconds = 0;
 };
 
@@ -490,7 +494,8 @@ std::string sound_key(const Plan& plan, const std::string& file, double loudness
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
          std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "") +
          (plan.stems[i].loops ? " round " + std::to_string(plan.stems[i].overlap) : "") +
-         (plan.stems[i].risen ? " risen " + std::to_string(plan.stems[i].risen) : "");
+         (plan.stems[i].risen ? " risen " + std::to_string(plan.stems[i].risen) : "") + (plan.stems[i].leads ? " leads" : "") +
+         (plan.stems[i].under >= 0 ? " under " + number17(plan.stems[i].under) : "");
     for (const auto& [what, of] : {std::pair(" levels", &plan.stems[i].levels), std::pair(" passage", &plan.stems[i].passage),
                                    std::pair(" decibels", &plan.stems[i].decibels)}) {
       if (!of->empty()) s += what;
@@ -566,6 +571,11 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
       }
       music += (music.empty() ? "" : " ") + number17(mix.played[i]);
     }
+    std::string lowered;
+    for (const media::Mix::Lowered& l : mix.lowered) {
+      lowered += (lowered.empty() ? "" : " ") + std::to_string(l.stem);
+      for (const double v : {l.from, l.to, l.front, l.behind, l.by}) lowered += " " + number17(v);
+    }
     std::optional<media::EntryDir::Staged> staged = mine.stage(error);
     if (!staged || !media::encodeSound(mix, (staged->path() / file).string(), error)) return false;
     e = mine.publish(std::move(*staged), key, file,
@@ -574,7 +584,8 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
                       {"loudness_in", number17(mix.loudnessIn)},
                       {"gain_db", number17(mix.gainDb)},
                       {"limited_db", number17(mix.limitedDb)},
-                      {"music", music}},
+                      {"music", music},
+                      {"lowered", lowered}},
                      error);
     if (!e) return false;
     if (store) store->link(mine, key, nullptr);  // one not kept is only mixed again
@@ -586,6 +597,9 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
   out->gain_db = fact("gain_db"), out->limited_db = fact("limited_db");
   std::istringstream music(e->fact("music"));
   for (double s; music >> s;) out->music.push_back(s);
+  std::istringstream lowered(e->fact("lowered"));
+  for (media::Mix::Lowered l; lowered >> l.stem >> l.from >> l.to >> l.front >> l.behind >> l.by;)
+    if (l.stem < plan.stems.size()) out->lowered.push_back(l);
   out->seconds = seconds_since(t0);
   return true;
 }
@@ -774,6 +788,15 @@ bool master(Client& client, const MasterOptions& o) {
         std::fprintf(stderr, "palladion: warning: %s is over at %s s of the film, and its place in it ends at %s s: its file is no longer\n",
                      s.name.c_str(), number(start + track.music[i]).c_str(), number(start + length).c_str());
     }
+    for (std::size_t i = 0; i < track.lowered.size();) {
+      const std::size_t stem = track.lowered[i].stem;
+      double least = 1e9, most = 0;
+      for (; i < track.lowered.size() && track.lowered[i].stem == stem; ++i)
+        least = std::min(least, track.lowered[i].by), most = std::max(most, track.lowered[i].by);
+      const std::string a = number(std::round(least)), b = number(std::round(most));
+      std::fprintf(stderr, "palladion: %s goes %s dB down while someone speaks, to stay %s LU under it\n", plan->stems[stem].name.c_str(),
+                   (a == b ? a : a + " to " + b).c_str(), number(plan->stems[stem].under).c_str());
+    }
   }
   if (o.json) {
     std::string diagnostics;
@@ -781,6 +804,11 @@ bool master(Client& client, const MasterOptions& o) {
     std::size_t made = 0;
     for (const Picture::Chunk& c : p.chunks) made += c.made;
     const auto n = [](auto v) { return std::to_string(v); };
+    std::string lowered;
+    for (const media::Mix::Lowered& l : track.lowered)
+      lowered += (lowered.empty() ? "" : ", ") + std::string("{\"name\": ") + escape(plan->stems[l.stem].name) + ", \"from\": " + number(l.from) +
+                 ", \"to\": " + number(l.to) + ", \"speech\": " + number(l.front) + ", \"was\": " + number(l.behind) + ", \"under\": " +
+                 number(plan->stems[l.stem].under) + ", \"lowered_db\": " + number(l.by) + "}";
     std::printf(
         "%s\n",
         ("{\"ok\": " + std::string(ok ? "true" : "false") + ", \"encode\": {\"ok\": true, \"seconds\": " +
@@ -801,7 +829,7 @@ bool master(Client& client, const MasterOptions& o) {
          (captions.empty() ? "null" : escape(captions)) + ", \"shots\": " + n(plan->film.shots.size()) + ", \"narrations\": " + n(plan->narrations) + ", \"sounds\": " + n(plan->sounds) +
          ", \"loudness\": " + (track.loudness < -1e8 ? "null" : number(track.loudness)) + ", \"loudness_in\": " +
          (track.loudness_in < -1e8 ? "null" : number(track.loudness_in)) + ", \"gain_db\": " + number(track.gain_db) +
-         ", \"limited_db\": " + number(track.limited_db) + ", \"sound_kept\": " + (track.kept ? "true" : "false") +
+         ", \"limited_db\": " + number(track.limited_db) + ", \"lowered\": [" + lowered + "]" + ", \"sound_kept\": " + (track.kept ? "true" : "false") +
          ", \"mix_seconds\": " + number(track.seconds) + ", \"join_seconds\": " + number(join_seconds) + (o.hold ? ", \"held_seconds\": " + number(word.waited) : "") + "}}")
             .c_str());
   } else if (ok) {
