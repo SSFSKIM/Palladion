@@ -164,6 +164,7 @@ struct Mean {
 /// Of the whole picture, by so many points, each with the next of the light that lamps threw.
 Mean seen(const Stage& stage, std::uint32_t many = 1 << 14, std::uint32_t ways = 1) {
   Vec all, squares, display;
+  if (sparing) many = std::min(many, 16 * sparing);
   for (std::uint32_t k = 0; k < many; ++k) {
     const Point point(11 + k % 16, k / 16);
     const Pair p = point.pair(0);

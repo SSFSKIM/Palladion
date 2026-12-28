@@ -21,16 +21,23 @@ graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
 /// The one beside a pipeline of an opaque raster, for the draws with holes (PreparedView::cut).
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc);
+/// Of pipeline()'s: the same for draws whose faces the pass leaves out (Pipelines::facing).
+gpu::RenderPipelineDesc facing(gpu::RenderPipelineDesc);
 /// Of see-through surfaces over an opaque raster whose depth is attached and kept: what lies clearly behind it is not shaded.
 gpu::RenderPipelineDesc over_opaque(gpu::RenderPipelineDesc);
 /// That depth as the attachment of a build of see-through surfaces, on Vulkan: of each such pass, glass_step's too, the same use,
 /// which its shader reads as well.
 inline constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = false};
 /// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
-struct Pipelines {
-  gpu::Pipeline *whole, *cut, *images;
-  /// touching() of the three, or none: where several things are drawn, all is drawn once more with them.
-  gpu::Pipeline *again = nullptr, *again_cut = nullptr, *again_images = nullptr;
+struct Faces {
+  gpu::Pipeline *whole = nullptr, *cut = nullptr, *images = nullptr;
+  // Of draws whose faces the pass leaves out (PassEncoder::cull), so that no fragment asks which it is of: a GPU that finds
+  // the nearest surface before it shades can do so only where no fragment is discarded. Null: the fragments ask.
+  gpu::Pipeline *facing = nullptr, *facing_images = nullptr;
+};
+/// And touching() of them, or none: where several things are drawn, all is drawn once more with them.
+struct Pipelines : Faces {
+  Faces again{};
 };
 /// The same over what it has drawn itself: of surfaces that touch (tier1_depth.slang), the last that is drawn stays. The
 /// depth is that of the nearest still, so that what touches is told from there and no row of things that each touch the next

@@ -7,7 +7,7 @@
 // `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold, and of a cut face
 // (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space, and then
 // the light that its body is said to send inside; else 0. `moved`: movedWord's, or 0.
-MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved) {
+MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved, out float3 ownNormal) {
     const Placed place = placeOf(v, chunk);
     const Corners t = cornersOf(v, s.triangle, chunk, place);
     float3 wx, wy, w = sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy);
@@ -19,19 +19,25 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     at.front = t.front != place.mirrored;
     const float side = at.front ? 1.0 : -1.0;
     at.flatNormal = s.flat;
-    const float3 n = place.normal(t.normal(w)) * side;
+    ownNormal = t.normal(w);
+    const float3 n = place.normal(ownNormal) * side;
     const float size = max(length(n), 1e-30);
     at.normal = onto ? s.normal : n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
+    readMesh(at, of, t, place, w, wx, wy, reads);
+    return at;
+}
+// What the material reads of the mesh, at the corners' shares `w`; `wx` and `wy`: how these change to the next pixels.
+void readMesh(inout MaterialPoint at, ImageHead* of, Corners t, Placed place, float3 w, float3 wx, float3 wy, uint reads) {
     if (of->bits != 0u) {  // its triangles are too thin to tell a place by
         let rows = (uint*)of + of->bits;
         [ForceUnroll] for (uint r = 0u; r < 3u; ++r)
             at.own[r] = dot(float4(asfloat(rows[4u * r]), asfloat(rows[4u * r + 1u]), asfloat(rows[4u * r + 2u]), asfloat(rows[4u * r + 3u])), float4(at.position, 1.0));
         at.color = 1.0;
-        return at;
+        return;
     }
-    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return;
     const ImageHead head = *of;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
@@ -42,11 +48,15 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     }
     if ((reads & kReadsColor) != 0u) {
         uint* colours = head.skin + head.color;
-        at.color = cornerColour(colours, t.at.x) * w.x + cornerColour(colours, t.at.y) * w.y + cornerColour(colours, t.at.z) * w.z;
+        const float4 a = cornerColour(colours, t.at.x), b = cornerColour(colours, t.at.y), c = cornerColour(colours, t.at.z);
+        at.color = a * w.x + b * w.y + c * w.z;
+        at.colorX = (b - a) * wx.y + (c - a) * wx.z, at.colorY = (b - a) * wy.y + (c - a) * wy.z;
     }
     if ((reads & kReadsValue) != 0u) {
         uint* values = t.vertices + head.value;
-        at.value = dot(w, float3(asfloat(values[t.at.x]), asfloat(values[t.at.y]), asfloat(values[t.at.z])));
+        const float3 v = asfloat(uint3(values[t.at.x], values[t.at.y], values[t.at.z]));
+        at.value = dot(w, v);
+        at.valueX = (v.y - v.x) * wx.y + (v.z - v.x) * wx.z, at.valueY = (v.y - v.x) * wy.y + (v.z - v.x) * wy.z;
     }
     if ((reads & kReadsUv) != 0u) {
         float4 a;
@@ -58,5 +68,8 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
         const float3 along = place.way(on);
         if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), a.w * place.side);
     }
-    return at;
+}
+MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved) {
+    float3 unused;
+    return pointOf(v, chunk, of, s, position, p, reads, moved, unused);
 }

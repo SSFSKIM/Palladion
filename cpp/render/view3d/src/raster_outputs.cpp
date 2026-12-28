@@ -6,6 +6,7 @@
 
 #include "id_step.h"
 #include "images_step.h"
+#include "lit_step.h"
 #include "palladion/render/loop/fused_pass.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/view3d/raster_step.h"
@@ -71,7 +72,6 @@ void shade(FusedForm& f, FusedOutput o) {
       return in;
     }, fused::Backdrop::Shaded);
   };
-  if (loop::linear(o)) f.exec.judge = loop::judge_row_cells;
 }
 
 void take_colours(FusedForm& f, FusedOutput o) {
@@ -79,9 +79,10 @@ void take_colours(FusedForm& f, FusedOutput o) {
   enum Pass : std::uint32_t { Raster, Compose };
   const auto kernel = fused::raster_module(o);
   f.exec.modules = {shaders::view_opaque(), kernel};
-  const auto view = raster_step::pipeline(f.id + ".view"), cut = raster_step::cut(view);
-  f.exec.pipelines = {view, cut, raster_step::touching(view), raster_step::touching(cut)};
+  const auto view = raster_step::pipeline(f.id + ".view"), cut = raster_step::cut(view), facing = raster_step::facing(view);
+  f.exec.pipelines = {view, cut, facing, raster_step::touching(view), raster_step::touching(cut), raster_step::touching(facing)};
   for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
+  images_step::with_lamps(f.exec);
   images_step::with_images(f.exec);
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
@@ -91,11 +92,12 @@ void take_colours(FusedForm& f, FusedOutput o) {
     g.passes = {raster_step::pass(pc.device_class, nodes.front()),
                 fused::pass(o, pc.device_class, step::raster_uses(kTables, SlotRef::own(raster_step::kColor), nodes[kComposite], kComposite), kOutput)};
     g.passes[Compose].name = id;
+    fused::tell_rows(o, g);
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
-    if (c.template_index == Raster) raster_step::record(c, images_step::of_draws(c.pipelines, 0, 1, 2));
-    else fused::record(o, c, 4, step::raster_inputs);
+    if (c.template_index == Raster) raster_step::record(c, images_step::of_draws(c.pipelines, lit_step::whole(*regions::FrameContext::from(c.frame).producers.view), 0, 1, 2, 3, 5));
+    else fused::record(o, c, 6, step::raster_inputs);
   };
 }
 
@@ -117,6 +119,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   const bool shaded = id_step::shades(cls);
   if (shaded) shade(f, o);
   else take_colours(f, o);
+  if (loop::linear(o) || loop::planar(o)) f.exec.judge = loop::judge_row_cells;
   f.exec.fits = [o](const FitContext& c) {
     // A group that shades its square has no pixel before it, which chroma at the top left reads: the chain draws those.
     if (linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
@@ -133,7 +136,8 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
     if (!s.error.empty()) return s;
     s.slots.push_back(composite.slots.at(0) + fused::block_bytes(o, c.frame));
-    if (loop::linear(o)) s.slots.push_back(loop::row_cells_bytes(fused::cells(fused::Backdrop::Shaded), c.width, c.height));
+    if (const auto* of = fused::cells(o, shaded ? fused::Backdrop::Shaded : fused::Backdrop::Read))
+      s.slots.push_back(loop::row_cells_bytes(*of, c.width, c.height));
     s.counts = counts(o, c.frame, c.width, c.height);
     return s;
   };

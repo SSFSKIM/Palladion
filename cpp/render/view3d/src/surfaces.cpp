@@ -143,7 +143,7 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers: {
-      const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1], c.pipelines[4], c.pipelines[5], c.pipelines[4]};
+      const raster_step::Pipelines pipelines{{c.pipelines[1], c.pipelines[3], c.pipelines[1]}, {c.pipelines[4], c.pipelines[5], c.pipelines[4]}};
       if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[6]);
       if (given(*c.nodes.front(), of == Of::Front)) {
         const auto over = c.pipelines.first(own).last(5);

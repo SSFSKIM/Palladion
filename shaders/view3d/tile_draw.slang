@@ -12,7 +12,6 @@
 // that Slang writes (everything beneath is [ForceInline]; PER_PIXEL in corners.slang), and the entry flattens it.
 // cpp/render/view3d/tests/tile_rate.py checks it.
 #define PER_PIXEL [ForceInline]
-#define VIEW_WHOLE_LAMPS
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"
@@ -21,7 +20,13 @@ OPAQUE
 
 uint4 header(OpaqueOut c) { return uint4(packHalf2(c.color.r, c.color.g), f2h(c.color.b) | c.draw << 16, 0u, 0u); }
 [shader("fragment")]
-uint4 fsTileSolid(VSOut i, bool front : SV_IsFrontFace) : SV_Target0 { return header(opaque<kLightsDynamic>(i, front)); }
+uint4 fsTileSolid(VSOut i, bool front : SV_IsFrontFace) : SV_Target0 {
+    if (culled(i.faces, front)) discard;
+    return header(opaque<kLightsDynamic>(i, front));
+}
+// Of draws whose faces the pass leaves out: without a discard the GPU shades no surface that another one hides.
+[shader("fragment")]
+uint4 fsTileSolidFacing(VSOut i, bool front : SV_IsFrontFace) : SV_Target0 { return header(opaque<kLightsDynamic>(i, front)); }
 struct SolidCut {
     uint4 header : SV_Target0;
     uint cover : SV_Coverage;
@@ -29,7 +34,7 @@ struct SolidCut {
 [shader("fragment")]
 SolidCut fsTileSolidCut(VSOut i, bool front : SV_IsFrontFace) {
     SolidCut o;
-    o.cover = coverAt(i.triangle, i.pos);
+    o.cover = culled(i.faces, front) ? 0u : coverAt(i.triangle, i.pos);
     if (o.cover == 0u) discard;
     o.header = header(opaque<kLightsDynamic>(i, front));
     return o;

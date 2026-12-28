@@ -16,6 +16,8 @@ void with_images(graph::Executable&, std::span<const std::array<std::shared_ptr<
 /// The same with the modules that ask the air, where there is one, and after those each once more for air with bodies in it;
 /// before with_images.
 void with_air(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
+/// The same with the modules that draw whole_lamps.slang's lamps, where there is one; before with_images.
+void with_lamps(graph::Executable&);
 /// Without what with_images added of this library's.
 void without_images(graph::Executable&);
 
@@ -26,5 +28,8 @@ Pipelines of_frame(const graph::RecordContext&, bool images);
 /// second after it.
 raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut, std::size_t again = 0);
 inline raster_step::Pipelines of_draws(Pipelines all, std::size_t whole) { return of_draws(all, whole, whole); }
+/// The same after with_lamps, for a frame with lamps such as those or without; and the pipeline of draws whose faces the pass
+/// leaves out, with touching() of that at `again_facing`.
+raster_step::Pipelines of_draws(Pipelines all, bool lamps, std::size_t whole, std::size_t cut, std::size_t facing, std::size_t again = 0, std::size_t again_facing = 0);
 
 }  // namespace palladion::render::view3d::images_step

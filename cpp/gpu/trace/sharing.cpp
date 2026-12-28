@@ -2,6 +2,7 @@
 #include "sharing.h"
 
 #include <algorithm>
+#include <bit>
 #include <vector>
 
 namespace palladion::gpu::trace {
@@ -44,32 +45,49 @@ SharingVerdict judgeSharing(const detail::Placed& r, const std::function<uint64_
     }
     std::sort(spans.begin(), spans.end(), [](const Span& a, const Span& b) { return a.buffer != b.buffer ? a.buffer < b.buffer : a.begin < b.begin; });
 
-    // What stands before each pass, and which encoder it is in: on Metal a dependency reaches its own encoder alone.
-    std::vector<std::vector<Barrier>> before;
-    std::vector<uint32_t> encoder;
+    // The passes before which a dependency stands, in their order: by whether it is one within an encoder, whether it waits for what
+    // was written too, the stage it waits for and the one that waits. Not the answers for every two passes: a frame of the views has
+    // thousands, so that those are gigabytes.
+    std::vector<std::vector<uint32_t>> stands;
+    const auto among = [](bool within, bool wrote, uint32_t from, uint32_t to) {
+        return ((within * 2u + wrote) * 32 + uint32_t(std::countr_zero(from))) * 32 + uint32_t(std::countr_zero(to));
+    };
+    std::vector<uint32_t> encoder, begins;  // each pass's encoder, and the first pass of that
     const auto lower = [&] {
         const std::vector<detail::Seed> none(g.slots.size());
+        stands.resize(4 * 32 * 32);
         uint32_t at = 0;
         for (uint32_t p = 0; p < g.passes.size(); ++p) {
             std::vector<Command> out;
             detail::lowerPass(out, r.derived, p, r.sync, r.mutation, none);
-            before.emplace_back();
             for (const Command& c : out) {
                 if (c.kind == Command::BeginEncoder) ++at;
-                if (c.kind == Command::Barrier) before.back().push_back(c.barrier);
+                if (c.kind != Command::Barrier) continue;
+                const Barrier& x = c.barrier;
+                for (uint32_t from = x.dep.srcStages; from; from &= from - 1)
+                    for (uint32_t to = x.dep.dstStages; to; to &= to - 1)
+                        for (const bool wrote : {false, true}) {
+                            if (wrote && !(x.dep.srcAccess & detail::kAccWrites)) continue;
+                            auto& list = stands[among(!vulkan && x.kind == Barrier::Encoder, wrote, from, to)];
+                            if (list.empty() || list.back() != p) list.push_back(p);
+                        }
             }
+            begins.push_back(p && encoder.back() == at ? begins.back() : p);
             encoder.push_back(at);
         }
     };
-    const auto waits = [&](const PassUse& a, const PassUse& b, uint32_t from, uint32_t to) {
-        for (uint32_t p = a.pass + 1; p <= b.pass; ++p) {
-            if (!vulkan && encoder[p] != encoder[b.pass]) continue;
-            for (const Barrier& x : before[p]) {
-                if (!vulkan && (x.kind == Barrier::Encoder) != (encoder[a.pass] == encoder[b.pass])) continue;
-                if ((x.dep.srcStages & from) && (x.dep.dstStages & to) && (!a.writes || (x.dep.srcAccess & detail::kAccWrites))) return true;
-            }
+    // Which stages of a pass wait for stage `from` of an earlier one: by the dependencies that stand after the earlier up to before
+    // the later, on Metal, where one reaches its own encoder alone, those in the later's, of the kind that reaches it from where the
+    // earlier is.
+    const auto waits = [&](const PassUse& a, const PassUse& b, uint32_t from) {
+        const uint32_t first = vulkan ? a.pass + 1 : std::max(a.pass + 1, begins[b.pass]);
+        uint32_t met = 0;
+        for (uint32_t to = b.stages; to; to &= to - 1) {
+            const auto& list = stands[among(!vulkan && encoder[a.pass] == encoder[b.pass], a.writes, from, to)];
+            const auto next = std::ranges::lower_bound(list, first);
+            if (next != list.end() && *next <= b.pass) met |= to & -to;
         }
-        return false;
+        return met;
     };
     const auto name = [&](uint32_t s) { return "slot " + std::to_string(s) + " (key " + std::to_string(g.slots[s].key) + ")"; };
 
@@ -89,17 +107,16 @@ SharingVerdict judgeSharing(const detail::Placed& r, const std::function<uint64_
                 v.fault = both + ", and the later, a texture, does not begin in its first pass's dependency";
                 return v;
             }
-            if (before.empty()) lower();
+            if (stands.empty()) lower();
             for (const PassUse& x : uses[a])
                 for (const PassUse& y : uses[b]) {
                     if (!x.writes && !y.writes) continue;
                     for (uint32_t from = x.stages; from; from &= from - 1)
-                        for (uint32_t to = y.stages; to; to &= to - 1)
-                            if (!waits(x, y, from & -from, to & -to)) {
-                                v.fault = both + ", and pass " + std::to_string(y.pass) + " of the later does not wait for pass " + std::to_string(x.pass) +
-                                          " of the earlier (stages " + std::to_string(to & -to) + " and " + std::to_string(from & -from) + ")";
-                                return v;
-                            }
+                        if (const uint32_t to = y.stages & ~waits(x, y, from)) {
+                            v.fault = both + ", and pass " + std::to_string(y.pass) + " of the later does not wait for pass " + std::to_string(x.pass) +
+                                      " of the earlier (stages " + std::to_string(to & -to) + " and " + std::to_string(from & -from) + ")";
+                            return v;
+                        }
                 }
         }
     return v;

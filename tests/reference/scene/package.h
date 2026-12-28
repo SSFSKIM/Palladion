@@ -55,7 +55,7 @@ struct Choices {
   const Clips* clips = nullptr;
   std::optional<double> fill_reach;  // metres; without it the package's, or 1.2
   bool fill_whole = false;  // Fill::whole
-  Fill::Rule fill_rule = Fill::Rule::Second;
+  Fill::Rule fill_rule = Fill::Rule::Third;
   int mirror_steps = 0;     // World::steps
   Primaries primaries = Primaries::Rec2020;  // World::primaries
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on

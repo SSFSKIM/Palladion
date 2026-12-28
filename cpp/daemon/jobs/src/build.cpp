@@ -657,6 +657,7 @@ std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std
     }
     e.size = b->size();
     if (b->role()) e.role = b->role()->str();
+    if (b->name()) e.name = b->name()->str();
     if (!root.empty()) {
       std::error_code ec;
       const std::filesystem::path p = blob_path(root, e.id);
@@ -817,7 +818,7 @@ std::shared_ptr<const ir::Blobs> blobs_at(const std::filesystem::path& root) { r
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d) {
   bool ok = true;
   for (const BlobEntry& e : list_blobs(build.view(), root)) {
-    const std::string what = e.id + (e.role.empty() ? "" : " (" + e.role + ")");
+    const std::string what = e.id + (e.role.empty() ? "" : " (" + e.role + (e.name.empty() ? "" : " \"" + e.name + "\"") + ")");
     if (root.empty()) {
       d.add(ir::code("LOCK_BLOB_MISSING"), "the package names blob " + what +
                                                  " and the build was given no blob root: the client sends one "
@@ -833,7 +834,7 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
                                                 " bytes in the store at " + root.string() + ", and the package says " +
                                                 std::to_string(e.size));
       ok = false;
-    } else if (e.role == "shape" || e.role == "field") {
+    } else if (e.role == "shape" || e.role == "field" || e.role == "picture") {
       // A film may name some ten thousand of these and 100 GB: each is hashed when a frame first reads it (blobs_at).
     } else {
       // C6-D8: the daemon checks every named blob's digest when it closes the package, so a
@@ -891,7 +892,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
   const std::shared_ptr<const ir::Blobs> blobs = options.blob_root.empty() ? nullptr : blobs_at(options.blob_root);
   const auto says = shaders.says();
-  if (!timed("light", [&] { return ir::light_stage(*build, d, {options.threads, blobs.get(), options.kept_light, says.get()}); })) return std::nullopt;
+  if (!timed("light", [&] { return ir::light_stage(*build, d, {options.threads, blobs.get(), options.kept_light, says.get(), shaders.answers()}); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
   std::optional<ir::BuiltPackage> built = timed("finish", [&] { return build->finish(d); });
