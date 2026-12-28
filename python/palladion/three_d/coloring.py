@@ -352,7 +352,7 @@ class SurfaceHandle(Deep, SpaceHandle):
         self._set_through_spread(value)
 
     def _through_spread(self):
-        return self.node._spread_said
+        return self.node.spread_said
 
     def _set_through_spread(self, value) -> None:
         self._free("translucent_spread")

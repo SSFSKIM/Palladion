@@ -322,7 +322,7 @@ def spread(node, what: str, value) -> None:
         node.replace_stated_properties({k: v for k, v in node.stated_properties().items() if k not in ("translucent_straight", "translucent_roughness")})
     else:
         node.translucent_straight, node.translucent_roughness = spread_of(what, value)
-    node._spread_said = value
+    node.spread_said = value
 
 
 def tidy(node) -> None:

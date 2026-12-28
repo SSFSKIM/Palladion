@@ -113,7 +113,7 @@ def test_how_widely_it_scatters_is_animated():
     scene.add(pane)
     scene.play(pane.animate.set(translucent_spread="frosted glass"))
     whole = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
-    assert {whole.Tracks(i).Property() for i in range(whole.TracksLength())} == {fb.PropertyId.TranslucentRoughness}
+    assert {whole.Tracks(i).Property() for i in range(whole.TracksLength())} == {fb.PropertyId.TranslucentStraight, fb.PropertyId.TranslucentRoughness}
     assert pane.translucent_spread == "frosted glass"
 
 
