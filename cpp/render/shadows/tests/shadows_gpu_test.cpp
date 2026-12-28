@@ -1013,7 +1013,6 @@ TEST(ShadowsGpu, ManyLampsGiveWhatManyRaysFind) {
 // The same where twenty more stand below the floor, and every surface is a painted one that names none of them: they give it
 // nothing, and take no rays of those that do.
 TEST(ShadowsGpu, LampsBehindAPaintedSurfaceTakeNoRaysOfOthers) {
-  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360, w.ask->exact = 64;
