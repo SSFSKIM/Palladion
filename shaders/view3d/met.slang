@@ -9,7 +9,7 @@
 //   MET_THINGS   from there, three words a draw: the number of its first triangle (shade.slang), or 0 and where, from these words'
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
-//   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows, and last of the frame's table of forms. Then a copy met has its own colour, metalness, roughness and
+//   MET_ROWS     the addresses of the looks, the table of forms, then field layouts. A copy has its own colour, metalness, roughness and
 //                glow, by the OwnLook that comes after its Chunk; without it all have the draw's
 #pragma once
 #include "../rays/let_by.slang"
@@ -23,8 +23,39 @@ struct Hit {
     uint draw, triangle; // the triangle by its place in the draw
     float2 corner;
     float3x4 placed;     // the thing, from its mesh to the scene
-    uint instance;       // of the structure's
+    uint instance;       // of a copied draw: its row
 };
+struct OwnLook {
+    uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
+    uint work;          // which of the products has the values; ~0: every copy has the draw's look
+    uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
+    uint formWords;     // from one form of its mesh to the next, in words; 0: there is one
+    uint forms, table;  // where in the frame's table of forms its rows' begin; and which of the products that is
+};
+// A logical layer names the same copy whether the table's rows are instances or ranges of primitives.
+// Return the word (counted from one) of the field layout in MET_ROWS, or 0 on the ordinary path.
+uint unpackCopy(uint draw, inout uint instance, inout uint triangle) {
+    uint* things = MET_WORDS + MET_THINGS;
+    if (things[3u * draw] != 0u) return 0u;
+    uint* of = things + things[3u * draw + 1u];
+    Chunk* chunk = (Chunk*)of;
+    if (chunk->place == 0u) {
+        OwnLook* look = (OwnLook*)(of + 8u);
+        instance = (instance - look->first) % look->rows;
+        return 0u;
+    }
+    instance = triangle / chunk->triangles;
+    triangle %= chunk->triangles;
+    return chunk->place;
+}
+void locateCopy(inout Hit h) {
+    const uint field = unpackCopy(h.draw, h.instance, h.triangle);
+    if (field == 0u) return;
+    float4* m = (float4*)MET_ROWS[field - 1u] + 3u * h.instance;
+    const float3x4 space = h.placed;
+    [ForceUnroll] for (uint r = 0; r < 3; ++r)
+        h.placed[r] = space[r].x * m[0] + space[r].y * m[1] + space[r].z * m[2] + float4(0.0, 0.0, 0.0, space[r].w);
+}
 #ifdef GLASS
 // `way`: the ray's in the mesh's space, of one that sees; 0 of one that asks for light (let_by.slang).
 uint takes(uint draw, uint triangle, float2 corner, float3 at, float3 way, float3x4 placed, float wide) {
@@ -67,6 +98,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
             uint* things = MET_WORDS + MET_THINGS;
             o.draw = things[things[3u * o.draw + 2u] + geometry - 1u];
         }
+        locateCopy(o);
     }
 #ifdef GLASS
     if (some) {  // what the layers before it take, in whole numbers, whose sums are the same in any order
@@ -86,19 +118,11 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     return o;
 }
 
-struct OwnLook {
-    uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
-    uint work;          // which of the products has the values; ~0: every copy has the draw's look
-    uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
-    uint formWords;     // from one form of its mesh to the next, in words; 0: there is one
-    uint forms, table;  // where in the frame's table of forms its rows' begin; and which of the products that is
-};
 #ifdef MET_ROWS
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
 // As copies.slang makes a copy's look for the raster, and lookOf takes it.
-void wearOwn(inout Look d, OwnLook* o, uint instance) {
+void wearOwn(inout Look d, OwnLook* o, uint row) {
     if (o->work == ~0u) return;
-    const uint row = (instance - o->first) % o->rows;
     float* values = (float*)MET_ROWS[o->work];
     const bool lit = (d.meta.x & LOOK_SHOWN) == 0u;
     if (o->own[0] != ~0u) {
@@ -135,7 +159,7 @@ Chunk chunkOfHit(Hit h) {
     Chunk chunk = *(Chunk*)(things + things[3u * h.draw + 1u]);
 #ifdef MET_ROWS
     const OwnLook own = *(OwnLook*)(things + things[3u * h.draw + 1u] + 8u);
-    if (own.formWords != 0u) chunk.points = own.formWords * (((uint*)MET_ROWS[own.table])[own.forms + (h.instance - own.first) % own.rows] & 0x0FFFFFFFu);
+    if (own.formWords != 0u) chunk.points = own.formWords * (((uint*)MET_ROWS[own.table])[own.forms + h.instance] & 0x0FFFFFFFu);
 #endif
     return chunk;
 }

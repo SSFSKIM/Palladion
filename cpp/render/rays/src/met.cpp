@@ -30,6 +30,21 @@ std::vector<std::shared_ptr<const eval::RowWork>> looks_of(const scene::Scene3& 
   return out;
 }
 
+// A layout's node is named both by the layout and by the rows it reads. Several draws can share both.
+struct Fields {
+  std::vector<const Field*> layouts;
+  std::map<U, U> which;
+  explicit Fields(const Casters& scene) {
+    std::map<std::pair<ir::Hash, ir::Hash>, U> seen;
+    for (const auto& p : scene.parts)
+      if (const auto& f = p.field) {
+        const auto [at, fresh] = seen.try_emplace(std::pair{f->layout, f->rows}, U(layouts.size()));
+        if (fresh) layouts.push_back(f.get());
+        which.emplace(p.draw, at->second);
+      }
+  }
+};
+
 }  // namespace
 
 std::size_t bytes(const view3d::FrameData& view) {  // no draw is after two others
@@ -55,17 +70,25 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
       std::memcpy(out.data() + from, &of, sizeof of);
     };
     const auto works = looks_of(s);
+    const Fields fields(scene);
+    const U layouts = U(works.size()) + U(!shapes::forms_table(s).empty());
     for (const auto& copied : view3d::Copies::of_frame(frame, view).draws) {
       auto chunk = copied.draw.chunk;
       const auto& list = *view.view3d.list;
       chunk.looks = (U(std::ranges::upper_bound(list.runs, chunk.draw) - list.runs.begin()) - 1) << view3d::abi::kRunFrom | list.flags[chunk.draw];
       out.at(3 * std::size_t(chunk.draw) + 1) = U(out.size());
-      put(chunk);
       OwnLook own;
       const scene::Copied& as = *s.draw(chunk.draw).copied;
       const auto at = std::ranges::find(scene.copies, chunk.draw, [](const CopiesOf& c) { return c.index & 0xffffff; });
       if (at != scene.copies.end()) own.first = at->first, own.rows = at->rows;
-      if (as.looks && at != scene.copies.end()) {
+      const auto field = fields.which.find(chunk.draw);
+      // No raster place for a ray's chunk: use that word for the field's layout, counted from one.
+      if (field != fields.which.end()) {
+        chunk.place = layouts + field->second + 1;
+        own.rows = fields.layouts[field->second]->count;
+      }
+      put(chunk);
+      if (as.looks && (at != scene.copies.end() || field != fields.which.end())) {
         own.work = U(std::ranges::find(works, as.looks->hash, [](const auto& w) { return w->hash; }) - works.begin());
         const rows::Layout of = rows::layout_of(*as.looks);
         for (std::size_t k = 0; k < std::size(own.own); ++k)  // a ray asks no row for its opacity, the fifth
@@ -80,10 +103,13 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
   return out;
 }
 
-std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::Scene3& s) {
+std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const Casters& scene) {
+  const auto& s = *scene.description->scene3;
   std::vector<graph::Input> out;
   for (const auto& w : looks_of(s)) out.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
   for (const graph::Input& i : graph::forms_table(b, s)) out.push_back(i);
+  const Fields fields(scene);
+  for (const Field* f : fields.layouts) out.push_back(graph::Input::of(add_layout(b, *f)));
   return out;
 }
 

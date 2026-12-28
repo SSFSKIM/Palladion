@@ -105,6 +105,7 @@ float byLayer(Path path, uint step, uint instance, uint draw, uint triangle) {
 }
 bool meets(uint take, Path path, uint instance, uint draw, uint triangle, uint step) {
     if (take >= kTakesAll) return true;
+    unpackCopy(draw, instance, triangle);
     return take != 0u && byLayer(path, step, instance, draw, triangle) >= lets(take);
 }
 // Which draw a structure's part is of.
@@ -133,6 +134,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
     o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
     o.draw = drawOf(o.draw, q.CommittedGeometryIndex());
+    locateCopy(o);
     return o;
 }
 uint casterOf(uint first, uint geometry) {

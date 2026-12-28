@@ -530,7 +530,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const U steps = U(scene::scene3_steps(d));
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
-  const std::vector<Input> rows = rays::met::add_looks(b, *d.scene3);
+  const std::vector<Input> rows = rays::met::add_looks(b, *things.seen);
   schema::Look look = schema::Look::Film;
   for (const ir::Look& l : ir::kLooks)
     if (l.view_transform == ir::shown_by(view_transform, d.view->look)) look = l.id;
@@ -598,7 +598,7 @@ void register_traced(Registry& r) {
     i.kind = kLightSum, i.id = "traced.paths";
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm, shapes::kTableForm}, {kSumForm}}};
+    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm, shapes::kTableForm, rays::kFieldForm}, {kSumForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::traced(), shaders::traced_glass(), shaders::traced_sums(), shaders::traced_learn()};
     x.pipelines = {addresses};
