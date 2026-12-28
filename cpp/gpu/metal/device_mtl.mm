@@ -71,6 +71,8 @@
 
 #import <CoreVideo/CVPixelBuffer.h>
 #import <IOSurface/IOSurfaceRef.h>
+#include <libproc.h>
+#include <unistd.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <objc/runtime.h>
@@ -440,7 +442,12 @@ public:
         return hold;
     }
     void observeDeviceEnds() override;
-    uint64_t measuredBytes() override { return device.currentAllocatedSize; }
+    uint64_t measuredBytes() override {
+        rusage_info_v4 u{};  // the process's footprint, which holds what the device allocated: said beside it
+        proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t*)&u);
+        measuredFootprint = u.ri_phys_footprint;
+        return device.currentAllocatedSize;
+    }
     void watchSystemMemory() override;
     std::vector<int64_t> observerLateness() const override {
         std::lock_guard<std::mutex> ll(lateM);

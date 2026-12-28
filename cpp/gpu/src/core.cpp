@@ -3337,7 +3337,7 @@ public:
         std::string t = "used";
         for (BudgetImpl* b : roots) t += " " + std::string(b->name()) + " " + std::to_string(b->used() >> 20) + "/" + std::to_string(b->limit() >> 20);
         t += " pool held " + std::to_string(frame_->pool.held >> 20) + " idle " + std::to_string(idle[2] >> 20) + " kept resident " + std::to_string(kept[0] >> 20) + " product " + std::to_string(kept[1] >> 20) + " staging " + std::to_string(kept[2] >> 20) +
-             " staging held " + std::to_string(stagingHeld_ >> 20) + " retired " + std::to_string(retired >> 20) + " level " + std::to_string(int(systemLevelLocked())) + " flight " + std::to_string(framesInFlight_) + " device " + std::to_string(backend_->measuredBytes() >> 20) + more;
+             " staging held " + std::to_string(stagingHeld_ >> 20) + " retired " + std::to_string(retired >> 20) + " level " + std::to_string(int(systemLevelLocked())) + " flight " + std::to_string(framesInFlight_) + " device " + std::to_string(backend_->measuredBytes() >> 20) + " footprint " + std::to_string(backend_->measuredFootprint >> 20) + more;
         memLog(what, t);
     }
     void becameIdle() {
