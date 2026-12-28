@@ -233,7 +233,7 @@ def near():
         def bend(a, b, c, x=x, y=y, z=z, k=k):
             far = X.sqrt((a - x) * (a - x) + (b - y) * (b - y) + (c - z) * (c - z) + 1e-6)              # along a frond, nearly
             lean = .30 * sways(a, b, .37 * k % 1, 1.0) * far * far
-            stir = .010 * far * wind(a, b) * X.sin(19 * t + 34 * a + 27 * b + 21 * c)
+            stir = .003 * far * wind(a, b) * X.sin(19 * t + 90 * a + 75 * b + 60 * c)      # small and close together, or a frond ripples as a cloth does
             return a + BLOWS[0] * lean, b + BLOWS[1] * lean, c - .35 * lean + stir
         out.append(fern if CALM else fern.bent_by(bend))
     return P.Group(*out)

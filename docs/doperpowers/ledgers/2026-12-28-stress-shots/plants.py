@@ -175,7 +175,7 @@ def _stems(o: Order, a: Axes):
     uv = np.stack(np.broadcast_arrays(u[None, None, :], (a.long[:, None] * s)[:, :, None]), -1)
     k, j = np.meshgrid(np.arange(K - 1), np.arange(q), indexing="ij")
     c = (k * (q + 1) + j).ravel()
-    f = np.concatenate([np.stack([c, c + 1, c + q + 2], 1), np.stack([c, c + q + 2, c + q + 1], 1)])
+    f = np.concatenate([np.stack([c, c + q + 2, c + 1], 1), np.stack([c, c + q + 1, c + q + 2], 1)])    # their fronts outwards
     return _many(pts.reshape(m, -1, 3), f, uv.reshape(m, -1, 2))
 
 
