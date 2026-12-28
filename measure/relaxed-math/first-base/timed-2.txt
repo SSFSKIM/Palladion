@@ -1,0 +1,152 @@
+1
+queue: its turn: starting
+unseen_hub_gear@2400-1080-8-72-master-final-passes0 modules of the arm in use: 42
+
+unseen_hub_gear@2400-1080-8-72-master: GPU ms, the sum of the nodes' medians: base 188.41 (1.000x), final 166.47 (1.132x)
+node (GPU ms, median frame)         base  final
+engine.lit3d.clear light            107   84.1
+engine.surfaces.drawn.addresses     38.4  39
+engine.composite.compose.0          35.7  35.9
+engine.finish.source3d.glow light   4.33  4.19
+engine.overlay2d.coverage2d.places  1.66  1.65
+engine.out.rgba8.grain              1.59  1.59
+classroom@102-1080-8-72-master-final-passes0 modules of the arm in use: 42
+
+classroom@102-1080-8-72-master: GPU ms, the sum of the nodes' medians: base 64.79 (1.000x), final 53.29 (1.216x)
+node (GPU ms, median frame)  base  final
+engine.lit3d.clear light     29.3  17.8
+engine.surfaces.addresses    20.3  20.4
+engine.composite.compose.0   14.9  14.8
+classroom@102-1080-1-96-preview-final-passes0 modules of the arm in use: 42
+
+classroom@102-1080-1-96-preview: GPU ms, the sum of the nodes' medians: base 8.32 (1.000x), final 6.88 (1.210x)
+node (GPU ms, median frame)        base  final
+engine.lit3d.clear light           3.65  2.21
+engine.surfaces.addresses          2.6   2.59
+engine.out.rgba8.loop.fused.rgba8  2.08  2.08
+unseen_hub_gear@2400-1080-1-96-master-final-passes0 modules of the arm in use: 42
+
+unseen_hub_gear@2400-1080-1-96-master: GPU ms, the sum of the nodes' medians: base 26.56 (1.000x), final 26.32 (1.009x)
+node (GPU ms, median frame)         base   final
+engine.lit3d.clear light            13.2   12.6
+engine.surfaces.drawn.addresses     4.77   4.82
+engine.finish.source3d.glow light   4.24   4.47
+engine.out.rgba8.grain              4.12   4.18
+engine.overlay2d.coverage2d.places  0.209  0.204
+classroom@102-2160-1-96-preview-final-passes0 modules of the arm in use: 42
+
+classroom@102-2160-1-96-preview: GPU ms, the sum of the nodes' medians: base 31.85 (1.000x), final 22.01 (1.448x)
+node (GPU ms, median frame)           base  final
+engine.lit3d.clear light              16.3  7.76
+engine.surfaces.addresses             9.27  7.73
+engine.out.rgba8.loop.fused.rgba8<0>  6.33  6.52
+unseen_hub_gear@2400-2160-1-96-master-final-passes0 modules of the arm in use: 42
+
+unseen_hub_gear@2400-2160-1-96-master: GPU ms, the sum of the nodes' medians: base 77.20 (1.000x), final 76.53 (1.009x)
+node (GPU ms, median frame)         base   final
+engine.lit3d.clear light            40.1   36.5
+engine.out.rgba8.grain              12.9   15.2
+engine.surfaces.drawn.addresses     12.3   12.9
+engine.finish.source3d.glow light   11.3   11.4
+engine.overlay2d.coverage2d.places  0.518  0.521
+street_lamps@100-1080-8-60-master-final-passes0 modules of the arm in use: 42
+
+street_lamps@100-1080-8-60-master: GPU ms, the sum of the nodes' medians: base 1396.93 (1.000x), final 1348.76 (1.036x)
+node (GPU ms, median frame)       base  final
+engine.lamp_shares.shadows.clear  1106  1115
+engine.lit3d.clear light          243   180
+engine.sky_light.sky_light.clear  21.5  24.3
+engine.surfaces.addresses         13.9  16.8
+engine.composite.compose.0        10.2  10.3
+unseen_reading_room@1500-1080-8-12-master-final-passes0 modules of the arm in use: 42
+
+unseen_reading_room@1500-1080-8-12-master: GPU ms, the sum of the nodes' medians: base 2480.44 (1.000x), final 1764.94 (1.405x)
+node (GPU ms, median frame)      base  final
+engine.lit3d.clear light         2395  1680
+engine.surfaces.drawn.addresses  60.6  60.1
+engine.composite.compose.0       21.6  21.9
+unseen_hub_gear@2400-2160-8-12-master-final-passes0 modules of the arm in use: 42
+
+unseen_hub_gear@2400-2160-8-12-master: GPU ms, the sum of the nodes' medians: base 563.06 (1.000x), final 500.78 (1.124x)
+node (GPU ms, median frame)         base  final
+engine.lit3d.clear light            321   257
+engine.composite.compose.0{0+632}   123   124
+engine.surfaces.drawn.addresses     98.3  100
+engine.finish.source3d.glow light   11.4  11.3
+engine.out.rgba8.grain              4.62  4.62
+engine.overlay2d.coverage2d.places  4.21  4.22
+classroom@102-2160-8-12-master-final-passes0 modules of the arm in use: 42
+
+classroom@102-2160-8-12-master: GPU ms, the sum of the nodes' medians: base 240.99 (1.000x), final 202.51 (1.190x)
+node (GPU ms, median frame)        base  final
+engine.lit3d.clear light           117   74.6
+engine.surfaces.addresses          65.5  65.8
+engine.composite.compose.0{0+632}  57.7  60.9
+engine.out.rgba8.rgba8             0.99  1.12
+unseen_reading_room@1500-1080-1-12-master-final-passes0 modules of the arm in use: 42
+
+unseen_reading_room@1500-1080-1-12-master: GPU ms, the sum of the nodes' medians: base 286.28 (1.000x), final 195.63 (1.463x)
+node (GPU ms, median frame)      base  final
+engine.lit3d.clear light         272   181
+engine.surfaces.drawn.addresses  7.36  7.5
+engine.out.rgba8.grain           5.91  5.98
+classroom@102-1080-1-96-preview-plain-final-passes0 modules of the arm in use: 8
+
+classroom@102-1080-1-96-preview-plain: GPU ms, the sum of the nodes' medians: base 4.87 (1.000x), final 3.85 (1.266x)
+node (GPU ms, median frame)  base  final
+engine.out.rgba8.opaque      4.87  3.85
+classroom@102-1080-8-72-preview-plain-final-passes0 modules of the arm in use: 8
+
+classroom@102-1080-8-72-preview-plain: GPU ms, the sum of the nodes' medians: base 44.86 (1.000x), final 42.23 (1.062x)
+node (GPU ms, median frame)  base  final
+engine.view3d.clear light    25.8  23.6
+engine.composite.compose.0   18.8  18.4
+engine.out.rgba8.rgba8       0.3   0.271
+
+unseen_hub_gear@2400-1080-8-72-master
+arm    fps   least  most  to base
+base   6.42  6.39   6.45  1
+final  7.48  7.34   7.63  1.17
+
+classroom@102-1080-8-72-master
+arm    fps   least  most  to base
+base   17.5  17.5   17.6  1
+final  20.4  18.6   22.3  1.16
+
+classroom@102-1080-1-96-preview
+arm    fps  least  most  to base
+base   148  146    150   1
+final  176  165    187   1.19
+
+unseen_hub_gear@2400-1080-1-96-master
+arm    fps   least  most  to base
+base   19.4  18.1   20.6  1
+final  27    25.3   28.8  1.4
+
+classroom@102-2160-1-96-preview
+arm    fps   least  most  to base
+base   39.9  38.7   41.2  1
+final  53.9  53     54.9  1.35
+
+unseen_hub_gear@2400-2160-1-96-master
+arm    fps   least  most  to base
+base   7.21  6.69   7.73  1
+final  9.49  9.11   9.87  1.32
+
+street_lamps@100-1080-8-60-master
+arm    fps    least  most   to base
+base   0.677  0.672  0.682  1
+final  0.707  0.697  0.717  1.04
+
+classroom@102-1080-1-96-preview-plain
+arm    fps  least  most  to base
+base   252  245    258   1
+final  256  256    256   1.02
+
+classroom@102-1080-8-72-preview-plain
+arm    fps   least  most  to base
+base   29.7  28.6   30.7  1
+final  30.2  27.5   32.9  1.02
+rates done
+timed 0
+queue: it used at most about 0.6 cores and 1.5 GB

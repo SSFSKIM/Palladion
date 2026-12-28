@@ -1,0 +1,197 @@
+{"name": "vertex_form", "steps": 1, "arm": "final", "frames": [41, 161, 271, 401, 490], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "vertex_form", "steps": 8, "arm": "final", "frames": [161, 401], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "camera_pixels", "steps": 1, "arm": "final", "frames": [14, 55, 93, 138, 169], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "camera_pixels", "steps": 8, "arm": "final", "frames": [55, 138], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "circle_area", "steps": 1, "arm": "final", "frames": [26, 102, 172, 254, 311], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "circle_area", "steps": 8, "arm": "final", "frames": [102, 254], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "expr_surface", "steps": 1, "arm": "final", "frames": [43, 167, 280, 415, 507], "pixels": 10368000, "changed": 5, "over1": 0, "most": 1, "hist": [10367995, 5], "worst": []}
+{"name": "expr_surface", "steps": 8, "arm": "final", "frames": [167, 415], "pixels": 4147200, "changed": 1, "over1": 0, "most": 1, "hist": [4147199, 1], "worst": []}
+{"name": "foundation_seams", "steps": 1, "arm": "final", "frames": [135, 525, 881, 1305, 1594], "pixels": 10368000, "changed": 20, "over1": 0, "most": 1, "hist": [10367980, 20], "worst": []}
+{"name": "foundation_seams", "steps": 8, "arm": "final", "frames": [525, 1305], "pixels": 4147200, "changed": 10, "over1": 0, "most": 1, "hist": [4147190, 10], "worst": []}
+{"name": "illustration", "steps": 1, "arm": "final", "frames": [28, 111, 187, 277, 338], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "illustration", "steps": 8, "arm": "final", "frames": [111, 277], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "raindrop", "steps": 1, "arm": "final", "frames": [144, 558, 936, 1386, 1692], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "raindrop", "steps": 8, "arm": "final", "frames": [558, 1386], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "physics", "steps": 1, "arm": "final", "frames": [88, 344, 577, 854, 1043], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "physics", "steps": 8, "arm": "final", "frames": [344, 854], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "gears", "steps": 1, "arm": "final", "frames": [128, 497, 835, 1236, 1509], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "gears", "steps": 8, "arm": "final", "frames": [497, 1236], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "worked", "steps": 1, "arm": "final", "frames": [144, 558, 936, 1386, 1692], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "worked", "steps": 8, "arm": "final", "frames": [558, 1386], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "recap", "steps": 1, "arm": "final", "frames": [115, 446, 748, 1108, 1352], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "recap", "steps": 8, "arm": "final", "frames": [446, 1108], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "four_shapes", "steps": 1, "arm": "final", "frames": [126, 491, 823, 1219, 1488], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "four_shapes", "steps": 8, "arm": "final", "frames": [491, 1219], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "cube_shell", "steps": 1, "arm": "final", "frames": [14, 55, 93, 138, 169], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "cube_shell", "steps": 8, "arm": "final", "frames": [55, 138], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unit_circle", "steps": 1, "arm": "final", "frames": [148, 574, 964, 1427, 1742], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unit_circle", "steps": 8, "arm": "final", "frames": [574, 1427], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "experiment", "steps": 1, "arm": "final", "frames": [97, 378, 634, 940, 1147], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "experiment", "steps": 8, "arm": "final", "frames": [378, 940], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "flask", "steps": 1, "arm": "final", "frames": [121, 471, 790, 1170, 1428], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "flask", "steps": 8, "arm": "final", "frames": [471, 1170], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "discs", "steps": 1, "arm": "final", "frames": [182, 706, 1185, 1755, 2143], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "discs", "steps": 8, "arm": "final", "frames": [706, 1755], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "formula", "steps": 1, "arm": "final", "frames": [199, 771, 1294, 1917, 2340], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "formula", "steps": 8, "arm": "final", "frames": [771, 1917], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "tetrahedron", "steps": 1, "arm": "final", "frames": [69, 270, 453, 671, 819], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "tetrahedron", "steps": 8, "arm": "final", "frames": [270, 671], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "linearity", "steps": 1, "arm": "final", "frames": [191, 742, 1244, 1843, 2250], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "linearity", "steps": 8, "arm": "final", "frames": [742, 1843], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "tangent", "steps": 1, "arm": "final", "frames": [192, 744, 1248, 1848, 2256], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "tangent", "steps": 8, "arm": "final", "frames": [744, 1848], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "mvt", "steps": 1, "arm": "final", "frames": [169, 655, 1099, 1628, 1988], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "mvt", "steps": 8, "arm": "final", "frames": [655, 1628], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "area_scale", "steps": 1, "arm": "final", "frames": [50, 193, 325, 481, 587], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "area_scale", "steps": 8, "arm": "final", "frames": [193, 481], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "volume", "steps": 1, "arm": "final", "frames": [88, 341, 573, 849, 1036], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "volume", "steps": 8, "arm": "final", "frames": [341, 849], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "row_swap", "steps": 1, "arm": "final", "frames": [112, 437, 734, 1087, 1327], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "row_swap", "steps": 8, "arm": "final", "frames": [437, 1087], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "projectile", "steps": 1, "arm": "final", "frames": [242, 937, 1573, 2329, 2843], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "projectile", "steps": 8, "arm": "final", "frames": [937, 2329], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "impulse", "steps": 1, "arm": "final", "frames": [217, 843, 1415, 2095, 2558], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "impulse", "steps": 8, "arm": "final", "frames": [843, 2095], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "squeeze", "steps": 1, "arm": "final", "frames": [154, 599, 1005, 1488, 1817], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "squeeze", "steps": 8, "arm": "final", "frames": [599, 1488], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "thin_film", "steps": 1, "arm": "final", "frames": [96, 374, 627, 929, 1134], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "thin_film", "steps": 8, "arm": "final", "frames": [374, 929], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "standing_wave", "steps": 1, "arm": "final", "frames": [121, 470, 789, 1168, 1426], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "standing_wave", "steps": 8, "arm": "final", "frames": [470, 1168], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "classroom", "steps": 1, "arm": "final", "frames": [24, 93, 156, 231, 282], "pixels": 10368000, "changed": 14, "over1": 0, "most": 1, "hist": [10367986, 14], "worst": []}
+{"name": "classroom", "steps": 8, "arm": "final", "frames": [93, 231], "pixels": 4147200, "changed": 6, "over1": 0, "most": 1, "hist": [4147194, 6], "worst": []}
+{"name": "recap_native", "steps": 1, "arm": "final", "frames": [115, 446, 748, 1108, 1352], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "recap_native", "steps": 8, "arm": "final", "frames": [446, 1108], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "area_scale_native", "steps": 1, "arm": "final", "frames": [50, 193, 325, 481, 587], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "area_scale_native", "steps": 8, "arm": "final", "frames": [193, 481], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "row_swap_native", "steps": 1, "arm": "final", "frames": [112, 437, 734, 1087, 1327], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "row_swap_native", "steps": 8, "arm": "final", "frames": [437, 1087], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "standing_wave_native", "steps": 1, "arm": "final", "frames": [121, 470, 789, 1168, 1426], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "standing_wave_native", "steps": 8, "arm": "final", "frames": [470, 1168], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "mvt_native", "steps": 1, "arm": "final", "frames": [169, 655, 1099, 1628, 1988], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "mvt_native", "steps": 8, "arm": "final", "frames": [655, 1628], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "tangent_native", "steps": 1, "arm": "final", "frames": [192, 744, 1248, 1848, 2256], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "tangent_native", "steps": 8, "arm": "final", "frames": [744, 1848], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "linearity_native", "steps": 1, "arm": "final", "frames": [191, 742, 1244, 1843, 2250], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "linearity_native", "steps": 8, "arm": "final", "frames": [742, 1843], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "tetrahedron_native", "steps": 1, "arm": "final", "frames": [69, 270, 453, 671, 819], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "tetrahedron_native", "steps": 8, "arm": "final", "frames": [270, 671], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "projectile_native", "steps": 1, "arm": "final", "frames": [242, 937, 1573, 2329, 2843], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "projectile_native", "steps": 8, "arm": "final", "frames": [937, 2329], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "birthday", "steps": 1, "arm": "final", "frames": [23, 89, 149, 221, 270], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "birthday", "steps": 8, "arm": "final", "frames": [89, 221], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "church_window", "steps": 1, "arm": "final", "frames": [19, 74, 124, 184, 225], "pixels": 10368000, "changed": 81, "over1": 0, "most": 1, "hist": [10367919, 81], "worst": []}
+{"name": "church_window", "steps": 8, "arm": "final", "frames": [74, 184], "pixels": 4147200, "changed": 35, "over1": 0, "most": 1, "hist": [4147165, 35], "worst": []}
+{"name": "diorama", "steps": 1, "arm": "final", "frames": [48, 186, 312, 462, 564], "pixels": 10368000, "changed": 54, "over1": 0, "most": 1, "hist": [10367946, 54], "worst": []}
+{"name": "diorama", "steps": 8, "arm": "final", "frames": [186, 462], "pixels": 4147200, "changed": 24, "over1": 0, "most": 1, "hist": [4147176, 24], "worst": []}
+{"name": "disc_method", "steps": 1, "arm": "final", "frames": [38, 148, 249, 369, 451], "pixels": 10368000, "changed": 5, "over1": 0, "most": 1, "hist": [10367995, 5], "worst": []}
+{"name": "disc_method", "steps": 8, "arm": "final", "frames": [148, 369], "pixels": 4147200, "changed": 6, "over1": 0, "most": 1, "hist": [4147194, 6], "worst": []}
+{"name": "found", "steps": 1, "arm": "final", "frames": [38, 148, 249, 369, 451], "pixels": 10368000, "changed": 868, "over1": 0, "most": 1, "hist": [10367132, 868], "worst": []}
+{"name": "found", "steps": 8, "arm": "final", "frames": [148, 369], "pixels": 4147200, "changed": 369, "over1": 0, "most": 1, "hist": [4146831, 369], "worst": []}
+{"name": "gearbox", "steps": 1, "arm": "final", "frames": [48, 186, 312, 462, 564], "pixels": 10368000, "changed": 351, "over1": 0, "most": 1, "hist": [10367649, 351], "worst": []}
+{"name": "gearbox", "steps": 8, "arm": "final", "frames": [186, 462], "pixels": 4147200, "changed": 150, "over1": 0, "most": 1, "hist": [4147050, 150], "worst": []}
+{"name": "growth", "steps": 1, "arm": "final", "frames": [24, 93, 156, 231, 282], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "growth", "steps": 8, "arm": "final", "frames": [93, 231], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "like_terms", "steps": 1, "arm": "final", "frames": [21, 83, 139, 207, 252], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "like_terms", "steps": 8, "arm": "final", "frames": [83, 207], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "line_pencil", "steps": 1, "arm": "final", "frames": [19, 74, 124, 184, 225], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "line_pencil", "steps": 8, "arm": "final", "frames": [74, 184], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "live_tangent", "steps": 1, "arm": "final", "frames": [16, 64, 107, 159, 194], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "live_tangent", "steps": 8, "arm": "final", "frames": [64, 159], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "matrix_slot", "steps": 1, "arm": "final", "frames": [17, 68, 114, 169, 206], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "matrix_slot", "steps": 8, "arm": "final", "frames": [68, 169], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "midpoint", "steps": 1, "arm": "final", "frames": [12, 49, 83, 123, 150], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "midpoint", "steps": 8, "arm": "final", "frames": [49, 123], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "noon", "steps": 1, "arm": "final", "frames": [38, 148, 249, 369, 451], "pixels": 10368000, "changed": 198, "over1": 0, "most": 1, "hist": [10367802, 198], "worst": []}
+{"name": "noon", "steps": 8, "arm": "final", "frames": [148, 369], "pixels": 4147200, "changed": 85, "over1": 0, "most": 1, "hist": [4147115, 85], "worst": []}
+{"name": "odd_sum", "steps": 1, "arm": "final", "frames": [14, 56, 95, 140, 172], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "odd_sum", "steps": 8, "arm": "final", "frames": [56, 140], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "one_stroke", "steps": 1, "arm": "final", "frames": [24, 93, 157, 233, 284], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "one_stroke", "steps": 8, "arm": "final", "frames": [93, 233], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "open_sea", "steps": 1, "arm": "final", "refused": "pld-sky-frames: position 0: scene frame 17: graph lowering failed: node 1 (package.field.half4), port 'texels': it arrives in form 'package.texel.half4.v1', and group 'package.field.half4' reads only package.texel.half2.v1\n"}
+{"name": "orbit", "steps": 1, "arm": "final", "frames": [20, 80, 134, 199, 243], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "orbit", "steps": 8, "arm": "final", "frames": [80, 199], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "plate", "steps": 1, "arm": "final", "refused": "pld-sky-frames: position 0: scene frame 21: graph lowering failed: node 1 (package.field.half2), port 'texels': it arrives in form 'package.texel.half2.v1', and group 'package.field.half2' reads only package.texel.half.v1\n"}
+{"name": "positive_test", "steps": 1, "arm": "final", "frames": [27, 105, 176, 261, 318], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "positive_test", "steps": 8, "arm": "final", "frames": [105, 261], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "print", "steps": 1, "arm": "final", "frames": [19, 74, 124, 184, 225], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "print", "steps": 8, "arm": "final", "frames": [74, 184], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "ranked_dice", "steps": 1, "arm": "final", "frames": [21, 84, 142, 210, 257], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "ranked_dice", "steps": 8, "arm": "final", "frames": [84, 210], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "relief", "steps": 1, "arm": "final", "frames": [24, 93, 156, 231, 282], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "relief", "steps": 8, "arm": "final", "frames": [93, 231], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "ripple", "steps": 1, "arm": "final", "frames": [48, 186, 312, 462, 564], "pixels": 10368000, "changed": 1725, "over1": 0, "most": 1, "hist": [10366275, 1725], "worst": []}
+{"name": "ripple", "steps": 8, "arm": "final", "frames": [186, 462], "pixels": 4147200, "changed": 665, "over1": 0, "most": 1, "hist": [4146535, 665], "worst": []}
+{"name": "routes", "steps": 1, "arm": "final", "frames": [25, 100, 168, 249, 304], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "routes", "steps": 8, "arm": "final", "frames": [100, 249], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "shear", "steps": 1, "arm": "final", "frames": [15, 61, 103, 153, 187], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "shear", "steps": 8, "arm": "final", "frames": [61, 153], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "street_lamps", "steps": 1, "arm": "final", "frames": [19, 74, 124, 184, 225], "pixels": 10368000, "changed": 618, "over1": 0, "most": 1, "hist": [10367382, 618], "worst": []}
+{"name": "street_lamps", "steps": 8, "arm": "final", "frames": [74, 184], "pixels": 4147200, "changed": 281, "over1": 0, "most": 1, "hist": [4146919, 281], "worst": []}
+{"name": "tangent_zoom", "steps": 1, "arm": "final", "frames": [17, 66, 112, 166, 203], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "tangent_zoom", "steps": 8, "arm": "final", "frames": [66, 166], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "walking_skeleton", "steps": 1, "arm": "final", "frames": [4, 18, 31, 46, 56], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "walking_skeleton", "steps": 8, "arm": "final", "frames": [18, 46], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_accumulation", "steps": 1, "arm": "final", "frames": [254, 987, 1657, 2453, 2995], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_accumulation", "steps": 8, "arm": "final", "frames": [987, 2453], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_cats", "steps": 1, "arm": "final", "frames": [84, 325, 546, 808, 987], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_cats", "steps": 8, "arm": "final", "frames": [325, 808], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_container_port", "steps": 1, "arm": "final", "frames": [273, 1060, 1778, 2633, 3214], "pixels": 10368000, "changed": 11, "over1": 0, "most": 1, "hist": [10367989, 11], "worst": []}
+{"name": "unseen_container_port", "steps": 8, "arm": "final", "frames": [1060, 2633], "pixels": 4147200, "changed": 4, "over1": 0, "most": 1, "hist": [4147196, 4], "worst": []}
+{"name": "unseen_forces", "steps": 1, "arm": "final", "frames": [268, 1041, 1746, 2586, 3157], "pixels": 10368000, "changed": 30, "over1": 0, "most": 1, "hist": [10367970, 30], "worst": []}
+{"name": "unseen_forces", "steps": 8, "arm": "final", "frames": [1041, 2586], "pixels": 4147200, "changed": 12, "over1": 0, "most": 1, "hist": [4147188, 12], "worst": []}
+{"name": "unseen_fourier", "steps": 1, "arm": "final", "frames": [244, 947, 1589, 2353, 2873], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_fourier", "steps": 8, "arm": "final", "frames": [947, 2353], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_hub_gear", "steps": 1, "arm": "final", "frames": [260, 1009, 1694, 2508, 3062], "pixels": 10368000, "changed": 448, "over1": 0, "most": 1, "hist": [10367552, 448], "worst": []}
+{"name": "unseen_hub_gear", "steps": 8, "arm": "final", "frames": [1009, 2508], "pixels": 4147200, "changed": 12, "over1": 0, "most": 1, "hist": [4147188, 12], "worst": []}
+{"name": "unseen_ivt", "steps": 1, "arm": "final", "frames": [242, 939, 1575, 2333, 2848], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_ivt", "steps": 8, "arm": "final", "frames": [939, 2333], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_kirchhoff", "steps": 1, "arm": "final", "frames": [278, 1077, 1808, 2677, 3268], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_kirchhoff", "steps": 8, "arm": "final", "frames": [1077, 2677], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_orbits", "steps": 1, "arm": "final", "frames": [259, 1003, 1683, 2493, 3043], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_orbits", "steps": 8, "arm": "final", "frames": [1003, 2493], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_reading_room", "steps": 1, "arm": "final", "frames": [268, 1041, 1747, 2587, 3158], "pixels": 10368000, "changed": 3, "over1": 0, "most": 1, "hist": [10367997, 3], "worst": []}
+{"name": "unseen_reading_room", "steps": 8, "arm": "final", "frames": [1041, 2587], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_rotation", "steps": 1, "arm": "final", "frames": [236, 917, 1539, 2279, 2783], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_rotation", "steps": 8, "arm": "final", "frames": [917, 2279], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_saddle", "steps": 1, "arm": "final", "frames": [278, 1078, 1809, 2679, 3271], "pixels": 10368000, "changed": 9, "over1": 0, "most": 1, "hist": [10367991, 9], "worst": []}
+{"name": "unseen_saddle", "steps": 8, "arm": "final", "frames": [1078, 2679], "pixels": 4147200, "changed": 3, "over1": 0, "most": 1, "hist": [4147197, 3], "worst": []}
+{"name": "unseen_vector_spaces", "steps": 1, "arm": "final", "frames": [274, 1063, 1784, 2642, 3226], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_vector_spaces", "steps": 8, "arm": "final", "frames": [1063, 2642], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "again_container_port", "steps": 1, "arm": "final", "frames": [288, 1116, 1872, 2772, 3384], "pixels": 10368000, "changed": 298, "over1": 0, "most": 1, "hist": [10367702, 298], "worst": []}
+{"name": "again_container_port", "steps": 8, "arm": "final", "frames": [1116, 2772], "pixels": 4147200, "changed": 118, "over1": 0, "most": 1, "hist": [4147082, 118], "worst": []}
+{"name": "again_hub_gear", "steps": 1, "arm": "final", "frames": [268, 1041, 1747, 2587, 3158], "pixels": 10368000, "changed": 1462, "over1": 0, "most": 1, "hist": [10366538, 1462], "worst": []}
+{"name": "again_hub_gear", "steps": 8, "arm": "final", "frames": [1041, 2587], "pixels": 4147200, "changed": 609, "over1": 0, "most": 1, "hist": [4146591, 609], "worst": []}
+{"name": "again_reading_room", "steps": 1, "arm": "final", "frames": [249, 967, 1622, 2402, 2932], "pixels": 10368000, "changed": 829, "over1": 0, "most": 1, "hist": [10367171, 829], "worst": []}
+{"name": "again_reading_room", "steps": 8, "arm": "final", "frames": [967, 2402], "pixels": 4147200, "changed": 65, "over1": 0, "most": 1, "hist": [4147135, 65], "worst": []}
+{"name": "again_saddle", "steps": 1, "arm": "final", "frames": [249, 967, 1622, 2402, 2932], "pixels": 10368000, "changed": 65, "over1": 0, "most": 1, "hist": [10367935, 65], "worst": []}
+{"name": "again_saddle", "steps": 8, "arm": "final", "frames": [967, 2402], "pixels": 4147200, "changed": 15, "over1": 0, "most": 1, "hist": [4147185, 15], "worst": []}
+{"name": "unseen_1d_motion", "steps": 1, "arm": "final", "frames": [237, 918, 1540, 2281, 2785], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_1d_motion", "steps": 8, "arm": "final", "frames": [918, 2281], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_after_rain", "steps": 1, "arm": "final", "frames": [201, 781, 1310, 1940, 2368], "pixels": 10368000, "changed": 68, "over1": 0, "most": 1, "hist": [10367932, 68], "worst": []}
+{"name": "unseen_after_rain", "steps": 8, "arm": "final", "frames": [781, 1940], "pixels": 4147200, "changed": 30, "over1": 0, "most": 1, "hist": [4147170, 30], "worst": []}
+{"name": "unseen_asymptotes", "steps": 1, "arm": "final", "frames": [235, 911, 1528, 2263, 2763], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_asymptotes", "steps": 8, "arm": "final", "frames": [911, 2263], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_atom_spectra", "steps": 1, "arm": "final", "frames": [235, 911, 1528, 2263, 2763], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_atom_spectra", "steps": 8, "arm": "final", "frames": [911, 2263], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_before_play", "steps": 1, "arm": "final", "frames": [237, 918, 1541, 2282, 2786], "pixels": 10368000, "changed": 561, "over1": 0, "most": 1, "hist": [10367439, 561], "worst": []}
+{"name": "unseen_before_play", "steps": 8, "arm": "final", "frames": [918, 2282], "pixels": 4147200, "changed": 212, "over1": 0, "most": 1, "hist": [4146988, 212], "worst": []}
+{"name": "unseen_computing_limits", "steps": 1, "arm": "final", "frames": [254, 984, 1652, 2446, 2986], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_computing_limits", "steps": 8, "arm": "final", "frames": [984, 2446], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_down_landscape", "steps": 1, "arm": "final", "frames": [273, 1060, 1778, 2633, 3214], "pixels": 10368000, "changed": 55, "over1": 0, "most": 1, "hist": [10367945, 55], "worst": []}
+{"name": "unseen_down_landscape", "steps": 8, "arm": "final", "frames": [1060, 2633], "pixels": 4147200, "changed": 20, "over1": 0, "most": 1, "hist": [4147180, 20], "worst": []}
+{"name": "unseen_graphs", "steps": 1, "arm": "final", "frames": [260, 1009, 1692, 2506, 3059], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_graphs", "steps": 8, "arm": "final", "frames": [1009, 2506], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_lens_aperture", "steps": 1, "arm": "final", "frames": [201, 781, 1310, 1940, 2368], "pixels": 10368000, "changed": 372, "over1": 0, "most": 1, "hist": [10367628, 372], "worst": []}
+{"name": "unseen_lens_aperture", "steps": 8, "arm": "final", "frames": [781, 1940], "pixels": 4147200, "changed": 120, "over1": 0, "most": 1, "hist": [4147080, 120], "worst": []}
+{"name": "unseen_life_star", "steps": 1, "arm": "final", "refused": "pld-sky-frames: position 0: scene frame 78: LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop draws, with layers kept and without entity ids\n"}
+{"name": "unseen_molarity_representations", "steps": 1, "arm": "final", "frames": [250, 970, 1628, 2411, 2944], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_molarity_representations", "steps": 8, "arm": "final", "frames": [970, 2411], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_properties_k", "steps": 1, "arm": "final", "frames": [271, 1050, 1762, 2610, 3186], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_properties_k", "steps": 8, "arm": "final", "frames": [1050, 2610], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "unseen_riemann_sums", "steps": 1, "arm": "final", "frames": [259, 1006, 1687, 2499, 3051], "pixels": 10368000, "changed": 0, "over1": 0, "most": 0, "hist": [10368000, 0], "worst": []}
+{"name": "unseen_riemann_sums", "steps": 8, "arm": "final", "frames": [1006, 2499], "pixels": 4147200, "changed": 0, "over1": 0, "most": 0, "hist": [4147200, 0], "worst": []}
+{"name": "behind_the_tag", "steps": 1, "arm": "final", "frames": [19, 74, 124, 184, 225], "pixels": 10368000, "changed": 418, "over1": 0, "most": 1, "hist": [10367582, 418], "worst": []}
+{"name": "behind_the_tag", "steps": 8, "arm": "final", "frames": [74, 184], "pixels": 4147200, "changed": 115, "over1": 0, "most": 1, "hist": [4147085, 115], "worst": []}
+{"name": "caught_star", "steps": 1, "arm": "final", "frames": [19, 74, 124, 184, 225], "pixels": 10368000, "changed": 488, "over1": 0, "most": 1, "hist": [10367512, 488], "worst": []}
+{"name": "caught_star", "steps": 8, "arm": "final", "frames": [74, 184], "pixels": 4147200, "changed": 210, "over1": 0, "most": 1, "hist": [4146990, 210], "worst": []}
