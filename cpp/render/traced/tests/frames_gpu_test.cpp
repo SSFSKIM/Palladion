@@ -606,20 +606,29 @@ TEST(TracedFrames, AFieldBesideInstances) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   FramesAsk ask;
   ask.width = 160, ask.height = 90, ask.enough = {0, 128};
-  Pixels seen;
-  seen.keep(ask);
-  std::array<std::vector<std::uint8_t>, 2> pictures;
-  for (const bool travel : {true, false}) {
-    blades::Film film;
-    const auto scene = film.open({.mirror = true, .fill = false, .travel = travel, .perforated = true, .changes = true, .tinted = true});
-    ASSERT_TRUE(scene);
-    source::Brought brought = source::brought_by(scene);
-    brought.blobs = film.blobs;
-    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene, brought), {1}, ask);
-    ASSERT_EQ(made.failure, "");
-    pictures[travel] = seen.bytes;
+  // Paths refuse a mesh changing its shape within a shutter. At eight steps the bends are held, but
+  // which child a row shows changes during exposure.
+  for (const U steps : {1u, 8u}) {
+    ask.steps = steps, ask.angle = 360;
+    std::array<std::array<std::vector<std::uint8_t>, 2>, 2> pictures;
+    for (const bool travel : {true, false}) {
+      blades::Film film;
+      const auto scene = film.open({.sways = steps == 1, .mirror = true, .fill = false, .travel = travel, .perforated = true, .changes = true, .tinted = true});
+      ASSERT_TRUE(scene);
+      source::Brought brought = source::brought_by(scene);
+      brought.blobs = film.blobs;
+      const auto workers = std::make_shared<source::SceneWorkers>(scene, brought);
+      ask.deliver = [&](U at, std::span<const std::uint8_t> bytes) { pictures.at(at)[travel].assign(bytes.begin(), bytes.end()); };
+      const auto made = make_frames(*dev, workers, {1, 2}, ask);
+      ASSERT_EQ(made.failure, "");
+      if (travel) continue;
+      ask.deliver = {};
+      const auto back = make_frames(*dev, workers, {2, 1}, ask);
+      ASSERT_EQ(back.failure, "");
+      EXPECT_EQ(back.bytes, (std::vector<ir::Hash>{made.bytes.rbegin(), made.bytes.rend()}));
+    }
+    for (const auto& pair : pictures) nearly_same(ask, pair, .4, .05, 300);
   }
-  nearly_same(ask, pictures, .4, .05, 300);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
