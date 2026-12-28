@@ -1033,6 +1033,8 @@ def take(handles, item) -> None:
         seen.add(id(h))
         if "_taken_by" not in h.__dict__:
             h._taken_by = item
+            if hasattr(h, "_hold_inside"):
+                h._hold_inside()
         if h.node is not None:
             _register_taker(h)
         stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
