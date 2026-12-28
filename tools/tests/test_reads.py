@@ -189,7 +189,8 @@ def test_the_lines_name_jobs_and_files_there_are_and_a_machine_that_reads_all_co
     ("python/palladion/core/scene.py", None),
     ("tests/reference/scene/world.cpp", {"unit", "unit-sanitize"}), ("tests/reference/paint/CMakeLists.txt", {"unit", "unit-sanitize"}),
     ("tests/reference/CMakeLists.txt", None), ("tools/lib/gate.py", None), ("ci/areas.toml", None), ("shaders/a.slang", None), ("cpp/CLAUDE.md", None),
-    ("docs/doperpowers/specs/none.md", set()), ("CLAUDE.md", set()), ("docs/authoring.md", {"unit@linux"}),
+    ("docs/doperpowers/specs/none.md", set()), ("CLAUDE.md", set()), (".doperpowers/repo-facts.md", set()),
+    ("docs/authoring.md", {"unit@linux"}),
 ])
 def test_what_the_lines_say_of_a_path(path, by):
     assert areas.readers(areas.load(REPO), path) == by

@@ -86,12 +86,12 @@ def picture(**given):  # what is of the whole picture and no body: the camera sa
     return lambda: lambda scene, there: scene.camera.set(**(given if there else away))
 
 
-SOLID, FORMULA = "view3d.opaque|surfaces.view", "exprnodes.kernel|exprnodes.tape"
+SOLID, FORMULA = "view3d.opaque|surfaces.view|fsTileSolid", "exprnodes.kernel|exprnodes.tape"
 THINGS = {
     "body": Thing(lambda: P.Group(P.Box(7, 7, .1, color="#8a8f96").shift(.05*P.IN), P.Box(1.2, 1.2, 1.2, color="#c05a3a").move_to((-1.6, 0, .6))), SOLID),
     "moving body": Thing(lambda: P.Sphere(radius=.7, color="#3a7ac0").move_to((1.2, .4 + X.sin(3*T()), .8)), SOLID),
     "unlit body": Thing(lambda: P.Box(.8, .8, .8, color="#ffffff", unlit=True).move_to((-.4, 1.6, 1.8)), SOLID),
-    "glass": Thing(lambda: P.Sphere(radius=.6, color="#90d0ff").move_to((0, -1.4, 1)).set_opacity(.35), "fsSee|fsBuild|glass"),
+    "glass": Thing(lambda: P.Sphere(radius=.6, color="#90d0ff").move_to((0, -1.4, 1)).set_opacity(.35), "fsSee|fsBuild|fsTileLayer|glass"),
     "cut body": Thing(lambda: P.Sphere(radius=.8, color="#dd8855").move_to((2.6, -1, 1)).cut_by(P.HalfSpace(P.RIGHT, at=(2.6, -1, 1))), "cut|images"),
     "body with an inside": Thing(lambda: P.Sphere(radius=.7, color="#4b3626", inside=wood()).move_to((-2.6, -1.4, .8)).cut_by(P.HalfSpace(P.DOWN, at=(-2.6, -1.4, .8))), "materials.Rings",
                                  plain="cut|images"),
@@ -104,7 +104,7 @@ THINGS = {
     "formula": Thing(lambda: P.ParametricSurface(lambda a, b: (3*a - 1.5, 3*b - 1.5, .3*X.sin(5*a + T()) + 1.8), color="#aa66cc"), FORMULA),
     "coloured formula": Thing(lambda: P.ParametricSurface(lambda a, b: (3*a - 1.5, 3*b + .5, .5*X.sin(5*a)*X.cos(4*b) + 1), color_by="z"), FORMULA),
     "sea": Thing(lambda: P.Sea(wind=(5, 6), fetch=1.2e5), FORMULA),
-    "line": Thing(lambda: P.Curve3D(lambda t: (3*t - 1.5, -1, 1 + X.sin(6*t)), color="#ffee88", stroke_width=4), "view3d.lines|shutter.lines",
+    "line": Thing(lambda: P.Curve3D(lambda t: (3*t - 1.5, -1, 1 + X.sin(6*t)), color="#ffee88", stroke_width=4), "view3d.lines|lines.lay",
                   refused={"metal": "lines in space are drawn by Vulkan alone"}),
     "words": Thing(lambda: P.Group(words("flat", (-1.5, -1, 2.2)), words("cards", (1.4, .6, 2))), "Card|card"),
     "painted card": Thing(lambda: painted("card", (.4, 2, 1.4)), "Card|card"),
