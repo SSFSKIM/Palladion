@@ -1,6 +1,7 @@
 // Rigs in a scene (package.fbs Rig, SkinnedMesh): the program that a package holds, what of it each read and each skin takes, and those
 // numbers at an instant. What the steps mean is palladion/eval/rig.h's.
 #pragma once
+#include <atomic>
 #include <memory>
 #include <span>
 #include <string>
@@ -22,13 +23,15 @@ RigProgram read_rig(const schema::RigProgram& from, std::string& problem);
 
 /// A Rig of a scene.
 struct RigPrep {
-  RigProgram program;
+  std::shared_ptr<const RigProgram> program;  // for all rigs of its resource
+  const schema::RigProgram* from = nullptr;   // that resource, in the package's bytes
   std::vector<std::uint32_t> told;        // Rig.inputs
   /// What some of those are told, worked out together: those that go by the same of what else the scene has worked out. A gaze goes by
   /// where the head is, which goes by most of the others: told all at once, they would be worked out anew at every such reading.
   struct Told {
     std::shared_ptr<const Program> values;  // an output for each of `of`
     std::vector<std::uint32_t> of;          // places in `told`
+    std::vector<std::uint32_t> outputs;     // and what each is told, of the scene's expressions
     std::vector<std::uint32_t> reads;       // what `values` read, of Composition.reads
     std::shared_ptr<const RowTables> rows;  // where one of those is a row's of a table
     bool timed = false;
@@ -37,8 +40,16 @@ struct RigPrep {
   std::vector<std::uint32_t> outputs;     // the places that RigNumber reads name
   std::uint32_t rest = ~0u;               // Rig.rest, by its place in `told`; ~0: none
   bool timed = false;                     // the inputs go with time, themselves or by what they read
-  std::uint64_t id = 0;                   // of this one alone, while the program runs
-  std::shared_ptr<const void> here = std::make_shared<char>();  // gone with it, so that what threads keep of it goes too
+  /// By which threads keep its rows: of it alone, or of it and the same rig of the scene's views (told_as).
+  struct Kept {
+    std::uint64_t id = 0;            // while the program runs
+    std::atomic<bool> seen = false;  // several scenes have it, one after another at the same instants
+  };
+  std::shared_ptr<Kept> kept;  // gone with the last that has it, so that the rows go too
+  static std::shared_ptr<Kept> alone();
+  /// Whether this rig, of a view, and the same node's of the scene (whose expressions the view has) are the same program, told by the
+  /// same reads: a row of the one is then one of the other wherever those have the same values.
+  bool told_as(const RigPrep& scenes) const;
 };
 
 /// What a skin takes of its rig, and what it takes of the skin (resources.fbs RigPart, SkinData).
@@ -63,6 +74,7 @@ struct OpenedSkin {
 /// The row of `rig` with the numbers of `part` worked out, at `time` (flicks) and with `reads` as Composition.reads has them. It is this
 /// thread's until its next call. A row is used again as far as the inputs have the same values, bit for bit: what it holds follows from
 /// them alone. `told`: as far as that the figure is come from its rest to what it is told (Rig.rest).
+/// Kept by the thread, at one instant, or at the last few of a rig that views have too.
 std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, std::int64_t time, std::span<const double> reads, double told = 1);
 
 /// What a skin's stages take at an instant: each joint's matrix, twelve numbers column after column, then its other numbers.

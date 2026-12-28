@@ -83,6 +83,7 @@ std::string lay_out(RigProgram&);
 /// The steps, ascending, that the numbers at `places` come from; and the inputs (from 0) that reach them.
 struct RigPartOf {
   std::vector<std::uint32_t> steps, inputs;
+  std::uint64_t id = 0;  // of rig_part's answer and its copies, while the program runs
 };
 RigPartOf rig_part(const RigProgram&, std::span<const std::uint32_t> places);
 

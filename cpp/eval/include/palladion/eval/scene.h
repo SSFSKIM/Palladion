@@ -595,6 +595,9 @@ struct EvaluatorOptions {
   /// PlacedMemo): past them an entry is placed again at its use, the same bits, never refused. 0 keeps
   /// none.
   std::size_t placed_bytes = kPlacedBytes;
+  /// Of a view's scene (view_scene.h): the evaluator of the scene it is a view of. What both have alike is taken from it, and a thread
+  /// that asks both for a figure at one instant works it out once. Read only while this one is made.
+  const SceneEvaluator* scene = nullptr;
 };
 
 class SceneEvaluator {

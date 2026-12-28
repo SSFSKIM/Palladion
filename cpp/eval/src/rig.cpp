@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -396,7 +397,9 @@ std::string lay_out(RigProgram& p) {
 }
 
 RigPartOf rig_part(const RigProgram& p, std::span<const std::uint32_t> places) {
+  static std::atomic<std::uint64_t> ids{0};
   RigPartOf out;
+  out.id = ++ids;
   std::vector<char> taken(p.steps.size(), 0), told(p.inputs, 0);
   std::vector<std::uint32_t> todo;
   const auto want = [&](std::uint32_t place) {

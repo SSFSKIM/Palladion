@@ -6,8 +6,10 @@
 #include <functional>
 
 #include "palladion/eval/divide.h"
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/resources.h"
 #include "../src/rigs.h"
+#include "../src/scene_impl.h"
 #include "rig_build.h"
 
 namespace palladion::eval::test {
@@ -118,13 +120,13 @@ TEST(Rigs, WhatAThreadKeepsOfOneIsNoOtherAnswer) {
   const auto compiled = Program::compile(b.graph, outputs, 0, why);
   ASSERT_TRUE(compiled) << why;
   const auto bytes = packed<S::RigProgram>(bend_program());
-  static std::uint64_t ids = std::uint64_t(1) << 60;  // beside those of the evaluators
   const auto made = [&](std::size_t numbers = 0) {
     RigPrep rig;
-    rig.program = read_rig(*flatbuffers::GetRoot<S::RigProgram>(bytes.data()), why);
-    rig.program.size += std::uint32_t(numbers);
-    rig.told = {0}, rig.rest = 0, rig.timed = true, rig.id = ++ids;
-    rig.values.push_back({std::make_shared<Program>(*compiled), {0}, {0}, nullptr, true});
+    RigProgram program = read_rig(*flatbuffers::GetRoot<S::RigProgram>(bytes.data()), why);
+    program.size += std::uint32_t(numbers);
+    rig.program = std::make_shared<const RigProgram>(std::move(program)), rig.kept = RigPrep::alone();
+    rig.told = {0}, rig.rest = 0, rig.timed = true;
+    rig.values.push_back({std::make_shared<Program>(*compiled), {0}, outputs, {0}, nullptr, true});
     return rig;
   };
   const std::vector<std::uint32_t> places{34, 35, 36, 37};
@@ -133,7 +135,7 @@ TEST(Rigs, WhatAThreadKeepsOfOneIsNoOtherAnswer) {
     return std::vector<double>(row.begin() + places.front(), row.begin() + places.back() + 1);
   };
   const RigPrep kept = made();
-  const RigPartOf part = rig_part(kept.program, places);
+  const RigPartOf part = rig_part(*kept.program, places);
   for (const auto& [read, told] : std::vector<std::pair<double, double>>{{.25, 1}, {.75, 1}, {.25, 1}, {.25, .5}, {.25, 1}, {.75, 1}}) {
     const RigPrep fresh = made();
     EXPECT_EQ(asked(kept, part, read, told), asked(fresh, part, read, told));
@@ -145,6 +147,57 @@ TEST(Rigs, WhatAThreadKeepsOfOneIsNoOtherAnswer) {
   for (int round = 0; round < 2; ++round)
     for (std::size_t k = 0; k < many.size(); ++k) EXPECT_NEAR(asked(many[k], part, .1 * double(k), 1)[1], std::sin((.1 * double(k) + .5) / 2), 1e-12);
   EXPECT_EQ(asked(kept, part, .25, 1), asked(made(), part, .25, 1));
+}
+
+// Two figures, of which one turns to the camera's frame, seen by the scene and by a view that has a frame of its own: in one thread, at a
+// shutter's instants for the one and then for the other. Each answers as an evaluator that knows of no other, and the figure that goes by
+// the clock alone is worked out for both at once.
+TEST(Rigs, ASceneAndItsViewsHaveTheirFiguresTogether) {
+  BentSheet s;
+  const std::uint32_t frame = s.group(), own = s.group();
+  s.pkg->composition->view_group = frame;
+  s.tween(frame, P::Translation, s.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+  s.base(own, P::Translation, constant({.75, 0, 0}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = frame, r->channel = S::ReadChannel::Property, r->property = P::Translation, r->component = 0;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const E where = s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+  const auto [follows, turned] = add_bent(s, where + .25 * s.b.time());
+  S::ViewT v;
+  v.frame = own;
+  const std::uint32_t view = s.view(std::move(v));
+  s.paint_with(s.path(0, unit_square()), true, s.video_paint(view), S::PaintUnit::Box);
+  const auto built = build(s);
+  ASSERT_TRUE(built) << refusal(s);
+  ir::Diagnostics d;
+  const auto scene = OpenedPackage::open(built->file, d);
+  ASSERT_TRUE(scene);
+  const SceneEvaluator* const whole = scene->evaluator(d);
+  const auto seen = OpenedPackage::view(scene, view, d);
+  ASSERT_TRUE(whole && seen);
+  const SceneEvaluator* const its = seen->evaluator(d);
+  ASSERT_TRUE(its);
+  for (const std::uint32_t rig : {s.rig, follows}) {
+    EXPECT_EQ(impl_of(*whole).nodes[rig].rig->kept, impl_of(*its).nodes[rig].rig->kept);
+    EXPECT_EQ(impl_of(*whole).nodes[rig].rig->program, impl_of(*its).nodes[rig].rig->program);
+  }
+  EXPECT_NE(impl_of(*whole).nodes[s.rig].rig->kept, impl_of(*whole).nodes[follows].rig->kept);
+  for (const std::int64_t f : {0, 60, 61, 60, 200}) {
+    std::vector<std::vector<float>> bent;
+    for (const SceneEvaluator* e : {whole, its, whole})
+      for (const std::int64_t step : {0, 1, 2}) {
+        const std::int64_t t = f * s.frame + step * s.frame / 8;
+        const auto alone = SceneEvaluator::create(e == whole ? scene->container() : seen->container(), d);
+        ASSERT_TRUE(alone);
+        const auto now = e->evaluate(t), once = alone->evaluate(t);
+        for (const std::uint32_t mesh : {s.mesh, turned}) {
+          EXPECT_EQ(*now.nodes[mesh].geometry.bent, *once.nodes[mesh].geometry.bent) << f << " " << step;
+          bent.push_back(*now.nodes[mesh].geometry.bent);
+        }
+        const double angle = (e == whole ? 3 * double(t) / double(240 * s.frame) : .75) + .25 * FrameGrid::seconds(t);
+        EXPECT_NEAR(bent.back()[24], angle, 1e-5) << f << " " << step;
+      }
+  }
 }
 
 TEST(Rigs, OnTheWayFromTheirRestTakeAllThatGoesWithThem) {

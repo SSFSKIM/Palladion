@@ -246,7 +246,7 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
 class Preparer {
  public:
   /// `unmasked`: EvaluatorOptions::unmasked.
-  Preparer(SceneEvaluator::Impl& e, ir::Diagnostics& d, bool unmasked) : e_(e), d_(d), unmasked_(unmasked) {}
+  Preparer(SceneEvaluator::Impl& e, ir::Diagnostics& d, bool unmasked, const SceneEvaluator::Impl* scene) : e_(e), d_(d), unmasked_(unmasked), scene_(scene) {}
 
   bool run();
 
@@ -490,6 +490,10 @@ class Preparer {
   std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::map<const S::RigPart*, RigPartOf> rig_parts_;  // in their resources' bytes
+  std::map<const S::RigProgram*, std::shared_ptr<const RigProgram>> rig_programs_;  // likewise
+  /// The nodes of the scene's expressions are the view's too, each the same.
+  bool same_expressions();
+  std::optional<bool> same_expressions_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
@@ -832,7 +836,7 @@ bool Preparer::run() {
         if (e.component() < at + n) break;
       }
       auto& part = known[{e.node(), at}];
-      if (!part) part = std::make_shared<const RigPartOf>(rig_part(rig.program, std::span(rig.outputs).subspan(at, n)));
+      if (!part) part = std::make_shared<const RigPartOf>(rig_part(*rig.program, std::span(rig.outputs).subspan(at, n)));
       e_.rig_parts[r] = part;
     }
   }
@@ -4498,14 +4502,19 @@ bool Preparer::rig(std::uint32_t i) {
   const S::Rig& s = *comp_->nodes()->Get(i)->kind_as_Rig();
   const auto* from = resource<S::RigProgram>(s.program(), "program", i);
   if (!from) return false;
-  static std::atomic<std::uint64_t> ids{0};
   auto out = std::make_shared<RigPrep>();
-  out->id = ++ids;
-  std::string problem;
-  out->program = read_rig(*from, problem);
-  if (!problem.empty()) return invalid(node_name(i) + ": its program " + problem, std::int32_t(i));
+  out->from = from;
+  const std::shared_ptr<const RigPrep> scenes = scene_ && i < scene_->nodes.size() ? scene_->nodes[i].rig : nullptr;
+  auto& program = rig_programs_[from];
+  if (!program && scenes && scenes->from == from) program = scenes->program;
+  if (!program) {
+    std::string problem;
+    program = std::make_shared<const RigProgram>(read_rig(*from, problem));
+    if (!problem.empty()) return invalid(node_name(i) + ": its program " + problem, std::int32_t(i));
+  }
+  out->program = program;
   if (s.inputs()) out->told.assign(s.inputs()->begin(), s.inputs()->end());
-  if (!out->told.empty() && out->told.back() >= out->program.inputs) return invalid(node_name(i) + ": it is told an input that its program has not", std::int32_t(i));
+  if (!out->told.empty() && out->told.back() >= out->program->inputs) return invalid(node_name(i) + ": it is told an input that its program has not", std::int32_t(i));
   if (s.rest() != ~0u) out->rest = std::uint32_t(std::ranges::lower_bound(out->told, s.rest()) - out->told.begin());
   if (from->outputs()) out->outputs.assign(from->outputs()->begin(), from->outputs()->end());
   std::vector<std::uint32_t> outputs;
@@ -4518,9 +4527,9 @@ bool Preparer::rig(std::uint32_t i) {
     together[std::move(rigs)].push_back(k);
   }
   for (auto& [_, of] : together) {
-    std::vector<std::uint32_t> some;
-    for (const std::uint32_t k : of) some.push_back(outputs[k]);
     RigPrep::Told told;
+    std::vector<std::uint32_t>& some = told.outputs;
+    for (const std::uint32_t k : of) some.push_back(outputs[k]);
     told.values = compile(some, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
     if (!told.values) return false;
     told.of = std::move(of), told.timed = timed(some), out->timed = out->timed || told.timed;
@@ -4533,7 +4542,7 @@ bool Preparer::rig(std::uint32_t i) {
   for (std::uint32_t k = 0; s.readings() && k < s.readings()->size(); ++k) {
     const S::RigReading& r = *s.readings()->Get(k);
     if (at + r.count() > out->outputs.size()) return invalid(node_name(i) + ": it has readings of more numbers than its program gives", std::int32_t(i));
-    for (const std::uint32_t input : rig_part(out->program, std::span(out->outputs).subspan(at, r.count())).inputs) {
+    for (const std::uint32_t input : rig_part(*out->program, std::span(out->outputs).subspan(at, r.count())).inputs) {
       const auto told = std::ranges::lower_bound(out->told, input);
       if (told == out->told.end() || *told != input) continue;  // at rest
       const std::uint32_t place = std::uint32_t(told - out->told.begin());
@@ -4542,8 +4551,21 @@ bool Preparer::rig(std::uint32_t i) {
     }
     at += r.count();
   }
+  if (scenes && same_expressions() && out->told_as(*scenes)) out->kept = scenes->kept, out->kept->seen = true;
+  else out->kept = RigPrep::alone();
   e_.nodes[i].rig = std::move(out);
   return true;
+}
+
+bool Preparer::same_expressions() {
+  if (!same_expressions_) {
+    const auto &own = e_.graph.nodes, &scenes = scene_->graph.nodes;
+    same_expressions_ = own.size() >= scenes.size() && std::equal(scenes.begin(), scenes.end(), own.begin(), [](const ExprNode& a, const ExprNode& b) {
+      return a.op == b.op && a.type == b.type && a.a == b.a && a.b == b.b && a.c == b.c && std::bit_cast<std::uint64_t>(a.value) == std::bit_cast<std::uint64_t>(b.value) &&
+             a.index == b.index && a.args == b.args && a.resource == b.resource;
+    });
+  }
+  return *same_expressions_;
 }
 
 const OpenedSkin* Preparer::opened_skin(std::uint32_t i, const S::SkinnedMesh& s) {
@@ -4622,16 +4644,16 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   for (const std::uint32_t at : out.joints)
     for (std::uint32_t k = 0; k < 12; ++k) places.push_back(at + k);
   const auto [of, unknown] = rig_parts_.try_emplace(&part);  // a crowd has few programs
-  if (unknown) of->second = rig_part(out.rig->program, places);
+  if (unknown) of->second = rig_part(*out.rig->program, places);
   out.part = of->second;
   out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
   p.geometry = {NodeGeometry::Kind::Shape, hash};
   // At rest, for who asks before an instant is worked out.
-  std::vector<double> row(out.rig->program.size);
-  std::ranges::copy(out.rig->program.numbers, row.begin());
-  run_rig(out.rig->program, row, out.part.steps);
+  std::vector<double> row(out.rig->program->size);
+  std::ranges::copy(out.rig->program->numbers, row.begin());
+  run_rig(*out.rig->program, row, out.part.steps);
   p.geometry.bent = bent_by(out, row);
   p.local_bounds = bent_box(out, *p.geometry.bent);
   p.skin = std::make_shared<const SkinPrep>(std::move(out));
@@ -4935,7 +4957,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
     impl->container = &impl->verified;
   }
   impl->pkg = impl->container->package();
-  if (!Preparer(*impl, diagnostics, options.unmasked).run()) return std::nullopt;
+  if (!Preparer(*impl, diagnostics, options.unmasked, options.scene ? options.scene->impl_.get() : nullptr).run()) return std::nullopt;
   return SceneEvaluator(std::move(impl));
 }
 

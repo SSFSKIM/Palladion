@@ -162,8 +162,9 @@ namespace {
 bool same(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
 
 struct Row {
-  std::weak_ptr<const void> here;  // RigPrep::here
+  std::weak_ptr<const RigPrep::Kept> kept;
   std::uint64_t used = 0;
+  std::int64_t time = 0;  // asked for last
   std::vector<double> row;
   std::vector<char> done, given;  // by step, by input told
   // What it is told, and by what: many ask for the numbers of one rig at an instant, a mesh each and every node that follows a bone.
@@ -177,45 +178,76 @@ struct Row {
   double as_far = 1;
   std::uint64_t change = 1;  // of `now` and of what the row holds
   struct Part {
-    const RigPartOf* of = nullptr;
+    std::uint64_t of = 0;             // RigPartOf::id
     std::vector<std::uint32_t> told;  // which of those it goes by
     std::uint64_t stands = 0;         // the change since when its numbers are in the row
   };
   std::vector<Part> parts;
   Part& part(const RigPrep& of, const RigPartOf& p) {
-    if (const auto at = std::ranges::find(parts, &p, &Part::of); at != parts.end()) return *at;
+    if (const auto at = std::ranges::find(parts, p.id, &Part::of); at != parts.end()) return *at;
+    if (parts.size() >= 1024) parts.clear();  // of views that were opened one after another
     Part& out = parts.emplace_back();
-    out.of = &p;
+    out.of = p.id;
     for (std::uint32_t k = 0; k < of.values.size(); ++k)
       if (std::ranges::any_of(of.values[k].of, [&](std::uint32_t t) { return std::ranges::binary_search(p.inputs, of.told[t]); })) out.told.push_back(k);
     return out;
   }
 };
-Row& row_of(const RigPrep& rig) {
-  // Of so many rigs a thread at least, and of a crowd's all: figures have some 8,000 numbers.
-  static constexpr std::size_t kKept = 8, kKeptNumbers = std::size_t(4) << 20;
-  static thread_local std::unordered_map<std::uint64_t, Row> rows;
+Row& row_of(const RigPrep& rig, std::int64_t time) {
+  // Of so many rigs a thread at least, and of a crowd's all: figures have some 8,000 numbers. Of a rig that several scenes have, a
+  // shutter's instants: the scene asks for them one after another, and then each of its views does.
+  static constexpr std::size_t kKept = 8, kKeptNumbers = std::size_t(4) << 20, kInstants = 8;
+  static thread_local std::unordered_map<std::uint64_t, std::vector<Row>> rows;
   static thread_local std::uint64_t uses = 0;
-  static thread_local std::size_t numbers = 0;
-  auto at = rows.find(rig.id);
-  if (at == rows.end()) {
-    const auto gone = [&](auto it) { return numbers -= it->second.row.size(), rows.erase(it); };
-    for (auto it = rows.begin(); it != rows.end();) it = it->second.here.expired() ? gone(it) : std::next(it);  // of scenes that are closed
-    while (rows.size() >= kKept && numbers + rig.program.size > kKeptNumbers)
-      gone(std::ranges::min_element(rows, {}, [](const auto& r) { return r.second.used; }));
-    Row& r = (at = rows.try_emplace(rig.id).first)->second;
-    r.here = rig.here, numbers += rig.program.size;
-    r.row.assign(rig.program.size, 0), std::ranges::copy(rig.program.numbers, r.row.begin());
-    r.done.assign(rig.program.steps.size(), 0), r.given.assign(rig.program.inputs, 0);
-    r.now.assign(rig.told.size(), 0), r.told.resize(rig.values.size());
+  static thread_local std::size_t numbers = 0, count = 0;
+  const std::size_t size = rig.program->size;
+  const auto at = rows.find(rig.kept->id);
+  Row* it = nullptr;
+  if (at != rows.end()) {
+    std::vector<Row>& own = at->second;
+    if (const auto then = std::ranges::find(own, time, &Row::time); then != own.end()) it = &*then;
+    else if (!rig.timed || !rig.kept->seen || own.size() >= kInstants || numbers + size > kKeptNumbers) it = &*std::ranges::min_element(own, {}, &Row::used);
   }
-  at->second.used = ++uses;
-  return at->second;
+  if (!it) {
+    const auto gone = [&](auto from, std::size_t k) {
+      std::vector<Row>& own = from->second;
+      numbers -= own[k].row.size(), --count, own.erase(own.begin() + std::ptrdiff_t(k));
+      return own.empty() ? rows.erase(from) : from;
+    };
+    for (auto r = rows.begin(); r != rows.end();) r = r->second.front().kept.expired() ? gone(r, 0) : std::next(r);  // of scenes that are closed
+    while (count >= kKept && numbers + size > kKeptNumbers) {
+      auto oldest = rows.begin();
+      std::size_t which = 0;
+      for (auto r = rows.begin(); r != rows.end(); ++r)
+        for (std::size_t k = 0; k < r->second.size(); ++k)
+          if (r->second[k].used < oldest->second[which].used) oldest = r, which = k;
+      gone(oldest, which);
+    }
+    it = &rows[rig.kept->id].emplace_back();
+    it->kept = rig.kept, numbers += size, ++count;
+    it->row.assign(size, 0), std::ranges::copy(rig.program->numbers, it->row.begin());
+    it->done.assign(rig.program->steps.size(), 0), it->given.assign(rig.program->inputs, 0);
+    it->now.assign(rig.told.size(), 0), it->told.resize(rig.values.size());
+  }
+  it->used = ++uses, it->time = time;
+  return *it;
 }
 }  // namespace
 
+std::shared_ptr<RigPrep::Kept> RigPrep::alone() {
+  static std::atomic<std::uint64_t> ids{0};
+  auto out = std::make_shared<Kept>();
+  out->id = ++ids;
+  return out;
+}
+
+bool RigPrep::told_as(const RigPrep& o) const {
+  return from == o.from && told == o.told && rest == o.rest &&
+         std::ranges::equal(values, o.values, [](const Told& a, const Told& b) { return a.of == b.of && a.outputs == b.outputs && a.reads == b.reads && !a.rows == !b.rows; });
+}
+
 std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, std::int64_t time, std::span<const double> reads, double told) {
-  Row& r = row_of(rig);
+  Row& r = row_of(rig, time);
   if (!same(told, r.as_far)) {
     r.as_far = told;
     for (Row::Told& t : r.told) t.any = false;
@@ -244,7 +276,7 @@ std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, std::
     }
   }
   if (its.stands == r.change) return r.row;
-  const std::uint32_t known = rig.program.known();
+  const std::uint32_t known = rig.program->known();
   // Those of the inputs that are told and that the part goes by; both are in order. Of an input that nobody tells the number at
   // rest stands in the row from the start.
   const auto each_asked = [&](auto f) {
@@ -263,7 +295,7 @@ std::span<const double> rig_row(const RigPrep& rig, const RigPartOf& part, std::
   which.clear();
   for (const std::uint32_t k : part.steps)
     if (!r.done[k]) which.push_back(k), r.done[k] = 1;
-  if (!which.empty()) run_rig(rig.program, r.row, which);
+  if (!which.empty()) run_rig(*rig.program, r.row, which);
   its.stands = r.change;
   return r.row;
 }

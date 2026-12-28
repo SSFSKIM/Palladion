@@ -60,7 +60,12 @@ const SceneEvaluator* OpenedPackage::evaluator(ir::Diagnostics& diagnostics) con
   std::lock_guard lock(mutex_);
   if (!made_) {
     ir::Diagnostics said;
-    evaluator_ = SceneEvaluator::create(container_, said);
+    EvaluatorOptions options;
+    if (of_) {
+      const std::lock_guard scenes(of_->mutex_);
+      if (of_->evaluator_) options.scene = &*of_->evaluator_;  // never made for this alone; once made it stays
+    }
+    evaluator_ = SceneEvaluator::create(container_, said, options);
     said_ = std::move(said);
     if (evaluator_) {
       const SceneEvaluator::Impl& e = impl_of(*evaluator_);
