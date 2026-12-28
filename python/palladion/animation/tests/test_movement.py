@@ -79,20 +79,15 @@ def _bend(x, y, z, t):
 
 
 @pytest.mark.parametrize("order", ["before", "beside"])
-@pytest.mark.parametrize("change", ["Homotopy", "ReplacementTransform"])
-def test_a_move_after_or_beside_a_change_of_its_paths_shape_is_refused(change, order) -> None:
-    """The move walks the points Python holds; Manim walks the shape a warp or a change of shape
-    left on the path. While another takes its place, no path is there to say which."""
+def test_a_move_after_or_beside_a_warp_of_its_path_is_refused(order) -> None:
+    """The move walks the points Python holds; Manim walks the shape a warp left on the path. (One along the old name of
+    a path that was replaced: `timeline/tests/test_members.py`.)"""
     dot, path = _dot_and_path()
     scene = Scene(fps=30)
     scene.add(dot, path)
-    shaper = (palladion.Homotopy(_bend, path) if change == "Homotopy"
-              else palladion.ReplacementTransform(path, palladion.Circle()))
-    move = palladion.MoveAlongPath(dot, path)
+    shaper, move = palladion.Homotopy(_bend, path), palladion.MoveAlongPath(dot, path)
     scene.timeline = Sequential(shaper, move) if order == "before" else Sequential(Parallel(shaper, move))
-    said = f"{WALKS_BUILT_SHAPE[:60]}.*{change}" if change == "Homotopy" or order == "before" else \
-        r"walks a path that another takes the place of while it plays.*path\.copy\(\)"
-    with pytest.raises(NotImplementedError, match=said):
+    with pytest.raises(NotImplementedError, match=f"{WALKS_BUILT_SHAPE[:60]}.*Homotopy"):
         scene.to_wire()
 
 
@@ -252,3 +247,31 @@ def test_a_move_takes_its_subject_off_the_value_that_places_it(given, pld_ir, tm
     for frame in range(len(ev.frames)):
         pts, p = ev.points("x", frame), min(frame / 4, 1.)
         np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, (p, 2 * p, 0), atol=1e-6)
+
+
+def test_a_dot_that_goes_round_a_circle_and_then_round_nothing(pld_ir, tmp_path) -> None:
+    """Where the dot is on every frame, by numbers: the circle is there before the dot goes round it, and the dot is taken round a
+    point after that."""
+    import numpy as np
+
+    import palladion as P
+
+    s = P.Scene(fps=30)
+    circle, dot = P.Circle(radius=1, key="circle"), P.Dot(key="dot", z_index=1)
+    s.add(P.Line((3, 0, 0), (5, 0, 0)), dot)
+    s.play(P.GrowFromCenter(circle))
+    s.play(dot.animate.move_to(circle.get_right()))
+    s.play(P.MoveAlongPath(dot, circle, run_time=2, rate_func=P.linear))
+    s.play(P.Rotating(dot, about_point=(2, 0, 0), run_time=1.5))
+    s.wait(1)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+
+    def at(f) -> tuple:
+        if f < 60:
+            return P.smooth(max(f - 30, 0) / 30), 0.
+        turn = 2 * np.pi * (f - 60) / 60 if f < 120 else 2 * np.pi * min((f - 120) / 45, 1.)
+        return (np.cos(turn), np.sin(turn)) if f < 120 else (2 - np.cos(turn), -np.sin(turn))
+
+    for f in range(len(ev.frames)):
+        points = ev.points("dot", f)[:, :2]
+        assert np.allclose((points.min(0) + points.max(0)) / 2, at(f), atol=2e-3), f

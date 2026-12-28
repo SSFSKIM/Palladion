@@ -269,10 +269,28 @@ LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
 EDGES = ("samples", "areas", "every")  # the same
 LIGHTS = ("full", "quick")  # RenderSettings.light's
+ALL_LIGHT = 2.0  # codes of 255 that `--light all` may be off by, as `palladion --light all` has it
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
 FILM_LIGHT = "PALLADION_FILM_LIGHT"  # and the light
+
+
+def _light(text: str) -> str:
+    """What `--light` takes, as it is given: a word of LIGHTS, `all`, or `all:CODES`."""
+    if text in LIGHTS or text == "all":
+        return text
+    try:
+        if text.startswith("all:") and .1 <= float(text[4:]) <= 255:
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"takes full, quick, all, or all:CODES with .1 to 255 codes of 255, got {text!r}")
+
+
+def light_grain(light: str) -> float:
+    """The codes that a picture with all the light may be off by; 0 for one that is drawn otherwise."""
+    return 0. if light in ("", *LIGHTS) else float(light[4:] or ALL_LIGHT)
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -326,9 +344,12 @@ def _parser(strict: bool) -> _Parser:
                    help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
                         "default), by how much of the pixel each surface has where the edge can be seen (areas), or so at every edge "
                         "(every; the cleanest and slowest)")
-    p.add_argument("--light", choices=LIGHTS, default=None,
+    p.add_argument("--light", type=_light, default=None, metavar="{full,quick,all,all:CODES}",
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
-                        "light's mean at their place, for looks while working (default: full)")
+                        "light's mean at their place, for looks while working (default: full). all: 3D with all of its light, "
+                        "every way of it from thing to thing followed, until a picture is off by no more than CODES of 255 "
+                        "(2 where none are given); seconds to minutes for each frame, of a video too, on Linux with a GPU that "
+                        "traces rays")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
@@ -532,7 +553,9 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     the serialized bytes handed to the write, never the file read back, which another run
     sharing `--out` may have replaced since."""
     path.unlink(missing_ok=True)
-    if not _scoped(scene, script):
+    (shared := path.with_name("project-requests.json")).unlink(missing_ok=True)
+    books = _shows_of_the_project(script)
+    if not _scoped(scene, script) and not books:
         return None, None
     from palladion_materializer.codes import PROJECT_MISMATCH, MaterializerError
     from palladion_materializer.durable import write_atomic
@@ -551,9 +574,19 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "requests", ()))}
+    for book, ids in books:  # one: a project has one script of its assets
+        doc |= {"uses": ids} if ids else {}
+        write_atomic(shared, dump_manifest(book.manifest(script.stem)))
     data = dump_manifest(doc)  # validates first: MANIFEST_INVALID
     write_atomic(path, data)
     return doc, sha256_id(data)
+
+
+def _shows_of_the_project(script: Path) -> list:
+    """What the scenes of a script show of the film's own assets (`P.project`), with the script that declares them, which is there
+    too where only their requests are made from one."""
+    assets = sys.modules.get("palladion.assets")
+    return assets.project.shown_in(script) if assets is not None else []
 
 
 def _diagnostic_line(d: dict) -> str:
@@ -653,7 +686,7 @@ class Runner:
     core: object = None  # the scene that is run, for what it says of the shutter once its wire is written
     moving_places: str = ""  # --moving-places, the preset's when empty
     edges: str = ""  # --edges, by samples when empty
-    light: str = ""  # --light, full when empty
+    light: str = ""  # --light as it is given, full when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -860,7 +893,8 @@ class Runner:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
         places, edges = b.CreateString(self.moving_places), b.CreateString(self.edges)
-        light = b.CreateString(self.light)
+        grain = light_grain(self.light)
+        light = b.CreateString("" if grain else self.light)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
@@ -872,6 +906,7 @@ class Runner:
         J.RenderSettingsAddMovingPlaces(b, places)
         J.RenderSettingsAddEdges(b, edges)
         J.RenderSettingsAddLight(b, light)
+        J.RenderSettingsAddLightGrain(b, grain)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -1233,13 +1268,14 @@ class Runner:
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
                sink: str = "hardware", bits: int | None = None, output_transform: str | None = None, cache: bool = True,
-               cache_write: bool = False, held: Held | None = None) -> bool:
+               cache_write: bool = False, held: Held | None = None, scripts: tuple[Path, ...] = ()) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
         `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
         give, and `package_hash` is empty. `held` is this same call's, begun before (`encode_ahead`):
-        one that failed may have done so only for that, so it says nothing and the video is made now."""
+        one that failed may have done so only for that, so it says nothing and the video is made now.
+        `scripts`: whose comments accept what is found of the finished video (accepted.py)."""
         t0 = time.perf_counter()
         done = held.publish(package) if held is not None else None
         if done is not None:
@@ -1263,6 +1299,14 @@ class Runner:
             result = {"ok": False, "encode": None, "master": {}}
         ok = bool(result["ok"]) and done.returncode == EXIT_OK
         encode, master = result["encode"], result["master"]
+        if encode:
+            from .accepted import OF_A_VIDEO, accepted_of_a_video
+
+            said = encode.get("diagnostics", [])
+            of_it = accepted_of_a_video(said, scripts)
+            if of_it:
+                encode["diagnostics"] = [d for d in said if d["code"] not in OF_A_VIDEO] + of_it
+            self._say(*(d for d in of_it if "accepted" not in d))  # the rest it has printed itself
         seconds -= master.get("held_seconds", 0)
         if not narrated:  # one job: the picture, joined
             join = {"join_seconds": master["join_seconds"]} if "join_seconds" in master else {}
@@ -1299,7 +1343,8 @@ class Runner:
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
         cmd += ["--edges", self.edges] if self.edges else []
-        cmd += ["--light", self.light] if self.light else []
+        grain = light_grain(self.light)
+        cmd += ["--light", "all", "--light-grain", str(grain)] if grain else ["--light", self.light] if self.light else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
@@ -1912,10 +1957,10 @@ def runs(scene, *how) -> bool:
 
 
 def _reads_blobs(core) -> bool:
-    """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`), or a simulation will."""
-    from palladion.core import bakes, shapes
+    """Whether the scene names files of the blob store, or something of the script's was put there (`core.stored`), or a simulation will be."""
+    from palladion.core import bakes, stored
 
-    return bool(core.blobs) or bool(shapes.kept) or bakes.made
+    return bool(core.blobs) or bool(stored.kept) or bakes.made
 
 
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
@@ -2136,6 +2181,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits,
                                                  output_transform=flags.output_transform, cache=cache,
                                                  cache_write=cache and flags.cache_write,
+                                                 scripts=(script_path.with_name(runner.report["script"]),),
                                                  narrated=_composition(wire).NarrationsLength() > 0):
                 status = EXIT_ERROR
     except _Stop as e:

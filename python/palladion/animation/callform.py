@@ -32,6 +32,7 @@ import itertools
 import numpy as np
 
 from . import running
+from .running import node_text as _node_text
 from .updaters import UpdaterRefused, _where
 
 
@@ -286,7 +287,7 @@ class Call:
                                            "draw; the bake records the paint of an object that draws itself."))
             r._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             r._drawn_whole.add(name)
-        elif h.node is not None and not h._owns_members():
+        elif h.node is not None and not h._owns_members() and not h._PAINTED_ELSEWHERE:
             raise NotImplementedError(f"{type(h).__name__}: a {h.node.type_name} node has no {name} the package "
                                       "draws: paint the shapes it holds instead")
         else:
@@ -584,7 +585,3 @@ _WRITE_REMEDY = {
     "stroke_width": "Set it with the object's set_stroke(width=...) instead.",
     "value": "Set it with the tracker's set_value() instead.",
 }
-
-
-def _node_text(node) -> str:
-    return f"{node.type_name}[{node.key!r}]" if getattr(node, "key", None) else node.type_name

@@ -87,7 +87,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     p.uses.push_back({SlotRef::own(uint32_t(f.slots.size())), Write, gpu::kStageCompute});
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
-  read_shaded(p, shapes.front());
+  read_placed(p, shapes.front());
   if (const uint32_t layers = layers_of(shapes.front()), views = views_of(shapes.front()); layers || views) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
   f.passes.push_back(std::move(p));
   return f;
@@ -506,8 +506,9 @@ static uint32_t soft_port(std::string_view kind) { return kind == kSoftKind ? 0 
 static void read_port(PassTemplate& p, const NodeShape& s, uint32_t port) {
   for (size_t k = 0; port < s.inputs.size() && k < s.inputs[port].size(); ++k) p.uses.push_back({SlotRef::input(port, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
 }
-void parts::read_shaded(PassTemplate& p, const NodeShape& s) {
+void parts::read_placed(PassTemplate& p, const NodeShape& s) {
   if (s.kind == kKind || s.kind == kLayersKind) read_port(p, s, shaded_port(s.kind));
+  if (s.kind == kKind || s.kind == kLayersKind || s.kind == kSoftKind) read_port(p, s, soft_port(s.kind));
 }
 static size_t shaded_reads(const Node& n) {
   const size_t port = shaded_port(n.kind->id);
@@ -529,8 +530,7 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   c.dispatches = kMostPlaces / 4;
   p.cost = c;
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
-  read_shaded(p, shape);
-  if (shape.kind == kKind || shape.kind == kLayersKind || shape.kind == kSoftKind) read_port(p, shape, soft_port(shape.kind));
+  read_placed(p, shape);
   return p;
 }
 uint64_t parts::picture_table_bytes(const DrawnLayers& all, size_t views) {
