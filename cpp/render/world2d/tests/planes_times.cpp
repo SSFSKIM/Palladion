@@ -25,9 +25,9 @@ std::uint32_t street(Town& t) {
   return floor;
 }
 /// Stalls on both sides of a street, each a wall that goes away from the camera, and people on it.
-void market(Town& t) {
+void market(Town& t, int deep = 3) {
   const auto floor = street(t);
-  for (int k = 0; k < 3; ++k)
+  for (int k = 0; k < deep; ++k)
     for (const double side : {-1., 1.}) t.flags(t.plane(9 + 4 * k, {side * 6, 0}, turned(1, side * 1.2)), -2, -4, 2, 2, .5, side < 0 ? kRed : kBlue, kStone);
   for (int k = 0; k < 8; ++k) t.box(t.stands(8 + 2 * k, floor), -4 + 1.1 * k, -1.8, .7, 2.6, k % 2 ? kRed : kBlue);
 }
@@ -43,14 +43,15 @@ void room(Town& t, int planes) {
 
 int run(int laps, int height, const std::string& only, const std::string& into = {}) {
   std::vector<Scenery> all{{"nothing on a plane", [](Town& t) { t.box(t.layer(14), 0, 0, 2, 3, kRed); }}};
-  static const char* const kNames[4][4] = {{"one plane", "one plane, soft", "one plane, in a travel", "one plane, soft, in a travel"},
+  static const char* const kNames[5][4] = {{"one plane", "one plane, soft", "one plane, in a travel", "one plane, soft, in a travel"},
                                            {"two planes", "two planes, soft", "two planes, in a travel", "two planes, soft, in a travel"},
                                            {"four planes", "four planes, soft", "four planes, in a travel", "four planes, soft, in a travel"},
-                                           {"a market", "a market, soft", "a market, in a travel", "a market, soft, in a travel"}};
-  for (int n = 0; n < 4; ++n)
+                                           {"a market", "a market, soft", "a market, in a travel", "a market, soft, in a travel"},
+                                           {"thirteen planes", "thirteen planes, soft", "thirteen planes, in a travel", "thirteen planes, soft, in a travel"}};
+  for (int n = 0; n < 5; ++n)
     for (int how = 0; how < 4; ++how)
       all.push_back({kNames[n][how], [n, how](Town& t) {
-                       if (n == 3) market(t);
+                       if (n >= 3) market(t, n == 3 ? 3 : 6);
                        else room(t, 1 << n);
                        if (how & 1) lens(t, .25, 14);
                        if (how & 2) travels(t);
