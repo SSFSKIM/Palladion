@@ -4,6 +4,7 @@
 // tables.h's.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -51,10 +52,12 @@ class GridField {
   /// Inside a plane, row then component, in the order of the original column.
   struct Curve {
     std::size_t size;
-    std::unique_ptr<double[]> data;
+    std::shared_ptr<double[]> data;
     double at(std::uint32_t mask, std::size_t i) const { return data[mask * size + i]; }
   };
-  std::shared_ptr<const Curve> curve(std::uint32_t column, std::uint32_t k) const;
+  enum class Use { Upload, Cell };
+  /// For a single cell a miss means use its local stencil, unless repeated reads justify a whole moment.
+  std::shared_ptr<const Curve> curve(std::uint32_t column, std::uint32_t k, Use use = Use::Upload) const;
 
   /// The value of a column at a place in the axes' units, as many numbers as it is wide; not a number where the place has a
   /// part that is none. A Color stays encoded. Of a Light with an alpha whose mix is 0 the colour is 0.
@@ -94,10 +97,17 @@ class GridField {
   /// The last few samples whose bounds were asked for: a box of time or a film of plots goes from one to the next.
   struct Kept {
     std::mutex lock;
-    std::list<std::pair<std::array<std::uint32_t, 2>, std::shared_ptr<Curve>>> curves;
+    struct Pending {
+      std::array<std::uint32_t, 2> key;
+      std::once_flag once;
+      std::shared_ptr<Curve> ready;
+    };
+    std::list<std::shared_ptr<Pending>> curves;
+    std::atomic<std::uint64_t> change{0};
+    std::size_t bytes = 0;
     std::list<std::pair<std::array<std::uint32_t, 2>, std::shared_ptr<const Bounds>>> blocks;
   };
-  std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
+  std::shared_ptr<Kept> kept_ = std::make_shared<Kept>();
 };
 
 /// What a Field leaf reads: a component of a column. Its operands are the place, a number for each axis, and the seconds

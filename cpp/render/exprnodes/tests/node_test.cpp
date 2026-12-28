@@ -292,7 +292,7 @@ TEST(ExprNode, SurfacesShareTheTablesThatTheyRead) {
       std::vector<std::uint32_t> packed(sd.bytes / 4);
       std::memcpy(packed.data(), a.frame->stream(sd.key, sd.bytes).bytes.data(), sd.bytes);
       const auto& entries = f.data->groups()[0].entries;
-      std::size_t needed = entries.size() * sizeof(Record) / 4 + 2 * (17 + 400);
+      std::size_t needed = entries.size() * sizeof(Record) / 4 + 2 * 2 * (17 + 400);  // two components, value and slope
       for (std::size_t i = 0; i < entries.size(); ++i) {
         Record r;
         std::memcpy(&r, packed.data() + i * sizeof r / 4, sizeof r);
@@ -301,7 +301,7 @@ TEST(ExprNode, SurfacesShareTheTablesThatTheyRead) {
         needed += own.size();
         const std::uint32_t* header = &packed[r.aux + (ev == Evaluator::Tape ? s.tape_headers : s.headers)];
         const std::vector<std::uint32_t>& samples = *s.columns[0];
-        EXPECT_EQ(header[1], samples.size() | expr::kCurve);
+        EXPECT_EQ(header[1], (samples.size() / 2) | expr::kCurve);
         ASSERT_LE(r.aux + std::size_t(header[0]) + samples.size(), packed.size());
         EXPECT_TRUE(std::equal(samples.begin(), samples.end(), packed.begin() + r.aux + header[0]));
       }

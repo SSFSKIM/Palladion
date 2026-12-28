@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
+from dataclasses import replace
 
 import numpy as np
 
@@ -42,12 +43,15 @@ def coarser(field: Field, column: FieldColumn, gaps: FieldColumn | None, by: int
 
 def filled(field: Field, column: FieldColumn, gaps: FieldColumn) -> Field:
     """`field` with a number at each place where `gaps` says that there is none, so that what is read beside a gap knows nothing of it: the
-    columns "numbers" and "shown", the latter as it was. Where there is a number at another moment it is the one that was there last,
+    columns "numbers" and "shown", the latter as it was, but a mask of true and false as a number that goes between its places as
+    those do, so that the gap's edge does. Where there is a number at another moment it is the one that was there last,
     or else the first that comes, since between that moment and the next the colour goes over from the one to the other (a mask
     of true and false then goes over as evenly as they do). Elsewhere, at each moment, the numbers go on straight (`_led_on`)."""
     node = column.field
     read, moves = _read(node, column, gaps)
     own, mask = read["numbers"], read["shown"]
+    if mask.kind != "number":
+        read["shown"] = mask = replace(mask, kind="number", between=own.between)
     as_kept = (own.values if own.values is not None else node.samples[0].values[own.name]).dtype
     if mask.values is None:
         all_of = [got for _, got in _moments(node, read, moves)]
@@ -63,7 +67,7 @@ def filled(field: Field, column: FieldColumn, gaps: FieldColumn) -> Field:
     for name, c in read.items():
         if c.values is None:
             made.sampled(name, c.width, between=c.between)
-    made.constant("shown", mask.values.reshape(*node.shape, 1), mask.kind, mask.between)
+    made.constant("shown", mask.values.reshape(*node.shape, 1), between=mask.between)
     for count, got in _moments(node, read, moves):
         got["numbers"] = _led_on(got["numbers"], np.broadcast_to(got["shown"] > 0, got["numbers"].shape), node.axes).astype(as_kept)
         if moves:

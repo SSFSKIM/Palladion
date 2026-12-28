@@ -102,7 +102,7 @@ TEST(SampledExpr, DerivativesAndValuesStayInsideTheCurvesControls) {
 }
 
 TEST(SampledExpr, SlopesOnEveryShortRowIncludingGaps) {
-  // An independent step form: no product, since the signs of tiny steps must still count.
+  // An independent step form over small integers, then one turn whose product would underflow.
   for (unsigned row = 0; row < 4096; ++row) {
     std::vector<double> y(6);
     constexpr double numbers[]{0, 1, 3, NAN};
