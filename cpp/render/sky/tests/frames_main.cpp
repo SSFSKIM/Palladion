@@ -11,6 +11,7 @@
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit, and
 //       the time of a frame in the middle half of them. PLD_BUSY=1: and how much of the middle half of the time the GPU was busy.
+//       PLD_ROOM=<MB>: of the device's memory, for all the frames at once.
 //       PLD_DESCRIBE=1: and the time that one thread takes to describe a frame.
 //       $PALLADION_GPU_ADAPTER names the device, else the default one; $PLD_VALIDATION asks for the driver's checks.
 #include <cstdio>
@@ -79,6 +80,7 @@ int main(int argc, char** argv) try {
   require(mode.empty() || mode == "poison" || mode == "guard", "poison or guard, not " + mode);
   options.guard = mode == "guard", options.validation = options.guard || std::getenv("PLD_VALIDATION"), options.poison = mode == "poison", options.rays = true;
   options.submissionTiming = std::getenv("PLD_BUSY");
+  if (const char* room = std::getenv("PLD_ROOM")) options.budgets.frame = std::stoull(room) << 20;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
   if (const char* name = std::getenv("ADAPTER")) options.adapter = name;  // llvmpipe: a processor's, for a picture where no GPU is free
   auto device = gpu::Device::create(options, &why);

@@ -126,7 +126,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
         for (std::size_t k = 0; k < u.graph.slots.size(); ++k)
           if (const auto& slot = u.graph.slots[k]; slot.bytes >= std::stoull(least) << 20) large.emplace_back(slot.bytes, k < u.labels.slots.size() ? u.labels.slots[k] : "");
       std::ranges::sort(large, std::greater());
-      std::fprintf(stderr, "a frame of %.0f MB\n", double(room) / (1 << 20));
+      std::fprintf(stderr, "%s of %.0f MB, frame %u\n", i.only ? "what is made ahead" : "a frame", double(room) / (1 << 20), at);
       for (const auto& [bytes, name] : large) std::fprintf(stderr, "  %.0f MB  %s\n", double(bytes) / (1 << 20), name.c_str());
     }
     out.key_lights += lit, out.room = std::max(out.room, room), out.shared = std::max(out.shared, shared);
