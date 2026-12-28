@@ -767,7 +767,7 @@ TEST(View3dPrepare, TheGridOfWhatSurfacesSendOnIsThePlacesAlone) {
   const auto sending = [](double x, float bright, bool changes) {
     scene::Scene3 s;
     s.origin = {x, 2 * x, -x};
-    ir::SentValue v;
+    ir::SentValue v{std::vector<ir::SentValue::Place>(5)};
     for (int k = 0; k < 5; ++k) {
       s.sent.reaches.push_back(.5f + .1f * float(k));
       for (int c = 0; c < 3; ++c) v.at[size_t(k)][size_t(c)] = {bright * float(k + 1), bright * .5f, 0, -bright, bright * .25f};

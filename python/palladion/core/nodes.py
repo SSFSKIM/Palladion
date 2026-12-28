@@ -2592,7 +2592,8 @@ class Surface(Node):
     out, so where that isn't set, a frame whose camera is in the box round it draws both sides. A surface that is a side of
     something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
 
-    `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
+    `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other, and what falls
+    on it it sends on to what stands about it.
     `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen. So it is
     too in a scene whose lights all throw no shadows (GLOW_LIGHTS_NOTHING): where one of them throws some, or none is stated, it lights others.
 

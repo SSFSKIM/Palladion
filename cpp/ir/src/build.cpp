@@ -766,7 +766,7 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const Light
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
   // Where no light is measured a build goes over the frames by the camera and the lights alone: at every edit its author waits for it.
   if (!measured) return baked(build).jumps = eval::watch_scene(*package, options.threads, options.answers, options.says, nullptr, true).jumps, true;
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .blobs = options.blobs, .says = options.says});
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .blobs = options.blobs, .says = options.says, .most_places = options.most_places});
   if (!sent) return false;
   baked(build).jumps = sent->jumps;
   if (eval::sends_nothing(*package->package(), *sent)) return true;

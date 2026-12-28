@@ -166,7 +166,7 @@ table FillLight {
 
 /// What the scene's surfaces send on at the frame (package.fbs SentLight), of all its lights together: scene-linear radiance.
 table SentAround {
-  places:[Vec3f] (id: 0);   // view-relative, at most 64
+  places:[Vec3f] (id: 0);   // view-relative, at most 1,024
   reaches:[float] (id: 1);  // of each
   values:[float] (id: 2);   // for each distinct value, by place: five numbers for red, five for green, five for blue
   steps:[ushort] (id: 3);

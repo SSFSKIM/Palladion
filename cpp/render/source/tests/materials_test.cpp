@@ -1487,7 +1487,12 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
     for (const auto& [name, one] : {std::pair{"glows, told", &told}, std::pair{"glows, carved", &carved}}) {
       SCOPED_TRACE(name);
-      expect_alike(inside, *one);
+      // They are sent the same light but for the ten bits that a shader's colour is handed on in, by which it may be told at other places.
+      for (std::size_t k = 0; k < inside.size(); ++k) {
+        const auto [most, many] = apart(inside.at(k), one->at(k));
+        EXPECT_LT(most, 24) << "frame " << k;
+        EXPECT_LT(many, inside.at(k).size() / 100) << "frame " << k;
+      }
     }
     // A colour that nobody states is the mean of the skin's.
     Pictures tinted, left;

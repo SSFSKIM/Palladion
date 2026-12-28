@@ -291,7 +291,7 @@ class Reader {
     const std::size_t each = 3 * ir::SentValue::kNumbers * r.places.size(), n = s.values() ? s.values()->size() : 0;
     if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not fifteen for each place of a value"), std::nullopt;
     for (std::size_t from = 0; from < n; from += each) {
-      ir::SentValue v;
+      ir::SentValue v{std::vector<ir::SentValue::Place>(r.places.size())};
       for (std::size_t i = 0; i < each; ++i) v.at[i / (3 * ir::SentValue::kNumbers)][i / ir::SentValue::kNumbers % 3][i % ir::SentValue::kNumbers] = s.values()->Get(flatbuffers::uoffset_t(from + i));
       r.light.values.push_back(v);
     }
