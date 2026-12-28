@@ -479,6 +479,9 @@ first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a 
      (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
    - on every joined state, beside the processor suites, run each GPU test on Mesa's processor driver in the pool (Test:
      `run_on_processor.py`): it needs no card, and a kernel that would hang one ends a process there;
+   - on the closed head, run `tools/gate run package-walk --host l4` (`cpp/graph/check/walk.py`), 25 minutes of a card: every package of
+     the examples and `perf/c11` in five ways, for pushes that the device refuses and pictures that show what a slot held before or
+     after its life. No suite draws whole films so;
    - on the closed head, run `tools/gate run precheck --landing`: `first-pictures`, then every GPU program over two L4s, the loop's
      checks on both backends, and the mini's and the CPU machine's `unit`, side by side, each fault printed as it
      comes. A fault found here costs half an hour, in the gate three. When it passes it prints the command that goes

@@ -46,8 +46,8 @@
 //     answers and before anything is sized. A permitted product has a unit of its own by any of these rules, applied
 //     until none finds another; Instance::reports then names the product and the rule:
 //       - the frame's unit completed in an earlier attempt (retry): no unit is left to write it;
-//       - a unit of the instance reads a product that is not trusted (Resolution::trusted), one that structures it reads
-//         name included (Form::names_inputs): nothing is hosted. No circle of waits so closes through a frame that
+//       - a unit of the instance reads a product that is not trusted (Resolution::trusted), one that it reads
+//         through another included (PlanProduct::holds): nothing is hosted. No circle of waits so closes through a frame that
 //         hosts: with q made from p, frame A hosting p, frame B giving q a unit of its own that reads A's p, and A then
 //         told to read q, each would wait for the other. One that no unit reads (ProductAnswer::left_out) says nothing
 //         of the others;
@@ -195,7 +195,7 @@ struct ProductRequest {
   /// Its place is read at an offset, so other frames' graphs likely read it too (a host node a neighbour reads).
   bool place_read = false;
   std::int32_t frame = 0;  // the frame of its node, as an offset from this frame
-  /// Of a form whose structures name its inputs' (Form::names_inputs): those inputs' products, as answered before it. A
+  /// Of one that holds where others lie (PlanProduct::holds): those products, as answered before it. A
   /// stored one is an answer only if it was published with these very products, in this order; one that names others is
   /// of no use to anybody and is replaced. Kept is always an answer.
   std::vector<std::shared_ptr<gpu::Product>> names;
@@ -357,8 +357,8 @@ struct InstanceContext {
   ///     (ProductRequest::elidable): what is named here has a reader elsewhere. One answered Read, or Keep (the store has
   ///     no room for it, say), is left out, as Instance::answers shows, and an instance with none left has no unit. Where
   ///     another that is named is made from one answered Keep, it is made and kept for that one, as any product is.
-  ///     Structures that name their inputs' (Form::names_inputs) drop out too where one of those inputs is kept; the
-  ///     others of them, promised to the store by then, are still made, each in a unit of its own.
+  ///     One that holds where others lie (PlanProduct::holds; structures that name their inputs') drops out too where one
+  ///     of those is kept; the others of them, promised to the store by then, are still made, each in a unit of its own.
   ///   - The frame's unit hosts those that the resolver permits (Resolution::own_unit) by the rules it always goes by
   ///     (L4), so that a pack of them shares one unit's scratch and has one verdict. One that a rule turns away has a
   ///     unit of its own, and Instance::reports names the rule.
@@ -597,6 +597,7 @@ struct PassSite {
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
   std::vector<std::vector<std::uint32_t>> uses;  // per template use: indices into the pass's run of uses
   std::vector<std::vector<std::uint32_t>> late;  // likewise what the lowering added for late CPU work (Fragment::late)
+  std::vector<std::vector<std::uint32_t>> through;  // likewise, per PassTemplate::through
   std::uint32_t row = 0;  // a pass with a table (PassTemplate::table): its row of the slot, in program order
   /// The rectangle of its work's output it computes (RecordContext::region): the whole raster, or inside a run a band
   /// of rows.
@@ -808,7 +809,7 @@ struct ProductAnswer {
   Answer answer = Answer::Keep;
   bool carried = false;      // a retry: kept by a unit of the previous instance and carried; answered keep, not asked
   bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
-  bool names_private = false;  // its structures name one this frame keeps (Form::names_inputs); answered keep, not asked
+  bool names_private = false;  // it holds where one lies that this frame keeps (PlanProduct::holds); answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
   /// Answered Read, and no unit of the instance reads it: it was named (InstanceContext::only), or structures that name it
   /// were and dropped out. The frame's own instance has none. It bears on no other product's place (L4), so the caller

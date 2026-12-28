@@ -208,7 +208,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   for (const Stage& s : stages(folds)) {
     if (s.kernel == FlatIds && !ids) continue;
     if (s.kernel == PicturePlaces) {
-      f.passes.push_back(places_pass(pc.device_class, Draws, Places, shapes.front()));
+      places_pass(f, pc.device_class, Draws, Places, shapes.front());
       continue;
     }
     PassTemplate p;
@@ -230,7 +230,6 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (std::ranges::any_of(s.operands, [](const Operand& x) { return x.role == Places && x.access == gpu::Access::Read; })) read_placed(p, shapes.front());
     if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
     f.passes.push_back(std::move(p));
   }

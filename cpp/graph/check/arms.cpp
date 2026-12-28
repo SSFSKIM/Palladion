@@ -1215,6 +1215,46 @@ void absent_arm(const Exec& base) {
   }
 }
 
+void holds_arm(const Exec& base, bool fills) {
+  std::string error;
+  Exec ex = lifetime_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const auto outcome = [&](const std::string& kind, bool reuse, std::uint32_t fill) {
+    ex.reuse_scratch = reuse;
+    ex.lifetime_fill = fill;
+    return go(ex, run("holds." + kind, [kind](const RegistrySnapshot& reg) {
+      GraphBuilder b(reg);
+      std::vector<std::vector<Input>> in{{Input::of(b.add("g.source", {Value::u32(81)}))}};
+      if (kind.starts_with("g.led.input")) in.push_back({Input::of(b.add("g.colours", {Value::u32(7)}))});
+      encode(b, b.add(kind, {Value::u32(7)}, std::move(in)));
+      return b.build();
+    }));
+  };
+  const auto wrong = [&](const std::vector<std::uint8_t>& got) {
+    return picture_differs(got, [](std::uint32_t x, std::uint32_t y) {
+      std::array<float, 4> v = source_texel(x, y, 81);
+      for (const std::uint32_t seed : {7u, 8u}) {
+        const std::array<float, 4> colour = colour_texel(x, y, kW, seed);
+        for (int c = 0; c < 4; ++c) v[c] += colour[c];
+      }
+      return v;
+    });
+  };
+  for (const std::string kind : {"g.led", "g.led.input"}) {
+    for (const auto& [reuse, fill] : {std::pair{false, 0u}, std::pair{true, 0u}, std::pair{false, 1u}, std::pair{true, 1u}, std::pair{true, 2u}}) {
+      const std::string where = kind + ", reuse " + (reuse ? "on" : "off") + ", fill " + std::to_string(fill);
+      const Outcome o = outcome(kind, reuse, fill);
+      const std::vector<std::uint8_t>* p = picture(o, where);
+      if (p && ex.kernels) EXPECT_EQ(wrong(*p), 0u) << where;
+    }
+    // Reuse gives the memory of own scratch to the second list, which "follow" then finds twice.
+    const Outcome says = outcome(kind, true, 1), silent = outcome(kind + ".false", true, 1);
+    if (kind == "g.led") EXPECT_EQ(says.own_byte_slots, silent.own_byte_slots + 1);
+    const std::vector<std::uint8_t>* p = picture(silent, kind + ".false");
+    if (p && ex.kernels && (fills || kind == "g.led")) EXPECT_NE(wrong(*p), 0u) << "a table that doesn't say what it holds gives the same picture";
+  }
+}
+
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   std::vector<std::vector<std::uint8_t>> out;
   for (const Run& r : acceptance_runs()) {

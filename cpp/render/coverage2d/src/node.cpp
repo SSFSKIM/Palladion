@@ -69,7 +69,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
   for (const char* name : {"tiles", "words", "paints"}) f.slots.push_back({name, gpu::SlotKind::Bytes, gpu::Memory::Stream});
   f.slots.push_back({"places"});
   f.slots.back().lifetime_local = true;
-  f.passes.push_back(places_pass(pc.device_class, 2, 3, shapes.front()));
+  places_pass(f, pc.device_class, 2, 3, shapes.front());
   PassTemplate p;
   p.name = kComposePass;
   p.cut = CutAxis{kTiles, 1, std::nullopt};
@@ -87,7 +87,6 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     p.uses.push_back({SlotRef::own(uint32_t(f.slots.size())), Write, gpu::kStageCompute});
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
-  read_placed(p, shapes.front());
   if (const uint32_t layers = layers_of(shapes.front()), views = views_of(shapes.front()); layers || views) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
   f.passes.push_back(std::move(p));
   return f;
@@ -503,13 +502,6 @@ gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const 
 // Guesses. How many dispatches it makes follows from the step's pictures, so it declares the most, and more are refused.
 static uint32_t shaded_port(std::string_view kind) { return kind == kLayersKind ? 1 : 2; }
 static uint32_t soft_port(std::string_view kind) { return kind == kSoftKind ? 0 : kind == kLayersKind ? 3 : 4; }
-static void read_port(PassTemplate& p, const NodeShape& s, uint32_t port) {
-  for (size_t k = 0; port < s.inputs.size() && k < s.inputs[port].size(); ++k) p.uses.push_back({SlotRef::input(port, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
-}
-void parts::read_placed(PassTemplate& p, const NodeShape& s) {
-  if (s.kind == kKind || s.kind == kLayersKind) read_port(p, s, shaded_port(s.kind));
-  if (s.kind == kKind || s.kind == kLayersKind || s.kind == kSoftKind) read_port(p, s, soft_port(s.kind));
-}
 static size_t shaded_reads(const Node& n) {
   const size_t port = shaded_port(n.kind->id);
   return (n.kind->id == kKind || n.kind->id == kLayersKind) && port < n.inputs.size() ? n.inputs[port].size() : 0;
@@ -521,7 +513,7 @@ static const std::vector<ShaderPicture>& shaded(const regions::FrameContext& ctx
 std::string parts::shaded_error(const regions::FrameContext& ctx, std::span<const Node* const> nodes) {
   return shaded_reads(*nodes.front()) == shaded(ctx, nodes).size() ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
 }
-PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places, const NodeShape& shape) {
+void parts::places_pass(Fragment& f, gpu::DeviceClass device_class, uint32_t paints, uint32_t places, const NodeShape& shape) {
   const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
   PassTemplate p;
   p.name = kPlacesPass;
@@ -530,8 +522,15 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   c.dispatches = kMostPlaces / 4;
   p.cost = c;
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
-  read_placed(p, shape);
-  return p;
+  std::vector<SlotRef> pictures;
+  const auto port = [&](uint32_t n) {
+    for (size_t k = 0; n < shape.inputs.size() && k < shape.inputs[n].size(); ++k) pictures.push_back(SlotRef::input(n, int32_t(k)));
+  };
+  if (shape.kind == kKind || shape.kind == kLayersKind) port(shaded_port(shape.kind));
+  if (shape.kind == kKind || shape.kind == kLayersKind || shape.kind == kSoftKind) port(soft_port(shape.kind));
+  for (const SlotRef& x : pictures) p.uses.push_back({x, gpu::Access::Read, gpu::kStageCompute});
+  f.passes.push_back(std::move(p));
+  if (!pictures.empty()) f.holds.push_back({SlotRef::own(places), std::move(pictures)});
 }
 uint64_t parts::picture_table_bytes(const DrawnLayers& all, size_t views) {
   uint64_t n = 0;

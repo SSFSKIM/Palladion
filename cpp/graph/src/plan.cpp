@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <functional>
 #include <map>
 #include <set>
 #include <tuple>
@@ -154,6 +155,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       if (u.parts == UseTemplate::kPerRepetition) o += "/part-per-rep";
       else if (u.parts) o += "/part" + std::to_string(u.part) + "of" + std::to_string(u.parts);
       if (u.accumulate) o += "/acc";
+      if (u.unfollowed) o += "/unfollowed";
     }
     if (p.cost) {
       o += " cost fs " + std::to_string(p.cost->fixed.value()) + "+" + std::to_string(p.cost->unit.value()) + "/unit";
@@ -188,6 +190,11 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     o += " slots";
     for (const SlotRef& r : c.slots) o += " " + fmt_ref(r);
     if (c.disjoint) o += " disjoint";
+    o += "\n";
+  }
+  for (const Holding& h : f.holds) {
+    o += indent + "holds " + fmt_ref(h.holder) + ":";
+    for (const SlotRef& r : h.targets) o += " " + fmt_ref(r);
     o += "\n";
   }
   if (!f.capacities.empty()) {
@@ -263,6 +270,7 @@ std::string undefined_read(const PassTemplate& pt, std::span<const PassTemplate>
   };
   // What the pass reads, and what was copied into that, over any number of copies.
   std::vector<UseTemplate> uses = pt.uses;
+  for (const PassTemplate::Through& t : pt.through) uses.push_back({t.slot, gpu::Access::Read, t.stages});
   std::vector<std::uint8_t> followed(passes.size());
   for (std::size_t i = 0; i < uses.size(); ++i) {
     const UseTemplate u = uses[i];
@@ -294,11 +302,12 @@ std::string undefined_read(const PassTemplate& pt, std::span<const PassTemplate>
       for (std::size_t k = 0; k < form->components.size(); ++k) {
         const Component& c = form->components[k];
         if (c.defined_by.empty() || (u.slot.component != SlotRef::kAll && u.slot.component != k)) continue;
-        const bool named = std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& v) {
+        const auto names = [&](const UseTemplate& v) {
           return reads(v, rep) && v.slot.link == u.slot.link && v.slot.index == u.slot.index && producer(v.slot, rep) == e &&
                  v.slot.component < form->components.size() && form->components[v.slot.component].name == c.defined_by;
-        });
-        if (!named)
+        };
+        if (std::ranges::none_of(pt.uses, names) &&
+            std::ranges::none_of(pt.through, [&](const PassTemplate::Through& t) { return names({t.slot, gpu::Access::Read, t.stages}); }))
           return "reads component '" + c.name + "' of form '" + form->id + "' (element " + std::to_string(e) + " of port '" +
                  kinds[u.slot.link]->inputs[u.slot.index].name + "'" +
                  (shapes.size() > 1 ? " of link " + std::to_string(u.slot.link) : std::string()) + ") and does not name '" +
@@ -375,12 +384,118 @@ std::string check_late(const Fragment& f, std::span<const NodeShape> shapes) {
   return {};
 }
 
-/// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "".
-std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
+/// Whether a pass copies what a use names.
+bool copies(const UseTemplate& u) { return u.access != gpu::Access::Write && (u.stages & gpu::kStageCopy) && !u.unfollowed; }
+/// A slot that `pt`, a copy of a holder, writes and that isn't said to hold what `held` asks for, or none.
+const SlotRef* copied_unsaid(const Fragment& f, const PassTemplate& pt, const std::function<bool(const Holding&)>& held) {
+  for (const UseTemplate& u : pt.uses)
+    if (u.access != gpu::Access::Read && (u.stages & gpu::kStageCopy) &&
+        std::ranges::none_of(f.holds, [&](const Holding& h) {
+          return h.holder.space == u.slot.space && h.holder.index == u.slot.index && h.holder.link == u.slot.link &&
+                 (h.holder.component == u.slot.component || h.holder.component == SlotRef::kAll || u.slot.component == SlotRef::kAll) && held(h);
+        }))
+      return &u.slot;
+  return nullptr;
+}
+
+/// What a fragment's holders break of their declaration (exec.h, Fragment::holds), or "". `unknown` says what is wrong with
+/// a slot's name; `components` how many a named one has.
+std::string check_holds(const Fragment& f, std::span<const NodeShape> shapes, const std::function<std::string(const SlotRef&)>& unknown,
+                        const std::function<std::size_t(const SlotRef&)>& components) {
+  const auto same_slot = [](const SlotRef& a, const SlotRef& b) {
+    return a.space == b.space && a.index == b.index && a.link == b.link && (a.space != SlotRef::Space::Input || a.product == b.product);
+  };
+  const auto overlap = [](const SlotRef& a, const SlotRef& b) {
+    return a.component == b.component || a.component == SlotRef::kAll || b.component == SlotRef::kAll;
+  };
+  // Whether a pass on `axis` that names `r` names component `c` of the target `t`: a use of its step's element names each.
+  const auto names = [&](Axis axis, const SlotRef& r, const SlotRef& t, std::size_t c) {
+    if (!same_slot(r, t) || (r.component != SlotRef::kAll && r.component != c)) return false;
+    if (t.space != SlotRef::Space::Input) return true;
+    const std::vector<InputShape>& port = shapes[t.link].inputs[t.index];
+    if (r.element != SlotRef::kStep) return port[std::size_t(r.element)].first_same == port[std::size_t(t.element)].first_same;
+    return port.size() == 1 || (axis == Axis::Step ? std::uint32_t(t.element) < shapes.back().steps : t.element == 0);
+  };
+  for (const Holding& h : f.holds) {
+    if (h.holder.space == SlotRef::Space::Input)
+      return "it says what " + slot_ref_name(f, h.holder) + " holds (Fragment::holds), which who makes it says";
+    if (std::string e = unknown(h.holder); !e.empty()) return "a holder (Fragment::holds) " + e;
+    const std::string holder = "holder " + slot_ref_name(f, h.holder) + " (Fragment::holds) ";
+    std::vector<const PassTemplate*> writers;
+    for (const PassTemplate& pt : f.passes)
+      if (std::ranges::any_of(pt.uses, [&](const UseTemplate& u) { return u.access != gpu::Access::Read && same_slot(u.slot, h.holder) && overlap(u.slot, h.holder); }))
+        writers.push_back(&pt);
+    if (writers.empty()) return holder + "is written by no pass of the fragment";
+    for (const SlotRef& t : h.targets) {
+      if (std::string e = unknown(t); !e.empty()) return holder + e;
+      const std::string target = slot_ref_name(f, t);
+      if (t.space == SlotRef::Space::Input && t.element == SlotRef::kStep) return holder + "names the step's element of an input, " + target + ": each is named by its number";
+      if (same_slot(t, h.holder) && overlap(t, h.holder)) return holder + "is its own target";
+      for (std::size_t c = t.component == SlotRef::kAll ? 0 : t.component, end = t.component == SlotRef::kAll ? components(t) : c + 1; c < end; ++c)
+        if (std::ranges::none_of(writers, [&](const PassTemplate* pt) {
+              return std::ranges::any_of(pt->uses, [&](const UseTemplate& u) { return names(pt->repeat, u.slot, t, c); }) ||
+                     std::ranges::any_of(through(f, pt->uses, ~0u), [&](const PassTemplate::Through& x) { return names(pt->repeat, x.slot, t, c); });
+            }))
+          return holder + "has the target " + target + ", which no pass that writes it names ('" + writers.front()->name +
+                 "' does not), so none could have its address";
+    }
+    // A copy of it holds the same, which is said of that slot too: the targets, or the copied one, which leads there.
+    for (const PassTemplate& pt : f.passes) {
+      if (std::ranges::none_of(pt.uses, [&](const UseTemplate& u) { return copies(u) && same_slot(u.slot, h.holder) && overlap(u.slot, h.holder); })) continue;
+      for (const SlotRef& t : h.targets)
+        if (const SlotRef* to = copied_unsaid(f, pt, [&](const Holding& to) { return std::ranges::contains(to.targets, t) || std::ranges::contains(to.targets, h.holder); }))
+          return holder + "is copied by pass '" + pt.name + "' to " + slot_ref_name(f, *to) + ", which isn't said to hold " + slot_ref_name(f, t) + " too";
+    }
+  }
+  return {};
+}
+
+/// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "". What its passes
+/// read through its holders is written into it (PassTemplate::through).
+std::string check_fragment(Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                            std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
   const auto comps = [&](const std::string& form) -> std::size_t {
     const Form* x = reg.form(form);
     return x ? x->components.size() : 0;
+  };
+  // What is wrong with the name of a slot, or "".
+  const auto unknown = [&](const SlotRef& r) -> std::string {
+    if (r.link >= shapes.size()) return "names link " + std::to_string(r.link);
+    const NodeShape& sh = shapes[r.link];
+    switch (r.space) {
+      case SlotRef::Space::Own:
+        if (r.index >= f.slots.size()) return "names own slot " + std::to_string(r.index);
+        break;
+      case SlotRef::Space::Input: {
+        if (r.index >= sh.inputs.size()) return "names input port " + std::to_string(r.index);
+        if (fusion && elided_port(*fusion, shapes.size(), r.link, r.index))
+          return "reads the product the fused form elides (link " + std::to_string(r.link) + ", port " +
+                 std::to_string(r.index) + ")";
+        const auto& port = sh.inputs[r.index];
+        if (r.element != SlotRef::kStep && (r.element < 0 || std::size_t(r.element) >= port.size()))
+          return "names element " + std::to_string(r.element) + " of port " + std::to_string(r.index);
+        if (r.product == Port::Ids && r.element != SlotRef::kStep && !port[std::size_t(r.element)].ids_read)
+          return "reads the ids of element " + std::to_string(r.element) + " of port '" +
+                 kinds[r.link]->inputs[r.index].name + "', which kind '" + sh.kind + "' does not declare it reads";
+        if (r.component != SlotRef::kAll && r.product == Port::Main)
+          for (std::size_t e = 0; e < port.size(); ++e)
+            if ((r.element == SlotRef::kStep || std::size_t(r.element) == e) && !port[e].form.empty() && r.component >= comps(port[e].form))
+              return "names component " + std::to_string(r.component) + " of form '" + port[e].form + "'";
+        break;
+      }
+      case SlotRef::Space::Output: {
+        if (r.index > std::uint32_t(Port::Ids)) return "names output port " + std::to_string(r.index);
+        const bool ids = r.index == std::uint32_t(Port::Ids);
+        if (ids && !kinds[r.link]->ids) return "writes ids, and kind '" + sh.kind + "' has no ids port";
+        if (!ids && fusion && r.link + 1 != shapes.size())
+          return "writes link " + std::to_string(r.link) + "'s main product, which the fused form elides";
+        const std::string& form = ids ? forms[r.link]->ids : forms[r.link]->main;
+        if (r.component != SlotRef::kAll && r.component >= comps(form))
+          return "names component " + std::to_string(r.component) + " of form '" + form + "'";
+        break;
+      }
+    }
+    return {};
   };
   for (std::size_t s = 0; s < f.slots.size(); ++s) {
     const SlotTemplate& t = f.slots[s];
@@ -397,47 +512,21 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     if (pt.kind == gpu::PassKind::HandOff || pt.kind == gpu::PassKind::Timestamp)
       return where + " is a hand-off or a timestamp, which the lowering places";
     for (const UseTemplate& u : pt.uses) {
-      const SlotRef& r = u.slot;
-      if (r.link >= shapes.size()) return where + " names link " + std::to_string(r.link);
-      const NodeShape& sh = shapes[r.link];
-      switch (r.space) {
-        case SlotRef::Space::Own:
-          if (r.index >= f.slots.size()) return where + " names own slot " + std::to_string(r.index);
-          break;
-        case SlotRef::Space::Input: {
-          if (r.index >= sh.inputs.size()) return where + " names input port " + std::to_string(r.index);
-          if (fusion && elided_port(*fusion, shapes.size(), r.link, r.index))
-            return where + " reads the product the fused form elides (link " + std::to_string(r.link) + ", port " +
-                   std::to_string(r.index) + ")";
-          const auto& port = sh.inputs[r.index];
-          if (r.element != SlotRef::kStep && (r.element < 0 || std::size_t(r.element) >= port.size()))
-            return where + " names element " + std::to_string(r.element) + " of port " + std::to_string(r.index);
-          if (r.product == Port::Ids && r.element != SlotRef::kStep && !port[std::size_t(r.element)].ids_read)
-            return where + " reads the ids of element " + std::to_string(r.element) + " of port '" +
-                   kinds[r.link]->inputs[r.index].name + "', which kind '" + sh.kind + "' does not declare it reads";
-          if (r.component != SlotRef::kAll && r.product == Port::Main)
-            for (std::size_t e = 0; e < port.size(); ++e)
-              if ((r.element == SlotRef::kStep || std::size_t(r.element) == e) && !port[e].form.empty() && r.component >= comps(port[e].form))
-                return where + " names component " + std::to_string(r.component) + " of form '" + port[e].form + "'";
-          break;
-        }
-        case SlotRef::Space::Output: {
-          if (r.index > std::uint32_t(Port::Ids)) return where + " names output port " + std::to_string(r.index);
-          const bool ids = r.index == std::uint32_t(Port::Ids);
-          if (ids && !kinds[r.link]->ids) return where + " writes ids, and kind '" + sh.kind + "' has no ids port";
-          if (!ids && fusion && r.link + 1 != shapes.size())
-            return where + " writes link " + std::to_string(r.link) + "'s main product, which the fused form elides";
-          const std::string& form = ids ? forms[r.link]->ids : forms[r.link]->main;
-          if (r.component != SlotRef::kAll && r.component >= comps(form))
-            return where + " names component " + std::to_string(r.component) + " of form '" + form + "'";
-          break;
-        }
-      }
+      if (std::string e = unknown(u.slot); !e.empty()) return where + " " + e;
       if (u.parts != 0 && u.parts != UseTemplate::kPerRepetition && u.part >= u.parts)
         return where + " writes part " + std::to_string(u.part) + " of " + std::to_string(u.parts);
       if ((u.parts != 0 || u.accumulate) && u.access == gpu::Access::Read)
         return where + " declares a read as a part or an accumulator";
     }
+  }
+  if (!f.holds.empty()) {
+    const auto components = [&](const SlotRef& r) -> std::size_t {
+      if (r.space == SlotRef::Space::Own) return 1;
+      if (r.space == SlotRef::Space::Output) return comps(r.index == std::uint32_t(Port::Ids) ? forms[r.link]->ids : forms[r.link]->main);
+      return r.product == Port::Main ? comps(shapes[r.link].inputs[r.index][std::size_t(r.element)].form) : 1;
+    };
+    if (std::string e = check_holds(f, shapes, unknown, components); !e.empty()) return e;
+    for (PassTemplate& pt : f.passes) pt.through = through(f, pt.uses, kFollows);
   }
   // Of what every pass names, which is held to be there by now: what one reads another may have copied.
   for (std::size_t p = 0; p < f.passes.size(); ++p)
@@ -1332,6 +1421,15 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       return fail(who(i) + ": " + (m.context_read ? "another context" : "another frame") + " reads its product, which would be stored for it, " +
                       "and form '" + m.form + "' is read by the places of the node's inputs, which may be made again and lie otherwise " +
                       "(Form::lies_as_inputs)", i);
+    if (form && form->names_inputs)
+      for (const auto& port : sn.inputs)
+        for (const ShapeInput& in : port) {
+          if (in.from != InputShape::From::Node && (in.from != InputShape::From::OtherFrame || !in.present)) continue;
+          const PlanProduct::Held held{SlotRef::kAll, P.nodes[in.node].main, SlotRef::kAll};
+          const Form* const of = reg.form(P.products[*held.product].form);
+          if (of && std::ranges::any_of(of->components, [](const Component& c) { return c.kind == gpu::SlotKind::Structure; }) && !std::ranges::contains(m.holds, held))
+            m.holds.push_back(held);
+        }
     pn.main = std::uint32_t(P.products.size());
     P.products.push_back(m);
     if (sn.ids) {
@@ -1520,6 +1618,83 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
                     c.nodes.back());
     }
+  }
+  // What the products hold (PlanProduct::holds), of every fragment that may make one.
+  bool held_outside = false;  // one does, by what a fragment says
+  const auto held_by = [&](const Fragment& f, std::span<const std::uint32_t> nodes) -> std::string {
+    for (const Holding& h : f.holds) {
+      if (h.holder.space != SlotRef::Space::Output) continue;
+      const bool ids = h.holder.index == std::uint32_t(Port::Ids);
+      const std::optional<std::uint32_t> made = P.product(nodes[h.holder.link], ids ? Port::Ids : Port::Main);
+      if (!made) continue;
+      PlanProduct& pp = P.products[*made];
+      const UseTemplate read{h.holder, gpu::Access::Read, gpu::kStageCompute};
+      for (const PassTemplate::Through& t : through(f, {&read, 1}, gpu::kStageCompute)) {
+        PlanProduct::Held held{h.holder.component, {}, t.slot.component};
+        if (t.slot.space != SlotRef::Space::Own) {
+          std::uint32_t node = nodes[t.slot.link];
+          Port port = Port(t.slot.index);
+          if (t.slot.space == SlotRef::Space::Input) {
+            const ShapeInput& in = s.nodes[node].inputs[t.slot.index][std::size_t(t.slot.element)];
+            if (in.from != InputShape::From::Node && (in.from != InputShape::From::OtherFrame || !in.present)) continue;
+            node = in.node, port = t.slot.product;
+          }
+          held.product = P.product(node, port);
+          if (!held.product) continue;
+        }
+        if (pp.storage == Storage::Shared && (!held.product || P.products[*held.product].port == Port::Ids))
+          return slot_ref_name(f, h.holder) + " is stored for others to read, and it holds where " + slot_ref_name(f, t.slot) +
+                 " lies (Fragment::holds), which " + (held.product ? "nobody stores" : "is gone with the unit that makes it");
+        if (!std::ranges::contains(pp.holds, held)) pp.holds.push_back(held);
+        held_outside = true;
+      }
+    }
+    return {};
+  };
+  for (std::uint32_t i = 0; i < N; ++i) {
+    const PlanNode& pn = P.nodes[i];
+    const auto of = [&](std::size_t m, const Fragment& f) {
+      std::string e = f.holds.empty() ? std::string() : held_by(f, {&i, 1});
+      return e.empty() ? e : who(i) + ", implementation '" + pn.members[m] + "': " + e;
+    };
+    for (std::size_t m = 0; m < pn.members.size(); ++m) {
+      if (std::string e = of(m, pn.fragments[m]); !e.empty()) return fail(e, i);
+      if (m < pn.ids_fragments.size())
+        if (std::string e = of(m, pn.ids_fragments[m]); !e.empty()) return fail(e, i);
+      if (m < pn.published_fragments.size() && pn.published_fragments[m])
+        if (std::string e = of(m, *pn.published_fragments[m]); !e.empty()) return fail(e, i);
+    }
+  }
+  for (const PlanChain& c : P.chains)
+    for (const Fragment* f : {&c.fragment, &c.ids_fragment})
+      if (!f->holds.empty())
+        if (std::string e = held_by(*f, c.nodes); !e.empty())
+          return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
+  // Nor is a copy of such a product left unsaid (check_holds has the same of a fragment's own holders).
+  const auto copied = [&](const Fragment& f, std::span<const std::uint32_t> nodes) -> std::string {
+    for (const PassTemplate& pt : f.passes)
+      for (const UseTemplate& u : pt.uses) {
+        if (!copies(u) || u.slot.space != SlotRef::Space::Input) continue;
+        const std::vector<ShapeInput>& port = s.nodes[nodes[u.slot.link]].inputs[u.slot.index];
+        for (std::size_t k = 0; k < port.size(); ++k) {
+          if ((u.slot.element != SlotRef::kStep && std::size_t(u.slot.element) != k) || (port[k].from != InputShape::From::Node && !(port[k].from == InputShape::From::OtherFrame && port[k].present))) continue;
+          const std::optional<std::uint32_t> q = P.product(port[k].node, u.slot.product);
+          if (!q || std::ranges::none_of(P.products[*q].holds, [&](const PlanProduct::Held& h) { return h.component == u.slot.component || h.component == SlotRef::kAll || u.slot.component == SlotRef::kAll; })) continue;
+          const SlotRef* const to = copied_unsaid(f, pt, [&](const Holding& h) {
+            return std::ranges::any_of(h.targets, [&](const SlotRef& t) { return t.space == u.slot.space && t.index == u.slot.index && t.link == u.slot.link && t.product == u.slot.product && std::size_t(t.element) == k; });
+          });
+          if (to) return "pass '" + pt.name + "' copies " + slot_ref_name(f, u.slot) + ", which holds where others lie (Fragment::holds), to " + slot_ref_name(f, *to) + ", which isn't said to hold it";
+        }
+      }
+    return {};
+  };
+  if (held_outside) {
+    for (std::uint32_t i = 0; i < N; ++i)
+      for (const SharedList<Fragment>* made : {&P.nodes[i].fragments, &P.nodes[i].ids_fragments})
+        for (const Fragment& f : *made)
+          if (std::string e = copied(f, {&i, 1}); !e.empty()) return fail(who(i) + ": " + e, i);
+    for (const PlanChain& c : P.chains)
+      if (std::string e = copied(c.fragment, c.nodes); !e.empty()) return fail("fused form '" + c.id + "': " + e, c.nodes.back());
   }
   // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows,
   // whichever member of its group declares itself regional.
