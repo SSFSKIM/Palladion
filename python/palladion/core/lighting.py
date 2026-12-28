@@ -147,29 +147,38 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     lit = first_lit(order)
     said = any(n.automatic for n, _ in order if isinstance(n, N.Light))  # by an automatic fill of the scene's own
 
-    def sent(much: float | None) -> list[N.Node]:
-        if much is None or said or lit is None:
+    def sent(what=None) -> list[N.Node]:
+        if said or lit is None or (much := _sent(order, what, fill, clean)) is None:
             return []
         automatic = N.Light(kind="fill", key=KEY + "sent")
         automatic.illuminance, automatic.site = much, lit.site
         return [automatic]
 
-    if named is not None or not stated:
-        figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
-        what = default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
-        alone = not stated - LAMPS
-        out = default_light.lamps(order, what, frames, around=alone and fill != 0)
-        for n in out:
-            if fill is not None and n.light_kind in (fb.LightKind.Fill, fb.LightKind.Sky):  # a set's own sky is light from all round as well
-                n.illuminance = n.illuminance * fill
-        much = fill if fill is not None else 0.0 if not what.sent else 1.0 if fb.LightKind.Fill not in stated else None
-        return [*out, *sent(much), *mirrored(what)]
-    if fill is None and fb.LightKind.Fill not in stated:
-        if all(n.filled for n, _ in order if isinstance(n, N.Light)):  # each a `P.Lamp`
-            fill = 1.0
-        elif DEFAULT_FILL and not _brighter_than_white(order):
-            fill = 0.0 if clean else 1.0
-    return [*sent(fill), *mirrored()]
+    if named is None and stated:
+        return [*sent(), *mirrored()]
+    what = _set_of(order, named, film, clean)
+    out = default_light.lamps(order, what, frames, around=not stated - LAMPS and fill != 0)
+    for n in out:
+        if fill is not None and n.light_kind in (fb.LightKind.Fill, fb.LightKind.Sky):  # a set's own sky is light from all round as well
+            n.illuminance = n.illuminance * fill
+    return [*out, *sent(what), *mirrored(what)]
+
+
+def _sent(order: list[tuple[N.Node, int]], what, fill: float | None, clean: bool) -> float | None:
+    """How many times as much as it is counts what surfaces send on, by the lamps of the set `what` or, with None, by stated ones
+    alone; or None where nothing is said about it."""
+    if fill is not None:
+        return fill
+    lights = [n for n, _ in order if isinstance(n, N.Light)]
+    if what is not None and not what.sent:
+        return 0.0
+    if any(n.light_kind == fb.LightKind.Fill for n in lights):
+        return None
+    if what is not None or all(n.filled for n in lights):  # each a `P.Lamp`
+        return 1.0
+    if not DEFAULT_FILL or _brighter_than_white(order):
+        return None
+    return 0.0 if clean else 1.0
 
 
 def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
@@ -179,6 +188,13 @@ def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
                for v in n.base("base_color"))
 
 
+def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None, clean: bool):
+    from palladion.core import default_light
+
+    figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
+    return default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
+
+
 def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: str | None = None, film: str | None = None,
              clean: bool = False, defaults: bool = True) -> bool:
     """Whether the build may measure the light that the surfaces of `order` send on (`wants_sent_light`, cpp/eval/src/sent_light.cpp),
@@ -186,7 +202,7 @@ def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: 
     if first_lit(order) is None:
         return False
     lights = [n for n, _ in order if isinstance(n, N.Light)]
-    around = (fb.LightKind.Sky, fb.LightKind.Environment)
+    stated, around = {n.light_kind for n in lights}, (fb.LightKind.Sky, fb.LightKind.Environment)
     if any(n.automatic or n.light_kind in around and n.casts_shadows for n in lights):
         return True
     glow = N.Surface.emission.pid
@@ -194,7 +210,10 @@ def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: 
             glow in n._props or n.inside is not None or n.shader is not None and n.shader.matter or any(c.prop.pid == glow for c in n._clips))
            for n, _ in order):
         return True
-    return defaults
+    if not defaults:
+        return False
+    what = None if named is None and stated else _set_of(order, named, film, clean)
+    return bool(_sent(order, what, fill, clean)) or what is not None and what.sky is not None and not stated - LAMPS
 
 
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:

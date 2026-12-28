@@ -178,7 +178,7 @@ def test_what_lights_the_things_that_only_names(pld_ir):
         (_, a), (_, b) = views(comp)
         there = [i for i in range(comp.NodesLength()) if comp.Nodes(i).KindType() == fb.NodeKind.Light]
         assert lights(comp, a) == there and len(there) == (3 if own else len(there)) and there  # its own two, and what surfaces send on
-        assert len(lights(comp, b)) == (2 if own else len(there))
+        assert len(lights(comp, b)) == (1 if own else len(there))
         Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
