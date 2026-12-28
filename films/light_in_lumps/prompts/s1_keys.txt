@@ -1,0 +1,20 @@
+## g_stand | base0 key1_s2 | keepg
+Edit the first picture: add the girl from the second picture, standing on the threshold in the cool daylight exactly where she stands there, same size, same pose, arms held stiffly away from her sides. One change to her: her sunburn must be read at once. Arms, shoulders, neck, chest above the dress and her nose and cheeks are strongly sunburnt, a hot pink-red. The dress's straps have slipped a little outward toward the edges of her shoulders, and where they lay all afternoon there is now, on each shoulder and down to the dress, a clear, clean, milk-white stripe of unburnt skin, two fingers wide, sharply edged against the red. She looks at her father with a small, rueful face.
+
+## s_look | base0 | keep
+Edit this picture. The man's new pose: he has stopped hammering. The hammer rests with its head on the anvil's left end, his fist loosely round the handle, as now. His head is bowed: he looks down at the glowing bar with calm, satisfied, half-closed eyes, a slight smile under the moustache, face lit strongly from below.
+
+## s_lay | base0 | keep
+Edit this picture. The man's new pose: he has laid the hammer down flat on its side on the left end of the anvil and his hand is just letting go of it, fingers open above the handle. His other hand has also let go of the tongs, which lie on the anvil beside the bar still gripping its right end; that hand rests on the anvil's right end next to the tongs. His head is bowed a little, he looks at the hammer.
+
+## s_w1 | base0 s_lay | keep
+Edit the first picture. The man's new pose: the hammer lies flat on its side on the left end of the anvil, as in the second picture, and the tongs lie on the anvil beside the bar, still gripping its right end. He stands upright and holds his left forearm (the one at the right of the picture) across his body in front of his chest, over the glowing bar, the inside of the forearm turned to the light. With his other hand he holds a grey rag and wipes the forearm, near the elbow: the forearm is black with soot, and where the rag has passed the skin is clean, ordinary, healthy skin. Head bowed, he looks at his arm.
+
+## s_see | base0 s_lay | keep
+Edit the first picture. The man's new pose: the hammer lies flat on its side on the left end of the anvil and the tongs lie on the anvil beside the bar still gripping its right end, exactly as in the second picture. His left hand (right side of the picture) rests on the anvil's right end beside the tongs, his right hand hangs relaxed and holds a grey rag against his apron. Upper body as in the first picture. He has just heard someone: his head is turned to the doorway at the right, eyebrows raised, mild surprise.
+
+## s_down | base0 s_lay | keep
+Edit the first picture. The man's new pose: the hammer lies flat on its side on the left end of the anvil and the tongs lie on the anvil beside the bar still gripping its right end, exactly as in the second picture. He leans a little forward, both hands resting on the anvil's two ends, and looks down to the right, over the glowing bar, at the zinc pail in front of the bench (somebody small is kneeling there, out of this drawing): his face is warm, amused and sorry at once, eyebrows raised in the middle, a smile starting under the moustache.
+
+## s_laugh | base0 s_lay | keep
+Edit the first picture. The man's new pose: the hammer lies flat on its side on the left end of the anvil and the tongs lie on the anvil beside the bar still gripping its right end, exactly as in the second picture. He laughs a big silent laugh: head tipped back a little and turned to the right, eyes squeezed shut into two curves, cheeks up, mouth open under the moustache, shoulders lifted; one hand flat on his belly, the other on the anvil's right end.

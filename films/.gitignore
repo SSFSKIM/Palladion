@@ -1,0 +1,9 @@
+# Pictures, sounds, videos and typefaces lie in the blob store (ci/blobs/c10.json, c10-drafts.json); films/lay.py puts them here.
+*.png
+*.jpg
+*.wav
+*.mp4
+*.mov
+*.ttf
+# The sheet of a flat film is small.
+!/unit_circle/pictures.png

@@ -1,0 +1,47 @@
+{
+  "approval": {"at": "2026-12-26T05:34:15Z", "blob": "sha256:243f6ff6c08f20f50b523c8cca28ae87091862de74bcac621eb508588309f0c8", "by": "policy:speech-auto"},
+  "blob": "sha256:243f6ff6c08f20f50b523c8cca28ae87091862de74bcac621eb508588309f0c8",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2490356400, "sample_rate": 24000, "samples": 84706},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-ea8f00a130f9cb8a93f017857a0fcae1",
+    "cost": {"amount": "27", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:14Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:ff18c9cce35bc5d54063e92f9f5094fb3d3cebfdc240dc8ecdcef858ebf34c90",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "XxEHR3VfGAKdVUR0NfFj", "request-id": "EitwVTkQCedbS5TDs4PK"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "By the old theory, there should be more of it than of anything else.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:ff18c9cce35bc5d54063e92f9f5094fb3d3cebfdc240dc8ecdcef858ebf34c90",
+  "size": 169456,
+  "speech": {
+    "alignment_blob": "sha256:8602f931c7fa893fadd6ab4936101fe226d08cce4f344f5576f90d520b8da5e9",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 139003200, "w": "By"},
+      {"c0": 3, "c1": 6, "t0": 179928000, "t1": 237787200, "w": "the"},
+      {"c0": 7, "c1": 10, "t0": 294940800, "t1": 442411200, "w": "old"},
+      {"c0": 11, "c1": 18, "t0": 483336000, "t1": 762048000, "w": "theory,"},
+      {"c0": 19, "c1": 24, "t0": 860126400, "t1": 982900800, "w": "there"},
+      {"c0": 25, "c1": 31, "t0": 999129600, "t1": 1122609600, "w": "should"},
+      {"c0": 32, "c1": 34, "t0": 1146600000, "t1": 1195992000, "w": "be"},
+      {"c0": 35, "c1": 39, "t0": 1236916800, "t1": 1359691200, "w": "more"},
+      {"c0": 40, "c1": 42, "t0": 1384387200, "t1": 1425312000, "w": "of"},
+      {"c0": 43, "c1": 45, "t0": 1466236800, "t1": 1523390400, "w": "it"},
+      {"c0": 46, "c1": 50, "t0": 1556553600, "t1": 1654632000, "w": "than"},
+      {"c0": 51, "c1": 53, "t0": 1687795200, "t1": 1720252800, "w": "of"},
+      {"c0": 54, "c1": 62, "t0": 1753416000, "t1": 1965801600, "w": "anything"},
+      {"c0": 63, "c1": 68, "t0": 2015193600, "t1": 2285438400, "w": "else."}
+    ]
+  },
+  "tier": "final"
+}
