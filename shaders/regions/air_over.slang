@@ -48,7 +48,7 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     const uint words = airWords(middle);
     uint* bits = airBits(middle) + words * tile;
     const float2 at = (float2(id.xy) + 0.5) * float(kSolidTile);
-    float most = 1.0;
+    float most = 1.0, least = 1e30;
     bool there = false, hides = false, shines = false, wide = false;
     [loop] for (uint w = 0; w < words; ++w)
         [loop] for (uint left = bits[w]; left != 0u; left &= left - 1u) {
@@ -57,7 +57,7 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
             float soft = its.soft;
             if ((kind & AIR_KIND) == AIR_HALO && its.way > soft) soft = max(soft, haloSoft(k, at, soft / max(layer[k].a, 1e-6)));
             there = true, wide = wide || (kind & AIR_SHOWN) != 0u;
-            most = max(most, its.way / soft);
+            most = max(most, its.way / soft), least = min(least, soft);
             if ((kind & AIR_KIND) == AIR_HAZE || its.way <= 1.0) continue;
             if ((kind & AIR_COVERS) != 0u) hides = true;
             else shines = true;
@@ -91,7 +91,7 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     const bool each = parts != 0u || fars != 0u || (word & kSees) != 0u;
     uint often = most <= 1.0 ? 0u : firstbithigh(uint(ceil(min(most, 4096.0))) - 1u) + 1u;  // as a power of two
     often = clamp(often, parts, firstbithigh(g.air->moments));
-    g.words[tile] = AIR_THERE | (each ? AIR_EACH : 0u) | parts << AIR_PARTS_AT | fars << AIR_FARS_AT | (wide ? AIR_WIDE : 0u) | often << AIR_PLACE_AT;
+    g.words[tile] = AIR_THERE | (each ? AIR_EACH : 0u) | parts << AIR_PARTS_AT | fars << AIR_FARS_AT | (wide ? AIR_WIDE : 0u) | (least >= 3.0 ? AIR_SMOOTH : 0u) | often << AIR_PLACE_AT;
     if (fars != 0u && !still) g.other[tile] = ASKS_SOLID;
 }
 [shader("compute")]
@@ -114,7 +114,7 @@ void csAirPlace(uint3 id : SV_DispatchThreadID) {
 
 // How near a pixel's four samples in the first view are, the nearest first.
 float4 samplesNear(ViewRef r, int3 p) {
-    float4 n = float4(r.s.Load(p).w);
+    float4 n = float4(abs(r.s.Load(p).w));
     const uint edge = r.edge.Load(p);
     if (edge - 1u < r.records)
         [ForceUnroll] for (uint j = 0; j < 4u; ++j) n[j] = unpackHalf2(r.samples[(edge - 1u) * 4u + j].w).y;
@@ -122,17 +122,52 @@ float4 samplesNear(ViewRef r, int3 p) {
     n = float4(max(n.x, n.y), min(n.x, n.y), max(n.z, n.w), min(n.z, n.w));
     return float4(n.x, max(n.y, n.z), min(n.y, n.z), n.w);
 }
+// Where all in a tile's air changes slowly over the picture, it is asked at 41 places of the tile and not at its 256 pixels: the corners of cells of 4 px, whose last
+// ones are the next tile's first, and the cells' middles. What the middles are off from the mean of their corners tells whether that will do: a pixel
+// between them is off by a quarter of it.
+static const uint kCell = 4u, kCells = 16u / kCell, kCorners = (kCells + 1u) * (kCells + 1u), kNodes = kCorners + kCells * kCells;
+static const float kOff = 0.01;  // of what is left, and of the root of the light that is seen
+struct AirNode { float4 a, b, c, d; };
+groupshared AirNode gNodes[2u * kNodes];
+groupshared float gNears[256];
+groupshared uint gRough;
+AirNode nodeOf(AirKnot k) { return { float4(k.sent, k.left), float4(k.weight, k.open, k.mixed, 0.0), float4(k.plain, 0.0), float4(k.hides, 0.0) }; }
+AirNode mixed(float4 of, AirNode a, AirNode b, AirNode c, AirNode d) {
+    return { of.x * a.a + of.y * b.a + of.z * c.a + of.w * d.a, of.x * a.b + of.y * b.b + of.z * c.b + of.w * d.b, of.x * a.c + of.y * b.c + of.z * c.c + of.w * d.c,
+             of.x * a.d + of.y * b.d + of.z * c.d + of.w * d.d };
+}
+AirNode atCorners(uint first, uint2 cell, float2 on) {
+    const uint at = first + cell.y * (kCells + 1u) + cell.x;
+    return mixed(float4((1.0 - on.x) * (1.0 - on.y), on.x * (1.0 - on.y), (1.0 - on.x) * on.y, on.x * on.y), gNodes[at], gNodes[at + 1u], gNodes[at + kCells + 1u], gNodes[at + kCells + 2u]);
+}
+// Of the tile's pixel `at`, from the nodes that begin at `first`.
+AirKnot betweenNodes(uint first, uint2 at) {
+    const uint2 cell = at / kCell;
+    const float2 on = float2(at % kCell) / float(kCell), from = abs(on - 0.5);
+    const AirNode flat = atCorners(first, cell, on), four = atCorners(first, cell, float2(0.5)), its = gNodes[first + kCorners + cell.y * kCells + cell.x];
+    const float middle = 1.0 - 2.0 * max(from.x, from.y);
+    const float4 a = flat.a + middle * (its.a - four.a), b = flat.b + middle * (its.b - four.b), c = flat.c + middle * (its.c - four.c), d = flat.d + middle * (its.d - four.d);
+    AirKnot k = AirKnot();
+    k.sent = max(a.xyz, 0.0), k.left = saturate(a.w), k.weight = saturate(b.x), k.open = max(b.y, 0.0), k.mixed = saturate(b.z), k.plain = max(c.xyz, 0.0), k.hides = saturate(d.xyz);
+    return k;
+}
+bool nodesOff(uint first, uint cell, float exposed) {
+    const uint2 at = uint2(cell % kCells, cell / kCells);
+    const AirNode four = atCorners(first, at, float2(0.5)), its = gNodes[first + kCorners + cell];
+    const float3 light = abs(sqrt(exposed * max(its.a.xyz + its.c.xyz, 0.0)) - sqrt(exposed * max(four.a.xyz + four.c.xyz, 0.0)));
+    const float4 left = abs(float4(its.d.xyz, its.a.w) - float4(four.d.xyz, four.a.w));
+    return any(light > kOff) || any(left > kOff) || abs(its.b.x - four.b.x) > kOff || abs(its.b.z - four.b.z) > 0.1;
+}
+
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread : SV_GroupIndex) {
     const uint2 size = g.p->size - 2u * g.p->margin;
     const uint entry = g.queue[kAirQueue + gid.x], tile = entry & 0xffffffu, often = 1u << (entry >> 24u), across = (size.x + kSolidTile - 1u) / kSolidTile;
     const uint word = g.words[tile];
-    const uint2 out = uint2(tile % across, tile / across) * kSolidTile + lid.xy;
-    if (any(out >= size)) return;
-    const uint2 xy = out + g.p->margin;
+    const uint2 corner = uint2(tile % across, tile / across) * kSolidTile, out = corner + lid.xy, xy = min(out, size - 1u) + g.p->margin;
     const uint kind = g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile];
-    const bool still = (kind & 0xffffu) == 0u;
+    const bool still = (kind & 0xffffu) == 0u, shows = all(out < size);
     const uint parts = airParts(word), fars = airFars(word), records = airRecords(word), each = often / parts;
     const ViewRef r = g.views[0];
     const SolidTile stands = g.tiles[tile];
@@ -155,31 +190,64 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
         near = float4(v.y != 0u ? asfloat(v.x) : 0.0);
         if (fars != 1u) near.x = stands.most, near.w = stands.least;
     }
+    const uint look = airMoment(g.air, 0u)->look, two = fars == 1u ? 1u : 2u;
+    bool smooth = (word & AIR_SMOOTH) != 0u;
+    gNears[thread] = near.x;
+    GroupMemoryBarrierWithGroupSync();
     AirKnot last = AirKnot();
-    [loop] for (uint k = 0; k < parts * fars; ++k) {
-        const uint part = k / fars, far = k % fars;
-        if (several && far == 0u) {
-            float2 its = float2(0.0, 1e30);
-            const uint lasts = 8u / parts;
-            [loop] for (uint m = max(part * lasts, 1u) - 1u; m < min((part + 1u) * lasts + 1u, 8u); ++m) its = float2(max(its.x, moments[m]), min(its.y, moments[m]));
-            near = float4(stands.most, clamp(its, stands.least, stands.most), stands.least);
+    // For each part of the shutter the tile's nodes first, and then the pixel's distances.
+    [loop] for (uint turn = 0; turn < parts * (fars + 1u); ++turn) {
+        const uint part = turn / (fars + 1u), far = turn % (fars + 1u);  // 0: the nodes, and else one more than the distance's number
+        float2 place = float2(out) + 0.5;
+        float n = 0.0;
+        bool asks;
+        uint from = ~0u;  // the first of the nodes that this pixel's answer lies between
+        if (far == 0u) {
+            const uint i = thread % kNodes;
+            asks = smooth && thread < two * kNodes;
+            if (smooth && thread == 0u) gRough = 0u;
+            const uint2 node = i < kCorners ? uint2(i % (kCells + 1u), i / (kCells + 1u)) * kCell : uint2((i - kCorners) % kCells, (i - kCorners) / kCells) * kCell + kCell / 2u;
+            place = float2(corner + node) + 0.5;
+            const uint2 pixel = min(node, min(uint2(15u), size - 1u - corner));
+            n = fars != 1u ? (thread < kNodes ? stands.most : stands.least) : gNears[pixel.y * 16u + pixel.x];
+        } else {
+            if (several && far == 1u) {
+                float2 its = float2(0.0, 1e30);
+                const uint lasts = 8u / parts;
+                [loop] for (uint m = max(part * lasts, 1u) - 1u; m < min((part + 1u) * lasts + 1u, 8u); ++m) its = float2(max(its.x, moments[m]), min(its.y, moments[m]));
+                near = float4(stands.most, clamp(its, stands.least, stands.most), stands.least);
+            }
+            n = near[far - 1u];
+            if (smooth) from = fars == 1u || abs(n - stands.most) <= 0.01 * stands.most ? 0u : abs(n - stands.least) <= 0.01 * stands.least ? kNodes : ~0u;
+            asks = shows && from == ~0u && (far == 1u || abs(n - last.near) > 0.01 * last.near);
         }
-        const float n = near[far];
         AirKnot to = last;
-        if (far == 0u || abs(n - last.near) > 0.01 * last.near) {
+        if (asks) {
             to = AirKnot();
-            to.left = 0.0, to.hides = float3(0), to.look = airMoment(g.air, 0u)->look;
+            to.left = 0.0, to.hides = float3(0);
             const float share = 1.0 / float(each);
             [loop] for (uint i = 0; i < each; ++i) {
                 AirHead* air = airMoment(g.air, momentOf(part * each + i, often));
-                const AirSum a = airSum(air, float2(out) + 0.5, airFar(air, n));
+                const AirSum a = airSum(air, place, airFar(air, n));
                 const float3 sent = a.light + a.adds;
                 to.sent += share * sent, to.left += share * a.left, to.weight += share * a.weight, to.open += share * a.open * lightLuminance(sent);
                 to.plain += share * a.plain, to.hides += share * a.hides, to.mixed += airMixes(a) ? share : 0.0;
             }
         }
-        to.near = n, last = to;
-        const uint at = airPlace(word, lid.xy, part) + far * records;
+        if (far == 0u) {
+            if (!smooth) continue;
+            if (asks) gNodes[thread] = nodeOf(to);
+            GroupMemoryBarrierWithGroupSync();
+            if (thread < two * kCells * kCells && nodesOff(thread / (kCells * kCells) * kNodes, thread % (kCells * kCells), look >> 16u != 0u ? unpackHalf2(look >> 16u).x : 1.0)) InterlockedOr(gRough, 1u);
+            GroupMemoryBarrierWithGroupSync();
+            smooth = gRough == 0u;
+            GroupMemoryBarrierWithGroupSync();
+            continue;
+        }
+        if (!shows) continue;
+        if (from != ~0u) to = betweenNodes(from, lid.xy);
+        to.near = n, to.look = look, last = to;
+        const uint at = airPlace(word, lid.xy, part) + (far - 1u) * records;
         g.knots[at] = to.first();
         if (records == 2u) g.knots[at + 1u] = to.second();
     }

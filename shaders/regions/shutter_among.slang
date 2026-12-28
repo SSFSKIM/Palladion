@@ -5,7 +5,7 @@
 // layer, and what is solid under it, which about an edge is two things. They are found first, and then the pixel's cards
 // are gone through once, from the nearest, each at all of its moments. As cards mostly lie wholly before all of the views or
 // wholly behind it, that is nearly always one part, the light that the views would show without cards.
-#ifndef MOTION
+#if !defined(MOTION) && !defined(NO_CARDS)
 
 // Where a part lies among the pixel's cards. Where none leans that is the next one behind it, or `until` where there is none
 // that is seen. Where some do it is the part's rank with the bits of those that lean behind it, as the cards' order is that

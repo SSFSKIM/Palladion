@@ -10,7 +10,8 @@ static const uint AIR_EACH = 2u;       // what is read of the views there is lai
 static const uint AIR_PARTS_AT = 2u;   // from this bit on two: into how many parts of the shutter its knots are told apart, 1, 4 or 8, as a power of two
 static const uint AIR_FARS_AT = 4u;    // two more: and how many distances each has, 1 or 4
 static const uint AIR_WIDE = 64u;      // a knot has two records: something in the air is shown as it is
-static const uint AIR_PLACE_AT = 7u;   // and from here on where its records begin, by 256 of them
+static const uint AIR_SMOOTH = 128u;   // all in its air changes slowly enough over the picture to be asked for at some of its pixels, if that shows to be so there
+static const uint AIR_PLACE_AT = 8u;   // and from here on where its records begin, by 256 of them
 uint airParts(uint word) { return 1u << (word >> AIR_PARTS_AT & 3u); }
 uint airFars(uint word) { return 1u << (word >> AIR_FARS_AT & 3u); }
 uint airRecords(uint word) { return (word & AIR_WIDE) != 0u ? 2u : 1u; }  // of a knot
@@ -34,8 +35,8 @@ struct AirKnot {
     uint4 second() { return uint4(packHalf2(plain.r, plain.g), packHalf2(plain.b, hides.r), packHalf2(hides.g, hides.b), uint(saturate(mixed) * 8191.0 + 0.5) << 3u | (look & 0xffff0007u)); }
 };
 
-// The knots of one part of the shutter at a pixel, and what lies between two of them: evenly by one over the distance. So a texel on an edge, whose nearness is
-// its samples' mean, has the share of each air that it has of each thing.
+// The knots of one part of the shutter at a pixel, and what lies between two of them: evenly by one over the distance. A texel on an edge says so (its nearness is
+// below 0, resolve_pixel.slang): there each sample has its own.
 struct AirHere {
     float4 near, red, green, blue, left, weight, open;
     bool wide;
