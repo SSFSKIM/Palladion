@@ -114,7 +114,7 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
     const auto stands = keep->history.standing(names);
     std::unordered_set<ir::Hash, NameHash> known;
     for (size_t i = 0; i < words.size(); ++i)
-      if (stands[i] && known.insert(words[i].words->name).second) out->standing_.push_back(words[i]);
+      if ((stands[i] || words[i].words->drawing) && known.insert(words[i].words->name).second) out->standing_.push_back(words[i]);
     if (device) {
       std::vector<std::shared_ptr<const PictureWords>> changing;
       for (size_t i = 0; i < words.size(); ++i)

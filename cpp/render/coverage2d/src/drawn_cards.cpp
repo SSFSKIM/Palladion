@@ -143,7 +143,7 @@ std::vector<bool> PicturesSeen::again(const std::vector<std::shared_ptr<const Pi
   std::vector<bool> out;
   std::unordered_set<ir::Hash, NameHash> next;
   std::lock_guard lock(mutex_);
-  for (const auto& p : now) out.push_back(last_.contains(p->name)), next.insert(p->name);
+  for (const auto& p : now) out.push_back(p->drawing || last_.contains(p->name)), next.insert(p->name);
   last_ = std::move(next);
   return out;
 }
