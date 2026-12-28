@@ -1,6 +1,10 @@
 # Which light paths can three seconds afford?
 
-**Decision after the trials:** more primary looks, narrow fits and reuse of adjacent frames do not buy the required general speedup. Even **free** high-count primary looks leave the 99th-percentile error at 8–14 codes on 32 paths. See the [five-frame tests](#trial-how-much-of-the-light-can-neighbours-supply) below. Wide neighbourhoods show a separate obstacle in the piano: the edges in a reflection do not follow those on the first surface.
+**Decision, 29 December: no combined raster-look and sharing design.** The [final comparison](#the-decision-with-64-real-looks) rules it out on the piano and rabbit. Only the mostly matte port clears the threefold time target with room to spare, using each frame's own traced base. Keep quiet lamps contingent on the gearbox pane reflecting its lamp correctly. After the owner's pause, consider single-frame sharing as a separately named option for mostly matte scenes, **never** in place of `--light all`. No extra raster looks, paired continuations, second-surface fit or history reuse. These are offline measurements and estimates, not an engine implementation.
+
+Under C9's conditions, keep the unbiased picture available beside the option, judge its error with samples the fit did not see, and retain unshared light where the error does not fall. Test first on `sign_street` with shadows and the desk's coloured shadows. Keep sampling the worst places rather than smoothing through them. For the piano, integrate a thin bright element over its **full width inside the pixel**; for fur, keep light in the **coat's own cells**. Both should serve ordinary and traced lighting. These are restart directions, not work started during the pause.
+
+**See the result:** [port comparison](2026-12-28-3d-path-sample-budget/container_port_ne-700.png), [piano motion](2026-12-28-3d-path-sample-budget/music_ne.mp4) and [port motion](2026-12-28-3d-path-sample-budget/container_port_ne.mp4). The motion clips are diagnostics of the paired trial, not examples of a shipping mode.
 
 ### Starting hypothesis
 
@@ -261,9 +265,39 @@ A reflection's own shading is not enough to explain what changes. On piano 157, 
 
 At native size, both reduce grain without broad travelling patches. In the piano, narrow strings still shimmer and reflected stripes on the smaller black dampers break up. The central three strings brighten and the nearer black faces gain stripes **in the reference too**. On the port the hoist, road and fine container edges retain some sparkle; the large pale uprights are quieter. The ideal base shows no obvious temporal advantage over the fit's own base in either clip. **These are paired runs**, not motion evidence for the ordinary wide fit with an independent 64-look base; the latter has only stills. Four frames cannot establish longer-term stability.
 
+## The decision with 64 real looks
+
+**The ideal base changed the answer.** Replace it by 64 actual primary looks from an independent run (`15647`, seed three, 128 members at two per look), keeping the ordinary light paths and first-surface patch fit. On piano 250 the 48-path promise becomes **170**. The 64 looks are traced measurements of base quality; charging them at raster prices is already optimistic. It gives a raster estimator the tracer's lamp and glint behaviour for free.
+
+| Frame | Ordinary paths | Shared, own base | Shared, 64 real looks | Shared, ideal base | 99.9th with real looks at 64 paths |
+|---|---:|---:|---:|---:|---:|
+| Piano 157 | 249.7 | 98.4 | 93.9 | 75.6 | 15.5 |
+| Piano 250 | 300.9 | 174.5 | 169.9 | 47.5 | 17.1 |
+| Piano 400 | 83.2 | 49.3 | 47.0 | 22.7 | 12.6 |
+| Port 700 | 181.2 | 20.3 | 18.5 | 16.5 | 6.8 |
+| Rabbit 200 | 173.5 | 144.6 | 148.5 | 115.9 | 12.4 |
+
+Continuous counts as above. All five map results agree with the tracer owner's within printing precision; recomputing from the saved brightness planes moves each by under .011 paths. For 82–96% of projected work on the piano the tiles need more than 64 paths. A **fixed** 64-look base need not improve at all as continuation count rises. Treat even the table's real-look count as a favourable projection, not convergence evidence.
+
+**Time comparison used for the decision.** This time choose from whole work sizes per tile (4, 8, 12, 16, …, 4096), not continuous counts. Thus these times are higher than in the earlier table; compare only within this one. The last two columns allow more looks, counted *in addition* to the looks inherent in the paths. A raster view covers every pixel; traced looks can be chosen per tile. All are projected seconds per frame on an L4 at 1080p, before the estimated .05 s of sharing work.
+
+| Frame | Current | Shared, own base | Best uniform raster mix (extra views) | Best per-tile traced mix |
+|---|---:|---:|---:|---:|
+| Piano 157 | 7.80 | 3.02 | 2.91 (0) | 2.70 |
+| Piano 250 | 9.88 | 5.55 | 4.89 (256) | 3.51 |
+| Piano 400 | 2.50 | 1.39 | 1.37 (0) | 1.07 |
+| Port 700 | 6.22 | .60 | .61 (0) | .56 |
+| Rabbit 200 | 8.60 | 7.14 | 7.41 (32) | 6.77–7.07 |
+
+The **own** column uses measured own-base errors. The two **mix** columns model how error changes, so even zero extra views need not give the same answer. The starting 64-look error B in a tile is the positive part of the *mean* of `MSE(real looks) − MSE(known base)` at 16, 32 and 64 paths. It is not a difference of RMS errors or a sum of three separately clipped values. Price n paths and l extra looks with `MSE(known, n) + B × 64/(n+l)`. No accelerated power law for evenly distributed samples was assumed: the earlier comparison used a reference overlapping the low-count samples. The [independent check](../../../perf/tools/fine/fit_mix.py) interpolates the product of path count and MSE, solves for the minimum extra looks at each path count, then rounds up to the available look counts. It reproduces the original grid search.
+
+**Check on attributing error to the base.** If K is the known-base estimate, L the real-look estimate and R the reference, the excess squared error is `(L−K)² + 2(L−K)(K−R)`. The cross term need not vanish when changing the guide changes the fit. The signed excess was negative in 12–36% of tiles. Taking the floor at zero after averaging gives 1.69 / 4.23 / 1.87 / .75 / 2.21 codes RMS. Using the actual squared picture difference `(L−K)²` instead gives 1.68 / 4.25 / 1.87 / .81 / 2.49. That changes the best traced mix by at most .04 s outside the rabbit; the rabbit range above spans both estimates. It changes no decision.
+
+Even the per-tile traced mixes on the piano take **7.28 s against 20.17 s** for one of each frame, more than a third before filter time. The port needs no extra looks. Its estimated .60 s plus .05 s is comfortably below a third of 6.22 s. The motion evidence shows no obvious broad pumping over four frames, but does not certify the ordinary fit at a lower sample budget. That distinction is why sharing remains an option to test, not a replacement for the exact picture.
+
 ### Reproduction
 
-The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. For the component bounds, place the separate diagnostic's five `-s1-1024.told` files under `tP/`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
+The tracer owner's map generators are in `perf/tools/shared-light/` at `eba3e68fa8` on `c12/mirror-always`: `table1.py`, `decide.py` and `table3.py`. The paired runs used jobs 14935 and 14942 with adjacent frames 14861 and 14865, then map jobs 17307–17309 and 17517. The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. For the component bounds, place the separate diagnostic's five `-s1-1024.told` files under `tP/`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
 
 ```
 python fit_smoke.py
@@ -276,9 +310,10 @@ python fit_motion.py ROOT s1 64,16 1
 python fit_play.py ROOT drawn_and_strange_ne 200 64
 python fit_play.py ROOT container_port_ne 700 64
 python fit_maps.py MAPS
+python fit_mix.py MAPS1 MAPS3
 python fit_review.py MAPS1 OUTPUT_DIRECTORY
 python fit_change.py PAIRED_PICTURES music_ne 155 4 64 PIANO_PANELS
 python fit_change.py PAIRED_PICTURES container_port_ne 698 4 64 PORT_PANELS
 ```
 
-`MAPS` is the tracer owner's archive of ordinary or paired 8 × 8 error maps and picture planes; `MAPS1` is the ordinary archive. In `PAIRED_PICTURES`, combine the centre frame's paired maps and the other three frames' corresponding picture planes. The review script uses Pillow 10.1 or newer. After frame, seed, count and method the score columns are raw 99th and 99.9th, adjusted 99th and 99.9th, signed mean, standard deviation and ideal adaptive count. On the outer motion frames there is only one reference, so no adjustment. The final motion argument writes comparison panels for inspection.
+`MAPS` is the tracer owner's archive of ordinary or paired 8 × 8 error maps and picture planes; `MAPS1` is the ordinary archive and `MAPS3` the ordinary paths with 64 independent primary looks. In `PAIRED_PICTURES`, combine the centre frame's paired maps and the other three frames' corresponding picture planes. The review script uses Pillow 10.1 or newer. After frame, seed, count and method the score columns are raw 99th and 99.9th, adjusted 99th and 99.9th, signed mean, standard deviation and ideal adaptive count. On the outer motion frames there is only one reference, so no adjustment. The final motion argument writes comparison panels for inspection.
