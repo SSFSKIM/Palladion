@@ -1934,10 +1934,10 @@ def runs(scene, *how) -> bool:
 
 
 def _reads_blobs(core) -> bool:
-    """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`), or a simulation will."""
-    from palladion.core import bakes, shapes
+    """Whether the scene names files of the blob store, or something of the script's was put there (`core.stored`), or a simulation will be."""
+    from palladion.core import bakes, stored
 
-    return bool(core.blobs) or bool(shapes.kept) or bakes.made
+    return bool(core.blobs) or bool(stored.kept) or bakes.made
 
 
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
