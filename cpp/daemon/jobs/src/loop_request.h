@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -114,6 +115,9 @@ struct LoopGpu {
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
   std::chrono::steady_clock::time_point last_request = {};  // that may have left memory; 0: none since it was let go of
+  // What the frames' limit is lowered by, for each request that draws layers in a world (lower_frames), and the limit without.
+  std::multiset<std::uint64_t> lowered;
+  std::uint64_t frames_limit = 0;
   // The videos' alone, of which the daemon makes one at a time.
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
@@ -206,6 +210,7 @@ class LoopRequest {
   const For what_;
   const bool draws_3d_;
   const std::uint64_t errors_;
+  std::shared_ptr<void> lowered_;  // lower_frames'
 };
 
 // What the environment sets for the frame loop, or nothing.
