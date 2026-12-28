@@ -1,14 +1,15 @@
 // engine.shapes: meshes whose points are data over time (package.fbs SampledMesh) or come from a rig (SkinnedMesh), at the
 // moments that a frame is described at. It reads the blocks of the samples round each moment as they lie in their files
-// (ir/shape_block.h), or what the stages of a skin make of its points on the processor (eval/skin.h), and writes posed points
+// (ir/shape_block.h), or bends a skin's points by what its rig says at each, and writes posed points
 // (layout.h), which raster, light and rays take as they take a mesh's vertices.
 //
 //   id engine.shapes; stage Data; no input ports; one parameter, a value: what groups.h's group_hash says of the group
 //   Output: Data, Records; its form posed.points.v1. Reuse::Shared; no ids; not stochastic; not frame_cache.
 //
 // Two passes, each a line of units of 64 vertices: `shapes.places` finds every vertex between its samples, with the number
-// that its colour follows, or from the shares of a skin's points that its last stage gives it, and `shapes.normals` makes the normals from the places, which a producer of its own places can use
-// as it is: a normal is the mean over the triangles that share it, each by its angle there. Normals that the samples bring
+// that its colour follows, or where a skin's keys and joints carry it (eval/skin.h). A skin with other stages, a lattice or a
+// smoothing, is bent on the processor up to its shares, and the pass takes those. `shapes.normals` makes the normals from the places,
+// which a producer of its own places can use as it is: a normal is the mean over the triangles that share it, each by its angle there. Normals that the samples bring
 // are mixed by the first.
 //
 // engine.form_boxes: the box of each form of the meshes that one posing node wrote, over the shutter (form.h). Its inputs are that
@@ -39,6 +40,7 @@ inline constexpr char kImplementation[] = "shapes.posed";
 inline constexpr char kGroup[] = "shapes";
 inline constexpr char kBoxesImplementation[] = "shapes.boxes", kTableImplementation[] = "shapes.copy_forms";
 inline constexpr char kBlockLayout[] = "shapes.block";
+inline constexpr char kSkinLayout[] = "shapes.skin";      // a skin of keys and joints alone (SkinLoader, node.cpp)
 inline constexpr char kSharesLayout[] = "shapes.shares";  // a skin's last stage: where each point's begin, then a point and its share by turns
 
 /// Why a frame's shapes cannot be drawn yet, by name, or empty.
@@ -58,10 +60,12 @@ class Residents {
   const schema::SkinData& skin(const ir::Hash& skin) const { return *skins_.at(skin); }
   /// The place of its last stage's shares, where that is one of shares: the card works that one out.
   std::optional<std::uint32_t> shares(const ir::Hash& skin) const;
+  /// The place of all of it, where the card bends it.
+  std::optional<std::uint32_t> bends(const ir::Hash& skin) const;
 
  private:
   std::shared_ptr<const loop::ResidentSet> set_;
-  std::map<ir::Hash, std::uint32_t> faces_, blocks_, shares_;
+  std::map<ir::Hash, std::uint32_t> faces_, blocks_, shares_, bends_;
   std::map<ir::Hash, const schema::SkinData*> skins_;  // in the resources' bytes
 };
 
@@ -73,7 +77,9 @@ class FrameData {
     PosedLayout layout;
     std::uint64_t offset = 0;
     std::uint32_t value = kNoValue;
-    std::vector<std::shared_ptr<const std::vector<float>>> points;  // of one that a rig bends, at each step: x, y, z of what its shares are of
+    // Of one that a rig bends, at each step: what the card bends it by, each joint and then each number; or, where the processor
+    // bends it, x, y, z of what its shares are of.
+    std::vector<std::shared_ptr<const std::vector<float>>> points;
   };
   struct Prepared {
     ir::Hash hash;

@@ -126,7 +126,14 @@ float3 sumIn(uint at) { return float3(g.sums[at], g.sums[at + 1u], g.sums[at + 2
 
 float3 skyFrom(GlintLight* c, float3 way) { return g.frame->sky == 0u ? SHADED->step[0].env.rgb : skyRadiance(way.z, c->overhead.rgb, c->horizon.rgb, c->ground.rgb); }
 float3 skyOver(float3 way) { return skyFrom((GlintLight*)sky(), way); }  // what a matte thing gets of the sky
-float3 skyAlong(float3 way) { return skyFrom(glints(), way); }           // and what a way finds that has been mirrored
+// And what a way finds that has been mirrored.
+float3 skyAlong(float3 way) {
+    if (g.frame->sky != 0u && mirrorsAnother() && glints()->picture.color.w > 0.0) {
+        const Along one = { way, 1e5 };  // a sixth of a degree
+        return pictureAlong(glints()->picture, one);
+    }
+    return skyFrom(glints(), way);
+}
 // What a way finds that no face has mirrored and that ends on nothing: what the eye sees there, the flat background or a sky's picture, as far
 // as the view shows it; past the view's edge it is the sky that lights the scene.
 float3 beyond(float3 way) {
@@ -316,7 +323,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
                 float4 asked = 0.0;
                 if ((table()->has & 2u) != 0u) asked = mirrorIn(mirror, p, f);
                 round = c->overhead.rgb * about.part.x + c->horizon.rgb * about.part.y + c->ground.rgb * about.part.z + filled(c, table()->sent, about, s.position, s.normal, s.diffuse);
-                sheen = allRound(c, table()->sent, true, glints(), s, lobe, about, asked) - round;
+                sheen = allRound(c, table()->sent, mirrorsAnother(), glints(), s, lobe, about, asked) - round;
             } else {
                 round = SHADED->step[0].env.rgb, sheen = evenLight(s, lobe, round).mirroredPart();
             }

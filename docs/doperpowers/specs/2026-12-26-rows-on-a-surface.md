@@ -89,4 +89,8 @@ Asked for by nobody in a script: the renderer thins by how large a copy is in th
 - *One w for a coat, not for a meadow:* a field that runs from the lens to the horizon needs its w by the row's own distance. The row's number against its own 1/w decides then, which the GPU can ask of each row as it lists them; no cells, no levels.
 - Below that size the thing's own mean colour, painted on its skin, takes over. How that is made (the rows' colours averaged over the surface, with their mean normal's spread as roughness) is open.
 
-To measure first: whether a thinned meadow is as calm in a slow camera move as the full one averaged from 16 times the samples, and what a frame saves.
+**Built** on `c5/small-55` for the fifty-fifth landing: each copy decides by its own distance, as the list of copies is filled (`Copies.thins`, `drawnFor` in copies.slang; the narrowest width is `_thick` in `three_d/copies.py`). A thing with a part whose points are worked out isn't thinned yet ([copies with forms of their own](2026-12-28-copies-with-forms-of-their-own.md), Later).
+
+**Measured** on an L4 at 1080p with 8 shutter steps, the same picture to the eye: 2.94 million leaves, a third of the usual size, took 35.9 ms a frame instead of 48.3 (the opaque raster 10.7 instead of 16.9, writing the list of copies 3.7 instead of 9.8). 1.09 million leaves of the usual size, few of them thinner than the limit, stayed at 32.6 ms.
+
+Still to judge: whether a thinned meadow is as calm in a slow camera move as the full one averaged from 16 times the samples.

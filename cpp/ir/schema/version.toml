@@ -135,5 +135,6 @@
 # 87: triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 #     And of what stands so close that far copies may be fewer and larger: Copies.thins.
 #     And clear solids: Surface.clear (ClearBody).
+#     And a window far away: Light.width and Light.height of a Directional, in radians.
 version = 87
 fingerprint = "d4f9cabeab5b4a03c60354b2bff8ca8942791ad17b2ab7ae64bf197baf47452a"

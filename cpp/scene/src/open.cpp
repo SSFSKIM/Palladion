@@ -1072,7 +1072,7 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
   if (from == to) return true;  // one instant: nothing can change inside it
   if (a != b && impl_->e->grain) return false;  // each frame's is its own
   detail::Varies::Scratch scratch = impl_->varies->scratch();
-  return impl_->varies->holds(a, b, detail::Span{from, to}, scratch);
+  return impl_->varies->holds(a, b, detail::Span{from, to}, scratch) && impl_->varies->sent_alike(a, b, shutter);
 }
 
 // Two neighbours are one run when they need the same steps and none of those changes from the opening of the one to

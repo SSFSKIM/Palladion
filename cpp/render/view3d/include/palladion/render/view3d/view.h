@@ -165,6 +165,8 @@ struct FrameData final {
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle). `maps`: the
   // handles of the maps in the view's list of surfaces (graph::CpuContext::handles), in the order of FrameDescription::maps.
   void put_images(std::span<std::byte> records, std::span<const std::uint64_t> maps) const;
+  /// And of a sky's picture as it is mirrored.
+  void put_sky(GlintLight::Picture&) const;
   /// The sampler that mixes the four texels round a place, and stops at the edge.
   std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
@@ -199,6 +201,7 @@ struct FrameData final {
     std::uint64_t sampler;
   };
   std::vector<Image> images_;
+  std::uint32_t sky_ = Residence::kNowhere;  // the place of the picture that is mirrored
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.

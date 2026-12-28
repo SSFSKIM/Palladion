@@ -20,7 +20,11 @@ def test_a_landings_films_are_there_and_go_by_the_commit_before():
 
 
 def test_a_landings_films_are_made_from_tracked_files_alone():
-    tracked = subprocess.run(["git", "ls-files", "-z", "."], cwd=landed.HERE, check=True, capture_output=True, text=True).stdout.split("\0")
+    # The gate's checkouts have no .git: they hold what tools/on sent there, and its list says what that was.
+    if (sent := landed.HERE.parents[1]/".pld-sync-manifest").is_file():
+        tracked = [name.removeprefix("perf/c11/") for name in sent.read_text().splitlines() if name.startswith("perf/c11/")]
+    else:
+        tracked = subprocess.run(["git", "ls-files", "-z", "."], cwd=landed.HERE, check=True, capture_output=True, text=True).stdout.split("\0")
     for film in (landed.ALWAYS, landed.WARM, *landed.LIT, *landed.FLAT):
         have = {name.rsplit("/", 1)[1] for name in tracked if name.startswith(film+"/")}
         opened = {n.value for n in ast.walk(ast.parse((landed.HERE/film/"scene.py").read_text())) if isinstance(n, ast.Constant) and isinstance(n.value, str)

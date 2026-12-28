@@ -37,6 +37,46 @@ TEST(Capacities, ANeedThatTheGuessHoldsSaysNothing) {
   EXPECT_EQ(c.get("a", kNodes), Size(3000));
 }
 
+// A picture smaller than one that was drawn starts from what that one needed: of the nearest size, by its side, and only
+// where the larger's guess was too small. From then on it goes by its own.
+TEST(Capacities, ASmallerPictureStartsFromALargerOnes) {
+  const auto at = [](std::uint8_t preset, std::array<std::uint32_t, 2> extent = {}) {
+    graph::CapacityId x = kNodes;
+    x.preset.bytes[0] = preset, x.extent = extent;
+    return x;
+  };
+  Capacities c;
+  c.drawn_at(at(1).preset, 1920 * 1080);
+  c.drawn_at(at(2).preset, 640 * 360);
+  c.drawn_at(at(3).preset, 3840 * 2160);
+  c.learn("a", 1, at(1), 900'000);
+  EXPECT_EQ(c.get("a", at(2)), Size(300'000));
+  EXPECT_EQ(c.own("a", 2, at(2)), std::nullopt);
+  EXPECT_EQ(c.get("b", at(2)), std::nullopt);
+  c.learn("floor", 1, at(1), 5000);  // past a guess of 4096 for any picture, which holds what a small one needs
+  EXPECT_EQ(c.get("floor", at(2)), Size(5000));
+  EXPECT_EQ(c.get("b\na", at(2)), Size(300'000));
+  // Of a film's passage each scene has its own nearest, or what it showed at this very size; the larger of them counts.
+  c.drawn_at(at(5).preset, 1280 * 720);
+  c.learn("light", 1, at(5), 90'000);
+  EXPECT_EQ(c.get("light\na", at(2)), Size(300'000));
+  c.learn("light", 1, at(2), 50'000);
+  EXPECT_EQ(c.get("light\na", at(2)), Size(300'000));
+  c.learn("light\na", 1, at(2), 250'000);
+  EXPECT_EQ(c.get("light\na", at(2)), Size(250'000));
+  EXPECT_EQ(c.get("a", at(3)), std::nullopt);  // a larger one needs more than anybody knows
+  EXPECT_EQ(c.get("a", at(4)), std::nullopt);  // and of this nobody said how large it is
+  EXPECT_EQ(c.get("a", at(4, {960, 540})), Size(450'000));
+  c.learn("a", 1, at(3), 9'000'000);
+  EXPECT_EQ(c.get("a", at(2)), Size(300'000));
+  c.needed("a", 2, at(2), 150'000);  // in the size it was given; of its guess nobody knows more
+  EXPECT_EQ(c.get("a", at(2)), Size(300'000));
+  c.learn("a", 2, at(2), 310'000);
+  EXPECT_EQ(c.get("a", at(2)), Size(310'000));
+  c.needed("held", 1, at(1), 900'000);
+  EXPECT_EQ(c.get("held", at(2)), std::nullopt);
+}
+
 // The most of the last four jobs that drew the scene, however many drew others meanwhile, and with two jobs of it that take
 // turns.
 TEST(Capacities, AFallenNeedIsForgottenWithItsJobs) {
