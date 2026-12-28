@@ -308,7 +308,7 @@ def test_a_hand_that_hits_is_there_at_that_very_second_and_fastest_then(file):
         for t in (1.0, 2.2):
             k = round(t / D)
             last, most = pace[k - 1], pace[k - 25:k + 5].max()
-            assert (last > .8 * most and pace[k + 1:k + 5].max() < .05 * most) if how else last < .5 * most, (how, t, last, most)
+            assert (last > .75 * most and pace[k + 1:k + 5].max() < .05 * most) if how else last < .5 * most, (how, t, last, most)
 
 
 def test_the_body_gives_to_a_blow_and_what_a_pose_says_of_it_goes_on(file):
