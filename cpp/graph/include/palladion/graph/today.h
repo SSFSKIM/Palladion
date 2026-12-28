@@ -145,6 +145,12 @@ struct TodayRoots {
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
   bool cards = true;
+  /// Where `lit` and some of those cards stand in the scene's light: adds the nodes that say how much of each lamp arrives on them, as
+  /// `shares` has it for surfaces, for the last port of engine.lit3d. `cards`: the pictures' nodes; `seen`: the view's opaque things,
+  /// behind which nobody asks. None: all of it arrives.
+  std::function<std::vector<Input>(GraphBuilder&, const std::vector<Input>& cards, NodeRef seen, std::uint32_t step, bool whole)> sheets{};
+  /// The same of a frame that engine.shutter.lookup makes, for its last port: over the shutter, in the light of step `light`.
+  std::function<std::vector<Input>(GraphBuilder&, const std::vector<Input>& cards, std::uint32_t light)> swept{};
   /// Whether some card is left to its paths, and so to the layer of what is transparent in a view: said with the pictures.
   bool cards_in_views = true;
   /// Where each sharp view reads its own pictures, in step order. Equal makers are one graph node.
@@ -211,6 +217,8 @@ struct Seen {
   std::vector<Input> cards{};
   /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn, or engine.lines.drawn.air and engine.air.before).
   std::vector<Input> lined{};
+  /// The light on those of `cards` that stand in the scene's (TodayRoots::swept).
+  std::vector<Input> sheets{};
   /// What the air makes of the views' light over the whole shutter, where something is in it (engine.air.over).
   std::vector<Input> aired{};
 };
