@@ -52,6 +52,7 @@ set(_clear "")
 foreach(name clear clear_images clear_dull clear_dull_images thrown thrown_images hidden)
   list(APPEND _clear "${_gen}/${name}.slang")
 endforeach()
+set(_sheets "${_gen}/passed.slang" "${_gen}/passed_images.slang")
 set(_clear_check "")
 foreach(name clear_exact clear_exact_images clear_exact_dull clear_exact_dull_images)
   list(APPEND _clear_check "${_gen}/${name}.slang")
@@ -75,11 +76,11 @@ endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
 set(_formula "${_gen}/formula_tiles.slang" "${_gen}/formula_hits.slang" "${_gen}/formula_hits_tape.slang")
 set(_place_check "${_gen}/place_check.slang" "${_gen}/place_check_tape.slang")
-add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_clear} ${_clear_check} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang"  # the last for cpp/shaderc
+add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_clear} ${_sheets} ${_clear_check} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang"  # the last for cpp/shaderc
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang bends.slang copy_finish.slang copy_values.slang crowd_tiles.h.slang row_stands.h.slang tile_copies.slang tile_draws.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang marks.slang mark_cover.slang mark_tree.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang clear.slang clear_exact.slang clear_solids.slang thrown.slang hidden.slang traced_show.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang whole_lamps.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang one_plane.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang marks.slang mark_cover.slang mark_tree.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang clear.slang clear_exact.slang clear_solids.slang thrown.slang passed.slang hidden.slang traced_show.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang whole_lamps.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang one_plane.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
@@ -108,6 +109,9 @@ add_dependencies(pld_traced_shaders pld_view3d_shaders)
 # What is seen in clear solids (cpp/render/clear/clear.h).
 pld_gpu_shader_library(pld_clear_shaders NAMESPACE palladion::render::clear::shaders NO_CONTRACT SOURCES ${_clear} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_clear_shaders pld_view3d_shaders)
+# The light that keeps its way through thin sheets (cpp/render/sheets/sheets.h).
+pld_gpu_shader_library(pld_sheets_shaders NAMESPACE palladion::render::sheets::shaders NO_CONTRACT SOURCES ${_sheets} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
+add_dependencies(pld_sheets_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_clear_check_shaders NAMESPACE palladion::render::clear::check NO_CONTRACT SOURCES ${_clear_check} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_clear_check_shaders pld_view3d_shaders)
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.

@@ -16,6 +16,7 @@
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/render/clear/clear.h"
+#include "palladion/render/sheets/sheets.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -880,6 +881,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         roots.thrown = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef seen, std::uint32_t step, std::uint32_t light) { return solids->add_thrown(b, *description, formulas, seen, step, light); };
     }
   }
+  std::shared_ptr<const sheets::Sheets> sheets;
+  if (!roots.samples && !roots.ids_alone && registry_->kind(sheets::kPassed)) sheets = sheets::Sheets::of(description, mesh_bytes, solids ? solids->seen : nullptr);
+  if (sheets)
+    roots.thrown = [&, solid = std::move(roots.thrown)](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef seen, std::uint32_t step, std::uint32_t light) {
+      std::vector<graph::Input> before;
+      if (solid) before.push_back(graph::Input::of(solid(b, formulas, seen, step, light)));
+      return sheets->add(b, *description, formulas, seen, before, step, light);
+    };
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   const bool painted = !scene::paint_calls(*description).empty();
   if (worn) {
@@ -936,7 +945,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // each, too.
   std::shared_ptr<const shapes::Residents> samples;
   if (description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->sampled; })) {
-    const bool asked = lit || solids || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
+    const bool asked = lit || solids || sheets || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
     if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
     std::vector<const scene::Scene3*> scenes{description->scene3.get()};
     if (description->around)
@@ -1188,19 +1197,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       const coverage2d::LayerResidents lie{*store_, room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside), parts};
       data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_, laid_out, &lie);
     }
-    if (things || !casters.empty() || solids) {
+    if (things || !casters.empty() || solids || sheets) {
       std::vector<std::shared_ptr<const rays::Casters>> all;
       if (things) all = things->all();
       for (const rays::Scenes& s : casters)
         for (const auto& c : s.all())
           if (std::ranges::find(all, c) == all.end()) all.push_back(c);
       if (solids) all.push_back(solids->seen);
+      if (sheets && !(solids && solids->seen == sheets->seen)) all.push_back(sheets->seen);
       data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
     }
-    data.clear = solids;
+    data.clear = solids, data.sheets = sheets;
     if (lit) data.around = lit->around(data.view);
     if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,

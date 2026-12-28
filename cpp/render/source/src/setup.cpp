@@ -12,6 +12,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/clear/clear.h"
+#include "palladion/render/sheets/sheets.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
@@ -117,7 +118,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
-    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) clear::register_clear(r, !parts.mirrors);
+    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) clear::register_clear(r, !parts.mirrors), sheets::register_sheets(r, !parts.mirrors);
     if (parts.rays && parts.traced) traced::register_traced(r);
   }
   if (parts.folds) {
