@@ -515,6 +515,22 @@ def test_what_it_costs_is_said_before_it_is_bought(env, shop):
     assert "is asked for of hi3d, for 0.90 USD" in env.materialize(m, lock, "a/mesh").stderr
 
 
+def test_a_fresh_clone_is_told_the_price_before_it_has_the_picture(env, shop, tmp_path):
+    ours = solid(env, "hi3d")
+    ours["conditioning"][0]["source"] = {"kind": "asset", "id": "a/picture"}
+    step = {**image("a/picture"), "for": "a", "asked": ours["asked"]}
+    doc = manifest(step, *chain(ours)["requests"])
+    m, lock = env.checkout("a", doc)
+    blob = outcomes(env.materialize(m, lock))["a/picture"]["blob"]
+    assert env.cli("approve", "a/picture", blob, "--lock-dir", lock, "--by", "owner").returncode == 0
+    there = Env(tmp_path / "there")
+    m2, lock2 = there.checkout("a", doc)
+    shutil.copytree(lock, lock2)
+    p = there.cli("plan", "--manifest", m2, "--lock-dir", lock2)
+    its = {i["id"]: i for i in json.loads(p.stdout)}["a/mesh"]
+    assert its["would"] == "waiting" and its["code"] == "LOCK_BLOB_MISSING" and its["estimate"]["amount"] == "0.90", p.stderr
+
+
 def test_whoever_has_a_thing_remade_by_a_service_is_told_the_price_and_what_to_type(env, shop):
     own = solid(env, "hi3d")
     ours = {**own, "spec": {"provider": "mock", "model": "recoverable/mesh"}}

@@ -1455,8 +1455,13 @@ class Materializer:
             if rid in ring:  # what materialize refuses before anything is frozen or reserved
                 out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
                 continue
-            prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
-                                     shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
+            try:
+                prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
+                                         shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
+            except MaterializerError as e:  # a fresh clone: what it is made from is in the remote, which a plan doesn't fetch from
+                if e.code != LOCK_BLOB_MISSING:
+                    raise
+                prepared = Outcome(rid, "waiting", e.code, e.message)
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
                 if prepared.outcome in ("waiting", "refused") and (costs := self._price(request.get("spec", {}))):
