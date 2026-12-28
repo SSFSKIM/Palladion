@@ -141,9 +141,10 @@ inline constexpr char kPlacedLight[] = "engine.placed_light", kPlacedLightForm[]
 /// place whose normal looks away from the lamp's middle is asked by the other. `step` and `whole` as add_shares has them, but the
 /// place moves with what it is `whose`. Which lamps are for that thing is not asked here: its reader knows (Scene3::draw_lamps). `expected`: how many places there may be, or a guess; a frame with more is drawn again.
 ///
-/// Every place asks the same points of a lamp, whatever its number: the light of one hangs on nothing but itself and what casts.
+/// Every place asks the same points of a lamp, whatever its number: the light of one hangs on nothing but itself and what casts. But
+/// `once`: a single ray each and lamp, for whoever reads the mean of eight that follow one another.
 std::vector<graph::NodeRef> add_placed_light(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef places,
-                                             std::span<const CastScenes> scenes, std::uint32_t step, bool whole, std::uint32_t expected);
+                                             std::span<const CastScenes> scenes, std::uint32_t step, bool whole, std::uint32_t expected, bool once = false);
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

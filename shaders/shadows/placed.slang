@@ -6,6 +6,8 @@
 //
 //   csPlaced  few rays a place and lamp. Where they agree that is the answer; the others are listed
 //   csMany    those of the list again, by many
+//   csOnce    one ray a place and lamp, of places that are eight of one thing's, whose light together is what is read (inside/light.slang):
+//             each of the eight asks a part of the lamp of its own
 //
 // Nothing here is the place's own thing: what stands within `clear` of it shades nothing, all else does.
 import palladion.gpu.push;
@@ -145,4 +147,18 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     float2 all = 0.0;  // in one order, or the last bits would differ
     for (uint t = 0; t < 64u; ++t) all += groupPart[t];
     InterlockedAdd(gPlaced.shares[2u * i + (j >> 1)], shareOf(all) << (16u * (j & 1u)));
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csOnce(uint3 id : SV_DispatchThreadID) {
+    const uint i = id.x + 64u * kPlaceRow * id.y;
+    if (i == 0u) gPlaced.list[4] = gPlaced.room, gPlaced.list[5] = gPlaced.places->count;
+    if (i >= min(gPlaced.places->count, gPlaced.room)) return;
+    ShadowFrame* f = gPlaced.frame;
+    const Spot s = spotAt(f, (&gPlaced.places->first)[i]);
+    const uint k = 8u * (i % 8u) + (i / 8u * 0x9e3779b9u >> 29);  // always the same, so that what rests keeps its light
+    uint2 words = 0u;
+    for (uint j = 0; j < f->lamps; ++j) words[j >> 1] |= shareOf(asked(f, j, s, k, 64u)) << (16u * (j & 1u));
+    gPlaced.shares[2u * i] = words.x, gPlaced.shares[2u * i + 1u] = words.y;
 }

@@ -51,3 +51,10 @@ uint packedShares(float3 w) {
     return k.r | k.g << 9 | k.b << 18 | uint(e + 24) << 27;
 }
 float3 sharesIn(uint w) { return float3(w & 511u, w >> 9 & 511u, w >> 18 & 511u) * exp2(float(int(w >> 27)) - 33.0); }
+
+// A way about `n`, as often as it brings light that comes evenly.
+float3 byCosine(float3 n, float2 u) {
+    const float turn = 6.28318530718 * u.x, r = sqrt(u.y);
+    const float s = n.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (s + n.z), b = n.x * n.y * a;
+    return normalize(float3(1.0 + s * n.x * n.x * a, s * b, -s * n.x) * (r * cos(turn)) + float3(b, s + n.y * n.y * a, -n.y) * (r * sin(turn)) + n * sqrt(max(1.0 - u.y, 0.0)));
+}

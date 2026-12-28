@@ -36,11 +36,6 @@ struct Numbers {
         return unitOf(w >> 22 ^ w);
     }
 };
-float3 byCosine(float3 n, inout Numbers q) {
-    const float turn = 6.28318530718 * q.next(), u = q.next(), r = sqrt(u);
-    const float s = n.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (s + n.z), b = n.x * n.y * a;
-    return normalize(float3(1.0 + s * n.x * n.x * a, s * b, -s * n.x) * (r * cos(turn)) + float3(b, s + n.y * n.y * a, -n.y) * (r * sin(turn)) + n * sqrt(max(1.0 - u, 0.0)));
-}
 float lift(float3 at) { return max(max(abs(at.x), abs(at.y)), max(abs(at.z), .01)) * 4e-6; }
 
 // Of what meets something inside, the share that goes on, from the colour that a thick piece shows (van de Hulst; OpenPBR).
@@ -53,7 +48,7 @@ float3 goesOn(float3 c, float ahead) {
 bool walk(InsideHead* h, float3 at, float3 out_, float3 on, inout Numbers q, out float3 carries, out uint triangle, out float2 corner) {
     const float3 meets = 1.0 / h->way.rgb;
     const float ahead = h->way.w;
-    float3 way = byCosine(-out_, q);
+    float3 way = byCosine(-out_, { q.next(), q.next() });
     at -= out_ * lift(at), carries = 1.0, triangle = 0u, corner = 0.0;
     for (uint step = 0u; step < 4096u; ++step) {
         const float3 by = carries / (carries.r + carries.g + carries.b);
