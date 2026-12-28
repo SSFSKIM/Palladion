@@ -17,6 +17,8 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
 #include "resident_pictures.h"
+#include "wide.h"
+#include "palladion/scene/compose.h"
 
 namespace palladion::render::coverage2d {
 std::vector<bool> PictureHistory::standing(const std::vector<std::pair<Draw, ir::Hash>>& now) {
@@ -44,6 +46,57 @@ struct FrameData::Slot {
   std::unique_ptr<const CpuFrame> alone;          // a picture's own
 };
 
+std::shared_ptr<const FieldInputs> field_inputs(const scene::FrameDescription& frame, const FrameLayers* layers, std::vector<graph::LayeredStep>& read,
+                                                int width,int height,const CpuResources& resources,SoftStore& store) {
+  if (!frame.view) return {};
+  const float unit=float(width)/frame.view->frame_size[0];
+  std::shared_ptr<FieldInputs> out;
+  const auto of=[&](const scene::OverlayStep& step, const StepLayers* laid) {
+    std::vector<ir::Hash> names;
+    if (out) if (auto it=out->reads.find(step.hash);it!=out->reads.end()) return it->second;
+    size_t group=0, hidden=0;
+    for (size_t i=0;i<step.draws.size();++i) {
+      const auto* d=step.draws[i];
+      if (!d->form || !d->form->wide || !scene::composed_shows(*d,step.header) || (laid && laid->of(*d))) continue;
+      for (;group<step.groups.size() && step.groups[group].first<=i;++group)
+        if (step.groups[group].opacity==0) hidden=std::max(hidden,size_t(step.groups[group].last));
+      if (i<hidden) continue;
+      Placed placed;
+      try {
+        paint_draw(*d,to_pixels(*d,step.header,unit,width,height,aside_of(*frame.view,unit)),width,height,resources,store,placed,step.over_scene);
+      } catch (const std::exception&) {
+        continue;  // the member that actually draws the paint reports its error
+      }
+      for (const auto& f:placed.forms) if (f.wide && !f.wide->name.is_zero()) {
+        if (!out) out=std::make_shared<FieldInputs>();
+        if (std::ranges::find(names,f.wide->name)!=names.end()) continue;
+        names.push_back(f.wide->name);
+        out->fields.try_emplace(f.wide->name,f.wide);
+      }
+    }
+    if (!names.empty()) out->reads.emplace(step.hash,names);
+    return names;
+  };
+  for (size_t k=0;k<frame.overlay.size();++k) {
+    if (layers && layers->steps[k].stack) {
+      for(size_t r=0;r<read[k].runs.size();++r) {
+        const auto index=layers->steps[k].first+r;
+        read[k].runs[r].fields=of(*layers->drawn->overlay[index],&layers->read[index]);
+      }
+    } else if (frame.overlay[k]) {
+      auto names=of(*frame.overlay[k],layers ? &layers->read[layers->steps[k].first] : nullptr);
+      if (names.empty()) continue;
+      if (read.empty()) read.resize(frame.overlay.size());
+      read[k].fields=std::move(names);
+    }
+  }
+  return out;
+}
+std::span<const ir::Hash> FrameData::field_names(const ir::Hash& step) const {
+  if (fields_) if (auto it=fields_->reads.find(step);it!=fields_->reads.end()) return it->second;
+  return {};
+}
+
 FrameData::FrameData() = default;
 FrameData::~FrameData() = default;
 
@@ -51,8 +104,9 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
                                                  std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse,
                                                  std::shared_ptr<bin::PathStore> paths, LightSteps light,
                                                  std::shared_ptr<SoftStore> soft, const KeepPictures* keep,
-                                                 std::shared_ptr<const FrameLayers> layers, std::shared_ptr<const DrawnLayers> pictures) {
-  auto out = open(std::move(frame), std::move(outlines), std::move(reuse), std::move(paths), std::move(soft), keep, std::move(layers), std::move(pictures), false);
+                                                 std::shared_ptr<const FrameLayers> layers, std::shared_ptr<const DrawnLayers> pictures,
+                                                 std::shared_ptr<const FieldInputs> fields) {
+  auto out = open(std::move(frame), std::move(outlines), std::move(reuse), std::move(paths), std::move(soft), keep, std::move(layers), std::move(pictures), false, UINT64_MAX, std::move(fields));
   out->settle(light, keep);
   return out;
 }
@@ -60,7 +114,7 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
 std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<OutlineStore> outlines,
                                            std::shared_ptr<CpuReuse> reuse, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft,
                                            const KeepPictures* keep, std::shared_ptr<const FrameLayers> layers, std::shared_ptr<const DrawnLayers> pictures,
-                                           bool device, uint64_t most) {
+                                           bool device, uint64_t most, std::shared_ptr<const FieldInputs> fields) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   if (layers && layers->steps.size() != frame->overlay.size()) throw std::invalid_argument("coverage2d: another frame's layers");
   std::shared_ptr<FrameData> out(new FrameData);
@@ -79,6 +133,9 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
   const auto& steps = out->drawn()->overlay;
   for (uint32_t k = 0; k < steps.size(); ++k) {
     if (!steps[k] || out->slot(steps[k]->hash)) continue;
+    // A step's kernels would read the plane's numbers as a net's, whose counts and addresses they are not.
+    if (std::ranges::any_of(steps[k]->draws, [](const scene::Draw2* d) { return d->rest && d->rest->plane; }))
+      throw std::invalid_argument("coverage2d: a drawing laid out for a plane (plane_drawing) in a flat step; it is drawn as a card (plane_card)");
     auto s = std::make_unique<Slot>();
     s->hash = steps[k]->hash;
     s->data.step = s->front.step = k;
@@ -91,6 +148,7 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
       out->picture_slots_.push_back(std::move(s));
     }
   out->pictures_ = std::move(pictures);
+  out->fields_ = std::move(fields);
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
   if (keep) {
     std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
@@ -163,7 +221,7 @@ void FrameData::tell_refusal(const Slot& s, const ProcessorFrame& to) const {
   if (!s.front_ready.load(std::memory_order_acquire)) return;
   const bin::Upload& u = s.front.upload;
   const DrawnLayers::Picture* p = s.picture;
-  const std::string_view why = !u ? std::string_view(u.refusal) : u.paints.places.size() > parts::kMostPlaces ? "pictures" : p ? "" : "a dispatch";
+  const std::string_view why = !u ? std::string_view(u.refusal) : u.paints.place_count() > parts::kMostPlaces ? "pictures" : p ? "" : "a dispatch";
   if (!why.empty()) to.refused(why, uint32_t((p ? *p->frame->overlay[0] : *drawn()->overlay[s.data.step]).draws.size()));
 }
 
@@ -200,6 +258,7 @@ const StepData& FrameData::draw(Slot& own, const regions::FrameContext& context)
       const CpuStep& drawn = (s->alone ? *s->alone : *drawn_).sizes(d.step, *executor);
       s->bytes += drawn.kept_bytes();
       d.lists = tile_lists(drawn, &resident_);
+      if (!s->picture) d.lists.paints.field_products(field_names(s->hash));
       s->bytes += d.lists.tiles.capacity() * 4;
       d.drawn = &drawn;
       if (context.producers.on_processor) tell_refusal(*s, *context.producers.on_processor);
@@ -240,6 +299,7 @@ const FrontData& FrameData::lay_out(Slot& own, const regions::FrameContext& cont
                      int(p ? p->height : context.settings.output_height), context.resources, kCurveTolerance, paths_.get(), true,
                      soft_.get(), &resident_, p ? p->read() : read(s->front.step), p ? pictures_->folds() : above, {}, above, bin::See::Auto,
                      !p);  // of pictures a node draws many at once, and learns nothing of one
+      if (!p) u.paints.field_products(field_names(s->hash));
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
@@ -319,6 +379,11 @@ const Overlay* FrameData::finished(const ir::Hash& step) const {
 }
 
 size_t FrameData::steps() const { return slots_.size(); }
+
+uint64_t FrameData::next_serial() {
+  static std::atomic<uint64_t> next{0};
+  return ++next;
+}
 
 size_t FrameData::bytes() const {
   size_t n = sizeof(FrameData);

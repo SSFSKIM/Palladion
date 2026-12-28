@@ -225,3 +225,18 @@ def test_what_is_painted_over_a_hollow_is_in_it(shaded) -> None:
     scene.add(P.Layer(spoon, niche, clip=P.Square(1.9)))
     own, inside = shaded(scene, niche, spoon)
     assert len(own) == 1 and own == inside
+
+
+def test_a_windows_light_on_a_figure_stays_when_the_rug_is_pulled_away(monkeypatch) -> None:
+    ground, man, rug = P.Ground(-2.6, horizon=.9), pane(.6, 1.8).move_to((-2, -1.5, 0)), pane(3, .6).move_to((0, -2.4, 0))
+    floor, sun = pane(14, 3.2).move_to((0, -2.7, 0)), P.Lamp(direction=(-.5, .6, .5), through=pane(2, 2).move_to((-1, -2, 0)))
+    P.VGroup(floor, rug).set_light(sun, form=ground)
+    man.set_light(sun)
+    scene, room = P.Scene(), P.VGroup(floor, rug, man)
+    scene.add(room)
+    scene.play(rug.animate.shift(3 * P.RIGHT))
+    scene.play(room.animate.shift(P.UP))
+    settle, held = module.settle, []
+    monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), held.extend(h.node.fill_paint.node.casters[0].stands.parent for h in (man, rug)), None)[-1])
+    scene.to_wire()
+    assert held == [floor.node, rug.node]
