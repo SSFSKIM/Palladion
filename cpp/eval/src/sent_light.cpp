@@ -68,7 +68,6 @@ constexpr std::uint32_t kIdle = 2;       // rounds in a row that bring nothing
 constexpr std::size_t kFewPlaces = 64;   // so many are always tried
 constexpr std::size_t kPerPlace = 64;    // points that a place is fitted by, at least
 constexpr double kAlike = 2;             // codes of 255 that two places beside each other are likely apart, but for what the surfaces there make of it
-constexpr std::size_t kPerMoment = 32;   // and one of those that a moment's own few points are told by
 constexpr std::size_t kOut = 10;          // one point of so many is kept out of a fit, to judge it by
 constexpr double kSettled = .01, kGrown = .05;        // codes of 255, root mean square over the picture, by which a turn of a fit still changes it; and of a fit that more places come after
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
@@ -2257,7 +2256,7 @@ Seen at_receivers(const Instant& in, float exposure, std::uint32_t first, std::u
             if (!lamp.casts || !tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * on * much;
           }
           if (in.past != std::array<float, 3>{}) {  // all that falls on a surface facing there, in a sky that nothing keeps off
-            const float z = std::clamp(n.z, -1.f, 1.f), over = 2 * std::numbers::inv_pi_v<float> / 3 * ((std::numbers::pi_v<float> - std::acos(z)) * z + std::sqrt(1 - z * z)), up = (1 + z) / 2;
+            const float z = std::clamp(n.z, -1.f, 1.f), over = 2 * std::numbers::inv_pi_v<float> / 3 * ((std::numbers::pi_v<float> - float(std::acos(double(z)))) * z + std::sqrt(1 - z * z)), up = (1 + z) / 2;
             const V3 falls = left * evenly;
             e[L] = e[L] + falls * (over * in.past[0]), e[L + 1] = e[L + 1] + falls * ((up - over) * in.past[1]), e[L + 2] = e[L + 2] + falls * ((1 - up) * in.past[2]);
           }
@@ -2588,13 +2587,13 @@ struct Reached {
   }
 };
 
-/// The numbers of `places` for `to`: what a fit of more places is held towards. `begins`: with them, or with as many as it has.
-Numbers carried(const Places& places, const Numbers& numbers, const Places& to, std::size_t lights, bool begins = true) {
+/// The numbers of `places` for `to`, which begins with them, or with as many as it has: what a fit of more places is held towards.
+Numbers carried(const Places& places, const Numbers& numbers, const Places& to, std::size_t lights) {
   const std::size_t K = places.at.size();
   Numbers out(lights * to.at.size());
   std::vector<float> w(K);
   for (std::size_t j = 0; j < to.at.size(); ++j) {
-    if (begins && j < K) {
+    if (j < K) {
       for (std::size_t l = 0; l < lights; ++l) out[l * to.at.size() + j] = numbers[l * K + j];
       continue;
     }
@@ -2866,7 +2865,6 @@ class Fit {
     const float steep = float(kSteep) * std::max(v[0], 0.f), square = v[1] * v[1] + v[2] * v[2] + v[3] * v[3];
     return square <= steep * steep && v[4] >= 0 && v[4] <= steep && v[0] <= most && square <= (most - v[0]) * (most - v[0]);
   }
- public:
   /// About the nearest numbers by which no way sends less than nothing or more than `most`.
   static std::array<float, kNumbers> kept(const std::array<float, kNumbers>& v, float most) {
     const float steep = std::sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]), by = float(kSteep);
@@ -2876,7 +2874,6 @@ class Fit {
     return {even * less, v[1] * share * less, v[2] * share * less, v[3] * share * less, std::clamp(v[4], 0.f, by * even * less)};
   }
 
- private:
   static Numbers whole(const Seen& seen, std::size_t K, std::size_t lights) {
     Numbers out(lights * K);
     for (std::size_t c = 0; c < 3; ++c) {
@@ -3337,10 +3334,10 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   times.lacked.push_back(lacks(out_of_it(off)));
   // Few points with few rays tell whether a place helps, and its neighbours hold it where they don't: so one goes only where it is surely
   // worse. A round that brings nothing is no reason to stop: another tries other places, and as many as there may always be.
-  const std::size_t most = std::min<std::size_t>(options.most_places, std::max<std::size_t>(kFewPlaces, all.size() / kPerPlace));
+  // The points of a scene that moves are shared among its moments: they don't tell more places apart than that.
+  const std::size_t most = std::min<std::size_t>(options.most_places, looks.size() > 1 ? kFewPlaces : std::max<std::size_t>(kFewPlaces, all.size() / kPerPlace));
   std::uint32_t round = 0, idle = 0;
   std::optional<Among> about;
-  Places few = places;  // the last of them that a moment's own points may tell
   while (places.at.size() < most) {
     const std::size_t had = places.at.size();
     if (idle >= kIdle) break;
@@ -3392,7 +3389,6 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     if (left < gone.size() - had && by < kSure * std::sqrt(open)) {
       places = std::move(more), half = std::move(its), there = std::move(now), off = std::move(its_off), idle = 0;
       times.lacked.push_back(lacks(out_of_it(off)));
-      if (places.at.size() * kPerMoment <= options.moving) few = places;
     } else ++idle;
   }
   places.look(Tracer(looks[0].in), all.x, all.n, threads);  // their neighbours, as they are now
@@ -3402,16 +3398,6 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     const std::vector<float> missing = off_by(whole, held, all, much, 0, 1, threads);
     one = Fit(places, whole, all, lights, threads, much, &held, &missing).numbers();
   }
-  // A moment has too few points to tell all the places apart: how its light differs from the whole film's is told by few of them, and the
-  // rest is the film's.
-  Numbers of_few;
-  if (looks.size() > 1 && few.at.size() < places.at.size()) {
-    few.look(Tracer(looks[0].in), all.x, all.n, threads);
-    const Reached whole(few, all.x, threads);
-    of_few = Fit(few, whole, all, lights, threads, much).numbers();
-    const std::vector<float> missing = off_by(whole, of_few, all, much, 0, 1, threads);
-    of_few = Fit(few, whole, all, lights, threads, much, &of_few, &missing).numbers();
-  }
   gather.release(looks[0].in);
   took(times.fitted);
 
@@ -3420,27 +3406,9 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     m.numbers = m.half = one;
     if (!m.seen.size()) return;
     m.there = Reached(places, m.seen.x, threads);
-    if (of_few.empty()) {
-      const std::vector<float> missing = off_by(m.there, one, m.seen, much, 0, 1, threads);
-      const Fit own(places, m.there, m.seen, lights, threads, much, &one, &missing);
-      m.numbers = own.numbers(), m.half = own.numbers(false);
-    } else {
-      const Reached there(few, m.seen.x, threads);
-      const std::vector<float> missing = off_by(there, of_few, m.seen, much, 0, 1, threads);
-      const Fit own(few, there, m.seen, lights, threads, much, &of_few, &missing);
-      for (const bool every : {true, false}) {
-        Numbers apart = own.numbers(every), &to = every ? m.numbers : m.half;
-        for (std::size_t i = 0; i < apart.size(); ++i)
-          for (std::size_t c = 0; c < 3; ++c)
-            for (std::size_t x = 0; x < kNumbers; ++x) apart[i][c][x] -= of_few[i][c][x];
-        apart = carried(few, apart, places, lights, false);
-        for (std::size_t i = 0; i < to.size(); ++i)
-          for (std::size_t c = 0; c < 3; ++c) {
-            for (std::size_t x = 0; x < kNumbers; ++x) to[i][c][x] += apart[i][c][x];
-            to[i][c] = Fit::kept(to[i][c], Extent::kFar);
-          }
-      }
-    }
+    const std::vector<float> missing = off_by(m.there, one, m.seen, much, 0, 1, threads);
+    const Fit own(places, m.there, m.seen, lights, threads, much, &one, &missing);
+    m.numbers = own.numbers(), m.half = own.numbers(false);
     // What shines by itself counts as it does at the moment: where none does now, the fit's hold on the whole film's is not to stay.
     for (std::size_t l = 0; l < lights; ++l) {
       if (out.lights[l].of != SentLight::Of::Glow) continue;

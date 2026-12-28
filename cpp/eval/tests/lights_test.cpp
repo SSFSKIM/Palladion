@@ -1289,7 +1289,8 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
     const auto b = build(s);
     ir::Diagnostics d;
     const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
-    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    // So few points that the same are drawn for all: one more or less, by a rounding, draws the others anew.
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1, .still = 18432}) : std::nullopt;
     EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
     return out ? out->numbers : std::vector<SentLight::Place>{};
   };
