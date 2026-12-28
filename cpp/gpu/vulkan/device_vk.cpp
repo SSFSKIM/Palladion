@@ -457,7 +457,7 @@ struct VkBuf {
     uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
     uint64_t placeAt = 0, placeBytes = 0;  // of the moat's middle; 0: elsewhere
     MemKind kind = MemKind::Scratch;
-    bool images = false;  // an arena of MemKind::Textures: memory only, in `pieces`
+    bool images = false;  // an arena that holdsTextures: memory only, in `pieces`
     // Such an arena's memories, each of `pieceBytes` but the last: one, or with a border no texture may lie across
     // (DeviceLimits::textureBorder) one for each stretch between two of its multiples. The image at offset o of the arena
     // is bound to pieces[o / pieceBytes], at o % pieceBytes.
@@ -600,6 +600,9 @@ public:
     uint64_t placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
     void becomesQueue(const Allocation&) override;
     Serial unplaceTexture(uint64_t) override;
+    bool textureClear(uint64_t) override;
+    std::mutex footprintsM;  // no other lock is taken under it
+    std::map<std::array<uint32_t, 7>, TextureFootprint> footprints;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
@@ -1763,11 +1766,11 @@ void VkBackend::openMoat(uint64_t held, uint64_t largest) {
 }
 
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
-    const uint64_t size = guard && kind != MemKind::Textures ? bytes : std::max<uint64_t>(bytes, 256);
+    const uint64_t size = guard && !holdsTextures(kind) ? bytes : std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
     constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     VkMemoryRequirements req;
-    if (kind == MemKind::Textures) {
+    if (holdsTextures(kind)) {
         out.images = true;
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
@@ -2191,12 +2194,19 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     // A multisampled description the facts deny never reaches the driver (it is invalid usage there): its plain bytes,
     // and the recording that binds it is refused by name (msaaRefusal).
     if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
+    // Asked once of each description: the core asks for every texture of every frame, which with a hundred of them took the
+    // driver milliseconds.
+    HeldMessages held(*this);  // raised after footprintsM is let go
+    std::lock_guard<std::mutex> l(footprintsM);
+    const auto [known, isNew] = footprints.try_emplace({uint32_t(d.format), d.width, d.height, d.layers, d.levels, d.samples, d.usage});
+    if (!isNew) return known->second;
     const VkImageCreateInfo ci = imageInfo(placedDesc(d));
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;
-    VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    VkMemoryDedicatedRequirements alone{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &alone};
     vkGetDeviceImageMemoryRequirements(dev, &q, &r);
-    return {r.memoryRequirements.size, r.memoryRequirements.alignment};
+    return known->second = {r.memoryRequirements.size, r.memoryRequirements.alignment, alone.requiresDedicatedAllocation == VK_TRUE};
 }
 
 // A frame's or a product's texture as its image is made: under DeviceOptions::fillLives it takes clears too.
@@ -2259,6 +2269,15 @@ Serial VkBackend::unplaceTexture(uint64_t id) {
     }
     destroyTexture(*t);
     return 0;
+}
+
+// Its first use, a transition from UNDEFINED at a submission's head that nothing orders behind other work, must have run.
+bool VkBackend::textureClear(uint64_t id) {
+    std::lock_guard<std::mutex> l(m);
+    const auto it = textures.find(id);
+    if (it == textures.end()) return true;
+    const VkImage image = it->second->image;
+    return !pinnedImage(image) && std::ranges::find(pendingInit, image, &InitEntry::image) == pendingInit.end();
 }
 
 bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
