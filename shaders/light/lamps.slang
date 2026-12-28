@@ -39,6 +39,8 @@ struct Scattering {
     float width;      // GGX's alpha, at least 0.002
     float3 emitted;   // radiance, pre-exposed
     float3 through;   // of a thin sheet: what it scatters evenly of the light that falls on its other side; else 0
+    float3 straight;  // and what of that light keeps its way, but for a lobe so wide (straightOn)
+    float straightWidth;
 #ifdef LAMPS_LAYERS
     float widthAlong;  // over 0: the gloss is drawn out along `along`, unit and in the surface, so wide; `width` is that across it
     float3 along;
@@ -58,7 +60,7 @@ Scattering metalRough(float3 base, float metal, float roughness, float3 emitted,
     s.f90 = mirroredEdge(metal, specular);
     s.width = max(roughness * roughness, 0.002);
     s.emitted = emitted;
-    s.through = 0.0;
+    s.through = 0.0, s.straight = 0.0, s.straightWidth = 0.002;
 #ifdef LAMPS_LAYERS
     s.widthAlong = 0.0, s.along = 0.0;
 #endif
@@ -69,6 +71,24 @@ Scattering metalRough(float3 base, float metal, float roughness, float3 emitted,
 void asSheet(inout Scattering s, float4 sheet, float metal) {
     s.diffuse *= 1.0 - sheet.a;
     s.through = sheet.rgb * (sheet.a * (1.0 - metal));
+}
+// Of that the share `keeps.x` keeps its way, but for a lobe that is `keeps.y` wide, GGX's alpha.
+[ForceInline]
+void asStraight(inout Scattering s, float2 keeps) {
+    s.straight = s.through * keeps.x, s.through *= 1.0 - keeps.x;
+    s.straightWidth = max(keeps.y, 0.002);
+}
+// What keeps its way through a sheet, as the gloss of a surface that mirrors all of its light: the sheet from its other side, seen by the eye
+// that this one is the mirrored one of. What stands behind the sheet stands before that. What it sends counts by matteShare(s.straight, ...).
+[ForceInline]
+Scattering straightOn(Scattering s) {
+    Scattering o = s;
+    o.toEye = s.toEye - s.normal * (2.0 * dot(s.normal, s.toEye)), o.normal = -s.normal;
+    o.diffuse = o.through = o.straight = o.emitted = 0.0, o.f0 = 1.0, o.f90 = 1.0, o.width = s.straightWidth;
+#ifdef LAMPS_LAYERS
+    o.widthAlong = 0.0;
+#endif
+    return o;
 }
 
 // The width of the highlight once the normals inside the pixel are averaged into it (Tokuyoshi and Kaplanyan, "Improved
@@ -830,6 +850,33 @@ float3 lampBehind<let KINDS : uint>(Scattering s, float3 through, Lamp lamp, Pix
     lobe.matte = through;
     const LampLight o = lampLight<KINDS>(s, lobe, lamp, pixel);
     return o.cosine > 0.0 ? o.diffusePart() : 0.0;
+}
+// The other side of a thin sheet, for what each lamp that stands there gives: evenly, and of what keeps its way; both as shares of the light,
+// which the sheet's own gloss leaves (matteShare of `reflected`). Nothing of what is no sheet.
+struct OtherSide {
+    float3 through, straight;
+    Scattering on;  // straightOn, and its lobe, which the includer gives its shape where a lamp asks for that
+    Lobe lobe;
+    [ForceInline] bool any_() { return any(through > 0.0) || any(straight > 0.0); }
+    [ForceInline] bool keeps() { return any(straight > 0.0); }
+};
+[ForceInline]
+OtherSide otherSideOf(Scattering s, float3 reflected) {
+    OtherSide o;
+    o.through = matteShare(s.through, reflected), o.straight = matteShare(s.straight, reflected);
+    o.on = straightOn(s), o.lobe = (Lobe)0;
+    if (o.keeps()) o.lobe = lobeOf(o.on);
+    return o;
+}
+// What the sheet sends of a lamp behind it, unblocked.
+[ForceInline]
+float3 lampBehind<let KINDS : uint>(Scattering s, OtherSide o, Lamp lamp, PixelOn pixel) {
+    float3 light = lampBehind<KINDS>(s, o.through, lamp, pixel);
+    if (o.keeps()) {
+        const LampLight one = lampLight<KINDS>(o.on, o.lobe, lamp, pixel);
+        if (one.cosine > 0.0) light += one.mirroredPart() * o.straight;
+    }
+    return light;
 }
 [ForceInline]
 LampLight lampLight<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp) { return lampLight<KINDS>(s, lobe, lamp, pointOn()); }

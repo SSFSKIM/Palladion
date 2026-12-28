@@ -39,10 +39,11 @@ RayDesc rayOf(float3 from, float3 way, float end) {
 }
 // The first thing that blocks a way, and what it passes before. `scene`: a structure of the frame's draws, rays/scene.h's; `reach`: what
 // stands further off takes nothing of a fill; `moment`: of the shutter, as the structure's bit; `width`: how far apart, at each
-// metre, the rays are that share an answer.
-Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float3 way, uint moment, float width) {
+// metre, the rays are that share an answer; `begin`: from where on in its way it looks.
+Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float3 way, uint moment, float width, float begin = 0.0) {
     Hit o = { 1.0, 1.0, 1.0, 1e9, 0u, 0u, 0.0 };
-    const RayDesc r = rayOf(from, way, 1e6);
+    RayDesc r = rayOf(from, way, 1e6);
+    r.TMin = begin;
 #ifdef GLASS
     bool some = false;
     RayQuery<RAY_FLAG_NONE> q;
@@ -72,7 +73,8 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     if (some) {  // what the layers before it take, in whole numbers, whose sums are the same in any order
         uint took = 0u, filled = 0u;
         RayQuery<RAY_FLAG_CULL_OPAQUE> l;
-        l.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(o.far, 1e6)));
+        r.TMax = min(o.far, 1e6);
+        l.TraceRayInline(scene, RAY_FLAG_NONE, moment, r);
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
@@ -159,7 +161,7 @@ struct Met {
 // Of all that a surface sends, what it mirrors too, what the shade painted on it leaves.
 Scattering shadeUnder(Scattering s) {
     const float3 shade = underShade(float3(1.0));
-    s.emitted *= shade, s.diffuse *= shade, s.through *= shade, s.f0 *= shade, s.f90 *= max(shade.r, max(shade.g, shade.b));
+    s.emitted *= shade, s.diffuse *= shade, s.through *= shade, s.straight *= shade, s.f0 *= shade, s.f90 *= max(shade.r, max(shade.g, shade.b));
     return s;
 }
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
@@ -200,7 +202,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     const float3 at = from + way * h.far;
     o.specular = specularOf(d);
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, o.specular);
-    if (isSheet(d)) asSheet(o.s, sSheet, d.params.x);
+    if (isSheet(d)) asSheet(o.s, sSheet, d.params.x), asStraight(o.s, sStraight);
     o.s = shadeUnder(o.s);
     o.shut = d.params.z;
     const float3 large = abs(at);

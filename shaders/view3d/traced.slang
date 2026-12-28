@@ -214,10 +214,11 @@ Shape shapeFor(Scattering s, Lobe lobe, Lamp l, float least, LobeTableAt table) 
     o.lobe.bounces = lobe.bounces * lobe.reflected / max(o.lobe.reflected, 1e-6), o.lobe.matte = lobe.matte;
     return o;
 }
-float brings(Shape as, Lamp l) {
+// `other`: of a thin sheet, what it sends of what comes to its other side.
+float brings(Shape as, OtherSide other, Lamp l) {
     const LampLight one = lampLight<kLitLamps>(as.s, as.lobe, l);
     float all = one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
-    if (any(as.s.through > 0.0)) all += max(dot(lampBehind<kLitLamps>(as.s, matteShare(as.s.through, as.lobe.reflected), l, pointOn()), float3(1)), 0.0);
+    if (other.any_()) all += max(dot(lampBehind<kLitLamps>(as.s, other, l, pointOn()), float3(1)), 0.0);
     return all;
 }
 
@@ -392,13 +393,15 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     // A thin sheet stands in two cells, one at each side, and the way on from it is of one of them.
     const bool sheet = ways.beyond > 0.0, behind = sheet && chance.x < ways.beyond;
     Guide other = guide;
-    if (sheet) other = guideAt(leftBy(m, -m.s.normal).from, -m.s.normal, edge, float3(scattered & 1023u, scattered >> 10 & 1023u, scattered >> 20 & 1023u) / 1024.0), sentOn += lightLuminance(ways.past * kLampPi) * other.light;
+    if (sheet) other = guideAt(leftBy(m, -m.s.normal).from, -m.s.normal, edge, float3(scattered & 1023u, scattered >> 10 & 1023u, scattered >> 20 & 1023u) / 1024.0), sentOn += lightLuminance(ways.across) * other.light;
+    OtherSide past = otherSideOf(m.s, lobe.reflected);
+    if (past.keeps()) shapeLobe(past.lobe, past.on, table);
 
     // One lamp: of those so far, each as likely as what it brings.
     float all = 0.0, brought = 0.0, pick = w.path.numbers.pair(at + 3u).x;
     uint which = 0u;
     for (uint k = 0u; k < f->lamps; ++k) {
-        const float one = k >= 64u || hasLamp(mine, k) ? brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) : 0.0;
+        const float one = k >= 64u || hasLamp(mine, k) ? brings(shapeFor(m.s, lobe, lamps[k], least, table), past, lamps[k]) : 0.0;
         if (!(one > 0.0)) continue;
         all += one;
         const float share = one / all;
@@ -421,7 +424,7 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     tell(w, sentOn);
     // Whether it goes on at all, before a way is chosen: a way that is taken often because much light comes along it carries as much less, and
     // to end by what it carries would undo the choice. By what the light still to be found is of all that the pixel gets, as the cells know it.
-    const float3 sendsBack = w.part * max(lobe.matte + lobe.reflected * lobe.bounces, 0.0), sendsPast = w.part * ways.past * kLampPi, sendsOn = sendsBack + sendsPast;
+    const float3 sendsBack = w.part * max(lobe.matte + lobe.reflected * lobe.bounces, 0.0), sendsPast = w.part * ways.across, sendsOn = sendsBack + sendsPast;
     const float hope = lightLuminance(sendsBack) * guide.light + lightLuminance(sendsPast) * other.light;
     // One surface of a path hears at its end what came back to it, each as likely; of a sheet the side that the way goes on from.
     const float hears = !sheet ? lightLuminance(sendsBack) : behind ? lightLuminance(sendsPast) / ways.beyond : lightLuminance(sendsBack) / (1.0 - ways.beyond);
@@ -445,14 +448,14 @@ bool sendOn(inout Walk w, Hit h, Met m) {
     for (uint k = 0u; k < f->lamps; ++k) {
         LampWay to;
         if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, w.towards, to)) continue;
-        const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(m.s, lobe, lamps[k], least, table), lamps[k]) / all * to.density) : 1.0;
+        const float by = all > 0.0 ? counts(sends.density, brings(shapeFor(m.s, lobe, lamps[k], least, table), past, lamps[k]) / all * to.density) : 1.0;
         if (!(by > 0.0)) continue;
         const float3 light = to.radiance * (by * arriving(lamps[k], k, m, to, w.path));
         w.found.light += w.part * sendsFrom(ways, m.s, lobe, lamps[k], least, table, w.towards).of(lamps[k]) * light, w.ahead += lightLuminance(light);
     }
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
     if (!(max(w.part.r, max(w.part.g, w.part.b)) > 0.0)) return false;
-    w.spread = max(w.spread, !behind && (chance.x - ways.beyond) < ways.mirrored * (1.0 - ways.beyond) ? m.s.width : 1.0);
+    w.spread = max(w.spread, behind ? chance.x < ways.beyond * ways.keeps ? m.s.straightWidth : 1.0 : (chance.x - ways.beyond) < ways.mirrored * (1.0 - ways.beyond) ? m.s.width : 1.0);
     w.from = m.from, w.way = above(w.towards, m.flat);
     ++w.step;
     return true;
