@@ -276,6 +276,9 @@ def test_what_one_holds_to_ones_own_ear(tmp_path, side):
     assert len(beside) and (x * beside[:, 0] > .45).all(), beside.round(2)
     there = np.asarray(f.own_places[f"{side} ear"](f._at_rest)[0], float)
     look = lambda to: _yaw(f, f.act({0: {}, .3: {"gaze": tuple(f._to_scene(to))}}, alive=0, seconds=3).state(t), "head")[-1]  # noqa: E731
+    mid = f.middle(f._at_rest)[0][0]
+    eyes = np.array([f.state({"gaze": {"at": tuple(f._to_scene(mid + (.03 * x, far, 0))), "head": 0}}).matrix(f.card.eyes["left"][0])[0, :3, 1] for far in np.linspace(.35, .05, 240)])
+    assert np.abs(np.diff(eyes, axis=0)).max() < .15  # it is let go of bit by bit as it comes nearer, behind one too
     assert abs(look(there + (.03 * x, 0, 0))) < .2 and abs(look(there + (.6 * x, .1, 0))) > .5
 
 

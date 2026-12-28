@@ -83,7 +83,7 @@ def settle(core) -> None:
                     way = [a + E * X.maximum(_dot(to, v) + .25, 0.0) * b for a, b in zip(way, to)]
             half = _unit([a + b for a, b in zip(v, _unit(way))])
             x, z = _dot(half, axes[0]), _dot(half, axes[2])  # what of it lies across the gaze, which goes along -y
-            held = within / X.sqrt(within * within + x * x + z * z)
+            held = within / X.sqrt(within * within + x * x + z * z + 1e-9)
             low = X.minimum(X.maximum(-_dot(_unit(up), axes[1]), -.55), 0.0)  # how far down it looks from its head
             x, z = x * held, z * held * (1 + 1.3 * low) + .32 * low
             y = -X.sqrt(X.maximum(1 - x * x - z * z, .1))

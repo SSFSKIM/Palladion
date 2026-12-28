@@ -908,7 +908,7 @@ class Figure:
             long, first = np.linalg.norm(hand - arm), S.matrix(self.card.side(c["arm"], side))[:, :3, 3]
             B = S.matrix(c["chest"])[:, :3, :3] @ self.rig.bones[c["chest"]]["rest"][:3, :3].T
             hangs = self._hangs_by(S, x)
-            total, to, goes, all_ = 0.0 * np.ones(n), 0.0, 0.0, 0.0 * np.ones(n)
+            total, to, goes, all_, known, end = 0.0 * np.ones(n), 0.0, 0.0, 0.0 * np.ones(n), 0.0 * np.ones(n), 0.0
             longer, off, turns = self._to_wrist(limb, values, n)
             for g, v in goals:
                 v = np.asarray(v, float) * np.ones(n)
@@ -920,6 +920,8 @@ class Figure:
                 goes, all_ = goes + v[:, None] * (p / long - hangs), all_ + v
                 if not isinstance(g.at, str):
                     total, to = total + v, to + v[:, None] * p
+                    if not any(("place", (g, h, "itself")) in values for h in self._controls.hands):  # where its own other hand is isn't known yet
+                        known, end = known + v, end + v[:, None] * p
             to = to / np.where(np.abs(total) > 1e-6, total, 1.0)[:, None]
             palm = longer / long  # what the hand is longer than the wrist
             size = np.sqrt((to * to).sum(-1) + 1e-9) / long
@@ -931,8 +933,8 @@ class Figure:
             by = after + GOES * long * (goes - (1 - GOES_AHEAD) * fore(goes))
             went = went + by
             to = to + 0.0 * hangs
-            if not any(("place", (g, h, "itself")) in values for g, _ in goals for h in self._controls.hands):  # where its own other hand is isn't known yet
-                ends.append((side, first + to, there, long * (THERE + palm)))
+            if np.ndim(end):
+                ends.append((side, first + end / np.maximum(known, 1e-6)[:, None], np.clip(known, 0.0, 1.0), long * (THERE + palm)))
             much, over = np.clip(total, 0.0, 1.0) * _eased(size, .4, .3) * (1.0 - _eased(size, .98 + palm, .08)), to[:, 2] / long  # who can't reach it goes after it with all it has
             high.append((x, much * _eased(over, *UP_FOR_IT), *(much * _eased(over, *k) for k in HIGH)))
             if "shoulder" in c:  # as an arm is raised the shoulder goes up with it, and forward as it goes out before the body
@@ -956,7 +958,7 @@ class Figure:
                             way = way - protracts * np.abs(((first - S.matrix(self.card.side(c["shoulder"], side))[:, :3, 3]) * A[:, :, 0]).sum(1))
                         by_turn = way / wide / np.sqrt(1.0 + (way / wide / TURNS_ALONG) ** 2)
                         chest.append(turn + np.stack([0.0 * way, 0.0 * way, -x * by_turn], 1))
-                        ahead.append((x * there, way, wide, tall + (first[:, 2] - S.matrix(c["hips"])[:, 2, 3] if both_bow else 0.0)))
+                        ahead.append((x * there, way, wide, tall + (np.maximum(((first - S.matrix(under)[:, :3, 3]) * A[:, :, 2]).sum(1), .1 * long) if both_bow else 0.0)))
                     else:
                         self._turn(out, bone, _rolled(turn))
         if S is None:
@@ -2078,7 +2080,7 @@ class Figure:
     def _in_sight(self, goal, S, values):
         """How much of a look there is at a thing that may have come too near and too far round to be seen: at one's ear, at the nape, on one's own hat."""
         if goal is None or "mouth" not in self.own_places:
-            return 1.0
+            return np.ones(S.n)
         mid, frame = self.middle(S)
         to = np.einsum("nji,nj->ni", frame, self.where(goal, S, values) - mid)
         far = np.sqrt((to * to).sum(1) + 1e-12)
@@ -2286,11 +2288,18 @@ class Figure:
         H = S.matrix(last)[:, :3, :3] @ self.rig.bones[last]["rest"][:3, :3].T
         to, far = 0.0, 0.0
         for g, w in goals.items():
-            w, ahead = (w * np.ones(n))[:, None], H @ np.array([0, -1., 0])
-            d = ahead if g is None else self.where(g, S, values) - mid
+            w = (w * np.ones(n))[:, None]
+            d = H @ np.array([0, -1., 0]) if g is None else self.where(g, S, values) - mid
             r = np.linalg.norm(d, axis=1, keepdims=True) if g is not None else 1.5
-            seen = (self._in_sight(g, S, values) * np.ones(n))[:, None]
-            to, far = to + w * (seen * T.unit(d) + (1.0 - seen) * ahead), far + w * (seen / np.maximum(r, .12) + (1.0 - seen) / 1.5)
+            d, seen = T.unit(d), self._in_sight(g, S, values)
+            if g is not None:  # what is too near and too far round to be seen the eyes let go of by the angle that they are turned: two ways halfway between which there is none are not summed
+                a, b = toward(np.einsum("nji,nj->ni", H, d))
+                behind = np.clip((np.abs(a) - 2.2) / .9, 0.0, 1.0)
+                keeps = seen * (1.0 - (1.0 - seen ** 4) * behind * behind * (3.0 - 2.0 * behind))
+                a, b, gone = a * keeps, b * keeps, (1.0 - seen)[:, None] * np.ones((n, 1))
+                d = np.einsum("nij,nj->ni", H, np.stack([np.sin(a) * np.cos(b), -np.cos(a) * np.cos(b), np.sin(b)], 1))
+                r = 1.0 / ((1.0 - gone) / np.maximum(r, .12) + gone / 1.5)
+            to, far = to + w * d, far + w / np.maximum(r, .12)
         if ("gaze", ("far",)) in values:  # they look through what is before them
             far = far * (1.0 - .97 * np.clip(values["gaze", ("far",)] * np.ones(n), 0.0, 1.0))[:, None]
         look = lambda k: values.get(("face", ("number", f"look {k}")), 0.0)  # noqa: E731

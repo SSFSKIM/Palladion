@@ -3368,9 +3368,13 @@ def _look(file, node, name, slot, clear=False, inside=()):
 
 def _under_clear(file, clear, meshes) -> set:
     """The meshes that lie right behind a clear one, an eye behind its front: what a lamp mirrors it does there, and the gloss of what is behind would lie over iris and pupil as a second, pale one."""
-    box = lambda n: (np.asarray(file.skins.meshes[n].points).min(0), np.asarray(file.skins.meshes[n].points).max(0))  # noqa: E731
+    def box(n):
+        m = file.skins.meshes[n]
+        p = np.asarray(m.points, float) if m.own is None else record._moved(m.own[0], np.asarray(m.points, float))  # all in the figure's own space
+        return p.min(0), p.max(0)
+
     out = set()
-    for low, high in (box(n) for n in clear if n in file.skins.meshes):
+    for low, high in (box(n) for n in clear if n in meshes):
         for n in meshes:
             a, b = box(n)
             if n not in clear and (a <= (low + high) / 2 + .5 * (high - low).max()).all() and (b >= (low + high) / 2 - .5 * (high - low).max()).all() and (b - a).max() < 2.5 * (high - low).max():
