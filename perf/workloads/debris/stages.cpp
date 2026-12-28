@@ -646,6 +646,7 @@ void planned(const Given& g, gpu::Device& device, Jobs& jobs, const std::vector<
     graph::probe::on = false;
     require(engine.failure(round + 1) == loop::Failure::None, engine.failureText(round + 1));
     out << "C\t" << round << '\t' << positions << '\t' << wall << '\t' << process_ms() - cpu << '\t' << delivered.at.front() << '\t' << begun << '\t' << retries << '\n';
+    for (std::size_t i = 0; i < delivered.at.size(); ++i) out << "T\t" << round << '\t' << i << '\t' << delivered.at[i] << '\n';  // ms from the job's beginning
     for (const auto& r : graph::probe::take())
       out << "R\t" << round << '\t' << (r.pos == UINT32_MAX ? -1 : int(r.pos)) << '\t' << r.phase << '\t' << r.name << '\t' << r.ns << '\t' << r.spans << '\t' << r.from << '\t' << r.to << '\n';
   }
@@ -722,7 +723,9 @@ void compared(const Given& g, gpu::Device& device, const std::vector<std::string
     for (std::size_t i = from; i < held.size(); ++i) n += held[i]->nodes.size();
     return n / std::max<std::size_t>(1, held.size() - from);
   };
-  for (const std::string& package : packages) {
+  std::size_t stale = 0;
+  for (const std::string& package : packages) try {  // one that an earlier builder made may lack what this engine reads: counted and passed over
+    ir::set_self_check(true);
     ir::Diagnostics said;
     const Scene scene = scene::OpenedScene::open_file(package, said);
     require(scene && !said.has_errors(), "no such package: " + package);
@@ -757,9 +760,12 @@ void compared(const Given& g, gpu::Device& device, const std::vector<std::string
     }
     std::cout << "V\t" << package.substr(package.rfind('/') + 1) << '\t' << frames << '\t' << held.size() - shapes << '\t' << memo->order_hits() - last[0] << '\t' << memo->hits() - last[1] << '\t'
               << memo->misses() - last[2] << '\t' << memo->compared() - last[3] << '\t' << bytes_of(shapes) << '\t' << nodes_of(shapes) << '\t' << why << std::endl;
+  } catch (const std::runtime_error& e) {
+    ++stale;
+    std::cout << "STALE\t" << package.substr(package.rfind('/') + 1) << '\t' << e.what() << std::endl;
   }
   std::cout << "ALL\tframes' plans " << held.size() << "\torder hits " << memo->order_hits() << "\tshape hits " << memo->hits() << "\tlowered " << memo->misses() << "\tcompared " << memo->compared()
-            << "\tdiffer " << differ << "\trefused " << refused << std::endl;
+            << "\tdiffer " << differ << "\trefused " << refused << "\tstale " << stale << std::endl;
   makers.clear();
   require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
   require(!differ, "plans differ");
