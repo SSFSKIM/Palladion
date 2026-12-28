@@ -2822,19 +2822,25 @@ class Build {
   }
   /// The works of the unit that L4 orders abreast (Fragment::abreast), each with the first of its row. A row is works of
   /// one implementation, none of which waits on another through any chain of `succ`, the passes' dependencies, and
-  /// whose own scratch comes to at most `abreast_bytes`. Its works start together: the first passes of each are made to
+  /// whose own scratch comes to at most `abreast_bytes`. Only works holding the same large temporaries may go together:
+  /// joining their dependencies would otherwise force the temporaries to live together too. The first passes are made to
   /// wait on all that any of them waits on, so once one is taken nothing else is waited for until the last is done. That
   /// makes no circle, since a pass a row waits on waits on none of the row: a work that waits on itself through another,
   /// as the dependencies of an earlier row can make one do, is in no row.
   std::map<std::uint32_t, std::uint32_t> set_abreast(const Unit& u, const Asm& a, const std::vector<std::uint32_t>& work_of_pass,
+                                                     const std::map<std::uint32_t, std::set<std::uint32_t>>& large,
                                                      std::vector<std::vector<std::size_t>>& succ, std::vector<std::uint32_t>& indeg) const {
     std::map<std::uint32_t, std::uint32_t> first_of;
     const std::uint64_t room = ctx_.plan->context.tuning_value("abreast_bytes");
     if (!room) return first_of;
-    std::map<std::string, std::vector<std::uint32_t>> alike;  // implementation -> its works not in a row yet
+    using Row = std::pair<std::string, std::set<std::uint32_t>>;
+    std::map<Row, std::vector<std::uint32_t>> alike;
     for (std::uint32_t w : u.works) {
       const Work& W = I_.works[w];
-      if (W.fragment->abreast && !run_of(u, w)) alike[W.implementation].push_back(w);
+      if (!W.fragment->abreast || run_of(u, w)) continue;
+      Row key{W.implementation, {}};
+      if (const auto it = large.find(w); it != large.end()) key.second = it->second;
+      alike[key].push_back(w);
     }
     const auto scratch = [&](std::uint32_t w) {
       std::uint64_t bytes = 0;
@@ -3351,6 +3357,21 @@ class Build {
       std::vector<std::int64_t> last_write(a.slots.size(), -1);
       std::vector<std::vector<std::size_t>> readers(a.slots.size());
       std::vector<std::uint8_t> late(n, 0);
+      // Hoisting every unjudged producer above the first verdict can keep a whole shutter's worth of
+      // transient streams alive. Trade that retry advantage for shorter lifetimes above roughly one
+      // abreast row's worth of storage. Published, carried and root products cannot give the space back.
+      constexpr std::uint64_t kLargeProduct = 64ull << 20;
+      std::vector<std::uint32_t> large_uses(a.slots.size());
+      std::vector<std::uint8_t> starts_large(n);
+      std::map<std::uint32_t, std::set<std::uint32_t>> large;  // abreast work -> large slots it uses
+      const auto large_product = [&](std::uint32_t s) {
+        const auto& d = a.slots[s];
+        const auto& site = a.sites[s];
+        return site.role == SlotSite::Role::Product && d.own == gpu::Ownership::FrameLocal && !d.carried &&
+               (site.shadow || !P.products[site.index].root) && d.memory == gpu::Memory::Scratch &&
+               d.kind != gpu::SlotKind::Structure &&
+               (d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes) >= kLargeProduct;
+      };
       for (std::size_t j = 0; j < n; ++j) {
         late[j] = is_judged(I_.works[work_of_pass[j]]);
         std::set<std::size_t> preds;
@@ -3359,22 +3380,27 @@ class Build {
           if (writes(use.access))
             for (std::size_t r : readers[use.slot]) preds.insert(r);
         }
-        for (const gpu::UseDecl& use : prog[j].uses) {
-          if (writes(use.access)) {
-            last_write[use.slot] = std::int64_t(j);
-            readers[use.slot].clear();
-          } else {
-            readers[use.slot].push_back(j);
-          }
-        }
         preds.erase(j);
         for (std::size_t p : preds) {
           succ[p].push_back(j);
           ++indeg[j];
           late[j] |= late[p];
         }
+        for (const gpu::UseDecl& use : prog[j].uses) {
+          const auto s = use.slot;
+          if (large_uses[s]) ++large_uses[s];
+          else if (!late[j] && last_write[s] < 0 && writes(use.access) && large_product(s))
+            starts_large[j] = 1, large_uses[s] = 1;
+          if (writes(use.access)) {
+            last_write[s] = std::int64_t(j);
+            readers[s].clear();
+          } else {
+            readers[s].push_back(j);
+          }
+          if (large_uses[s] && I_.works[work_of_pass[j]].fragment->abreast) large[work_of_pass[j]].insert(s);
+        }
       }
-      abreast = set_abreast(u, a, work_of_pass, succ, indeg);
+      abreast = set_abreast(u, a, work_of_pass, large, succ, indeg);
       // A pass's place in program order, where works abreast stand at the first one's: the first pass of each, then the
       // second of each.
       std::vector<std::size_t> place_of(n), pass_at(n);
@@ -3530,31 +3556,38 @@ class Build {
         const auto eligible = [&](std::size_t i) {
           return allowed(i) && (open < 0 || judged_work[i] < 0 || judged_work[i] == open);
         };
-        std::set<std::pair<std::uint8_t, std::size_t>> ready[2];  // by precedence, then place
-        const auto head = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
-          for (const auto& x : ready[k])
-            if (eligible(pass_at[x.second])) return x;
-          return std::nullopt;
-        };
-        const auto first = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
-          for (const auto& x : ready[k])
-            if (allowed(pass_at[x.second])) return x;
-          return std::nullopt;
+        // Prefer draining the readers of a large slot to opening another. This is a preference, never
+        // an edge: a pass may need both at once. Apply it only among passes the gates and verdict allow.
+        auto remaining = large_uses;
+        std::size_t live = 0;
+        using Ready = std::pair<std::uint8_t, std::size_t>;
+        std::set<Ready> ready[2];  // by precedence, then place
+        const auto head = [&](int k, const auto& can_take) -> std::optional<Ready> {
+          std::optional<Ready> deferred;
+          for (const auto& x : ready[k]) {
+            const auto i = pass_at[x.second];
+            if (!can_take(i)) continue;
+            if (!live || !starts_large[i]) return x;
+            if (!deferred) deferred = x;
+          }
+          return deferred;
         };
         for (std::size_t i = 0; i < n; ++i)
           if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], place_of[i]});
         int last_enc = -1;
         while (order.size() < n) {
-          std::optional<std::pair<std::uint8_t, std::size_t>> h0 = head(0), h1 = apple ? head(1) : std::nullopt;
+          std::optional<Ready> h0 = head(0, eligible), h1 = apple ? head(1, eligible) : std::nullopt;
           if (!h0 && !h1) {  // nothing eligible: take the first ready the recycling rule allows (no judged work can wait
                              // on another here)
-            h0 = first(0);
-            h1 = apple ? first(1) : std::nullopt;
+            h0 = head(0, allowed);
+            h1 = apple ? head(1, allowed) : std::nullopt;
             if (!h0 && !h1) return false;  // the recycling rule cannot be kept
           }
           int pick = 0;
           if (h0 && h1) {
-            if (h0->first != h1->first) pick = h0->first < h1->first ? 0 : 1;
+            if (live && starts_large[pass_at[h0->second]] != starts_large[pass_at[h1->second]])
+              pick = starts_large[pass_at[h0->second]] ? 1 : 0;
+            else if (h0->first != h1->first) pick = h0->first < h1->first ? 0 : 1;
             else if (last_enc >= 0) pick = last_enc;
             else pick = h0->second < h1->second ? 0 : 1;
           } else {
@@ -3564,6 +3597,13 @@ class Build {
           const std::size_t i = pass_at[chosen.second];
           ready[pick].erase(chosen);
           order.push_back(i);
+          if (live || starts_large[i])
+            for (const auto& use : prog[i].uses) {
+              const auto s = use.slot;
+              if (!remaining[s]) continue;
+              if (remaining[s] == large_uses[s]) ++live;
+              if (!--remaining[s]) --live;
+            }
           last_enc = apple ? encoder(i) : 0;
           if (judged_work[i] >= 0) {
             const std::uint32_t w = std::uint32_t(judged_work[i]);
