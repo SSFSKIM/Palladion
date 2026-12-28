@@ -197,3 +197,24 @@ A sky that drifts, or a camera that moves in it, costs what its walk costs in ea
 8. Sizes too alike.
 
 The first and the last three are the scene's, and an author can mend them; the others are the engine's next work. (Rows of black pixels on huge ground boxes, in 3a and 3g, are the start of the shadow rays, which `c5/ray-start-54` mends.)
+
+## 2026-12-28: smoke from its samples
+
+`P.Smoke`'s gas goes by the clouds' walk; the design is in the densities' specification, "Smoke: a gas from its samples". Two widths decide what it costs. Both were chosen on four scenes (wood smoke and steam on a table, a column that a ball stands in, a chimney in wind) against steps of half a cell and light in cells of the gas's own width, in codes of 255 over the whole picture at 1080p. Times are of the passes, on an L4 alone, for one frame whose form and light are made anew:
+
+| | rms | most | walk, ms |
+|---|---|---|---|
+| steps of half a cell | 0 | 0 | 2.7 to 20.5 |
+| 1 cell | .05 to .18 | 2 to 4 | 2.2 to 17.8 |
+| **1.5 cells** | .06 to .24 | 3 to 5 | 1.8 to 12.4 |
+| 2 cells | .07 to .31 | 5 to 8 | 1.5 to 10.0 |
+
+Light in cells four wide takes 2.0 to 4.2 ms where the gas's own took 7.5 to 42, and moves the picture by .02 to .06 rms. Light looked up at every other step instead of each saves nothing.
+
+Against the sample itself, a mean over the shutter in many small steps (`air_gpu_test`): what the smoke covers is off by .0012 to .0036 rms and .022 at most, sharp and with the shutter open; what flies farther than its own size between two samples keeps 1.002 to 1.009 of its mass, in the right place; white smoke in an even sky hides in it to .45 of a code. Its shadow (`clouds_gpu_test`), as the share of a lamp's light that is let through, is off by .0001 in the mean and .007 at most, by itself and beside a ball.
+
+What the pictures showed that no number had, and what it was:
+
+- A faint haze with straight edges over thick dust: a fine brick that is left out because it is empty was read from the coarser level, whose cells are mixed with the stuff beside it. The samples say now which bricks the run knew to be empty.
+- Smoke that flies was 9 % too much at its front: beside a brick with no neighbour the flow was read as still air. What leaves a brick goes on as fast as its edge.
+- A dark streak with a flat top that stays at one height for a quarter of a second, in oil from a stack in wind (1.875 s in): it is the flow's own. A march through the sample by a program of its own, with none of the renderer's code, shows the same one.
