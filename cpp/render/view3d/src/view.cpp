@@ -1579,7 +1579,7 @@ void draw_ranges(gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, a
   };
   // Few draws of many triangles: where one-sided things and others take turns this often, the fragments ask.
   constexpr std::size_t kMostTurns = 512;
-  const bool culls = pipelines.facing && !f.mirrors && f.set->two_sided.size() <= kMostTurns;
+  const bool culls = pipelines.leaves_out && !f.mirrors && f.set->two_sided.size() <= kMostTurns;
   // Whether chunk `at` is in one of the ranges from `it` on, which follows it, and up to where that holds.
   const auto in = [](auto& it, const auto& all, U at, auto&& chunks) -> std::pair<bool, U> {
     while (it != all.end() && chunks(*it).first + chunks(*it).count <= at) ++it;
@@ -1630,7 +1630,7 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
     const bool images = any([&](U draw) { return f.view3d.list->images(draw) != DrawList::Images::None; });
     push.first = (f.chunk_count() + all.head.first_chunk[U(kind)]) << push.bits;
     gpu::Pipeline* const asking = kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole;
-    const bool split = pipelines.facing && !turned && !any([&](U draw) { return (f.view3d.list->flags[draw] & kFlagDoubleSided) != 0; });
+    const bool split = pipelines.leaves_out && !turned && !any([&](U draw) { return (f.view3d.list->flags[draw] & kFlagDoubleSided) != 0; });
     if (split) {  // whether a copy mirrors the GPU knows: one of the two draws nothing
       e.cull(gpu::CullFaces::Back);
       e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.facing_images : pipelines.facing, &push, sizeof push, product, 4 * abi::kCopiesFacing + U(kind) * 16);
