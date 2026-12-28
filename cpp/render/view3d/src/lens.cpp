@@ -39,19 +39,20 @@ struct Numbers {  // Lens
   U size[2], picture[2];
   U margin, drawn, records, pad0 = 0;
   float kr, focus, depth[2];
-  float open[2], middle[2], close[2], pad1[2]{};
+  float open[2], middle[2], close[2];
+  U room[2];
   float background[4];
   std::array<std::array<float, 4>, kSmall> small;
   std::array<std::array<std::array<std::array<float, 4>, 16 * kLensPlaces>, 3>, 3> where;
   std::array<U, 4> count{2, 4, 8, 0};
 };
 inline constexpr Address kGo = 64, kOwnBytes = 48 + kOwnPoses * kGo, kBlockBytes = 32, kCome = 4 + 24 * kFew, kTileBytes = 32, kState = 32;
-inline constexpr Address kLampHead = 64, kLamp = 64, kLampsMost = 8192, kLampTilesHead = 16, kLampEntries = 262144;
+inline constexpr Address kLampHead = 64, kLamp = 64 + 32 /* the lamp, and what it has of those beside it */, kLampsFirst = 8192, kLampTilesHead = 16, kLampEntriesFirst = 262144;
 inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of the first what is in focus; and once more: what is in focus and goes far, and those under something transparent */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
                 Near0, Far0, None0, Near1, Far1, None1, Near2, Far2, None2, Focus, FocusMore,
-                Pane, PaneDiscs, PaneSets, PaneBounds, PaneOwn, PaneCome, PaneFirst, PaneFocus, Shine, Lamps, LampTiles, Glow, kSlots };
+                Pane, PaneDiscs, PaneSets, PaneBounds, PaneOwn, PaneCome, PaneFirst, PaneFocus, Shine, Lamps, LampTiles, Glow, Report, kSlots };
 struct Refs {
   Address lens = 0, posed = 0, chunks = 0, rest = 0, store = 0, own = 0, come = 0, first = 0, tiles = 0, queue = 0, state = 0, ways = 0;
   Address pane_own = 0, pane_come = 0, pane_first = 0, edges = 0, panes = 0, shines = 0, pane_shines = 0;
@@ -67,7 +68,7 @@ struct Push { Address refs = 0; U which = 0, pane = 0; };
 static_assert(sizeof(Push) == shaders::push::lens::g::size);
 
 // In program order; Less once for each level; and of what is transparent before the view, where there is something (`pane`), the same of it.
-enum class Pass : U { ClearState, ClearQueue, ClearStore, ClearLamps, ClearLampTiles, Open, Take, TakeRest, Shine, Lamps, LampTiles, TakePane, Less, LessPane, Own, Goes, Blocks, Reach, Class, Focus, Each, Half, Quarter, Along, Glow, Together };
+enum class Pass : U { ClearState, ClearQueue, ClearStore, ClearLamps, ClearLampTiles, Open, Take, TakeRest, Shine, Lamps, Lead, Join, LampTiles, TakePane, Less, LessPane, Own, Goes, Blocks, Reach, Class, Focus, Each, Half, Quarter, Along, Glow, Together, Keep, KeepTiles };
 struct Step { Pass pass; U which = 0; bool pane = false; };
 const std::vector<Step>& order(bool panes) {
   static const auto make = [](bool with) {
@@ -81,19 +82,19 @@ const std::vector<Step>& order(bool panes) {
       out.push_back({p});
       if (with) out.push_back({p, 0, true});
     }
-    for (const Pass p : {Pass::Class, Pass::Focus, Pass::Each, Pass::Half, Pass::Quarter, Pass::Along, Pass::LampTiles, Pass::Glow, Pass::Together}) out.push_back({p});
+    for (const Pass p : {Pass::Class, Pass::Focus, Pass::Each, Pass::Half, Pass::Quarter, Pass::Along, Pass::Lead, Pass::Join, Pass::LampTiles, Pass::Glow, Pass::Together, Pass::Keep, Pass::KeepTiles}) out.push_back({p});
     return out;
   };
   static const std::vector<Step> without = make(false), all = make(true);
   return panes ? all : without;
 }
-constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "clear.lamps", "clear.lamps.tiles", "open", "take", "take.rest", "shine", "lamps", "lamps.tiles", "take", "less", "less", "own", "goes", "blocks", "reach", "classes", "focus", "each", "half", "quarter", "along", "glow", "together"};
+constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "clear.lamps", "clear.lamps.tiles", "open", "take", "take.rest", "shine", "lamps", "lamps.lead", "lamps.join", "lamps.tiles", "take", "less", "less", "own", "goes", "blocks", "reach", "classes", "focus", "each", "half", "quarter", "along", "glow", "together", "report", "report.tiles"};
 // Of each pass, and then the places' by what they look at: in fours of Asked, each at every pixel, every second and every fourth one.
-constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakeRest", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csBlocks", "csReach", "csClass", "csFocus", "csAlong", "csTogether", "csShine", "csLamps", "csLampTiles", "csGlow", "csTakeDrawn", "csTakeRestDrawn", "csFocusDrawn", "csAlongDrawn",
+constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakeRest", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csBlocks", "csReach", "csClass", "csFocus", "csAlong", "csTogether", "csShine", "csLamps", "csLampTiles", "csGlow", "csLead", "csJoin", "csTakeDrawn", "csTakeRestDrawn", "csFocusDrawn", "csAlongDrawn",
                                     "csAsk0", "csAsk1", "csAsk2", "csAsk0Pane", "csAsk1Pane", "csAsk2Pane", "csAsk0Drawn", "csAsk1Drawn", "csAsk2Drawn"};
-constexpr U kDrawnEntries = 18, kAsks = 22, kDrawnAsks = 6;
+constexpr U kDrawnEntries = 20, kAsks = 24, kDrawnAsks = 6;
 U pipeline(Pass p, bool drawn) {
-  static constexpr Pass kIn[] = {Pass::Open, Pass::Take, Pass::TakeRest, Pass::TakePane, Pass::Less, Pass::LessPane, Pass::Own, Pass::Goes, Pass::Blocks, Pass::Reach, Pass::Class, Pass::Focus, Pass::Along, Pass::Together, Pass::Shine, Pass::Lamps, Pass::LampTiles, Pass::Glow};
+  static constexpr Pass kIn[] = {Pass::Open, Pass::Take, Pass::TakeRest, Pass::TakePane, Pass::Less, Pass::LessPane, Pass::Own, Pass::Goes, Pass::Blocks, Pass::Reach, Pass::Class, Pass::Focus, Pass::Along, Pass::Together, Pass::Shine, Pass::Lamps, Pass::LampTiles, Pass::Glow, Pass::Lead, Pass::Join};
   if (drawn && (p == Pass::Take || p == Pass::TakeRest || p == Pass::Focus || p == Pass::Along)) return kDrawnEntries + (p == Pass::Take ? 0 : p == Pass::TakeRest ? 1 : p == Pass::Focus ? 2 : 3);
   return U(std::ranges::find(kIn, p) - std::begin(kIn));
 }
@@ -115,7 +116,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
              {"own"}, {"come"}, {"first"}, {"tiles"}, {"queue"}, {"state"},
              texture("near.0"), texture("far.0"), texture("none.0"),
              texture("near.1"), texture("far.1"), texture("none.1"), texture("near.2"), texture("far.2"), texture("none.2"), texture("focus"), texture("focus.more"),
-             texture("pane"), texture("pane.discs"), texture("pane.sets", gpu::Format::RG32Uint), texture("pane.bounds"), {"pane.own"}, {"pane.come"}, {"pane.first"}, texture("pane.focus"), {"shine"}, {"lamps"}, {"lamps.tiles"}, texture("glow")};
+             texture("pane"), texture("pane.discs"), texture("pane.sets", gpu::Format::RG32Uint), texture("pane.bounds"), {"pane.own"}, {"pane.come"}, {"pane.first"}, texture("pane.focus"), {"shine"}, {"lamps"}, {"lamps.tiles"}, texture("glow"), {"report", Bytes, Readback}};
+  f.capacities = {"lamps", "lamps.tiles"};
+  f.judged = {{"lens", {Report}}};
   const bool behind = !nodes.front().inputs[Behind].empty(), panes = !nodes.front().inputs[Glass].empty();
   const bool mirrors = !nodes.front().inputs[Mirrored].empty(), pane_mirrors = !nodes.front().inputs[PaneMirrored].empty();
   const auto reads = [](PassTemplate& p, std::initializer_list<SlotRef> slots, U stages = cs) { for (const SlotRef& s : slots) p.uses.push_back({s, Read, stages}); };
@@ -126,6 +129,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     if (step.pass < Pass::Open) {
       p.kind = gpu::PassKind::Fill;
       p.uses.push_back({step.pass == Pass::ClearState ? own(State) : step.pass == Pass::ClearQueue ? own(Queue) : step.pass == Pass::ClearLamps ? own(Lamps) : step.pass == Pass::ClearLampTiles ? own(LampTiles) : SlotRef::output(graph::Port::Main, Store), Write, gpu::kStageCopy});
+      f.passes.push_back(std::move(p));
+      continue;
+    }
+    if (step.pass >= Pass::Keep) {
+      p.kind = gpu::PassKind::Copy;
+      p.uses = {{own(step.pass == Pass::Keep ? Lamps : LampTiles), Read, gpu::kStageCopy}, {own(Report), Write, gpu::kStageCopy}};
       f.passes.push_back(std::move(p));
       continue;
     }
@@ -146,10 +155,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         pixel = 100'000;
         break;
       case Pass::Shine: reads(p, {own(Near), own(Far)}), writes(p, {own(Shine)}), pixel = 30'000; break;
-      case Pass::Lamps: reads(p, {own(Posed_), own(Shine), own(Disc), own(Sets), in(Need, ViewLists), in(Need, ViewNear)}), writes(p, {own(Near), own(Far), own(Lamps)}, ReadWrite), pixel = 40'000; break;
+      case Pass::Lamps: reads(p, {own(Posed_), own(Disc), own(Sets), in(Need, ViewLists), in(Need, ViewNear)}), writes(p, {own(Near), own(Far), own(Shine), own(Lamps)}, ReadWrite), pixel = 40'000; break;
+      case Pass::Lead:
+      case Pass::Join: writes(p, {own(Lamps)}, ReadWrite), reads(p, {own(Shine)}, indirect); break;
       case Pass::LampTiles: 
-        reads(p, {own(Lamps)}, indirect), reads(p, {own(Come), own(Bounds)}), writes(p, {own(LampTiles)}, ReadWrite);
-        if (panes) reads(p, {own(PaneCome)});
+        reads(p, {own(Shine)}, indirect), writes(p, {own(Lamps), own(LampTiles)}, ReadWrite);
         break;
       case Pass::Less:
         if (step.which == 1) writes(p, {own(Near), own(Far), own(Disc), own(Sets)}, ReadWrite), writes(p, {own(Bounds)});
@@ -253,7 +263,7 @@ Sizes sizes(const SizeContext& c) {
   for (U k : {Near, Far, Disc, Sets}) s.extents[k] = {wide + wide / 2, high};
   s.extents[Bounds] = {wide / 2, high};
   s.slots[Own] = view * kOwnBytes + Address((tiles(width) + 3) / 4) * ((tiles(height) + 3) / 4) * kBlockBytes, s.slots[Come] = picture * kCome, s.slots[First] = s.slots[Tiles] = picture * kTileBytes;
-  s.slots[Shine] = view * 8, s.slots[Lamps] = kLampHead + kLampsMost * kLamp, s.slots[LampTiles] = kLampTilesHead + 8 * picture + kLampEntries * 8, s.extents[Glow] = {c.width, c.height};
+  s.slots[Shine] = view * 16 + 16, s.slots[Lamps] = kLampHead + c.learned[0].value_or(kLampsFirst) * kLamp, s.slots[LampTiles] = kLampTilesHead + 8 * picture + c.learned[1].value_or(kLampEntriesFirst) * 8, s.slots[Report] = kLampHead + kLampTilesHead, s.extents[Glow] = {c.width, c.height};
   s.slots[Queue] = kQueueHead + kLists * picture * 4, s.slots[State] = kState + Address(wide) * high * 4;
   for (U k : {Near0, Far0, None0, Focus, FocusMore}) s.extents[k] = {c.width, c.height};
   for (U k = Near1; k <= None1; ++k) s.extents[k] = {(c.width + 1) / 2, (c.height + 1) / 2};
@@ -349,6 +359,7 @@ void upload(const CpuContext& c) {
     const double v = c.nodes.front()->params[Background].f[k], a = std::abs(v);
     n.background[k] = float(std::copysign(std::min(a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4), 65504.), v));
   }
+  n.room[0] = U((c.sizes.slots[Lamps] - kLampHead) / kLamp), n.room[1] = U((c.sizes.slots[LampTiles] - kLampTilesHead - 8 * Address(tiles(c.width)) * tiles(c.height)) / 8);
   n.small = small();
   n.where = tables();
   if (const char* put = std::getenv("PLD_PUT")) {  // trial: the light in place of what the lens makes of it
@@ -361,6 +372,17 @@ void upload(const CpuContext& c) {
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
 }
 
+Judgement judge(U, std::span<const std::span<const std::byte>> words) {
+  Judgement j;
+  std::array<U, 20> head{};  // Lamps' and then LampTiles'
+  if (!words.empty() && words[0].size() >= sizeof head) std::memcpy(head.data(), words[0].data(), sizeof head);
+  const auto hold = [&](U capacity, U demand, U room) { if (demand > room) j.overflowed(capacity, demand); else j.needed(capacity, demand); };
+  if (!head[2]) j.exceeded("invalid report of a lens's lamps", 0, 1);
+  if (std::getenv("PLD_LAMPS")) std::fprintf(stderr, "lamps %u of %u, %u after joining; tiles %u, entries %u of %u\n", head[0], head[2], head[4], head[16], head[19], head[3]);  // trial
+  if (head[2]) hold(0, head[0], head[2]), hold(1, head[19], head[3]);
+  return j;
+}
+
 void record(RecordContext& c) {
   const bool panes = !c.nodes.front()->inputs[Glass].empty();
   const bool mirrors = !c.nodes.front()->inputs[Mirrored].empty(), pane_mirrors = !c.nodes.front()->inputs[PaneMirrored].empty();
@@ -369,6 +391,8 @@ void record(RecordContext& c) {
   if (pass == Pass::ClearQueue) return void(c.list.fill(c.pass, 0, kQueueHead, 0));
   if (pass == Pass::ClearLamps) return void(c.list.fill(c.pass, 0, kLampHead, 0));
   if (pass == Pass::ClearLampTiles) return void(c.list.fill(c.pass, 0, kLampTilesHead + 4 * Address(tiles(c.width)) * tiles(c.height), 0));
+  if (pass == Pass::Keep) return void(c.list.copy(c.pass, 0, 0, kLampHead));
+  if (pass == Pass::KeepTiles) return void(c.list.copy(c.pass, 0, kLampHead, kLampTilesHead));
   if (pass == Pass::ClearStore) return light_step::record_clear(c, c.width, c.height);  // no pixel has samples of its own
   auto* e = c.open();
   if (!e) return;
@@ -408,7 +432,9 @@ void record(RecordContext& c) {
     case Pass::Shine:
     case Pass::Lamps:
     case Pass::Own: over(width, height, kTile); break;
-    case Pass::LampTiles: e->dispatchIndirect(run, &p, sizeof p, by.use(own(Lamps)), 0); break;
+    case Pass::Lead:
+    case Pass::Join:
+    case Pass::LampTiles: e->dispatchIndirect(run, &p, sizeof p, by.use(own(Shine)), 16 * Address(tiles(width)) * tiles(height)); break;
     case Pass::Glow: e->dispatchIndirect(run, &p, sizeof p, by.use(own(LampTiles)), 0); break;
     case Pass::Goes: over(tiles(width), tiles(height), 8); break;
     case Pass::Blocks: over((tiles(width) + 3) / 4, (tiles(height) + 3) / 4, 8); break;
@@ -492,6 +518,7 @@ void register_lens(Registry& r) {
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, 0, 0, light_records(c.width, c.height) * kRecord}}; };
   x.sizes = sizes;
   x.cpu = upload;
+  x.judge = judge;
   x.record = record;
   require(r.add_implementation(std::move(i), &error));
   require(r.prefer(kLens, gpu::DeviceClass::VulkanCore, {kLens}, &error));

@@ -67,7 +67,7 @@ struct Lens {
     float kr, focus;        // disc = kr (1 / distance - focus), in px, in the middle of the shutter
     float2 depth;           // and the raster's depth = depth.x + depth.y / distance
     float2 open, middle, close;  // when the shutter opens, in its middle and when it closes: disc = x depth + y
-    float2 pad1;
+    uint2 room;             // for how many lamps there is room, and for how many entries of tiles that they come to
     float4 background;
     float4 small[kSmall];   // csFocus's: by the disc its radius over the pixels, and one over all that it covers of them; by the way its length there
     // For each of 4 x 4 pixels its places one after another: of the lens (right, down, of a unit disc), the moment, 0 to 1, and which of
@@ -116,12 +116,15 @@ struct State { uint reach, open, pad[2]; uint groups[3], left; };  // and after 
 // What is small and far brighter than all about it (csLamps): its light, of 4 x 4 pixels of the view or of more, over its disc in px; and where it is over the view,
 // and its disc, when the shutter opens, in its middle and when it closes; `half_`: half as wide as it is itself, px, by which its disc's rim is soft;
 // `before`: how much nearer the surface comes that it is on, px of disc: that hides nothing of it.
-struct Lamp { float3 light; float reach; float2 at[3]; float disc[3]; float half_, before; uint pad; };
-struct Lamps { uint groups[3], n; uint asked, pad[11]; };  // a dispatch over them, how many there are, and how many tiles they may come to; and after it the lamps
+struct Lamp { float3 light; float reach; float2 at[3]; float disc[3]; float half_, before; uint kind; };
+// `kind`: what is one lamp lies in several tiles of the view, and is several lights of a long one: those beside each other are joined by the strongest of
+// them, to one that is as wide as they are together (csLead, csJoin). What it has of the others, in whole parts of its own, for they come in any order:
+static const uint kLeads = 1u, kJoined = 2u;
+struct LampSum { uint light[3], much; int at[2]; uint square, before; };
+struct Lamps { uint n, pad0; uint2 room; uint pad[12]; };  // how many there are; for how many there is room, and for how many entries of tiles: a frame that has more is drawn again with more (lens.cpp's judge). After it the lamps, and a sum for each
 // By the picture's tiles that they come to: a dispatch over those that any comes to, and how many entries there are; and after it the last entry of each tile, one more;
 // the tiles that have any; and the entries, a lamp and the entry of its tile before it.
 struct LampTiles { uint tiles[3], used; };
-static const uint kLamps = 8192u, kLampTiles = 262144u;
 
 // What a pass reads and writes: addresses, and handles, nothing where it doesn't. A texture's handle is what the pass uses it as, so a
 // pass reads the same words as one of three: textures that it reads, that it writes, or that it reads and writes.
@@ -529,12 +532,16 @@ void csTakeRestDrawn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { uint
 // Small is what is so beside its disc: something as wide as that is met by enough of the places, and has parts that hide one another.
 static const float kBrighter = 4.0, kLeastLamp = 0.5;  // times the mean about it; and at least so bright (1 is what most looks show as nearly white)
 Lamp* lampAt(uint k) { return (Lamp*)(refs()->lamps + 1) + k; }
+LampSum* sumAt(uint k) { return (LampSum*)lampAt(lens()->room.x) + k; }
+uint2* lampsIn() { const uint2 n = tilesOfView(); return (uint2*)(refs()->shine + n.x * n.y); }  // of each tile of the view: its first lamp, and how many
+uint* overLamps() { const uint2 n = tilesOfView(); return (uint*)(lampsIn() + n.x * n.y); }  // a dispatch over them
 uint* lampsOfTiles() { return (uint*)(refs()->lampTiles + 1); }
 uint* tilesWithLamps() { const uint2 n = tilesOfPicture(); return lampsOfTiles() + n.x * n.y; }
 uint2* lampEntries() { const uint2 n = tilesOfPicture(); return (uint2*)(lampsOfTiles() + 2u * n.x * n.y); }
 groupshared float4 sharedLamps[2][256];  // of the near part and of the far one: what is taken out, and its disc
 groupshared float sharedMean, sharedMax;
 groupshared float2 sharedRow[16];
+groupshared uint sharedMany, sharedBase;
 groupshared uint sharedKept, sharedLow[2], sharedHigh[2];  // the last two: the least disc of what is taken out and the largest
 KERNEL
 [numthreads(16, 16, 1)]
@@ -553,6 +560,7 @@ void csShine(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
         sharedRow[in.x] = row;
     }
     GroupMemoryBarrierWithGroupSync();
+    if (k == 1u && all(group.xy == 0u)) { uint* to = overLamps(); to[0] = 0u; to[1] = 1u; to[2] = 1u; }
     if (k != 0u || any(group.xy >= tilesOfView())) return;
     float2 all_ = 0.0;
     for (uint j = 0; j < 16u; ++j) all_ = float2(all_.x + sharedRow[j].x, max(all_.y, sharedRow[j].y));
@@ -605,8 +613,9 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
         for (int j = 0; j < 25; ++j) { const int2 q = int2(group.xy) + int2(j % 5, j / 5) - 2; if (all(q >= 0) && all(q < tiles_)) about += float2(r->shine[ownIndex(uint2(q))].x, 1.0); }
         sharedMean = about.x / max(about.y, 1.0);
         sharedMax = all(int2(group.xy) < tiles_) ? r->shine[ownIndex(group.xy)].y : 0.0;
-        sharedKept = 0u;
+        sharedKept = 0u; sharedMany = 0u;
         sharedLow = { ~0u, ~0u }; sharedHigh = { 0u, 0u };
+        if (all(group.xy == 0u)) lamps->room = lens()->room;
     }
     GroupMemoryBarrierWithGroupSync();
     const float mean = sharedMean;
@@ -632,6 +641,9 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
     for (uint e = 0; e < 2u; ++e) { const float low = asfloat(sharedLow[e]); if (sharedLow[e] != ~0u && asfloat(sharedHigh[e]) < 1.25 * low) wide[e] = low > 48.0 ? 16u : low > 20.0 ? 8u : 4u; }
     const uint part = k >> 4u;
     const uint2 cell = uint2(k & 3u, k >> 2u & 3u) * wide[part & 1u];
+    bool has_ = false;
+    uint slot = 0u;
+    Lamp its = {};
     if (k < 32u && all(cell < 16u)) {  // one of its cells, of the one part or of the other
         const uint side = wide[part];
         float3 light = 0.0;
@@ -671,24 +683,26 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
                 }
                 const float2 margin = float(lens()->margin), first_ = clamp((low - x.reach - margin) / 16.0, 0.0, float2(tilesOfPicture())), last_ = clamp((high + x.reach - margin) / 16.0, -1.0, float2(tilesOfPicture()) - 1.0);
                 const int2 span = max(int2(floor(last_)) - int2(floor(first_)) + 1, 0);
-                const uint needs = uint(span.x * span.y);
-                uint have, its;
-                InterlockedAdd(lamps->asked, needs, have);
-                if (needs == 0u) InterlockedOr(sharedKept, 1u << k);  // its disc doesn't come to the picture, and no place has to look for it
-                else if (have + needs <= kLampTiles) {
-                    InterlockedAdd(lamps->n, 1u, its);
-                    if (its < kLamps) {
-                        *lampAt(its) = x;
-                        InterlockedMax(lamps->groups[0], its / 64u + 1u); InterlockedMax(lamps->groups[1], 1u); InterlockedMax(lamps->groups[2], 1u);
-                        InterlockedOr(sharedKept, 1u << k);
-                    }
-                }
+                InterlockedOr(sharedKept, 1u << k);
+                if (all(span > 0)) { InterlockedAdd(sharedMany, 1u, slot); has_ = true; its = x; }  // else its disc doesn't come to the picture, and no place has to look for it
             }
         }
     }
     GroupMemoryBarrierWithGroupSync();
+    if (k == 0u && all(int2(group.xy) < tiles_)) {
+        const uint many = sharedMany;
+        uint base = 0u;
+        if (many != 0u) {
+            InterlockedAdd(lamps->n, many, base);
+            InterlockedMax(overLamps()[0], (min(base + many, lens()->room.x) + 63u) / 64u);
+        }
+        sharedBase = base;
+        lampsIn()[ownIndex(group.xy)] = uint2(base, many);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (has_ && sharedBase + slot < lens()->room.x) *lampAt(sharedBase + slot) = its;
     if (!here) return;
-    const uint2 of = uint2(in.x / wide.x + 4u * (in.y / wide.x), 16u + in.x / wide.y + 4u * (in.y / wide.y));  // what found no room stays in the view
+    const uint2 of = uint2(in.x / wide.x + 4u * (in.y / wide.x), 16u + in.x / wide.y + 4u * (in.y / wide.y));  // what is too faint stays in the view
     if (out_.x > 0.0 && (sharedKept >> of.x & 1u) != 0u) r->near[i.xy] = float4(near.rgb * (1.0 - out_.x), near.a);
     if (out_.y > 0.0 && (sharedKept >> of.y & 1u) != 0u) r->far[i.xy] = float4(far.rgb * (1.0 - out_.y), far.a);
 }
@@ -769,12 +783,85 @@ bool hiddenFrom(ToLamp to, float until, float moves) {
     }
     return false;
 }
+float lightOfLamp(Lamp x) { return dot(x.light, kLuminance); }
+// Whether two are of one lamp, or lie so near each other that their discs are one with a rim as soft as both are wide.
+bool beside(Lamp a, Lamp b) {
+    const float disc = abs(a.disc[1]);
+    if (abs(a.disc[1] - b.disc[1]) > 0.04 * disc + 0.3 || distance(a.at[1], b.at[1]) > min(a.half_ + b.half_ + 3.0, clamp(0.25 * disc, 4.0, 12.0))) return false;
+    return distance(a.at[0] - a.at[1], b.at[0] - b.at[1]) < 1.5 && distance(a.at[2] - a.at[1], b.at[2] - b.at[1]) < 1.5;
+}
+bool stronger(Lamp a, Lamp b) {
+    const float x = lightOfLamp(a), y = lightOfLamp(b);
+    if (x != y) return x > y;
+    if (a.at[1].y != b.at[1].y) return a.at[1].y > b.at[1].y;
+    return a.at[1].x != b.at[1].x ? a.at[1].x > b.at[1].x : a.disc[1] > b.disc[1];
+}
+static const float kSumParts = 65536.0, kAtParts = 4096.0, kSquareParts = 1024.0;
+// The strongest of those beside it that is stronger than it, or, `leads`, of those of them that lead: or ~0.
+uint strongest(uint of, Lamp x, bool leads) {
+    uint best = ~0u;
+    Lamp its = x;
+    const int2 tile = int2(x.at[1] / float(kTile)), most = int2(tilesOfView());
+    const uint room = lens()->room.x;
+    [loop] for (int k = 0; k < 9; ++k) {
+        const int2 q = tile + int2(k % 3, k / 3) - 1;
+        if (any(q < 0) || any(q >= most)) continue;
+        const uint2 in = lampsIn()[ownIndex(uint2(q))];
+        [loop] for (uint j = in.x; j < min(in.x + in.y, room); ++j) {
+            if (j == of) continue;
+            const Lamp y = *lampAt(j);
+            if ((leads && y.kind != kLeads) || !beside(x, y) || !stronger(y, its)) continue;
+            best = j; its = y;
+            if (!leads) return best;
+        }
+    }
+    return best;
+}
+KERNEL
+[numthreads(64, 1, 1)]
+void csLead(uint3 i : SV_DispatchThreadID) {
+    if (i.x >= min(refs()->lamps->n, lens()->room.x)) return;
+    if (strongest(i.x, *lampAt(i.x), false) == ~0u) lampAt(i.x)->kind = kLeads;
+    *sumAt(i.x) = {};
+}
+KERNEL
+[numthreads(64, 1, 1)]
+void csJoin(uint3 i : SV_DispatchThreadID) {
+    if (i.x >= min(refs()->lamps->n, lens()->room.x)) return;
+    const Lamp x = *lampAt(i.x);
+    if (x.kind == kLeads) return;
+    const uint to = strongest(i.x, x, true);
+    if (to == ~0u) return;
+    const Lamp y = *lampAt(to);
+    LampSum* sum = sumAt(to);
+    const float whole_ = lightOfLamp(y), w = lightOfLamp(x) / whole_;
+    const float2 aside = x.at[1] - y.at[1];
+    [ForceUnroll] for (uint k = 0; k < 3u; ++k) InterlockedAdd(sum->light[k], uint(x.light[k] / whole_ * kSumParts + 0.5));
+    [ForceUnroll] for (uint k = 0; k < 2u; ++k) InterlockedAdd(sum->at[k], int(round(w * aside[k] * kAtParts)));
+    InterlockedAdd(sum->much, uint(w * kSumParts + 0.5));
+    InterlockedAdd(sum->square, uint(w * (dot(aside, aside) + max(x.half_ * x.half_ - 0.25, 0.0) / 1.5) * kSquareParts + 0.5));
+    InterlockedMax(sum->before, asuint(x.before));
+    lampAt(i.x)->kind = kJoined;
+}
 KERNEL
 [numthreads(64, 1, 1)]
 void csLampTiles(uint3 i : SV_DispatchThreadID) {
     LampTiles* to_ = refs()->lampTiles;
-    if (i.x >= min(refs()->lamps->n, kLamps)) return;
-    const Lamp x = *lampAt(i.x);
+    if (i.x >= min(refs()->lamps->n, lens()->room.x)) return;
+    Lamp x = *lampAt(i.x);
+    if (x.kind == kJoined) return;
+    { uint o_; InterlockedAdd(refs()->lamps->pad[0], 1u, o_); }  // trial
+    const LampSum sum = *sumAt(i.x);
+    if (sum.much != 0u) {
+        const float more = float(sum.much) / kSumParts, by = 1.0 / (1.0 + more), own_ = lightOfLamp(x);
+        const float2 aside = float2(sum.at[0], sum.at[1]) / kAtParts * by;
+        const float square = (max(x.half_ * x.half_ - 0.25, 0.0) / 1.5 + float(sum.square) / kSquareParts) * by - dot(aside, aside);
+        x.light += float3(sum.light[0], sum.light[1], sum.light[2]) / kSumParts * own_;
+        x.half_ = sqrt(1.5 * max(square, 0.0) + 0.25); x.before = max(x.before, asfloat(sum.before));
+        x.reach = 0.0;
+        [ForceUnroll] for (uint e = 0; e < 3u; ++e) { x.at[e] += aside; x.reach = max(x.reach, abs(x.disc[e]) + x.half_ + 0.5); }
+        *lampAt(i.x) = x;
+    }
     const float margin = float(lens()->margin);
     const int2 tiles_ = int2(tilesOfPicture());
     const int2 low = clamp(int2(floor((min(min(x.at[0], x.at[1]), x.at[2]) - x.reach - margin) / 16.0)), int2(0), tiles_);
@@ -788,7 +875,7 @@ void csLampTiles(uint3 i : SV_DispatchThreadID) {
         const uint tile = uint(y * tiles_.x + c);
         uint node, before;
         InterlockedAdd(to_->used, 1u, node);
-        if (node >= kLampTiles) return;
+        if (node >= lens()->room.y) return;
         InterlockedExchange(heads[tile], node + 1u, before);
         nodes[node] = uint2(i.x, before);
         if (before == 0u) {
@@ -2345,6 +2432,7 @@ float2 pointTo(float2 aside, float c) { const float2 o = aside / (abs(c) < 0.5 ?
 // A tile's lamps, so many at a time: first it is asked for all of the tile whether a lamp is open to it or hidden from it, at each moment that is asked
 // for; then for each 4 x 4 pixels, where that is neither; and what is neither there each pixel asks for itself.
 static const uint kLampsAtOnce = 16u, kMoments = 8u;
+static const float kLampParts = 4194304.0;
 groupshared uint groupLamps[kLampsAtOnce], groupHave, groupNext;
 groupshared uint groupMoments[kLampsAtOnce];  // of each: how many, and from bits 8 and 16 on at which it is open and hidden
 groupshared uint groupOf4[kLampsAtOnce * kMoments];  // of those left, one after another: of each 4 x 4 pixels, 16 bits of open and 16 of hidden
@@ -2397,10 +2485,10 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID, uint lane : S
     const float2 px = float2(at) + 0.5 + float(lens()->margin), low = float2(tile * kTile) + float(lens()->margin);
     const uint block = (in.y >> 2u) * 4u + (in.x >> 2u);
     uint2* nodes = lampEntries();
-    float3 sum = 0.0;
+    uint64_t sum[3] = { 0, 0, 0 };  // in whole parts, for a tile's lamps come in any order
     if (lane == 0u) groupNext = lampsOfTiles()[index];
     GroupMemoryBarrierWithGroupSync();
-    [loop] for (uint round = 0; round < kLampTiles / kLampsAtOnce; ++round) {
+    [loop] for (uint round = 0; round <= lens()->room.y / kLampsAtOnce; ++round) {
         if (lane == 0u) {
             uint n = 0u, node = groupNext;
             for (; n < kLampsAtOnce && node != 0u; ++n) { const uint2 its = nodes[node - 1u]; node = its.y; groupLamps[n] = its.x; }
@@ -2470,12 +2558,13 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID, uint lane : S
                 }
                 if (share > 0.002) light += share * (open ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(to - px, c), t, until, cut));
             }
-            sum += x.light * (light / float(moments));
+            const float3 its_ = min(x.light * (light / float(moments)), 1e6) * kLampParts;
+            for (uint k = 0; k < 3u; ++k) sum[k] += uint64_t(its_[k]);
         }
         if (groupNext == 0u) break;
         GroupMemoryBarrierWithGroupSync();
     }
-    if (all(at < lens()->picture)) written()->glow.Store(at, float4(sum, 0.0));
+    if (all(at < lens()->picture)) written()->glow.Store(at, float4(float3(float(sum[0]), float(sum[1]), float(sum[2])) / kLampParts, 0.0));
 }
 
 // ---- together ----
