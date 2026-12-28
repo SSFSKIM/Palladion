@@ -24,6 +24,9 @@
 // The outline is a pure function of (OutlineKey, path), always built this
 // way, so keeping one cannot change a picture.
 #pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <memory>
 
 #include "palladion/curve/stroke.h"
@@ -86,6 +89,12 @@ float part_loose(const curve::Contours::Curve&);
 // The box (x0, y0, x1, y1), in the outline's space, of both sides of a curve and of their ends as they were rounded. Of what
 // is cut from them all but a tolerance lies in it.
 std::array<float, 4> sides_box(const curve::Contours::Curve&, float half);
+// That, from the box of the curve's points and its part_loose.
+inline std::array<float, 4> widened(const std::array<float, 4>& box, float half, float loose) {
+  const float most = std::max({std::fabs(box[0]), std::fabs(box[1]), std::fabs(box[2]), std::fabs(box[3])});
+  const float grow = half + 0x1p-22f * (most + half) + loose;
+  return {box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow};
+}
 
 // The smallest power of sqrt 2 not below k (> 0, finite), by comparison
 // with one constant, so that every machine picks the same.

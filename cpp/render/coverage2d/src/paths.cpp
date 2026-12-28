@@ -56,15 +56,17 @@ void put_points(const P* from, size_t count, U* to, U* box) {
   std::memcpy(box,v,sizeof v);
 }
 
+#define PLD_INLINE __attribute__((always_inline))
 // The cubic whose side a verb is, or the part of it that it goes along, and how far the kernels' rounding can move that
 // (Curves::loose).
 struct Along {
   std::array<curve::Point,4> p;
   float loose;
 };
-Along along(const U* points, const U* verb) {
+PLD_INLINE inline Along along(const U* points, const U* verb) {
   curve::Contours::Curve c{{},0,G2_SIDE_DEPTH(verb[0]),G2_SIDE_INDEX(verb[0])};
   std::memcpy(c.p.data(),points+2*size_t(verb[2]&~G2_SIDE_BACK),sizeof c.p);
+  if (!c.depth) return {c.p,0};
   return {c.part(),part_loose(c)};
 }
 
@@ -72,7 +74,6 @@ Along along(const U* points, const U* verb) {
 // same sums in the same order whatever the processor's lanes.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpsabi"  // every function that takes lanes is inlined
-#define PLD_INLINE __attribute__((always_inline))
 typedef float F8 __attribute__((vector_size(32)));
 typedef int32_t I8 __attribute__((vector_size(32)));
 template <bool kSides>
@@ -439,7 +440,7 @@ const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) 
     std::memcpy(box,l.words+2,sizeof box);
     for (size_t k=0; k<src.curves.size(); ++k) {
       put_points(src.curves[k].p.data(),4,w+2*size_t(curves_[k]),reinterpret_cast<U*>(points));
-      const auto one = sides_box(src.curves[k],src.half);
+      const auto one = src.curves[k].depth ? sides_box(src.curves[k],src.half) : widened({points[0],points[1],points[2],points[3]},src.half,0);
       for (size_t s : {0,1}) box[s] = std::min(box[s],one[s]), box[2+s] = std::max(box[2+s],one[2+s]);
     }
     std::memcpy(l.words+2,box,sizeof box);

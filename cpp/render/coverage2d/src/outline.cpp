@@ -203,10 +203,7 @@ float part_loose(const curve::Contours::Curve& c) {
 std::array<float, 4> sides_box(const curve::Contours::Curve& c, float half) {
   std::array<float, 4> box{1e30f, 1e30f, -1e30f, -1e30f};
   for (const curve::Point p : c.part()) box = {std::min(box[0], p.x), std::min(box[1], p.y), std::max(box[2], p.x), std::max(box[3], p.y)};
-  float most = 0;
-  for (const float v : box) most = std::max(most, std::fabs(v));
-  const float grow = half + 0x1p-22f * (most + half) + part_loose(c);
-  return {box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow};
+  return widened(box, half, part_loose(c));
 }
 
 // ------------------------------------------------------------------ the store
