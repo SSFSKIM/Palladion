@@ -3,20 +3,23 @@
 // moves is in the difference and no edge is asked for twice. A tile where no answer can be told from its other one is lit once: it shows
 // the first moment's, as it does in the next frame, so what drifts slowly over a shot goes on doing so evenly.
 //
-// The answers are those of the pixels' middles. An edge that goes less than a pixel between the two moments passes the middles of some
-// pixels along it and not of others; where it passes none in a tile, the tile shows it at the first moment's place.
+// The answers are those of the pixels' middles, and an edge that has passed some shows in part of the pixels next to them too, so a tile
+// counts also where one beside it changes at their common border (told_tiles.slang). An edge that goes less than a pixel between the two
+// moments passes the middles of some pixels along it and not of others; where it passes none about a tile, the tile shows it at the
+// first moment's place.
 import palladion.shader;
 import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "surfaces.slang"
+#include "told_bits.slang"
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 
 struct Tell {
     uint* chunks;    // view3d::chunk_draws' words
     uint* bits;      // of each draw, whether it was asked twice; and after all of those, whether it counts as another without being asked
     uint4* rest;     // Surfaces', whose textures are below
-    uint* told;      // a word for each tile: 1 where the two can be told apart
+    uint* told;      // a word for each tile: 1 where the two can be told apart, and kBeside* where they can at its border
     uint4* others0;  // the answers of a pixel's further surfaces, with the view's own numbers
     uint4* others1;  // and with the other's
     [MayBeNull] Chunk* copies;
@@ -79,7 +82,8 @@ void csTold(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_Gr
     const uint2 xy = gid.xy * 16u + lid.xy;
     if (i == 0u) gTold.store(0u);
     GroupMemoryBarrierWithGroupSync();
-    if (all(xy < g.size) && gTold.load() == 0u && changes(int2(xy))) gTold.store(1u);
+    const uint bits = 1u | (lid.x == 0u ? kBesideLeft : 0u) | (lid.x == 15u ? kBesideRight : 0u) | (lid.y == 0u ? kBesideUp : 0u) | (lid.y == 15u ? kBesideDown : 0u);
+    if (all(xy < g.size) && (gTold.load() & bits) != bits && changes(int2(xy))) gTold.or(bits);
     GroupMemoryBarrierWithGroupSync();
     if (i == 0u) g.told[gid.y * ((g.size.x + 15u) / 16u) + gid.x] = gTold.load();
 }

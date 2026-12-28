@@ -283,8 +283,8 @@ void record(RecordContext& c, bool shapes) {
     return;
   }
   if (pass == Tell) {
-    const TellPush p{by.address(SlotRef::input(Answers, 0, MaterialsTold)), own, n, a.layers()};
-    e->dispatch(c.pipelines[CsTold], &p, sizeof p, (n + 63) / 64);
+    const TellPush p{by.address(SlotRef::input(Answers, 0, MaterialsTold)), own, {tiles(c.width), tiles(c.height)}, a.layers(), 0};
+    e->dispatch(c.pipelines[CsTold], &p, sizeof p, (p.tiles[0] + 7) / 8, (p.tiles[1] + 7) / 8);
     e->end();
     return;
   }

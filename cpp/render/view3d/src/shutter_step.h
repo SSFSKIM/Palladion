@@ -144,7 +144,7 @@ static_assert(sizeof(Moved) == 128);
 // told_tiles.slang's.
 struct TellPush {
   Address told, own;
-  U tiles, layers;
+  U tiles[2], layers, unused;
 };
 // way_of.slang's: one of the draws that ShutterData::changing names, by what record_shapes draws it with. Its triangles are
 // counted from the first of `indices`. Copies have none: their corners go through their places.
