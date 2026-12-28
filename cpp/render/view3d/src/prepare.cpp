@@ -445,7 +445,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
                    uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
   const bool apart = lit_apart(s);
-  const bool around = darkened || apart || has_layers(s) || sky_by_side(s);
+  // So is a card in the light that surfaces send on, where nothing is there to darken: the level that stands for all of that light tells
+  // nothing of the ways it comes.
+  const bool cards = sends(s) && std::ranges::any_of(s.cards, [](const scene::Card& c) { return c.domain == schema::RadiometricDomain::SceneReferred; });
+  const bool around = darkened || apart || cards || has_layers(s) || sky_by_side(s);
   const double exposure = exposure_of(view);
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
