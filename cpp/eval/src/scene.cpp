@@ -700,8 +700,10 @@ bool Preparer::run() {
   if (!ok) return false;
   e_.ordered = ordered_nodes(*comp_);
   for (const Ordered& o : e_.ordered) e_.nodes[o.node].ordered = &o;
-  for (std::uint32_t i = 0; i < count; ++i)
+  for (std::uint32_t i = 0; i < count; ++i) {
     if (!paints(i)) return false;
+    if (e_.vertex_paint < 0 && e_.nodes[i].vertex_colors) e_.vertex_paint = std::int32_t(i);
+  }
   if (baked && baked->layout()) {
     for (const S::LayoutBox* box : *baked->layout()) {
       if (box->node() >= count) return invalid("a layout box names a node out of range");
@@ -5211,10 +5213,7 @@ bool SceneEvaluator::Impl::draws_3d() const {
     if (const NodePrep& p = nodes[i]; !p.beside && (p.kind == schema::NodeKind::Surface || holds_density(i) || p.space_lines || p.card == std::int32_t(i))) return true;
   return false;
 }
-std::int32_t SceneEvaluator::colored_by_vertices() const {
-  const auto at = std::ranges::find_if(impl_->nodes, [](const NodePrep& p) { return p.vertex_colors; });
-  return at == impl_->nodes.end() ? -1 : std::int32_t(at - impl_->nodes.begin());
-}
+std::int32_t SceneEvaluator::colored_by_vertices() const { return impl_->vertex_paint; }
 std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }
