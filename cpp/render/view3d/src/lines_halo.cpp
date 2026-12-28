@@ -310,10 +310,10 @@ void register_lines_halo(Registry& r) {
   i.classes.assign(std::begin(kClasses), std::end(kClasses));
   i.forms = {kLineHaloForm, "", {{kLinesForm}}};
   const auto module = shaders::lines_halo();
-  i.exec.modules = {module};
+  i.exec.modules = {module, shaders::lines_halo_splats()};
   for (const char* entry : {"csSplats", "csCounted", "csBegins", "csBlur", "csGather"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("lines.halo.") + entry});
   gpu::RenderPipelineDesc splat;
-  splat.module = module, splat.vertex = "vsSplat", splat.fragment = "fsSplat", splat.label = "lines.halo.splat";
+  splat.module = i.exec.modules[1], splat.vertex = "vsSplat", splat.fragment = "fsSplat", splat.label = "lines.halo.splat";
   for (const auto format : {gpu::Format::RGBA16Float, gpu::Format::RGBA32Float}) splat.colors.push_back({format, true, gpu::BlendFactor::One, gpu::BlendFactor::One});
   i.exec.pipelines.push_back(std::move(splat));
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front()); };
