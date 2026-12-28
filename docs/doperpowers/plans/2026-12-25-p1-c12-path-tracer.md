@@ -159,6 +159,34 @@ L4 at 1.3 to 1.8 GHz and 56 to 70 W, L40S at 2.4 GHz and 212 W; the same bytes o
 
 **Seen in stills of scenes that weren't tuned on**: `plate`'s sand shows single grains, since a shader's pattern is asked at a sample's width and not at a pixel's; `music`'s strings throw their shadows on the felt and the hammers stand in the lacquer, and the teal and green that the ordinary light's stand-ins leave there are gone.
 
+**What an author says of a scene's light holds in all the light** (agreed with `C9`, the exact renderer and the lit page, 2026-12-28). `fill_light=k` multiplies once what a surface sends on to a matte place; lamps, glow, the sky seen straight and what a mirror shows are not scaled, and a package that says nothing has 1. A sky always has its shadows. Things with `casts_shadows=False`, things that keep their own colours, and cards keep neither a lamp's nor the sky's light off. `lights_others` counts on every surface. Things under a shutter leave the light of every moment they stand in (up to eight a frame), changing shapes included.
+
+**How true the stated error is** (2026-12-28, 960x540, pictures without screen effects, against 8,192 samples of the same place; an L4 beside others). "Off" is the line that one place in a thousand passes, and beside it the whole picture's:
+
+| | asked for | stated | off | whole | samples |
+|---|---|---|---|---|---|
+| container_port 700 | 3 codes | 2.7 | 3.5 | 2.3 | 369 |
+| drawn_and_strange 200 | 3 codes | 3.0 | 3.8 | 1.9 | 418 |
+| music 157 | 3 codes | 3.1 | 3.5 | 1.9 | 870 |
+| music 250 | 3 codes | 3.1 | 3.8 | 2.0 | 850 |
+| music 400 | 3 codes | 3.7 | 3.4 | 1.5 | 296 |
+| the same five | 64 samples | 5.9 to 13.5 | 6.3 to 13.7 | 2.2 to 5.7 | 80 to 96 |
+
+So a stated error is 10 to 25 % too low where few samples settle a picture, and never far off. *Tried and dropped:* telling the error from two rows of samples that know nothing of one another. It said the same (2.8 to 3.1), took 7 to 13 % more samples for it, and at equal samples was no nearer to the truth, since each row alone lies less evenly than both together.
+
+**Where the samples go** (share of all samples by what is still uncertain; the same films; `c12/where-samples-go`):
+
+| | music 157 / 250 / 400 | drawn_and_strange 20 / 200 | container_port 700 |
+|---|---|---|---|
+| what the first surface mirrors | 66 / 26 / 42 % | 5 / 5 % | 17 % |
+| lamps on the first surface | 16 / 68 / 40 % | 14 / 23 % | 2 % |
+| lamps' light sent on once to a matte place | 11 / 4 / 11 % | 7 / 10 % | 6 % |
+| sky and glow on a matte place | 1 / 0 / 3 % | 19 / 18 % | 45 % |
+| what comes to a matte place from further off | 4 / 1 / 1 % | 48 / 41 % | 28 % |
+| thrown on by a mirror | 4 / 1 / 3 % | 7 / 4 % | 2 % |
+
+Two things take most of it, and they are different ones: scenes of polished things pay for mirrored lamps and mirrored things, outdoor and matte scenes for light that is sent on. The first asks for lamps' mirrored light in closed form with few mirrored rays, the second for light that is worked out at a film's keys and read by its frames. Both are needed; neither alone shortens every film.
+
 ## Step two: the study's form on the same kernels
 
 Four mirrored rays a pixel in one sharp view, lamps in closed form, matte light kept in cells and key views, a denoiser: a third of a second a frame at 1080p on an L4 for polished metal, by the study's own kernels.
