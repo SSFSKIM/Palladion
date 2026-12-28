@@ -44,7 +44,7 @@ TEST(GatherGpu, FewRaysShowWhatManyDo) {
     const Off o = off(picture(*dev, scene, {}, kWide, kHigh, gather_group(q)), many);
     std::printf("[gather] %s rays beside 1024: %.2f codes, %.2f brighter, %d at worst\n", gather_group(q).c_str(), o.codes, o.mean, o.worst);
     EXPECT_LE(std::abs(o.mean), .4) << gather_group(q);
-    if (q.joins && q.first >= 64) EXPECT_LE(o.codes, 1.5) << gather_group(q);
+    if (q.joins && q.first >= 64) EXPECT_LE(o.codes, .9) << gather_group(q);  // 1.1 where all share with those two cells away
   }
   // Under the red block, which glows, the floor is red; without rays it isn't.
   const auto red = [](const Picture& p, std::uint32_t x, std::uint32_t y) {
@@ -60,6 +60,61 @@ TEST(GatherGpu, FewRaysShowWhatManyDo) {
     for (std::uint32_t x = 0; x + 8 <= kWide; x += 8) most = std::max(most, red(many, x, y) - red(closed, x, y));
   std::printf("[gather] the reddest floor: %.1f codes more than without\n", most);
   EXPECT_GT(most, 8);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A bare wall in a frame: across it the light hardly changes, along the frame it doesn't, and towards the frame it does. Shared so, few rays
+// show it as smooth as many do; among all two cells about, 18 of these cells were off by over 6.
+TEST(GatherGpu, AFramedWallIsSmooth) {
+  PLD_MIRROR_OPEN(dev);
+  Room room;
+  room.block({0, .4, -1}, {2.6, 1.6, .1}, {.8, .8, .8}, 0, .9);
+  for (const double side : {-1., 1.}) room.block({0, .4 + side * 1.4, -.86}, {2.4, .05, .05}, {.1, .06, .04}, 0, .8), room.block({side * 2.4, .4, -.86}, {.05, 1.4, .05}, {.1, .06, .04}, 0, .8);
+  room.block({1.6, -.3, .6}, {.4, .3, .4}, {.8, .3, .1}, 0, 1);
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  const Picture many = picture(*dev, scene, {}, kWide, kHigh, "1024.alone");
+  for (const char* group : {"16", "64"}) {
+    const Picture few = picture(*dev, scene, {}, kWide, kHigh, group);
+    const Off o = off(few, many);
+    std::size_t torn = 0;  // cells that stand out
+    for (std::uint32_t y = 0; y + 4 <= kHigh; y += 4)
+      for (std::uint32_t x = 0; x + 4 <= kWide; x += 4) {
+        double sum = 0;
+        for (std::uint32_t k = 0; k < 16; ++k) sum += few[4 * (std::size_t(y + k / 4) * kWide + x + k % 4) + 1] - many[4 * (std::size_t(y + k / 4) * kWide + x + k % 4) + 1];
+        torn += std::abs(sum / 16) > 6;
+      }
+    std::printf("[gather] a framed wall by %s rays: %.2f codes, %d at worst, %zu cells of %u off by over 6\n", group, o.codes, o.worst, torn, kWide * kHigh / 16);
+    EXPECT_LE(o.codes, .7) << group;
+    EXPECT_LE(torn, 2u) << group;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is thinner than a cell has pixels that no place stands for. They have light of places that nearly do, or what the build measured,
+// and no speck that the picture without rays hasn't.
+TEST(GatherGpu, ThinThingsHaveNoSpecks) {
+  PLD_MIRROR_OPEN(dev);
+  Room room;
+  room.block({0, Room::kFloor - .5, 0}, {6, .5, 6}, {.8, .8, .8}, 0, .9);
+  room.block({0, 1.2, 2.6}, {.12, .12, .12}, {0, 0, 0}, 0, 1, {60, 40, 20});  // small and bright: of a few rays one meets it or none
+  for (int k = 0; k < 24; ++k) room.rod({-2.3 + .2 * k, .1, 1.5 + .13 * (k % 3)}, .008, .7, {.7, .7, .7}, 0, .7, 8);
+  const auto scene = room.open();
+  ASSERT_TRUE(scene);
+  const auto specks = [](const Picture& p) {
+    std::size_t n = 0;
+    for (std::uint32_t y = 1; y + 1 < kHigh; ++y)
+      for (std::uint32_t x = 1; x + 1 < kWide; ++x) {
+        int most = 0, least = 255;
+        for (int k = 0; k < 9; ++k)
+          if (const int v = p[4 * (std::size_t(y + k / 3 - 1) * kWide + x + k % 3 - 1) + 1]; k != 4) most = std::max(most, v), least = std::min(least, v);
+        const int mine = p[4 * (std::size_t(y) * kWide + x) + 1];
+        n += mine > most + 12 || mine < least - 12;
+      }
+    return n;
+  };
+  const std::size_t without = specks(picture(*dev, scene)), few = specks(picture(*dev, scene, {}, kWide, kHigh, "16")), many = specks(picture(*dev, scene, {}, kWide, kHigh, "1024.alone"));
+  std::printf("[gather] specks on thin rods: %zu without rays, %zu by 16, %zu by 1024\n", without, few, many);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

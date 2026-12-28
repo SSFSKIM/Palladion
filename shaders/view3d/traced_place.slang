@@ -15,6 +15,7 @@ struct AskedPlace {
     float3 across, down;   // two sides about `from`, all over which they start; 0: from there alone
     uint moment;           // of the frame's (TracedFrame)
     uint seed;             // its own
+    float least;           // nothing counts as nearer: arrived.slang's cellWidth
     bool lobed;            // `ways` is a lobe about `axis` that is kept
     Ways ways;             // its `mirrored` is 1
     float4 lobe;           // the same as Arrived::lobe has it
@@ -66,7 +67,7 @@ Arrived arrivedAt(AskedPlace v, uint ways) {
         }
         if (!over) {
             const uint does = follow(w, h);
-            if (begins) far = h.far < 1e9 ? h.far : 0.0;
+            if (begins) far = h.far < 1e9 ? max(h.far, v.least) : 0.0;
             begins = false;
             if (does == kGoesOn) continue;
         }

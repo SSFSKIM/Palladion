@@ -25,6 +25,9 @@ struct Hit {
     float2 corner;
     float3x4 placed;     // the thing, from its mesh to the scene
     uint instance;       // of the structure's
+#ifdef SENDS_ONLY
+    float layer;         // how far off the nearest of the layers before it is; 0: none is
+#endif
 };
 #ifdef GLASS
 uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
@@ -71,16 +74,20 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
 #ifdef GLASS
     if (some) {  // what the layers before it take, in whole numbers, whose sums are the same in any order
         uint took = 0u, filled = 0u;
+        float layer = o.far;
         RayQuery<RAY_FLAG_CULL_OPAQUE> l;
         l.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(o.far, 1e6)));
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
                 const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
-                took = min(took + take, kTakesAll);
+                took = min(took + take, kTakesAll), layer = min(layer, at);
                 filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, reach)), 1e-6)) * float(kTakes) + .5);
             }
         o.before = lets(took), o.through *= o.before, o.fill *= lets(filled);
+#ifdef SENDS_ONLY
+        o.layer = layer;
+#endif
     }
 #endif
     return o;

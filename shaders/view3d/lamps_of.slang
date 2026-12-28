@@ -89,6 +89,7 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     return o;
 }
 // All that comes to a surface other than from its lamps, where the frame has asked rays for it: by its own normal and eye.
+static const uint2 kNotCome = uint2(~0u, ~0u);  // no place says it of the surface
 struct Come {
     float3 matte, gloss;
     bool known;
@@ -99,6 +100,8 @@ Come comeIn(LitMirror at, int2 p, uint across, uint pixels, Surface s) {
     o.known = true;
     if (s.index != kFirstSurface && s.index >= at.arrivedRoom) return o;
     const uint2 w = at.arrived[s.index == kFirstSurface ? uint(p.y) * across + uint(p.x) : pixels + s.index];
+    o.known = any(w != kNotCome);
+    if (!o.known) return o;
     o.matte = radianceOf(w.x), o.gloss = radianceOf(w.y);
     return o;
 }
