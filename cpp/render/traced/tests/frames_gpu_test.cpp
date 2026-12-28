@@ -129,9 +129,10 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
-  /// A thing that glows in the dark and goes from left to right by six metres while half a frame is open.
+  /// Before a black wall a thing that glows and goes from left to right by six metres while half a frame is open.
   std::shared_ptr<const scene::OpenedScene> glides(double light = .8) {
     eye_above();
+    base(block({0, 0, -1.5}, {12, 9, .5}, {0, 0, 0}), P::Specular, constant({0}));
     const U glows = block({-6, 0, 0}, {.5, 2, .1}, {0, 0, 0});
     base(glows, P::Emission, constant({light, light, light}));
     const auto way = frames(1);
