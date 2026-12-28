@@ -453,10 +453,11 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
                              Positions positions, std::span<const ir::Hash> keys,
                              OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans,
-                             std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose, std::shared_ptr<InSteps> in_steps)
+                             std::shared_ptr<const graph::ResolvedPreset> flat, Kept whose, std::shared_ptr<InSteps> in_steps, std::uint32_t beside)
     : workers_(std::move(workers)),
       maker_(std::move(registry), std::move(preset), std::move(store), std::move(roots), bounds, std::move(kept),
-             std::move(plans), std::move(flat), whose, std::move(in_steps)) {
+             std::move(plans), std::move(flat), whose, std::move(in_steps)),
+      beside_(std::max(beside, 1u)) {
   if (!workers_) throw std::invalid_argument("package source requires an opened scene");
   maker_.tell_of(workers_->scene);
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
@@ -554,7 +555,7 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
       [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
         return workers_->describe(frame, maker_.blur(), diagnostics, drawn);
       },
-      resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
+      resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1, beside_);
   result->sizedAs = workers_->name;
   return result;
 }
@@ -1195,8 +1196,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     // Before the kept layers' parts: those are drawn once, and these in every frame.
-    if (const auto room = room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside); !cards.empty())
-      coverage2d::DrawnCards::keep_pictures(cards, *store_, *seen_, room);
+    if (seen_)  // the preset draws its 2D by nodes that read lasting memory
+      coverage2d::DrawnCards::keep_pictures(cards, *store_, *seen_,
+                                            room_beside({first.get(), data.coverage ? data.coverage->residents().get() : nullptr, samples ? samples->set().get() : nullptr}, store_->limit() / beside));
     const std::shared_ptr<const loop::ResidentSet> painted_cards = cards.empty() ? nullptr : cards[0]->residents();
     if (!parts.empty()) {
       auto all = pictures.contents();
