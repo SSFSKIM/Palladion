@@ -837,7 +837,7 @@ ir::Hash hash_of(const std::string& s) { return ir::blake3({reinterpret_cast<con
 
 // Plan::print, or with a hash in the place of each node's fragments.
 std::string written(const Plan& plan, bool hashed) {
-  const auto& [context, nodes, products, chains, runs, roots, picture] = plan;
+  [[maybe_unused]] const auto& [context, nodes, products, chains, runs, roots, picture, from] = plan;  // `from` is over what the rest follows from
   std::string o = std::string("plan ") + gpu::className(context.device_class) + " samples " +
                   std::to_string(context.samples) + " steps " + std::to_string(context.shutter_steps) + " tuning";
   for (const auto& [k, v] : context.tuning) o += " " + k + "=" + std::to_string(v);
