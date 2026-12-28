@@ -1370,6 +1370,8 @@ class Materializer:
                     "songbird": "two legs with a gap down to the feet and the beak clear of the breast",
                     "fish": "fins spread clear of the body and the tail extended",
                     "snake": "the whole body uncoiled, head to tail"}.get(body, "arms away from the sides and a gap between the legs")
+            if not (steps[rid].get("form") or {}).get("lands", True):
+                pose = "both wings spread clear of the body, from shoulder to tip"
             self.say(f"{rid}: parts may be hidden or grown together. Look for {pose}; head and any tail clear of the body.")
             if self.show_unfit:
                 self.show_unfit(lock, rid, picture, mesh)

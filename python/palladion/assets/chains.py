@@ -111,13 +111,17 @@ def number(value) -> str:
     return (text.rstrip("0").rstrip(".") if "." in text else text).replace("-0", "0" if float(value) == 0 else "-0") or "0"
 
 
-def prompt(kind: str, words: str, *, body=None, wings=0, style=None, front=None, same=False) -> str:
+def prompt(kind: str, words: str, *, body=None, wings=0, lands=True, style=None, front=None, same=False) -> str:
     said = words.strip().rstrip(".")
     if same:
         said = f"The same {'person' if kind == 'person' else 'one'} as in the picture, with exactly the same {SAME[kind]}, now {said}"
     frame = FRAME["wings" if wings else "upright" if body == "upright" else "side" if body in ("fish", "snake") else kind]
     if kind == "creature":
-        if body == "snake":
+        if not lands:
+            frame = ("Three-quarter view, the whole animal in flight with space all around it. Body level, turned forty degrees to our left, head forward clear of the breast, "
+                     "feet tucked up against the body, any tail extended behind. Both wings spread wide to the sides, slightly raised, completely visible from shoulder to tip, "
+                     "neither covering the body or the other wing.")
+        elif body == "snake":
             frame += " Uncoiled in one long line, from the distinct head to the very tip of the tail."
         elif body == "fish":
             frame += " Head in clear profile, fins spread out clear of the body, tail fully extended."
@@ -180,7 +184,7 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
     if mesh is None:
         if picture is None:
             spec = {"provider": "open", "model": "flux-2-klein-4b", "aspect": ASPECT["wings" if wings else "person" if body == "upright" else kind],
-                    "prompt": prompt(kind, words, body=body, wings=wings, style=style, front=front, same=base is not None)}
+                    "prompt": prompt(kind, words, body=body, wings=wings, lands=form.get("lands", True), style=style, front=front, same=base is not None)}
             if seed is not None:
                 spec["seed"] = seed
             conditioning = [*([{"role": "base", "source": base}] if base else []), *({"role": "reference", "source": s} for s in references)]

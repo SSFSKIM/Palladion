@@ -45,6 +45,9 @@ def make(job: Job) -> dict:
         raise NotMade(f"{has} wings on a body of the kind {body!r}: a pair, on one that is " + " or ".join(WINGED))
     ask = thing.asked({k: v for k, v in job.parameters.items() if k not in ("body", "wings")})
     form = job.form
+    lands = form.get("lands", True)
+    if not lands and not has:
+        raise NotMade("lands=False needs a pair of wings (wings=2)")
     sockets = {p["name"]: p["box"][0] for p in form["parts"] if "box" in p and p["box"][0] == p["box"][1]}
     # Where the stand-in has its origin, a part's too: about the ground under it.
     origin = np.array(standin_figures.origin(form))
@@ -68,12 +71,13 @@ def make(job: Job) -> dict:
         if eyes:  # on an upright body replace rather than duplicate any eye bones the file named
             called = {k: i for k, i in called.items() if k not in ("leftEye", "rightEye")}
         try:
-            its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body, has)
+            its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body, has, lands=lands)
             how = None
             if has:
                 lost, how, pieces = _winged(its, pieces, body, form, eyes)
         except bones.NotFound as e:
-            raise NotMade(f"its bones can't be told apart: {e}", unfit="mesh") from None
+            advice = (". To land it needs legs apart down to the feet. If it only flies, ask for wings=2, lands=False" if has and lands else "")
+            raise NotMade(f"its bones can't be told apart: {e}{advice}", unfit="mesh") from None
         by = origin
         if body in bodies.HUMAN_BODIES:  # as its stand-in does, a person stands with the hips over the ground's middle, whatever is held aside
             by = by + its.places[its.names.index("hips")] * (1, 1, 0)
@@ -101,13 +105,14 @@ def make(job: Job) -> dict:
 
 def _stood(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any], body: str, has: int = 0) -> dict[str, str]:
     """``thing.placed``, but which way it looks its bones say, where they can: a head that is turned makes a mesh alike on no side."""
+    lands = form.get("lands", True)
     if has and ask["level"] == "rest":
-        ask = {**ask, "level": "feet"}
+        ask = {**ask, "level": "feet" if lands else "none"}
     if not ask["faced"]:
         return thing.placed(g, form, ask)
     said = [thing.placed(g, form, {**ask, "faced": False, "turned": "0"}).get("stood")]
     _, tree, called = _read(g)
-    by = bones.facing(tree, body, called, float(ask["turned"]), has)
+    by = bones.facing(tree, body, called, float(ask["turned"]), has, lands=lands)
     if by is None:
         said.append(thing.placed(g, form, {**ask, "level": "none"}).get("stood"))
     else:
