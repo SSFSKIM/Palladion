@@ -1,7 +1,7 @@
 # What the library takes from here (`library.py` writes each as its files). `strands`: how long its coat is at most and at least, shares of the height; `coat.py made/<name> --long --short` first. An animal stands with every leg and its tail to be seen, so that it can be given bones and walk.
 [rabbit]
 height = 0.24
-says = "a wild brown rabbit"
+says = "a wild brown rabbit; for a middle shot: nearer, its fur shows as modelled tufts"
 is = "a wild brown rabbit standing on all four feet, seen in three-quarter view, its back low and long, its four feet apart and each to be seen, its head level, both ears upright on its head, a short tail, mouth closed"
 kind = "animal"
 deep = 1.0
@@ -14,7 +14,7 @@ made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 
 
 [brown-bear]
 height = 1.1
-says = "a brown bear"
+says = "a brown bear; for a middle shot: nearer, its fur shows as modelled tufts and folds, and its eyes have no lids of their own"
 is = "an adult brown bear standing on all four legs, seen in three-quarter view so that its long body, its four legs apart and its small tail are all to be seen, its head level, mouth closed"
 kind = "animal"
 deep = 1.0
@@ -27,7 +27,7 @@ made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 
 
 [horse]
 height = 2.1
-says = "a chestnut horse with a dark mane"
+says = "a chestnut horse with a dark mane; for a middle shot: nearer, its hide has no hair and its mane is of thick cords"
 is = "a chestnut horse with a dark mane and a long dark tail, standing still, seen in three-quarter view, its two front legs side by side and apart, its two hind legs apart, all four hooves to be seen, its head raised, ears forward, mouth closed, without saddle or bridle"
 kind = "animal"
 deep = 1.0
@@ -40,7 +40,7 @@ made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 
 
 [dog]
 height = 0.75
-says = "a short-haired tan dog with a white chest"
+says = "a short-haired tan dog with a white chest; its head holds in a close shot, the ruff at its neck shows as modelled tufts"
 is = "a short-haired tan dog with a white chest and hanging ears, standing on all four legs, its legs a little apart and each to be seen, its tail raised behind it, its head raised, mouth closed, without a collar"
 kind = "animal"
 deep = 1.0
@@ -53,7 +53,7 @@ made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 
 
 [dove]
 height = 0.45
-says = "a white dove in flight"
+says = "a white dove in flight, wings spread, feet drawn in; it holds in a close shot, its eyes are painted"
 is = "a white dove in flight, both wings spread wide and level to its sides, its tail fanned, its feet drawn in, its head looking ahead"
 kind = "animal"
 deep = 1.0
@@ -88,5 +88,5 @@ made_by = "built as a cube with rounded edges; painted by FLUX.2-klein-4B (Apach
 [gecko]
 from = "gecko-bought"
 height = 0.07
-says = "a speckled orange and grey gecko with golden eyes, standing on four spread feet"
+says = "a speckled orange and grey gecko with golden eyes, standing on four spread feet; it holds in a close shot"
 made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-27, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
