@@ -298,7 +298,7 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
 
 def test_only_a_lit_picture_takes_the_share_that_a_films_contrast_gives_to_colours_and_at_1_it_is_the_look_before(finishes, monkeypatch):
     def flat(**words):
-        s = scene(dot(), P.Text("a page"))
+        s = scene(dot(), P.Square(fill_opacity=1))
         s.camera.set(**words) if words else None
         s.wait(1)
         return s
