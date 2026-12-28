@@ -150,8 +150,8 @@ TEST(Rigs, WhatAThreadKeepsOfOneIsNoOtherAnswer) {
 }
 
 // Two figures, of which one turns to the camera's frame, seen by the scene and by a view that has a frame of its own: in one thread, at a
-// shutter's instants for the one and then for the other. Each answers as an evaluator that knows of no other, and the figure that goes by
-// the clock alone is worked out for both at once.
+// shutter's instants for the one and then for the other. Each answers as an evaluator that knows of no other. In the view what is read of
+// the scene's frame is another node's, since the two frames have changed places there, and is the scene's frame still.
 TEST(Rigs, ASceneAndItsViewsHaveTheirFiguresTogether) {
   BentSheet s;
   const std::uint32_t frame = s.group(), own = s.group();
@@ -194,7 +194,7 @@ TEST(Rigs, ASceneAndItsViewsHaveTheirFiguresTogether) {
           EXPECT_EQ(*now.nodes[mesh].geometry.bent, *once.nodes[mesh].geometry.bent) << f << " " << step;
           bent.push_back(*now.nodes[mesh].geometry.bent);
         }
-        const double angle = (e == whole ? 3 * double(t) / double(240 * s.frame) : .75) + .25 * FrameGrid::seconds(t);
+        const double angle = 3 * double(t) / double(240 * s.frame) + .25 * FrameGrid::seconds(t);
         EXPECT_NEAR(bent.back()[24], angle, 1e-5) << f << " " << step;
       }
   }
