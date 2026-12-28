@@ -41,6 +41,7 @@ namespace palladion::render::exprnodes::test {
 struct Judged {
   std::uint64_t a = 0, f = 0, i = 0, s = 0, length = 0;
   std::uint64_t samples = 0, positions = 0, normals = 0, fallbacks = 0, welded = 0, seam_bits = 0, undecided_bits = 0;
+  std::uint64_t sides = 0;  // normals of the sides of folds
   double worst_position = 0, worst_normal = 0;  // of the largest coordinate, and radians, where S5's floors held
   std::vector<std::string> first;
   std::uint64_t faults() const { return a + f + i + s + length; }
@@ -50,7 +51,7 @@ struct Judged {
   void add(const Judged& o) {
     a += o.a, f += o.f, i += o.i, s += o.s, length += o.length;
     samples += o.samples, positions += o.positions, normals += o.normals, fallbacks += o.fallbacks, welded += o.welded;
-    seam_bits += o.seam_bits, undecided_bits += o.undecided_bits;
+    sides += o.sides, seam_bits += o.seam_bits, undecided_bits += o.undecided_bits;
     worst_position = std::max(worst_position, o.worst_position), worst_normal = std::max(worst_normal, o.worst_normal);
     for (const auto& x : o.first) say(x);
   }
@@ -68,7 +69,9 @@ class Reference {
     r.gu_ = k.u_samples, r.gv_ = k.v_samples;
     r.domain_ = k.domain;
     r.steps_ = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
+    r.folds_ = k.folds;
     for (const eval::ExprNode& node : lowered->graph.nodes) r.inverses_ |= node.op == eval::ExprOp::Asin || node.op == eval::ExprOp::Acos;
+    for (const auto& [index, table] : graph.tables) r.smooth_ |= table && !table->corners;
     // The leaves' order is the lowering's; what a leaf is, its node says.
     for (std::uint32_t s = 0; s < r.steps_; ++s) {
       Step step;
@@ -84,13 +87,15 @@ class Reference {
       }
       r.step_.push_back(std::move(step));
     }
-    const std::uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u), rows = r.steps_ * r.gv_;
+    if (!r.find_folds(graph, k.outputs, error)) return std::nullopt;
+    // The surface's own samples at each step, and then those of each side.
+    const std::uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u), rows = (1 + r.sides()) * r.steps_ * r.gv_;
     r.at_.resize(std::size_t(rows) * r.gu_);
     std::vector<std::thread> pool;
     for (std::uint32_t t = 0; t < threads; ++t)
       pool.emplace_back([&r, t, threads, rows] {
         for (std::uint32_t row = t; row < rows; row += threads)
-          for (std::uint32_t x = 0; x < r.gu_; ++x) r.at_[std::size_t(row) * r.gu_ + x] = r.evaluate(row / r.gv_, x, row % r.gv_, nullptr);
+          for (std::uint32_t x = 0; x < r.gu_; ++x) r.at_[std::size_t(row) * r.gu_ + x] = r.evaluate(row / r.gv_ % r.steps_, x, row % r.gv_, nullptr, row / r.gv_ / r.steps_);
       });
     for (std::thread& t : pool) t.join();
     return r;
@@ -101,7 +106,7 @@ class Reference {
   Judged judge(const StreamsLayout& l, std::span<const std::uint32_t> got, const std::string& what, bool loose_inverses) const {
     Judged out;
     const double share = loose_inverses && inverses_ ? std::max(kPosition, 0x1p-11) : kPosition;
-    if (l != streams_layout(gu_, gv_, steps_) || got.size() * 4 != l.bytes()) {
+    if (l != streams_layout(gu_, gv_, steps_, false, folds_) || got.size() * 4 != l.bytes()) {
       out.length = 1;
       out.say(what + ": " + std::to_string(got.size() * 4) + " bytes for a layout of " + std::to_string(l.bytes()));
       return out;
@@ -199,8 +204,59 @@ class Reference {
     }
   }
 
-  Sample evaluate(std::uint32_t s, std::uint32_t x, std::uint32_t y, eval::Decisions* decisions) const {
-    const double params[2] = {parameter(0, x), parameter(1, y)};
+  std::uint32_t sides() const { return folds_ == 3 ? 4 : folds_ ? 2 : 0; }
+  /// Whether side `side` (from 1 on) lies after a line across `axis`, and not before it.
+  bool after(std::uint32_t side, int axis) const { return (side - 1) >> (folds_ == 3 ? axis : 0) & 1; }
+  /// Which lines of the grid lie on a fold, from the graph in binary64.
+  bool find_folds(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error) {
+    if (!folds_) return true;
+    for (int axis : {0, 1}) on_[axis].assign(std::size_t(steps_) * (axis ? gv_ : gu_), false);
+    for (const eval::Fold& f : eval::folds_of(graph, outputs)) {
+      const eval::ExprNode& n = graph.nodes[f.node];
+      const eval::SampledTable& t = *graph.tables.at(n.resource);
+      const std::uint32_t place[] = {n.a};
+      const auto program = eval::Program::compile(graph, place, 2, error);
+      if (!program) return false;
+      const std::uint32_t lines = f.axis ? gv_ : gu_;
+      for (std::uint32_t s = 0; s < steps_; ++s) {
+        std::vector<double> places;
+        for (std::uint32_t i = 0; i < lines; ++i) {
+          const double params[2] = {f.axis ? 0.4 : parameter(0, i), f.axis ? parameter(1, i) : 0.4};
+          std::array<eval::Dual, 1> v;
+          program->evaluate(eval::Point{step_[s].time, params, step_[s].reads}, v);
+          places.push_back((v[0].v - t.domain_min) / (t.domain_max - t.domain_min) * (t.count() - 1));
+        }
+        for (std::uint32_t i = 0; i < lines; ++i) {
+          double cell = 1;
+          if (i) cell = std::min(cell, std::abs(places[i] - places[i - 1]));
+          if (i + 1 < lines) cell = std::min(cell, std::abs(places[i + 1] - places[i]));
+          const double entry = std::round(places[i]);
+          if (entry >= 0 && entry < t.count() && std::abs(places[i] - entry) < std::max(1e-6 * t.count(), cell / 256)) on_[f.axis][std::size_t(s) * lines + i] = true;
+        }
+      }
+    }
+    return true;
+  }
+  /// The side of which a corner of the cell (x, y) is: 0 where no fold passes through it.
+  std::uint32_t side_of(std::uint32_t s, std::uint32_t corner, std::uint32_t x, std::uint32_t y) const {
+    if (!folds_) return 0;
+    const std::uint32_t at[2] = {corner % gu_, corner / gu_}, cell[2] = {x, y}, lines[2] = {gu_, gv_};
+    std::uint32_t side = 0;
+    bool any = false, later[2];
+    for (int a : {0, 1}) {
+      const bool on = on_[a][std::size_t(s) * lines[a] + at[a]];
+      any |= on, later[a] = on ? at[a] == cell[a] : at[a] + 1 < lines[a];
+    }
+    for (int a = 1; a >= 0; --a)
+      if (folds_ >> a & 1) side = 2 * side + later[a];
+    return any ? 1 + side : 0;
+  }
+
+  /// `side`, from 1 on: a 64th of a cell away, on that side of the lines.
+  Sample evaluate(std::uint32_t s, std::uint32_t x, std::uint32_t y, eval::Decisions* decisions, std::uint32_t side = 0) const {
+    double params[2] = {parameter(0, x), parameter(1, y)};
+    for (int a = 0; side && a < 2; ++a)
+      if (folds_ >> a & 1) params[a] += (after(side, a) ? 1 : -1) * (double(domain_[2 * a + 1]) - domain_[2 * a]) / ((a ? gv_ : gu_) - 1) / 64;
     eval::Decisions own;
     own.near_margin = kNear;
     eval::Decisions& d = decisions ? *decisions : own;
@@ -341,6 +397,25 @@ class Reference {
       out.say(where + why);
     }
 
+    // The sides of the samples on its folds: the surface's own places, and the normals that it has on each side.
+    for (std::uint32_t side = 1; side <= sides(); ++side)
+      for (std::uint32_t i = 0; i < count; ++i) {
+        if (!on_[0][std::size_t(s) * gu_ + i % gu_] && !on_[1][std::size_t(s) * gv_ + i / gu_]) continue;  // named by no triangle
+        const std::uint32_t c = side * l.side_corners() + i;
+        const std::string where = what + " side " + std::to_string(side) + " of sample (" + std::to_string(i % gu_) + ", " + std::to_string(i / gu_) + ") ";
+        if (w.flag(c)) ++out.f, out.say(where + "F: is flagged");
+        const std::uint32_t *a = &got[w.draw + std::uint64_t(i) * abi::kStreamFloats], *b = &got[w.draw + std::uint64_t(c) * abi::kStreamFloats];
+        if (!std::equal(a, a + 3, b)) ++out.a, out.say(where + "A: is elsewhere");
+        const Sample& sample = at_[std::size_t(side * steps_ + s) * count + i];
+        const V3 normal = cross(sample.d(0), sample.d(1)), n = w.n(c);
+        if (!finite(n) || !(std::abs(length(n) - 1) <= 1e-5 || n == V3{})) ++out.a, out.say(where + "A: a normal of no length");
+        // Off its line a table with corners has one slope, and here no bound is asked for, which allows a coarse table's to be
+        // mixed. A smooth one's is; and outside of the surface there may be nothing.
+        if (smooth_ || !finite(normal) || !(length(normal) > 1e-6 * length(sample.d(0)) * length(sample.d(1)))) continue;
+        ++out.sides;
+        if (const double off = angle(normal, n); !(off <= 1e-2)) ++out.a, out.say(where + "A: a normal " + number(off) + " rad off its side's");
+      }
+
     // The triangles, from the flags that the streams hold.
     const bool flip = (domain_[1] < domain_[0]) != (domain_[3] < domain_[2]);
     const std::uint32_t* index = &got[l.index_offset(s) / 4];
@@ -350,6 +425,8 @@ class Reference {
       if (flip) std::swap(want[1], want[2]), std::swap(want[4], want[5]);
       for (std::uint32_t t : {0u, 3u})
         if (w.out(want[t]) || w.out(want[t + 1]) || w.out(want[t + 2])) want[t + 1] = want[t + 2] = i00;
+        else
+          for (std::uint32_t n = t; n < t + 3; ++n) want[n] += side_of(s, want[n], c % (gu_ - 1), c / (gu_ - 1)) * l.side_corners();
       if (std::equal(want.begin(), want.end(), index + std::size_t(c) * 6)) continue;
       ++out.i;
       out.say(what + " I: cell " + std::to_string(c) + "'s triangles");
@@ -472,9 +549,11 @@ class Reference {
 
   Reference() = default;
   eval::Program program_;
-  std::uint32_t gu_ = 0, gv_ = 0, steps_ = 0;
+  std::uint32_t gu_ = 0, gv_ = 0, steps_ = 0, folds_ = 0;
+  std::array<std::vector<bool>, 2> on_;  // of the lines across u and across v at each step, whether one lies on a fold
   std::array<float, 4> domain_{};
   bool inverses_ = false;  // asin or acos is in the graph
+  bool smooth_ = false;    // and a table without corners
   std::vector<Step> step_;
   std::vector<Sample> at_;
 };

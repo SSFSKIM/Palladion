@@ -55,20 +55,30 @@ def stands(node) -> frozenset:
     return frozenset(out)
 
 
+def by_hand(lies) -> frozenset:
+    """How a hand has turned what it has: `lies`, sixteen numbers, is how that lies then (`rig.holding`)."""
+    M = np.reshape(lies, (4, 4))[:3, :3]
+    if abs(M[2, 2] - 1.0) > 1e-6:
+        return frozenset({TURNED, TILTED})
+    return frozenset({TURNED}) if np.abs(M - np.identity(3)).max() > 1e-6 else frozenset()
+
+
 class Form:
     """One animation's map of `node`: `at(p)` is `(A, b, turn)`, `turn` how far about OUT it has turned, which no matrix
     counts. `simple`: its changes while what `own` names isn't so of the node, nor what `above` names of any node it is
-    drawn inside; without any it is written at length. `plane`: `at` keeps the picture's plane."""
+    drawn inside; without any it is written at length. `plane`: `at` keeps the picture's plane. How a hand has it is
+    known where the animation starts (`by_hand`)."""
 
     def __init__(self, node, at, simple=(), *, own=(), above=(), plane=True, captured=True, chain=None):
-        from .lowering import _chain
+        from .lowering import _chain, hand_of
         from .spin import on_card
 
         self.node, self.at, self.own, self.above = node, at, frozenset(own), frozenset(above)
         self.captured, self.chain = captured, chain
         self.short = {c.prop: c for c in simple}
         inside = _chain(node)
-        self.general = not simple or bool(self.own & stands(node)) or any(self.above & stands(n) for n in inside)
+        self.general = not simple or bool(self.own & stands(node)) or any(self.above & stands(n) for n in inside) or (
+            not captured and TURNED in self.above and hand_of(node) is not None)
         # Flat: the product stays in the plane, and the node keeps its `rotation`
         self.card = on_card(node)
         self.flat = plane and not solid(node) and TILTED not in stands(node) and DEEP not in stands(node) and (
@@ -120,11 +130,11 @@ class Form:
         """`(W, t)`, the linear part (its columns) and the place that take what the node is placed in to the scene."""
         if self._frame is None or self._frame[0] != self.flat:
             from .lowering import _chain, _frame_place, _world_linear
+            from .membership import in_hand
 
-            inside, node = _chain(self.node), self.node
-            got = None
-            if inside:
-                W = _world_linear(node.parent, self.captured)
+            node, held, got = self.node, in_hand(self.node), None
+            if held is not None or _chain(node):
+                W = _world_linear(node.parent if held is None else held, self.captured)
                 if self.flat and not self.card:
                     W = [[0.0 if (i, j) in _FLAT else v for i, v in enumerate(col)] for j, col in enumerate(W)]
                 got = W, _frame_place(node, W, self.captured)
@@ -200,4 +210,4 @@ def around(A, centre, slide=None) -> list:
     return out if slide is None else [add(x, y) for x, y in zip(out, slide, strict=True)]
 
 
-__all__ = ["DEEP", "LEANED", "STRETCHED", "TILTED", "TURNED", "UNEVEN", "Form", "about_out", "around", "stands", "straight"]
+__all__ = ["DEEP", "LEANED", "STRETCHED", "TILTED", "TURNED", "UNEVEN", "Form", "about_out", "around", "by_hand", "stands", "straight"]
