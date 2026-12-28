@@ -3,10 +3,11 @@
 // is kept is what arrives there for a matte surface of white, and how much of it by each lamp: whoever reads it has the hit's own
 // colour and gloss. Nothing of who asks, and nothing of another frame.
 //
-// In three turns, for any rays that say where they end:
-//   mark     each ray's end leaves a CellStop at its ticket, a number of its own, and its ticket in its cells
-//   light    the cells that are marked, by the CellStop with the least ticket of each, so that a frame is the same
-//            whichever ray came first (the includer's: it has the lamps and the ways on)
+// In four turns, for any rays that say where they end:
+//   mark     each ray's end leaves a CellStop at its ticket, a number of its own, and its rank in its cells
+//   settle   of a cell's CellStops the one of the highest rank stands for it. The rank is made of what the CellStop says, so that a
+//            frame is the same whichever ray came first, and however the tickets were given out
+//   light    the cells that are marked, by those (the includer's: it has the lamps and the ways on)
 //   read     by who comes to the same cell
 // A cell's place in the table is a hash, and where others have that, the next of a row of its own; whoever comes first takes it, and one looks
 // for a cell by its check along the same row, so that a frame is the same whoever was first. A table that is too full loses some: its
@@ -17,6 +18,7 @@ struct CellStop {
     float3 at;
     uint normal, flat;  // octahedral, 16 bits an axis
     uint draw;
+    uint place;         // the cell's
 };
 struct CellLight {
     uint check;   // whose it is; 0: nobody's
@@ -25,7 +27,7 @@ struct CellLight {
     uint around;  // halves: how much of the sky is open there; and what of `light` comes from all round, and not from lamps
 };
 struct Cells {
-    uint* marks;             // kCellsHead words, the first how many places are taken; by place the check that has it; by place its least ticket, inverted
+    uint* marks;             // kCellsHead words, the first how many places are taken; by place the check that has it; by place the highest rank; by place 1 more than its ticket
     uint* news;              // and of one turn, the lighting's dispatch, kCellsNew how many it has, and from kCellsHead on their places
     CellLight* kept;         // or null, for one who only reads
     CellLight* before[4];    // others that were lit before, or null: what they have isn't lit again
@@ -33,13 +35,17 @@ struct Cells {
     uint size;               // places, a power of 2
     uint had[4];             // of each of `before`
 };
-static const uint kCellsHead = 8u, kCellsNew = 3u, kCellTries = 24u;
+static const uint kCellsHead = 8u, kCellsNew = 3u, kCellTries = 64u;
 
 uint cellMix(uint a, uint b) {
     a = (a ^ b) * 0x9e3779b1u, a ^= a >> 15, a *= 0x85ebca77u, a ^= a >> 13, a *= 0xc2b2ae3du;
     return a ^ a >> 16;
 }
 struct CellAt { uint hash, check; };
+uint rankOf(CellStop s) {
+    const uint3 at = asuint(s.at);
+    return cellMix(cellMix(cellMix(cellMix(at.x, at.y), at.z), s.normal), s.flat ^ s.draw) | 1u;
+}
 uint cellPlace(uint size, CellAt c, uint k) { return c.hash + k * (c.check | 1u) & size - 1u; }
 // `what`: whose the place is (met.slang's nameOf); `step`: as far as places may lie apart and be one, in metres. Two numbers `by` move the
 // place within a step, so that no edge of a cell shows where many read.
@@ -75,13 +81,14 @@ extension Cells {
     void mark(CellAt c, uint ticket, CellStop s) {
         CellLight has;
         if (read(c, has)) return;  // it has its light from an earlier turn
-        stops[ticket] = s;
         for (uint k = 0u; k < kCellTries; ++k) {
             const uint place = cellPlace(size, c, k);
             uint was = marks[kCellsHead + place];
             if (was == 0u) InterlockedCompareExchange(marks[kCellsHead + place], 0u, c.check, was);
             if (was != 0u && was != c.check) continue;
-            InterlockedMax(marks[kCellsHead + size + place], ~ticket);
+            s.place = place;
+            stops[ticket] = s;
+            InterlockedMax(marks[kCellsHead + size + place], rankOf(s));
             if (was == 0u) {
                 uint n;
                 InterlockedAdd(marks[0], 1u);
@@ -94,11 +101,19 @@ extension Cells {
         }
         InterlockedAdd(marks[0], 1u);
     }
+    // Once all have marked. A ticket that nobody left anything at says what lay there before: no cell's rank is of that, but for one
+    // of an earlier turn, which has its light.
+    void settle(uint ticket) {
+        const CellStop s = stops[ticket];
+        if (s.place < size && marks[kCellsHead + size + s.place] == rankOf(s)) InterlockedMax(marks[kCellsHead + 2u * size + s.place], ticket + 1u);
+    }
     // The `i`th new place, whose it is, and the CellStop that it is lit by.
     bool marked(uint i, out uint place, out uint check, out CellStop s) {
         place = check = 0u, s = (CellStop)0;
         if (i >= min(news[kCellsNew], size)) return false;
-        place = news[kCellsHead + i], check = marks[kCellsHead + place], s = stops[~marks[kCellsHead + size + place]];
-        return true;
+        place = news[kCellsHead + i], check = marks[kCellsHead + place];
+        const uint ticket = marks[kCellsHead + 2u * size + place];
+        if (ticket != 0u) s = stops[ticket - 1u];
+        return ticket != 0u;
     }
 }
