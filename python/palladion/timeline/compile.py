@@ -798,6 +798,7 @@ class Compiler(PresenceMixin):
 
         constant_points.check(self)  # the live reads of points served as constant geometry (V3); the wire asks for it
         self._settle_forms()
+        self._check_inside()
         self.maps.apply(self)  # after inspecting authored poses, before presence and trails
         self._check_conditioning()
         self.presence_trackers: list = []
@@ -2493,6 +2494,42 @@ class Compiler(PresenceMixin):
         from palladion.tex.changing import check_following
 
         check_following(self)
+
+    def _check_inside(self) -> None:
+        """Refuses a move of a layer in which something goes by the place of another part of it as that is in the scene: the layer
+        would take it along twice. Of what an object follows, that is a box read as the layer was turned already
+        (`mobject.inside`); of what a play has one go by, any place, while the layer moves beside it."""
+        from palladion.animation.follows import Follows, From
+        from palladion.core.nodes import Clip
+        from palladion.mobject import inside
+
+        from .composition import _called
+
+        moved, lines = {}, {}
+        for _, edits in self.maps.edits.values():
+            for item, c, *_ in edits:
+                lines[id(item)] = item
+                if c.prop in PLACING:
+                    moved.setdefault(id(c.node), []).append(item)
+        follow = [(n, [w for v in value if isinstance(w := v.by if isinstance(v, From) else v, X.Expr)], item)
+                  for item in lines.values() if isinstance(item, Follows) for _, n, prop, value, _ in item._sets if prop in PLACING]
+        for n, part, layer, how in inside.left(self.core.root, follow):
+            said = self.item_of.get(id(how.interval)) if isinstance(how, Clip) else how
+
+            def twice(w) -> bool:
+                return w is not said and (said is None or not self.lens.over(w, said) and not (how is not said and self.lens.over(said, w)))
+
+            c = layer
+            while c is not None:
+                its = (*(self.item_of.get(id(k.interval)) for p in PLACING if hasattr(type(c), p) for k in c.clips(p)), *moved.get(id(c), ()))
+                if (by := next((w for w in its if w is not None and twice(w)), None)) is not None:
+                    what = f"{_called(by)} moves {_name(c)}, in which {_name(n)} goes by the {{}} of {_name(part)}, another part of it, "
+                    raise DiagnosticError("MANIM_FORM_UNSUPPORTED", what.format("box") + (
+                        f"and that was said while the layer was turned: a box lies along the scene's axes, so it cannot go with the layer. "
+                        f"Say what {_name(n)} goes by before the layer is turned") if how is said else what.format("place") + (
+                        f"in {_called(said)} beside it, and the layer would take it along twice. Play one after the other, or have "
+                        f"{_name(n)} follow {_name(part)} (`x.always`) before the layer moves"), *by.site[:2])
+                c = c.parent
 
     def _check_conditioning(self) -> None:
         """The scene's generated requests' conditioning frames against the timeline (anchors

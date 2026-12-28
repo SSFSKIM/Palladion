@@ -399,6 +399,7 @@ Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
   if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look));              // of another domain than the one before
+  if (s.air_exposure != 1) e.hash(Encoder(kAirExposureDomain).f32(s.air_exposure).done());
   if (!s.lamps_of.empty()) {
     Encoder of(kDrawLampsDomain);
     of.count(s.draw_lamps);

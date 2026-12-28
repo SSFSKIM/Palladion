@@ -7,6 +7,7 @@
 
 #include "palladion/eval/divide.h"
 #include "palladion/eval/resources.h"
+#include "../src/rigs.h"
 #include "rig_build.h"
 
 namespace palladion::eval::test {
@@ -57,6 +58,93 @@ TEST(Rigs, BendAMeshAndAreReadByAnyNode) {
       }
     }
   }
+}
+
+// One input goes with time, another by where the first has brought a bone, a third by neither. Two meshes ask, one for the first alone: each has
+// its numbers, whatever instant or mesh was asked for before it.
+TEST(Rigs, AreToldWhatTheirOwnBonesSayAtEveryInstant) {
+  S::RigProgramT program = bend_program();
+  program.numbers.insert(program.numbers.end(), {0, 0}), program.inputs = {"bend", "lean", "push"};
+  program.steps.clear(), program.args.clear(), program.parts.clear();
+  const auto step = [&](RigOp op, std::uint32_t count, std::vector<std::uint32_t> args) {
+    program.steps.push_back(S::RigStep(std::uint16_t(op), 0, count));
+    program.args.insert(program.args.end(), args.begin(), args.end());
+  };
+  step(RigOp::About, 9, {12});                                              // 15: bent
+  step(RigOp::Pack, 12, {15, 16, 17, 18, 19, 20, 21, 22, 23, 9, 10, 11});   // 24
+  step(RigOp::ToQuat, 4, {15});                                             // 36
+  step(RigOp::About, 9, {13});                                              // 40: leant
+  step(RigOp::Pack, 12, {40, 41, 42, 43, 44, 45, 46, 47, 48, 9, 10, 11});   // 49
+  program.outputs = {36, 37, 38, 39, 0};
+  for (const auto& [second, number] : {std::pair{49u, 14u}, std::pair{24u, 12u}}) {
+    auto part = std::make_unique<S::RigPartT>();
+    part->joints = {24, second}, part->numbers = {number};
+    program.parts.push_back(std::move(part));
+  }
+  BentSheet s(program);
+  auto other = std::make_unique<S::NodeT>(*s.pkg->composition->nodes[s.mesh]);
+  other->id += 1000;
+  other->kind.AsSurface()->source.AsSkinnedMesh()->part = 1;
+  const std::uint32_t second = std::uint32_t(s.pkg->composition->nodes.size());
+  s.pkg->composition->nodes.push_back(std::move(other));
+  s.its().inputs = {0, 1, 2};
+  s.its().values->outputs = {(0.5 * s.b.time()).id, (3. * s.number(1) + s.b.time()).id, s.b.constant(.25).id};
+  const auto built = build(s);
+  ASSERT_TRUE(built && built->container);
+  const auto kept = evaluator(*built);
+  ASSERT_TRUE(kept);
+  for (const std::int64_t frame : {0, 60, 61, 60, 200, 0, 200}) {
+    const auto fresh = evaluator(*built);
+    const auto scene = kept->evaluate(frame * s.frame), once = fresh->evaluate(frame * s.frame);
+    const double t = double(frame) / 60, bend = .5 * t, lean = 3 * std::sin(bend / 2) + t;
+    const std::vector<float>&first = *scene.nodes[s.mesh].geometry.bent, &last = *scene.nodes[second].geometry.bent;
+    EXPECT_NEAR(first[4], std::cos(bend), 1e-6) << frame;
+    EXPECT_NEAR(first[12 + 4], std::cos(lean), 1e-6) << frame;
+    EXPECT_NEAR(first[12 + 5], std::sin(lean), 1e-6) << frame;
+    EXPECT_EQ(first[24], .25f) << frame;
+    EXPECT_NEAR(last[12 + 5], std::sin(bend), 1e-6) << frame;
+    EXPECT_NEAR(last[24], bend, 1e-6) << frame;
+    EXPECT_EQ(first, *once.nodes[s.mesh].geometry.bent) << frame;
+    EXPECT_EQ(last, *once.nodes[second].geometry.bent) << frame;
+  }
+}
+
+// Asked at one instant, in one thread: a read that has another value by then, a figure further on its way from its rest, and more rigs than a thread
+// keeps the rows of. Each answer is that of a rig which nobody asked before.
+TEST(Rigs, WhatAThreadKeepsOfOneIsNoOtherAnswer) {
+  Builder b;
+  const std::vector<std::uint32_t> outputs{(b.read(0) + .5 * b.time()).id};
+  std::string why;
+  const auto compiled = Program::compile(b.graph, outputs, 0, why);
+  ASSERT_TRUE(compiled) << why;
+  const auto bytes = packed<S::RigProgram>(bend_program());
+  static std::uint64_t ids = std::uint64_t(1) << 60;  // beside those of the evaluators
+  const auto made = [&](std::size_t numbers = 0) {
+    RigPrep rig;
+    rig.program = read_rig(*flatbuffers::GetRoot<S::RigProgram>(bytes.data()), why);
+    rig.program.size += std::uint32_t(numbers);
+    rig.told = {0}, rig.rest = 0, rig.timed = true, rig.id = ++ids;
+    rig.values.push_back({std::make_shared<Program>(*compiled), {0}, {0}, nullptr, true});
+    return rig;
+  };
+  const std::vector<std::uint32_t> places{34, 35, 36, 37};
+  const auto asked = [&](const RigPrep& rig, const RigPartOf& part, double read, double told) {
+    const auto row = rig_row(rig, part, kFlicksPerSecond, std::span(&read, 1), told);
+    return std::vector<double>(row.begin() + places.front(), row.begin() + places.back() + 1);
+  };
+  const RigPrep kept = made();
+  const RigPartOf part = rig_part(kept.program, places);
+  for (const auto& [read, told] : std::vector<std::pair<double, double>>{{.25, 1}, {.75, 1}, {.25, 1}, {.25, .5}, {.25, 1}, {.75, 1}}) {
+    const RigPrep fresh = made();
+    EXPECT_EQ(asked(kept, part, read, told), asked(fresh, part, read, told));
+    EXPECT_NEAR(asked(kept, part, read, told)[1], std::sin((read + .5) * told / 2), 1e-12);
+  }
+  // Rows of a million numbers: at most eight are kept, and one that is thrown out is made again.
+  std::vector<RigPrep> many;
+  for (int k = 0; k < 12; ++k) many.push_back(made(1 << 20));
+  for (int round = 0; round < 2; ++round)
+    for (std::size_t k = 0; k < many.size(); ++k) EXPECT_NEAR(asked(many[k], part, .1 * double(k), 1)[1], std::sin((.1 * double(k) + .5) / 2), 1e-12);
+  EXPECT_EQ(asked(kept, part, .25, 1), asked(made(), part, .25, 1));
 }
 
 TEST(Rigs, OnTheWayFromTheirRestTakeAllThatGoesWithThem) {

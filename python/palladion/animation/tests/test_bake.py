@@ -1416,3 +1416,26 @@ def test_a_do_reads_only_the_drawing_current_at_its_position(pld_ir, kind, after
     else:
         bake.record(s)
         assert sampled == [pytest.approx(.7 if after else .1)]
+
+
+@pytest.mark.parametrize("what", ["a part", "a layer in it", "the layer"])
+def test_in_a_turned_layer_it_goes_the_scene_s_way(pld_ir, tmp_path, what):
+    """An updater that is baked says where its object goes in the scene, wherever the layer that holds it lies."""
+    import palladion as P
+
+    square, ref = P.Square(.4, key="x"), P.Square(1.0, key="ref")
+    moved = square if what == "a part" else P.Layer(square)
+    layer = (moved if what == "the layer" else P.Layer(moved, ref)).rotate(.6).stretch(2, 0)
+    gone = [0.0]
+
+    def on_then_up(m, dt):  # it keeps count, so it is baked
+        gone[0] += dt
+        m.shift((P.RIGHT if gone[0] < .45 else P.UP) * dt)
+
+    moved.add_updater(on_then_up)
+    s = scene(layer, timeline=Wait(1))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    at = [ev.points("x", f)[:, :2].mean(0) for f in range(len(ev.frames))]
+    np.testing.assert_allclose(at[4] - at[0], (.4, 0), atol=2e-5)
+    np.testing.assert_allclose(at[9] - at[4], (0, .5), atol=2e-5)
