@@ -411,6 +411,10 @@ class Posed(Posable, Layer):
         (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
         return x + c * by[0] - s * by[1], y + s * by[0] + c * by[1]
 
+    def _gone_to(self, at) -> tuple:
+        """Where another's hand goes that is put on one of its points."""
+        return at.live.get_center()
+
     def _on_ground(self, name: str, at: tuple) -> tuple:
         """Where a foot is that is put at a place on the ground."""
         return at

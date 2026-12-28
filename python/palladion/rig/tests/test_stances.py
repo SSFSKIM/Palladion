@@ -387,18 +387,23 @@ def test_a_leg_of_several_drawings_goes_behind_the_other_as_one(group) -> None:
     s.to_wire()
 
 
+#: One with arms.
+TURNS = STANDS | {"right shoulder": (-.02, 2.5), "right elbow": (-.05, 1.9), "right hand": (0, 1.4)}
+OUT = ASIDE | {"right shoulder": .3, "right elbow": .36, "right hand": .4}
+ARMED = CHAINS | {"arm": "chest shoulder elbow hand"}
+
+
+def turned_to(j: str, turn: float) -> tuple[float, float]:
+    x, y = TURNS.get(j) or TURNS[j.replace("left", "right")]
+    return x * math.sin(turn) - (OUT.get(j, 0.0) or -OUT.get(j.replace("left", "right"), 0.0)) * math.cos(turn), y
+
+
 def test_a_part_turns_by_itself(pld_ir, tmp_path) -> None:  # noqa: F811
     """The chest first: its shoulders go round and its coat changes, and the hips, the legs and the belt stay. Then all of the figure, and the foot that is held back by as much stands where
     it stood, while the other goes."""
-    stands = STANDS | {"right shoulder": (-.02, 2.5), "right elbow": (-.05, 1.9), "right hand": (0, 1.4)}
-    aside = ASIDE | {"right shoulder": .3, "right elbow": .36, "right hand": .4}
-
-    def seen_at(j: str, turn: float) -> tuple[float, float]:
-        x, y = stands.get(j) or stands[j.replace("left", "right")]
-        return x * math.sin(turn) - (aside.get(j, 0.0) or -aside.get(j.replace("left", "right"), 0.0)) * math.cos(turn), y
-
-    g = P.Rig(joints=stands, chains=CHAINS | {"arm": "chest shoulder elbow hand"}, sides=("leg", "arm"), profile="right", alive=0)
-    g.drawn("front", {j: seen_at(j, 0) for j in (*stands, *(j.replace("right", "left") for j in aside))}, turn=0)
+    seen_at = turned_to
+    g = P.Rig(joints=TURNS, chains=ARMED, sides=("leg", "arm"), profile="right", alive=0)
+    g.drawn("front", {j: seen_at(j, 0) for j in (*TURNS, *(j.replace("right", "left") for j in OUT))}, turn=0)
     box = lambda w, y, h, *more: P.Polygon((-w, y - h, 0), (w, y - h, 0), *more, (w, y + h, 0), (-w, y + h, 0), color=P.BLUE, fill_opacity=1, stroke_width=0)  # noqa: E731
     for name, on, y, high in (("belt", "hips", 1.5, .1), ("coat", "back", 2.3, .4)):
         g.add(P.Drawings({"side": box(.15, y, high), "front": box(.35, y, high, (.36, y, 0))}), on=on, name=name)
@@ -556,3 +561,38 @@ def test_a_copy_shows_the_drawing_of_how_it_stands_itself(pld_ir, tmp_path) -> N
     last = values(s, tmp_path, pld_ir)[-1]
     assert seen(last, g) == {"stand": 1.0, "sit": 0.0}
     assert last["copy: sit there"]["visible"] and not last["copy: stand there"]["visible"]
+
+
+# -- the other half that nobody drew --------------------------------------------------------------------------
+
+
+def both_halves(**patch) -> P.Rig:
+    """A figure drawn from the side, its near arm a little behind the far one, and from before; and all that it has on it."""
+    g = P.Rig(joints=TURNS | {"left shoulder": (.08, 2.5), "left elbow": (.05, 1.9), "left hand": (.1, 1.4)}, chains=ARMED, sides=("leg", "arm"), profile="right", alive=0)
+    g.drawn("front", {j: turned_to(j, 0) for j in (*TURNS, *(j.replace("right", "left") for j in OUT))}, turn=0)
+    shape = lambda key, *p: P.Polygon(*((x, y, 0) for x, y in p), color=P.BLUE, fill_opacity=1, stroke_width=0, key=key)  # noqa: E731
+    coat = P.Drawings({"side": shape("coat side", (-.2, 1.5), (.25, 1.5), (.3, 2.1), (.1, 2.7), (-.15, 2.7)), "front": shape("coat front", (-.3, 1.5), (.3, 1.5), (.25, 2.7), (-.25, 2.7))})
+    g.add(coat, on="back", name="coat")
+    coat._given["mirrored"].node.key = "coat mirrored"
+    g.add(shape("scarf", (-.1, 2.6), (.4, 2.5), (.1, 2.8)), on="back", name="scarf")
+    g.add(shape("hand", (-.05, 1.2), (.15, 1.25), (0, 1.45)), on="right hand", name="glove")
+    g.add(shape("patch", (0, 1.6), (.1, 1.6), (.1, 1.7)), on="hips", name="patch", **patch)
+    return g
+
+
+def test_a_figure_has_its_other_half_by_itself(pld_ir, tmp_path) -> None:  # noqa: F811
+    """What nobody drew is the picture of the side across: the coat turned over, the near arm, which is the other one now, a little behind, and a hand where the figure has it."""
+    g = both_halves(alike=False)
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {1: {"turn": -math.pi / 2}, 1.5: {"turn": -math.pi / 2}}))
+    joints = ("left shoulder", "right shoulder", "left hand", "right hand", "right foot")
+    frames, at = played(s, g, tmp_path, pld_ir, *joints)
+    first, last = frames[0], frames[-1]
+    assert np.allclose(at["left shoulder"][-1], (.02, 2.5), atol=2e-3) and np.allclose(at["right shoulder"][-1], (-.08, 2.5), atol=2e-3)
+    for hand in ("left hand", "right hand", "right foot"):
+        assert np.allclose(at[hand][-1], at[hand][0] * (-1, 1), atol=2e-3), hand
+    drawn = g["coat"]._given
+    assert [*drawn] == ["side", "front", "mirrored"]
+    assert far(outline(first, drawn["side"]) * (-1, 1), dense(outline(last, drawn["mirrored"]))) < .02
+    assert first["patch"]["visible"] and not last["patch"]["visible"]

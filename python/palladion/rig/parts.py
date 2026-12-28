@@ -92,6 +92,12 @@ class Carried(Owner):
         super().__init__(node)
         node.translation = (*self._at(*(joint.node.read("translation", i) for i in (0, 1))), 0.0)
         node.angle = joint.node.read("angle") if self._turns > 0 else -joint.node.read("angle")
+        self.alike, self._over = True, None  # whether it is seen turned over from the figure's other side, and the value that says when: 1, or -1 where it is
+
+    def goes_over(self, over, put: Callable) -> None:
+        """Is seen as in a mirror, about its joint, while a value is -1."""
+        self._over = over
+        put(self.node, "scale", (over.node.read("value", 0), 1.0, 1.0))
 
     def _at(self, x, y) -> tuple:
         (a, b), (c, d) = self._Mi.tolist()
@@ -102,6 +108,8 @@ class Carried(Owner):
         x, y, a = self._joint._where_now()
         c, s = math.cos(a), self._turns * math.sin(a)
         M, t = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]]), np.array([*self._at(x, y), 0.0])
+        if self._over is not None:
+            M[:, 0] *= float(now([self._over.node.base("value")[0]], f"to which side {self._joint!r} is turned")[0])
         out = []
         for pts, off in groups:
             if any(o is not None for o in off) or np.asarray(pts).dtype == object:  # it goes by a value of its own besides

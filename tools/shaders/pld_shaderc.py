@@ -76,6 +76,7 @@ OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
 OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
 OP_IADD, OP_SHIFT_LEFT = 128, 196
+OP_SPEC_CONSTANT, OP_UCONVERT, OP_CONVERT_PTR_TO_U = 50, 113, 117
 OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER, OP_MEMBER_DECORATE = 28, 30, 32, 72
 OP_TYPE_BOOL, OP_TYPE_FLOAT, OP_TYPE_VECTOR, OP_TYPE_MATRIX, STORAGE_WORKGROUP = 20, 22, 23, 24, 4
 OP_FUNCTION_PARAMETER, OP_FUNCTION_END, OP_FUNCTION_CALL, OP_VARIABLE = 55, 56, 57, 59
@@ -138,15 +139,28 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
     """Refuses a step back from a pointer, `p - 4` or `p - n`, which Slang writes as an access chain whose Element is a
     negative constant or a negated value: valid SPIR-V, for which NVIDIA's driver reaches other memory (kernels hung an L4
     by each). And a step by a signed number widened to 64 bits, which is written to go either way: the sign is the run's, and an
-    L4 drew wrong pictures once it was negative."""
+    L4 drew wrong pictures once it was negative. And an address that goes back by a number that only the run knows,
+    `uint64_t(p) - 8 * n`: Metal's compiler reached other memory by it in a large kernel, and no smaller one showed it."""
     names = spirv_names(words)
     widths, negative, zeros, either, function = {}, {}, set(), set(), None
+    fixed, addresses = set(), set()  # what doesn't depend on the run; pointers as numbers
     for _, op, ops in spirv_instructions(words):
         if op == OP_ENTRY_POINT:
             names[ops[1]] = spirv_string(ops[2:])[0]
         elif op == OP_TYPE_INT:
             widths[ops[0]] = ops[1]
-        elif op == OP_CONSTANT and ops[0] in widths:
+        elif op == OP_CONVERT_PTR_TO_U:
+            addresses.add(ops[1])
+        arithmetic = op in (OP_IADD, OP_ISUB, OP_IMUL, OP_SHIFT_LEFT, OP_UCONVERT, OP_SCONVERT, OP_COPY_OBJECT, OP_BITCAST)
+        if op in (OP_CONSTANT, OP_SPEC_CONSTANT) or (arithmetic and fixed.issuperset(ops[2:])):
+            fixed.add(ops[1])
+        elif arithmetic and not addresses.isdisjoint(ops[2:]) and not (op == OP_ISUB and ops[3] in addresses):
+            addresses.add(ops[1])  # and one less another is a distance
+            if (op == OP_ISUB and ops[3] not in fixed) or (op == OP_IADD and any(negative.get(x, 0) is None for x in ops[2:])):
+                raise ShaderError(f"{module}: {function} works out an address back from a pointer by a value: Metal's compiler reads "
+                                  f"other memory by one in some kernels; go back by a constant, then forward by an index: "
+                                  f"((T*)(uint64_t(p) - uint64_t(kMost) * sizeof(T)))[kMost - n]")
+        if op == OP_CONSTANT and ops[0] in widths:
             # Element is read as signed whatever its type's signedness; a narrow literal is in the low bits.
             bits = widths[ops[0]]
             value = sum(w << (32 * i) for i, w in enumerate(ops[2:])) & ((1 << bits) - 1)

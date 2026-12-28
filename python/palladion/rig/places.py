@@ -75,7 +75,7 @@ def target(at, own: Callable):
     from .points import Place
 
     if isinstance(at, Place):
-        at = at.name if own(at) else at.live.get_center()
+        at = at.name if own(at) else at.rig._itself._gone_to(at)
     if isinstance(at, str):
         return at
     if isinstance(at, Mobject):

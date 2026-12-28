@@ -66,7 +66,7 @@ class Form:
         if len(r) not in (2, 3) or min(r) <= 0:
             raise ValueError(f"radii: a form is some width, height and perhaps depth, all above 0, not {tuple(radii)}")
         self.radii, self.raised = np.array([*r, r[0]][:3]), tuple((np.array(tuple(p)[:2], float) - self.centre, float(h), float(w)) for p, h, w in raised)
-        self.upright, self.soft, self.side, self.edge = float(upright), False, side, None
+        self.upright, self.soft, self.side, self.edge, self.flat = float(upright), False, side, None, None
         self._rest = np.array(rotation(*self.view))
         self._back = np.linalg.inv(np.vstack([self._rest, np.cross(*self._rest)]))
         self.neck = self.centre if neck is None else np.array(tuple(neck)[:2], float)
@@ -85,6 +85,14 @@ class Form:
         beside that, below 0 on the far side of the head, which goes the other way."""
         out = object.__new__(Form)
         out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True, far=far, edge=None)
+        return out
+
+    def stiff(self, at) -> "Form":
+        """The form of what lies on it at a place and doesn't bend, glasses or a badge: flat, as deep and as aslant as this is there."""
+        p = np.asarray(at, float).reshape(1, 2) - self.centre
+        z, slope = self._depth(p, self.raised)
+        out = object.__new__(Form)
+        out.__dict__.update(self.__dict__, raised=(), edge=None, flat=(p[0], z[0], slope[0]))
         return out
 
     def edged(self, deep) -> "Form":
@@ -115,6 +123,9 @@ class Form:
         """How far towards the viewer the form is at places counted from its centre, and how that changes along x and y. It is
         an ellipsoid's front, but for its rim, where an ellipsoid falls away without end and this meets 0 at a slope. `which`: 1 for how much more it
         is where it comes round to us."""
+        if self.flat is not None:
+            at, z, slope = self.flat
+            return z + (p - at) @ slope, np.broadcast_to(slope, (len(p), 2))
         (a, b, c), k = self.radii, self.upright
         x, y = p[:, 0] / a, np.abs(p[:, 1] / b)
         up = y ** (k - 1)
