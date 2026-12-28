@@ -71,6 +71,8 @@ class StillFinder {
   /// The same of node `node` alone in the space of its parent, but for what fades a group around it as one
   /// (NodePrep::fades), which is that group's.
   StillTimes find_link(std::uint32_t node, std::uint32_t scaled);
+  /// The same of node `node` alone in its own space, so that its place is no part of it.
+  StillTimes find_own(std::uint32_t node, std::uint32_t scaled);
   /// The same of the picture of a layer in the world, which is all that node `layer` holds, in its own space
   /// (description.h SeenLayer::content): how the layer stands, fades and shines, and what is above it, are no part of it,
   /// but its StrokeScale is. `nodes`: whatever draws in it.

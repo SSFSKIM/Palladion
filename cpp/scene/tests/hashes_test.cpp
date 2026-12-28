@@ -904,6 +904,8 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
   std::vector<std::pair<const char*, void (*)(Scene3&)>> edits = {
       {"angular_size", [](Scene3& s) { s.lamps[1].angular_size = 0.5f; }},
       {"casts_shadows", [](Scene3& s) { s.lamps[1].casts_shadows = false; }},
+      {"a window's width", [](Scene3& s) { s.lamps[1].width = .3f, s.lamps[1].height = .4f; }},
+      {"a window's height", [](Scene3& s) { s.lamps[1].width = .3f, s.lamps[1].height = .5f; }},
       {"kind", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle; }},
       {"width", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].width = 2; }},
       {"height", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].height = 2; }},
@@ -1210,6 +1212,22 @@ TEST(SceneHashes, ACutIsHashedWhole) {
   with([](Scene3& x) { x.cutters[0].place.push_back(x.cutters[0].place[0]); });
   with([](Scene3& x) { x.cutters[0].exact.resize(2); });
   with([](Scene3& x) { x.cutters.push_back(x.cutters[0]); });
+}
+
+/// What a clear solid is of is hashed whole, and a draw that is none is as it was, by the bytes restated above and the goldens.
+TEST(SceneHashes, WhatAClearSolidIsIsHashedWhole) {
+  World w;
+  EXPECT_EQ(draw3_hash(w.m), draw3_hashes(std::vector<Draw3>{w.m})[0]);
+  Draw3 d = w.m;
+  d.translucent = d.glass = true;
+  std::set<Hash> seen{draw3_hash(d)};
+  for (const Clear& c : {Clear{}, Clear{1.333f}, Clear{1.5f, .25f}, Clear{1.5f, 0, true}, Clear{1, 0, true}}) {
+    d.clear = c;
+    EXPECT_TRUE(seen.insert(draw3_hash(d)).second) << c.ior << ' ' << c.depth << ' ' << c.thin;
+    Bytes b;
+    draw3_hash(d, &b);
+    EXPECT_EQ(b.size() % 64, 0u);
+  }
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {

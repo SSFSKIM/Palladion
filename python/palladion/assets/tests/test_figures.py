@@ -313,10 +313,14 @@ def test_a_creature_without_ears_plays_on_and_says_so_where_a_script_moves_them(
     asked(scene, "four-legged")
     it = asked(settled(home, scene, "four-legged", lacks=("left ear", "right ear")), "four-legged")
     fox = P.Figure(it)
-    assert "wag" in fox.words() and "ears" not in fox.words() and "ears back" in P.Figure(scene._declared[-1]).words()
+    said = [{w for line in f.words().splitlines() for w in line.partition(": ")[2].split(", ")} for f in (fox, P.Figure(scene._declared[-1]))]
+    assert "wag" in said[0] and "ears back" in said[1] and not any("ears" in w.split() for w in said[0])
     with pytest.warns(UserWarning, match="hasn't what 'ears back' moves") as told:
         fox.plain.state({"ears back": 1})
     assert [w.filename for w in told] == [__file__]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fox.plain.state({"tears": 1})  # it can cry, though nothing of its face moves
 
 
 def test_what_is_told_of_ears_and_a_tail_that_it_hasnt_is_passed_over(home, scene):  # noqa: F811

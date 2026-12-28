@@ -64,7 +64,7 @@ bool mayShow(SweptSheet s, uint moment, float2 lo, float2 hi) {
 LightPlace placeAt(SweptSheet s, uint moment, float2 px, float wide, uint2 own) {
     LightPlace o = {};
     float3 normal, dx, dy;
-    o.whose = kNotAsked;
+    o.whose = kNoPlace;
     if (!thenOf(s, moment).at(px, o.at, normal, dx, dy)) return o;
     o.whose = ofSheet(g.frame->draws + g.card, s.moments > 1u ? moment : kAllMoments);
     o.normal = octahedral(normal, 16);
