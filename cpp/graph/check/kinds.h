@@ -145,9 +145,17 @@ inline constexpr std::uint64_t kFitOwnPs = 25'000'000'000;
 ///                     its own and judged, over shaders/graph/absent.slang; else the frame has none of its slots
 ///                     (Sizes::absent)
 ///   g.pane.never      the same with no pane, whatever its parameter: it declares neither slot, pass nor judged point
+///   g.colours         {seed}: a list of colours, one a texel, in bytes, over shaders/graph/holds.slang
+///   g.led             {in}, {seed}: in, and two lists of colours over it: the first made here ("first"), and found by the
+///                     last pass ("follow") by the address that "point" wrote into an own slot, which says so
+///                     (Fragment::holds); the second made in between ("second"), of the same size
+///   g.led.input       {in, first}, {seed}: the same, where the first list is an input
+///   g.led.false, g.led.input.false  the same without the declaration (the negative controls)
 void register_lifetime(Registry& r);
 /// What g.ink {seed} says of a texel of a picture `width` wide: the ink of a stored tile, zeros in an empty one.
 std::array<float, 4> ink_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);
+/// The colour of a texel in a list of `seed`, of a picture `width` wide: g.led {seed} makes those of seed and seed + 1.
+std::array<float, 4> colour_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);
 /// What g.pane {seed, 1} adds to a texel of a picture `width` wide.
 std::array<float, 4> pane_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);
 

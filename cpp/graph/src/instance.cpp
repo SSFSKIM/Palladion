@@ -1570,17 +1570,18 @@ class Build {
     std::deque<std::pair<std::uint32_t, std::vector<std::uint32_t>>> todo;  // (unit, its start products)
     std::set<std::uint32_t> queued;
     // Asks for product `q`, once.
-    const auto come_to = [&](std::uint32_t q) -> std::string {
+    const auto come = [&](std::uint32_t q, const auto& come) -> std::string {
       if (std::string e = ensure(P.products[q].node); !e.empty()) return e;
-      // Of structures that name its inputs', those first: what they are decides what it can be (Form::names_inputs).
-      for (const std::uint32_t in : named_by(q)) {
-        if (std::string e = ensure(P.products[in].node); !e.empty()) return e;
-        if (std::string e = ask(in); !e.empty()) return e;
-        const ProductAnswer& a = I_.answers[in];
-        if (a.asked && a.answer == Answer::Publish && !hosted_[in] && queued.insert(in).second) todo.push_back({in, {in}});
-      }
+      // Of one that others are reached through, those first: what they are decides what it can be (PlanProduct::holds).
+      if (P.products[q].storage == Storage::Shared)
+        for (const std::uint32_t in : named_by(q)) {
+          if (std::string e = come(in, come); !e.empty()) return e;
+          const ProductAnswer& a = I_.answers[in];
+          if (a.asked && a.answer == Answer::Publish && !hosted_[in] && queued.insert(in).second) todo.push_back({in, {in}});
+        }
       return ask(q);
     };
+    const auto come_to = [&](std::uint32_t q) { return come(q, come); };
     if (!carry_ || !carry_->frame_done) {
       std::vector<std::uint32_t> f;
       if (I_.only) {
@@ -1640,8 +1641,11 @@ class Build {
         if (hosted_[q] && unit != kFrameUnit) apart(q, "the unit of " + product_text(unit) + " reads it");
         if (a.asked && a.answer == Answer::Publish && !hosted_[q] && queued.insert(q).second) todo.push_back({q, {q}});
         if (read_here(q, unit)) {
-          for (const std::uint32_t in : named_by(q)) bound_[in] = 1;  // rays asked of it read those too
-          bound_[q] = 1;
+          const auto bind = [&](std::uint32_t p, const auto& bind) -> void {
+            bound_[p] = 1;
+            for (const std::uint32_t in : named_by(p)) bind(in, bind);  // who reads it reads those too
+          };
+          bind(q, bind);
           continue;
         }
         if (carried_in(unit, q) || seen[v]) continue;
@@ -1714,22 +1718,11 @@ class Build {
     return q && !held_elided(*q) ? q : std::nullopt;
   }
 
-  /// The products whose structures those in product `q` name, each once, in its node's port order; none where its form
-  /// names none (Form::names_inputs).
+  /// The other products that lie where product `q` says, each once, in the order declared (PlanProduct::holds).
   std::vector<std::uint32_t> named_by(std::uint32_t q) const {
     std::vector<std::uint32_t> out;
-    const PlanProduct& pp = ctx_.plan->products[q];
-    const Form* form = ctx_.registry->form(pp.form);
-    if (!form || !form->names_inputs || pp.port != Port::Main) return out;
-    for (const auto& port : ctx_.plan->nodes[pp.node].wiring)
-      for (const ShapeInput& in : port)
-        if (const std::optional<std::uint32_t> u = producer(in)) {
-          const std::uint32_t p = *ctx_.plan->nodes[*u].main;
-          const Form* f = ctx_.registry->form(ctx_.plan->products[p].form);
-          if (f && std::ranges::any_of(f->components, [](const Component& c) { return c.kind == gpu::SlotKind::Structure; }) &&
-              std::ranges::find(out, p) == out.end())
-            out.push_back(p);
-        }
+    for (const PlanProduct::Held& h : ctx_.plan->products[q].holds)
+      if (h.product && *h.product != q && !std::ranges::contains(out, *h.product)) out.push_back(*h.product);
     return out;
   }
 
@@ -2558,16 +2551,22 @@ class Build {
 
   /// The slots one use template names at a repetition of `count`, each with whether the use is of the whole slot: a
   /// per-repetition use of a byte component cut into as many parts as the axis has repetitions names part `rep` alone,
-  /// whole (parts_of, exec.h).
+  /// whole (parts_of, exec.h). `holders`: each
+  /// product of another work among them through which others are read, where it is given.
+  struct Holder {
+    std::uint32_t product, component;
+    bool shadow;
+    bool operator==(const Holder&) const = default;
+  };
   std::vector<std::pair<std::uint32_t, bool>> resolve(Asm& a, std::uint32_t w, const UseTemplate& u, std::uint32_t rep,
-                                                      std::uint32_t count) {
+                                                      std::uint32_t count, std::vector<Holder>* holders = nullptr) {
     const Plan& P = *ctx_.plan;
     const Work& work = I_.works[w];
     const SlotRef& r = u.slot;
     std::vector<std::pair<std::uint32_t, bool>> out;
     const bool per_rep = u.parts == UseTemplate::kPerRepetition;
-    const std::uint32_t u_stages = u.stages;  // `u` is a producer below
     const auto pieces = [&](std::uint32_t q, std::uint32_t component, bool shadow) {
+      if (holders && r.space == SlotRef::Space::Input && !P.products[q].holds.empty()) holders->push_back({q, component, shadow});
       const std::vector<Piece>& all = bound_pieces(a, q, shadow);
       for (std::uint32_t k = 0; k < all.size(); ++k) {
         const Piece& pc = all[k];
@@ -2603,9 +2602,6 @@ class Build {
         } else {
           // A shadow production reads the main product this unit holds, else its producer's shadow production's.
           pieces(*prod.main, r.component, work.shadow && !main_here_[*u]);
-          // Rays asked of structures that name others read those too (Form::names_inputs).
-          if (u_stages & gpu::kStageCompute)
-            for (const std::uint32_t q : named_by(*prod.main)) pieces(q, SlotRef::kAll, work.shadow && !main_here_[P.products[q].node]);
         }
         break;
       }
@@ -2617,6 +2613,49 @@ class Build {
           pieces(*P.nodes[node].main, r.component, work.shadow);
         }
         break;
+      }
+    }
+    return out;
+  }
+
+  /// The slots that a pass of work `w` reads through `holders`, products that it reads, and through what those lead to
+  /// (PlanProduct::holds): structures that a top-level one names, and what a fragment says that its output holds.
+  std::vector<std::uint32_t> read_through(Asm& a, std::uint32_t w, std::vector<Holder> holders) {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::uint32_t> out;
+    const auto overlap = [](std::uint32_t x, std::uint32_t y) { return x == y || x == SlotRef::kAll || y == SlotRef::kAll; };
+    for (std::size_t k = 0; k < holders.size(); ++k) {
+      const Holder at = holders[k];
+      const PlanProduct& pp = P.products[at.product];
+      bool own = false;
+      for (const PlanProduct::Held& h : pp.holds) {
+        if (!overlap(h.component, at.component)) continue;
+        if (!h.product) {
+          own = true;
+          continue;
+        }
+        const PlanProduct& to = P.products[*h.product];
+        // Its maker's own, or an input of its maker's: of a shadow production where this unit has no other.
+        const bool shadow = to.port == Port::Main && (to.node == pp.node ? at.shadow : I_.works[w].shadow && !main_here_[to.node]);
+        if (elided_[*h.product] && !shadow) continue;  // inside the fused form that made the holder, which says what it holds instead
+        const std::vector<Piece>& all = bound_pieces(a, *h.product, shadow);
+        for (std::uint32_t p = 0; p < all.size(); ++p)
+          if (overlap(h.target, all[p].component)) out.push_back(slot_product(a, *h.product, p, shadow));
+        const Holder next{*h.product, h.target, shadow};
+        if (!to.holds.empty() && !std::ranges::contains(holders, next)) holders.push_back(next);
+      }
+      if (!own) continue;  // else in this unit, by the work that made it here
+      for (const std::uint32_t maker : a.u->works) {
+        const Work& M = I_.works[maker];
+        const auto link = std::ranges::find(M.links, pp.node);
+        if (link == M.links.end() || (pp.port == Port::Main ? M.shadow != at.shadow : !M.ids)) continue;
+        const UseTemplate read{SlotRef::output(pp.port, at.component, std::uint32_t(link - M.links.begin())), gpu::Access::Read, gpu::kStageCompute};
+        const std::vector<PassTemplate::Through> led = through(*M.fragment, {&read, 1}, gpu::kStageCompute);
+        std::vector<std::uint8_t> there(led.size());
+        for (std::size_t t = 0; t < led.size(); ++t) {
+          there[t] = (led[t].by == 0 || there[led[t].by - 1]) && !names_absent(led[t].slot, M.sizes.absent);
+          if (there[t] && led[t].slot.space == SlotRef::Space::Own) out.push_back(slot_own(a, maker, led[t].slot.index));
+        }
       }
     }
     return out;
@@ -2969,6 +3008,8 @@ class Build {
           if (written_late(*work.fragment, s)) late.push_back({SlotRef::own(s), gpu::Access::Read, at});
         for (const SlotRef& r : *work.fragment->late) late.push_back({r, gpu::Access::Read, at});
       }
+      std::vector<Holder> holders;
+      std::uint32_t held_at = 0;  // the stages at which it reads them
       for (std::size_t ui = 0; ui < pt.uses.size() + late.size(); ++ui) {
         const UseTemplate& ut = ui < pt.uses.size() ? pt.uses[ui] : late[ui - pt.uses.size()];
         std::vector<std::uint32_t> at_uses;
@@ -2984,7 +3025,10 @@ class Build {
         UsePart part;
         part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
-        const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count);
+        const bool follows = ut.access != gpu::Access::Write && (ut.stages & kFollows) && !ut.unfollowed;
+        const std::size_t had_holders = holders.size();
+        const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count, follows ? &holders : nullptr);
+        if (holders.size() > had_holders) held_at |= ut.stages & kFollows;
         if (!a.error.empty()) return;  // resolve refused: its text and type stand, and no later use is made
         if (resolved.empty() && names_absent(ut.slot, work.sizes.absent)) {  // what no pass can do without
           const char* as = ut.stages & (gpu::kStageColorTarget | gpu::kStageDepthTarget) ? "a target of its rasteriser"
@@ -3039,6 +3083,35 @@ class Build {
         }
         (ui < pt.uses.size() ? pd.site.uses : pd.site.late).push_back(std::move(at_uses));
       }
+      // What it reads through the holders it reads, after its own uses, whose places stand (Fragment::holds).
+      const auto read_too = [&](std::uint32_t slot, std::uint32_t stages, const UsePart& part) {
+        const auto had = std::ranges::find(pd.uses, slot, &gpu::UseDecl::slot);
+        const std::uint32_t at = std::uint32_t(had - pd.uses.begin());
+        if (had == pd.uses.end()) {
+          pd.uses.push_back({slot, gpu::Access::Read, stages});
+          pd.parts.push_back(part);
+          pd.promoted.push_back(false);
+          pd.whole.push_back(false);
+        } else if (had->access != gpu::Access::Write) {  // else its own word stands, that it reads nothing of it
+          had->stages |= stages;
+          UsePart& was = pd.parts[at];
+          if (had->access == gpu::Access::Read && was.rows && was.rows != part.rows) was.row0 = was.row1 = was.rows = 0;
+          else if (had->access == gpu::Access::Read && was.rows) was.row0 = std::min(was.row0, part.row0), was.row1 = std::max(was.row1, part.row1);
+        }
+        return at;
+      };
+      for (const PassTemplate::Through& t : pt.through) {
+        std::vector<std::uint32_t>& at_uses = pd.site.through.emplace_back();
+        if ((t.by < pt.uses.size() ? pd.site.uses[t.by] : pd.site.through[t.by - pt.uses.size()]).empty()) continue;  // no such holder this frame
+        const UseTemplate ut{t.slot, gpu::Access::Read, t.stages};
+        const std::size_t had_holders = holders.size();
+        const UsePart part = rows ? rows(ut) : UsePart{};
+        for (const auto& [slot, whole] : resolve(a, w, ut, rep, count, &holders)) at_uses.push_back(read_too(slot, t.stages, part));
+        if (holders.size() > had_holders) held_at |= t.stages;
+        if (!a.error.empty()) return;
+      }
+      if (!holders.empty())
+        for (const std::uint32_t slot : read_through(a, w, std::move(holders))) read_too(slot, held_at, {});
       prog.push_back(std::move(pd));
       work_of_pass.push_back(w);
     };
@@ -3908,10 +3981,10 @@ class Build {
       const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
-      // Nor is one that names other products' structures, or whose records lie as another's do: a retry may make those
-      // anew, and this is made again over them.
+      // Nor is one that others are reached through, or whose records lie as another's do: a retry may make those anew, and
+      // this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
-      if (form && (form->names_inputs || form->lies_as_inputs)) continue;
+      if (!P.products[site.index].holds.empty() || (form && form->lies_as_inputs)) continue;
       d.kept = d.carried || root || (!ctx_.keep_roots_only && !member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
@@ -5154,7 +5227,7 @@ RecordContext context_of(const Unit& u, std::uint32_t p, const Work& work, std::
           work.fragment->passes[site.tmpl], site.tmpl,     site.repetition, site.count, site.uses,
           work.nodes,     work.sizes,     work.width,      work.height, work.frame,
           rec ? RecordingReach(*rec) : RecordingReach::none_needed(),
-          site.region,    site.chunk,     site.needed,     site.row,    work.fragment};
+          site.region,    site.chunk,     site.needed,     site.row,    work.fragment, site.through};
 }
 
 /// The CPU work of a work that asked for it as this pass opens (Fragment::late): `site.late` holds the pass's uses of its

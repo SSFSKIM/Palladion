@@ -181,6 +181,10 @@ void only_arm(const Exec& base);
 /// what they have gives the passes, slots and bytes of a member that never declared it, and the CPU's words, with reuse
 /// off and on, with no per-lifetime fill and with each of two.
 void absent_arm(const Exec& base);
+/// A slot in which another's address lies (Fragment::holds), on real kernels: a list of colours, own scratch or an input,
+/// that the last pass finds only through a table, after a slot of the same size began. The picture is the CPU's with reuse
+/// off and on, with no per-lifetime fill and with each of two. Without the declaration it isn't, where the memory is taken.
+void holds_arm(const Exec& base);
 
 /// The recycle arm (recycle_arm.cpp): the world extended by register_recycle, its views' main products declared
 /// recyclable with `declare`, its folds reading and stating `reads`, warmed on `base`'s device.

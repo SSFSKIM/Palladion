@@ -60,6 +60,35 @@ std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const Pipeline
   return device.tilePipeline(std::get<gpu::TilePipelineDesc>(desc));
 }
 
+std::vector<PassTemplate::Through> through(const Fragment& f, std::span<const UseTemplate> uses, std::uint32_t stages) {
+  std::vector<PassTemplate::Through> out;
+  const auto covers = [](const SlotRef& holder, const SlotRef& read) {
+    return holder.space == read.space && holder.index == read.index && holder.link == read.link &&
+           (holder.component == read.component || holder.component == SlotRef::kAll || read.component == SlotRef::kAll);
+  };
+  // By every way that leads to a slot, since a frame may have none of the holder on one of them.
+  const auto follow = [&](const SlotRef& read, std::uint32_t at, std::uint32_t by) {
+    for (const Holding& h : f.holds) {
+      if (!covers(h.holder, read)) continue;
+      for (const SlotRef& target : h.targets) {
+        bool passed = false;  // on the way here: holders that lead to one another
+        for (std::uint32_t k = by; !passed; k = out[k - uses.size()].by) {
+          passed = target == (k < uses.size() ? uses[k].slot : out[k - uses.size()].slot);
+          if (k < uses.size()) break;
+        }
+        if (!passed) out.push_back({target, at, by});
+      }
+    }
+  };
+  for (std::uint32_t u = 0; u < uses.size(); ++u)
+    if (uses[u].access != gpu::Access::Write && (uses[u].stages & stages) && (!uses[u].unfollowed || stages == ~0u)) follow(uses[u].slot, uses[u].stages & stages, u);
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    const PassTemplate::Through t = out[k];
+    follow(t.slot, t.stages, std::uint32_t(uses.size() + k));
+  }
+  return out;
+}
+
 std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
   std::string s;
   switch (r.space) {
@@ -79,19 +108,23 @@ std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
 }
 
 bool RecordContext::names(const SlotRef& slot) const {
-  return std::ranges::find(tmpl.uses, slot, &UseTemplate::slot) != tmpl.uses.end();
+  return std::ranges::contains(tmpl.uses, slot, &UseTemplate::slot) || std::ranges::contains(tmpl.through, slot, &PassTemplate::Through::slot);
 }
 
 std::uint32_t RecordContext::use(const SlotRef& slot, SlotAsk ask) const {
   const std::uint32_t at = ask.part.value_or(0);
   bool named = false;
   std::size_t most = 0;
-  for (std::size_t u = 0; u < tmpl.uses.size(); ++u) {
-    if (!(tmpl.uses[u].slot == slot)) continue;
+  const auto answer = [&](const SlotRef& of, std::span<const std::uint32_t> became) {
+    if (!(of == slot)) return kNoUse;
     named = true;
-    if (at < uses[u].size() && (ask.part || uses[u].size() == 1)) return uses[u][at];
-    most = std::max(most, uses[u].size());
-  }
+    most = std::max(most, became.size());
+    return at < became.size() && (ask.part || became.size() == 1) ? became[at] : kNoUse;
+  };
+  for (std::size_t u = 0; u < tmpl.uses.size(); ++u)
+    if (const std::uint32_t found = answer(tmpl.uses[u].slot, uses[u]); found != kNoUse) return found;
+  for (std::size_t u = 0; u < through.size(); ++u)
+    if (const std::uint32_t found = answer(tmpl.through[u].slot, through[u]); found != kNoUse) return found;
   if ((named && !most && ask.may_be_missing) || !recording.refusal_.empty()) return kNoUse;
   recording.refusal_ = "it asks for " + slot_ref_name(fragment ? *fragment : Fragment{}, slot) + ", which " +
                        (!named  ? std::string("its pass template does not name, so nothing says that the pass uses it")

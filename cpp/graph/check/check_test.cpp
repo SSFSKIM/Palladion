@@ -1433,6 +1433,10 @@ TEST_P(Trace, TheOnlyArmRuns) { only_arm(ex_); }
 // that declares none.
 TEST_P(Trace, TheAbsentArmRuns) { absent_arm(ex_); }
 
+// GraphCheck.WhatIsFoundThroughAnAddress's arm on the trace device: its runs complete, and the last pass reads the list it
+// finds through the table only where the table says what it holds.
+TEST_P(Trace, TheHoldsArmRuns) { holds_arm(ex_); }
+
 // GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
 // completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
 // overflow cell is retried once. The trace device runs no kernel, so the hook writes what a view's resolve writes on a
