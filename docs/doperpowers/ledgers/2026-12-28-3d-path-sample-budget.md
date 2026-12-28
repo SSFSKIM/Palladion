@@ -211,6 +211,27 @@ The port's gain in path count is already close to ninefold with its own base. Th
 
 **Review pictures:** [port 700](2026-12-28-3d-path-sample-budget/container_port_ne-700.png), [piano 157](2026-12-28-3d-path-sample-budget/music_ne-157.png), [rabbit 200](2026-12-28-3d-path-sample-budget/drawn_and_strange_ne-200.png). Each shows the actual brightness maps used for scoring, not reconstructed RGB. Left to right: ordinary 64-path render, same 64 paths shared with their own base, high-count reference. The port's crane loses conspicuous grain; the piano's lacquer still has broken reflected bands, and much of the fur detail remains difficult.
 
+## Deciding table in seconds per 1080p frame
+
+The path counts above are extrapolated from 960 × 540 tiles. Here they are charged at **1920 × 1080 on one L4**. Do not read this as a render of the new method at 1080p. The tile population and the number of silhouettes per tile change with resolution. The ordinary path method is the time control; a previous timing on a different card is not.
+
+Two jobs run alone on the same card supplied the prices:
+
+- **14844**, `c12/look-price`, `749599b135`: eight shutter steps, 180°, eight sums at nominally eight paths per pixel each. Subtract one frame from three and divide by two. This measures the **frame loop**, not an isolated ray. The fixed-sum test bypasses the adaptive sample readback, so the printed zero sample counter is not a measurement of how many paths ran. Full lighting costs 1.610 / 2.657 / 1.830 s for the piano / rabbit / port. Stopping after the first hit's lamp and shadow gives .782 / .815 / .774 s; omitting the lamp as well costs .700 / .679 / .751 s. Use piano 157's price for 250 and 400; those are not new timing rows. The card's clock varied; suppressing lamp shadows even made the piano 8% slower in one comparison. Do not resolve a close call by hundredths of a second.
+- **14846**: ordinary-light pass traces with one shutter step. Isolate surfaces, their materials and the unblocked lamp work, not the costs of reflections, shadows or finishing a whole frame. The tracer owner's estimates per raster look are about 4.5 ms piano, 6–8 ms rabbit and 4.6 ms port; 64 cost .288 / .448 / .294 s using the midpoint for rabbit. These are projected sums of existing passes, not timed runs of 64 views. A traced look instead costs about .70 / .68 / .75 s per 64. More importantly, the owner of the tracer reports 1.9 / 6.5 / 3.6 codes RMS disagreement on the three piano frames between the raster closed form and the tracer's unblocked base. **Those are not interchangeable on polished surfaces** without changing the lamp calculation. The latter change has no measured cost.
+
+For ordinary paths the full frame cost per path per pixel is 25.16 / 41.51 / 28.59 ms. For paths in pairs, each pair would share a primary intersection and material, but not its two lamp samples. Charge **full minus half the no-lamp look per member**, or 19.69 / 36.20 / 22.73 ms. This is an estimate for a shared implementation. The diagnostic actually retraces the primary ray. Deducting half the first hit *including* the lamp and shadow would no longer price the estimator whose noise was measured.
+
+| Ordinary records | Current | Shared, own base | Shared, ideal base + cost of 64 raster looks | One third of current |
+|---|---:|---:|---:|---:|
+| Piano 157 | 6.28 | 2.47 | 2.19 | 2.09 |
+| Piano 250 | 7.57 | 4.39 | 1.48 | 2.52 |
+| Piano 400 | 2.09 | 1.24 | .86 | .70 |
+| Rabbit 200 | 7.20 | 6.00 | 5.26 | 2.40 |
+| Port 700 | 5.18 | .58 | .77 | 1.73 |
+
+These are before the sharing passes themselves. **50 ms per frame is an allowance suggested by the tracer owner, not a measurement.** The ideal-base piano sum is 4.53 s against 15.94 s for one of each frame (4.68 vs 15.94 with that allowance). It clears a third in aggregate but only frame 250 does individually. This column buys an ideal base at the *price* of 64 looks, not the *quality* of 64 looks. A nested low-count trial compared against a reference containing those same samples had overstated the power law for primary detail. Do not use that rate. The decision rests on **64 genuinely distinct, independent looks** and on **four consecutive frames** with no history reuse.
+
 ### Reproduction
 
 The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. For the component bounds, place the separate diagnostic's five `-s1-1024.told` files under `tP/`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
