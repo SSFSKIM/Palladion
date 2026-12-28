@@ -81,7 +81,9 @@ def test_a_copy_and_a_shape_and_a_stance_have_them_too():
     his = _head("sobs", shapes={"eyes": {"cry": {"tears": .6}}})
     s.add(his)
     assert tears.NAME not in his.meshes
-    his.set_pose({"eyes": "cry"})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        his.set_pose({"eyes": "cry"})  # nothing moves in its face, and this shows all the same
     assert tears.NAME in his.meshes
 
 

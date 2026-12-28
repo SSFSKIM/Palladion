@@ -207,7 +207,8 @@ class Varies {
   /// Made once at open, from the resident scene (whose values are the constants of every step that
   /// cannot vary). Called after the constructor; until then (and when off) one epoch needs everything.
   /// With `parts` (their borders made), when each part of the 3D objects changes, too.
-  void index_presence(const EvaluatedScene& resident, Parts3* parts = nullptr);
+  /// `in_space`: also of what stands in space and on cards, unless that takes too many stretches.
+  void index_presence(const EvaluatedScene& resident, Parts3* parts = nullptr, bool in_space = true);
   bool presence() const { return presence_; }
   const std::string& presence_off() const { return presence_off_; }
   /// The epoch of a frame, and of the frame holding instant t.
@@ -222,13 +223,14 @@ class Varies {
   /// The steps needed at instant t, ascending: what a scene copied from the resident scene runs at t.
   void needed(std::int64_t t, std::vector<std::uint32_t>& out) const;
   // A frame reads some of its values once, as its shutter opens (eval::read_at_opening), and with several steps none
-  // stands there. What those values need is needed at every frame, so it is the same in every epoch.
+  // stands there. Of what those values need, a frame needs what it needs of all.
   /// Whether one of them changes after t0 and by t1, both of one frame. It says so of more than does: of a curve on a card
   /// that moves, and of a track where a clip runs that a frame's opening and its steps see alike.
   bool opening_varies(std::int64_t t0, std::int64_t t1) const;
-  /// Of the steps those values need, the ones that can vary between instants `from` and `to`, ascending; and all of them.
+  /// Of the steps those values need at `to`, the ones that move a scene there from instant `from`, as steps() does, ascending; and
+  /// all that they need at t.
   void opening_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
-  void opening_steps(std::vector<std::uint32_t>& out) const;
+  void opening_steps(std::int64_t t, std::vector<std::uint32_t>& out) const;
   /// Of the steps that place a frame's layers (eval's Impl::layer_run), the ones that can vary between instants `from` and `to`,
   /// ascending; and all of ever()'s. Whatever is present: a scene in which they ran at `from` stands at `to` once these have.
   void layer_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
@@ -275,6 +277,9 @@ class Varies {
   /// OpenedScene::runs over [first, end) at `shutter`: neighbours (f - 1, f) are one run when
   /// they need the same steps and none of those changes from f - 1's opening to f's last instant.
   void runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter, std::vector<OpenedScene::Run>& out) const;
+  /// Whether what surfaces send on is the same in frames a and b throughout. It was measured of the whole scene, and what is
+  /// about to show changes it as well (eval's Impl::sent_goes_on).
+  bool sent_alike(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const;
 
   /// Everything that makes a step vary by itself, joined over the steps and disjoint, in order of time: a span
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
@@ -315,7 +320,8 @@ class Varies {
     std::vector<char> copied;    // per clip: its changes are all in `stepped` (step_runs read them)
   };
   struct ReadDeps {
-    bool always = false;                 // a channel N1 has no rule for (D3)
+    bool always = false;                 // another at every instant: a channel N1 has no rule for (D3), or one that goes by the time
+    bool followed = false;               // the latter: `steps` are all else that it goes by, so presence can follow it
     std::vector<std::uint32_t> steps;    // positions in Impl::order
     std::vector<std::uint32_t> placed;   // nodes whose layout pose or travel the value folds in
   };
@@ -355,9 +361,11 @@ class Varies {
   };
   const Range* ranges_begin(std::uint32_t epoch) const { return ranges_.data() + epoch_at_[epoch]; }
   const Range* ranges_end(std::uint32_t epoch) const { return ranges_.data() + epoch_at_[epoch + 1]; }
+  std::span<const Range> needs(std::uint32_t epoch) const { return {ranges_begin(epoch), ranges_end(epoch)}; }
+  std::vector<Range> opening_at(std::uint32_t epoch) const;  // of them, those of the frame's opening
   bool same_ranges(std::uint32_t a, std::uint32_t b) const;
   template <bool C>
-  void steps_in(std::uint32_t to, std::uint32_t from, Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  void steps_in(std::span<const Range> at, std::uint32_t to, std::uint32_t from, Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   template <bool C>
   bool any_in(std::uint32_t epoch, Span span, Scratch& scratch) const;
   template <bool C>
