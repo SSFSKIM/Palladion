@@ -391,14 +391,17 @@ class Gatherer {
       // Of the frame before the stretch and the one after it, too.
       const std::size_t first = k * kStretch + 1, end = std::min(first + kStretch, std::size_t(frames)), from = std::max<std::size_t>(first, 2) - 1, to = std::min(end + 1, std::size_t(frames));
       std::vector<Change> changes;
-      std::vector<Stood> stood;
+      std::array<Stood, 4> stood;  // at the frame told last and at those before it, by turns
+      std::vector<char> leapt;     // from a frame to the next
       std::vector<std::int64_t> times;
       for (std::size_t f = from - 1; f < to; ++f) times.push_back(evaluator_.grid().frame_start(std::int64_t(f)));
       Instant before;
       const auto next = [&](std::size_t k, const EvaluatedScene& scene) {
         Instant now = watch.at(std::int64_t(from + k) - 1, scene);
         if (k) changes.push_back(watch.change(before, now));
-        stood.push_back(watch.stood(now.eye, scene));
+        watch.stood(now.eye, scene, stood[k % 4]);
+        if (k > 1) leapt.push_back(watch.leaps(k > 2 ? &stood[(k + 1) % 4] : nullptr, stood[(k + 2) % 4], stood[(k + 3) % 4], &stood[k % 4]));
+        if (k + 1 == times.size()) leapt.push_back(watch.leaps(k > 1 ? &stood[(k + 2) % 4] : nullptr, stood[(k + 3) % 4], stood[k % 4], nullptr));
         before = std::move(now);
       };
       if (whole || !e_.domains.empty())  // with time of their own what stands still is not known
@@ -407,8 +410,7 @@ class Gatherer {
       for (std::size_t f = first; f < end; ++f) {
         const std::size_t c = f - from;
         if (!cuts) out.moved[f] = changes[c].moved;
-        jumps[f] = changes[c].jumps(c ? &changes[c - 1] : nullptr, c + 1 < changes.size() ? &changes[c + 1] : nullptr) ||
-                   watch.leaps(c ? &stood[c - 1] : nullptr, stood[c], stood[c + 1], c + 2 < stood.size() ? &stood[c + 2] : nullptr);
+        jumps[f] = changes[c].jumps(c ? &changes[c - 1] : nullptr, c + 1 < changes.size() ? &changes[c + 1] : nullptr) || leapt[c];
       }
     });
     for (std::size_t f = 1; f < jumps.size(); ++f)
@@ -772,9 +774,9 @@ class Gatherer {
     float tall = 1;  // what the picture is high, at a metre; `lens` false: at any distance
     bool lens = true;
   };
-  Stood stood(const Eye& eye, const EvaluatedScene& scene) const {
-    Stood out{.leads = {}, .eye = eye.from, .tall = std::max(std::sqrt(dot(eye.down, eye.down)), 1e-6f), .lens = eye.lens};
-    out.leads.reserve(leads_.size());
+  void stood(const Eye& eye, const EvaluatedScene& scene, Stood& out) const {
+    out.leads.clear();
+    out.eye = eye.from, out.tall = std::max(std::sqrt(dot(eye.down, eye.down)), 1e-6f), out.lens = eye.lens;
     for (const Lead& l : leads_) {
       const EvaluatedNode& n = scene.nodes[l.node];
       const Mat4& m = n.world;
@@ -786,7 +788,6 @@ class Gatherer {
       else if (l.bones) one.bent = Carried::of(n.local_bounds, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, 1);
       out.leads.push_back(one);
     }
-    return out;
   }
   static constexpr float kLarge = .05f;  // of the picture's height, as a body would be seen that is as far from the eye
   /// Whether a large body can't have come from where it stood at `a` to where it stands at `b` by moving: more than half of it comes or goes
