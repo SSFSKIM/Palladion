@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "palladion/ir/blobs.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/regions.h"
 #include "palladion/render/shapes/coarser.h"
@@ -54,8 +55,9 @@ std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, s
 inline constexpr char kRingLayout[] = "view3d.mesh.ring", kRungRingLayout[] = "view3d.mesh.ring.rungs";  // the second goes on through the lists of rung_request
 loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources, bool rungs = false);
 std::vector<std::uint32_t> rings_of(std::span<const double> positions, std::span<const std::uint32_t> indices);
-/// And those of the triangles that a posed mesh keeps (schema::ShapeMesh), which says itself which corners share a place.
+/// And those of the triangles that a posed mesh keeps (schema::ShapeMesh), which says itself which corners share a place. Those of samples with faces of their
+/// own lie among the `blobs`.
 inline constexpr char kShapeRingLayout[] = "view3d.shape.ring";
-loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources);
+loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources, std::shared_ptr<const ir::Blobs> blobs = nullptr);
 
 }  // namespace palladion::render::view3d

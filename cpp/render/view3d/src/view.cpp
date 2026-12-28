@@ -336,10 +336,10 @@ std::vector<pictures::Cap> caps_of(const scene::SkyPicture& p) {
   for (const auto& c : p.caps) out.push_back({{c.direction[0], c.direction[1], c.direction[2]}, c.half_angle, c.level});
   return out;
 }
-// `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
+// `also`, which has the faces of samples with their own, and after it those of its other meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
 std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
-  if (auto faces = shapes::faces_named(s); !faces.empty()) also.push_back(shapes::faces_request(std::move(faces), resources));
+  if (auto faces = shapes::faces_named(s, shapes::Named::Lasting); !faces.empty()) also.push_back(shapes::faces_request(std::move(faces), resources, nullptr));
   std::map<ImageRead, std::vector<ir::Hash>> shown;
   for (const auto& placed : s.runs)
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)

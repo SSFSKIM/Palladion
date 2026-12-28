@@ -26,7 +26,7 @@ struct Posed {
   float share, seconds;
   U vertices, first, of_point, of_share, starts, corners, value, way;
 };
-enum : U { kStraight = 0, kCarried = 1, kPoints = 2, kBent = 3 };
+enum : U { kStraight = 0, kCarried = 1, kPoints = 2, kBent = 3, kSlides = 4 };
 static_assert(sizeof(Posed) == 72);
 struct Push {
   Bytes records;
@@ -288,7 +288,7 @@ void record(RecordContext& c) {
         continue;
       }
       const Posed to{pins[r.block(of.shape.samples[at.from])], pins[r.block(of.shape.samples[at.to])], pins[place], out + of.offset + of.layout.vertices_at(k),
-                     at.share, of.shape.step, f.vertices, units, f.of_point, f.share, f.starts, f.corners, of.value, of.shape.carried ? kCarried : kStraight};
+                     at.share, of.shape.step, f.vertices, units, f.of_point, f.share, f.starts, f.corners, of.value, of.shape.slides ? kSlides : of.shape.carried ? kCarried : kStraight};
       std::memcpy(row.bytes.data() + records++ * sizeof to, &to, sizeof to);
       units += (f.vertices + kThreads - 1) / kThreads;
     }
@@ -358,9 +358,9 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
   loop::ResidentRequest blocks;
   blocks.layout = kBlockLayout, blocks.version = 1;
   blocks.contents = samples;
-  if (!samples.empty()) blocks.loader = std::make_shared<BlockLoader>(std::move(blobs));
+  if (!samples.empty()) blocks.loader = std::make_shared<BlockLoader>(blobs);
   std::vector<loop::ResidentRequest> asked;
-  asked.push_back(faces_request(meshes, resources));
+  asked.push_back(faces_request(meshes, resources, blobs));
   if (!samples.empty()) asked.push_back(std::move(blocks));
   if (!shares.empty()) {
     loop::ResidentRequest r;
@@ -408,12 +408,15 @@ struct Preparing {
     const Faces f = faces_of(residents.set()->layout(residents.faces(shape.mesh)));
     if (f.vertices != shape.vertices || f.index_count != 3ull * shape.triangles || f.points != shape.points)
       throw std::invalid_argument("shapes: mesh " + shape.mesh.hex() + " has other counts than the frame says");
+    const std::string bare = "SHAPE_INVALID: mesh " + shape.mesh.hex() + " says not which triangles meet at a point, and its points bring no normals";
+    if (!f.corners && shape.skinned()) throw std::runtime_error(bare);
     std::vector<std::shared_ptr<const std::vector<float>>> points;
     if (shape.skinned())
       for (const auto& at : shape.at) points.push_back(points_at(shape, at)), p.floats += points.back()->size();
     for (const auto& at : shape.at) {
       if (shape.skinned()) break;
       const bool normals = block_of(residents.set()->layout(residents.block(shape.samples.at(at.from)))).normals;
+      if (!f.corners && !normals) throw std::runtime_error(bare);
       for (const std::uint32_t i : {at.from, at.to}) {
         const Block b = block_of(residents.set()->layout(residents.block(shape.samples.at(i))));
         const std::string name = "SHAPE_INVALID: the sample sha256:" + shape.samples[i].hex();

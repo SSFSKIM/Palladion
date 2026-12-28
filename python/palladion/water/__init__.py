@@ -4,8 +4,7 @@ import sys as _sys
 
 from palladion.timeline import whole as _whole
 
-from .riding import settle
-from .sea import Sea, begin, done, place
+from .sea import Sea, begin, done, place, settle
 
 __all__ = ["Sea"]
 if (_here := _sys.modules[__name__]) not in _whole.MAKERS:

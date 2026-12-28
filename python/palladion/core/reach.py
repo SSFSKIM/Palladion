@@ -434,8 +434,11 @@ class Reached:
             self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
-            for c in n.makers() if isinstance(n, SampledField) else ():
-                self._need_seen(n, c, t)
+            if isinstance(n, SampledField):
+                for c in n.makers():
+                    self._need_seen(n, c, t)
+                for x in n.follows:  # the build finds how they go over the film
+                    self.need(x, ALL)
         elif isinstance(n, (Copies, Lines)) and n.table is not None:  # worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
         if isinstance(n, Rig):

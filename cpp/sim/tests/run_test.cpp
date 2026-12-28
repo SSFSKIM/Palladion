@@ -64,6 +64,24 @@ TEST(Run, StoppedAnywhereAndGoneOnElsewhereItGivesTheSameSamples) {
   EXPECT_EQ(drawn(whole.at, plan).size(), 56u);
 }
 
+TEST(Run, ASolverThatStaysGoesOnWhereItStoodAndWhoComesAfterItGetsTheSame) {
+  const Folder whole, parts;
+  const SpringsPlan plan(5, pulls(60));
+  go(whole.at, plan);
+  const Names names(plan);
+  List list(parts.at, plan.start());
+  Runner r(plan, names, {parts.at}, "here");
+  r.stays();
+  for (int i = 0; i < 4; ++i) {
+    int asked = 0;
+    const Progress p = r.run(list, nullptr, [&] { return ++asked > 30; });
+    EXPECT_GT(p.worked_out, 0u); EXPECT_EQ(p.repeated, 0u); EXPECT_EQ(p.differed, 0u); EXPECT_FALSE(p.whole);
+  }
+  const Progress after = go(parts.at, plan);  // from a state that is some way back, maybe
+  EXPECT_TRUE(after.whole); EXPECT_EQ(after.differed, 0u);
+  EXPECT_EQ(drawn(whole.at, plan), drawn(parts.at, plan));
+}
+
 TEST(Run, AnEditCostsWhatFollowsItAndOneTakenBackCostsNothing) {
   const Folder f;
   const SpringsPlan plan(0, pulls(60)), edited(0, pulls(60, 40, 30));

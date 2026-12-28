@@ -144,5 +144,11 @@
 #     And a sound as a stretch of the timeline: SoundClip.until (SoundEnd), loops, overlap, fade_in, fade_out and gain_of, whose
 #     values the build bakes: Baked.sound_gains (SoundGain).
 #     And what makes way for speech: SoundClip.under_speech, speech.
+#     Liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
+#     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
+#     And how values went over the film, as a field over its seconds: SampledField.followed (Followed).
+#     And a part of an open sea: LiquidSolver.sea (LiquidSea).
+#     And smoke that comes out in patches: Vent.patches.
+#     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
 version = 87
-fingerprint = "38e870190db09c112cefa3e3d480d623704d7c3d21a84bd387f212fa77fcdece"
+fingerprint = "2672680679a0c6ac6ce5eaa297c2f88f1f87c3db3bf8b4b95e81b67ddf0ea07e"

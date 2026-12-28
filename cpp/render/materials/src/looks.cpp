@@ -85,9 +85,11 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
       const auto place = f.residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
       head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
+      // Where the pattern on it lies at each corner is in the mesh's block, or it is where the corners are at rest.
+      if (faces.own) head.place[0] = faces.own;
       if (const auto* posed = f.view3d.list->surface(look.draw)) {
         head.value = posed->posed.values_at();
-        if (posed->posed.rested) head.place[0] = posed->posed.rest_at(), head.place[1] = 3;
+        if (posed->posed.rested && !faces.own) head.place[0] = posed->posed.rest_at(), head.place[1] = 3;
       }
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
