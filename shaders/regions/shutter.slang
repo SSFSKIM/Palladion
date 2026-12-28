@@ -1339,8 +1339,8 @@ bool linesAmong(uint2 xy, LinedHere here, out float4 front, out float4 sent) {
         }
         sum += lasts * now;
         [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
-            if ((ref->pictures >> which & 1u) == 0u || here.of[which].area <= 0.0) continue;
-            const float cover = lasts * linedCover(ref->light[LINE_PARTS * which + q].Load(int3(int2(pixel), 0)));
+            if ((ref->pictures >> which & 1u) == 0u) continue;
+            const float cover = lasts * ref->light[LINE_PARTS * which + q].Load(int3(int2(pixel), 0)).a;
             covers[which] += cover, through[which] += cover * now.w;
         }
     }

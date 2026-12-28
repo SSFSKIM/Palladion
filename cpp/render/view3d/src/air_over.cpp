@@ -1,4 +1,4 @@
-// engine.air.tiles and engine.air.over (air_over.h). shaders/regions/air_over.slang has the kernels, a part of the shutter's.
+// engine.air.tiles, engine.air.over and engine.air.before (air_over.h): shaders/regions/air_over.slang and shaders/view3d/air_before.slang.
 #include "palladion/render/view3d/air_over.h"
 
 #include <algorithm>
@@ -11,13 +11,13 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
-#include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/lines_tiles.h"
-#include "palladion/shaders/pld_view3d_shaders.h"
+#include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
 #include "shutter_step.h"
 
 namespace palladion::render::view3d {
@@ -269,6 +269,7 @@ struct BeforePush {
   U width = 0, height = 0, shown = 0, pictures = 0;
   Address from[kLineParts + 2]{}, to[kLineParts + 2]{};
 };
+static_assert(kLinePictures <= kLineParts + 2);
 static_assert(sizeof(BeforePush) == shaders::push::air_before::g::size && sizeof(BeforePush) <= gpu::kPushBytes);
 SlotRef picture(U k) { return SlotRef::input(Picture, 0, k); }
 SlotRef seen(U k) { return SlotRef::output(graph::Port::Main, k); }

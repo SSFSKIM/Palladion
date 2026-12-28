@@ -510,7 +510,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
   if (has_lines(*desc)) {  // constant columns; the fixture's registry has no row formulas
     const bool whole = ask.two_views && ask.wide;
-    roots.lines = [&](GraphBuilder& b) { return add_lines(b, *desc, ask.width, ask.height, 0, whole); };
+    roots.lines = [&, whole](GraphBuilder& b) { return add_lines(b, *desc, ask.width, ask.height, 0, whole); };
     producers.lines = ViewLines::of(*desc, ask.width, ask.height, 0, whole);
     const auto& works = producers.lines->works;
     auto residents = std::make_shared<rows::Residents>(works, nullptr);
