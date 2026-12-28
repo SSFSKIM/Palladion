@@ -1679,12 +1679,12 @@ bool byItsOwn<let step : uint>(uint set, float2 px, float4 place, float about, i
 }
 // The first thing that a place sees, beyond what it has seen before: `gone`, which was of the set `whom`. `covers`: asked is only what stands before something. `any`:
 // what a way comes to is asked for by its own way though it goes by another. Seen::other: there was such a one.
-Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool several, float4 place, float2 px, float spread, float last, float gone, uint whom, bool any = false) {
+Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool several, float4 place, float2 px, float spread, float last, float shut, float gone, uint whom, bool any = false) {
     Refs* r = refs();
     const DescriptorHandle<Texture2D<uint2>> sets = r->sets;
     const In4 discs = r->discs, bounds = r->bounds;
     Seen best = {};
-    best.c = last - 1.0;
+    best.c = last;
     for (uint j = 0; j < groups; ++j) {
         const Comer its = come->ways[j];
         const float first = its.first, final = its.last;
@@ -1720,13 +1720,14 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
                 }
                 // What has been counted, but not another thing that touches it and that the line comes to now: after a lid that covers some of a pixel its eye.
                 if (there && m.near && (set == whom || m.hit > c) && m.hit > gone - 2.0 * (kSlack * 1.4 * float(1u << m.l) + 0.3)) there = false;
-                if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, last);
+                if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, shut);
                 if (there || !m.near || m.behind > 1e8) break;
                 m.near = false; m.hit = m.behind; m.a = 1.0;
             }
             if (there && m.hit < best.c) break;  // behind what another way has met
             if (there) {
                 best.c = m.hit; best.moves = its.moves; best.a = m.a > 0.98 ? 1.0 : m.a; best.cell = m.at; best.l = m.l; best.near = m.near; best.set = set; best.whose = its.whose; best.steep = length(w.o); best.some = true;
+                if (covers && best.a == 1.0) return best;  // what is nearer yet hides no more
                 best.at = covers ? on : putRight<step>(on, place.xy, m.hit, about);
                 break;
             }
@@ -1886,7 +1887,7 @@ void asks<let step : uint, let under : bool, let shown : bool>(uint kind, uint g
             for (uint turns = 0; turns < (kAir ? 5u : 4u) && left > kNone; ++turns) {
                 const bool other_ = kAir && beside;
                 Seen x = {};
-                if (!other_) x = first<step, false>(come, groups, poses > 1u, place, px, spread, last, gone, whom);
+                if (!other_) x = first<step, false>(come, groups, poses > 1u, place, px, spread, last - 1.0, last, gone, whom);
                 else { x.c = besideAt; x.a = 1.0; x.some = true; }
                 if (panes && turns == 0u) pane = paneOf<step, shown>(index, place, px, spread, x.some && x.a == 1.0 ? x.c : -1e8, before, goes, paneDrawn);
                 if (!x.some) break;
@@ -2406,8 +2407,9 @@ float2 inCircle(float2 a, float2 b, float2 p, float r) {
 }
 // How exactly what stands before a lamp cuts its disc, as a share of that: by the lamp's own width, which makes that edge as soft as the disc's rim.
 float cutOf(Lamp x) { return clamp(x.half_ / max(abs(x.disc[1]), 1.0), 0.02, 0.2); }
-// How much of what stands at the disc c and beyond a pixel sees from the lens's point o at the moment t.
-float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float until, float cut) {
+// How much of what stands at the disc `until` and beyond a pixel sees from the lens's point o at the moment t. `farthest`: nothing that stands before that
+// is farther (farthestOf).
+float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float t, float until, float farthest, float cut) {
     Refs* r = refs();
     Come* come = r->come + index;
     const float4 place = float4(o, t, 0.0);
@@ -2421,9 +2423,9 @@ float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float
     float gone = 1e9;
     uint whom = 0u;
     for (uint turns = 0; turns < 6u && left > kNone; ++turns) {
-        Seen x = first<0u, true>(come, groups, several, place, px, cut, until + 1.0, gone, whom);
+        Seen x = first<0u, true>(come, groups, several, place, px, cut, farthest, until + 1.0, gone, whom);
         // Each by its own way, a line may go between two things that touch, a lid and its eye, and a lamp would shine through there.
-        if (!x.some && x.other && turns == 0u) x = first<0u, true>(come, groups, several, place, px, cut, until + 1.0, gone, whom, true);
+        if (!x.some && x.other && turns == 0u) x = first<0u, true>(come, groups, several, place, px, cut, farthest, until + 1.0, gone, whom, true);
         if (!x.some) return left;
         left *= 1.0 - x.a; gone = x.c; whom = x.set;
     }
@@ -2436,6 +2438,7 @@ float2 pointTo(float2 aside, float c) { const float2 o = aside / (abs(c) < 0.5 ?
 static const uint kLampsAtOnce = 16u, kMoments = 8u;
 static const float kLampParts = 4194304.0;
 groupshared uint groupLamps[kLampsAtOnce], groupHave, groupNext;
+groupshared float groupFarthest[kLampsAtOnce];
 groupshared uint groupMoments[kLampsAtOnce];  // of each: how many, and from bits 8 and 16 on at which it is open and hidden
 groupshared uint groupOf4[kLampsAtOnce * kMoments];  // of those left, one after another: of each 4 x 4 pixels, 16 bits of open and 16 of hidden
 // How often it is asked for: where what stands before the lamp moves it is hidden for a part of the shutter.
@@ -2443,6 +2446,12 @@ float beforeOf(Come* come, uint poses, float until) {
     float before = 0.0;
     for (uint j = 0; j < poses && come->its[j].first > until; ++j) before = max(before, come->its[j].moves);
     return before;
+}
+// The farthest disc of the things that stand before that: of what lies in part behind it, it.
+float farthestOf(Come* come, uint poses, float until) {
+    float most = until + 1e4;
+    for (uint j = 0; j < poses; ++j) if (come->its[j].first > until) most = min(most, come->its[j].last);
+    return max(most - 0.5, until);
 }
 float wayOfLamp(Lamp x) { return length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]); }
 uint momentsOf(float before, float way) { return before < 1.0 ? 1u : clamp(uint(ceil(max(before, way) / 3.0)), 1u, kMoments); }
@@ -2506,7 +2515,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID, uint lane : S
                 const Lamp x = *lampAt(groupLamps[e]);
                 const float before = beforeOf(come, poses, untilOf(x));
                 const uint moments = momentsOf(before, wayOfLamp(x));
-                if ((lane & 15u) == 0u) InterlockedOr(groupMoments[e], moments);
+                if ((lane & 15u) == 0u) { InterlockedOr(groupMoments[e], moments); groupFarthest[e] = farthestOf(come, poses, untilOf(x)); }
                 const bool hides = (lane & 8u) != 0u;
                 if (k < moments && saysOf(x, moments, k, low + 8.0, 8.0, come, before, panes, hides)) InterlockedOr(groupMoments[e], 1u << (k + (hides ? 16u : 8u)));
             }
@@ -2558,7 +2567,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID, uint lane : S
                         }
                     }
                 }
-                if (share > 0.002) light += share * (open ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(to - px, c), t, until, cut));
+                if (share > 0.002) light += share * (open ? 1.0 : seenPast(index, groups, poses > 1u, px, pointTo(to - px, c), t, until, groupFarthest[e], cut));
             }
             const float3 its_ = min(x.light * (light / float(moments)), 1e6) * kLampParts;
             for (uint k = 0; k < 3u; ++k) sum[k] += uint64_t(its_[k]);
