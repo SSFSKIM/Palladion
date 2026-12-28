@@ -521,7 +521,7 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | Shades inside a group that is laid, or over nothing | what is below may let light through, so what a draw makes of it depends on how much is there: those layers are binned, as before |
 | A shade over added light, as a shadow that falls on a lamp's glow | the pass would have to keep a sum for each shade and cut it at white; until then those layers are binned |
 | A plain shape that moves by itself over kept layers is drawn, and its run takes a third of the overlay (.15 of .35 ms, L40S 1080p) | only costly paints are looked for in a space of their own (`LayerTimes::own`); every shape there would be more runs to choose among, and more pictures |
-| `orbits` takes longer with kept layers on an L40S (4.3 s for 3.3), though its frames take the GPU less | find what waits when a zoom makes its layers again |
+| When a zoom makes a film's layers again, no frame ends for 20 to 54 ms: 14 times in `orbits`, a third of a second of its four (L40S). Its products are 250 pieces of new memory, where the film without layers has 64 in all | memory for layers taken in few large pieces, or ahead of the frame that needs it |
 | A run that both multiplies and screens is drawn twice | the front passes could give both pictures from one binning and one coverage |
 
 ## Order of building
