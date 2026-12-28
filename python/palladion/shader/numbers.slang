@@ -54,6 +54,7 @@ struct NumberColours {
     float holes;         // 1 if there are places without a number
     float4 missing;      // the colour there
     float nearest;       // 1: a class, the nearest sample's
+    float grain;         // the step in which the greatest of the numbers is kept (field_paint.py): none where they are all whole
 
     float4 colour(float t) {
         const float4 c = palette.SampleLevel(s, float2((saturate(t) * 1023.0 + 0.5) / 1024.0, 0.5), 0.0);
@@ -147,7 +148,7 @@ struct NumberColours {
             y = c * y - s * x;
             x = a;
         }
-        const float far = length(x);
+        const float far = length(x), aside = one ? 0.0 : length(y);
         if (nearest > 0.0) {  // each sample its own colour, their edges mixed as the pixel covers them
             const int kx = clamp(int(ceil(far)), 4, kClasses), ky = one ? 1 : clamp(int(ceil(length(y))), 4, kClasses);
             float4 sum = 0.0;
@@ -199,6 +200,7 @@ struct NumberColours {
         }
         const float there_ = gaps ? saturate((v.y - 0.5) / max(length(float2(dx.y, dy.y)), 1e-4) + 0.5) : 1.0;
         const float change = length(float2(dx.x, dy.x)), wide = span.y - span.x;
+        const float slope_ = length(float2(dx.x / max(far, 1e-30), aside > 0.0 ? dy.x / aside : 0.0));  // from one sample to the next, whatever a pixel covers
         float t = (v.x - span.x) / wide;
         if (steps > 0.0) {  // the edge between two steps as wide as a pixel; what lies flat on it is the upper one's
             const float s = t * steps, e = round(s), by = max(change / abs(wide) * steps, 1e-6);
@@ -208,8 +210,10 @@ struct NumberColours {
         if (lines > 0.0) {
             const float k = v.x / lines - 1e-3, off = lines * abs(k - round(k)) / max(change, 1e-30);  // just above what is flat on a level
             const float half_ = 0.5 * width / max(pixel, 1e-9);
-            // Where they lie closer than they are wide they fade into the mean, and what is flat has no line.
-            const float a = ink.a * opacity * saturate(half_ + 0.5 - off) * saturate(lines / max(change, 1e-30) / 3.0 - 0.5) * smoothstep(1e-5, 1e-4, change / lines);
+            // Where they lie closer than they are wide they fade into the mean. What is flat has no line: where from one sample to the
+            // next the numbers change by less than a 100000th of the way between two lines, or by no more than their rounding does.
+            const float a = ink.a * opacity * saturate(half_ + 0.5 - off) * saturate(lines / max(change, 1e-30) / 3.0 - 0.5)
+                * smoothstep(max(1e-5 * lines, 4.0 * grain), max(1e-4 * lines, 8.0 * grain), slope_);
             c = c * (1.0 - a) + float4(ink.rgb, 1.0) * a;
         }
         return beside(c, there_) * there;
