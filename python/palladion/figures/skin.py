@@ -71,6 +71,29 @@ def _bodies(tris) -> list:
     return out
 
 
+def capped(tris) -> np.ndarray:
+    """What is cut out of a larger skin, a hand of its body, with a lid on each of its openings: so it has an inside, as the whole has."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if not len(tris):
+        return tris
+    size = max(float(np.ptp(tris.reshape(-1, 3), 0).max()), 1e-12)
+    _, first, one = np.unique(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    f, at, n = one.reshape(-1, 3), tris.reshape(-1, 3)[first], len(first)
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+    edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    _, which, many = np.unique(np.sort(edges, 1), axis=0, return_inverse=True, return_counts=True)
+    rim = edges[many[which.ravel()] < 2]
+    if not len(rim):
+        return tris
+    _, loop = connected_components(coo_matrix((np.ones(len(rim)), rim.T), (n, n)), directed=False)
+    k = loop[rim[:, 0]]
+    much = np.maximum(np.bincount(k, minlength=loop.max() + 1), 1)[:, None]
+    middle = np.stack([np.bincount(k, at[rim].mean(1)[:, i], loop.max() + 1) for i in range(3)], 1) / much
+    return np.concatenate([tris, np.stack([at[rim[:, 1]], at[rim[:, 0]], middle[k]], 1)])
+
+
 def _round(tris) -> list:
     """The tightest skin without hollows about a body, as the ways out of its sides and how far those are: one, or none about what is flat."""
     from scipy.spatial import ConvexHull, QhullError
@@ -271,6 +294,40 @@ def _middle_of(q, w, at) -> np.ndarray | None:
     on = np.maximum(1 - np.abs(np.linalg.norm(q[None] - c[:, None], axis=2) / r[:, None] - 1) / .03, 0.0) @ w * (r < .6 * np.ptp(q, 0).max())  # a flat side is no part of a wide one
     c, r = c[on.argmax()], r[on.argmax()]
     return c if abs(np.linalg.norm(at - c) / r - 1) < .15 else None
+
+
+def top_under(tris, places, under: float) -> float | None:
+    """How high the highest of what lies below `under` is, at any of these places, `(x, y)`; None where nothing is there."""
+    places = np.asarray(places, float)
+    low, high = places.min(0), places.max(0)
+    T = tris[(tris[..., :2].max(1) >= low).all(1) & (tris[..., :2].min(1) <= high).all(1) & (tris[..., 2].min(1) <= under)]
+    a, u, v = T[:, 0], T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
+    det = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    flat = np.abs(det) > 1e-14
+    a, u, v, det = a[flat], u[flat], v[flat], det[flat]
+    best = None
+    for p in places:
+        q = p - a[:, :2]
+        s, r = (q[:, 0] * v[:, 1] - q[:, 1] * v[:, 0]) / det, (u[:, 0] * q[:, 1] - u[:, 1] * q[:, 0]) / det
+        z = (a[:, 2] + s * u[:, 2] + r * v[:, 2])[(s >= -1e-9) & (r >= -1e-9) & (s + r <= 1 + 1e-9)]
+        z = z[z <= under]
+        if len(z) and (best is None or z.max() > best):
+            best = float(z.max())
+    return best
+
+
+def farthest(tris, at, way) -> float | None:
+    """How far from a place, that way, the last of some triangles is on the line through it, None where none is; less than 0 is on the other side."""
+    a, u, v = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    p = np.cross(way, v)
+    det = (u * p).sum(1)
+    on = np.abs(det) > 1e-14
+    a, u, v, p, det = a[on], u[on], v[on], p[on], det[on]
+    s = np.asarray(at, float) - a
+    x, q = (s * p).sum(1) / det, np.cross(s, u)
+    y, far = q @ way / det, (v * q).sum(1) / det
+    far = far[(x >= -1e-3) & (y >= -1e-3) & (x + y <= 1 + 1e-3)]  # a seam has no gap
+    return float(far.max()) if len(far) else None
 
 
 def of_bones(chains) -> np.ndarray:

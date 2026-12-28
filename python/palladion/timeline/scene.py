@@ -1262,6 +1262,8 @@ class Scene:
             self._sync_root()
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
+                if (told := getattr(m, "_carried_along", None)) is not None:  # a figure that something carries
+                    told(self._timeline_items())
                 m._hand_over()
             stand_apart(handles, self._timeline_items())
             for m in handles:
