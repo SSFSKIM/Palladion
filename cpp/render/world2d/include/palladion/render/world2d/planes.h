@@ -51,7 +51,7 @@ struct PlanePicture {
 };
 struct FramePlanes {
   std::vector<PlanePicture> pictures;  // by their numbers; none of one that shows nothing
-  std::shared_ptr<const coverage2d::DrawnCards> cards;
+  std::shared_ptr<coverage2d::DrawnCards> cards;
 };
 /// Throws std::invalid_argument for a content that is not drawn on a plane yet.
 FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int height, const coverage2d::CpuResources& resources,

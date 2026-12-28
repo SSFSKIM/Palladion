@@ -30,6 +30,7 @@ class CpuReuse;
 class LayerStore;
 class OutlineStore;
 class PictureHistory;
+class PicturesSeen;
 class ProcessorTally;
 class SoftStore;
 namespace bin { class PathStore; }
@@ -265,6 +266,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::PicturesSeen> seen_;
   std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 

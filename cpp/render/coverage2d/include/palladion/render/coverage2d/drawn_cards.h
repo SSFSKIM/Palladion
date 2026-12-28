@@ -7,6 +7,9 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <span>
+#include <unordered_set>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -15,6 +18,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/loop/residency.h"
 
 namespace palladion::render::coverage2d {
 
@@ -40,6 +44,17 @@ struct DrawnCard {
 std::optional<DrawnCard> plane_card(const scene::PictureContent&, const PlaneMap& map, int width, int height, const CpuResources&);
 // Where a content of this box shows in a frame of the size. Of no tiles: nowhere.
 LayerPlace drawn_place(const std::array<double, 4>& box, const std::array<double, 6>& to, int width, int height);
+
+// The names of the pictures that the cards of the frame described last were painted by. The frames of a job share one.
+class PicturesSeen {
+ public:
+  // Whether each was there. They are the last from here on.
+  std::vector<bool> again(const std::vector<std::shared_ptr<const PictureWords>>& now);
+
+ private:
+  std::mutex mutex_;
+  std::unordered_set<ir::Hash, NameHash> last_;
+};
 
 class DrawnCards {
  public:
@@ -69,10 +84,18 @@ class DrawnCards {
   const std::vector<Maker>& makers() const { return makers_; }
   const Maker* find(const ir::Hash& hash) const;
   std::vector<graph::Params> params() const;  // by maker
+  // Lets a frame's cards read the pictures that the frame before had too from the device's resident memory, in at most `room`
+  // bytes of it. There each is written once. One that is new, or finds no room, goes with the frame, as all do without this; the
+  // pixels are the same. Before any of their nodes is prepared.
+  static void keep_pictures(std::span<const std::shared_ptr<DrawnCards>> of_frame, loop::ResidentStore&, PicturesSeen&, uint64_t room);
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }  // of all the frame's; null: none
+
  private:
+  void each_table(auto&& visit);
   std::vector<DrawnCard> cards_;
   std::vector<Input> laid_;
   std::vector<Maker> makers_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
 };
 
 void register_cards2d(graph::Registry& r, const Options& options = {});
