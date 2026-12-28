@@ -316,6 +316,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
         session.check_open();
         if (!ir::move_over(staged, out))
           throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + std::strerror(errno));
+        opened_packages().written(out, opened);
       });
       if (!published) {
         ::unlink(staged.c_str());

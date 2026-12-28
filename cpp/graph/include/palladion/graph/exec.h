@@ -1174,7 +1174,9 @@ class Pipelines {
   /// asks was tried on 2026-12-23 and made the first picture 0.15 to 0.5 s later: the compiles that it did not need held up
   /// those that it did.) What `base` has begun is
   /// shared as what it has made is, and so is what any set has that was begun from `base`, or that `base` was begun from:
-  /// whichever of them makes a pipeline, it is made once. One that the device refuses, or whose creation throws, is told
+  /// whichever of them makes a pipeline, it is made once. The last pipelines that such further sets had made are kept
+  /// when the set goes, and the next one takes those that it declares alike, of the same code: so a package that is opened
+  /// anew at each edit, whose items are others every time, waits for what is new in it. One that the device refuses, or whose creation throws, is told
   /// to who asks for it (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong
   /// base or preset. The last set of those that share a base waits, as it goes, for the creations under way and drops the
   /// rest.

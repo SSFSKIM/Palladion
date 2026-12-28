@@ -799,7 +799,7 @@ JobReply build_job(const JobRequest& q) {
   }
   const auto opened = detail::opened_packages().built(std::move(built->file));
   const auto write_start = std::chrono::steady_clock::now();
-  write_in_order(q, out, opened->container().file);
+  publish_in_order(q.arrival, out, [&] { write(out, opened->container().file), detail::opened_packages().written(out, opened); });
   const double write_seconds = seconds_since(write_start);
   std::int64_t frames = 0, num = 0, den = 1;
   const schema::ScenePackage& package = *opened->container().package();

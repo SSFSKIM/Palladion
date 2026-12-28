@@ -9,19 +9,46 @@
 #include <system_error>
 #include <utility>
 
+#include <sys/stat.h>
+
 namespace palladion::daemon::jobs::detail {
+namespace {
+
+// What tells a file from itself changed, or from another at its path. None where it can't be asked.
+std::optional<std::array<std::int64_t, 7>> file_at(const std::filesystem::path& path) {
+  struct stat s;
+  if (::stat(path.c_str(), &s) != 0 || !S_ISREG(s.st_mode)) return std::nullopt;
+#ifdef __APPLE__
+  const timespec &m = s.st_mtimespec, &c = s.st_ctimespec;
+#else
+  const timespec &m = s.st_mtim, &c = s.st_ctim;
+#endif
+  return std::array{std::int64_t(s.st_dev), std::int64_t(s.st_ino), std::int64_t(s.st_size), std::int64_t(m.tv_sec), std::int64_t(m.tv_nsec), std::int64_t(c.tv_sec), std::int64_t(c.tv_nsec)};
+}
+
+}  // namespace
 
 OpenedPackages::Package OpenedPackages::open(const std::filesystem::path& path, ir::Diagnostics& d) {
   Kept kept;
+  Package here;
+  const auto file = file_at(path);
   {
     std::lock_guard lock(mutex_);
     kept = kept_;
+    for (const Written& w : written_)
+      if (file && w.path == path && w.file == *file) here = w.holds.lock();
+  }
+  if (here) {
+    const Kept gone = keep(here);
+    std::lock_guard lock(mutex_);
+    ++known_;
+    return here;
   }
   for (const Package& p : kept)
     if (ir::file_holds(path, p->container().file)) {
       const Kept gone = keep(p);
       std::lock_guard lock(mutex_);
-      ++known_;
+      ++known_, ++compared_;
       return p;
     }
   std::string error;
@@ -69,6 +96,13 @@ OpenedPackages::Package OpenedPackages::built(std::vector<std::uint8_t> file) {
   return opened;
 }
 
+void OpenedPackages::written(const std::filesystem::path& path, const Package& package) {
+  const auto file = file_at(path);
+  std::lock_guard lock(mutex_);
+  std::erase_if(written_, [&](const Written& w) { return w.path == path || w.holds.expired(); });
+  if (file) written_.push_back({path, *file, package});
+}
+
 void OpenedPackages::ahead(std::function<void(const Package&)> more) {
   std::lock_guard lock(mutex_);
   more_ = std::move(more);
@@ -94,7 +128,7 @@ OpenedPackages::Kept OpenedPackages::keep(Package p) {
 
 OpenedPackages::Counts OpenedPackages::counts() const {
   std::lock_guard lock(mutex_);
-  Counts c{verified_, known_, kept_.size(), 0};
+  Counts c{verified_, known_, compared_, kept_.size(), 0};
   for (const Package& p : kept_) c.bytes += p->held_bytes();
   return c;
 }
