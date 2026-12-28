@@ -65,7 +65,7 @@ constexpr struct {
 } kLampParts[] = {{"arrives", 3, true}, {"facing", 3, true}, {"light", 3}, {"toLamp", 3}}, kArrivingParts[] = {{"together", 3, true}, {"open", 3, true}, {"around", 3}, {"rest", 3}, {"highlight", 3}, {"unshaded", 3}, {"shine", 3, true}};
 /// Of `reads` in what is baked: that the code looks at ownX or ownY, or at own at several places of a pixel: the point has those ways beside the rest then
 /// (material_points.slang, kReadsOwnWays).
-constexpr std::uint32_t kReadsOwnWays = 64, kAskedOnce = 16;
+constexpr std::uint32_t kReadsOwnWays = 64;
 /// And the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
 constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
