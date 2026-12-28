@@ -69,7 +69,7 @@ def _stretch(p: Piece) -> float:
     return float(np.linalg.norm(np.ptp(p.drawn.points, axis=0)) / own) if own else 1.0
 
 
-def meant(g: Glb, its: list[Piece]) -> str | None:
+def meant(g: Glb, its: list[Piece], *, tint: bool = False) -> str | None:
     """Why a mesh is taken as somebody's work, in the author's words; None for a plain one, as a generator gives it: each form
     standing once, a picture or none for each of ``PAINTED``, laid over it once. Only that is mended, laid anew and painted anew, and all
     of it relies on this one answer. What glTF can say beyond was meant, and nothing here would carry it: such a mesh keeps its
@@ -93,9 +93,9 @@ def meant(g: Glb, its: list[Piece]) -> str | None:
                 return f"{its_name} shows the points of its picture as squares"
             if shown(texture) is None:
                 return f"{its_name} has a picture of a kind that isn't read here (KTX2)"
-            if _repeats(_uv(g, p, use), p.drawn.faces):
+            if _repeats(_uv(g, p.drawn, use), p.drawn.faces):
                 return f"{its_name} repeats its picture as tiles"
-        if uses and "COLOR_0" in p.drawn.primitive["attributes"] and (g.table(p.drawn.primitive["attributes"]["COLOR_0"]) < 0.999).any():
+        if not tint and uses and "COLOR_0" in p.drawn.primitive["attributes"] and (g.table(p.drawn.primitive["attributes"]["COLOR_0"]) < 0.999).any():
             return f"{its_name} has its picture tinted by the colours of its points"
     return None
 
@@ -110,9 +110,10 @@ def _repeats(uv: np.ndarray | None, faces: np.ndarray) -> bool:
     return bool(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 > REUSED * max(room, 1e-9))
 
 
-def _uv(g: Glb, p: Piece, use: dict) -> np.ndarray | None:
+def _uv(g: Glb, d: Drawn, use: dict) -> np.ndarray | None:
+    """Where each point lies in a picture, as the material uses it: the set that it names, moved as it says."""
     n = use.get("extensions", {}).get("KHR_texture_transform", {}).get("texCoord", use.get("texCoord", 0))
-    at = p.drawn.primitive["attributes"].get(f"TEXCOORD_{n}")
+    at = d.primitive["attributes"].get(f"TEXCOORD_{n}")
     return None if at is None else g.table(at).astype(float) @ _move(use)[:, :2].T + _move(use)[:, 2]
 
 
@@ -123,8 +124,24 @@ def _move(use: dict) -> np.ndarray:
     return np.array([[c * w, s * h, x], [-s * w, c * h, y]])
 
 
-def fewer(g: Glb, all_: list[Piece], faces: list[np.ndarray], own: list[bool], most: int) -> tuple[list[np.ndarray], float]:
+def fewer(g: Glb, all_: list[Piece], faces: list[np.ndarray], own: list[bool], most: int, apart: frozenset[str] = frozenset()) -> tuple[list[np.ndarray], float]:
     """Each piece's triangles over its own points, ``most`` in all, counted as often as they are drawn; and how far they stray."""
+    if apart:
+        # An eye is tiny beside the body but fills the frame in a close-up. Give each its own measure and keep it
+        # whole when it fits in a tenth of the budget. What it doesn't take goes to the rest of the body.
+        groups = [[i for i, p in enumerate(all_) if p.drawn.part == name] for name in sorted(apart)]
+        body = [i for i, p in enumerate(all_) if p.drawn.part not in apart]
+        room = max(most // 10, (most - sum(len(faces[i]) for i in body)) // len(groups))
+        out, far = faces.copy(), 0.0
+        for group in [*groups, body]:
+            limit = most if group is body else room
+            if sum(len(faces[i]) for i in group) > limit:
+                reduced, stray = fewer(g, *([v[i] for i in group] for v in (all_, faces, own)), limit)
+                far = max(far, stray)
+                for i, f in zip(group, reduced):
+                    out[i] = f
+            most -= sum(len(out[i]) for i in group)
+        return out, far
     points, tris, extra, back, shift = [], [], [], [], 0
     whole_size = float(np.linalg.norm(np.ptp(np.concatenate([p.drawn.points for p in all_]), axis=0)))
     for p, f, keep in zip(all_, faces, own):
@@ -202,7 +219,7 @@ def _corners(g: Glb, p: Piece, faces: np.ndarray, turned: np.ndarray, patch: np.
     if normal_map is not None and "TANGENT" in at:
         tangents = g.table(at["TANGENT"]).astype(float)[faces]
         tangents[..., 3] *= np.where(away, -1, 1)
-    elif normal_map is not None and (uv := _uv(g, p, normal_map)) is not None:
+    elif normal_map is not None and (uv := _uv(g, p.drawn, normal_map)) is not None:
         flat = np.arange(faces.size).reshape(-1, 3)
         tangents = meshopt.tangents(p.local[faces].reshape(-1, 3), normals.reshape(-1, 3), uv[faces].reshape(-1, 2), flat).astype(float)
     colours = None
@@ -238,15 +255,20 @@ def laid_anew(g: Glb, its: list[tuple[Piece, np.ndarray, np.ndarray, np.ndarray,
     They are all that wear it, since it is changed in place. Of each piece: its rich triangles, which of them were turned over, which
     close a hole, and the thin ones."""
     uses, seen = _uses(g, material), {}
-    keys = [(u["index"], u.get("texCoord", 0), meaning(n)) for n, u in uses]
+    rich = [_corners(g, p, f, turned, patch, crease) for p, f, turned, patch, _ in its]
+    coloured = any(r.colours is not None and (r.colours < 0.999).any() for r in rich)
+    # A texture used twice can be tinted as the base colour and untinted as emission.
+    keys = [(u["index"], u.get("texCoord", 0), meaning(n), coloured and n == "baseColorTexture") for n, u in uses]
     worn = {k: _worn(g, u, n, seen) for k, (n, u) in zip(keys, uses)}
     bumps = [k for k in worn if k[2] == "normal"]
     relief = relief or bool(bumps)  # one that is there goes along
-    rich = [_corners(g, p, f, turned, patch, crease) for p, f, turned, patch, _ in its]
-    coloured = any(r.colours is not None and (r.colours < 0.999).any() for r in rich)
-    if coloured:  # and then it has no picture
-        worn["colours"] = Worn(np.full((1, 1, 3), 255, "u1"), 0, (10497, 10497), "paint")
     paints = [k for k in worn if k not in bumps]
+    if coloured:  # painted() multiplies the first picture by the colours of the points
+        base = next((k for k in paints if k[3]), None)
+        if base is None:
+            base = "colours"
+            worn[base] = Worn(np.full((1, 1, 3), 255, "u1"), 0, (10497, 10497), "paint")
+        paints = [base, *(k for k in paints if k != base)]
 
     # Normals first, since a hard edge is where the layout may best be cut.
     made = []
@@ -391,7 +413,8 @@ def write(g: Glb, p: Piece, source: np.ndarray, faces: np.ndarray, *, normals=No
     q = p.drawn.primitive
     old = q["attributes"]
     anew = normals is not None
-    at = {k: g.put(_as_stored(g, a)[source]) for k, a in old.items() if not (anew and k.startswith(LAID[1:])) }
+    at = {k: g.selected(a, source) if g.authored_skin and k.startswith("_") else g.put(_as_stored(g, a)[source])
+          for k, a in old.items() if not (anew and k.startswith(LAID[1:]))}
     if anew:
         at["NORMAL"] = g.put(normals.astype("f4"))
     if tangents is not None:
@@ -435,7 +458,7 @@ def pictures_within(g: Glb, most: int) -> None:
             if source is not None and max(picture_size(g.picture(source))) > most:
                 means, where = uses.setdefault(source, (set(), []))
                 means.add(meaning(name))
-                where.append((_uv(g, p, use), p.drawn.faces))
+                where.append((_uv(g, p.drawn, use), p.drawn.faces))
     for source, (means, where) in uses.items():
         if len(means) > 1:
             raise NotMade(f"one picture of it is worn as {' and as '.join(sorted(means))}, so it can't be made smaller, and the limit is {most}")

@@ -45,11 +45,17 @@ std::vector<std::uint8_t> moves_and_rests(int beats, std::int64_t length, double
 }
 
 // A triangle in 3D at `x` of each frame.
-std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, bool camera = false) {
+// `items`: the lengths of what its timeline plays beside that, one after another; the rest of it is one more. `camera`: the camera
+// goes there, and not the triangle.
+std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, const std::vector<std::int64_t>& items = {}, bool camera = false) {
   et::Package p;
   std::vector<std::uint32_t> each;
   for (std::size_t f = 0; f < x.size(); ++f) each.push_back(p.frames(1));
-  p.t().root = p.seq(each);
+  std::vector<std::uint32_t> parts;  // each is several things at once
+  auto from = each.begin();
+  for (const std::int64_t n : items) parts.push_back(p.par({p.seq({from, from + n})})), from += n;
+  if (!items.empty()) parts.push_back(p.par({p.seq({from, each.end()})}));
+  p.t().root = p.seq(items.empty() ? each : parts);
   const std::uint32_t eye = p.camera(), mesh = p.mesh(0);
   for (std::size_t f = 0; f < x.size(); ++f)
     p.tween(camera ? eye : mesh, S::PropertyId::Translation, each[f], et::constant({x[f], 0, 0}), et::constant({x[f], 0, 0}));
@@ -130,6 +136,35 @@ struct Film : ::testing::Test {
     return out;
   }
 };
+
+// A pause that is a frame longer changes the names of the frames at its ends and of no later one, though each reads four others
+// and has another number in the scene.
+TEST_F(Film, ALongerPauseRenamesNoLaterFrame) {
+  blur.beside = true;
+  constexpr int kMoves = 40, kRests = 36;
+  const auto film = [&](int rests, bool parts) {
+    std::vector<double> x;
+    for (int f = 0; f < kMoves; ++f) x.push_back(.1 * f);
+    x.resize(x.size() + std::size_t(rests), 7);
+    for (int f = 0; f < kMoves; ++f) x.push_back(8 + .1 * f);
+    return keys_of(add(placed_3d(x, parts ? std::vector<std::int64_t>{kMoves, rests} : std::vector<std::int64_t>{})));
+  };
+  const auto renamed = [&](bool parts) {
+    const std::vector<ir::Hash> before = film(kRests, parts), after = film(kRests + 1, parts);
+    std::set<int> out;
+    for (int f = 0; f < kMoves + kRests; ++f)
+      if (before[std::size_t(f)] != after[std::size_t(f)]) out.insert(f);
+    for (int f = 0; f < kMoves; ++f)
+      if (before[std::size_t(kMoves + kRests + f)] != after[std::size_t(kMoves + kRests + 1 + f)]) out.insert(1000 + f);
+    return out;
+  };
+  // The pause's last frames read the move after it, and its first three frames read back into the pause: over the border each
+  // of the five has the set of its own place, which moved by one.
+  const std::set<int> parts = renamed(true);
+  for (const int f : parts) EXPECT_TRUE((f >= kMoves + kRests - 3 && f < kMoves + kRests) || (f >= 1000 && f < 1003)) << f;
+  EXPECT_LE(parts.size(), 6u);
+  EXPECT_GE(renamed(false).size(), std::size_t(kMoves - 3)) << "where nothing says that the pause is an item of its own";
+}
 
 // Whatever comes first: the chunks, their names and the frames' keys are those of the whole plan, each name is looked up
 // once, and what is there is nobody's to make. A frame that is to be drawn has the description it was named by, once.
@@ -312,7 +347,7 @@ TEST_F(Film, AFrameIsNamedByTheFramesItIsMadeFrom) {
 TEST_F(Film, AFrameIsNamedByNothingAcrossAJump) {
   std::vector<double> x(30, -1);
   x.resize(60, 1);
-  const std::uint32_t a = add(placed_3d(x, true));
+  const std::uint32_t a = add(placed_3d(x, {}, true));
   blur.beside = true;
   const std::vector<ir::Hash> names = keys_of(a);
   for (std::size_t f = 0; f < names.size(); ++f) EXPECT_EQ(names[f], names[f < 30 ? 0 : 59]) << f;
@@ -323,7 +358,7 @@ TEST_F(Film, AFrameIsNamedByNothingAcrossAJump) {
     EXPECT_EQ(describe_frames(opened_scene(packages[a].file), std::span(&f, 1), blur, d, loose).value()[0].key, names[std::size_t(f)]) << f;
   // One that nobody has planned, whose parts begin and end beside the jump.
   x[0] += .01;
-  const std::uint32_t fresh = add(placed_3d(x, true));
+  const std::uint32_t fresh = add(placed_3d(x, {}, true));
   const std::vector<PlanAhead::Part> parts{shot(fresh, 5, 29), shot(fresh, 29, 32), shot(fresh, 31, 60)};
   PlanAhead plan(with(parts));
   all_of(plan);
@@ -334,7 +369,7 @@ TEST_F(Film, AFrameIsNamedByNothingAcrossAJump) {
     x[0] += .01;
     std::atomic<int> described{0};
     before_a_frame = [&] { ++described; };
-    PlanAhead half(with({shot(add(placed_3d(x, true)), first, first + 30)}));
+    PlanAhead half(with({shot(add(placed_3d(x, {}, true)), first, first + 30)}));
     all_of(half);
     EXPECT_FALSE(half.failed(d));
     EXPECT_EQ(described, 30) << first;
