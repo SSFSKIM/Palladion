@@ -62,12 +62,13 @@ constexpr std::size_t kAskFew = 16, kAskMost = 128;
 constexpr float kAskFrame = 8;
 constexpr float kDullest = .3f;           // the square of a roughness
 constexpr double kNoStep = 4;
-constexpr double kGain = .1;             // codes of 255, root mean square over the picture, that a round of more places has to bring
-constexpr std::uint32_t kIdle = 2;       // rounds in a row that bring less
+constexpr double kGood = 1;              // codes of 255, root mean square over the picture: with no more than that missing no place is added
+constexpr double kSure = 2;              // by how many of its likely errors something has to be worse to be held so
+constexpr std::uint32_t kIdle = 2;       // rounds in a row that bring nothing
 constexpr std::size_t kFewPlaces = 64;   // so many are always tried
 constexpr std::size_t kPerPlace = 64;    // points that a place is fitted by, at least
 constexpr std::size_t kOut = 10;          // one point of so many is kept out of a fit, to judge it by
-constexpr double kSettled = .01, kGrown = .05;        // codes of 255, root mean square over the picture, by which a turn of a fit still changes it, and of one that more places come after
+constexpr double kSettled = .01, kGrown = .05;        // codes of 255, root mean square over the picture, by which a turn of a fit still changes it; and of a fit that more places come after
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
 constexpr float kNear = .25f;
 constexpr float kFar = 4.5f;  // how many times its reach a place counts at most
@@ -3316,14 +3317,14 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     return out;
   };
   times.lacked.push_back(lacks(out_of_it(off)));
-  // Whether a round helps is told by few points with few rays, so one that doesn't is no reason to stop: another tries other places, and
-  // as many as there may always be.
-  const std::size_t most = std::min<std::size_t>(options.most_places, std::max<std::size_t>(kFewPlaces, all.size() / (kPerPlace / 2)));
+  // Few points with few rays tell whether a place helps, and its neighbours hold it where they don't: so one goes only where it is surely
+  // worse. A round that brings nothing is no reason to stop: another tries other places, and as many as there may always be.
+  const std::size_t most = std::min<std::size_t>(options.most_places, std::max<std::size_t>(kFewPlaces, all.size() / kPerPlace));
   std::uint32_t round = 0, idle = 0;
   std::optional<Among> about;
   while (places.at.size() < most) {
     const std::size_t had = places.at.size();
-    if (idle >= kIdle && had >= kFewPlaces) break;
+    if (idle >= kIdle) break;
     if (Seen more = thinned(2 * had); more.size() > some.size()) {
       some = std::move(more), there = Reached(places, some.x, threads), about.reset();
       off = off_by(there, half, some, much, 0, 1, threads);
@@ -3334,7 +3335,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     std::vector<float> missing = about->common(seen_off);
     const double square = std::accumulate(missing.begin(), missing.end(), 0.) / double(missing.size());  // of what is missing, without the rays' chance
     const std::size_t shows = std::size_t(std::ranges::count_if(missing, [](float x) { return x > 1; }));
-    if (shows * 1000 < missing.size()) break;  // a code nowhere
+    if (shows * 1000 < missing.size() || (had >= kFewPlaces && square < kGood * kGood)) break;
     for (float& x : missing) x = std::max(x, 0.f);
     const std::size_t tries = idle && had < kFewPlaces ? kFewPlaces : had;  // where a few more bring nothing many may
     Places more = places.with(some, missing, about->step(), std::min({tries, most - had, shows}), round++, threads);
@@ -3345,11 +3346,16 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     std::vector<float> its_off = off_by(now, its, some, much, 0, 1, threads);
     // By place, how much more is missing than before at the points kept out, where it counts.
     std::vector<char> gone(more.at.size(), 0);
-    std::vector<double> worse(more.at.size(), 0);
-    for (std::size_t i = kOut - 1; i < some.size(); i += kOut)
-      for (std::uint32_t e = now.from[i]; e < now.from[i + 1]; ++e) worse[now.place[e]] += double(now.weight[e]) * (double(its_off[i]) * double(its_off[i]) - double(off[i]) * double(off[i]));
+    std::vector<double> worse(more.at.size(), 0), chance(more.at.size(), 0);  // and the square of how far the rays' noise leaves that open
+    for (std::size_t i = kOut - 1; i < some.size(); i += kOut) {
+      const double was = double(off[i]), is = double(its_off[i]), by = is * is - was * was, noise = 2 * was * (is - was);
+      for (std::uint32_t e = now.from[i]; e < now.from[i + 1]; ++e) {
+        const double w = double(now.weight[e]);
+        worse[now.place[e]] += w * by, chance[now.place[e]] += w * w * noise * noise;
+      }
+    }
     std::size_t left = 0;
-    for (std::size_t k = had; k < gone.size(); ++k) gone[k] = worse[k] >= 0, left += gone[k];
+    for (std::size_t k = had; k < gone.size(); ++k) gone[k] = worse[k] >= kSure * std::sqrt(chance[k]), left += gone[k];
     if (left && left < gone.size() - had) {  // the others with the numbers that they have: the next fit begins with them
       const Places fewer = more.without(gone, some, about->step(), threads);
       Numbers theirs(lights * fewer.at.size());
@@ -3359,12 +3365,15 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       more = fewer, its = std::move(theirs), now = Reached(more, some.x, threads);
       its_off = off_by(now, its, some, much, 0, 1, threads);
     }
-    const double before = lacks(out_of_it(off)), after = lacks(out_of_it(its_off));
-    const bool better = left < gone.size() - had && after < before;
-    const double is = std::sqrt(std::max(square, 0.)), will = std::sqrt(std::max(square - before * before + after * after, 0.));
-    idle = better && is - will >= kGain ? 0 : idle + 1;
-    if (better) places = std::move(more), half = std::move(its), there = std::move(now), off = std::move(its_off), times.lacked.push_back(after);
-    else if (had < kFewPlaces && tries == kFewPlaces) break;  // nor do many
+    double by = 0, open = 0;  // of the whole picture the same
+    for (std::size_t i = kOut - 1; i < some.size(); i += kOut) {
+      const double was = double(off[i]), is = double(its_off[i]), noise = 2 * was * (is - was);
+      by += is * is - was * was, open += noise * noise;
+    }
+    if (left < gone.size() - had && by < kSure * std::sqrt(open)) {
+      places = std::move(more), half = std::move(its), there = std::move(now), off = std::move(its_off), idle = 0;
+      times.lacked.push_back(lacks(out_of_it(off)));
+    } else ++idle;
   }
   places.look(Tracer(looks[0].in), all.x, all.n, threads);  // their neighbours, as they are now
   {
