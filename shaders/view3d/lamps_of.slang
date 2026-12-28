@@ -160,7 +160,8 @@ float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || 
 // How much of a lamp may count on a surface that an image or a shader leans from its own normal to `leant`, or whose coat is. Rays are asked by its own
 // alone (shadows/trace.slang, answering): of a lamp behind that they say nothing, which reads as all of its light, and a relief that
 // leans towards the lamp shone there through the thing itself. So such a lamp gives none, and one that stands low over the surface
-// comes up evenly: in full from where its height over the surface's own normal is a quarter of that over the leant one.
+// comes up evenly: in full from where its height over the surface's own normal is a quarter of that over the leant one. (The definition
+// lights it there where nothing stands in the way along the face: rays for that are to come.)
 float overOwn(Lamp lamp, float3 at, float3 normal, float3 leant) {
     const float3 way = toLampFrom(lamp, at);
     float half = 0.0;  // of the lamp, as far as that lifts it over the horizon

@@ -309,7 +309,9 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     const U across = ask.width + 2 * ask.margin;
     // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.
     const U few = scene.images ? 8 : 0;
-    U compared = 0, wrong = 0, edges = 0, far = 0;
+    // Where a lamp stands low over a surface, or behind it, its relief gets less of that than the view without shadow gives (lamps_of.slang's
+    // overOwn): those are darker, and few.
+    U compared = 0, wrong = 0, edges = 0, far = 0, low = 0;
     double most = 0;
     for (std::size_t i = 0; i < lit.size(); ++i) {
       const Pixel &a = today[i], &b = lit[i];
@@ -322,7 +324,13 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
         double off = 0, size = 1e-3;
         for (U c = 0; c < 7; ++c) off = std::max(off, std::abs(double(a.samples[j][c]) - b.samples[j][c])), size = std::max(size, std::abs(double(a.samples[j][c])));
         if (whole) {
+          bool darker = scene.images;
+          for (U c = 0; c < 7; ++c) darker &= b.samples[j][c] <= a.samples[j][c] + .02 * size + .04;
           ++compared, most = std::max(most, off / size);
+          if (darker && off > .02 * size + .04) {
+            ++low;
+            continue;
+          }
           // A sun with a width sets over that width, so where it is about to, a hundredth of its light is left.
           if (off > .02 * size + .04 && ++wrong > few && wrong <= few + 6)
             ADD_FAILURE() << "pixel " << i % across << "," << i / across << " sample " << j << ": " << b.samples[j][0] << " " << b.samples[j][4] << " " << b.samples[j][5]
@@ -332,8 +340,9 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
         }
       }
     }
-    std::printf("[lit] %s: %u samples compared, largest difference %.4f; %u at edges, %u of them far off\n", name, compared, most, edges, far);
+    std::printf("[lit] %s: %u samples compared, largest difference %.4f; %u darker under a low lamp; %u at edges, %u of them far off\n", name, compared, most, low, edges, far);
     EXPECT_LE(wrong, few);
+    EXPECT_LE(low, 100u);  // 52 as it was written
     EXPECT_GT(compared, ask.width * ask.height);
     EXPECT_GT(edges, 1000u);
     EXPECT_LT(far, edges / 8);
@@ -646,7 +655,8 @@ TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
 }
 
 // Rays are asked by a surface's own normal, and of a lamp behind that they say nothing, which reads as all of its light. So where a lamp
-// gives the bare surface nothing it gives none to the relief of an image or of a coat that leans towards it either.
+// gives the bare surface nothing it gives none to the relief of an image or of a coat that leans towards it either. (All the light lets it
+// shine there where nothing is in its way along the face; until rays are asked for that, nothing is nearer to it than everything.)
 TEST(LitGpu, ALampBehindASurfaceGivesItsReliefNothing) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
