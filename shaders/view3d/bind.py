@@ -37,8 +37,12 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+written: set[Path] = set()
+
+
 def put(path: Path, text: str) -> None:
     """Only what changed, or a build would compile every module again for a change to one."""
+    written.add(path)
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 
@@ -514,4 +518,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 
 
 if __name__ == "__main__":
-    generate(*map(Path, sys.argv[1:]))
+    old, out, named = map(Path, sys.argv[1:])
+    generate(old, out)
+    if more := written - set(map(Path, named.read_text().splitlines())):  # the build doesn't know that these change
+        sys.exit("shaders/view3d/CMakeLists.txt names no " + ", ".join(sorted(str(p.relative_to(out)) for p in more)))

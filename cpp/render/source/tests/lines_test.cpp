@@ -1885,7 +1885,7 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   EXPECT_LT(most, 12);
 }
 
-Shot in_mist(U steps = 1) {
+Shot in_mist(U steps) {
   Shot s = crossing(true, steps);
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
@@ -1893,7 +1893,7 @@ Shot in_mist(U steps = 1) {
   for (U k = 0; k < s.strands.size(); k += 2) s.strands[k].light = false, s.strands[k].colour = {.9, .7, .2};
   return s;
 }
-TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(), "mist").mean, 6); }
+TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(1), "mist").mean, 6); }
 
 TEST_F(LinesOnTheGpu, InMovingMist) {
   const Shot s = in_mist(8);
@@ -1910,7 +1910,7 @@ TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
   PLD_GPU_OPEN(filled, fills.on(gpu::testkit::options()));
   Shot glows = among_cards(true, 8);
   glows.bloom = .3;
-  const Shot mist = in_mist(), moving = in_mist(8);
+  const Shot mist = in_mist(1), moving = in_mist(8);
   for (const auto& [name, shot, views] : {std::tuple<const char*, const Shot*, bool>{"two views", &glows, true}, {"eight steps", &glows, false}, {"in mist", &mist, false}, {"moving in mist", &moving, true}}) {
     const gpu::FillsJudged j = fills.judge([&] {
       std::vector<std::uint8_t> out;
