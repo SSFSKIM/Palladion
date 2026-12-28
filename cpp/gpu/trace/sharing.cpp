@@ -2,7 +2,6 @@
 #include "sharing.h"
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <vector>
 
@@ -46,45 +45,49 @@ SharingVerdict judgeSharing(const detail::Placed& r, const std::function<uint64_
     }
     std::sort(spans.begin(), spans.end(), [](const Span& a, const Span& b) { return a.buffer != b.buffer ? a.buffer < b.buffer : a.begin < b.begin; });
 
-    // What stands before each pass, and which encoder it is in: on Metal a dependency reaches its own encoder alone.
-    std::vector<std::vector<Barrier>> before;
-    std::vector<uint32_t> encoder;
+    // The passes before which a dependency stands, in their order: by whether it is one within an encoder, whether it waits for what
+    // was written too, the stage it waits for and the one that waits. Not the answers for every two passes: a frame of the views has
+    // thousands, so that those are gigabytes.
+    std::vector<std::vector<uint32_t>> stands;
+    const auto among = [](bool within, bool wrote, uint32_t from, uint32_t to) {
+        return ((within * 2u + wrote) * 32 + uint32_t(std::countr_zero(from))) * 32 + uint32_t(std::countr_zero(to));
+    };
+    std::vector<uint32_t> encoder, begins;  // each pass's encoder, and the first pass of that
     const auto lower = [&] {
         const std::vector<detail::Seed> none(g.slots.size());
+        stands.resize(4 * 32 * 32);
         uint32_t at = 0;
         for (uint32_t p = 0; p < g.passes.size(); ++p) {
             std::vector<Command> out;
             detail::lowerPass(out, r.derived, p, r.sync, r.mutation, none);
-            before.emplace_back();
             for (const Command& c : out) {
                 if (c.kind == Command::BeginEncoder) ++at;
-                if (c.kind == Command::Barrier) before.back().push_back(c.barrier);
+                if (c.kind != Command::Barrier) continue;
+                const Barrier& x = c.barrier;
+                for (uint32_t from = x.dep.srcStages; from; from &= from - 1)
+                    for (uint32_t to = x.dep.dstStages; to; to &= to - 1)
+                        for (const bool wrote : {false, true}) {
+                            if (wrote && !(x.dep.srcAccess & detail::kAccWrites)) continue;
+                            auto& list = stands[among(!vulkan && x.kind == Barrier::Encoder, wrote, from, to)];
+                            if (list.empty() || list.back() != p) list.push_back(p);
+                        }
             }
+            begins.push_back(p && encoder.back() == at ? begins.back() : p);
             encoder.push_back(at);
         }
     };
-    // Which stages of a pass wait for stage `from` of an earlier one, for what that wrote or for what it read: by the dependencies
-    // that stand after the earlier up to before the later, on Metal those in the later's encoder, of the kind that reaches it from
-    // where the earlier is. Many pairs of slots ask the same of the same two passes, so all of a pass's answers are worked out
-    // once, each from the one for the pass before.
-    using Reach = std::array<uint32_t, 32>;  // by the bit of `from`
-    std::vector<std::vector<std::array<Reach, 2>>> reached(g.passes.size());  // by the earlier, the later, and whether it wrote
+    // Which stages of a pass wait for stage `from` of an earlier one: by the dependencies that stand after the earlier up to before
+    // the later, on Metal, where one reaches its own encoder alone, those in the later's, of the kind that reaches it from where the
+    // earlier is.
     const auto waits = [&](const PassUse& a, const PassUse& b, uint32_t from) {
-        auto& row = reached[a.pass];
-        if (row.empty()) {
-            row.resize(g.passes.size());
-            std::array<std::array<Reach, 2>, 2> sum{};  // by whether the dependency is one within an encoder
-            for (uint32_t p = a.pass + 1; p < g.passes.size(); ++p) {
-                if (!vulkan && encoder[p] != encoder[p - 1]) sum = {};
-                for (const Barrier& x : before[p])
-                    for (uint32_t s = x.dep.srcStages; s; s &= s - 1)
-                        for (const uint32_t wrote : {0u, 1u})
-                            if (!wrote || (x.dep.srcAccess & detail::kAccWrites))
-                                sum[!vulkan && x.kind == Barrier::Encoder][wrote][std::countr_zero(s)] |= x.dep.dstStages;
-                row[p] = sum[!vulkan && encoder[a.pass] == encoder[p]];
-            }
+        const uint32_t first = vulkan ? a.pass + 1 : std::max(a.pass + 1, begins[b.pass]);
+        uint32_t met = 0;
+        for (uint32_t to = b.stages; to; to &= to - 1) {
+            const auto& list = stands[among(!vulkan && encoder[a.pass] == encoder[b.pass], a.writes, from, to)];
+            const auto next = std::ranges::lower_bound(list, first);
+            if (next != list.end() && *next <= b.pass) met |= to & -to;
         }
-        return row[b.pass][a.writes][std::countr_zero(from)];
+        return met;
     };
     const auto name = [&](uint32_t s) { return "slot " + std::to_string(s) + " (key " + std::to_string(g.slots[s].key) + ")"; };
 
@@ -104,7 +107,7 @@ SharingVerdict judgeSharing(const detail::Placed& r, const std::function<uint64_
                 v.fault = both + ", and the later, a texture, does not begin in its first pass's dependency";
                 return v;
             }
-            if (before.empty()) lower();
+            if (stands.empty()) lower();
             for (const PassUse& x : uses[a])
                 for (const PassUse& y : uses[b]) {
                     if (!x.writes && !y.writes) continue;
