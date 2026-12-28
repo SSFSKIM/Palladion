@@ -776,19 +776,20 @@ class Rests:
         """The pose with which its parts are where `contacts` have them. `bears`: joints that stay where the pose has them, and by how much."""
         s, gone = self.skeleton, (Moves.said(posed) + own).at
         long, legs = self._legs_there()
-        carry = {j for c in contacts for j in _up_from(s, c.joint)}
         spine = [j for j in s.order if j != s.root and j not in s.limbs() and any(j in _up_from(s, c.joint)[1:] for c in contacts)]
         ways = [_Way("lean", None, LEANS * long ** 2)] if legs else []
         ways += [_Way("turn", s.root, TURNS * long ** 2), *(_Way("turn", j, (BENDS if j in s.carriers else NODS) * long ** 2) for j in spine),
                  _Way("across", None, SHIFTS if legs else 1.0), _Way("up", None, RISES if legs else 1.0)]
-        does, said, was, lay, stood, about, start, kept = [0.0] * len(ways), dict(posed), [], [], {}, None, None, {}
-        above = [j for j in s.chains[s.back] if j not in carry and j not in s.carriers and j != s.root] if s.back and legs else []
+        does, said, was, lay, stood, about, start = [0.0] * len(ways), dict(posed), [], [], {}, None, None
+        above = [j for j in s.chains[s.back] if j not in s.carriers and j != s.root and not all(j in _up_from(s, c.joint) for c in contacts if c.lies)] if s.back and legs else []
         drawn = lambda pairs: [(j, skin) for j, on in pairs if (skin := self._skin(on, or_none=True)) is not None]  # noqa: E731
         head = drawn([(above[0], above[-1])] if above else [])
-        arms = [them for a, b, c in (self._arms_near(contacts) if legs else ()) if (them := drawn([(a, b), (b, c)]))]
-        off = ([*arms, head] if head else arms) if any(c.body is None for c in contacts) else []
+        off, kept = [], []  # for each face of a thing: which contacts are on it, what is to keep off it, and how far that has turned for it
+        for them in self._by_face(contacts):
+            arms = [arm for a, b, c in (self._arms_near([contacts[i] for i in them]) if legs else ()) if (arm := drawn([(a, b), (b, c)]))]
+            off.append((them, [*arms, head] if head else arms)), kept.append({})
         limbs = {n for c in contacts for p in c.skin.patches if not isinstance(p.on, str) for n in self._moved_by[p.on][0]} & s.limbs()
-        limbs |= {n for them in arms for j, _ in them for n in s._down(j)} & s.limbs()
+        limbs |= {n for _, those in off for them in those for j, _ in them for n in s._down(j)} & s.limbs()
 
         told = [(hip, foot, self._said[foot, "reach"], CARRIES * sum(math.hypot(*s.bone(j)) for j in (knee, foot))) for hip, knee, foot in legs if (foot, "reach") in self._said]
 
@@ -799,17 +800,29 @@ class Rests:
                 much = X.maximum(much, c.much)
             return much
 
-        def keeps_off(those, placed, by=()) -> dict:
+        def free(joint: str):
+            """By how much a joint of the back that hangs from what rests on something isn't held by a contact of its own."""
+            much = None
+            for c in contacts if joint in above else ():
+                if c.lies and joint in _up_from(s, c.joint):
+                    much = c.much if much is None else X.maximum(much, c.much)
+            return 1.0 if much is None else 1.0 - much
+
+        def keeps_off(placed, by=()) -> dict:
             """Turns arms and the head out of the way, and gives the joints as they then are."""
-            placed, c = dict(placed), next((c for c in contacts if c.body is None), None)
-            for them in those:
-                turns = self._clears(them, c, placed, kept, lambda at, on=them[0][0]: sum((self._comes(w, on, c.face, at, placed, about) * v for w, v in zip(ways, by)), 0.0))
-                for j, turn in turns.items():
-                    x, y, _ = placed[j]
-                    for n in s._down(j):
-                        p = placed[n]
-                        placed[n] = Placed(*_about((p.x, p.y), (x, y), turn), p.turn + turn)
-                    kept[j], said[j, "turn"] = kept.get(j, 0.0) + turn, said.get((j, "turn"), 0.0) + s.side[j] * turn
+            placed = dict(placed)
+            for (on, those), had in zip(off, kept):
+                c = contacts[on[0]]
+                for i in on[1:]:
+                    c = c._replace(much=X.maximum(c.much, contacts[i].much))
+                for them in those:
+                    turns = self._clears(them, c, placed, had, lambda at, on=them[0][0]: sum((self._comes(w, on, c.face, at, placed, about) * v for w, v in zip(ways, by)), 0.0), free)
+                    for j, turn in turns.items():
+                        x, y, _ = placed[j]
+                        for n in s._down(j):
+                            p = placed[n]
+                            placed[n] = Placed(*_about((p.x, p.y), (x, y), turn), p.turn + turn)
+                        had[j], said[j, "turn"] = had.get(j, 0.0) + turn, said.get((j, "turn"), 0.0) + s.side[j] * turn
             return placed
 
         def brings(placed) -> list:
@@ -850,7 +863,7 @@ class Rests:
                 start = placed[s.root]
                 about = self._between_feet(legs) if legs else start[:2]
             elif step < STEPS - 1:  # an arm that goes out of the way takes with it what lies there of the shoulder
-                placed = keeps_off(off, placed)
+                placed = keeps_off(placed)
             contacts = self._meet(contacts, placed, gone, step == 0)
             by = brings(placed)
             if step == 0 and shoves:
@@ -866,10 +879,10 @@ class Rests:
                 contacts = [c._replace(much=c.much * stays[c.of]) for c in contacts]
                 by = brings(placed)
             if step == STEPS - 1:
-                there = keeps_off(off, placed, by)
-                keeps_off(off, there, by := brings(there))
+                there = keeps_off(placed, by)
+                keeps_off(there, by := brings(there))
             does = [a + b for a, b in zip(does, by)]
-            turns, x, y, bent = 0.0, 0.0, 0.0, 0.0
+            turns, x, y, bent, nods = 0.0, 0.0, 0.0, 0.0, {}
             for w, v in zip(ways, does):
                 if w.kind == "lean":
                     c, k, dx, dy = X.cos(v), X.sin(v), start.x - about[0], start.y - about[1]
@@ -881,8 +894,11 @@ class Rests:
                 elif w.joint == s.root:
                     turns = turns + v
                 else:
-                    bent, said[w.joint, "turn"] = bent + v, posed.get((w.joint, "turn"), 0.0) + v
-            said |= {(j, "turn"): posed.get((j, "turn"), 0.0) + s.side[j] * kept.get(j, 0.0) - RIGHTS / len(above) * (turns + bent) for j in above}
+                    bent, nods[w.joint] = bent + v, v
+            said |= {(j, "turn"): posed.get((j, "turn"), 0.0) + v for j, v in nods.items()}
+            for j in above:
+                away = [had[j] for had in kept if j in had]
+                said[j, "turn"] = posed.get((j, "turn"), 0.0) + s.side[j] * sum(away[1:], away[0] if away else 0.0) - free(j) * RIGHTS / len(above) * (turns + bent) + nods.get(j, 0.0)
             said |= {(s.root, what): posed.get((s.root, what), 0.0) + v for what, v in (("turn", turns), ("x", x), ("y", y))}
         return said
 
@@ -899,6 +915,18 @@ class Rests:
                 self._shoves[on] = shoved(on.of, self._faces[name, on].way)
             self._shoves[on].by(self, name, most * self._size(), them[0][0].much * self._said[name, "moves"].node.read("value", 0))
 
+    def _by_face(self, contacts: Sequence[_Contact]) -> list[list[int]]:
+        """Which of the contacts are on one face, for each face of a thing."""
+        them: list[tuple[Straight, list[int]]] = []
+        for i, c in enumerate(contacts):
+            if c.body is None:
+                f = self._faces[c.of]
+                on = next((on for g, on in them if g.of is f.of and np.allclose(now([g.a, g.b], "a side"), now([f.a, f.b], "a side"))), None)
+                if on is None:
+                    them.append((f, on := []))
+                on.append(i)
+        return [on for _, on in them]
+
     def _arms_near(self, contacts: Sequence[_Contact]) -> list[tuple]:
         """The arms that can come to what the body leans on: of a figure that faces us those on that side."""
         s, side = self.skeleton, contacts[0].toward
@@ -908,10 +936,10 @@ class Rests:
             return []
         return [arm for arm in arms if s.profile or side * (s.rest[arm[0]][0] - s.rest[s.root][0]) > 0]
 
-    def _clears(self, them: Sequence[tuple[str, Skin]], contact: _Contact, placed: Mapping[str, Placed], kept: Mapping, more: Callable) -> dict:
+    def _clears(self, them: Sequence[tuple[str, Skin]], contact: _Contact, placed: Mapping[str, Placed], kept: Mapping, more: Callable, free: Callable = lambda joint: 1.0) -> dict:
         """How far a head turns on its neck, or an arm at its shoulder and then at its elbow, for that not to go into what the body leans on, whose face goes on past the part.
         `them`: joints, one beyond the other, and the skin of what each is to keep off; `kept`: how far they have turned for it already as they are `placed`, for this gives how much more;
-        `more(place)`: how much deeper a place there comes by what the body has yet to do."""
+        `more(place)`: how much deeper a place there comes by what the body has yet to do; `free(joint)`: by how much it is its to turn."""
         (nx, ny), out, went = contact.face.out, {}, []
 
         def goes(x, y, by):
@@ -920,23 +948,23 @@ class Rests:
             return x, y
 
         for joint, skin in them:
-            (x, y), had, free, soft = goes(*placed[joint][:2], went), kept.get(joint, 0.0), None, .04 * skin.size
+            (x, y), had, may, soft = goes(*placed[joint][:2], went), kept.get(joint, 0.0), None, .04 * skin.size
             places, high = [goes(*p, went) for p in self._skin_at(skin, placed)], contact.face.depth((x, y)) + more((x, y))
             for turn in (-had, 0.0):  # as if it had not turned, for how deep it may be; and then from where it is, for a round thing has turned another side to the face
-                if free is not None and joint not in kept:
+                if may is not None and joint not in kept:
                     turn = goes_on
                 deep, at = _deepest(places if isinstance(turn, float) and not turn else [goes(*p, [((x, y), turn)]) for p in places], skin.size, contact.face)
                 deep = deep + more(at)
-                if free is None:
+                if may is None:
                     near = X.maximum(deep + soft, 0.0)
-                    free = deep - X.where(deep < soft, near * near / (4 * soft), deep)
+                    may = deep - X.where(deep < soft, near * near / (4 * soft), deep)
                     if joint in kept:
                         continue
                 into, aside = deep - high, (at[0] - x) * ny - (at[1] - y) * nx  # from the joint towards the face, and to the left of that
                 long = X.sqrt(into * into + aside * aside + 1e-12)
-                to = X.arccos(X.clip((free - high) / long, -1.0, 1.0)) - X.arccos(X.clip(into / long, -1.0, 1.0))
+                to = X.arccos(X.clip((may - high) / long, -1.0, 1.0)) - X.arccos(X.clip(into / long, -1.0, 1.0))
                 goes_on = turn + X.where(aside < 0, -to, to)
-            out[joint] = _ease(2.0 * contact.much) * self._hangs_free(joint) * (had + goes_on) - had
+            out[joint] = _ease(2.0 * contact.much) * self._hangs_free(joint) * free(joint) * (had + goes_on) - had
             went.append(((x, y), out[joint]))
         return out
 

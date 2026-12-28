@@ -332,6 +332,23 @@ def test_he_who_pushes_keeps_his_lean(pld_ir, tmp_path) -> None:  # noqa: F811
     assert np.ptp(apart[7:]) < 1e-4  # from where he has come to it
 
 
+@pytest.mark.parametrize("first", (True, False))
+def test_a_head_that_lay_on_a_thing_keeps_off_it_when_only_the_back_does(first) -> None:
+    """The poses that come after leave its neck bent towards the wall, and its own contact has gone."""
+    g, w = side(), P.Rectangle(width=2, height=6).move_to((-1.85, 2.5, 0))
+    before = lambda: g.set_pose({"head": {"turn": .5, "against": w}})  # noqa: E731
+    if first:
+        before()
+    g.set_pose({"back": {"against": w}, "neck": .9})
+    if not first:
+        before()
+    g.set_pose({"head": {"turn": .2, "against": None}})
+    assert abs(min(drawn(g, "back")[:, 0]) + .85) < 2 * PIXEL and min(drawn(g, "head")[:, 0]) > -.85 - PIXEL
+    alone = side()
+    alone.set_pose({"back": {"against": w}, "neck": .9, "head": .2})
+    assert np.abs(drawn(g, "back", "head", "leg") - drawn(alone, "back", "head", "leg")).max() < PIXEL
+
+
 @pytest.mark.parametrize("turn", (0.0, .5, 1.05, 1.57, -.8))
 def test_a_cheek_lies_on_a_wall_by_the_side_of_the_head_that_is_seen(turn) -> None:
     g = P.Rig(joints={"hips": (0, 1.9), "chest": (0, 2.8), "neck": (0, 3.25), "head": (0, 3.8), "hip": (.2, 1.8), "knee": (.24, 1.0), "foot": (.22, .12)},
