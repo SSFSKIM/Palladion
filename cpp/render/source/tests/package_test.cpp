@@ -1799,17 +1799,28 @@ TEST_F(PackageTest, AViewsEdgesAreJudgedByTheFramesExposure) {
 
 // Without a lamp a moving frame's one view is a part of the node that looks things up in it, which draws no copies and lays nothing transparent over
 // what a solid thing leaves free. A frame with either has the view by itself.
-TEST_F(PackageTest, AnUnlitFrameWithSomethingTransparentHasItsOneViewByItself) {
+TEST_F(PackageTest, AnUnlitFrameWithCopiesOrSomethingTransparentHasItsOneViewByItself) {
   using eval::test::constant;
   using P = schema::PropertyId;
-  for (const bool clear : {false, true}) {
-    eval::test::Package p;
+  enum What { Solid, Clear, Copied };
+  for (const What what : {Solid, Clear, Copied}) {
+    eval::test::Rows p;
     p.t().root = p.frames(8);
     p.camera();
-    const auto n = p.mesh(0);
+    std::uint32_t above = 0;
+    if (what == Copied) {
+      const auto table = p.table(3);
+      p.formula(table, "centres", {p.b.param(0), p.b.time(), p.b.constant(0)}, eval::test::Kind::Place);
+      schema::CopiesT c;
+      c.table = table, c.place = 0;
+      schema::NodeKindUnion kind;
+      kind.Set(std::move(c));
+      above = p.add(std::move(kind), 0, "Copies");
+    }
+    const auto n = p.mesh(above);
     p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::DisplayReferred;
-    p.tween(n, P::Translation, p.t().root, constant({0, 0, 0}), constant({1, 0, 0}));
-    if (clear) p.base(n, P::Opacity, constant({.5}));
+    if (what != Copied) p.tween(n, P::Translation, p.t().root, constant({0, 0, 0}), constant({1, 0, 0}));
+    if (what == Clear) p.base(n, P::Opacity, constant({.5}));
     auto package = eval::test::build(p);
     ASSERT_TRUE(package);
     ir::Diagnostics diag;
@@ -1819,7 +1830,7 @@ TEST_F(PackageTest, AnUnlitFrameWithSomethingTransparentHasItsOneViewByItself) {
     ASSERT_TRUE(frame[0]->graph);
     std::set<std::string> kinds;
     for (const graph::Node& node : frame[0]->graph->nodes()) kinds.insert(node.kind->id);
-    EXPECT_TRUE(kinds.contains(clear ? "engine.shutter.lookup" : "engine.shutter"));
+    EXPECT_TRUE(kinds.contains(what == Solid ? "engine.shutter" : "engine.shutter.lookup")) << int(what);
   }
 }
 
