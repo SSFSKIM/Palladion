@@ -3,7 +3,7 @@ pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve
 pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/soft.cpp src/field.cpp src/form.cpp src/edge.cpp src/layer_view.cpp src/layer_stack.cpp src/plane_draw.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
-pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/resident_pictures.cpp src/drawn_layers.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
+pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/resident_pictures.cpp src/drawn_layers.cpp src/drawn_soft.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/layers_test.cpp tests/image_test.cpp tests/rest_test.cpp tests/form_test.cpp tests/edge_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp tests/plane_draw_test.cpp
   DEPS pld_coverage2d_frame pld_motion_composite)
 # Layers in the world drawn plainly, for whoever judges the passes that draw them.
@@ -16,7 +16,7 @@ target_include_directories(pld_coverage2d_world_reference_test PRIVATE "${CMAKE_
 pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
 target_include_directories(pld_coverage2d_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
 # The node: engine.overlay2d's group coverage2d.
-pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/stack.cpp src/layer.cpp src/drawn_cards.cpp src/frame_parts.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders
+pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/front_cost.cpp src/stack.cpp src/layer.cpp src/drawn_cards.cpp src/frame_parts.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders
   PUBLIC_DEPS pld_coverage2d_frame pld_graph pld_gpu pld_motion_composite)
 set(PLD_OVERLAY2D_PRODUCTION ${PLD_OVERLAY2D_PRODUCTION} pld_coverage2d_node CACHE INTERNAL "")
 pld_test(pld_coverage2d_node_test SOURCES tests/node_test.cpp
@@ -35,6 +35,10 @@ set_target_properties(pld-n5-compose-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 add_executable(pld-n5-layer-make tests/layer_make.cpp)
 target_link_libraries(pld-n5-layer-make PRIVATE pld_coverage2d_node pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
 set_target_properties(pld-n5-layer-make PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What a film's kept parts hold, against what the host takes them to need.
+add_executable(pld-n5-layer-holds tests/layer_holds.cpp)
+target_link_libraries(pld-n5-layer-holds PRIVATE pld_coverage2d_node pld_scene)
+set_target_properties(pld-n5-layer-holds PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # The layers that change, by one node (engine.layers2d), timed.
 add_executable(pld-n5-layers-times tests/layers_times.cpp)
 target_link_libraries(pld-n5-layers-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)

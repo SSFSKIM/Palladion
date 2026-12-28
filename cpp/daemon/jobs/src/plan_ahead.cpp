@@ -47,7 +47,7 @@ class PlanAhead::Describing {
  public:
   Describing(std::uint32_t of, std::shared_ptr<const scene::OpenedScene> opened, const source::Blur& blur)
       : package(of), scene(std::move(opened)), worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20}),
-        proves(blur.only_3d && !scene->draws_3d() ? eval::Shutter{} : blur.shutter) {}
+        proves(blur.only_3d && !scene->shows_3d() ? eval::Shutter{} : blur.shutter) {}
   const std::uint32_t package;
   const std::shared_ptr<const scene::OpenedScene> scene;
   source::Describer worker;
@@ -116,9 +116,11 @@ PlanAhead::PlanAhead(With with)
     const auto part = std::uint32_t(parts_.size());
     // These frames, and those they may be made from.
     const auto shows = [&](std::uint32_t package, std::int64_t from, std::int64_t count) {
-      const std::int64_t reach = with_.blur.beside ? graph::kRecordOffsets.back() : 0;
-      const std::int64_t first = std::max<std::int64_t>(0, from - reach);
-      const std::int64_t end = std::min(with_.packages[package].facts.frames, from + count + reach);
+      const PackageFacts& facts = with_.packages[package].facts;
+      std::int64_t first = from, end = from + count;
+      for (std::int64_t f = from; with_.blur.beside && f < from + count; ++f)
+        for (const std::int64_t at : graph::frames_beside(f, facts.frames, facts.jumps))
+          if (at != graph::kNoFrame) first = std::min(first, at), end = std::max(end, at + 1);
       if (!stretches_.empty())
         if (Stretch& s = stretches_.back(); s.part == part && s.package == package && first >= s.first && first <= s.first + s.count)
           return void(s.count = std::max(s.count, end - s.first));

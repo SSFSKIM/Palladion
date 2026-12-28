@@ -1,9 +1,10 @@
-"""`ShaderEffect`, `ShaderMaterial`, `ShaderPaint` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
+"""`ShaderEffect`, `ShaderMaterial`, `ShaderMatter`, `ShaderPaint` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
 of a Slang type's `Params`. A field that holds numbers is a tracker over a node of its own (`core/shaders.py`), one for each
 row of a matrix, so whatever moves a tracker moves it. Pictures, textures and samplers hold for the whole film."""
 
 from __future__ import annotations
 
+import functools
 import inspect
 import os
 import re
@@ -12,10 +13,10 @@ from pathlib import Path
 
 import numpy as np
 
-from palladion.core import Light, Shader, ShaderValue
+from palladion.core import Inside, Light, Shader, ShaderValue
 from palladion.core.fields import PAST, Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
-from palladion.expr import Expr, _internal, call_site, where
+from palladion.expr import Expr, _internal, call_site, time, where
 from palladion.field import Field, for_shader
 from palladion.ir import schema_fb as fb
 from palladion.mobject import at_line
@@ -23,9 +24,10 @@ from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.paint.gradients import Paint
+from palladion.paint.videos import VideoPaint
 from palladion.theme.colors import Color, LiveColor, color
 
-from . import source
+from . import formula, source
 
 
 class ShaderSampler:
@@ -101,14 +103,19 @@ def _field_names(cls: str, file, type_name: str, values, given: dict) -> set:
     return set()
 
 
-def _reads_texture(made, type_name: str, name: str) -> bool:
-    """Whether `Params` declares the field as a Tex2D: of an array with two sides that is a table of one number a texel, and
-    else it is the rows of an array or of a matrix."""
+def _params(made, type_name: str) -> list[str]:
+    """What stands in the type's `Params`, without comments, in the file that has it."""
     for _, text in made:
         text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
         if (of := _inside(rf"\bstruct\s+{type_name}\b[^{{;]*{{", text)) and (params := _inside(r"\bstruct\s+Params\b[^{;]*{", of)):
-            return re.search(rf"\bTex2D\s+(?:\w+\s*,\s*)*{name}\s*[;,=]", params) is not None
-    return False
+            return [params]
+    return []
+
+
+def _reads_texture(made, type_name: str, name: str) -> bool:
+    """Whether `Params` declares the field as a Tex2D: of an array with two sides that is a table of one number a texel, and
+    else it is the rows of an array or of a matrix."""
+    return any(re.search(rf"\bTex2D\s+(?:\w+\s*,\s*)*{name}\s*[;,=]", params) for params in _params(made, type_name))
 
 
 def _table(values: np.ndarray) -> FieldColumn:
@@ -170,22 +177,25 @@ class _Shader(Mobject):
     name, and `grade.scale = 2` sets one: what is left to the object is to be called (`grade.copy()`, `_Act`). The engine's own
     lines, which ask any object for its `visible` or its `color`, get the object's."""
 
-    def __init__(self, file, type_name: str, values, fields: dict, *, key, **core):
+    def __init__(self, file, type_name: str, values, fields: dict, *, key, clock: bool = False, **core):
+        """`clock`: a type that looks at `seconds` is given the time of what it is used for."""
         cls = type(self).__name__
         if not isinstance(type_name, str) or not type_name.isidentifier():
             raise TypeError(f"{cls}: the second argument is the name of a type of the Slang file, not {type_name!r}")
         for name in fields.keys() & (values or {}).keys():
             raise ValueError(f"{cls}: {name!r} is given twice, in values= and by its name")
-        fields = {**(values or {}), **fields}
+        fields = dict(sorted({**(values or {}), **fields}.items()))  # so that the order in which they are written changes nothing
         site = call_site()[0]
         made = file if isinstance(file, tuple) else source.closure(source.found(file, f"{cls}'s first argument", site))  # or the texts themselves, of our own
-        kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
+        kinds, rows, reads, textures, samplers, formulas, moved = {}, {}, {}, {}, {}, {}, []
         for name, value in fields.items():
             what = f"{cls}({name}=...)"
             if isinstance(value, ShaderField):
                 reads[name], textures[name] = value, value.column
             elif isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
+            elif isinstance(value, VideoPaint):
+                textures[name] = value.shown() if value.playing.file.plate is None else value.pixels
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
                 textures[name] = source.pixels(source.found(value, what, site), what)
             elif isinstance(value, np.ndarray) and (value.ndim == 3 or value.ndim == 2 and _reads_texture(made, type_name, name)):
@@ -198,17 +208,25 @@ class _Shader(Mobject):
             elif isinstance(value, ShaderSampler):
                 samplers[name] = value._core
             elif isinstance(value, _Shader):
-                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a paint is for a shape' if isinstance(value, ShaderPaint) else 'a material is what a surface is made of'}"
+                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a paint is for a shape' if isinstance(value, ShaderPaint) else 'a matter is what a body is made of' if isinstance(value, ShaderMatter) else 'a material is what a surface is made of'}"
                                 "; what a shader reads is a ShaderTexture")
             elif name == "lamps" and any(isinstance(getattr(n, "node", n), Light) or hasattr(getattr(n, "node", None), "_palladion_lamp") for n in (value if isinstance(value, (list, tuple)) else [value])):
                 raise TypeError(f"{what}: {type_name} declares a field `lamps` of its own, so this is that field's value and no lamp. For the lamps "
                                 "that it is told of give the field in values={'lamps': ...}: beside it lamps= is the engine's word; or rename the field")
+            elif callable(value) and not isinstance(value, (type, Mobject, Expr, _Act)):
+                formulas[name] = formula.traced(value, what, formula.declared(_params(made, type_name), name))
+                moved += [_Row(f"{name}.given", k, (v,)).node for k, v in enumerate(formulas[name].given)]
+            elif value is None and formula.declared(_params(made, type_name), name):
+                formulas[name] = None  # not given: `p.way.given` is false
             else:
                 kinds[name], given = _rows(value, what)
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
-        super().__init__(Shader(made, type_name, *(r.node for of in rows.values() for r in of), textures=textures,
-                                samplers=samplers, key=key, type_name=cls, label=type_name, **core))
-        self.__dict__.update(_kinds=kinds, _reads=reads, _field_names=frozenset(fields), fields=rows)
+        given = [*(r.node for of in rows.values() for r in of), *moved]
+        if clock and any(re.search(r"\bseconds\b", re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)) for _, text in made):
+            given.append(_Row("at.seconds", 0, (time(),)).node)  # package.fbs, BakedShader.fields
+        super().__init__(Shader(made, type_name, *given, textures=textures,
+                                samplers=samplers, formulas={k: (f.takes, f.outputs) for k, f in formulas.items() if f is not None}, key=key, type_name=cls, label=type_name, **core))
+        self.__dict__.update(_kinds=kinds, _reads=reads, _formulas=tuple(formulas), _field_names=frozenset(fields), fields=rows)
         self.node._from = self  # of a surface's node, the material an author gave it
 
     # The reach of an effect: the node's own value (`tracker.py`).
@@ -229,6 +247,7 @@ class _Shader(Mobject):
         if name not in self.fields:
             held = name in self.node.textures or name in self.node.samplers
             raise AttributeError(f"{self!r} has no field {name!r} of numbers" + (
+                ": it is a function, which your script has and may call itself" if name in self._formulas else
                 ": it is a texture or a sampler, which the shader alone reads" if held else
                 f"; it was given {', '.join(self.fields) or 'none'}"), name=name, obj=self)
         got = [r.get_value() for r in self.fields[name]]
@@ -273,6 +292,9 @@ class _Shader(Mobject):
     def _set_field(self, name: str, value) -> None:
         what = f"set({name}=...)"
         if name not in self.fields:
+            if name in self._formulas:
+                raise ValueError(f"{what}: a function holds for the whole film. Let it go by what moves, a ValueTracker's `get_value()` or another "
+                                 "field's value, and move that")
             if name in self.node.textures or name in self.node.samplers:
                 raise ValueError(f"{what}: a texture and a sampler hold for the whole film; give them where the "
                                  f"{type(self).__name__} is made, and mix two textures in the shader by a number")
@@ -412,7 +434,8 @@ class ShaderEffect(_Shader):
 
     Each field of the type's `Params` is given by its name, also where that is a word of the engine's own, such as `reach`: the field goes
     first, and the engine's word is meant only where the field is given in `values={"reach": 2}`. A field takes a number, a colour, a vector
-    (up to 4 numbers), an array of numbers (a list), a matrix or an array of vectors (a list of its rows), a picture (its path, or a height x
+    (up to 4 numbers), an array of numbers (a list), a matrix or an array of vectors (a list of its rows), a function
+    (`way=lambda x, y, t: ...`, which the shader asks as a Formula3), a picture (its path, or a height x
     width x 4 array of uint8), a table of numbers (an array of floats, height x width x 1 to 4), a `ShaderTexture`, a `ShaderSampler`, or a
     `Field` or one column of it, `gas["heat"]`, for a `Field2<float>` or the like.
     `grade.amount` reads one as it changes, for another object's expression, and so does `grade.value("amount")`; one that holds numbers can
@@ -477,8 +500,14 @@ class ShaderMaterial(_Shader):
     many may share it: a field that moves then moves on all of them, and one that should go its own way takes a `copy()`. The
     fields are given and animated as a `ShaderEffect`'s.
 
-    It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
-    one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
+    A numerical field follows each instant at which the surface is shaded, including during a blurred frame.
+    Texture contents and a copy's own per-row look still hold for the frame. For a choice tied to a texture,
+    use `P.at_opening(value)`; for a moving mark, prefer the receiver's own coordinates where possible.
+    A shortcut which shades one or two views cannot show a continuous streak of paint sliding on a still surface.
+
+    It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. The light that it throws onto
+    its neighbours is asked of it as the package is built. A `color=` beside it is that light's one colour where it has no answer
+    (over a clip's pictures); left out, that is the mean of the material's colours.
     The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
     `opacity` below 1. One whose material can let light through throws no shadow.
 
@@ -502,13 +531,172 @@ class ShaderMaterial(_Shader):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
         super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
         # Whether it reads the surface's own `color=` (MaterialPoint.base), which then stays the surface's to say.
-        self.__dict__.setdefault("_own", _reads_base([text for _, text in self.node.source], type_name))
+        self.__dict__.setdefault("_own", reads_of_its_point(self, "base"))
 
     @property
     def _bounces(self) -> list[tuple]:
         """The colours, sRGB, whose mean the light that it throws back has; none: the surface's own."""
         given = [self.fields[name][0].node.base("value")[:3] for name, kind in self._kinds.items() if kind == "colour"]
         return [c for c in given if not any(isinstance(v, Expr) for v in c)]
+
+
+class ShaderMatter(_Shader):
+    """What a body is made of inside, by a shader of your own: `type_name`, an IMatter of the Slang file `file`, which is found from
+    the script's directory. It is told a place in the body, in metres from its middle, how wide what is asked for there is, how deep
+    it lies below the skin and the time, and says the colour there; and where you like how far light goes in it (`way`) and the
+    light that it sends itself.
+
+        rust = P.ShaderMatter("rust.slang", "Rust", deep=.03, iron="#8d9299", rust="#8a4a26")
+        scene.play(rust.animate.set(deep=.2))
+
+    Its numerical fields follow the shading instant, with the same exceptions as a `ShaderMaterial`'s.
+    It belongs to the body and not to its skin: rock keeps its layers when it is moved, turned or bent. The fields are given and
+    animated as a `ShaderEffect`'s, and what many bodies share is one thing.
+
+    As a solid's `inside=` it shows where the solid is cut open. As its `material=` the solid is carved out of it: its skin, too, has the
+    colour that the matter has there, at a depth of 0. How it shines, `roughness=` and `metalness=`, belongs to the skin in both. What is
+    drawn is opaque yet: one that says a `way` is refused by name.
+
+    `finest` is for one that light goes through: the shortest way, in metres, on which what it says changes. Nothing thinner is sure to be
+    met; left out, it is a 64th of the body's longest side."""
+
+    def __init__(self, file, type_name: str, *, finest: float | None = None, values=None, key: str | None = None, **fields):
+        cls = type(self).__name__
+        said = {k: v for k, v in {"finest": finest, "key": key}.items() if v is not None}
+        for name in _field_names(cls, file, type_name, values, said):
+            fields[name] = said[name]
+        finest, key = (None if "finest" in fields else finest), (None if "key" in fields else key)
+        if finest is not None and (isinstance(finest, (bool, Expr)) or not isinstance(finest, (int, float, np.integer, np.floating)) or not 0 < finest < float("inf")):
+            raise ValueError(f"{cls}(finest={finest!r}): a length in metres above 0, which holds for the whole film")
+        super().__init__(file, type_name, values, fields, key=key, matter=True, clock=True)
+        # Whether the colour can be the body's own (ShaderMaterial): not where each Matter of the source is made with one.
+        self.__dict__.update(_finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
+
+    _bounces = ShaderMaterial._bounces
+
+    @property
+    def finest(self):
+        """The shortest way on which it changes, in metres, or None; of a type that has a field of that name the field."""
+        return self.value("finest") if "finest" in self.fields else self._finest
+
+    def _inside(self):
+        """The node by which bodies name it as what they are made of inside, one for all of them."""
+        if (node := self.__dict__.get("_named_inside")) is None or node._from is not self:
+            node = self.__dict__["_named_inside"] = Inside(self.node, self._finest or 0.0, type_name="Inside")
+            node._from = self
+        return node
+
+    def copy(self):
+        new = super().copy()
+        new.__dict__.pop("_named_inside", None)  # it names this one
+        return new
+
+
+_MATTER = Path(__file__).with_name("matter.slang")
+
+
+def matter_by(color=None, way=None, light=None, *, finest: float | None = None, key: str | None = None) -> ShaderMatter:
+    """What a body is made of by functions of a place in it, `(x, y, z)` in metres from its middle at rest, or `(x, y, z, depth)` with how
+    deep it lies below the skin: its colour, how far light goes in it, one number or one for each channel, and the light that it sends.
+    What isn't given is as the body states it."""
+    def of_place(fn, name: str):
+        if fn is None:
+            return None
+        what = f"{name}=..."
+        if not callable(fn):
+            raise TypeError(f"{what}: a function of x, y, z, in metres of the body, not {type(fn).__name__}; what holds for the whole body is stated of the body")
+        takes = formula.arguments(fn, what, None)
+        if takes not in (3, 4):
+            raise TypeError(f"{what}: a function of x, y, z, or of x, y, z and depth, not of {takes} argument{'s' * (takes != 1)}")
+        return fn if takes == 4 else lambda x, y, z, depth: fn(x, y, z)
+
+    if color is way is light is None:
+        raise ValueError("a matter by formula has a function for its color, its way or its light")
+    of = ShaderMatter(_MATTER, "ByFormula", finest=finest, key=key, values={k: of_place(f, k) for k, f in {"color": color, "way": way, "light": light}.items()})
+    of.__dict__["_own"] = color is None
+    return of
+
+
+@functools.lru_cache(maxsize=64)  # a scene's materials are mostly of a few files
+def _said_by(text: str, type_name: str, interfaces: str) -> str:
+    """The code of a Slang text without what its other types of `interfaces` say, which `type_name` does not call."""
+    text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+    for other in reversed(list(re.finditer(rf"\bstruct\s+(\w+)\s*:\s*(?:{interfaces})\b[^{{]*", text))):
+        if other[1] != type_name:
+            depth = 0
+            for brace in re.compile("[{}]").finditer(text, other.end()):
+                depth += 1 if brace[0] == "{" else -1
+                if depth == 0:
+                    break
+            text = text[:other.start()] + (text[brace.end():] if depth == 0 and other.end() < len(text) else "")
+    return text
+
+
+def _gives_color(code: str, name: str) -> bool:
+    """Whether the statements of a Slang block, up to its end, give `name` its colour on every way through them before one returns."""
+    at, left = 0, False
+
+    def skip() -> None:
+        nonlocal at
+        while at < len(code) and code[at].isspace():
+            at += 1
+
+    def closed() -> None:  # past the parentheses that open next
+        nonlocal at
+        depth, at = 0, code.find("(", at)
+        while 0 <= at < len(code):
+            depth += {"(": 1, ")": -1}.get(code[at], 0)
+            at += 1
+            if depth == 0:
+                return
+        at = len(code)
+
+    def block(given: bool) -> bool:
+        nonlocal at
+        skip()
+        while at < len(code) and code[at] != "}":
+            given = statement(given)
+            skip()
+        at += 1
+        return given
+
+    def statement(given: bool) -> bool:
+        nonlocal at, left
+        skip()
+        if code[at:at + 1] == "{":
+            at += 1
+            return block(given)
+        word = re.compile(r"\[?\w*").match(code, at)[0]
+        if word == "if":
+            closed()
+            one = statement(given)
+            skip()
+            if not re.compile(r"else\b").match(code, at):
+                return given
+            at += 4
+            return statement(given) and one
+        if word in ("for", "while", "switch"):
+            closed()
+            statement(given)
+            return given
+        end = code.find(";", at) + 1 or len(code)
+        said, at = code[at:end], end
+        left = left or word == "return" and not given
+        return given or re.match(rf"{name}\s*\.\s*color\s*=[^=]", said) is not None
+
+    return block(False) and not left
+
+
+def _leaves_color(texts, type_name: str) -> bool:
+    """Whether the matter `type_name` of these Slang files makes a Matter that may be left without a colour: `Matter m;`, `Matter()`. The build
+    finds that out from the code (eval/shaders.h, kUsesBase), and later than the script needs it."""
+    for t in (_said_by(t, type_name, "IMatter") for t in texts):
+        if re.search(r"\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", t):
+            return True
+        for m in re.finditer(r"\bMatter\s+(\w+)\s*(?:[;,\[]|=\s*\{\s*\})", t):
+            if m[0].endswith((",", "[")) or not _gives_color(t[m.end():].lstrip("; \n\t"), m[1]):
+                return True
+    return False
 
 
 def _followed(cls: str, lamp):
@@ -555,21 +743,12 @@ class ShaderPaint(_Shader, Paint):
         return None
 
 
-def _reads_base(texts, type_name: str) -> bool:
-    """Whether the material `type_name` of these Slang files reads its point's `base`, by itself or by a function that they hold."""
-    for text in texts:
-        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
-        for other in reversed(list(re.finditer(r"\bstruct\s+(\w+)\s*:\s*(?:ISurfaceMaterial|IPaintedSurface)\b[^{]*", text))):
-            if other[1] != type_name:
-                depth, end = 0, other.end()
-                while end < len(text):
-                    depth += {"{": 1, "}": -1}.get(text[end], 0)
-                    end += 1
-                    if depth == 0:
-                        break
-                text = text[:other.start()] + text[end:]
+def reads_of_its_point(material, name: str) -> bool:
+    """Whether a material reads `name`, a pattern, of its point (`MaterialPoint`), by itself or by a function that its files hold."""
+    for _, text in material.node.source:
+        text = _said_by(text, material.node.type_of, "ISurfaceMaterial|IPaintedSurface")
         points = set(re.findall(r"\bMaterialPoint\s+(\w+)", text))
-        if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*base\b", text):
+        if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*(?:{name})\b", text):
             return True
     return False
 
@@ -683,7 +862,7 @@ def turn(scene, effects, on: bool) -> None:
         if not isinstance(e, ShaderEffect) or is_view(e):
             raise TypeError(f"{what} takes ShaderEffects, not {type(e).__name__}" + (
                 ": give it to the effect that reads it, as the field that is a Tex2D" if isinstance(e, ShaderTexture) else
-                ": give it to a surface, as its material=" if isinstance(e, ShaderMaterial) else
+                ": give it to a surface, as its material=" if isinstance(e, (ShaderMaterial, ShaderMatter)) else
                 ": give it to a shape, as its fill_color=" if isinstance(e, ShaderPaint) else ""))
         if not on and not (id(e) in held and held[id(e)].on):
             raise ValueError(f"{what}: {e!r} is not on this scene's camera here")
@@ -731,7 +910,7 @@ def refuse_as_object(what: str, mobjects) -> None:
             raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the shader that reads it")
         if isinstance(m, Field):
             raise TypeError(f"{what}({m!r}): {m._draws_nothing}")
-        if isinstance(m, ShaderMaterial):
+        if isinstance(m, (ShaderMaterial, ShaderMatter)):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "
                             "`P.Sphere(material=...)`, and add that")
         if isinstance(m, ShaderPaint):

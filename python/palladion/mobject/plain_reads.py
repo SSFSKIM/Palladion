@@ -277,6 +277,11 @@ def deepcopy_at_line(handle, memo, own=None):
         result = copy_placed(handle, memo) if there is None else there
     finally:
         later = LATER.pop()
+    if there is not None and HOOK[0].turned:
+        from .copying import _handles
+        from .turn_to import copied
+
+        copied(HOOK[0], _handles(handle), memo)
     settle = [h._complete_copy(memo) for h in later or ()]
     if own and not SHADOW[0]:
         plans_in_copy(memo)

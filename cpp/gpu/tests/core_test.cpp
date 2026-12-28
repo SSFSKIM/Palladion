@@ -261,6 +261,16 @@ TEST(Device, TheFloat16FactsAreFalseOnATraceDeviceOfEitherClass) {
     }
 }
 
+TEST(Device, AValueForAConstantThatTheModuleLacksAndASecondOneAreRefused) {
+    Fixture f;
+    auto m = std::make_shared<ShaderModule>(*trace::module("m"));
+    m->constants = {{"kBodies", 3}};
+    EXPECT_TRUE(f.d().computePipeline({.module = m, .entry = "main", .label = "has", .constants = {{"kBodies", 0}}}));
+    EXPECT_FALSE(f.d().computePipeline({.module = m, .entry = "main", .label = "lacks", .constants = {{"kBody", 0}}}));
+    EXPECT_FALSE(f.d().renderPipeline({.module = m, .vertex = "vs", .label = "lacks", .constants = {{"kBody", 0}}}));
+    EXPECT_FALSE(f.d().computePipeline({.module = m, .entry = "main", .label = "twice", .constants = {{"kBodies", 0}, {"kBodies", 0}}}));
+}
+
 TEST(Device, APipelineCarriesItsModulesMarks) {
     Fixture f;
     auto marked = f.d().computePipeline({trace::module("k", true, true), "main", "k"});
@@ -2988,19 +2998,22 @@ void stallDelivery(Stall how) {
 // fresh parent and its child must judge the same sleeping stall the same way (on palladion-cpu they did not while
 // availability asked for a non-zero delay, which a young process truly reads as zero).
 std::string asleep() { return detail::runWaitSource() ? "blocked" : "little CPU"; }
+/// The line that ends it. A machine without a free core lets its threads wait to run for longer than they work: then it is named starved,
+/// at four times the bound.
+std::string stallLine(const char* is, int ended) {
+    const auto line = [&](const char* after, const char* bound, const std::string& kind) {
+        return std::string("\\[gpu\\]\\[trace\\] watchdog: submission 1 is ") + is + ", with no delivery progress for " + after +
+               "\\.[0-9] s \\(delivered through 0, made through 1, the device ended through " + std::to_string(ended) +
+               "; 0 delivered in the last minute, 0 since; bound " + bound + "; the process used [0-9.]+ s of CPU over the "
+               "stall and (its threads waited [0-9.]+ s to run|no run-queue wait known): " + kind + "\\): aborting";
+    };
+    return "(" + line("1", "1 s", asleep()) + "|" + line("4", "4 s, given to a starved process", "starved") + ")";
+}
 TEST(DeviceDeathTest, AStalledDeliveryEndsTheProcessByNameWithinTheBound) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     const auto t0 = std::chrono::steady_clock::now();
-    EXPECT_DEATH(stallDelivery(Stall::Parked),
-                 "\\[gpu\\]\\[trace\\] watchdog: submission 1 is finished on the device and not delivered, with no "
-                 "delivery progress for 1\\.[0-9] s \\(delivered through 0, made through 1, the device ended through "
-                 "1; 0 delivered in the last minute, 0 since; bound 1 s; the process used [0-9.]+ s of CPU over the "
-                 "stall and (its threads waited [0-9.]+ s to run|no run-queue wait known): " +
-                     asleep() + "\\): aborting");
-    EXPECT_DEATH(stallDelivery(Stall::NeverEnded),
-                 "submission 1 is outstanding on the device, with no delivery progress for 1\\.[0-9] s \\(delivered "
-                 "through 0, made through 1, the device ended through 0;.*: " +
-                     asleep() + "\\)");
+    EXPECT_DEATH(stallDelivery(Stall::Parked), stallLine("finished on the device and not delivered", 1));
+    EXPECT_DEATH(stallDelivery(Stall::NeverEnded), stallLine("outstanding on the device", 0));
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(20)) << "not within the bound";
 }
 
@@ -5105,15 +5118,17 @@ TEST(Budget, NeedIsNeverBelowNeedOfWhenADriversFootprintIsSmallerThanTheTexels) 
     const PassGraph g = b.build();
     const Reservation of = needOf(g, f.d().deviceClass());
     EXPECT_EQ(f.d().need(g).textures, of.textures) << "the trace device's footprint is the texture's bytes";
-    f.t->scriptFootprint(4 * KiB);
-    const Reservation n = f.d().need(g);
+    const auto scripted = [&](uint64_t bytes) {  // a device of its own: one keeps what it has placed
+        Fixture other;
+        other.t->scriptFootprint(bytes);
+        return other.d().need(g);
+    };
+    const Reservation n = scripted(4 * KiB);
     EXPECT_GE(n.textures, of.textures);
     EXPECT_EQ(n.scratch, of.scratch);
     EXPECT_EQ(n.stream, of.stream);
     EXPECT_EQ(n.readback, of.readback);
-    f.t->scriptFootprint(64 * KiB);
-    EXPECT_EQ(f.d().need(g).textures, 64 * KiB) << "a larger footprint is counted whole";
-    f.t->scriptFootprint(0);
+    EXPECT_EQ(scripted(64 * KiB).textures, 64 * KiB) << "a larger footprint is counted whole";
 }
 
 // ---- The border no texture lies across (DeviceLimits::textureBorder) -------------------------------------------------
@@ -13433,6 +13448,46 @@ TEST(FramePool, ItsBoundFollowsWhatTheSystemLetsTheProcessHold) {
     EXPECT_NE(said.find(": idle memory goes, and new frames get 16 MiB of the frame pool's 64 MiB\n"), std::string::npos) << said;
     EXPECT_NE(said.find("the system has device memory again"), std::string::npos) << said;
     EXPECT_EQ(std::count(said.begin(), said.end(), '\n'), 2) << said;
+}
+
+// Another program holds what a range needs. Its refusal is no final one though nothing here could come back, and once that
+// program gives memory back the same request, which the gate held back till then, is made.
+TEST(Device, WhatAnotherProgramGivesBackOpensTheGate) {
+    DeviceOptions o;
+    o.budgets.resident = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    constexpr uint64_t kCard = 256 * MiB;
+    f.t->memoryBudget(1 * MiB, kCard);
+    f.t->capMemory(1 * MiB);
+    (void)f.d().reclaim();
+    EXPECT_EQ(f.d().outstanding().systemOthers, kCard - 1 * MiB);
+    Lineage of;
+    const auto ask = [&] {
+        auto r = f.d().allocate(f.d().residentBudget(), 8 * MiB, "r", of);
+        of = r->refused().lineage();
+        return r;
+    };
+    for (int k = 0; k < 3; ++k) {
+        const auto r = ask();
+        ASSERT_TRUE(r->refused().waits()) << k << ": " << r->refusal();
+        (void)f.d().reclaim();
+    }
+    f.t->capMemory(8 * MiB);
+    EXPECT_TRUE(ask()->refused().waits()) << "nothing told of it yet";
+    f.t->memoryBudget(1 * MiB + 4096, kCard);  // however little it is
+    (void)f.d().reclaim();
+    EXPECT_FALSE(ask()->refused());
+    // Nobody else's now: what is refused is refused for good.
+    f.t->memoryBudget(kCard, kCard);
+    (void)f.d().reclaim();
+    f.t->capMemory(1 * MiB);
+    of = {};
+    bool never = false;
+    for (int k = 0; k < 4 && !never; ++k) {  // what it kept of the last goes first
+        never = ask()->refused().never();
+        (void)f.d().reclaim();
+    }
+    EXPECT_TRUE(never);
 }
 
 // A range replaced every frame, as an animated mesh is: its memory comes back to it, with no allocation and no free

@@ -49,8 +49,10 @@ def main(argv):
             print(json.dumps({"statuses": [{"context": c, "state": st}
                                            for c, st in s["statuses"].get(sha, {}).items()]}))
         elif "/check-runs" in path:
-            print(json.dumps({"check_runs": [{"name": n, "status": "completed", "conclusion": c, "started_at": "t"}
-                                             for n, c in s["checks"].get(sha, {}).items()]}))
+            # a name's conclusion, or its runs' one after another
+            print(json.dumps({"check_runs": [{"name": n, "status": "completed", "conclusion": c, "started_at": f"t{i}"}
+                                             for n, of in s["checks"].get(sha, {}).items()
+                                             for i, c in enumerate([of] if isinstance(of, str) else of)]}))
         else:
             sys.exit(f"fake gh: unsupported api {path}")
     elif argv[:2] == ["pr", "comment"]:
@@ -67,6 +69,10 @@ def main(argv):
             git("clone", "-q", s["origin"], tmp)
             git("config", "user.email", "m@example.invalid", cwd=tmp)
             git("config", "user.name", "m", cwd=tmp)
+            if s.get("between"):  # a writer that pushes just before the merge
+                with open(os.path.join(tmp, s["between"]), "a") as f:
+                    f.write("theirs\n")
+                git("commit", "-q", "-a", "-m", "between", cwd=tmp)
             git("fetch", "-q", "origin", f"refs/pull/{pr['number']}/head", cwd=tmp)
             git("merge", "-q", "--no-ff", "-m", subject, want, cwd=tmp)
             git("push", "-q", "origin", "main", cwd=tmp)

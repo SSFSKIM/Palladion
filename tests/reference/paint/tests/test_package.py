@@ -63,7 +63,7 @@ def refused(tmp_path, *nodes, **kw):
     return drawn(tmp_path, *nodes, status=3, **kw)
 
 
-def made(tmp_path, *nodes, view=None, ground=None, finish=None):
+def made(tmp_path, *nodes, view=None, ground=None, finish=None, frame=0):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
     s.background_of = ground
@@ -75,7 +75,7 @@ def made(tmp_path, *nodes, view=None, ground=None, finish=None):
     (tmp_path / "s.wire").write_bytes(s.to_wire())
     built = subprocess.run([PLD_IR, "build", tmp_path / "s.wire", "-o", tmp_path / "s.pldn"], capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr
-    return [tmp_path / "s.pldn", "--frame", "0", "--size", f"{W}x{H}"]
+    return [tmp_path / "s.pldn", "--frame", str(frame), "--size", f"{W}x{H}"]
 
 
 def ran(*command, status=0):
@@ -125,6 +125,47 @@ def test_a_background_that_changes_is_what_its_node_is_filled_with(tmp_path):
     image = drawn(tmp_path, ground, box(2, 0, 3, 1, (0, 0, 0), .5), ground=ground)
     close(at(image, 0, 0), (.5, .1, .3))
     close(at(image, 2.5, .5), over((0, 0, 0), .5, (.5, .1, .3)))
+
+
+def test_a_view_is_its_scene_laid_down_where_it_shows(tmp_path):
+    """Of its frame, 4 by 2 about (1, .5), each unit is as large as in the scene, so what it shows is worked out as if it stood there."""
+    from palladion.core.footage import Footage, View
+
+    red, edge = box(-1, -1, 1, 1, (1, 0, 0)), box(1.33, 0, 4, 3, (0, 1, 0), .5)
+    eye, seen = N.Group(), box(-7, -4, -3, -2)
+    eye.translation = (-1., -.5, 0.)  # what the camera does to the scene
+    view = Footage(view=View(frame=eye, size=(4., 2.), but=(edge,)))
+    image = N.ImagePaint(None, footage=view)
+    paint(seen, image, "box")
+    all_of_it = N.Group(red, edge, seen)
+    got = drawn(tmp_path, all_of_it, eye, view, view=all_of_it)
+    close(at(got, 0, 0), (1, 0, 0))
+    close(at(got, 2, 1), over((0, 1, 0), .5))
+    # The view has x -1 to 3 and y -.5 to 1.5 of the scene at x -7 to -3 and y -4 to -2: red ends at x -5 and y -2.5.
+    close(at(got, -6.5, -3), (1, 0, 0))
+    close(at(got, -4.5, -3), GROUND)
+    close(at(got, -6.5, -2.4), GROUND)
+
+
+@pytest.mark.parametrize("seconds, shift", [(None, 1.), (.2, .4), (.26, .6), (9., 1.8)])
+def test_a_view_shows_the_frames_moment_or_the_one_it_states(tmp_path, seconds, shift):
+    """A box that goes 2 to the right in a second of 10 frames, by a view of it at frame 5 and 5 above: half a second, or the frame nearest what is stated."""
+    from palladion.core.footage import Footage, View
+    from palladion.expr import time
+
+    goes, eye, seen = box(-3, -1, -2, 0, (1, 0, 0)), N.Group(), box(-4, 1, 4, 3)
+    goes.translation = (2 * time(), 0., 0.)
+    view = Footage(view=View(frame=eye, size=(8., 2.)))
+    eye.translation = (0., .5, 0.)
+    if seconds is not None:
+        view.value = seconds
+    paint(seen, N.ImagePaint(None, footage=view), "box")
+    all_of_it = N.Group(goes, seen)
+    got = drawn(tmp_path, all_of_it, eye, view, view=all_of_it, frame=5)
+    close(at(got, -1.5, -.5), (1, 0, 0))
+    row = got[round(H / 2 - U * 2) - 1, :, 1]  # green is 0 where the box is
+    where = np.flatnonzero(np.abs(row - row[0]) > .01)
+    assert where[0] == round(W / 2 + U * (-3 + shift)) and where[-1] == round(W / 2 + U * (-2 + shift)) - 1
 
 
 def test_an_edge_covers_its_share_of_a_pixel(tmp_path):
@@ -713,8 +754,8 @@ def test_a_floor_and_who_stands_on_it(tmp_path, aperture):
     close(at(image, 1.5, -3.2), (0, 1, 0))  # there the floor, 9.4 ahead, is nearer than he is
 
 
-def test_where_planes_meet_the_error_is_not_known(tmp_path):
-    """A floor whose far end passes under an upright wall 15.2 ahead: only there is the error said to be all."""
+def test_where_a_floor_passes_a_wall_nothing_shows_through(tmp_path):
+    """A floor whose far end passes under an upright wall 15.2 ahead: a pixel is the one or the other all over."""
     start = TimePoint(0)
     floor, wall = N.Group(box(-6, -4, 6, 17, (1, 0, 0))), N.Group(box(-8, -4, 8, 4, (0, 0, 1)))
     floor.world, floor.distance = (N.WorldLayer(start, plane="in_plan", anchor=(0, -3)),), 10.
@@ -724,13 +765,14 @@ def test_where_planes_meet_the_error_is_not_known(tmp_path):
     camera = N.Camera()
     camera.vertical_fov, camera.translation = 2 * math.atan(4.5 / 20), (0., 0., 20.)
     view = N.Group(floor, wall)
-    ran(EXACT, *made(tmp_path, camera, view, view=view), "--threads", "2", "--out", tmp_path / "out")
-    record = json.loads((tmp_path / "out/record.json").read_text())
-    error = np.fromfile(tmp_path / "out/error.f32", dtype="<f4").reshape(H, W, 3)
-    # The floor is so far ahead where it is seen at -30 / 15.2, 64.7 rows down.
-    rows = np.unique(np.nonzero(error.max(2) > .25)[0])
-    assert record["pixels_where_planes_meet"] == (error.max(2) == 255).sum() > 0
-    assert rows.tolist() == [64]
+    image = drawn(tmp_path, camera, view, view=view)
+    # The floor is so far ahead where it is seen at -30 / 15.2, so many rows down: above that the wall covers it.
+    down = H / 2 + 30 / 15.2 * U
+    share, light = down - 64, lambda v: 1.055 * v ** (1 / 2.4) - .055
+    assert 0 < share < 1
+    close(image[63, W // 2], (0, 0, 1))
+    close(image[64, W // 2], (light(1 - share), 0, light(share)))
+    close(image[65, W // 2], (1, 0, 0))
 
 
 def test_a_node_painted_beside_another(tmp_path):

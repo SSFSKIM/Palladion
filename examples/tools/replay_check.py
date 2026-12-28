@@ -89,7 +89,8 @@ def settings_of(report: dict) -> list[str]:
 def validation_env() -> dict[str, str]:
     env = dict(os.environ)
     if sys.platform == "darwin":
-        env.update(MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="1", MTL_DEBUG_LAYER_ERROR_MODE="assert")
+        # Metal's API checks alone: beside its shader checks they end a daemon whose kernel takes more than half the group memory.
+        env.update(MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="0", MTL_DEBUG_LAYER_ERROR_MODE="assert")
     else:
         env["PALLADION_GPU_VALIDATION"] = "1"
     return env
@@ -118,7 +119,7 @@ def scene_name(arg: str) -> str:
     return d.name
 
 
-ARTIFACT_CAP = 64 * 2**20  # bytes DIR may hold when the check ends
+ARTIFACT_CAP = 128 * 2**20  # bytes DIR may hold when the check ends: ARTIFACT_CAP_MIB of tools/lib/gate.py
 MARKER = ".palladion-replay-check"  # written into each artifact directory this script makes
 
 

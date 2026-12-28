@@ -101,6 +101,11 @@ _SEEN: dict[tuple, Path] = {}  # by the file as it is on the disk, so that namin
 _DIGEST = re.compile(rb"sha256:([0-9a-f]{64})")
 
 
+def known(digest: str, blob: Path) -> None:
+    """Another process of this run put it in a store: this one hands it on as its own (`hand`)."""
+    _KEPT.setdefault(digest, blob)
+
+
 def size(digest: str) -> int:
     """How large a file this process has kept is; 0 for another."""
     return _KEPT[digest].stat().st_size if digest in _KEPT else 0
@@ -115,17 +120,17 @@ def named_in(data: bytes) -> list[str]:
 
 def hand(client, data: bytes, *, package: bool = False) -> None:
     """Sees to it that the daemon finds the files which `data`, about to be sent through `client`, names, in the store the
-    client's jobs name, or the default one where they name none yet. Of a `package` also the samples of its shapes."""
+    client's jobs name, or the default one where they name none yet. Of a `package` also the samples of its shapes and its pictures."""
     from_ = {d: _KEPT[d] for d in named_in(data)}
-    shapes = sys.modules.get("palladion.core.shapes")
-    if package and shapes is not None and shapes.kept:
+    stored = sys.modules.get("palladion.core.stored")
+    if package and stored is not None and stored.kept:
         from palladion.ir import schema_fb as fb
         from palladion.ir.container import ir_span
 
         held = fb.ScenePackage.GetRootAs(data, ir_span(data)[0])
         for i in range(held.BlobsLength()):
-            if (d := bytes(held.Blobs(i).Digest().BytesAsNumpy()).hex()) in shapes.kept:
-                from_[d] = shapes.kept[d]
+            if (d := bytes(held.Blobs(i).Digest().BytesAsNumpy()).hex()) in stored.kept:
+                from_[d] = stored.kept[d]
     if not from_:
         return
     from palladion_materializer.blobstore import BlobStore

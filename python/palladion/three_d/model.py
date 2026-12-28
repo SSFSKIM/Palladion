@@ -127,7 +127,7 @@ class _Named:
         def about(m) -> str:
             if not isinstance(m, ModelSurface):
                 return ""
-            said = [w for w in (m.material if m.material != m._name else None, "hidden" if m._hidden else None) if w]
+            said = [w for w in (m.material_name if m.material_name != m._name else None, "hidden" if m._hidden else None) if w]
             return f" ({', '.join(said)})" if said else ""
 
         return "\n".join("  " * (len(p) - 1) + p[-1] + about(m) for p, m in self._below())
@@ -135,18 +135,19 @@ class _Named:
     def made_of(self, material: str) -> Group:
         """Every part that wears the file's material of that name, as a group: `car.made_of("paint").set_color(P.RED)`."""
         worn = [m for m in self.get_family() if isinstance(m, ModelSurface)]
-        if found := [m for m in worn if m.material == material]:
+        if found := [m for m in worn if m.material_name == material]:
             return self.get_group_class()(*found)
-        names = sorted({m.material for m in worn if m.material is not None})
+        names = sorted({m.material_name for m in worn if m.material_name is not None})
         _refuse("MODEL_PART_UNKNOWN", f"no part is made of {material!r}: "
                 + (f"there is {_some(names, _near(material, names))}" if names else "the file names no materials"),
                 "Take a name that `print(model.parts())` shows in brackets, or a part by its own name.")
 
 
 class ModelSurface(_Named, _Closed):
-    """What a model draws in one material, whose name in the file is `material`."""
+    """What a model draws in one material, whose name in the file is `material_name`. `material` is the `ShaderMaterial` it is
+    given in its place, as on any surface."""
 
-    material: str | None = None
+    material_name: str | None = None
     _hidden = False  # in the file, by itself or by what it hangs from
 
 
@@ -167,6 +168,18 @@ class ModelPart(Deep, _Named, Owner):
     @closed.setter
     def closed(self, value) -> None:
         say_all_closed([m for m in self.get_family() if isinstance(m, ModelSurface)], value)
+
+    @property
+    def material(self):
+        """The `ShaderMaterial` that all of it is made of, or None. Setting one makes every surface in it of that."""
+        worn = [m.material for m in self.get_family() if isinstance(m, ModelSurface)]
+        return worn[0] if worn and all(m is worn[0] for m in worn) else None
+
+    @material.setter
+    def material(self, value) -> None:
+        for m in self.get_family():
+            if isinstance(m, ModelSurface):
+                m.material = value
 
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
@@ -195,7 +208,7 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
             node.maps += (SurfaceMap("cut", PaintUse(laid[same], image.place), image.uv_set),)
             node.cut = m.cut
     made = ModelSurface(node)
-    made._name, made.material, made._hidden = name, m.name or None, hidden
+    made._name, made.material_name, made._hidden = name, m.name or None, hidden
     return made
 
 
@@ -249,17 +262,26 @@ class Model(ModelPart):
     `Model(..., emission_strength=0)` says it of every part that shines, `emission=` and `unlit=True` of all parts. A material that the
     file calls unlit is; `without=("unlit materials",)` brings it lit.
 
+    An asset that the script asks for by words goes where a file goes: `Model(scene.thing("kettle", "an enamel kettle", width=.24))`.
+
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
-    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), emission=_AS_SAVED, emission_strength=None,
+    def __init__(self, file, *, height=None, width=None, depth=None, without=(), emission=_AS_SAVED, emission_strength=None,
                  unlit: bool | None = None, key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
         if unknown := [w for w in without if w not in _LACKS]:
             raise ValueError(f"Model(without={unknown[0]!r}): one of {', '.join(map(repr, _LACKS))}")
-        script, name = files.beside(call_site()[0]), os.fspath(file)
+        from palladion.assets import Asset
+
+        asset = file if isinstance(file, Asset) else None  # asked for by words: the thing, or what stands for it until then
+        script, name = files.beside(call_site()[0]), asset.asset_id if asset is not None else os.fspath(file)
         try:
-            found = gltf.read(files.read(file, script), lambda beside: files.read(Path(file).parent / beside, script),
-                              without=without)
+            if asset is not None:
+                data, beside_it = asset._shown()
+                found = gltf.read(data, lambda beside: beside_it[os.path.normpath(beside)].read_bytes(), without=without)
+            else:
+                found = gltf.read(files.read(file, script), lambda beside: files.read(Path(file).parent / beside, script),
+                                  without=without)
         except (files.FileUnread, gltf.GltfError) as e:
             _refuse("MODEL_INVALID", f"Model({name!r}): {e}.")
         if found.lacks:
@@ -275,6 +297,9 @@ class Model(ModelPart):
         if not any(isinstance(m, ModelSurface) for m in self.get_family()):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
+        if asset is not None and width is None and depth is None and height is None:
+            if (by := asset.scaled) != 1:
+                self.scale(by, about_point=C.ORIGIN)
         self._sized(name, width=width, depth=depth, height=height)
         light = {k: v for k, v in (("emission_strength", emission_strength), ("unlit", unlit)) if v is not None}
         if emission is not _AS_SAVED:
@@ -346,7 +371,7 @@ class Model(ModelPart):
             own[:3, :3], own[:3, 3] = linear_of(m.node).astype(float), [float(c) for c in m.node.base("translation")]
             to = to @ own
             if isinstance(m, ModelSurface):
-                m._rest = to
+                m.node.rest = to
             for part in m._submobjects:
                 below(part, to)
 

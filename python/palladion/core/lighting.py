@@ -5,6 +5,7 @@ a colour reads of the scene's surfaces; and the looks by name."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -14,7 +15,7 @@ import numpy as np
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies, Lines
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
+from palladion.expr import _EVAL, MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 KEY = "palladion.default_light."
@@ -62,6 +63,34 @@ def preorder(root: N.Node) -> list[tuple[N.Node, int]]:
     return out
 
 
+def rooms(order: list[tuple[N.Node, int]]) -> list[tuple[N.Node | None, list[tuple[N.Node, int]]]]:
+    """`order` by the place that each stands in: the scene itself, which is None, and then each Space, of which nothing else
+    says. With each its nodes, that of a Space's camera last."""
+    if not any(isinstance(n, N.Group) and n.space is not None for n, _ in order):
+        return [(None, order)]
+    of: list[int] = []  # by node, the place of its Space in `order`, or -1
+    out, at = {-1: (None, [])}, []
+    for i, (n, parent) in enumerate(order):
+        room = of[parent] if parent >= 0 else -1
+        if room < 0 and isinstance(n, N.Group) and n.space is not None:
+            room, out[i] = i, (n, [])
+        of.append(room)
+        nodes = out[room][1]
+        at.append(len(nodes))
+        nodes.append((n, at[parent] if parent >= 0 and of[parent] == room else -1))
+    for n, nodes in out.values():
+        if n is not None and n.space.camera is not None and not any(x is n.space.camera for x, _ in nodes):
+            nodes.append((n.space.camera, -1))
+    return list(out.values())
+
+
+def room_of(n: N.Node) -> N.Node | None:
+    """The Space that `n` stands in, or None for the scene itself."""
+    while n is not None and not (isinstance(n, N.Group) and n.space is not None):
+        n = n.parent
+    return n
+
+
 # Whether a scene that states a lamp, and nothing from all round, gets an automatic fill: with the renderers' first
 # drawing of one, since the build refuses what none draws.
 DEFAULT_FILL = False
@@ -86,6 +115,9 @@ def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
     return None
 
 
+LAMPS = frozenset((fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball))  # what light comes from, and not from all round
+
+
 def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, frames=None, named: str | None = None,
                   film: str | None = None, clean: bool = False) -> list[N.Node]:
     """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root; none where
@@ -97,18 +129,16 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     from palladion.core import default_light
 
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
-    lamps = {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}
     if named is not None or not stated:
-        name = named or film or ("clean" if clean else default_light.DEFAULT)
-        what = default_light.FIGURE if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order) else default_light.SETS[name]
-        out = default_light.lamps(order, what, frames, around=not stated - lamps)
+        what = _set_of(order, named, film, clean)
+        out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
         if fill is None:
             return out
         for n in out:
             if n.light_kind == fb.LightKind.Fill:
                 n.illuminance = n.illuminance * fill
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - lamps or (lit := first_lit(order)) is None:
+    if not _fills(order, fill) or stated - LAMPS or (lit := first_lit(order)) is None:
         return []
     automatic = N.Light(kind="fill", key=KEY + "fill")
     if fill is not None:
@@ -117,12 +147,48 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     return [automatic]
 
 
+def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None, clean: bool):
+    from palladion.core import default_light
+
+    if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order):
+        return default_light.FIGURE
+    return default_light.SETS[named or film or ("clean" if clean else default_light.DEFAULT)]
+
+
+def _fills(order: list[tuple[N.Node, int]], fill: float | None) -> bool:
+    """Whether a scene that states a lamp, and nothing from all round, gets an automatic fill."""
+    return DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0
+
+
+def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: str | None = None, film: str | None = None,
+             clean: bool = False, defaults: bool = True) -> bool:
+    """Whether the build may measure the light that the surfaces of `order` send on (`wants_sent_light`, cpp/eval/src/sent_light.cpp),
+    given what `default_lamps` is, which adds to what is stated only with `defaults`. It says so of a few in which nothing is measured."""
+    if first_lit(order) is None:
+        return False
+    lights = [n for n, _ in order if isinstance(n, N.Light)]
+    stated, around = {n.light_kind for n in lights}, (fb.LightKind.Sky, fb.LightKind.Environment)
+    if any(n.automatic or n.light_kind in around and n.casts_shadows for n in lights):
+        return True
+    glow = N.Surface.emission.pid
+    if any(isinstance(n, N.Surface) and n.lights_others > 0 and (  # of what it is made of inside, or of a Matter, only the build knows
+            glow in n._props or n.inside is not None or n.shader is not None and n.shader.matter or any(c.prop.pid == glow for c in n._clips))
+           for n, _ in order):
+        return True
+    if not defaults:
+        return False
+    if named is None and stated:
+        return not stated - LAMPS and _fills(order, fill)
+    what = _set_of(order, named, film, clean)
+    return not stated - LAMPS and (what.sent and fill != 0 or what.sky is not None)
+
+
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:
     """Whether the scene of `order` is a picture of lit things, as almost every scene is that light falls on: such a one gets a
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
     `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
     once, of the whole scene, before any of it is drawn."""
-    if not any(_lit_solids(order)) and not any(_cloud(n) and n.domain != fb.RadiometricDomain.DisplayReferred for n, _ in order) or clean_mathematics(order):
+    if not any(_lit_solids(order)) and not any(_lit_solids(order, clouds=True)) or clean_mathematics(order):
         return False
     return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
 
@@ -225,12 +291,12 @@ def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
     return all(n is floor or id(n) in far and far[id(n)][1] <= 0.25 * widest for n in meshes)
 
 
-def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
-    """Each node of `order` that is a surface on which light falls, None for any other."""
+def _lit_solids(order: list[tuple[N.Node, int]], clouds: bool = False) -> list[N.Surface | None]:
+    """Each node of `order` that is a surface on which light falls, None for any other; or of its `clouds`."""
     out, domains = [], []
     for n, parent in order:
         domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
-        out.append(n if isinstance(n, N.Surface) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
+        out.append(n if (_cloud(n) if clouds else isinstance(n, N.Surface)) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
     return out
 
 
@@ -374,6 +440,10 @@ class _Start(_Eval):
         done, stack = set(), [e]
         while stack:
             x = stack[-1]
+            if id(x) in self.memo:
+                done.add(id(x))
+                stack.pop()
+                continue
             left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done)) if id(a) not in done]
             if left:
                 stack.extend(left)
@@ -474,16 +544,18 @@ class _Start(_Eval):
         """`node`'s own transform without its translation: its rotation, its angle about Z, its skew and its scale, as
         the evaluator has it (cpp/eval/src/properties.cpp, linear_part)."""
         with np.errstate(all="ignore"):
-            q = np.array([self.component(node, N.P.Rotation, k) for k in range(4)])
-            a = self.component(node, N.P.Angle, 0)
-            xy, xz, yz = (self.component(node, N.P.Skew, k) for k in range(3))
-            scale = np.array([self.component(node, N.P.Scale, k) for k in range(3)])
-            turn = _turned(q)
-            c, s = np.cos(a), np.sin(a)
-            turned = turn @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-            if xy or xz or yz:
-                turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
-            return turned * scale
+            return _linear(*(self.component(node, prop, k) for prop, n in ((N.P.Rotation, 4), (N.P.Angle, 1), (N.P.Skew, 3), (N.P.Scale, 3)) for k in range(n)))
+
+
+@functools.lru_cache(maxsize=1024)  # most of a scene's nodes are turned and scaled alike: not at all
+def _linear(x, y, z, w, a, xy, xz, yz, *scale) -> np.ndarray:
+    c, s = np.cos(a), np.sin(a)
+    turned = _turned(np.array([x, y, z, w])) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    if xy or xz or yz:
+        turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
+    out = turned * np.array(scale)
+    out.flags.writeable = False
+    return out
 
 
 def _facing(z: np.ndarray) -> tuple[float, float, float, float]:
@@ -767,12 +839,11 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
         domain = n.domain or (domains[parent] if parent >= 0 else 0)
         domains.append(domain)
         try:
-            place = np.eye(4)
-            place[:3, :3] = start.linear(n)
             try:
                 place = start.placed(n)
             except (_Unknown, RecursionError, TypeError):
-                pass
+                place = np.eye(4)
+                place[:3, :3] = start.linear(n)
             place = place if parent < 0 else _in(places[parent], place)
         except (_Unknown, RecursionError, TypeError):
             place = None
@@ -874,17 +945,102 @@ class _AtPoint(_Start):
         return self.point[e.index] if e.op == Op.Param else super().value(e, frame)
 
 
+def _least(a, b):
+    return np.where(np.isnan(a), a, np.where(np.isnan(b), b, np.where((a < b) | ((a == b) & np.signbit(a)), a, b)))
+
+
+def _most(a, b):
+    return np.where(np.isnan(a), a, np.where(np.isnan(b), b, np.where((a > b) | ((a == b) & ~np.signbit(a)), a, b)))
+
+
+# What `_Eval` gets of one number, of an array of them: the same bits. The C library's functions are not here, since NumPy has
+# its own of them.
+_OF_ARRAYS = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.true_divide, Op.Neg: np.negative, Op.Sqrt: np.sqrt,
+              Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _least, Op.Max: _most,
+              Op.Lt: lambda a, b: (a < b) * 1.0, Op.Le: lambda a, b: (a <= b) * 1.0, Op.Eq: lambda a, b: (a == b) * 1.0,
+              Op.Not: lambda a: (a == 0) * 1.0, Op.And: lambda a, b: ((a != 0) & (b != 0)) * 1.0,
+              Op.Or: lambda a, b: ((a != 0) | (b != 0)) * 1.0}
+_ONE_BY_ONE = {Op.Pow, Op.Sin, Op.Cos, Op.Tan, Op.Asin, Op.Acos, Op.Atan, Op.Atan2, Op.Sinh, Op.Cosh, Op.Tanh, Op.Exp, Op.Log, Op.Mod}
+
+
+def _sampled_at(t, c: int, x: np.ndarray) -> np.ndarray:
+    """`expr._sampled_value` at each of `x`."""
+    v, last = t._values[:, c], np.float64(len(t._values) - 1)
+    lo, hi = np.float64(t.domain_min), np.float64(t.domain_max)
+    inside = (x > lo) & (x < hi)
+    s = (np.where(inside, x, lo) - lo) / (hi - lo) * last
+    whole = np.minimum(np.floor(s), last - 1)
+    i = whole.astype(np.int64)
+    a, b = v[i], v[i + 1]
+    r, least, most = a + (s - whole) * (b - a), np.where(b < a, b, a), np.where(b > a, b, a)
+    r = np.where(least > r, least, r)
+    return np.where(inside, np.where(most < r, most, r), np.where(np.isfinite(x), np.where(x <= lo, v[0], v[-1]), np.nan))
+
+
+def _at_points(roots, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """What `_AtPoint` gives of each of `roots` at each of the points (u, v), a row for each point: all points at once, and what
+    does not depend on the point once."""
+    start, each = _Start(), None
+    got: dict[int, np.ndarray | None] = {}  # by node its values at the points; None of one that is the same at all of them
+    stack = [*roots]
+
+    def of(x: Expr):
+        return start.at_start(x) if (values := got[id(x)]) is None else values
+
+    def first(x: Expr) -> tuple:
+        """What `x` is worked out from: of a choice only what some point takes."""
+        if x.op != Op.Select or x.has_loop or id(x.args[0]) not in got:
+            return x.args if x.op != Op.Select or x.has_loop else x.args[:1]
+        taken = np.asarray(of(x.args[0]) != 0)
+        return (*x.args[1:2] * bool(taken.any()), *x.args[2:] * bool(not taken.all()))
+
+    while stack:
+        x = stack[-1]
+        if id(x) in got:
+            stack.pop()
+            continue
+        if left := [a for a in first(x) if id(a) not in got]:
+            stack.extend(left)
+            continue
+        stack.pop()
+        if x.op == Op.Param:
+            got[id(x)] = (u, v)[x.index]
+        elif all(got[id(a)] is None for a in (*x.args[:1], *first(x))) or (x.op == Op.Field and x.owner.table.supposed(x.owner) is not None):
+            got[id(x)] = None
+        elif x.has_loop or x.op == Op.Loop:  # read by what the loop comes to
+            got[id(x)] = u
+        elif x.op == Op.Select:
+            taken = np.asarray(of(x.args[0]) != 0)
+            a, b = of(x.args[1]) if taken.any() else 0.0, of(x.args[2]) if not taken.all() else 0.0
+            got[id(x)] = np.broadcast_to(np.where(taken, a, b), len(u))
+        elif x.op in _OF_ARRAYS:
+            got[id(x)] = _OF_ARRAYS[x.op](*map(of, x.args))
+        elif x.op in _ONE_BY_ONE:
+            rule = _EVAL[x.op]
+            got[id(x)] = np.array([rule(*a) for a in zip(*np.broadcast_arrays(u, *map(of, x.args))[1:], strict=True)])
+        elif x.op == Op.Sampled:
+            got[id(x)] = _sampled_at(x.owner, x.index, of(x.args[0]))
+        elif x.op == Op.Field:
+            *place, seconds = map(of, x.args)
+            got[id(x)] = x.owner.table.values(x.owner.column, place, seconds)[..., x.owner.component]
+        else:
+            each = each or [*map(_AtPoint, u, v)]
+            got[id(x)] = np.array([here.at_start(x) for here in each])
+    return np.stack([np.broadcast_to(of(r), len(u)) for r in roots], axis=1).astype(np.float64)
+
+
 def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
     """A function's surface as triangles between a few of its points, enough for its size."""
-    points = []
+    v, u = (x.ravel() for x in np.meshgrid(np.linspace(*n.v_range, cells + 1), np.linspace(*n.u_range, cells + 1), indexing="ij"))
+    of = (n.whole or n.components)[:3]
     with np.errstate(all="ignore"):
-        for v in np.linspace(*n.v_range, cells + 1):
-            for u in np.linspace(*n.u_range, cells + 1):
-                here = _AtPoint(u, v)
-                points.append([float(here.at_start(c)) for c in (n.whole or n.components)[:3]])
+        try:
+            points = _at_points(of, u, v)
+        except Exception:  # of what no point may need, as an arm that none takes: point by point it is said, or not met
+            points = np.array([[float(here.at_start(c)) for c in of] for here in map(_AtPoint, u, v)])
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
-    return np.array(points), np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
+    return points, np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
 
 
 def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:

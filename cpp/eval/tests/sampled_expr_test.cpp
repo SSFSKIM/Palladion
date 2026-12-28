@@ -421,5 +421,29 @@ TEST(SampledExpr, CostBesideAdd) {
   }
 }
 
+// A surface's folds are the places of its tables with corners that go by one of its ways alone, those that its outputs reach.
+TEST(SampledExpr, ASurfaceIsFoldedAcrossTheWayThatATableWithCornersIsReadAlong) {
+  const auto sharp = table(0, 2, 1, {0, 1, 0}), smooth = table(0, 2, 1, {0, 1, 0});
+  sharp->corners = true;
+  Builder b;
+  const E u = b.param(0), v = b.param(1), t = b.time();
+  const E along_u = b.sampled(sharp, 0, 2.0 * u + t), along_v = b.sampled(sharp, 0, b.sampled(smooth, 1, v));
+  const E of_both = b.sampled(sharp, 0, u + v), of_none = b.sampled(sharp, 0, t), rounded = b.sampled(smooth, 1, u);
+  const E in_loop = b.loop(2, {b.constant(0)}, [&](E k, std::span<const E> s) { return std::vector<E>{s[0] + b.sampled(sharp, 0, u * k)}; })[0];
+  const E of_loop = b.sampled(sharp, 0, b.loop(2, {v}, [&](E, std::span<const E> s) { return std::vector<E>{s[0] * 0.5}; })[0]);
+  const auto axes = [&](std::initializer_list<E> outputs) {
+    std::vector<std::uint32_t> ids;
+    for (const E& e : outputs) ids.push_back(e.id);
+    return fold_axes(b.graph, ids);
+  };
+  EXPECT_EQ(axes({u, v, along_u}), 1u);
+  EXPECT_EQ(axes({u, v, along_v}), 2u);
+  EXPECT_EQ(axes({along_u, v, along_v}), 3u);
+  EXPECT_EQ(axes({u, v, of_loop}), 2u) << "what comes of a loop goes by what went into it";
+  for (const E& none : {of_both, of_none, rounded, in_loop}) EXPECT_EQ(axes({u, v, none}), 0u) << none.id;
+  const std::uint32_t outputs[] = {u.id, v.id, (along_u * along_v).id};
+  EXPECT_EQ(folds_of(b.graph, outputs), (std::vector<Fold>{{along_u.id, 0}, {along_v.id, 1}}));
+}
+
 }  // namespace
 }  // namespace palladion::eval

@@ -38,7 +38,8 @@
 //
 // Synchronisation (what the layer derives from a graph; tests/derive_test.cpp, tests/symcheck_test.cpp):
 //  - Execution order is segment order, then list order, then pass order. Pass b depends on an earlier pass a exactly
-//    when they share a slot and one of the two writes it. Dependencies come from shared slots only: two chains of
+//    when they share a slot and one of the two writes it, or when b's slot has memory that a's had ("Slots that share
+//    memory", under Budget). Dependencies come from these only: two chains of
 //    passes with no slot in common are unordered in effect and overlap as far as the driver allows. Several passes
 //    that write disjoint parts of one slot are ordered Write uses of it, which costs an ordering and nothing else.
 //  - On Metal a list is recorded in encoders: consecutive compute, copy and fill passes share one compute encoder, a
@@ -131,6 +132,7 @@ enum class Mutation : uint8_t {
     TransferWait,            // the transfer queue's wait
     CompletionAsVisibility,  // a writer whose completion was seen is taken as visible
     QueueMemory,             // the full dependency a recording begins with before it uses the queue's memory
+    SharedMemory,            // what a slot's first use waits for where others of the graph had its memory before
 };
 const char* mutationName(Mutation);
 
@@ -165,6 +167,19 @@ struct DeviceOptions {
     //    discarding target Write: a compute pass that writes part of a storage texture is not caught.
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
+    // Fill the lives: each scratch slot and frame-local texture that is not carried is filled on the GPU before its first
+    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target); a
+    // product's component before its first producer's first use; and a target Write that discards clears to the pattern. Not
+    // filled: under guard a slot whose size is no multiple of 4, and what only the second half of a continued render pass uses. A
+    // kernel that reaches a slot by address from a pass that doesn't declare it finds the pattern there instead of what the
+    // slot held, so a picture that keeps its bytes under two patterns has no such access that matters: another slot may take
+    // the memory between a slot's last use and the next slot's first. For tests, and slow: the fills stand between two full
+    // barriers. Vulkan alone; elsewhere it does nothing. PALLADION_GPU_FILL_LIVES=<pattern> in the environment asks for it too.
+    std::optional<uint32_t> fillLives;
+    // With fillLives (and then PALLADION_GPU_SHARE_MEMORY is left aside), the pattern of each slot by its name: its graph's label, which has its node or its product's in it, or
+    // "slot <index>" where it has none. Asked on the threads that record, as a slot is filled: fills.h finds by it the slot
+    // whose contents show though nobody wrote them.
+    std::function<uint32_t(const std::string& slot)> fillOf;
     // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
     // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
     // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range
@@ -182,12 +197,18 @@ struct DeviceOptions {
     //  - textures, whose access is by index, and samplers;
     //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
+    // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
+    // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
+    // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
+    // environment sets it.
+    bool shareMemory = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
     // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
     std::optional<bool> queueMemory;
     // How many chunks of each kind it has, 1 to 4, which the frames take in turn. With one, every frame's work there waits
-    // for the frame before it; with more, for the one that many before, which costs as many chunks' memory.
+    // for the frame before it; with more, for the one that many before, which costs as many chunks' memory. More than one is for
+    // measuring alone: the frame loop reckons with one, so it asks too early for a frame that brings the next turn its chunk.
     static constexpr uint32_t kMostQueueChunks = 4;
     uint32_t queueChunks = 1;
     // Acceleration structures and ray queries (Rays, below): asked for at open, since a device opened for them enables
@@ -962,8 +983,8 @@ struct SurfaceAnswer {
 // The queue's memory. Scratch whose contents live inside one submission need not be each frame's own: the queue runs one
 // frame's work after another's, so they may use the same bytes in turn. Such slots are placed in a chunk the pool lends
 // to the queue: one of bytes and one of textures under each root (or DeviceOptions::queueChunks of each, which the frames
-// take in turn, each as this text says of the one), from its start in every recording, no two slots of one graph in the
-// same bytes.
+// take in turn, each as this text says of the one), from its start in every recording, and there a graph's slots share as
+// anywhere ("Slots that share memory", below).
 //  - Which slots: frame-local, neither carried nor kept, Scratch bytes or a texture (never a Structure, whose driver
 //    object stays with its place). A recording that has any there is submitted whole: every segment in one
 //    Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so
@@ -979,6 +1000,8 @@ struct SurfaceAnswer {
 //    class, an idle one or a new one, in the commit of its own admission (Room, below), and that chunk stands from then
 //    on. The one it replaces stays with the frames that hold it. One is made at a time: an admission that needs another
 //    than the chunk that stands while one is made waits as at the pool's bound, and is called as that make ends.
+//    A share joins a chunk that one of its asker's other frames for the same work holds (Reservation::beside) before
+//    any of this, standing or not, if it is as large: the work is then charged for one, whatever other frames come and go.
 //  - What it is charged: a share is charged its size class (Device::queueCharge, Frame::queued), beside what the frame
 //    reserved. The frames that hold one chunk use the same bytes in turn, so together they charge a budget only the most
 //    that one of them under it is charged: the root once, however many hold it, and nothing more for a frame that joins
@@ -992,7 +1015,7 @@ struct SurfaceAnswer {
 //  - A frame admitted without loans (Reservation::noLoan) is never answered so. It joins, or takes from the idle, a chunk of
 //    its share's own size class alone. Where a larger one stands, its admission takes or makes one of that size class for
 //    this frame: it stands for no other share, and neither waits for another's make nor keeps one waiting. It is charged
-//    as any share is, and since no other frame holds it, that is in full. It is idle from the frame's finish on. Under a
+//    as any share is, and since only frames for the same work join it, that is in full. It is idle from the frame's finish on. Under a
 //    lowered limit of the system's ("The system's budget") it counts as any chunk of the frame's: with the request that asks
 //    for it, then among the memory in use, and as an asker's own where that names this frame (Reservation::beside).
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
@@ -1022,7 +1045,7 @@ struct SurfaceAnswer {
 // (below); and the trim past the floor once the device has been idle for its time.
 // The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
 // GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
-// in three ways:
+// in four ways:
 //  - A share of it: where no owner set the frame budget's limit, new frames are held to the fraction of the reading that
 //    the limit is of the device's memory (a half), so that on a device others fill, frames leave the rest of what is
 //    there to the other budgets. It follows each reading, down and up, and the limit holds again once the reading is
@@ -1032,6 +1055,9 @@ struct SurfaceAnswer {
 //    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
 //    take, and again each time it passes until the idle time itself; a device at work takes none for it.
 //  - Passed: the process holds more than the budget (below).
+//  - Others hold a part (the budget is more than a sixteenth under the heap's size): the device's refusal is a wait, also
+//    where this process holds nothing that could come back, since they may give theirs back. Nothing tells of it but the next
+//    reading, so a caller that must end sets itself a time (Outstanding::systemOthers).
 // A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
 // tells a process that it is over it: there the last way never acts. It is for a driver that asks for memory back, or
 // keeps a part of the heap out of its budget.
@@ -1163,10 +1189,25 @@ struct SurfaceAnswer {
 // to gate. Growths keep an order (below): the oldest first, none overtaking an older one on a chain they share.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
-// Inside a frame, a recording's slots take the frame's memory or its share of the queue's, each its own: the layer never
-// puts two slots of a graph in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots
-// stay with the frame, and the rest return to it. A graph that needs more than the frame holds, where its slots
-// place, is a growth (Frame::grow(graph)).
+// Inside a frame, a recording's slots take the frame's memory or its share of the queue's (a transient texture counts
+// nothing on apple_tile). When the recording is done its kept slots stay with the frame, and the rest return to it.
+// Slots that share memory. A slot needs its memory from its first pass to its last, so slots of one graph that are over
+// before others begin have the same bytes in turn, whatever their sizes, formats and uses:
+//  - Which: frame-local, neither kept nor carried, Scratch bytes or a texture; never a Structure. Byte slots share with
+//    byte slots and textures with textures, those in the queue's memory apart from those in the frame's own. Each such
+//    group is one block, whose size and the slots' places in it follow from the graph alone (src/lives.h): so what
+//    Device::need reserves, Frame::shortfall counts and record places is one figure.
+//  - When one is over: passes between which the graph has no barrier may run side by side, so a slot takes over only what
+//    was last used before a barrier that comes before its own first use. Sharing then adds few barriers.
+//  - No texture among them lies across the device's border (DeviceLimits::textureBorder), and what that leaves free counts.
+//  - What orders it: the first use of a slot waits for every use of each slot that had some of its bytes, in earlier lists
+//    and segments too, and a texture leaves UNDEFINED there. Its later uses wait for them as well.
+//  - What it holds as it begins is undefined, as any slot's is (rule 3). DeviceOptions::fillLives shows a kernel that
+//    counts on more, or that reaches a slot from a pass that does not declare it. Nothing else of a slot changes: it has its
+//    own index, place and textures, and a bump pool's header is told from every other by its slot.
+//  - DeviceOptions::shareMemory turns it off. Under poison and guard every slot has bytes of its own.
+//    Recording::sharedSlots counts those that share.
+// A graph that needs more than the frame holds, where its slots place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
 // growth that waits is served before any new admission, placement credit or readback's rest on a chain it shares
@@ -1213,7 +1254,7 @@ struct Reservation {
     // The frames that its asker holds for the same work: a picture made of several. Where the system leaves new frames less than
     // the limit, one that is larger waits until no other frame has memory (Room, "The system's budget"), and these are no
     // others: they come back only once this one is admitted. Nor is a chunk of the queue's memory that one of them holds,
-    // whoever else holds it. Read during the call alone; empty: every frame is another's.
+    // whoever else holds it; and a share joins such a chunk first. Read during the call alone; empty: every frame is another's.
     std::vector<std::shared_ptr<Frame>> beside = {};
     uint64_t total() const { return scratch + stream + readback + textures; }
     // Room for one more graph of the frame, whose need is `n`: the parts add up, and a share is the largest graph's, for
@@ -1225,10 +1266,12 @@ struct Reservation {
     }
 };
 
-// A frame's share of one chunk of the queue's memory: which chunk (0: none), and what the share is charged. The number is
-// the chunk's for as long as it is allocated, and no other's on the device.
+// A frame's share of one chunk of the queue's memory: which chunk (0: none), what the share is charged, the chunk's own
+// size, and whether the chunk stands now, for other frames' shares to join. The number is the chunk's for as long as it is
+// allocated, and no other's on the device.
 struct QueueShare {
-    uint64_t chunk = 0, bytes = 0;
+    uint64_t chunk = 0, bytes = 0, size = 0;
+    bool stands = false;
 };
 
 enum class Grow : uint8_t { Granted, Waiting, Refused };
@@ -1310,9 +1353,12 @@ struct Admission {
     std::string what;              // why, for people (a Never's says why it is final)
 };
 
-// The reservation one graph needs where it is the whole frame: each slot as a frame places it, rounded up to 256 bytes
+// The reservation one graph needs where it is the whole frame and no slot shares: each as a frame places it, rounded up to 256 bytes
 // (transient textures count nothing on apple_tile; carried slots are memory the frame holds already).
 Reservation needOf(const PassGraph&, DeviceClass);
+// The same with the slots that may share memory ("Slots that share memory") counted at the most of them that lives at once,
+// pass by pass: no device's need is less, its share of the queue's memory counted with the rest.
+Reservation leastOf(const PassGraph&, DeviceClass);
 uint64_t textureBytes(const TextureDesc&);
 
 // Whether a device with these facts makes a texture of `d`: empty when it has one sample (or none given), or when its
@@ -1359,6 +1405,7 @@ constexpr uint32_t kPushBytesUnknown = ~0u;
 struct PushPointer {
     uint32_t offset = 0;
     std::string name;
+    bool operator==(const PushPointer&) const = default;
 };
 using PushPointers = std::vector<PushPointer>;
 
@@ -1396,7 +1443,17 @@ struct ShaderEntry {
     // Written in the Metal Shading Language beside the module's Slang (tools/shaders, `//! metal`): the module's SPIR-V
     // has no such entry, and a Vulkan device refuses a pipeline of it by name.
     bool metalOnly = false;
+    bool operator==(const ShaderEntry&) const = default;
 };
+// A constant of a module (Slang: `[SpecializationConstant] const bool kName = true;`) whose value a pipeline may fix as it
+// is made: the driver then compiles the code without what that value leaves out.
+struct ShaderConstant {
+    std::string name;
+    uint32_t id = 0;  // SPIR-V's SpecId, Metal's function_constant
+    enum class Type : uint8_t { Bool, Uint, Int, Float } type = Type::Bool;
+    bool operator==(const ShaderConstant&) const = default;
+};
+
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
     std::vector<uint8_t> spirv;  // Vulkan
@@ -1415,7 +1472,18 @@ struct ShaderModule {
     // The module carries `//! mutation-safe`: its author's declaration that no loop bound, index, address or table
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
     bool mutationSafe = false;
+    std::vector<ShaderConstant> constants;
+    bool operator==(const ShaderModule&) const = default;  // the whole code is compared
 };
+
+// The value a pipeline gives one of its module's constants, in its 32 bits (a bool: 0 or 1). One that it doesn't name has the
+// value it is written with in the module; naming one that the module lacks, or one twice, is refused.
+struct ConstantValue {
+    std::string name;
+    uint32_t value = 0;
+    bool operator==(const ConstantValue&) const = default;
+};
+using Constants = std::vector<ConstantValue>;
 
 // An entry's pushBytes; kPushBytesUnknown when the module does not describe the entry.
 inline uint32_t pushBytesOf(const ShaderModule& m, std::string_view entry) {
@@ -1443,6 +1511,7 @@ struct ComputePipelineDesc {
     std::string entry;
     std::string label;
     bool ahead = false;  // made before anyone asks: a refusal is no incident, for whoever needs it meets it again
+    Constants constants = {};
     bool operator==(const ComputePipelineDesc&) const = default;
 };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };
@@ -1454,6 +1523,7 @@ struct ColorTargetDesc {
     bool operator==(const ColorTargetDesc&) const = default;
 };
 enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
+enum class CullFaces : uint8_t { None, Front, Back };  // PassEncoder::cull
 struct RenderPipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string vertex, fragment;  // entry points; fragment empty: depth only
@@ -1466,6 +1536,7 @@ struct RenderPipelineDesc {
     // Added to a fragment's depth before it is compared (and written): depthBias units of the last place of the greatest
     // depth in its triangle, and depthSlope times the triangle's change of depth over a pixel, the greater of its two.
     float depthBias = 0, depthSlope = 0;
+    Constants constants = {};
     bool operator==(const RenderPipelineDesc&) const = default;
 };
 // A tile kernel's pipeline (Metal): `entry`, an entry of stage Tile, reads and writes the colour attachments of a Render
@@ -1476,6 +1547,7 @@ struct TilePipelineDesc {
     std::vector<Format> colors;
     uint32_t samples = 1;
     std::string label;
+    Constants constants = {};
     bool operator==(const TilePipelineDesc&) const = default;
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
@@ -1711,6 +1783,9 @@ public:
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // The faces that the draws after it in a Render pass leave out; None as the pass opens. A triangle shows its front where
+    // its corners go counterclockwise on the screen, as a fragment's SV_IsFrontFace says it.
+    virtual void cull(CullFaces) = 0;
     // `indices` uint32 indices of `source` (IndexSource), drawn as a triangle list, `instances` times: each vertex's id
     // is its index (base vertex 0, first index 0, first instance 0, no primitive restart), so a shader that reads
     // SV_VertexID sees the index value on every backend; the pushed block is given as `draw` gives it. Nothing else
@@ -1809,7 +1884,7 @@ public:
     // Refused on a device made with a mutation on an Apple GPU unless declared MutationSafe.
     virtual PassEncoder* native(uint32_t pass, NativeSafety = NativeSafety::Undeclared) = 0;
     // A Copy pass: `size` bytes from its Read use at srcOffset to its Write use at dstOffset (texture copies: the whole
-    // level `level`, rows of `bytesPerRow`).
+    // level `level`, rows of `bytesPerRow`; a texture whose other levels are to stay is a ReadWrite).
     virtual bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level = 0,
                       uint32_t bytesPerRow = 0) = 0;
     // A Fill pass: `size` bytes (a multiple of 4) at `offset` (a multiple of 4) of its use, with a 32-bit value.
@@ -2123,6 +2198,8 @@ public:
     // A recording refused at record has none: lists() is 0, and list() is null.
     virtual uint32_t lists() const = 0;
     virtual uint32_t segments() const = 0;
+    // How many of its slots have bytes that another of its slots has too ("Slots that share memory").
+    virtual uint32_t sharedSlots() const = 0;
     virtual List* list(uint32_t i) = 0;
     // Pins a resident range this recording's passes read, and returns its address and handle. A pin of a range that
     // is not Uploading or Published is refused: the recording becomes Refused at once, naming the range.
@@ -2298,6 +2375,11 @@ struct Outstanding {
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
     uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
+    // As the last reclaim step read them, where the driver tells (0: it doesn't): the size of the heap the GPU's own memory
+    // comes from, what other programs hold of it (0 up to a sixteenth, which the driver keeps of an empty device too), and what
+    // this process holds (0 also where a free ran beside the reading, which may still have counted what it gave back). While
+    // others hold some, no refusal of the device's is final: they may give it back.
+    uint64_t systemHeap = 0, systemOthers = 0, systemUsed = 0;
 };
 
 class Device {
@@ -2370,8 +2452,9 @@ public:
     // memory's own size class is the pool's and no budget's.
     virtual uint64_t stagingCharge(uint64_t bytes) const = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
-    // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part,
-    // a share of the queue's memory counted with its kind's part (needOf names none).
+    // no device, counts as the texture's bytes), never less than its bytes, and slots that share memory counted as the
+    // block they share (needOf counts each slot apart, and names no share of the queue's memory: so where nothing shares,
+    // need(g) >= needOf(g, class) part by part, a share counted with its kind's part).
     // Where the device has a border no texture lies across (DeviceLimits::textureBorder), the textures' part also holds
     // what record's placement of them leaves free before each, so a frame admitted for it needs no growth for them.
     // A multisampled texture the facts deny (msaaRefusal) is counted at its bytes without asking the driver, and that
@@ -2500,6 +2583,14 @@ public:
     // Every error counted against any submission or recording since the device opened: the number of incidents, and
     // the id of the last (Incident).
     virtual uint64_t errorCount() const = 0;
+    // Of the pipelines made since the device opened, how many were compiled and how many were taken as another device had
+    // left them (DeviceOptions::pipelineCache). From any thread; one being made is in neither yet. `missed`: of the compiled, those
+    // that the driver was given as kept and didn't find. None is the rule: a file is offered only for the pipeline it was made
+    // from and to the driver that made it, so a number here says that the store doesn't work.
+    struct PipelineCounts {
+        uint64_t compiled = 0, kept = 0, missed = 0;
+    };
+    virtual PipelineCounts pipelineCounts() const { return {}; }
     // The incidents counted after `sinceId` that the record still holds, in id order, as they are now (an incident's
     // pendingNext may have been replaced by its serial since an earlier read), with what it no longer holds in the same
     // answer (IncidentRead: firstHeld, lost). From any thread; it takes the device's lock, and runs in no callback's

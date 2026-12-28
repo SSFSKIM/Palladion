@@ -95,7 +95,8 @@ class GoldenBoxes(MeasureProvider):
         self.boxes = boxes
 
     def ink_box(self, request: TypesetRequest):
-        w, h = self.boxes[box_key(request.kind, request.source)]
+        source = request.source.replace("{,}", ",")  # Manim's comma, which TeX sets as the end of a clause
+        w, h = self.boxes[box_key(request.kind, source)]
         return (-w / 2, -h / 2, w / 2, h / 2)
 
 

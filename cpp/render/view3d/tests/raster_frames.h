@@ -119,12 +119,12 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_layer2d(r);
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
-    EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
+    for (auto cls : kClasses) EXPECT_TRUE(r.prefer(kind, cls, {coverage2d::kGroup}, &why)) << why;
   ShutterOptions with = shutter;
   with.cards = true;
   register_shutter(r, with);
   register_surfaces_kind(r), register_surfaces(r);
-  register_lit_kind(r), register_lit(r);
+  register_lit_kind(r), register_lit(r, ViewStorage::Stored, TileResolve::PerFrame, true);
   register_shutter_lookup(r, with);
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
@@ -144,10 +144,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
-    two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1);
+    form(two, 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2);
+      if (raster && two.runs_on(cls)) form(raster_output(o, cls), 2);
   }
   if (codes)
     for (FusedForm& f : shutter_codes(r, with)) {
@@ -178,6 +177,8 @@ struct Scene {
   bool matte = false;  // no surface mirrors much
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
   bool air = false;  // a glow, a cloud and a mist, of scene light and as it is shown
+  bool unmirrored = false;  // every surface stands as it was made, so that a raster may leave out faces (raster_step.h)
+  bool mirrored_aside = false;  // one out of sight does not
   const std::function<void(scene::Draw3&)>* dress = nullptr;  // done to each lit draw
 };
 
@@ -227,6 +228,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
                        float mirror = 1, bool translucent = false, bool glass = false) {
     scene::Draw3 d;
+    if (scene.unmirrored) mirror = std::abs(mirror);
     const float c = std::cos(turn) * size, s = std::sin(turn) * size;
     d.mesh = mesh;
     d.model = {scene::Mat4{mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
@@ -309,6 +311,13 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     put(meshes.cube, out * std::cos(a), out * std::sin(a), 2.5f + .3f * std::sin(5 * a), 2.2f - 1.8f * float(k / 3 * 3) / float(scene.pile), a, k % 2,
         {.3f + .2f * std::sin(a), .5f, .5f + .4f * std::cos(a), k % 11 == 7 ? 1.f : .02f + .01f * float(k % 7)}, 1, true);
   }
+  if (scene.mirrored_aside) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    d.model = {scene::Mat4{-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -60, 1}};
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    b.draw3(d);
+  }
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -386,6 +395,7 @@ struct Frame {
   std::shared_ptr<const regions::FrameContext> data;
   std::unique_ptr<LocalResolver> resolver;
   LocalCapacityTable capacities;
+  std::map<CapacityId, std::uint64_t> demands;  // of this frame, by the attempts before
   InstanceContext ctx;
   tail_control::Pick pick;
   Instantiated inst;
@@ -438,21 +448,23 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   if (settings) *settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 }
 
-/// Every pixel may be an edge: the stored view needs no second attempt under that preset.
+/// Every pixel may be an edge: the stored view needs no second attempt under that preset. Its records come after the
+/// tiles' light.
 inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPreset& preset, LocalCapacityTable& capacities) {
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
-  for (const std::string& member : {view, view + ".opaque", view + ".tile"})
-    capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+  const auto all = [](A width, A height) { return graph::light_records(width, height) + width * height; };
+  for (const std::string& member : {view, view + ".opaque", view + ".tile", view + ".pictures"})
+    capacities.learn({"engine.view3d", member, "edges", preset.key}, all(ask.width, ask.height));
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
-    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, all(ask.width, ask.height));
     for (const char* kind : {kSurfaces, kDrawnSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
   }
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);
-    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
+    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
-    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
@@ -470,26 +482,28 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
-  std::shared_ptr<const CardPictures> pictures;
-  std::vector<Params> kept;
+  CardFrames pictures;
+  std::vector<Params> kept, drawn;
   if (ask.cards != Ask::Cards::Paths) {
     const auto layers = std::make_shared<coverage2d::LayerStore>();
-    const bool two = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}) == Views::Two;
-    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, two, &store);
-    ASSERT_TRUE(pictures);
-    for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
-    producers.layers = coverage2d::LayerData::make(pictures->contents, layers);
-    producers.drawn = pictures->drawn;
+    layers->draw_on(d.deviceClass());
+    const auto views = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
+    pictures = card_frames(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, views, &store);
+    ASSERT_TRUE(!desc->scene3 || desc->scene3->cards.empty() || !pictures.steps.empty());
+    producers.layers = coverage2d::LayerData::make(pictures.contents(), layers);
+    for (const auto& step : pictures.steps)
+      if (step && step->drawn) producers.drawn_steps.push_back(step->drawn);
   }
-  const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
+  pictures.inputs(roots, kept, drawn);
+  if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
-  f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
+  f.built = build_today(*desc, *reg, roots, {}, kept, drawn, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   const scene::Scene3* scene = desc->scene3.get();
@@ -515,6 +529,7 @@ inline void try_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapsh
   f.ctx.preset = &*f.preset;
   f.ctx.resolver = f.resolver.get();
   f.ctx.capacities = &f.capacities;
+  f.ctx.demands = f.demands;
   f.ctx.pipelines = pl;
   f.ctx.device = &d;
   f.ctx.frame = f.data->context();
@@ -533,7 +548,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
                 regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
-                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
+                loop::FoldedRows* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -553,7 +568,11 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : verdict.demands)
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
+            if (demands) {
+              const CapacityId& of = f.inst.instance->capacities.at(i);
+              demands->emplace_back(of.role, demand), f.capacities.learn(of, demand);
+              f.demands[of] = std::max(f.demands[of], demand);
+            }
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)

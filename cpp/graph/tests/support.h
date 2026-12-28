@@ -123,6 +123,7 @@ class CountingDevice : public gpu::Device {
   gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   gpu::Outstanding outstanding() const override { return d_->outstanding(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }
+  PipelineCounts pipelineCounts() const override { return d_->pipelineCounts(); }
   gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
   std::uint64_t tableAddress() const override { return d_->tableAddress(); }
   gpu::ValidationState validationState() const override { return d_->validationState(); }
@@ -195,11 +196,14 @@ struct World {
   std::unique_ptr<gpu::trace::TraceDevice> td;
   std::uint32_t width = 64, height = 64;
 
-  explicit World(bool standins = false, gpu::DeviceClass c = gpu::DeviceClass::VulkanCore, const ExecOptions& o = {})
+  /// `shares`: the device's slots share memory (gpu.h). Off for what is measured of the graph's own storage.
+  explicit World(bool standins = false, gpu::DeviceClass c = gpu::DeviceClass::VulkanCore, const ExecOptions& o = {}, bool shares = true)
       : cls(c) {
     if (standins) register_standins(r, true, o.wrap);
     else register_exec(r, o);
-    td = gpu::trace::TraceDevice::create(c);
+    gpu::DeviceOptions d;
+    d.shareMemory = shares;
+    td = gpu::trace::TraceDevice::create(c, d);
   }
   ResolvedPreset preset(const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}, std::uint32_t steps = 1) const {
     std::string e;

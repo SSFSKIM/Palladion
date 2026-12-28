@@ -35,10 +35,15 @@ bool same_code(const std::shared_ptr<const gpu::ShaderModule>& a, const std::sha
   return a && b && !(a->spirv.empty() && a->msl.empty()) && a->spirv == b->spirv && a->msl == b->msl;
 }
 
-/// Whether all that `a` runs of its module `m` runs in `b` too: the same code, from the same entry points.
+/// Whether all that `a` runs of its module `m` runs in `b` too: the same code, from the same entry points, by the same constants.
 bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule>& m, const Executable& b) {
   if (std::none_of(b.modules.begin(), b.modules.end(), [&](const auto& x) { return same_code(m, x); })) return false;
   const auto module = [](const auto& p) { return std::visit([](const auto& d) { return d.module; }, p); };
+  const auto constants = [](const auto& p) {
+    auto c = std::visit([](const auto& d) { return d.constants; }, p);
+    std::ranges::sort(c, {}, &gpu::ConstantValue::name);
+    return c;
+  };
   const auto entries = [](const auto& p) -> std::pair<std::string, std::string> {
     if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return {c->entry, {}};
     if (const auto* t = std::get_if<gpu::TilePipelineDesc>(&p)) return {t->entry, {}};
@@ -47,7 +52,7 @@ bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule
   };
   return std::all_of(a.pipelines.begin(), a.pipelines.end(), [&](const auto& p) {
     return module(p) != m || std::any_of(b.pipelines.begin(), b.pipelines.end(), [&](const auto& q) {
-      return p.index() == q.index() && entries(p) == entries(q) && same_code(m, module(q));
+      return p.index() == q.index() && entries(p) == entries(q) && constants(p) == constants(q) && same_code(m, module(q));
     });
   });
 }
@@ -88,6 +93,8 @@ class Item {
       if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
     for (std::size_t k = 0; k < f.components.size(); ++k)
       if (f.components[k].samples != 1) u32(~0u).text("samples").u32(std::uint32_t(k)).u32(f.components[k].samples);
+    for (std::size_t k = 0; k < f.components.size(); ++k)
+      if (f.components[k].levels) u32(~0u).text("levels").u32(std::uint32_t(k));
     if (f.names_inputs) u32(~0u).text("names inputs");
     if (f.lies_as_inputs) u32(~0u).text("lies as inputs");
     return *this;
@@ -121,6 +128,10 @@ class Item {
     if (k.frame_cache) u8(1);  // only when declared, so no other kind's item moves
     for (std::size_t p = 0; p < k.inputs.size(); ++p)
       if (k.inputs[p].other_contexts) u8(2).u32(std::uint32_t(p));  // likewise
+    for (std::size_t p = 0; p < k.inputs.size(); ++p)
+      if (k.inputs[p].tables) u8(3).u32(std::uint32_t(p));
+    for (std::size_t p = 0; p < k.inputs.size(); ++p)
+      if (k.inputs[p].derived) u8(4).u32(std::uint32_t(p));
     return *this;
   }
   Item& exec(const Executable& e) {
@@ -195,9 +206,9 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   for (std::size_t p = 0; p < i.forms.inputs.size(); ++p)
     if (k.inputs[p].structure == Structure::Records)
       for (const std::string& f : i.forms.inputs[p])
-        if (!bytes_only(*form(f)))
+        if (!read_whole(*form(f)))
           return fail(error, who + " reads form '" + f + "' on port '" + k.inputs[p].name +
-                                 "', which reads Records: a table is stored in byte components only");
+                                 "', which reads Records: a table is stored in bytes, or in a texture with levels");
   for (const auto& xp : implementations_)
     if (const Implementation& x = *xp; x.kind == i.kind && x.group_id() == i.group_id() && !(x.forms == i.forms))
       return fail(error, who + " declares other forms than '" + x.id + "', a member of its identity group '" +
@@ -306,6 +317,8 @@ bool Registry::add_form(Form f, std::string* error) {
     if (c.samples != 1 && (!c.samples || c.kind != gpu::SlotKind::Texture || f.surface))
       return fail(error, "form '" + f.id + "': component '" + c.name + "' with " + std::to_string(c.samples) +
                              " samples: only a texture that is no surface's plane has several, and none has 0");
+    if (c.levels && (c.kind != gpu::SlotKind::Texture || c.samples != 1 || f.surface))
+      return fail(error, "form '" + f.id + "': component '" + c.name + "' has levels, which only a texture of one sample that is no surface's plane has");
     if (c.kind == gpu::SlotKind::Texture && c.format == gpu::Format::Undefined)
       return fail(error, "form '" + f.id + "': texture component '" + c.name + "' has no format");
     if (c.kind == gpu::SlotKind::Bytes && c.record_bytes == 0)

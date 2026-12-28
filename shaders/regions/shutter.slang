@@ -19,7 +19,7 @@
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
-// THREADS: what lines in space (engine.lines) ask of the views, where nothing else of this file is an entry: shutter_lines.slang.
+// SOLIDS: what solid stands at the picture's pixels at moments of the shutter, where nothing else of this file is an entry: solids.slang.
 //
 // CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
 // (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
@@ -41,6 +41,7 @@ import palladion.gpu.push;
 #include "square_places.slang"
 #ifdef CODES
 #include "../loop/output_codes.slang"
+#define ROW_CELLS_ONE
 #include "../loop/row_cells.slang"
 struct Coding {  // after Params
     VideoRows rows;
@@ -92,7 +93,8 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
     DescriptorHandle<Texture2D<float2>> motion1;  // of the transparent ones
-    DescriptorHandle<Texture2D<float2>> near0;    // the depth as draw_code.slang keeps it, and the draw's code (view3d/draw_code.slang)
+    // The depth as draw_code.slang keeps it, and the draw's code (view3d/draw_code.slang), below 0 where the pixel's samples differ.
+    DescriptorHandle<Texture2D<float2>> near0;
     DescriptorHandle<Texture2D<float2>> near1;    // the same, no more than 0 where the layer has nothing; no code where sharpOw has none
     DescriptorHandle<Texture2D<float4>> glass;    // the transparent layer's radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> display;  // its display-linear light, and what it takes of the light behind it
@@ -104,20 +106,26 @@ struct ViewRef {
 };
 #endif
 #include "../view3d/lines.h.slang"
-#ifdef THREADS
+#ifdef SOLIDS
 #include "../view3d/moves.slang"
-struct LookupPush {  // cpp's lines_step.h
+#include "solids.h.slang"
+struct LookupPush {  // cpp's solids.cpp
     float* tables;
     Params* p;
     ViewRef* views;
     List* lists;
     uint* kinds;
-    LinesHead* head;
-    DrawMotion* draws[2];  // each view's, which say how far away its things are at another moment
+    DrawMotion* draws[2];  // each view's, which say how near its things are at another moment
+    uint* chunks;          // view3d::chunk_draws' words, which say whose a triangle is
     float scale;  // of those motions
-    uint flags;   // CARDED too
-    uint step, shown;  // lines_draw.slang's
-    DescriptorHandle<Texture2DMS<float>> depth0, depth1;  // of the views' samples
+    uint flags;        // from bit 12 on for how many tiles there is room
+    float4* spans;     // [view][tile of the views]
+    SolidTile* tiles;  // [tile of the picture]
+    SolidAsked* asked; // [tile of the picture]
+    uint* reader;      // the same, of one of the readers
+    uint* queue;       // the tiles that are asked for
+    SolidPixel* solid;
+    VeilPixel* veil;
 };
 #else
 struct LookupPush {
@@ -183,9 +191,11 @@ void csOverlays() {
     put.to->tiles = put.tiles;
 }
 
-// The pictures of the frame's lines, which are in no view either (shutter_lines.slang): over the light of the shutter's whole run they are
-// laid last. Only a frame that has some asks (LINED).
-static const uint LINED = 128u;
+// The pictures of the frame's lines, which are in none of the views given (view3d/lined.slang): over the light of the shutter's whole run they are
+// laid last. For the frames that have some every kernel is made once more, with this true: the others pay nothing for them.
+#if defined(GIVEN) && !defined(SOLIDS)
+[SpecializationConstant] const bool kLines = false;
+#endif
 
 // The frame's cards that are read as pictures; only a frame that has some asks (kOverCards, and the kernels for them).
 struct CardsRef {
@@ -200,7 +210,7 @@ struct CardsRef {
     View views[3];
     // And which of the cards that lean lie behind them; only where some do.
     struct Behind {
-        DescriptorHandle<Texture2D<uint>> of;
+        DescriptorHandle<Texture2D<uint2>> of;
         uint2 pad;
     };
     Behind behind[3];
@@ -212,14 +222,14 @@ LinedRef* linedRef() { return (LinedRef*)(cardsRef() + 1); }
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * tileCount() + tile; }
 
-#ifndef GIVEN
+#ifndef MOTION
 // ---- the cards' part of a tile
 // The ranks (moment_cards.slang) of all that a tile's reads can meet in the views, the least and the most of them; and of the
 // cards that lean those behind something of it, and those behind all.
 uint4 ranksAbout(Cards* cards, uint tile, bool see) {
     const uint2 tiles = g.p->tiles;
     const float2 at = float2(tile % tiles.x, tile / tiles.x);
-    uint4 all_ = uint4(kRankMask, 0u, 0u, 0xffffu);
+    uint4 all_ = uint4(kRankMask, 0u, 0u, ~0u);
     const bool one = (g.kinds[tile] & (kOne | kHeld)) != 0u;  // the first view's, for all of the shutter
     for (uint view = 0; view < (one ? 1u : g.p->views); ++view) {
         const float4 time = g.views[view].time;
@@ -238,9 +248,9 @@ uint4 ranksAbout(Cards* cards, uint tile, bool see) {
                     for (int y = lo.y; y <= hi.y; ++y)
                         for (int x = lo.x; x <= hi.x; ++x) {
                             const uint t = uint(y) * tiles.x + uint(x);
-                            uint2 span = uint2(cards->count | cards->count << 16u, 0u);  // of what was not drawn
+                            uint4 span = uint4(cards->count | cards->count << 16u, uint3(0u));  // of what was not drawn
                             if (view == 0u || (g.kinds[t] & kSecond) != 0u) span = cards->spans[view * tileCount() + t];
-                            all_ = uint4(min(all_.x, span.x & 0xffffu), max(all_.y, span.x >> 16u), all_.z | span.y & 0xffffu, all_.w & span.y >> 16u);
+                            all_ = uint4(min(all_.x, span.x & 0xffffu), max(all_.y, span.x >> 16u), all_.z | span.y, all_.w & span.z);
                         }
                 }
             }
@@ -266,7 +276,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     const bool leaning = cards->leaningCount != 0u;
     uint until = leaning ? cards->count : ranks.y, last = ~0u;
     float farthest = 0.0;
-    bool hides = false, among = false, gap = false;
+    bool hides = false, among = false, gap = false, cut = false;
     uint* bins[4];
     [ForceUnroll] for (uint b = 0; b < 4u; ++b) {
         const uint2 at = min(lo / 8u + uint2(b & 1u, b >> 1u), (cards->size - 1u) / 8u);
@@ -279,6 +289,11 @@ void csCards(uint3 id : SV_DispatchThreadID) {
             bits &= bits - 1u;
             if (k >= until) break;
             MomentCard* card = cards->of + k;
+            if (leaning && card->cuts != 0u) {
+                const uint whole = cardWhole(cards, card->cuts, float2(lo), float2(hi));
+                if (whole == 0u) continue;
+                cut = cut || whole == 1u;
+            }
             if (leaning) {
                 const uint own = card->leans;
                 if (own != 0u ? (ranks.w >> (own - 1u) & 1u) != 0u : k >= ranks.y) {  // it lies behind all of the views
@@ -289,12 +304,31 @@ void csCards(uint3 id : SV_DispatchThreadID) {
                 if (own == 0u) among = among || k >= ranks.x;
             } else among = k >= ranks.x;
             last = k;
-            // As far as it would at the fastest that it goes: it may turn back.
+            // At the fastest it goes: a turn can leave the middle still. A slide alone has the same
+            // motion at every corner. A corner that passes behind the camera needs all the moments.
+            const float2 half_ = 0.5 * (float2(hi - lo) - 1.0);
             for (uint j = 0; j + 1u < kMoments; ++j) {
                 const float4 a = card->turn[j], z = card->turn[j + 1u];
-                float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
-                if (card->leans != 0u) d = cardMoment(card, j + 1u).at(mid) - cardMoment(card, j).at(mid);
-                farthest = max(farthest, length(d) / length(a.xy) * float(kMoments));
+                const float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
+                float most = dot(d, d);
+                if (card->leans != 0u) {
+                    const MomentPlace p = cardMoment(card, j), q = cardMoment(card, j + 1u);
+                    most = 0.0;
+                    [loop] for (uint c = 0u; c < 5u; ++c) {
+                        const float2 on = c == 4u ? mid : mid + select(uint2(c, c >> 1u) & 1u == 0u, -half_, half_);
+                        if (min(dot(p.bend, float3(on, 1.0)), dot(q.bend, float3(on, 1.0))) <= 1e-4) {
+                            farthest = 1e6;
+                            break;
+                        }
+                        const float2 way = q.at(on) - p.at(on);
+                        most = max(most, dot(way, way));
+                    }
+                } else if (any(a != z)) {
+                    const float2 u = (z.xy - a.xy) * half_.x, v = (z.zw - a.zw) * half_.y;
+                    most = max(max(dot(d + u + v, d + u + v), dot(d - u - v, d - u - v)),
+                               max(dot(d + u - v, d + u - v), dot(d - u + v, d - u + v)));
+                }
+                farthest = max(farthest, sqrt(most) / max(length(a.xy), 1e-6) * float(kMoments));
             }
             if (cardHides(cards, k, lo, hi)) {
                 hides = true;
@@ -306,9 +340,9 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     // Close together as far as eight go, half as far as a view's instants, of which there are two at least: a line that goes
     // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
     const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
-    const uint n = least == 1u ? 1u : 2u << firstbithigh(least - 1u);
+    const uint n = max(least == 1u ? 1u : 2u << firstbithigh(least - 1u), cut ? kMoments : 1u);
     const CardTile kind = among ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
-    cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u).word;
+    cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u, cut).word;
     if (kind == CardTile::AMONG) return;
     uint place;
     InterlockedAdd(listed[0], 1u, place);
@@ -322,7 +356,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
 // each will read: only there is the layer drawn, between the two.
 static const uint UNDER = 8u, kOpenHead = 8u, kPixelHead = 12u;
 void open(int2 at) {
-#ifndef THREADS
+#ifndef SOLIDS
     const uint2 p = uint2(clamp(at, int2(0), int2(g.p->size) - 1)) / kTile;
     const uint tile = p.y * g.p->tiles.x + p.x;
 #ifdef GIVEN
@@ -358,7 +392,7 @@ void list(uint* to, uint2 xy) {
     to[2] = 1u;
     to[kPixelHead + n] = xy.y << 16u | xy.x;
 }
-#ifndef THREADS
+#ifndef SOLIDS
 void hide(uint2 xy) { list(g.counts, xy); }  // where the counts were
 #endif
 
@@ -504,6 +538,12 @@ bool listed(ViewRef r, uint2 xy) { return r.layered != 0u && r.near1.Load(int3(x
 #else
 bool listed(ViewRef r, uint2 xy) { return (g.p->flags & LAYERED) != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
 #endif
+// Whether its light is kept with what is transparent there alone: at the edge of something solid before that, in a given view.
+#ifdef GIVEN
+bool wholeThere(ViewRef r, int3 on) { return r.layered != 0u && r.near1.Load(on).x == kNone; }
+#else
+bool wholeThere(ViewRef r, int3 on) { return false; }
+#endif
 // Whether some transparent surface is display-referred, and whether nothing at all is, so that sharpOw holds radiance and
 // the coverage of what has it.
 static const uint DISPLAY_GLASS = 16u, SHARP_ONE = 32u;
@@ -549,6 +589,7 @@ static const uint ONE_READ = 0u, PLACES = 1u, BOTH = 2u;
 static const uint kPixel = 4u;  // beside the places' numbers: that read
 struct Exposure {
     Parts all;
+    float4 front;  // the cards over it (placePicture)
     // Of kPixel, how the light (its luminance) goes on from column to column and from row to row of the four texels about it. What changes
     // from one instant to the next and is the same over the shutter, as a pattern that goes by, needs no places.
     float across, down;
@@ -557,7 +598,7 @@ struct Exposure {
     bool missed;  // something went by between the instants
 };
 Exposure unexposed() {
-    const Exposure e = { { float4(0), float4(0) }, 0.0, 0.0, 0.0, 0.0, false };
+    const Exposure e = { { float4(0), float4(0) }, float4(0), 0.0, 0.0, 0.0, 0.0, false };
     return e;
 }
 // The picture of what one read has summed over `m`; `near`: whether it can stand for that of its places: where the light of the four texels
@@ -576,7 +617,7 @@ void sentAllAlong(inout Exposure e, float m) {
 float3 onePicture(Exposure e, float m, out bool near) {
     sentAllAlong(e, m);
     const float half = 0.5 * (abs(e.across) + abs(e.down)), light = lightLuminance(e.all.s.xyz);
-    const float3 seen = placePicture(e.all, m);
+    const float3 seen = placePicture(e.all, m, e.front);
     near = !e.missed && apartOnScreen(max(light - half, 0.0), light + half, m / exposureOfLook(), seen) * saturate(1.0 - e.way / max(g.p->slow, 1e-6)) <= g.p->apartOnScreen;
     return seen;
 }
@@ -636,10 +677,7 @@ struct Source {
     bool there(int3 on) { return kept == kAll || (kept != kNowhere && isOpen(on.xy) == (kept == kOpen)); }
     // Of a texel, or of its sample `j`. True where something half transparent is before it.
     bool read<let layered : bool, let one : bool>(int3 on, uint j, out float4 a, out float3 b) {
-        bool whole = over == Over.Whole && listed(r, uint2(on.xy));
-#ifdef GIVEN
-        whole = whole || (layered && r.layered != 0u && r.near1.Load(on).x == kNone);
-#endif
+        const bool whole = (layered && wholeThere(r, on)) || (over == Over.Whole && listed(r, uint2(on.xy)));
         if (one && there(on)) sampleOf(r, on, j, whole, a, b);
         else pixelOf(r, on, whole, a, b);
         if (!layered) return whole;
@@ -696,6 +734,7 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     Read all = reading();
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
+    // All sixteen are asked for before the first is waited for: row after row is faster at 1080p, but takes half as long again at 2160p.
     for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
@@ -710,15 +749,16 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     }
     close<both>(all, c, d);
 }
-static const float kFarWay = 1.5;  // px
+static const float kFarWay = 1.5;  // px: how far a read reaches
 // An instant's light at a pixel, or at one of its places, which sees the view at `at`: by one read, or for a place by the sample
 // that is there. A sample is of one surface, where a texel's mean or a read between texels has light that no surface has.
-// A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie.
+// A place takes the samples on the way that what it sees goes during the instant, a quarter of a pixel apart as they lie
+// (of a picture of 1080 lines, as finer has its distances too).
 void expose<let layered : bool, let places : uint>(Source from, float2 at, Moment moment, uint place, inout Exposure sum) {
     float4 c;
     float3 d;
     if (places == PLACES || (places == BOTH && place != kPixel)) {
-        const uint n = clamp(uint(ceil(4.0 * length(moment.way))), 1u, 64u);
+        const uint n = clamp(uint(ceil(4.0 * length(moment.way) / g.p->unit)), 1u, 64u);
         for (uint i = 0; i < n; ++i) {
             const float2 on = at + ((float(i) + 0.5) / float(n) - 0.5) * moment.way;
             from.read<layered, true>(clamped(on), placeNear(on), c, d);
@@ -729,6 +769,7 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
     if (places != PLACES) {
         float across, down;
         bool shows, bare;
+        uint reads = 1u;
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
         sum.way = max(sum.way, moment.whole);
@@ -736,10 +777,24 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
             sum.across += moment.share * moment.through * across;
             sum.down += moment.share * moment.through * down;
             // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
-            // leaves a comb of whatever is thin.
-            sum.missed = sum.missed || (shows && g.p->slow > 0.0 && dot(moment.way, moment.way) > kFarWay * kFarWay);
+            // leaves a comb of whatever is thin: three do, as far as the eye doesn't tell the instants apart (unit).
+            const float far = length(moment.way);
+            if (shows && g.p->slow > 0.0 && far > kFarWay) {
+                if (far > kFarWay * g.p->unit) {
+                    sum.missed = true;
+                } else {
+                    reads = 3u;
+                    for (float side = -1.0; side < 2.0; side += 2.0) {
+                        float4 c2;
+                        float3 d2;
+                        bool shows2, bare2;
+                        readAt<layered>(from, at + side / 3.0 * moment.way, c2, d2, across, down, shows2, bare2);
+                        gather(sum.all, placeFrom(c2, d2, moment.through, layered, moment.uneven), moment.share / 3.0);
+                    }
+                }
+            }
         }
-        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share);
+        gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share / float(reads));
     }
 }
 #endif
@@ -769,6 +824,8 @@ float past(ViewRef r, float t) { return (t - r.time.x) / (r.time.z - r.time.y); 
 bool inside(float2 p) { return all(p >= 0.0) && all(p < float2(g.p->size)); }
 
 struct Hit { float2 at; float near; float2 motion; };  // the motion of what is seen there
+// As floats. Packed, as the lists have them, they are fewer registers, so that more threads run at once: a third off the first pass at 1080p, and a
+// quarter more at 2160p, where it waits for memory (docs/doperpowers/ledgers/2026-12-27-shutter-first-pass.md).
 struct Motions { float2 v[kMost]; };
 Motions motionsOf(uint slot, uint n) {
     Motions m;
@@ -779,15 +836,11 @@ Motions motionsOf(uint slot, uint n) {
 // motions to start from and is left with those found. False: the view hides it, or has it outside the picture.
 bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, inout Motions own, inout Hit hit) {
     bool found = false;
-    float2 seen[kMost];
-    uint have = 0;
     for (uint m = 0; m < n; ++m) {
         const float2 start = own.v[m];
         float2 q = at - f * start, lastPlace = float2(0), lastMotion = float2(0);
         for (uint i = 0; i < 4u; ++i) {
-            bool known = false;
-            for (uint j = 0; j < have; ++j) known = known || all(abs(seen[j] - q) < 0.75);
-            if (known) break;
+            if (found && all(abs(hit.at - q) < 0.75)) break;  // the place found so far, and seldom another one that lies behind it
             float2 v = motionAt<layer>(r, q);
             const float2 off = at - f * v - q;
             // On a face that turns from edge-on the motion changes faster than the place, and the plain step leads away
@@ -815,7 +868,6 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
                     v = motionAt<layer>(r, on);
                     p = at - f * v;
                 }
-                seen[have++] = p;
                 uint nearest = m;  // of those listed, to the motion found: another one's surface is no start for this one
                 float best = distance(v, unpacked(g.lists[slot].v[m]));
                 for (uint j = 0; j < n; ++j) {
@@ -929,7 +981,7 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
 
 // How many overlays the shutter has: with several, one for each step.
 uint overlays() { return g.flags >> 16u; }
-#ifndef THREADS
+#ifndef SOLIDS
 // The one at a moment.
 uint4 overlayOf(uint moment, uint2 out, uint width) {
     const OverlayRef r = g.overlays[moment * overlays() / kOverlays];
@@ -942,6 +994,9 @@ uint4 overlayOf(uint moment, uint2 out, uint width) {
 // over it.
 View storedOf(ViewRef r) { return {r.samples, r.records, 1u, r.ow, r.s, r.edge}; }
 View wholeOf(ViewRef r) { return {r.wholeSamples, r.wholeRecords, 1u, r.wholeOw, r.wholeS, r.wholeEdge}; }
+// A stationary pixel keeps its exact samples. An overlay run can cover different fractions
+// of the two halves, so its backdrop need not be the mean over the whole exposure.
+static float firstShare = 0.5;
 // Where the second view was not drawn (csNeed), the first one's.
 uint viewsAt(uint2 xy) { return (g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile] & (kOne | kHeld)) != 0u ? 1u : 2u; }
 void addSample(inout float4 ow, inout float3 s, View v, uint2 xy, uint j, float share) {
@@ -960,9 +1015,22 @@ void stillSample(bool glass, uint2 xy, uint j, out float4 ow, out float3 s) {
     const uint views = viewsAt(xy);
     [loop] for (uint k = 0; k < views; ++k) {
         const ViewRef r = g.views[k];
-        if (glass && listed(r, xy)) addSample(ow, s, wholeOf(r), xy, j, 1.0 / float(views));
-        else addSample(ow, s, storedOf(r), xy, j, 1.0 / float(views));
+        const float share = views == 1u ? 1.0 : k == 0u ? firstShare : 1.0 - firstShare;
+        if (glass && listed(r, xy)) addSample(ow, s, wholeOf(r), xy, j, share);
+        else addSample(ow, s, storedOf(r), xy, j, share);
     }
+}
+// Whether that is known to be the same for all four.
+bool stillOne(bool glass, uint2 xy) {
+    bool one = true;
+    const uint views = viewsAt(xy);
+    [loop] for (uint k = 0; k < views; ++k) {
+        const ViewRef r = g.views[k];
+        const bool whole = glass && listed(r, xy);
+        const uint edge = whole ? r.wholeEdge.Load(int3(xy, 0)) : r.edge.Load(int3(xy, 0));
+        one = one && edge - 1u >= (whole ? r.wholeRecords : r.records);
+    }
+    return one;
 }
 #else
 // The first view's own pixel at each of its samples, as a frame of one step has it.
@@ -991,6 +1059,12 @@ void stillSample(bool glass, uint2 xy, uint j, out float4 ow, out float3 s) {
     ow = c.w > 0.0 ? float4(0, 0, 0, 1) : float4(c.xyz, 0);
     s = c.w > 0.0 ? c.xyz : float3(0);
 }
+bool stillOne(bool glass, uint2 xy) {
+    const ViewRef r = g.views[0];
+    uint4 own;
+    if (glass && listed(r, xy)) return !getSample(r.samples, g.p->size, xy, 0u, own);
+    return r.near0.Load(int3(xy, 0)).y >= 0.0;  // motion.slang's
+}
 #endif
 struct Samples { float4 ow[4]; float3 s[4]; };
 Samples samplesOf<let glass : bool>(uint2 xy) {
@@ -999,42 +1073,142 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
     return to;
 }
 // ---- the frame's lines
-// Over the sums `p` of `m` instants at a pixel. `place`: the one of its four, of which something solid may hide them where nothing moves, or
-// kPixel. The farther of their two pictures first.
-static const uint kAllPlaces = 4u;
-bool lined() { return (g.flags & LINED) != 0u; }
-void ofPlace(LinedRef* ref, uint2 xy, uint place, inout LineSpot l) {
-    if (l.area <= 0.0) return;
-    // Those that see it have between them all that the pixel has (view3d/lines_over.slang's lineSamples).
-    const float z = ref->parallel == 0u ? g.p->depth.x + g.p->depth.y / l.away : g.p->depth.x + g.p->depth.y * l.away;
-    uint those = 0u;
-#ifndef GIVEN
-    [ForceUnroll] for (uint s = 0; s < 4u; ++s) those |= loadMS(ref->depth, int2(xy), int(s)) <= z ? 1u << s : 0u;
-#endif
-    if (those == 0u || those == 15u) return;
-    const float up = (those >> place & 1u) == 0u ? 0.0 : 4.0 / float(countbits(those));
-    l.light *= up, l.cover = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
-}
 // The part of the shutter that the light is of, over which they are laid: all of it, but where the overlay is another one at another step.
 static float2 linesDuring = float2(0.0, 1.0);
-// Returns how much of what is behind them they leave.
-float linesOver(inout Parts p, float m, uint2 xy, uint place) {
+#if defined(GIVEN) && !defined(SOLIDS)
+bool lined() { return kLines; }
+// While the light is summed: what the pixel shows in each quarter of the shutter, as the lines' pictures have it, and how much of that is a transparent layer's
+// before them, for of that they hide nothing. A line before which a bright ball passes takes nothing of the ball, and one behind glass nothing of the glass's light.
+static float4 linesBehind = float4(0.0), linesBefore = float4(0.0);
+static Parts linesFront = { float4(0.0), float4(0.0) };
+static int linesGlassy = -1;  // whether some of them lie behind that layer; -1: nobody has looked
+float seenOf(Parts p) { return max(lightLuminance(p.ow.xyz) + lightLuminance(p.s.xyz), 0.0); }
+// The shares of what is seen from one time of the shutter to another.
+float4 inQuarters(float from, float to) {
+    const float4 begins = float4(0.0, 0.25, 0.5, 0.75), has = max(min(to, begins + 0.25) - max(from, begins), 0.0);
+    return has / max(has.x + has.y + has.z + has.w, 1e-20);
+}
+// A view's own layer at a place, `share` of it.
+Parts layerThere(ViewRef r, float2 at, float share) {
+    const int3 p = clamped(at);
+    if (r.near1.Load(p).x <= 0.0) return { float4(0.0), float4(0.0) };
+    float4 display = float4(0);
+    if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(p);
+    const Layer l = layerOf(r.glass.Load(p), display);
+    return { share * l.ow, share * float4(l.s, 0.0) };
+}
+void linesBegin() { if (lined()) linesBehind = linesBefore = float4(0.0), linesFront = { float4(0.0), float4(0.0) }; }
+// The pixel has got `light` for the time `lasts` about `t` from view `r`, with the layer that lies over its place `at` there, of which it shows `share`.
+void linesPass(uint2 xy, float t, float lasts, float light, float share, ViewRef r, float2 at, Over over, Layer layer) {
+    const float4 when = inQuarters(t - 0.5 * lasts, t + 0.5 * lasts);
+    linesBehind += when * light;
+    if (r.layered == 0u || over == Over.Nothing) return;
+    if (linesGlassy < 0) linesGlassy = behindOf(linedAt(linedRef(), int2(xy - g.p->margin), float2(0.0, 1.0))) > 0.0 ? 1 : 0;
+    if (linesGlassy == 0) return;
+    Parts one = { share * layer.ow, share * float4(layer.s, 0.0) };
+    if (over != Over.Found) one = layerThere(r, at, share);
+    linesBefore += when * min(seenOf(one), light);
+    gather(linesFront, one);
+}
+// Of the cards that are read as pictures, those that lie before the lines: what they show, and how much they let through; and that by how much of each picture
+// of the lines is there then (`sent`). False: there are none.
+bool linesAmong(uint2 xy, LinedHere here, out float4 front, out float4 sent) {
+    front = float4(0.0, 0.0, 0.0, 1.0), sent = float4(1.0);
+#ifndef BARE
     LinedRef* ref = linedRef();
-    const int2 on = int2(xy - g.p->margin);
-    LineSpot light, drawn;
-    const bool any = lineSpot(ref, 0u, on, linesDuring, light), other = lineSpot(ref, 1u, on, linesDuring, drawn);
-    if (!any && !other) return 1.0;
-    if (place < kAllPlaces) ofPlace(ref, xy, place, light), ofPlace(ref, xy, place, drawn);
-    float3 O = p.ow.xyz / m, S = p.s.xyz / m;
+    if ((ref->flags & LINED_CARDS) == 0u) return false;
+    Cards* cards = cardsOf();
+    const CardWord word = CardWord(cards->tiles[xy.y / kTile * g.p->tiles.x + xy.x / kTile]);
+    if (word.word == 0u) return false;
+    const uint2 pixel = xy - g.p->margin;
+    const float away = awayOf(here), one = 1.0 / float(LINE_PARTS);
+    const bool still = word.still() && !word.cut();
+    bool asked = false;
+    float4 now = float4(0.0, 0.0, 0.0, 1.0), sum = float4(0.0), covers = float4(0.0), through = float4(0.0);
+    [loop] for (uint q = 0; q < LINE_PARTS; ++q) {
+        const float from = max(linesDuring.x, one * float(q)), to = min(linesDuring.y, one * float(q + 1u)), lasts = to - from;
+        if (lasts <= 0.0) continue;
+        if (!still || !asked) {
+            asked = true, now = float4(0.0, 0.0, 0.0, 1.0);
+            const float t = 0.5 * (from + to);
+            const uint v = t < 0.5 ? 0u : 1u;
+            const float2 depth = v == 0u ? g.p->depth.xy : g.p->depth.zw;
+            const float z = depth.x + ((ref->flags & LINED_PARALLEL) != 0u ? depth.y * away : depth.y / away);
+            const uint until = cardRank(cards, v, z), behind = cardsBehind(cards, v, float2(xy), z);
+            CardBits bits = CardBits(cards, pixel);
+            [loop] while (now.w > 1.0 / 1024.0 && bits.more()) {
+                const uint k = bits.next(), leans = cards->of[k].leans;
+                if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
+                CardReader card = CardReader(cards, k);
+                const float4 its = card.time(cards, pixel, still ? 0.5 : t, still);
+                now = float4(now.xyz + now.w * its.xyz, now.w * (1.0 - its.w));
+            }
+        }
+        sum += lasts * now;
+        [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
+            if ((ref->pictures >> which & 1u) == 0u) continue;
+            const float cover = lasts * ref->light[LINE_PARTS * which + q].Load(int3(int2(pixel), 0)).a;
+            covers[which] += cover, through[which] += cover * now.w;
+        }
+    }
+    front = sum / max(linesDuring.y - linesDuring.x, 1e-3);
+    sent = select(covers > 0.0, through / max(covers, 1e-20), front.w);
+    return true;
+#else
+    return false;
+#endif
+}
+// Over the sums `p` of `m` instants at a pixel, the farthest of their pictures first. Returns how much of what is behind them they leave.
+// `over`: the cards over it (placePicture), of which they leave as much but for those that lie before them.
+float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) {
+    const float4 behindThem = linesBehind, beforeThem = linesBefore;
+    const float all = dot(behindThem, float4(1.0));
+    Parts front = linesFront;
+    linesBegin();
+    LinedHere here = linedAt(linedRef(), int2(xy - g.p->margin), linesDuring);
+    if (!here.any) return 1.0;
+    const float behind = behindOf(here);
+    if (all <= 0.0 && behind > 0.0 && g.views[0].layered != 0u) front = layerThere(g.views[0], float2(xy) + 0.5, m);  // nothing moves
+    here.front = { behind / m * front.ow, behind / m * front.s.xyz };
+    float4 cards, sent, before = float4(0.0);
+    if (linesAmong(xy, here, cards, sent)) {
+        here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s };
+        before = min(float4(cards.xyz, 1.0 - cards.w), over);
+    }
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
+        if (here.of[which].area <= 0.0) continue;
+        if (all > 0.0) {  // what it hides of that, of all: as much as is there while it is
+            const float4 those = max(behindThem - here.behind[which] * beforeThem, 0.0);
+            float hides = 0.0;
+            [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) hides += those[q] * linedRef()->light[LINE_PARTS * which + q].Load(int3(int2(xy - g.p->margin), 0)).a;
+            here.of[which].cover = min(here.of[which].cover * clamp(hides / max(here.of[which].cover * dot(those, float4(1.0)), 1e-20), 0.0, 8.0), 1.0);
+        }
+        here.of[which].sent = sent[which];
+    }
+    float3 O = p.ow.xyz / m + over.xyz, S = p.s.xyz / m;
     float W = p.ow.w / m, C = p.s.w / m;
-    const float left = linesLaid(light, drawn, O, W, S, C);
-    p = { m * float4(O, W), m * float4(S, C) };
+    const float left = linesLaid(here, O, W, S, C);
+    over = before + left * (over - before);
+    p = { m * float4(O - over.xyz, W), m * float4(S, C) };
     return left;
+}
+#else
+bool lined() { return false; }
+void linesBegin() {}
+float seenOf(Parts p) { return 0.0; }
+static float4 linesBehind = float4(0.0);
+float4 inQuarters(float from, float to) { return float4(0.0); }
+void linesPass(uint2 xy, float t, float lasts, float light, float share, ViewRef r, float2 at, Over over, Layer layer) {}
+float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) { return 1.0; }
+#endif
+void linesOver(inout Parts p, float m, uint2 xy) {
+    float4 none = float4(0.0);
+    linesOver(p, none, m, xy);
 }
 #ifndef NO_LIGHT
 void linesOver(inout Exposure e, float m, uint2 xy) {
     sentAllAlong(e, m);  // what a line leaves of the light is no part of the time
-    const float left = linesOver(e.all, m, xy, kAllPlaces);
+    const float left = linesOver(e.all, e.front, m, xy);
     e.across *= left, e.down *= left;
 }
 // The places of a pixel over which nothing moves, behind cards that let `through` so much of it all along, and its variance.
@@ -1044,7 +1218,7 @@ struct StillPlaces : IPlaces {
     bool glass;
     uint2 xy;
     float2 through;
-    float3 light;  // of those cards
+    float3 light;  // of those cards, where lines lie over them too: else placePicture has it apart (frontOf)
     Parts place(uint j) {
         float4 ow;
         float3 s;
@@ -1052,9 +1226,10 @@ struct StillPlaces : IPlaces {
         Parts p = placeWith(ow, s);
         if (through.x != 1.0) p = behindCards(p, through.x, through.y);
         p.ow.xyz += light;
-        if (lined()) linesOver(p, 1.0, xy, j);
+        if (lined()) linesOver(p, 1.0, xy);
         return p;
     }
+    bool one() { return stillOne(glass, xy); }  // what lines are over a pixel is over all of it
 };
 // Those among cards, which are walked through once for all.
 struct AmongPlaces : IPlaces {
@@ -1062,9 +1237,10 @@ struct AmongPlaces : IPlaces {
     uint2 xy;
     Parts place(uint j) {
         Parts p = placeWith(of.ow[j], of.s[j]);
-        if (lined()) linesOver(p, 1.0, xy, j);
+        if (lined()) linesOver(p, 1.0, xy);
         return p;
     }
+    bool one() { return false; }
 };
 // What a run of steps sums of a place that holds still, by as many additions as where it moves.
 struct RunOf<P : IPlaces> : IPlaces {
@@ -1076,6 +1252,7 @@ struct RunOf<P : IPlaces> : IPlaces {
         for (uint k = 1; k < steps; ++k) gather(sum, one);
         return sum;
     }
+    bool one() { return of.one(); }
 };
 #endif
 
@@ -1099,7 +1276,7 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     if ((kind == GLASS || kind == AMONG_CARDS) && (g.kinds[tile] & kSees) != 0u) { from.glassy = motionsOf(slotGlass, from.ownGlass); from.hereGlass = motionAt<1>(r, at); }
     return from;
 }
-#if defined(GIVEN) || defined(BARE)  // such a frame's cards are all in its views; and no tile that has some is bare
+#if defined(MOTION) || defined(BARE)  // no tile that has some is bare
 static const bool kCards = false;
 Samples samplesAmong(uint2 xy, uint tile) { return samplesOf<false>(xy); }
 #else
@@ -1110,10 +1287,12 @@ struct CardsTo {
     uint4 rank;  // ~0: none
     float4 of[4];
     __init() { rank = uint4(~0u); [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = float4(0, 0, 0, 1); }
-    [mutating] void ask(uint r) {
+    [mutating] void keep(uint r, float4 light = float4(0, 0, 0, 1)) {
         if (any(rank == r)) return;
         const bool4 free = rank == ~0u;
-        rank = select(bool4(free.x, free.y && !free.x, free.z && !free.y, free.w && !free.z), uint4(r), rank);
+        const bool4 take = bool4(free.x, free.y && !free.x, free.z && !free.y, free.w && !free.z);
+        rank = select(take, uint4(r), rank);
+        if (kMayLean) [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = take[i] ? light : of[i];
     }
     float4 upTo(uint r) {
         const uint4 key = select(rank <= r, rank + 1u, uint4(0u));
@@ -1121,7 +1300,9 @@ struct CardsTo {
         const float4 found = nearest == key.x ? of[0] : nearest == key.y ? of[1] : nearest == key.z ? of[2] : of[3];
         return nearest == 0u ? float4(0, 0, 0, 1) : found;
     }
-    [mutating] void walk(uint2 xy, uint tile, float t) {
+    // The bin alone gives upright stops. Compare the four ranks together, without reading the last
+    // card or filtering those beyond the opacity cutoff.
+    [mutating] void upright(uint2 xy, uint tile) {
         Cards* cards = cardsOf();
         const CardWord word = CardWord(cards->tiles[tile]);
         float4 sum = float4(0, 0, 0, 1);
@@ -1135,10 +1316,60 @@ struct CardsTo {
             open = open & !here;
             if (!any(open)) break;
             CardReader card = CardReader(cards, k);
-            const float4 v = card.time(cards, xy - g.p->margin, t, word.still());
+            const float4 v = card.time(cards, xy - g.p->margin, 0.5, word.still());
             sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
         }
         [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = open[i] ? sum : of[i];
+    }
+    // Where a card can lean only one that shows here counts. Find the next such card behind the glass
+    // and each sample while accumulating the light before it: read its filtered picture just once.
+    [mutating] void leaning(uint2 xy, uint tile, float near, out uint glass, out uint solid[4]) {
+        Cards* cards = cardsOf();
+        const CardWord word = CardWord(cards->tiles[tile]);
+        const uint2 pixel = xy - g.p->margin;
+        const CardPlaces places = CardPlaces(cards, pixel, word);
+        uint2 key[5];
+        uint stop[5];
+        float4 before[5];
+        for (uint j = 0; j < 5u; ++j) {
+            float z = 0.0;
+            if (j != 0u) z = loadMS(cardsRef()->depth, int2(xy), int(j - 1u));
+            else if (near > 0.0) z = cardDepthOf(cards, 0u, near);
+            key[j] = uint2(word.until(), 0u);
+            if (j == 0u ? near > 0.0 : z > 0.0)
+                key[j] = uint2(cardRank(cards, 0u, z), cardsBehind(cards, 0u, float2(xy), z));
+            stop[j] = word.until();
+        }
+        float4 sum = float4(0, 0, 0, 1);
+        uint open = near > 0.0 ? 31u : 30u;
+        CardBits bits = CardBits(cards, pixel);
+        while (open != 0u && word.word != 0u && bits.more()) {
+            const bool clear = sum.w > 1.0 / 1024.0;
+            const uint k = bits.next();
+            if (k >= word.until()) break;
+            uint here = 0u;
+            [ForceUnroll] for (uint j = 0; j < 5u; ++j)
+                if ((open & (1u << j)) != 0u && places.under(k, key[j])) here |= 1u << j;
+            // Past the cutoff the picture matters only where a stop still needs its coverage.
+            if (!clear && here == 0u) continue;
+            CardReader card = CardReader(cards, k);
+            const float4 v = card.time(cards, pixel, 0.5, word.still());
+            if (all(v == 0.0)) continue;
+            [ForceUnroll] for (uint j = 0; j < 5u; ++j) {
+                if ((here & (1u << j)) == 0u) continue;
+                stop[j] = k;
+                before[j] = sum;
+            }
+            open &= ~here;
+            if (clear) sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+        }
+        // Keep the first four distinct ranks in sample order, glass first, not the order in which the cards were seen.
+        for (uint j = near > 0.0 ? 0u : 1u; j < 5u; ++j) {
+            const bool left = (open & (1u << j)) != 0u;
+            keep(stop[j], left ? sum : before[j]);
+        }
+        glass = near > 0.0 ? stop[0] : kRankMask;
+        [ForceUnroll] for (uint j = 0; j < 4u; ++j) solid[j] = stop[j + 1u];
     }
 };
 // A part of a texel or a pixel, `share` of it, with the cards that lie before it, and `layer` where it is behind that too,
@@ -1160,27 +1391,34 @@ void cardsBefore(CardsTo cards, uint rank, float share, bool covered, uint glass
 }
 // A pixel over which nothing moves, by its samples, each among the cards; `samplesOf` with them.
 Samples samplesAmong(uint2 xy, uint tile) {
-    Cards* all_ = cardsOf();
     const ViewRef r = g.views[0];
-    Samples to = samplesOf<true>(xy);
+    // Keep the four samples in registers over the short upright walk. Where a card can lean, put
+    // the read after the walk: the search for the stops already holds the light at each of them.
+    Samples to;
+    if (!kMayLean) to = samplesOf<true>(xy);
     float2 sheet = float2(0);
+#ifdef GIVEN
+    if (r.layered != 0u) sheet = r.near1.Load(int3(xy, 0));
+#else
     if ((g.p->flags & LAYERED) != 0u) sheet = r.near1.Load(int3(xy, 0));
-    const DescriptorHandle<Texture2DMS<float>> depth = cardsRef()->depth;
+#endif
     CardsTo cards = CardsTo();
-    const float near = sheet.x;
-    const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]));
-    const uint glass = near > 0.0 ? places.of(cardRankOf(all_, 0u, near), cardsBehind(all_, 0u, float2(xy), cardDepthOf(all_, 0u, near)), 0.5) : kRankMask;
-    if (near > 0.0) cards.ask(glass);
+    uint glass;
     uint rank[4];
-    for (uint j = 0; j < 4u; ++j) {
-        rank[j] = places.until;
-        if (loadMS(r.raster, int2(xy), int(j)).w != 0.0) {
-            const float z = loadMS(depth, int2(xy), int(j));
-            rank[j] = places.of(cardRank(all_, 0u, z), cardsBehind(all_, 0u, float2(xy), z), 0.5);
+    if (kMayLean) cards.leaning(xy, tile, sheet.x, glass, rank);
+    else {
+        Cards* all_ = cardsOf();
+        const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]));
+        glass = sheet.x > 0.0 ? places.next(cardRankOf(all_, 0u, sheet.x)) : kRankMask;
+        if (sheet.x > 0.0) cards.keep(glass);
+        for (uint j = 0; j < 4u; ++j) {
+            rank[j] = places.until;
+            const float z = loadMS(cardsRef()->depth, int2(xy), int(j));
+            if (z > 0.0) rank[j] = places.next(cardRank(all_, 0u, z));
+            cards.keep(rank[j]);
         }
-        cards.ask(rank[j]);
+        cards.upright(xy, tile);
     }
-    cards.walk(xy, tile, 0.5);
     // Where a card shows between the glass and what is solid there, the pixel's glass is taken as one sheet over both.
     const float4 before = cards.upTo(glass);
     bool between = false;
@@ -1191,12 +1429,9 @@ Samples samplesAmong(uint2 xy, uint tile) {
         if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(int3(xy, 0));
         layer = layerOf(r.glass.Load(int3(xy, 0)), display);
     }
+    if (!kMayLean && between) to = samplesOf<false>(xy);
     for (uint j = 0; j < 4u; ++j) {
-        if (between) {
-            const float4 c = loadMS(r.raster, int2(xy), int(j));
-            to.ow[j] = c.w > 0.0 ? float4(0, 0, 0, 1) : float4(c.xyz, 0);
-            to.s[j] = c.w > 0.0 ? c.xyz : float3(0);
-        }
+        if (kMayLean) stillSample(!between, xy, j, to.ow[j], to.s[j]);
         cardsBefore(cards, between ? rank[j] : min(rank[j], glass), 1.0, between, glass, layer, to.ow[j], to.s[j]);
     }
     return to;
@@ -1212,6 +1447,7 @@ struct CardsOver {
     }
     float3 light() { return float3(unpackHalf2(of.x), unpackHalf2(of.y).x); }
     float mean() { return unpackHalf2(of.y).y; }
+    float4 front() { return float4(light(), 1.0 - mean()); }  // placePicture's
     float2 before(float t) {  // the sum up to there, and that of the squares
         const float at = t * float(kMoments);
         const uint whole = min(uint(at), kMoments - 1u);
@@ -1293,7 +1529,9 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
         const Source from = {r, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, samplesThere<again>(k)};
+        const float before = lined() ? seenOf(sum.all) : 0.0;
         expose<kind == GLASS, places>(from, place, moment, of, sum);
+        if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, r, place, from.over, noLayer());
         return true;
     }
     Found found;
@@ -1302,7 +1540,9 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
     moment.whole = length(found.motion) / (r.time.z - r.time.y);
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
+        const float before = lined() ? seenOf(sum.all) : 0.0;
         expose<kind == GLASS, places>(sourceOf(g.views[v], found.at, found.over, found.layer, found.near, samplesThere<again>(v)), found.at, moment, of, sum);
+        if (lined()) linesPass(uint2(at), t, lasts, seenOf(sum.all) - before, share * through.x, g.views[v], found.at, found.over, found.layer);
     }
     return true;
 }
@@ -1315,15 +1555,15 @@ uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint 
     if (kind == PLAIN || (g.kinds[tile] & kOne) != 0u) return 1u;
     float most = dot(starts.here, starts.here);
     for (uint m = 0; m < starts.own; ++m) most = max(most, dot(starts.solid.v[m], starts.solid.v[m]));
-    const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y);
+    const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y) / g.p->unit;
     return clamp(uint(ceil(max(1.5 * way, min(8.0 * way, 4.0 / float(n))))), 1u, 4u);
 }
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
 float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g.views[k].time.yz; }
 #include "shutter_among.slang"
-bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && !word.still(); }
+bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && (!word.still() || word.cut()); }
 
-#ifndef THREADS
+#ifndef SOLIDS
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
 // the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column
 // of texels has exactly the weight that the cubic filter has when it goes along the line; across, the hardware's filter reads
@@ -1364,7 +1604,7 @@ void codes(uint2 tile, uint i) {
     const uint2 block = picture.origin / uint2(4u, 2u) + place;
     const bool mine = i < kTile * kTile / 8u && 4u * block.x < even.x && 2u * block.y < even.y;
     const uint chroma = even.y * to.stride;
-    uint2 part = uint2(0u);
+    uint4 part = uint4(0u);
     if (CODES == 10) {
         Kept42 kept;
         if (mine) kept = keep42<8>(to.rows, block42(picture, to.extent, false, 4u * block.x, 2u * block.y), false, place, g.bytes, to.stride, block.y, block.x);
@@ -1372,9 +1612,9 @@ void codes(uint2 tile, uint i) {
         uint2 words[3];
         if (mine) {
             write42<8>(kept, false, place, int2(picture.origin / 2u), int2(even / 2u), g.bytes, to.stride, chroma, block.y, block.x, words);
-            part = cellPart10(block, words);
+            part = cellPart10(block, even.x, words);
         }
-    } else if (mine) part = cellPart(block, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
+    } else if (mine) part = cellPart(block, even.x, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
     closeCell<kTile * kTile / 8u>(g.cells, part, i, picture.origin.y / kTile * ((even.x + kTile - 1u) / kTile) + picture.origin.x / kTile);
 }
 #else
@@ -1400,7 +1640,8 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     float2 a = at - 0.5 + r.time.x / (r.time.z - r.time.y) * motion, b = at - 0.5 - (1.0 - r.time.x) / (r.time.z - r.time.y) * motion;
     const bool steep = abs(b.y - a.y) > abs(b.x - a.x);
     if (steep) { a = a.yx; b = b.yx; }
-    if (a.x > b.x) { const float2 c = a; a = b; b = c; }
+    const bool back = a.x > b.x;
+    if (back) { const float2 c = a; a = b; b = c; }
     const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
     const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
     const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
@@ -1432,6 +1673,15 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         float3 s = d;
         apart(ow, s);
         cover += w * ow.w * lightLuminance(s);
+        if (lined() && !whole) {  // when that is here
+            float4 parts;
+            float before = integral(low - column);
+            [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+                const float then = integral(low - column + 0.25 * float(q + 1u) * (high - low));
+                parts[q] = (then - before) * over, before = then;
+            }
+            linesBehind += max(lightLuminance(ow.xyz) + lightLuminance(s), 0.0) * (back ? parts.wzyx : parts);
+        }
         held += w;
         if ((k - first) % few != few - 1 && k != last) continue;
         const float both = held;
@@ -1513,7 +1763,7 @@ Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile
             if (!lightAt<kind, again, places>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), share / float(n), (all ? share : 1.0) / float(n), through, starts, moved, place, sum)) hidden = true;
         }
     }
-    if (over) sum.all.ow.xyz += cards.light();
+    if (over) sum.front = cards.front();
     return sum;
 }
 // The places of a pixel over which nothing moves.
@@ -1521,8 +1771,13 @@ StillPlaces stillPlaces(bool glass, uint tile, uint2 xy, bool over) {
     StillPlaces still = { glass, xy, float2(1, 0), float3(0) };
     if (!over) return still;
     const CardsOver cards = CardsOver(xy - g.p->margin);
-    still.through = float2(cards.mean(), cards.through(0.0, 1.0).y), still.light = cards.light();
+    still.through = float2(cards.mean(), cards.through(0.0, 1.0).y);
+    if (lined()) still.light = cards.light();
     return still;
+}
+float4 frontOf<let kind : uint>(uint tile, uint2 xy) {
+    if (lined() || !cardsLieOver<kind>(tile)) return float4(0);
+    return CardsOver(xy - g.p->margin).front();
 }
 // The overlay over all of a pixel's exposure; false where another kernel makes the pixel: one that differs from step to step is csOver's.
 bool overlayOver(uint2 xy, out OverlayRec ov) {
@@ -1552,7 +1807,10 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     Exposure sum = unexposed();
-    bool moved = kind == COVERED || (kind == AMONG_CARDS && cardsMove(tile)), hidden = false;
+    // The card walk has already applied each view's paint. Do not replace it by a stationary
+    // sheet from the first view, or average changing card coverage independently of the paint.
+    const bool timed = (g.kinds[tile] & kChanging) != 0u && (kind == AMONG_CARDS || cardsLieOver<kind>(tile));
+    bool moved = kind == COVERED || timed || (kind == AMONG_CARDS && cardsMove(tile)), hidden = false;
     if (kind == COVERED) sum.all.ow.xyz = CardsOver(out).light();
     else if (kind == ALONG || kind == ALONG_GLASS) {
         const float2 at = float2(xy) + 0.5, motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
@@ -1576,9 +1834,11 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     if (!moved) {
+        linesBegin();
         const Mean mean = meanOf(stillPlaces(kind != PLAIN && kind != ALONG && kind != GENERAL, tile, xy, cardsLieOver<kind>(tile)), sampleShares(ov), 1.0);
         sum = unexposed();
         sum.all = mean.p;
+        sum.front = frontOf<kind>(tile, xy);
         sum.missed = !nearEnough(mean, 1.0);
     }
     else if (lined()) linesOver(sum, 1.0, xy);
@@ -1607,6 +1867,7 @@ struct StillSquare : ISquare {
     }
     OverlayRec its(uint2 at) { return unpackOverlay(overlayAt(0u, origin + at - g.p->margin, g.p->size.x - 2u * g.p->margin)); }
     Parts place(uint2 at, uint j, out float share) { return shareOf(stillPlaces(true, tile, origin + at, over()), j, sampleShares(its(at)), share); }
+    float4 front(uint2 at) { return frontOf<STILL>(tile, origin + at); }
     void join(uint2 at, float3 picture) { leave(origin + at - g.p->margin, underOverlay(picture, its(at))); }
 };
 // A pixel whose overlay is another one at another step, or that both views hide at some moment. Where the overlay is another one at another step the light of a
@@ -1617,7 +1878,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin;
     float3 picture = float3(0);
-    bool hidden = false, moved = kind == AMONG_CARDS && cardsMove(tile);
+    bool hidden = false, moved = kind == AMONG_CARDS && ((g.kinds[tile] & kChanging) != 0u || cardsMove(tile));
     if ((g.kinds[tile] & 0xffffu) != 0u || moved) {
         LightOfSteps each;
         if (kind == AMONG_CARDS) {
@@ -1660,7 +1921,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
         if (kind == AMONG_CARDS) {
             const AmongPlaces still = { samplesAmong(xy, tile), xy };
             picture = stillOver(still, out, width);
-        } else picture = stillOver(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), out, width);
+        } else picture = stillOver(stillPlaces(kind == GLASS, tile, xy, false), out, width);  // cards over it are csOverCards'
     }
     leave(out, picture / float(kOverlays));
 }
@@ -1675,6 +1936,9 @@ float3 stillOver<P : IPlaces>(P still, uint2 out, uint width) {
         const OverlayRec ov = unpackOverlay(raw);
         const float m = float(sums.steps);
         linesDuring = float2(first, end) / float(kOverlays);
+#ifdef GIVEN
+        firstShare = saturate((0.5 - linesDuring.x) / (linesDuring.y - linesDuring.x));
+#endif
         picture += float(end - first) * closeRun(sums, m, ov, meanOf(sums, sampleShares(ov), m));
     }
     return picture;
@@ -1778,16 +2042,18 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
     if (is) {
         ov = unpackOverlay(overlayAt(0u, out, g.p->size.x - 2u * g.p->margin));
         float share = sampleShares(ov)[j];
-        Parts own;
-        if ((word & kNoneMoved) != 0u) own = shareOf(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), j, sampleShares(ov), share);
-        else if (share > 0.0) {
+        Exposure own = unexposed();
+        if ((word & kNoneMoved) != 0u) {
+            own.all = shareOf(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), j, sampleShares(ov), share);
+            own.front = frontOf<kind>(tile, xy);
+        } else if (share > 0.0) {
             Starts starts;
             bool moved = false, hidden = false;
-            own = exposed<kind, kAgain, PLACES>(tile, xy, j, 0u, kOverlays, starts, moved, hidden).all;
+            own = exposed<kind, kAgain, PLACES>(tile, xy, j, 0u, kOverlays, starts, moved, hidden);
             if (!kAgain && hidden) InterlockedOr(placeHidden[mine], 1u);
-            if (lined()) linesOver(own, 1.0, xy, kAllPlaces);
+            if (lined()) linesOver(own.all, own.front, 1.0, xy);
         }
-        if (share > 0.0) shown = share * placePicture(own, 1.0);
+        if (share > 0.0) shown = share * placePicture(own.all, 1.0, own.front);
     }
     placeShown[i] = shown;
     GroupMemoryBarrierWithGroupSync();
@@ -1806,6 +2072,10 @@ void csHidden(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, true, ONE_R
 void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, true, ONE_READ>(g.counts, id.x); }
 #endif
 [shader("compute")]
+[numthreads(256, 1, 1)]
+void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true, ONE_READ>(g.counts, id.x); }
+#endif
+[shader("compute")]
 [numthreads(16, 16, 1)]
 void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<COVERED>(gid, lid, i); }
 [shader("compute")]
@@ -1816,11 +2086,7 @@ void csAmong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 void csAmongStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<AMONG_STILL>(gid, lid, i); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
-void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true, ONE_READ>(g.counts, id.x); }
-[shader("compute")]
-[numthreads(256, 1, 1)]
 void csOverCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, false, BOTH>(g.varied, id.x); }
-#endif
 #ifndef UPRIGHT
 [shader("compute")]
 [numthreads(256, 1, 1)]
@@ -1911,6 +2177,6 @@ void csOpen(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
     }
 }
 #endif
-#else  // THREADS
-#include "shutter_lines.slang"
+#else  // SOLIDS
+#include "solids.slang"
 #endif

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <optional>
@@ -429,10 +430,16 @@ std::vector<Action> sounds(const S::ScenePackage& pkg, const eval::SceneEvaluato
 
 }  // namespace
 
-Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every) {
+Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every, const Findings& findings) {
   Storyboard out;
   const S::ScenePackage& pkg = *package.package();
   if (!pkg.composition() || !pkg.composition()->nodes()) return out;
+  std::future<std::shared_ptr<const ir::Diagnostics>> linted = std::async(std::launch::async, [&] {
+    if (findings) return findings();
+    auto found = std::make_shared<ir::Diagnostics>();
+    lint(package, evaluator, *found);
+    return std::shared_ptr<const ir::Diagnostics>(found);
+  });
   const eval::FrameGrid& grid = evaluator.grid();
   const Elements e(pkg, grid);
   auto seconds = [&](std::int64_t frame) { return eval::FrameGrid::seconds(grid.frame_start(frame)); };
@@ -465,6 +472,15 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   const std::vector<std::vector<std::string>> passed = passed_between(e, *pkg.composition(), evaluator, out.frames, shown_at);
   const bool passing = std::any_of(passed.begin(), passed.end(), [](const auto& t) { return !t.empty(); });
 
+  // By cell, for how long nothing on screen changes while it stands there; 0 for less than a viewer notices.
+  constexpr double kStands = 3;  // seconds
+  std::vector<double> stands(out.frames.size());
+  for (const Stretch& s : stills(package, evaluator, {0, evaluator.duration() - 1}, kStands, true))
+    if (const double length = seconds(s.last + 1) - seconds(s.first); length >= kStands)
+      for (std::size_t k = 0; k < out.frames.size(); ++k)
+        if (out.frames[k] >= s.first && out.frames[k] <= s.last) stands[k] = length;
+  const bool standing = std::any_of(stands.begin(), stands.end(), [](double s) { return s > 0; });
+
   char apart[32];
   std::snprintf(apart, sizeof apart, "%g", every);
   std::string& md = out.markdown;
@@ -476,7 +492,8 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
                     "is not shown. A shader of the scene's own is known only by what it is told: a cell shows what it draws while a number of it rests.\n\n## Pictures\n\n") +
        "A page is one sheet, `<stem>.storyboard.<page>.png`. The table has the texts that came since the cell before, top to "
        "bottom, and those that went; every other text is still on screen.\n" +
-       (passing ? "*In no cell* are texts that came and went between two cells, each with how long it stood: ask whether that is enough to read it.\n" : "");
+       (passing ? "*In no cell* are texts that came and went between two cells, each with how long it stood: ask whether that is enough to read it.\n" : "") +
+       (standing ? "*Still* is for how long nothing changes on screen about that cell. Read what is said meanwhile: a picture that has nothing to do with it, or was taken in long before, has lost the viewer.\n" : "");
   std::int64_t from = 0;
   for (std::size_t k = 0; k < out.frames.size(); ++k) {
     if (k % kStoryboardPage == 0) {
@@ -493,7 +510,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
       return true;
     });
     md += "| " + std::to_string(k + 1) + " | " + std::to_string(out.frames[k]) + " | " + clock(seconds(out.frames[k])) +
-          " | " + fixed(seconds(out.frames[k]) - seconds(from)) + " s | " +
+          " | " + fixed(seconds(out.frames[k]) - seconds(from)) + " s" + (stands[k] > 0 ? ", still " + fixed(stands[k]) + " s" : "") + " | " +
           (spoken ? cell(speech.between(grid.frame_start(from), grid.frame_start(out.frames[k])), 400) + " | " : "") + listed(came) +
           " | " + listed(went) + " |" + (passing ? " " + listed(passed[k]) + " |" : "") + "\n";
     from = out.frames[k];
@@ -519,11 +536,10 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
 
   md += claims_listed(e, *pkg.composition(), drawn, speech);
 
-  ir::Diagnostics found;
-  lint(package, evaluator, found);
+  const std::shared_ptr<const ir::Diagnostics> found = linted.get();
   md += "\n## Findings\n\n";
-  if (found.items().empty()) md += "None.\n";
-  for (const ir::Diagnostic& d : found.items()) {
+  if (found->items().empty()) md += "None.\n";
+  for (const ir::Diagnostic& d : found->items()) {
     std::string cells;
     if (d.time_start && d.time_end)
       for (std::size_t k = 0; k < out.frames.size(); ++k)

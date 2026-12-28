@@ -15,6 +15,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/shaders.h"
@@ -58,7 +59,7 @@ ParamDecl derived(const char* name) {
 PortDecl textures() {
   PortDecl p;
   p.name = "textures";
-  p.list = true;
+  p.list = p.tables = true;
   return p;
 }
 enum Param : std::uint32_t { kCall, kInMemory, kPasses, kSized, kWidth, kHeight };
@@ -95,8 +96,9 @@ std::int64_t pipeline_of(const Impl& im, const Shader& shader) {
 }  // namespace
 
 std::vector<std::string> texel_forms() {
-  std::vector<std::string> all;
+  std::vector<std::string> all;  // by TexelFormat, as register_held reads them
   for (std::size_t f = 0; f < kTexels; ++f) all.push_back(texel_form(f));
+  all.push_back(pictures::kMapForm);  // and the map of a view
   return all;
 }
 
@@ -336,8 +338,18 @@ Fragment plan_paint(std::span<const NodeShape> shapes, const PlanContext& pc) {
   f.passes.push_back(std::move(p));
   return f;
 }
+/// Whether a paint is asked at up to sixteen places of a pixel (shaderc's shipped_paint): not one that draws its own edges, nor one so dear
+/// that the thinnest strip of a wide picture would last a tenth of a second so. It hangs on the shader alone, so that a picture's size doesn't
+/// change how its edges look.
+constexpr std::uint64_t kPlaces = 16, kPaintAcross = 4096;
+bool asked_often(const Shader& shader) {
+  const std::uint64_t each = shader.row->operations() * operation_price(gpu::DeviceClass::AppleTile).value() + shader.row->texture_reads() * read_price().value();
+  return !(shader.row->reads() & eval::kAskedOnce) && each < 100'000'000'000'000 / (kPlaces * kFinest * kPaintAcross);
+}
 std::vector<Count> paint_counts(const Shader& shader, std::array<std::uint32_t, 2> size) {
   auto all = counts(shader, nullptr, size[0], size[1]);
+  if (asked_often(shader))
+    for (std::size_t k : {1, 2}) all[k].total *= 6, *all[k].worst *= kPlaces;  // four, and the rest along the edges
   const std::uint64_t row = 32 * std::uint64_t(size[0]);
   all[1].total += row * size[1], *all[1].worst += row;
   return all;
@@ -395,7 +407,7 @@ void record_paint(RecordContext& c, const Impl& im) {
   std::memcpy(&push[0], node.params[kTurn].f.data(), 16);
   std::memcpy(&push[4], node.params[kFrom].f.data(), 16);
   std::memcpy(&push[8], node.params[kBoxTurn].f.data(), 16);
-  push[12] = width, push[13] = rows, push[14] = first, push[15] = call.of->seed;
+  push[12] = width, push[13] = rows, push[14] = first | (asked_often(shader) ? 0 : 1u << 31), push[15] = call.of->seed;
   std::size_t at = 16;
   const auto put = [&](std::uint64_t v) {
     if (at + 2 > push.size()) throw std::logic_error("package shaders: a paint's pushed block past its room");
@@ -421,6 +433,7 @@ void record_paint(RecordContext& c, const Impl& im) {
 
 void ensure_texel_forms(Registry& r) {
   std::string error;
+  regions::add_package_picture(r), pictures::ensure_map_form(r);
   for (std::size_t f = 0; f < kTexels; ++f) {
     if (r.form(texel_form(f))) continue;
     Component c;
@@ -433,7 +446,6 @@ void ensure_texel_forms(Registry& r) {
 
 void register_kinds(Registry& r) {
   std::string error;
-  regions::add_package_picture(r);
   ensure_texel_forms(r);
   {
     regions::add_shader_paint(r);
@@ -479,7 +491,9 @@ void register_kinds(Registry& r) {
     k.reuse = Reuse::Shared;
     require(r.add_kind(std::move(k), &error), error);
   }
-  register_held(r, texel_forms());
+  std::vector<std::string> made;  // by TexelFormat: a view's map, which texel_forms has too, is no field's
+  for (std::size_t f = 0; f < kTexels; ++f) made.push_back(texel_form(f));
+  register_held(r, made);
 }
 
 void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
@@ -589,7 +603,7 @@ Held held_of(const scene::FrameDescription& d, const Package& package) {
     if (at < 0) return;
     each_picture(*c, *package.shaders()[std::size_t(at)].row, [&](const scene::ShaderCall::Texture& t, bool color) {
       if (t.sample) samples.emplace(t.sample->hash, t.sample);
-      else if (!t.maker()) all[color ? 0 : 1].insert(t.image);
+      else if (!t.maker() && !t.view) all[color ? 0 : 1].insert(t.image);
     });
   });
   for (const auto& t : fields_of(d))
@@ -627,11 +641,14 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
     call.of = c;
     call.shader = std::uint32_t(at);
     const S::BakedShader& row = *package_->shaders()[call.shader].row;
-    call.words = scene::params_words(row, *c);
-    call.words.resize(call.words.size() + call.words.size() % 2);
+    for (std::size_t k = 0; k < c->moments(); ++k) {
+      auto& words = k ? call.later.emplace_back() : call.words;
+      words = scene::params_words(row, *c, k);
+      words.resize(words.size() + words.size() % 2);
+    }
     call.passes = package_->passes(*c, output[0], output[1], frame_height_);
     each_picture(*c, row, [&](const scene::ShaderCall::Texture& t, bool color) {
-      if (t.maker()) return call.images.push_back(-1);
+      if (t.maker() || t.view) return call.images.push_back(-1);
       if (!residents_) throw std::invalid_argument("a frame's pictures were not asked for");
       call.images.push_back(residents_->place(first + held.place(t, color)));
     });

@@ -23,12 +23,33 @@ void csWrite(uint3 t : SV_DispatchThreadID) {
     gWrite.dst[t.x] = pldBusy(pldMix(t.x, 0u, gWrite.salt, t.x), gWrite.iters);
 }
 
+// Of each kind a pipeline may fix: dst[i] = (kDoubles ? 2 i : i) + kAdds + uint(kScales) - kTakes.
+[SpecializationConstant] const bool kDoubles = false;
+[SpecializationConstant] const uint kAdds = 5u;
+[SpecializationConstant] const float kScales = 1.0;
+[SpecializationConstant] const int kTakes = -1;
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csConstants(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gWrite.n) return;
+    gWrite.dst[t.x] = (kDoubles ? 2u * t.x : t.x) + kAdds + uint(kScales) - uint(kTakes);
+}
+
 // dst[i] = src[i] * scale + salt.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csScaleAdd(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gWrite.n) return;
     gWrite.dst[t.x] = gWrite.src[t.x] * gWrite.scale + gWrite.salt;
+}
+
+// dst[i] = src[i] & scale; with a salt, those bits as a float held to 0 to 1.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csShow(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gWrite.n) return;
+    const uint has = gWrite.src[t.x] & gWrite.scale;
+    gWrite.dst[t.x] = gWrite.salt != 0u ? asuint(saturate(asfloat(has))) : has;
 }
 
 // A rectangle in a target: a full-target triangle whose fragments write `value` (the render area scissors it), and a
