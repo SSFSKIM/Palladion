@@ -15,6 +15,7 @@
   over the next shot; one whose event is cut away, or lies after the scene's end, is not heard;
 - a sound that goes round and follows a value of its scene is as loud as that at every frame, in the scene and over a film's
   cut; music goes round and follows its levels;
+- music makes way for a recording that a scene says is speech, by what is missing, and the film's report says where and how far;
 - a held video gets its names at the word, and without it, or once its input ends after the word, nothing is left;
 - a passage between two shots is a part of its own, one worker's whole; the frames beside it are the shots' own, under the
   keys they have alone; each of its frames is the mix of two; an edit makes only the passages again that it changes; a
@@ -72,6 +73,15 @@ P.run(scene)
 """  # 180 frames
 
 
+SAID = """import palladion as P
+scene = P.Scene(fps=60)
+scene.add(P.Circle())
+scene.add_sound("hit.wav", at=2, until=4, loop=True, speech=True)
+scene.wait(7)
+P.run(scene)
+"""  # 420 frames
+
+
 def rains(b: Bench, scratch: Path, film, shot, hold) -> None:
     """RAIN alone, and before another shot from its frame 30 on, under music that goes round."""
     (scratch / "rain").mkdir()
@@ -108,6 +118,20 @@ def rains(b: Bench, scratch: Path, film, shot, hold) -> None:
     off = float(np.abs(left - music * np.where(db > -100, 10 ** (db / 20), 0) * by).max())
     hold(off < 2e-3 and told["master"]["limited_db"] > -.01 and not np.abs(left[:RATE - 10]).max() > 1e-4,
          f"over a film's cut too; and music goes round, crossing, at its levels (off by {off:.1e})")
+
+    # The speech and the music are one noise, as loud as each other: 12 LU are missing.
+    (scratch / "rain/scene.py").write_text(SAID)
+    said = b.build(scratch / "rain")
+    theme = {"name": "theme", "blob": digest, "start": 0, "end": 420, "offset": [0, 1], "gain_db": 0, "fade_in": 0, "fade_out": 0,
+             "loop": [0, 1]}
+    ways = [b.master(film(name, [shot("said", said, 0, 420)], [{**theme, **under}]), scratch / f"{name}.mkv", "--sink", "readback")[0]["master"]
+            for name, under in (("under", {"under_speech": 12}), ("beside", {}))]
+    down = ways[0]["lowered"]
+    after = pcm(scratch / "under.mkv")[6 * RATE + 100:] / 10 ** (ways[0]["gain_db"] / 20)
+    whole = hit[(np.arange(len(after)) + 6 * RATE + 100) % len(hit)]
+    hold(ways[1]["lowered"] == [] and len(down) == 1 and down[0]["name"] == 'music "theme"' and abs(down[0]["from"] - 2) < .01
+         and abs(down[0]["to"] - 4) < .11 and abs(down[0]["lowered_db"] - 12) < .7 and float(np.abs(after - whole).max()) < 1e-3,
+         f"music makes way for what a scene says is speech, and is back after it ({down})")
 
 
 def package_hash(package: Path) -> str:
