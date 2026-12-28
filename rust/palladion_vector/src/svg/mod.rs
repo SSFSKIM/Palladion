@@ -13,7 +13,7 @@ pub mod lower;
 pub mod nodes;
 mod noise;
 pub mod parts;
-pub(crate) mod pixels;
+pub mod pixels;
 mod print;
 mod raise;
 mod source;

@@ -39,7 +39,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 40";
+constexpr const char* kRenderer = "exact-3d 41";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -89,8 +89,8 @@ const char* kUsage =
     "  --look-of FILE        draws no scene: what --look shows of the light in FILE, in the camera's exposure, three numbers of 32 bits a place, as\n"
     "                        light of the screen in the file --out\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
-    "  --fill-rule N         what surfaces get of the light that is sent on, by the page as it is since 27 December 2026 (2), or before (1);\n"
-    "                        3: as 2, but what a near thing leaves of the fill grows evenly to all of it, without a step (for the 54th)\n"
+    "  --fill-rule N         the fill and the light that is sent on by the page as it is since the 54th (3), as it was for the 53rd (2: what a\n"
+    "                        near thing leaves of the fill steps to all of it at the reach), or before 27 December 2026 (1)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --without LIGHTS      as if these gave no light: sent (what is measured of the light that surfaces send on), fill, sky, lamps,\n"
     "                        lamp:NAME; what the picture then lacks is theirs. The daylight of an automatic fill is in sent where\n"
