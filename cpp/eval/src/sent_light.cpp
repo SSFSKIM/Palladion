@@ -3156,7 +3156,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   };
   times.lacked.push_back(lacks(out_of_it(off)));
   // Whether a round helps is told by few points with few rays, so one that doesn't is no reason to stop: then others are tried, and fewer.
-  std::uint32_t turn = 0, idle = 0;
+  std::uint32_t round = 0, idle = 0;
   while (places.at.size() < options.most_places && idle < kIdle) {
     const std::size_t had = places.at.size();
     if (Seen more = thinned(2 * had); more.size() > some.size()) {
@@ -3169,7 +3169,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     std::vector<float> missing = about.common(seen_off);
     const std::size_t shows = std::size_t(std::ranges::count_if(missing, [](float x) { return x > 1; }));
     if (shows * 1000 < missing.size()) break;  // a code nowhere
-    Places more = places.with(some, missing, about.step(), std::min<std::size_t>({std::max<std::size_t>(had >> idle, 1), options.most_places - had, shows}), turn++, threads);
+    Places more = places.with(some, missing, about.step(), std::min<std::size_t>({std::max<std::size_t>(had >> idle, 1), options.most_places - had, shows}), round++, threads);
     Numbers its;
     Reached now;
     std::vector<float> its_off;
