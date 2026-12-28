@@ -668,6 +668,7 @@ TEST(AirBodies, AVolumeThatTimeDrivesIsWalkedTwice) {
     auto call = std::make_shared<scene::ShaderCall>();
     call->values = {0};
     for (U k = 1; driven && k < 8; ++k) call->later.push_back({k});
+    call->hash = scene::shader_call_hash(*call);
     box.shader = call;
     box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
     AirShot s{.air = {box}, .drift = {.05, 0, 0}};
@@ -680,6 +681,31 @@ TEST(AirBodies, AVolumeThatTimeDrivesIsWalkedTwice) {
     if (driven) EXPECT_TRUE(*first.begin() < 4 && *second.begin() >= 4);
     else EXPECT_EQ(first, second);
   }
+}
+
+// Nothing tells how far away the light of a volume is whose shader heeds neither end of a ray. Its walk stands for as many steps as move the whole of its box by
+// no more than a pixel beside its middle: for all under a camera that only turns, and the fewer the nearer the camera goes by.
+TEST(AirBodies, AVolumeThatSaysNothingOfItsPlaceIsWalkedAsOftenAsItsParallaxAsks) {
+  const Meshes meshes;
+  const auto walks = [&](double size, double goes, double turns) {
+    auto box = density(Kind::Shader, true, kShown, {1, 1, 1}, 1, placed({}, {size, size, size}), 1);
+    auto call = std::make_shared<scene::ShaderCall>();
+    call->values = {0}, call->without_place = true, call->hash = scene::shader_call_hash(*call);
+    box.shader = call;
+    box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
+    AirShot s{.air = {box}, .pan = turns, .dolly = {goes, 0, 0}};
+    s.width = 320, s.height = 180, s.steps = 8;
+    const auto desc = describe(meshes, s);
+    std::set<U> out;
+    for (U k = 0; k < 8; ++k) out.insert(walk_of(*desc, 0, k));
+    return out.size();
+  };
+  EXPECT_EQ(walks(1, 0, 0), 1u);
+  EXPECT_EQ(walks(100, 0, .1), 1u);  // the eye is in it
+  EXPECT_EQ(walks(1, .1, 0), 1u);
+  EXPECT_EQ(walks(1, .5, 0), 4u);
+  EXPECT_EQ(walks(1, 2, 0), 8u);
+  EXPECT_EQ(walks(100, .5, 0), 8u);
 }
 
 // One that goes across behind many that stand still has its own way through the shutter.

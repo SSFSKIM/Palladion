@@ -92,7 +92,7 @@ struct BodyWay {
     float middle;     // how far away its middle is; 0: the walk is this step's own
     float near, far;  // from where to where it may lie
     uint slabs;       // by how many slabs at the most it is read, between where what is seen there of it begins and ends, as thick as each other to the
-                      // eye (in 1 / s). 1: all of it by one place
+                      // eye (in 1 / s). 1: all of it by one place; 0: by the place of its middle, as nothing says where it is
     uint turn;        // which step of a shutter of many this is, from 1 on; 0: of a few
     __init(AirRow r) {
         row[0] = float4(r.p, r.at), row[1] = float4(r.px, r.inv), row[2] = float4(r.py, r.pad0);
@@ -198,14 +198,14 @@ BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRa
         if (open) rest[k] += dot(way.row[k].xy, line.beside);
     }
     o.add = rest.z, o.times = per.z;
-    if (!own) {
+    if (!own && way.slabs != 0u) {
         // The line of sight goes over so many of the walk's texels, from the nearest place where the body may be to the farthest. What is seen in their tiles
         // tells where along it there is something: most of a wide box is empty, and what lies at one distance goes one way.
         o.deep = deep, o.per = per, o.rest = rest, o.first = air->first + more * air->scale, o.inScale = 1.0 / air->scale;
         const float2 begins = o.placeOf(way.near) * o.body.scale, ends = o.placeOf(way.far) * o.body.scale, over = abs(ends - begins);
         const float tiles = max(over.x, over.y) * (2.0 / float(BODY_SIDE));
         float2 lies = float2(way.near, way.far);
-        if (tiles < 8.0) {
+        if (tiles < 16.0) {
             const uint last = uint(ceil(tiles));
             float2 walked = float2(1e30, 0.0);
             [loop] for (uint k = 0u; k <= last; ++k) {
@@ -227,7 +227,7 @@ BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRa
         const float3 h = rest + s * per;
         const float2 to = deep ? h.xy / max(h.z, 1e-20) : h.xy;
         o.place = (to - air->first) / air->scale - more;
-        if (k == 0u) {
+        if (k == 0u && (own || way.slabs != 0u)) {
             const float2 all = o.body.around(o.place, float2(0.5 * o.body.seen(o.place)));
             if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * middle);
         }
