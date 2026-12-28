@@ -560,7 +560,7 @@ class Carriers:
         chain = {id(t): t for n in (time.by.node, *above[:1]) for t in self._chain(n)}.values()
         shaped = any(t.gone for t in (time, *chain))
         if not shaped and not any(is_expr(x) or x for t in (time, *chain) for x in t.jump) and not any(
-                c.changed(x, prop) or is_live(*_components(x.base(prop))) for x in nodes for prop in PLACING):
+                c.changed(x, prop) or is_live(*_components(x.base(prop))) for x in nodes for prop in PLACING) and not any(map(goes_by_itself, nodes)):
             return  # nothing moves it
         self._refuse_flat(time, by, p)
         flat = self._flat(*nodes)
@@ -619,7 +619,7 @@ class Carriers:
 
     def _flat(self, *nodes: Node) -> bool:
         """Whether nothing by which `nodes` stand is ever turned out of the plane."""
-        return not any(self.compiler.changed(x, "rotation") or not _upright(x) for x in self._goes_by(nodes))
+        return not any(self.compiler.changed(x, "rotation") or not _upright(x) or goes_by_itself(x) for x in self._goes_by(nodes))
 
     @staticmethod
     def _places(time: Carried, prop: str, clip) -> bool:
