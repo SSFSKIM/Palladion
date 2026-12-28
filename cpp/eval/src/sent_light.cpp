@@ -66,8 +66,8 @@ constexpr double kGood = 1;              // codes of 255, root mean square over 
 constexpr double kSure = 2;              // by how many of its likely errors something has to be worse to be held so
 constexpr std::uint32_t kIdle = 2;       // rounds in a row that bring nothing
 constexpr std::size_t kFewPlaces = 64;   // so many are always tried
-constexpr std::size_t kPerPlace = 64;    // points that a place is fitted by, at least
-constexpr double kAlike = 2;             // codes of 255 that two places beside each other are likely apart, but for what the surfaces there make of it
+constexpr std::size_t kPerPlace = 256;   // points that a place is fitted by, at least
+constexpr double kAlike = 1;             // codes of 255 that two places beside each other are likely apart, but for what the surfaces there make of it
 constexpr std::size_t kOut = 10;          // one point of so many is kept out of a fit, to judge it by
 constexpr double kSettled = .01, kGrown = .05;        // codes of 255, root mean square over the picture, by which a turn of a fit still changes it; and of a fit that more places come after
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
@@ -3334,8 +3334,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   times.lacked.push_back(lacks(out_of_it(off)));
   // Few points with few rays tell whether a place helps, and its neighbours hold it where they don't: so one goes only where it is surely
   // worse. A round that brings nothing is no reason to stop: another tries other places, and as many as there may always be.
-  // The points of a scene that moves are shared among its moments: they don't tell more places apart than that.
-  const std::size_t most = std::min<std::size_t>(options.most_places, looks.size() > 1 ? kFewPlaces : std::max<std::size_t>(kFewPlaces, all.size() / kPerPlace));
+  const std::size_t most = std::min<std::size_t>(options.most_places, std::max<std::size_t>(kFewPlaces, all.size() / kPerPlace));
   std::uint32_t round = 0, idle = 0;
   std::optional<Among> about;
   while (places.at.size() < most) {
