@@ -1,4 +1,8 @@
 """Whole films of two landings: which films, and what counts as slower."""
+import ast
+import re
+import subprocess
+
 from perf.c11 import landed
 
 SECONDS = lambda *s, card=90: dict(first=dict(seconds=9., card=card), later=[dict(seconds=v, card=card) for v in s], meter=dict(driver_allocations=60, driver_frees=30))
@@ -11,6 +15,15 @@ def test_a_landings_films_are_there_and_go_by_the_commit_before():
     assert landed.lot("a"*40) == landed.lot("a"*40)
     for film in (landed.ALWAYS, landed.WARM, *landed.LIT, *landed.FLAT):
         assert (landed.HERE/film/"scene.py").exists(), film
+
+
+def test_a_landings_films_are_made_from_tracked_files_alone():
+    tracked = subprocess.run(["git", "ls-files", "-z", "."], cwd=landed.HERE, check=True, capture_output=True, text=True).stdout.split("\0")
+    for film in (landed.ALWAYS, landed.WARM, *landed.LIT, *landed.FLAT):
+        have = {name.rsplit("/", 1)[1] for name in tracked if name.startswith(film+"/")}
+        opened = {n.value for n in ast.walk(ast.parse((landed.HERE/film/"scene.py").read_text())) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                  and re.fullmatch(r"\S*\w\.(npz|npy|bin|png|jpg|exr|hdr|json|csv|txt|slang|glb|gltf|obj|svg|vdb|wav|ttf|otf)", n.value)}
+        assert not [name for name in opened if name.rsplit("/", 1)[-1] not in have], film
 
 
 def test_a_film_that_takes_longer_or_is_not_made_is_named_and_an_explained_one_passes():
