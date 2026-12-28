@@ -758,7 +758,8 @@ struct Run3 {
   BlockArray<Draw3> draws;
   LeafStretch leaves;  // the draws' hashes
   std::uint32_t opaque = 0;  // the others are translucent
-  std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
+  std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still,
+  std::uint32_t places = 1;  // and those that it has places and shapes for: 1 where nothing but its shaders' numbers changes
   std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
   bool casts = false;        // whether a draw throws a shadow,
   bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
@@ -1053,6 +1054,7 @@ struct Scene3 {
   std::vector<Lines> lines;
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
+  float air_exposure = 1;  // and the finish's exposure there, by which that look sees the light
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
   /// (moments.h, with_middle).
   bool middle = false;
@@ -1221,6 +1223,7 @@ struct ShaderCall {
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool uses_base = false;    // of a surface's: whether its code looks at the surface's own colour; follows from `program`. In no hash
   bool reads_depth = false;  // of a Matter: whether its code looks at how deep a place lies; likewise
+  bool without_place = false;  // of an AlongRay: whether its code looks at neither end of the ray (eval::kWithoutPlace); likewise
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };
@@ -1355,6 +1358,9 @@ bool shape_changes(const Draw3& d);
 std::size_t scene3_steps(const FrameDescription& d);
 /// The same without the light: 1 where the camera, the draws, the cards, the air and the lines all hold still.
 std::size_t moving_steps(const FrameDescription& d);
+/// The same of places and shapes alone: 1 where the camera and all things stand still, whatever their shaders' numbers do. What a view
+/// shows of which surface is then the same at every step.
+std::size_t placing_steps(const FrameDescription& d);
 /// And of the light alone. None where its lamps, sky and fill do not agree on the count, or a step names a value that is
 /// not there: neither a hash nor a picture can be made of it.
 std::optional<std::size_t> light_steps(const Scene3& s);
