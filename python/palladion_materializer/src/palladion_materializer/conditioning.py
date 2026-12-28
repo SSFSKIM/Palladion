@@ -182,24 +182,6 @@ class Conditioner:
         for item in inputs_of(request):
             role, kind = item["role"], item["source"]["kind"]
             record = {}  # a render pin's record of its frame (C6-D7): the descriptor as given, the index
-            if model_caps.as_is and kind != "render":  # the file as it is, from one reading of the entry it comes from
-                pin = {"role": role, "kind": kind, "key": item["source"].get("blob"), "blob": item["source"].get("blob")}
-                if kind == "asset":
-                    entry = self._bound(item["source"], lock, item.get("want") or caps.role_takes(role))
-                    pin.update(key=entry["blob"], blob=entry["blob"])
-                    if files.is_list(entry["media"]):
-                        pin["container"] = files.CONTAINER
-                elif persist:
-                    self._local(pin["blob"])
-                if collect is not None:
-                    # Freeze alongside the pin, from this same reading of the lock. A rigger or an albedo model
-                    # may return a wholly new file; the next recipe must still know what the input said.
-                    marks = entry["media"].get("signs", []) if kind == "asset" else []
-                    if not marks and request["kind"] != made.KIND:
-                        marks = signs.file(self.store.get(files.main_file(pin["blob"], pin, self.store)))
-                    collect[:] = signs.merge(collect, marks)
-                pins.append(pin)
-                continue
             if kind == "render":
                 row = self.frame_row(item, size)
                 key = row["render_key"]
@@ -207,12 +189,26 @@ class Conditioner:
                 if row.get("index") is not None:
                     record["index"] = row["index"]
             else:
-                key = self.current_key(item, None, lock)
-            if role == "reference_video":  # sent as is: it must be here to be sent (a fresh host hydrates it)
-                if persist:
-                    self._local(key)
-                pins.append({"role": role, "kind": kind, "key": key, "blob": key})
-                continue
+                # Freeze provenance from the same reading of the lock as the key, before a resize or
+                # a service can discard it. Neither the frozen pixels nor the purchase identity changes.
+                if kind == "asset":
+                    entry = self._bound(item["source"], lock, item.get("want") or caps.role_takes(role))
+                    key, media = entry["blob"], entry["media"]
+                else:
+                    key, media = item["source"]["blob"], {}
+                    if persist:
+                        self._local(key)
+                if collect is not None and request["kind"] != "video":
+                    marks = media.get("signs", [])
+                    if not marks and request["kind"] != made.KIND:
+                        marks = signs.file(self.store.get(files.main_file(key, media, self.store)))
+                    collect[:] = signs.merge(collect, marks)
+                if model_caps.as_is or role == "reference_video":
+                    pin = {"role": role, "kind": kind, "key": key, "blob": key}
+                    if files.is_list(media):
+                        pin["container"] = files.CONTAINER
+                    pins.append(pin)
+                    continue
             exact = role in caps.FRAME_ROLES
             blob = None
             if exact and self.ledger is not None:  # frames of a key at a size, frozen before

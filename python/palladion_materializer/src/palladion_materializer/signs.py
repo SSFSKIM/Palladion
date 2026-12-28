@@ -4,12 +4,15 @@ different bytes. Never open an image decoder to read or write a statement. The S
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
+import os
 import struct
 import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
+from urllib.parse import unquote
 
 from .formats.jsonio import canonical_bytes
 
@@ -40,16 +43,44 @@ def _xml(text: str) -> ET.Element:
     return root
 
 
-def _machine(root: ET.Element) -> bool:
+def _statement(text: str) -> str | None:
+    """Keep a maker-only packet verbatim. In mixed XMP, select only the disclosure and its identifiers,
+    not the prompt, location, edit history or other descriptions sharing its envelope."""
+    root = _xml(text)
+    if root.find(".//" + _SOURCES) is not None:
+        return None
+    fields, machine = [], False
+    clean = "<?" not in text.replace("<?xpacket ", "")
     for node in root.iter():
-        for name, value in (*node.items(), (node.tag, node.text or node.get(_RDF + "resource", ""))):
+        if node.tag in ("{adobe:ns:meta/}xmpmeta", _RDF + "RDF", _RDF + "Description"):
+            clean &= not (node.text or "").strip()
+            properties = node.items()
+        else:
+            clean &= not (node.attrib.keys() - {_RDF + "resource"})
+            properties = [(node.tag, node.text or node.get(_RDF + "resource", ""))]
+        clean &= not (node.tail or "").strip()
+        for name, value in properties:
+            if name == _RDF + "about" and not value:
+                continue
+            local = name.rsplit("}", 1)[-1]
             if name == _IPTC and value.strip().rsplit("/", 1)[-1] in _TYPES:
-                return True
-            if name.endswith("}AIGenerated") and value.lower() in ("true", "1"):
-                return True
-            if name.endswith("}AIGC") and value:
-                return True
-    return False
+                machine = True
+            elif (local == "AIGenerated" and value.lower() in ("true", "1")) or (local == "AIGC" and value):
+                machine = True
+            elif name not in ("{http://ns.adobe.com/xap/1.0/}CreateDate", "{http://purl.org/dc/elements/1.1/}publisher") and local not in (
+                    "Provider", "System", "ContentID", "Info", "AIModel", "AIModelVersion", "ContentProducer", "ProduceID"):
+                clean = False
+                continue
+            fields.append((name, value))
+    if not machine:
+        return None
+    if clean:
+        return text
+    rdf = ET.Element(_RDF + "RDF")
+    desc = ET.SubElement(rdf, _RDF + "Description", {_RDF + "about": ""})
+    for key, value in fields:
+        ET.SubElement(desc, key).text = value
+    return ET.tostring(rdf, encoding="unicode")
 
 
 def merge(*groups) -> list[dict[str, str]]:
@@ -68,12 +99,12 @@ def merge(*groups) -> list[dict[str, str]]:
                     raise ValueError
                 if item in out:
                     continue
-                n = len(value.encode())
-                if size + n > _LIMIT or len(out) >= _MAX_SIGNS:
-                    raise ValueError
                 if key == "xmp":
-                    root = _xml(value)
-                    if root.find(".//" + _SOURCES) is not None or not _machine(root):
+                    value = _statement(value)
+                    if not value:
+                        continue
+                    item = {"xmp": value}
+                    if item in out:
                         continue
                 elif key == "generator":
                     if value not in _GENERATORS:
@@ -81,6 +112,9 @@ def merge(*groups) -> list[dict[str, str]]:
                 elif key == "AIGenerated" and value.lower() not in ("true", "1"):
                     continue
                 elif key not in ("AIGC", "AIGenerated") or not value.isprintable():
+                    raise ValueError
+                n = len(value.encode())
+                if size + n > _LIMIT or len(out) >= _MAX_SIGNS:
                     raise ValueError
                 out.append(item)
                 size += n
@@ -101,14 +135,16 @@ def _chunks(data: bytes):
             if kind in (b"iTXt", b"tEXt", b"zTXt"):
                 key = data[i + 8:min(i + 88, end - 4)].split(b"\0", 1)[0]
                 if key in (_KEY, b"AIGC", b"AIGenerated"):
-                    if size > _LIMIT + 128 or zlib.crc32(data[i + 4:end - 4]) != struct.unpack_from(">I", data, end - 4)[0]:
-                        raise ValueError
-                    value = data[i + 9 + len(key):end - 4]
-                    if kind == b"iTXt" and value.startswith(b"\0\0"):
-                        _, _, value = value[2:].split(b"\0", 2)
-                    elif kind != b"tEXt":
-                        raise ValueError  # no decompression of untrusted metadata
-                    yield i, end, key, value
+                    value = None
+                    if size <= _LIMIT + 128 and zlib.crc32(data[i + 4:end - 4]) == struct.unpack_from(">I", data, end - 4)[0]:
+                        raw = data[i + 9 + len(key):end - 4]
+                        if kind == b"iTXt" and raw.startswith(b"\0\0"):
+                            fields = raw[2:].split(b"\0", 2)
+                            if len(fields) == 3:
+                                value = fields[2]
+                        elif kind == b"tEXt":
+                            value = raw
+                    yield i, end, key, value  # None: bad or compressed, but the following chunk can still be read
             if kind == b"IEND":
                 break
             i = end
@@ -145,16 +181,21 @@ def _read(data: bytes):
         for count, (start, end, key, value) in enumerate(_chunks(data)):
             if count >= _MAX_SIGNS:
                 raise ValueError
-            if key == _KEY:
-                text = value.decode()
-                root = _xml(text)
-                bundle = root.find(".//" + _SOURCES)
-                records = merge(records, json.loads(bundle.text or "") if bundle is not None else [{"xmp": text}])
-                if xmp is not None:
-                    raise ValueError  # ambiguous: don't write a third
-                xmp = (start, end, root)
-            else:
-                records = merge(records, [{key.decode(): value.decode()}])
+            try:
+                if value is None:
+                    raise ValueError
+                if key == _KEY:
+                    text = value.decode()
+                    root = _xml(text)
+                    bundle = root.find(".//" + _SOURCES)
+                    records = merge(records, json.loads(bundle.text or "") if bundle is not None else [{"xmp": text}])
+                    xmp = (start, end, root) if xmp is None else False  # ambiguous: don't write a third
+                else:
+                    records = merge(records, [{key.decode(): value.decode()}])
+            except (ValueError, LookupError, ET.ParseError, RecursionError):
+                _log.warning("Ignoring a damaged or unsupported source sign")
+                if key == _KEY:
+                    xmp = False
         return records, xmp
     except (ValueError, LookupError, ET.ParseError, RecursionError):
         _log.warning("Ignoring damaged or unsupported picture metadata")
@@ -237,7 +278,7 @@ def signed(data: bytes, records: list[dict]) -> bytes:
         return data
 
 
-def model(doc: dict, view) -> list[dict]:
+def model(doc: dict, view, files=None) -> list[dict]:
     """Also used when the SDK turns the textures into arrays and there will be nowhere in them for a packet."""
     asset = doc.get("asset", {})
     if not isinstance(asset, dict):
@@ -251,8 +292,17 @@ def model(doc: dict, view) -> list[dict]:
         return out
     for image in images:
         try:
-            i = image["bufferView"]
-            if i not in seen:
+            if "uri" in image:
+                uri = image["uri"]
+                if uri[:5].lower() == "data:":
+                    head, _, body = uri.partition(",")
+                    if not head.endswith(";base64"):
+                        raise ValueError
+                    raw = base64.b64decode(body, validate=True)
+                else:  # only the supplied map; never resolve a path or address ourselves
+                    raw = files[os.path.normpath(unquote(uri))].read_bytes()
+                out = merge(out, picture(raw))
+            elif (i := image["bufferView"]) not in seen:
                 seen.add(i)
                 out = merge(out, picture(view(i)))
         except Exception:  # noqa: BLE001 - an unreadable view isn't grounds to lose the other signs, let alone a purchase
@@ -260,7 +310,7 @@ def model(doc: dict, view) -> list[dict]:
     return out
 
 
-def file(path: Path) -> list[dict]:
+def file(path: Path, files=None) -> list[dict]:
     """An input, also of an old lock whose media didn't record any signs."""
     try:
         with path.open("rb") as f:
@@ -271,7 +321,7 @@ def file(path: Path) -> list[dict]:
             from .recipes.glb import Glb
 
             g = Glb.read(path)
-            return model(g.doc, g.view)
+            return model(g.doc, g.view, files)
     except Exception:  # noqa: BLE001 - optional metadata must never block a recipe
         _log.warning("Cannot read source signs from a file")
     return []

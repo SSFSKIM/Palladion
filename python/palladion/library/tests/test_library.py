@@ -421,3 +421,27 @@ def test_the_same_sign_in_a_model_a_figures_folder_and_their_entries(shelf, tmp_
     for name, where in (("one", folder), ("two", at)):
         entry, _ = adding.add(name, str(where), out=shelf, page=page_of(tmp_path), **NURSE)
         assert entry["signs"] == expected and entry["made"] == NURSE["made"]
+
+
+def test_a_library_model_with_inline_and_separate_texture_signs(shelf, tmp_path):
+    import base64
+    import struct
+    import zlib
+
+    from palladion_materializer.standins import pack
+
+    folder = tmp_path / "leaves"
+    folder.mkdir()
+    at = fern(folder / "plant.glb")
+    g = vrm.Glb(at)
+
+    def picture(label):
+        data = page_of(tmp_path).read_bytes()
+        chunk = b"tEXtAIGC\0" + label
+        return data[:33] + struct.pack(">I", len(chunk) - 4) + chunk + struct.pack(">I", zlib.crc32(chunk)) + data[33:]
+
+    (folder / "a leaf.png").write_bytes(picture(b"one"))
+    g.json["images"] = [{"uri": "a%20leaf.png"}, {"uri": "data:image/png;base64," + base64.b64encode(picture(b"two")).decode()}]
+    at.write_bytes(pack(g.json, g.body))
+    entry, _ = adding.add("fern", str(folder), out=shelf, page=page_of(tmp_path), **FERN)
+    assert entry["signs"] == [{"AIGC": "one"}, {"AIGC": "two"}]

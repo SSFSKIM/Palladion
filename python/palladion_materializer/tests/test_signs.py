@@ -152,3 +152,40 @@ def test_a_standalone_picture_rewritten_by_a_recipe_keeps_its_sign(tmp_path):
     saved = signs.signed(plain, [{"xmp": MESHY}])
     with Image.open(io.BytesIO(saved)) as im:
         assert im.info["xmp"] == MESHY.encode() and im.tobytes() == Image.open(io.BytesIO(plain)).tobytes()
+
+
+def test_mixed_xmp_carries_the_identifiers_but_not_private_fields():
+    from palladion_materializer import signs
+
+    packet = MESHY.replace('meshy:System=', 'meshy:Prompt="private prompt" meshy:System=').replace(
+        '</rdf:RDF>', '<rdf:Description xmlns:g="urn:geo" g:location="private place"/></rdf:RDF>')
+    records = signs.picture(picture("JPEG", packet))
+    assert "private" not in str(records)
+    assert len(records) == 1 and "example-one" in records[0]["xmp"] and "trainedAlgorithmicMedia" in records[0]["xmp"]
+    assert signs.picture(signs.signed(picture("PNG"), records)) == records
+
+
+def test_one_bad_mark_cannot_hide_another_good_one():
+    from palladion_materializer import signs
+
+    info = PngImagePlugin.PngInfo()
+    info.add_itxt("XML:com.adobe.xmp", "<broken")
+    info.add_itxt("AIGC", '{"Label":"1","ContentProducer":"Example"}')
+    out = io.BytesIO()
+    Image.new("RGB", (1, 1)).save(out, "PNG", pnginfo=info)
+    assert signs.picture(out.getvalue()) == [{"AIGC": '{"Label":"1","ContentProducer":"Example"}'}]
+
+
+def test_resizing_an_image_reference_keeps_its_sign_outside_the_pin(tmp_path):
+    from helpers import image
+
+    env = Env(tmp_path)
+    source = BlobStore(env.home / "blobs").put_bytes(picture("PNG", MESHY))
+    edit = image("edit", conditioning=[{"role": "reference", "source": {"kind": "blob", "blob": source}}])
+    m, lock = env.checkout("a", manifest(edit))
+    env.materialize(m, lock)
+    approve(env, lock, "edit")
+    entry = read_lock(lock).assets["edit"]
+    pin, = entry["conditioning"]
+    assert pin["key"] == source and pin["blob"] != source and "signs" not in pin
+    assert entry["media"]["signs"] == [{"xmp": MESHY}]

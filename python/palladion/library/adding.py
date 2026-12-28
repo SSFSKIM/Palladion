@@ -90,7 +90,7 @@ def add(name: str, given: str, *, kind: str, words: str, licence: str, source: s
         e = {"kind": kind, "words": words, "size": size, "triangles": triangles, "acts": acts, "can": can, "licence": licence, "source": source,
              "credit": None if credit == "nobody" else credit, "made": made, **({"better_than": better_than} if better_than else {}), "files": rows,
              **{n: _row(p) for n, p in pictures.items()}}
-        marks = (signs.file(files["model.glb"]) if "model.glb" in files else
+        marks = (signs.file(files["model.glb"], files) if "model.glb" in files else
                  json.loads(files["rig.json"].read_text()).get("signs", []))
         if statements := signs.merge(inherited, marks):
             e["signs"] = statements
