@@ -9,9 +9,9 @@ leaves the older one out. `adding.py` makes an entry."""
 
 from __future__ import annotations
 
-import ast
 import difflib
 import functools
+import hashlib
 import json
 import os
 import re
@@ -95,12 +95,10 @@ def kept(e: dict, row: dict, what: str) -> Path:
     from palladion_materializer.blobstore import BlobStore
     from palladion_materializer.codes import MaterializerError
 
-    store, blob = _store(), "sha256:" + row["sha256"]
-    try:
-        return store.check(blob, size=row["bytes"])
-    except MaterializerError:  # it isn't here, or not whole
-        pass
-    here, why = f"{what} of the ready one {e['name']!r} ({_large(row['bytes'])}) isn't on this computer", []
+    if (at := whole(row)) is not None:
+        return at
+    store, blob, why = _store(), "sha256:" + row["sha256"], []
+    here = f"{what} of the ready one {e['name']!r} ({_large(row['bytes'])}) is{' damaged' if store.has(blob) else "n't"} on this computer"
     sources = [s for s in (os.environ.get("PALLADION_LIBRARY"), *SOURCES) if s]
     if not sources:
         raise NotThere(f"{here}, and no place is set to fetch it from", f"PALLADION_LIBRARY may name one, an address or a folder that holds the file {row['sha256']}.")
@@ -117,6 +115,23 @@ def kept(e: dict, row: dict, what: str) -> Path:
             why.append(f"{source}: {x}")
     raise NotThere(f"{here}, and could not be fetched, the file {row['sha256']} from {'; from '.join(why)}",
                    "Nothing was kept of it: run this again when the place can be reached. What was fetched once needs no network.")
+
+
+def whole(row: dict) -> Path | None:
+    """A file as the store has it, if its bytes are those of its digest."""
+    at = _store().path("sha256:" + row["sha256"])
+    try:
+        s = at.stat()
+    except OSError:
+        return None
+    return at if s.st_size == row["bytes"] and _digest(at, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) == row["sha256"] else None
+
+
+@functools.lru_cache(4096)
+def _digest(at: Path, *_as_it_is) -> str:
+    """Of a file that is as it was, once: a script may name one a hundred times."""
+    with open(at, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def _from(source: str, row: dict) -> bytes:
@@ -146,8 +161,7 @@ def _from(source: str, row: dict) -> bytes:
 
 def files_of(e: dict) -> dict[str, Path]:
     """All its files by their names in the entry, fetched where they aren't here."""
-    store = _store()
-    lacks = [r for r in e["files"].values() if not store.has("sha256:" + r["sha256"])]
+    lacks = [r for r in e["files"].values() if whole(r) is None]
     if lacks:
         print(f"palladion: fetching {e['name']!r}, {_large(sum(r['bytes'] for r in lacks))}, once; it is kept", file=sys.stderr, flush=True)
     return {n: kept(e, r, n) for n, r in e["files"].items()}
@@ -176,6 +190,7 @@ class Ready:
 
     def _shown(self) -> tuple[bytes, dict[str, Path]]:
         at = files_of(self.entry)
+        taken.add(self.asset_id)
         return at.pop("model.glb").read_bytes(), at
 
 
@@ -198,42 +213,30 @@ def figure(name: str):
         raise NotThere(f"{name!r} is a {e['kind']} that doesn't act", f"P.Model({name!r}) puts it into the scene.")
     at = files_of(e)
     if _is_figure(e):
-        return FigureFile(name, at)
+        return FigureFile(name, at, ready=name)
     import tomllib
 
     from palladion.assets.figures import _made
 
     card = tomllib.loads(at["card.toml"].read_text()) if "card.toml" in at else {}
-    return FigureFile(_made(name, at["model.glb"].read_bytes(), card, 1.0, {}, name))
+    return FigureFile(_made(name, at["model.glb"].read_bytes(), card, 1.0, {}, name), ready=name)
 
 
 # -- what a film owes them ------------------------------------------------------------------
-#: What is asked for by words goes by a name of the author's own, and a text is a text: a name said to these is no ready one's.
-_OTHERS = {"person", "creature", "thing", "image", "video", "Text", "MarkupText", "Tex", "MathTex"}
+#: The names of those that this run has taken: a run is a process of its own, or a copy of one that had none.
+taken: set[str] = set()
 
 
-def credits(*of: str | os.PathLike) -> str:  # noqa: A001
+def credits(*names: str) -> str:  # noqa: A001
     """The lines for a film's end titles, one for each ready one whose licence asks that somebody is named, as text:
 
-        P.Text(P.library.credits(__file__), font_size=24)
+        P.Text(P.library.credits(), font_size=24)
 
-    `of`: scripts, whose text is searched for the names of ready ones, or such names themselves."""
-    there, used = entries(), set()
-    for x in map(str, of):
-        if x in there:
-            used.add(x)
-        elif x.endswith(".py"):
-            used |= _named_in(Path(x).read_text()) & there.keys()
-        else:
-            raise NotThere(f"credits({x!r}): neither a script nor the name of a ready one", f"`{LISTS}` lists them.")
-    return "\n".join(dict.fromkeys(there[n]["credit"] for n in sorted(used) if there[n]["credit"]))
-
-
-def _named_in(text: str) -> set[str]:
-    """The strings that a script spells out, but for what its calls to `_OTHERS` are given."""
-    tree = ast.parse(text)
-    theirs = {id(a) for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) in _OTHERS for a in n.args}
-    return {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in theirs}
+    Of those that the script has taken by this line; or, for an end title in a scene of its own, of those named, `credits("fern", "nurse")`."""
+    there = entries()
+    if unknown := [n for n in names if n not in there]:
+        raise NotThere(f"credits({unknown[0]!r}): no ready one is called so", f"`{LISTS}` lists them.")
+    return "\n".join(dict.fromkeys(there[n]["credit"] for n in sorted(names or taken) if there[n]["credit"]))
 
 
 __all__ = ["credits"]

@@ -154,7 +154,8 @@ def _given(given: str, to: Path) -> tuple[dict[str, Path], Path | None, str | No
         if lacks := [n for n in ("skin.npz", "card.toml") if not files[n].exists()]:
             raise Refused(f"{at}: a figure's folder has {stem}.{lacks[0]} as well")
         if rest := sorted(p.name for p in at.iterdir() if p not in files.values() and not p.name.startswith(".")):
-            print(f"left out, since no figure reads it: {', '.join(rest)}", file=sys.stderr)
+            raise Refused(f"{at} holds {', '.join(rest)}, which this engine reads of no figure, so an entry of it might lack something. Give a folder "
+                          f"without that, or, if a figure is to have it, add it to PARTS in palladion/figures/files.py")
         return {n: p for n, p in files.items() if p.exists()}, None, None
     if at.is_dir():
         main = sorted(at.glob("*.glb"))
@@ -170,14 +171,25 @@ def _given(given: str, to: Path) -> tuple[dict[str, Path], Path | None, str | No
 def _made(lock: Path, asset: str, to: Path) -> tuple[dict[str, Path], Path | None, str]:
     """A made asset as its lock and the store have it."""
     from palladion_materializer.blobstore import BlobStore
+    from palladion_materializer.codes import MaterializerError
     from palladion_materializer.formats import LockDirectory, lay_out
-    from palladion_materializer.formats.files import is_list
+    from palladion_materializer.formats.files import is_list, read_files
 
     held, store = LockDirectory(lock), BlobStore.default()
+
+    def sound(blob: str, size: int | None = None) -> Path:
+        try:
+            return store.check(blob, size=size, digest=True)
+        except MaterializerError as x:
+            raise Refused(f"{asset!r} of {lock}: {x}") from None
+
     entry = held.read_asset(asset)
     if entry is None:
         raise Refused(f"{lock} has no {asset!r}, but {', '.join(held.asset_ids()) or 'nothing'}")
+    sound(entry["blob"])
     if is_list(entry["media"]):
+        for r in read_files(entry["blob"], store)["files"]:
+            sound(r["blob"], r["size"])
         main = lay_out(entry["blob"], store, to)
         files = {"model.glb": main, **{str(p.relative_to(to)): p for p in sorted(to.rglob("*")) if p.is_file() and p != main}}
     else:
@@ -189,7 +201,7 @@ def _made(lock: Path, asset: str, to: Path) -> tuple[dict[str, Path], Path | Non
             how.append(f"{n.removeprefix(asset + '/') if n != asset else 'the whole'}: " + (
                 f"our recipe {x['recipe']['name']} {x['recipe']['version']}" if x["kind"] == "made" else x["request"]["spec"]["model"]))
     sheet = entry.get("sheet")
-    return files, store.path(sheet) if sheet and store.has(sheet) else None, "; ".join(how)
+    return files, sound(sheet) if sheet and store.has(sheet) else None, "; ".join(how)
 
 
 def _folder(to: Path, files: dict[str, Path]) -> None:

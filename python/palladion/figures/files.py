@@ -137,23 +137,24 @@ class Record:
         return way, draft.Part(corners[fan], **kw)
 
 
-#: The files of a figure's folder, each after the figure's name and a dot. One that is read from now on belongs here too, or the library leaves it out.
+#: The files of a figure's folder, each after the figure's name and a dot. One that is read from now on belongs here too, or the library refuses it.
 PARTS = ("rig.json", "skin.npz", "look.npz", "card.toml")
 
 
 class FigureFile(Record):
-    def __init__(self, folder, held: dict[str, Path] | None = None):
-        """`held`: its files by what follows its name, `rig.json`, where they lie in no folder of its own: in the store, each called by its digest."""
-        self.folder, self.held = Path(folder), held
+    def __init__(self, folder, held: dict[str, Path] | None = None, ready: str | None = None):
+        """`held`: its files by what follows its name, `rig.json`, where they lie in no folder of its own but in the store, each called by its digest;
+        then these alone are read. `ready`: which of the library's it is."""
+        self.folder, self.held, self.ready = Path(folder), held, ready
         name = self.name = self.folder.name
-        at = lambda what: self.folder / f"{name}.{what}" if held is None else held.get(what, self.folder / f"{name}.{what}")  # noqa: E731
+        at = lambda what: self.folder / f"{name}.{what}" if held is None else held[what]  # noqa: E731
         self.rig = Rig(json.loads(at("rig.json").read_text()))
         self.skins = Skins(dict(np.load(at("skin.npz"), allow_pickle=False)), self.rig)
         beside, ours = at("card.toml"), Path(__file__).parent / "cards" / f"{name}.card.toml"
-        self.card = beside if beside.exists() else ours
+        self.card = beside if held is not None or beside.exists() else ours
         self.says = tomllib.loads(self.card.read_text())
-        look = at("look.npz")
-        self.pictures = dict(np.load(look)) if look.exists() else {}
+        look = at("look.npz") if held is None or "look.npz" in held else None
+        self.pictures = dict(np.load(look)) if look is not None and look.exists() else {}
         self.looks = json.loads(str(self.pictures.pop("meta"))) if self.pictures else {}
 
     @functools.cached_property
@@ -166,11 +167,16 @@ class FigureFile(Record):
 
 def opened(name):
     """A figure by name: a folder, one of `PALLADION_FIGURES`, or a ready one of the library; or an asset, a person or a creature that was asked for by words."""
+    from palladion import library
+
     if hasattr(name, "asset_id"):
         from palladion.assets.figures import folder
 
         name = folder(name)
-    return _opened(name)
+    file = _opened(name)
+    if file.ready:
+        library.taken.add(file.ready)
+    return file
 
 
 @functools.lru_cache(4)

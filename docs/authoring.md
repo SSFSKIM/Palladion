@@ -1645,7 +1645,7 @@ tools/env python3 -m palladion.library nurse       # her page: from all round, n
 
 It prints for each what you write: `P.Figure("nurse")` for one that acts ([a solid figure that acts](#a-solid-figure-that-acts)), `P.Model("fern")` for one that stands. The names here are examples; the list has the real ones, and says so while there are none. Open the pictures whose paths it prints before you choose; a name says little. Nothing has to be set up: the files are fetched the first time a script names one, and need no network after that. A name means the same files for good, so a film you finished stays as it is; a better nurse is `nurse-2`. A file or a figure's folder of your own that has the name goes before it.
 
-Some licences ask that the end titles name somebody. `python3 -m palladion.library credits scene.py` prints the lines for all that a script names, those of a longer film too, `credits ward.py garden.py`; in a script they are the text `P.library.credits(__file__)`.
+Some licences ask that the end titles name somebody. `P.library.credits()` has the lines, as text, for all that the script has taken by then; an end title in a scene of its own names them, `P.library.credits("nurse", "fern")`.
 
 ### New ones by words
 

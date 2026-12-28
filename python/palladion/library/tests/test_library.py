@@ -55,6 +55,7 @@ def shelf(tmp_path, monkeypatch):
     monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "home/blobs"))
     monkeypatch.setenv("PALLADION_FIGURES", str(tmp_path / "figures"))
     monkeypatch.setenv("PALLADION_LIBRARY", str(tmp_path / "public"))
+    monkeypatch.setattr(library, "taken", set())
     files._opened.cache_clear()
     yield tmp_path / "public"
     files._opened.cache_clear()
@@ -185,6 +186,36 @@ def test_the_next_source_is_asked_and_what_is_cut_short_in_the_store_is_fetched_
     assert at.stat().st_size == row["bytes"]
 
 
+def test_a_kept_file_that_was_damaged_is_fetched_anew_or_refused_by_name(both, tmp_path, monkeypatch):
+    P.Model("fern")
+    at = BlobStore(tmp_path / "home/blobs").path("sha256:" + library.entries()["fern"]["files"]["model.glb"]["sha256"])
+    good = at.read_bytes()
+
+    def damage():
+        at.chmod(0o644), at.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))  # as large as before
+
+    damage()
+    P.Model("fern")
+    assert at.read_bytes() == good
+    damage()
+    monkeypatch.setenv("PALLADION_LIBRARY", str(tmp_path / "nowhere"))
+    with pytest.raises(DiagnosticError, match=r"model\.glb of the ready one 'fern' .* is damaged on this computer, and could not be fetched"):
+        P.Model("fern")
+
+
+def test_a_ready_figure_is_read_from_its_own_files_alone(shelf, tmp_path, monkeypatch):
+    folder = vrm.Source(person(tmp_path / "it.glb")).write(tmp_path / "made/plain")
+    (folder / "plain.look.npz").unlink()
+    adding.add("plain", str(folder), out=shelf, page=page_of(tmp_path), **NURSE)
+    stray = tmp_path / "run/plain"
+    stray.mkdir(parents=True)
+    np.savez(stray / "plain.look.npz", meta=json.dumps({}), stray=np.zeros(3))
+    monkeypatch.chdir(tmp_path / "run")
+    assert files.opened("plain").pictures == {}
+    with pytest.raises(KeyError, match="card.toml"):
+        files.FigureFile("plain", {n: p for n, p in library.files_of(library.entries()["plain"]).items() if n != "card.toml"})
+
+
 def test_without_a_place_to_fetch_from_it_says_what_is_missing(both, monkeypatch):
     monkeypatch.delenv("PALLADION_LIBRARY")
     with pytest.raises(DiagnosticError, match=r"model\.glb of the ready one 'fern' .* isn't on this computer, and no place is set.*PALLADION_LIBRARY"):
@@ -243,15 +274,40 @@ def test_a_better_one_is_shown_and_the_older_one_goes_on(both, tmp_path):
     assert [float(P.Model(n).get_critical_point(P.RIGHT)[0]) for n in ("fern", "fern-2")] == pytest.approx([.2, .5])
 
 
-def test_the_end_titles_name_whom_a_licence_asks_for(both, tmp_path):
-    line = FERN["credit"]
+def test_the_end_titles_name_whom_the_run_has_taken_from(both, tmp_path, monkeypatch):
+    assert P.library.credits() == ""
+    P.Figure("nurse")
+    assert library.credits() == ""  # her licence asks for nobody
+    for name in ("fe" + "rn",):  # which no reading of the text finds
+        P.Model(name)
+    assert library.credits() == library.credits("nurse", "fern") == FERN["credit"]
+    with pytest.raises(library.NotThere, match="no ready one"):
+        library.credits("frn")
+
+
+def test_one_that_was_taken_before_in_this_process_counts_too(shelf, tmp_path):
+    adding.add("lady", str(person(tmp_path / "it.glb")), out=shelf, page=page_of(tmp_path), **{**NURSE, "credit": "Lady by Ada"})
+    P.Figure("lady")
+    library.taken.clear()
+    P.Figure("lady")
+    assert library.credits() == "Lady by Ada"
+
+
+def test_a_fern_of_ones_own_owes_nobody_anything(both, tmp_path, monkeypatch):
+    vrm.Source(person(tmp_path / "own.glb")).write(tmp_path / "figures/nurse")
+    monkeypatch.setattr(library, "entries", lambda there=library.entries(): {n: {**e, "credit": "somebody"} for n, e in there.items()})
+    P.Figure("nurse"), P.Scene().thing("fern", "a fern", height=.3)
+    assert library.credits() == ""
+
+
+def test_the_command_reads_a_scripts_text_and_says_that_it_is_no_more(both, tmp_path, capsys):
     film = tmp_path / "film.py"
     film.write_text('CAST = {"plant": "fern"}\nP.Figure("nurse")\n')
-    assert library.credits(film) == library.credits("nurse", "fern") == P.library.credits(str(film), "fern") == line
+    assert main(["credits", str(film)]) == 0
+    said = capsys.readouterr()
+    assert said.out.strip() == FERN["credit"] and "One that code puts together is missed" in said.err
     film.write_text('scene.thing("fern", "a fern")\nP.Text("fern")\n')
-    assert library.credits(film) == ""
-    with pytest.raises(library.NotThere, match="neither a script"):
-        library.credits("frn")
+    assert main(["credits", str(film)]) == 0 and "nobody" in capsys.readouterr().out
 
 
 # -- adding --------------------------------------------------------------------------------
@@ -284,7 +340,35 @@ def test_a_name_is_plain(shelf, tmp_path, name):
         adding.add(name, str(fern(tmp_path / "fern.glb")), out=shelf, page=page_of(tmp_path), **FERN)
 
 
-def test_a_made_asset_goes_in_by_its_lock(shelf, tmp_path, monkeypatch):
+def test_a_figures_folder_with_a_file_that_nobody_knows_is_refused(shelf, tmp_path):
+    folder = vrm.Source(person(tmp_path / "it.glb")).write(tmp_path / "made/clad")
+    (folder / "clad.under.wool").write_bytes(b"")
+    with pytest.raises(SystemExit, match=r"holds clad\.under\.wool.*PARTS"):
+        adding.add("clad", str(folder), out=shelf, page=page_of(tmp_path), **NURSE)
+    assert not library.entries()
+
+
+@pytest.mark.parametrize("which", ["the list", "model/gltf-binary", "application/toml", "sheet"])
+def test_a_made_asset_that_is_damaged_in_the_store_is_refused(shelf, tmp_path, monkeypatch, which):
+    from palladion_materializer.formats.files import read_files
+
+    lock, store = heron(tmp_path, monkeypatch)
+    entry = json.loads((at := next((tmp_path / "ward.lock").rglob("heron.json"))).read_text())
+    if which == "sheet":
+        blob = entry["sheet"] = store.put_bytes(page_of(tmp_path).read_bytes())
+        at.write_text(json.dumps(entry))
+    else:
+        blob = entry["blob"] if which == "the list" else next(r["blob"] for r in read_files(entry["blob"], store)["files"] if r["media_type"] == which)
+    p = store.path(blob)
+    was = p.read_bytes()
+    p.chmod(0o644), p.write_bytes(was[:-1] + bytes([was[-1] ^ 1]))
+    with pytest.raises(SystemExit, match=f"heron.*{blob}"):
+        adding.add("heron", f"{lock}:heron", kind="creature", words="a grey heron", licence="CC0-1.0", credit="nobody", source="ours", out=shelf)
+    assert not library.entries() and not shelf.exists()
+
+
+def heron(tmp_path, monkeypatch):
+    """A made asset in a lock, and the store that has it."""
     from palladion.assets.tests.test_figures import asked, settled
 
     monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
@@ -293,6 +377,11 @@ def test_a_made_asset_goes_in_by_its_lock(shelf, tmp_path, monkeypatch):
     scene.lock_dir = tmp_path / "ward.lock"
     asked(scene, "bird with wings", "heron")
     settled(tmp_path, scene, "bird with wings")
+    return tmp_path / "ward.lock", BlobStore(tmp_path / "blobs")
+
+
+def test_a_made_asset_goes_in_by_its_lock(shelf, tmp_path, monkeypatch):
+    heron(tmp_path, monkeypatch)
     e, _ = adding.add("heron", f"{tmp_path / 'ward.lock'}:heron", kind="creature", words="a grey heron", licence="CC0-1.0", credit="nobody", source="ours", out=shelf, page=page_of(tmp_path))
     assert e["made"].startswith("the whole: our recipe figure") and set(e["files"]) == {"model.glb", "card.toml"} and e["can"] == ["wings"]
     with warnings.catch_warnings():

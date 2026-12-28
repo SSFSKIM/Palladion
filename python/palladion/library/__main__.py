@@ -3,12 +3,14 @@
     python3 -m palladion.library                   all of them, and a picture of each on one page
     python3 -m palladion.library old man           those of which this is said; a kind too: person, creature, plant, thing
     python3 -m palladion.library nurse             one of them, and its page: from all round, near, and acting
-    python3 -m palladion.library credits film.py   the lines for the end titles, for those whose licence asks for a name
+    python3 -m palladion.library credits fern      the line for the end titles, where its licence asks for one; of film.py, what its text
+                                                   names, which is a help and no proof: a script prints P.library.credits() to know
 
 A script writes P.Figure("nurse") or P.Model("fern"); its files are fetched then, once."""
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import os
 import sys
@@ -31,8 +33,7 @@ def main(argv: list[str]) -> int:
 
         return check(argv[1:])
     if argv[:1] == ["credits"]:
-        print(library.credits(*argv[1:]) or "nobody has to be named")
-        return 0
+        return _credits(argv[1:])
     if set(argv) & {"-h", "--help"}:
         print(__doc__)
         return 0
@@ -59,6 +60,30 @@ def main(argv: list[str]) -> int:
         print(f"Their pictures: {page}")
     print(f"One of them from all round, near and acting: {library.LISTS} {of[0]['name']}")
     print(MADE)
+    return 0
+
+
+#: What is asked for by words goes by a name of the author's own, and a text is a text: a name said to these is no ready one's.
+_OTHERS = {"person", "creature", "thing", "image", "video", "Text", "MarkupText", "Tex", "MathTex"}
+
+
+def _named_in(text: str) -> set[str]:
+    """The strings that a script spells out, but for what its calls to `_OTHERS` are given."""
+    tree = ast.parse(text)
+    theirs = {id(a) for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) in _OTHERS for a in n.args}
+    return {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in theirs}
+
+
+def _credits(given: list[str]) -> int:
+    there, names = library.entries(), []
+    for x in given:
+        if x.endswith(".py"):
+            names += sorted(_named_in(Path(x).read_text()) & there.keys())
+            print(f"{x}: by the names that its text spells out. One that code puts together is missed, and a file or a figure of your own by such a name "
+                  "is taken for ours; in the script, P.library.credits() goes by what was really taken", file=sys.stderr)
+        else:
+            names.append(x)
+    print(library.credits(*names) if names else "nobody has to be named")
     return 0
 
 
