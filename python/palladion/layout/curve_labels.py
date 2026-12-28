@@ -539,7 +539,7 @@ class _Plan:
             self._refuse_values(compiler, shown, who, moved)
         if self.stores is None:
             self._check_still(*found, who)
-            self._check_new(compiler, held, found[2], who, [(label.get_center()[:2], (label.width, label.height))
+            self._check_new(compiler, held, found[2], who, [(label.get_center()[:2], (label.width, label._picture_height()))
                                                             for label in self.labels])
             return
         curves, marks, room = found
@@ -607,7 +607,7 @@ class _Plan:
             return
         for k, label in enumerate(self.labels):
             at = np.asarray(label.get_center(), dtype=float)[None, :2]
-            half = np.array([[label.width / 2, label.height / 2]], dtype=float)
+            half = np.array([[label.width / 2, label._picture_height() / 2]], dtype=float)
             own = to_curve(at, half, curves[k])[0]
             gaps = [(to_curve(at, half, c)[0], c.name) for j, c in enumerate(curves) if j != k]
             near = [name for gap, name in gaps if gap <= own] + [m.name for m in marks if to_mark(at, half, m)[0] < .02]

@@ -3,7 +3,8 @@
 // how much the picture may be off once it has them (traced_state.slang).
 //
 // By how much: the mean over a pixel's samples has a spread that the samples themselves tell, and what the picture shows of it is a
-// step of codes, found by showing the pixel that much brighter and that much darker, through its look. A place's number is the
+// step of codes, found by showing the pixel that much brighter and that much darker, through its look; where some of its samples are
+// glints, for these and the others apart, and beside that how many of them are glints is chance. A place's number is the
 // root of the mean square over its pixels, so that a pixel's few samples are judged with its neighbours'. Samples that lie evenly
 // (even_numbers.slang) are off by less than as many at random: kEven of it.
 //
@@ -25,18 +26,18 @@ import palladion.gpu.push;
 #include "view3d/traced_state.slang"
 
 struct Sums {
-    Quarters* light;
+    Lights* light;
     [MayBeNull] Quarters* shown;       // null: beside light there is only the background
-    float* squares;
+    float2* squares;
     Patch* places;
     State* state;
-    [MayBeNull] Quarters* beforeLight; // null, and all of these: there is no sum before
+    [MayBeNull] Lights* beforeLight; // null, and all of these: there is no sum before
     [MayBeNull] Quarters* beforeShown;
-    [MayBeNull] float* beforeSquares;
+    [MayBeNull] float2* beforeSquares;
     [MayBeNull] Patch* beforePlaces;
     [MayBeNull] State* beforeState;
     Pieces* inPieces;      // of each place; after them the list
-    float* pieces;         // what is summed in pieces
+    float2* pieces;        // what is summed in pieces
     Work* work;
     uint budget;           // how many samples a node makes of all pixels, about
     uint size;             // width | height << 16
@@ -123,6 +124,14 @@ float seen(float3 light, float3 shown) {
     const float3 of = (g.look & 255u) == 1u ? vividLook(light, 1.0) : (g.look & 255u) == 2u ? softLook(light, 1.0) : filmLook(light, 1.0, false);  // palladion.schema.Look
     return encoded(dot(of + shown, float3(0.2126, 0.7152, 0.0722)));
 }
+// How bright the mean of so many samples is shown, of whose brightness `square` is the sum of the squares, and by how much that may be off, in codes of 255.
+float2 stepOf(float3 light, float3 shown, float n, float square) {
+    const float all = brightness(light, shown), o = 255.0 * seen(light / n, shown / n);
+    if (!(all > 0.0)) return float2(o, 0.0);
+    const float by = n > 1.0 ? sqrt(max(square - all * all / n, 0.0) / (n - 1.0) * n) / all : 1.0;  // of the sum
+    if (!(by > 1e-5)) return float2(o, 0.0);
+    return float2(o, 127.5 * (seen(light * ((1.0 + by) / n), shown * ((1.0 + by) / n)) - seen(light * (max(1.0 - by, 0.0) / n), shown * (max(1.0 - by, 0.0) / n))));
+}
 groupshared float gOff[64];
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -135,7 +144,7 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
         for (uint k = 0u; k < in.count; ++k) {
             const uint from = (in.first + k) * 64u + index;
             [ForceUnroll] for (uint q = 0u; q < 4u; ++q) {
-                g.light[here].of[q] += pieceLight(g.pieces)[from].of[q];
+                g.light[here].of[q] += pieceLight(g.pieces)[from].of[q], g.light[here].glints[q] += pieceLight(g.pieces)[from].glints[q];
                 if (g.shown != nullptr) g.shown[here].of[q] += pieceShown(g.pieces)[from].of[q];
             }
             g.squares[here] += g.pieces[from];
@@ -148,12 +157,17 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
         }
         const float n = float(samples);
         if (g.shown == nullptr) shown = float3(g.red, g.green, g.blue) * max(n - light.a, 0.0);
-        const float all = brightness(light.rgb, shown);
-        const float spread = sqrt(max(g.squares[here] - all * all / n, 0.0) / (n - 1.0) * n);  // of the sum
-        if (all > 0.0 && spread > all * 1e-5) {
-            const float by = spread / all;
-            const float off = kEven * 127.5 * (seen(light.rgb * ((1.0 + by) / n), shown * ((1.0 + by) / n)) - seen(light.rgb * (max(1.0 - by, 0.0) / n), shown * (max(1.0 - by, 0.0) / n)));
-            gOff[index] = off * off;
+        float2 glints = 0.0;
+        [ForceUnroll] for (uint q = 0u; q < 4u; ++q) glints += g.light[here].glints[q];
+        const float others = n - glints.y, all = lightLuminance(light.rgb), square = g.squares[here].y;
+        if (!(glints.y > 0.0) || !(others > 0.0) || !(all > 0.0)) {
+            const float2 off = stepOf(light.rgb, shown, n, g.squares[here].x);
+            gOff[index] = kEven * kEven * off.y * off.y;
+        } else {
+            const float share = glints.y / n;
+            const float2 high = stepOf(light.rgb * (glints.x / all), 0.0, glints.y, square), low = stepOf(light.rgb * (max(all - glints.x, 0.0) / all), shown, others, max(g.squares[here].x - square, 0.0));
+            const float between = high.x - low.x, off = share * high.y, beside = (1.0 - share) * low.y;
+            gOff[index] = kEven * kEven * (off * off + beside * beside + between * between * share * (1.0 - share) / n);
         }
     }
     GroupMemoryBarrierWithGroupSync();

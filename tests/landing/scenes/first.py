@@ -163,6 +163,16 @@ def desk(s: P.Scene) -> None:
     s.play(s.camera.animate.orbit(10 * DEG))
 
 
+def worked(s: P.Scene) -> None:
+    """Solids made of solids and worn, on land that water has shaped: two of the SDK's own shaders, over many points with colours."""
+    land = P.Terrain(12, 12, 1.6, "hills", finest=.08, seed=2)
+    trees = P.Copies(P.Cone(.10, .42, color="#2f4a2c").shift(.2 * P.OUT), P.Rows.on(land, 150, gap=.3, up=P.OUT, where=lambda r: r.normal[2] > .8))
+    chest = P.Weathered(P.Difference(P.Box(1.2, .8, .7, bevel=.03), P.Box(1, .6, .6).move_to((0, 0, .2)), bevel=.02), "painted metal", finest=.015)
+    s.add(land, trees, chest.move_to(land.point_at(0, -3.4), aligned_edge=P.IN))
+    s.camera.set(look_at=(0, -2.6, .9), distance=6, azimuth=-80 * DEG, elevation=22 * DEG)
+    s.play(chest.animate.set(wear=.9), s.camera.animate.orbit(12 * DEG))
+
+
 # One kind of thing in the space, and nothing else there: no floor, no solid that would have its light or its depth made anyway.
 # Before a plain background, so that a frame without the thing is empty.
 
@@ -204,7 +214,7 @@ def lone_points(s: P.Scene) -> None:
     around(s, 12)
 
 
-KINDS = {f.__name__: f for f in (default, formula, figure, view, globe, copies, flat_footage, footage, signs, finished, glass, water, cut, desk,
+KINDS = {f.__name__: f for f in (default, formula, figure, view, globe, copies, flat_footage, footage, signs, finished, glass, water, cut, desk, worked,
                                  lone_lines, lone_words, lone_cloud, lone_surface, lone_water, lone_points)}
 
 if __name__ == "__main__":

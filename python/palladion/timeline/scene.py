@@ -83,6 +83,25 @@ _WORDS = {
 }
 
 
+def _mirrored(said, sky):
+    """What the core's scene is given for `Scene(reflections=)`: its word, or the light of a picture that is only mirrored."""
+    if said is _BY_ITSELF or said is None:
+        return said is _BY_ITSELF or None
+    if sky is not None:
+        raise ValueError(f"Scene(reflections={said!r}): polished things mirror the scene's sky, and it has one: say one of them. "
+                         "`sky=P.SkyPicture(..., specular=0)` is not mirrored")
+    from palladion.core.lighting import KEY
+    from palladion.core.reflections import SAID, said as word
+    from palladion.three_d.sky import SkyPicture
+
+    if isinstance(said, str) and (said in SAID or "." not in said):
+        return word(said)
+    sky = said if isinstance(said, SkyPicture) else SkyPicture(said, seen=False, most_suns=0, key=KEY + "mirrored")
+    light = sky.node
+    light.unseen, light.diffuse = True, 0.0
+    return light
+
+
 def _refuse_words(given: dict) -> None:
     """Refuses the keywords a `Scene` does not take, by what says the same."""
     for name in given.keys() - idioms.GONE:
@@ -122,7 +141,7 @@ class Scene:
 
     def __init__(self, fps=60, *, theme=None, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, gravity=9.81, camera=None, sky=None, light=_BY_ITSELF, **gone):
+                 look: str | None = None, fill_light: float | None = None, gravity=9.81, camera=None, sky=None, light=_BY_ITSELF, reflections=_BY_ITSELF, **gone):
         """`theme=` is a `P.Theme`, which is the current one from here on (`P.set_theme`).
         `background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
@@ -132,16 +151,22 @@ class Scene:
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
         Manim's fixed lines for every plane. `light` is how its 3D content is lit, by a
         name: "day", one strong warm lamp from the side and a cool edge, which a scene that adds no `Light` has without a
-        word; "clean", even and nearly white, which a mathematical surface on a bare page has; "evening", "backlit" or
-        "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
+        word; "portrait", for faces, which a scene with a solid figure (`P.Figure`) has instead, from its first frame to its
+        last, whenever the figure comes; "clean", even and nearly white, which a mathematical surface on a bare page has; "evening", "backlit" or "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
         are none but those. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
-        the light from all round is, what the scene's things throw back and the little more that a named light has: 1 is
-        what the lamps really give, more a painter's choice, 0 none; beside lamps of your own it is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
+        "soft"; not given, its film's, else "film". `fill_light` multiplies the light
+        that things throw back at one another, after all its bounces, and the light from all round that the scene adds by itself:
+        1 is what the lamps really give, more a painter's choice, 0 none. It leaves alone the lamps, what glows, a sky or
+        surroundings of your own, and what a mirror shows, where each thing is seen as it is lit itself. Beside lamps of your own that
+        light is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
         `gravity` pulls at cloth, smoke and what is loose: metres a second squared downward, or a direction with that length, `(1, 0, -9.7)`.
         `sky` is what lights the scene from all round and stands behind it: "clear" or "sunset" (`ClearSky`, whose words say
-        more), a `SkyPicture`, the name of its file, or a colour, which gives light alone: `scene.sky`, there throughout and no part of `scene.mobjects`."""
+        more), a `SkyPicture`, the name of its file, or a colour, which gives light alone: `scene.sky`, there throughout and no part of `scene.mobjects`.
+        `reflections` is what polished things mirror where nothing of the scene stands, and nothing else sees: "room", a room of
+        the light's own colours, which a scene without lamps and sky has by itself unless it has walls of its own (over a ground
+        that goes on for 20 units and more it has "open"); "strips", a dark studio with long strips of light; "open", a plain sky;
+        a picture of all directions, as `SkyPicture` takes one, `reflections="street.hdr"`; or None, nothing."""
         _refuse_words(gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
@@ -179,7 +204,7 @@ class Scene:
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key, default_lights=default_lights and light is not None, look=look, fill_light=fill_light, gravity=gravity,
-                              light=None if light is _BY_ITSELF else light)
+                              light=None if light is _BY_ITSELF else light, reflections=_mirrored(reflections, sky))
         from palladion.three_d.camera import Camera, default_pose
 
         self.core.default_camera = default_pose
@@ -195,7 +220,7 @@ class Scene:
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
-        self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
+        self.generated: list = _ScoreList()  # images, videos and sounds, in declaration order
         self._sounds: list = _ScoreList()  # `add_sound`, in script order
         self._claims: list = _ScoreList()  # `claim`, in script order
         self._declared: list = []  # narrations and generated assets, in declaration order
@@ -845,6 +870,46 @@ class Scene:
                               reference_video=reference_video, tier=tier, resolution=resolution,
                               attempt_cap=attempt_cap, **extra)
 
+    def sound(self, asset_id: str, words: str, *, seconds, loop=False, influence=.7, model="eleven_text_to_sound_v3", takes=None, attempt_cap=None,
+              **extra):
+        """Asks for a sound by what is heard, an effect or a place's own sound, and gives what goes where a sound file goes:
+
+            door = scene.sound("door", "Heavy wooden door slam in a cathedral, long reverb tail", seconds=3)
+            scene.add_sound(door, at=shut.end, hit=True)
+
+        Say it as short as a sound library names its files: the thing, what happens to it, the room, "Hands plunging into a bucket of water, wet splash,
+        water dripping". A long description with its order of events, and with what is not to be heard, gives knocks and pops. `seconds`, .5 to 30, is how long it lasts;
+        until one is there it is silent for so long, and nothing moves when it comes. `loop=True` makes one whose end meets its start:
+        `scene.add_sound(rain, loop=True, until=storm.end)`. `influence`, 0 to 1: the higher, the closer it keeps to the
+        words and the less two takes differ.
+
+        `takes`: how many to choose from by ear (`palladion-materializer candidates --look`), one of which is then approved by name as a picture is:
+        4 when nothing is said, for a splash comes out as a knock as often as not, and each costs next to nothing.
+        Another wording asks for another sound; one that is there stays until that is taken again or the old one accepted. A second costs
+        about 10 of ElevenLabs' credits. One that several scenes play is the project's: `P.project.sound(...)`."""
+        from palladion.generation.sounds import GeneratedSound
+
+        if takes is None:
+            takes = min(4, attempt_cap) if isinstance(attempt_cap, int) and attempt_cap > 0 else 4  # another cap is refused as such
+        return GeneratedSound(self, asset_id, words, seconds=seconds, loop=loop, influence=influence, model=model, takes=takes,
+                              attempt_cap=attempt_cap, **extra)
+
+    def music(self, asset_id: str, words, *, seconds=None, sung=False, model="music_v2_5", takes=1, attempt_cap=None, **extra):
+        """Asks for a piece of music by what it is like: mood, instruments, tempo, how it goes on.
+
+            theme = scene.music("theme", "a slow piano waltz, melancholy, 70 BPM, one cello joins halfway", seconds=60)
+            theme = scene.music("theme", [("sparse piano, uneasy, 80 BPM", 12), ("low strings enter, building", 8), ("full orchestra, bright", 16)])
+
+        In parts, each with its seconds (3 to 120), it turns where the picture does; the first part's words set the tone of all. Names of
+        bands, players or songs are refused. Nobody sings in it, unless `sung=True`, or a part has a third entry, its lyrics.
+
+        `scene.add_sound(theme)` plays it in a scene, where it goes quieter by itself while somebody speaks, and a film's music is
+        the project's: `P.project.music("theme", ...)` in its assets script and `P.Music(P.project["theme"])` in the film. The rest is as in `sound`;
+        a minute costs about 750 of ElevenLabs' credits."""
+        from palladion.generation.sounds import GeneratedSound
+
+        return GeneratedSound(self, asset_id, words, seconds=seconds, music=True, sung=sung, model=model, takes=takes, attempt_cap=attempt_cap, **extra)
+
     def person(self, asset_id: str, words: str | None = None, **more):
         """Asks for a person by what they are: `scene.person("clerk", "a tall clerk of thirty in a grey suit", height=1.85)`, who
         acts as `P.Figure(clerk)`. One who returns in other scenes is declared for the whole film: `P.project.person(...)`.
@@ -858,7 +923,8 @@ class Scene:
         """Asks for an animal, or a being of fancy, by what it is: `scene.creature("heron", "a grey heron", body="bird",
         height=.95)`, which acts as `P.Figure(heron)`. `body`: "four-legged", "bird" (long neck and legs), "songbird" (short
         ones: a sparrow, an owl, a bat), "upright", "fish" or "snake", which its stand-in acts with before it is there. `wings=2`:
-        what opens its wings and flies, a bird, a bat or a dragon alike. The other arguments are `thing`'s."""
+        what opens its wings and flies, a bird, a bat or a dragon alike. With `lands=False` its feet may be tucked away;
+        it starts with wings open and can only fly. The other arguments are `thing`'s."""
         from palladion.assets import Asset
 
         return Asset(self, "creature", asset_id, words, **more)
@@ -883,7 +949,12 @@ class Scene:
         `style`: a sentence on how it looks, in place of a photograph's. `near`: how near a camera comes, in metres, from which
         follows how fine it is; or `limits={"triangles": 60000, "picture": 2048}`, which one near the camera has when nothing is
         said. `takes`: how many pictures there are to choose from, 4 (3 at the final tier, which tries no more) and with a `seed` 1;
-        `seed`, `tier` and `attempt_cap` as an image has them."""
+        `seed`, `tier` and `attempt_cap` as an image has them.
+
+        `made_by`: who makes the solid of the picked picture. Our own card does, at no cost, unless you say `"hi3d"` or `"tripo"`, services that show
+        more in a close shot and are paid for each mesh, of which a person needs two: `print(kettle)` says the price. `"made_by": "hi3d"` in
+        `palladion.json` says it for all persons and creatures of the film, and `made_by="card"` then excepts one.
+        `unlit=True`: the solid is made of the picked picture without its light. Whether that helps isn't known yet."""
         from palladion.assets import Asset
 
         return Asset(self, "thing", asset_id, words, **more)
@@ -900,24 +971,45 @@ class Scene:
 
         return ConditioningFrame(self, anchor, edge, offset)
 
-    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None) -> None:
-        """A sound effect: `sound_file`, a path from the script's directory, is heard from the current point of the
-        script, or from `at`, plus `time_offset` seconds, which may be negative (so that a sound's hit, not its first
-        sample, meets the event). `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`.
+    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None, hit=None, until=None, loop=False, fade_in=0, fade_out=0,
+                  under_speech=None, speech=False) -> None:
+        """A sound: `sound_file`, a path from the script's directory or one of `scene.sound` and `scene.music`, is heard from the current point of the
+        script, or from `at`, plus `time_offset` seconds, which may be negative. `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`, or a value of the scene,
+        which it follows: `gain=-40 + 40 * door.value` lets the rain in as the door opens. -100 and less is silence.
+
+        What an eye sees and an ear hears together is not a file's first sample but its hit, the blow, the click, the splash:
+        `scene.add_sound(slam, at=shut.end, hit=True)` finds it, where the file gets louder most suddenly, and lays that on the
+        moment; `hit=.12` says at which second of the file it is.
+
+        It is over with its file, or at `until`, which is what `at` takes. With `loop=True` the file goes round until
+        then, or to the scene's end, its last sample followed by its first; `loop=.5` lets each round and the next cross
+        for half a second, for a file whose ends don't meet. `fade_in` and `fade_out` are seconds, the latter up to
+        where it is over: `scene.add_sound("rain.wav", at=storm, until=storm.end, loop=1, fade_in=2, fade_out=3)`.
+
+        For music, `under_speech=True` keeps it quieter than speech while someone speaks, as `P.Music` and what `scene.music`
+        made are by themselves, and a number says by how many dB. `speech=True` says that the file is somebody speaking, a recording of your own: music
+        makes way for it as for a narration, and the film's loudness is set by it.
 
         `at` is what an item's `.at()` takes, `fade.start`, `fade.end - .1`, `voice.cue("falls")`, seconds of the
         scene, or an item for its start; a scene with a declared timeline has no current point, so it says one. The
         sound goes along when an edit moves that. It is there exactly: it waits for nothing, nothing waits for it, and
         it may sound over other sounds, speech and the cut to a film's next shot. It adds no time to the scene."""
-        from palladion.sound import Sound, sound_path
+        from palladion.expr import Expr
+        from palladion.mobject.tracker import ValueTracker
+        from palladion.sound import Sound, loop_of, sound_path, under_speech_of
 
         from .animation import TimePoint, _point, _seconds
 
         _guard_score("Scene.add_sound")
         path = sound_path(sound_file, "add_sound's first argument")
+        level = None
+        if isinstance(gain, ValueTracker):
+            gain = gain.value
+        if isinstance(gain, Expr):
+            level, gain = ValueTracker(gain), 0.
         gain = 0. if gain is None else gain
         if isinstance(gain, bool) or not isinstance(gain, (int, float)) or not -100 <= gain <= 40:
-            raise ValueError(f"add_sound({path!r}): gain is a number of decibels from -100 to 40, not {gain!r}")
+            raise ValueError(f"add_sound({path!r}): gain is a number of decibels from -100 to 40, or a value of the scene, not {gain!r}")
         if isinstance(time_offset, bool) or not isinstance(time_offset, (int, float, Fraction)):
             raise TypeError(f"add_sound({path!r}): time_offset is a number of seconds, not {time_offset!r}")
         _seconds(abs(time_offset), f"add_sound({path!r}): time_offset")
@@ -927,8 +1019,28 @@ class Scene:
             _point(at, None, f"add_sound({path!r}, at=)")
         elif self._plays:
             at = TimePoint(self._plays[-1], "end")
+        if until is not None:
+            _point(until, None, f"add_sound({path!r}, until=)")
+        loop = loop_of(loop, f"add_sound({path!r})")
+        if hit is False:
+            hit = None
+        elif hit is not None and hit is not True:
+            _seconds(hit, f"add_sound({path!r}): hit")
+        for name, fade in (("fade_in", fade_in), ("fade_out", fade_out)):
+            _seconds(fade, f"add_sound({path!r}): {name}")
+        if (owner := getattr(path, "scene", self)) is not self and not hasattr(owner, "_used"):
+            raise ValueError(f"add_sound({path!r}): a sound of another scene: one that several scenes play is the project's, P.project.sound(...)")
+        if under_speech is None:
+            under_speech = getattr(path, "is_music", False) and not speech
+        under = under_speech_of(under_speech, f"add_sound({path!r})")
+        if not isinstance(speech, bool) or speech and under is not None:
+            raise ValueError(f"add_sound({path!r}): speech is True or False, and what is speech doesn't stay under it: speech={speech!r}, "
+                             f"under_speech={under_speech!r}")
         self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
-        self._sounds.append(Sound(path, at, time_offset, float(gain), call_site()))
+        self._sounds.append(Sound(path, at, time_offset, float(gain), call_site(), until, loop, (fade_in, fade_out), level,
+                                  under, speech, hit))
+        if not isinstance(path, str):
+            path.used()
 
     def claim(self, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
               unit=None, checked=None, changed=None) -> None:
@@ -971,7 +1083,7 @@ class Scene:
 
     @property
     def requests(self) -> list[dict]:
-        """The scene's requests of every kind (speech, image, video), in declaration order,
+        """The scene's requests of every kind (speech, sound, image, video), in declaration order,
         for the request manifest (C1 FD3; C6-D6)."""
         return [d.request for d in self._declared]
 
@@ -1208,10 +1320,12 @@ class Scene:
         whole.begin(self)
         layers = wanted(self)
         if layers:
+            from palladion.light import lamps_by
             from palladion.mobject.planes import grounds
 
             there = set(map(id, reachable(list(self._handles))))  # a move that names one has not put it there
-            self._handles[:0] = [g for g in grounds(reachable([*self._handles, *self._timeline_handles()]), self) if id(g) not in there]
+            every = reachable([*self._handles, *self._timeline_handles()])
+            self._handles[:0] = [g for g in grounds([*every, *lamps_by(every)], self) if id(g) not in there]
         camera = self.camera if layers else self.__dict__.get("_camera_handle")
         if camera is not None:
             camera._begin(layers)
@@ -1257,6 +1371,8 @@ class Scene:
             self._sync_root()
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
+                if (told := getattr(m, "_carried_along", None)) is not None:  # a figure that something carries
+                    told(self._timeline_items())
                 m._hand_over()
             stand_apart(handles, self._timeline_items())
             for m in handles:

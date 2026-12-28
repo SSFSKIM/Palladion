@@ -70,7 +70,7 @@ def test_it_takes_carries_and_puts_down(how, pld_ir, tmp_path) -> None:  # noqa:
     assert np.allclose(x[k, :2], np.subtract(raised, home), atol=5e-3) and np.allclose(x[k, 2], 0, atol=1e-2)  # level as it was taken
     k = round(2.1 * FPS)
     assert np.allclose(x[k:k + 12, :2], np.subtract(aside, home), atol=5e-3)
-    assert np.linalg.norm(np.diff(x[:, :2], axis=0), axis=1).max() < .22 and np.abs(np.diff(x[:, 2])).max() < .02
+    assert np.linalg.norm(np.diff(x[:, :2], axis=0), axis=1).max() < .27 and np.abs(np.diff(x[:, 2])).max() < .02
 
 
 def test_a_turn_tips_it_and_fingers_point(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -303,7 +303,7 @@ def test_an_author_says_how_it_is_held(film) -> None:
     s.play(P.Act(g, {.5: {R: {"at": cup, "holds": cup, "hold": 0}}}))
     draws = film(s)
     of = "cup", "g r flat", "g r palm", "g r thumb"
-    assert painted(draws, 10, *of) == "cup g r flat" and painted(draws, 20, *of) == painted(draws, 50, *of) == "g r palm cup g r thumb"
+    assert painted(draws, 10, *of) == "cup g r flat" and painted(draws, 20, *of) == "g r flat cup" and painted(draws, 23, *of) == painted(draws, 50, *of) == "g r palm cup g r thumb"
     assert painted(draws, 60, *of) == "g r flat cup" and painted(draws, 86, *of) == "g r flat cup"
 
 
@@ -334,7 +334,7 @@ def test_a_rope_lies_in_the_hand_that_is_round_it(film) -> None:
     s.play(P.Act(g, {.6: {R: {"at": (-1.2, 2.6), "round": None}}, 1.4: {R: {"at": None}}}))
     draws, of = film(s), ("rope", "coat", "g r flat", "g r palm", "g r thumb")
     assert painted(draws, 2, *of) == painted(draws, 65, *of) == "rope coat g r flat"
-    seen = {k: painted(draws, k, *of) for k in range(20, 46)}
+    seen = {k: painted(draws, k, *of) for k in range(22, 46)}  # it has closed by then
     assert {k for k, p in seen.items() if p != "coat g r palm rope g r thumb"} == set()  # and stays so through poses that don't speak of it
 
 

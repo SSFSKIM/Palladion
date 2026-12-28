@@ -1,8 +1,8 @@
 // The operation table: the CPU rules of each ExprOp (C1 FD4). See expr_ops.h.
 //
-// Value rules are the f64 semantics of ExprIR, and they are NumPy's where the
-// tracer maps a NumPy function onto an op (IEEE arithmetic, C's libm, NaN-propagating
-// minimum and maximum). NumPy leaves the sign of min/max over an equal pair of zeros
+// Value rules are the f64 semantics of ExprIR: IEEE arithmetic, sine and cosine by
+// the same kernel as the lanes (within an ulp of libm), other elementary functions
+// by libm, NaN-propagating minimum and maximum. NumPy leaves the sign of min/max over an equal pair of zeros
 // to the host (x86 returns the second operand); the table fixes -0 below +0. Interval rules enclose what the value rules
 // produce over a box: correctly rounded operations (+ - * / sqrt, floor, abs, min,
 // max) are monotone under rounding, so their endpoint results bound every point's;
@@ -12,6 +12,7 @@
 
 #include "palladion/eval/fields.h"
 #include "palladion/eval/scales.h"
+#include "palladion/eval/trig.h"
 
 #include <algorithm>
 #include <bit>
@@ -33,12 +34,6 @@ bool Interval::contains(double v) const {
 }
 
 namespace {
-
-// Every rule's value is the value rule's, bit for bit. Clang fuses sin(x) and cos(x)
-// in one function into one sincos call, whose results differ from sin's and cos's in
-// the last bit on Apple's libm; calling them through these keeps each call separate.
-[[gnu::noinline]] double lsin(double x) { return std::sin(x); }
-[[gnu::noinline]] double lcos(double x) { return std::cos(x); }
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kPi = 3.14159265358979323846;
@@ -501,7 +496,10 @@ Err b_pow(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
 double sin_cos_abs_error(double a) { return kTA * std::max(1.0, std::fabs(a) / kPi) + 2 * kU; }
 
 Interval trig(const Interval& a, bool is_sin) {
-  auto f = [is_sin](double v) { return is_sin ? lsin(v) : lcos(v); };
+  auto f = [is_sin](double v) {
+    const auto [s, c] = trig::of(v);
+    return is_sin ? s : c;
+  };
   if (a.empty()) return inherit(Interval::nan(), {a});
   if (a.is_point()) return inherit(eval1(f, {a.lo}), {a});
   Interval r = Interval::of(-1, 1);
@@ -517,22 +515,30 @@ Interval trig(const Interval& a, bool is_sin) {
   return inherit(r, {a});
 }
 
-double v_sin(const double* x, const OpContext&) { return lsin(x[0]); }
-Dual d_sin(const Dual* x, const OpContext&) { return chain(x[0], lsin(x[0].v), lcos(x[0].v)); }
+double v_sin(const double* x, const OpContext&) { return trig::of(x[0]).sin; }
+Dual d_sin(const Dual* x, const OpContext&) {
+  const auto [s, c] = trig::of(x[0].v);
+  return chain(x[0], s, c);
+}
 Interval i_sin(const Interval* x, const OpContext&) { return trig(x[0], true); }
 /// sin and cos are 1-Lipschitz, so over the reach |sin| <= |sin a| + ea (and cos).
 Err b_sin(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   const double a = x[0].v, ea = e[0].v, ta = sin_cos_abs_error(std::fabs(a) + ea);
-  const double sm = std::min(1.0, std::fabs(lsin(a)) + ea), cm = std::min(1.0, std::fabs(lcos(a)) + ea);
+  const auto [s, c] = trig::of(a);
+  const double sm = std::min(1.0, std::fabs(s) + ea), cm = std::min(1.0, std::fabs(c) + ea);
   return unary(x[0], e[0], r, cm, ta, cm, sm, ta);
 }
 
-double v_cos(const double* x, const OpContext&) { return lcos(x[0]); }
-Dual d_cos(const Dual* x, const OpContext&) { return chain(x[0], lcos(x[0].v), -lsin(x[0].v)); }
+double v_cos(const double* x, const OpContext&) { return trig::of(x[0]).cos; }
+Dual d_cos(const Dual* x, const OpContext&) {
+  const auto [s, c] = trig::of(x[0].v);
+  return chain(x[0], c, -s);
+}
 Interval i_cos(const Interval* x, const OpContext&) { return trig(x[0], false); }
 Err b_cos(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   const double a = x[0].v, ea = e[0].v, ta = sin_cos_abs_error(std::fabs(a) + ea);
-  const double sm = std::min(1.0, std::fabs(lsin(a)) + ea), cm = std::min(1.0, std::fabs(lcos(a)) + ea);
+  const auto [s, c] = trig::of(a);
+  const double sm = std::min(1.0, std::fabs(s) + ea), cm = std::min(1.0, std::fabs(c) + ea);
   return unary(x[0], e[0], r, sm, ta, sm, cm, ta);
 }
 
@@ -1762,6 +1768,21 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 }  // namespace
 
 std::span<const OpRow> op_table() { return kTable; }
+
+std::shared_ptr<const std::vector<double>> SampledTable::at_integers(std::uint32_t component, std::uint32_t n) const {
+  // Even if the knots are integers, (i / last) * last can round away from i.
+  // Store the rule's answers in reading order. Grow a prefix geometrically: a
+  // shorter loop may still be reading the previous one, even on another thread.
+  std::lock_guard guard(integers.mutex);
+  auto& column = integers.by_component[component];
+  if (!column || column->size() < n) {
+    if (column) n = std::max(n, std::min(count(), 2 * std::uint32_t(column->size())));
+    auto values = std::make_shared<std::vector<double>>(n);
+    for (std::uint32_t i = 0; i < n; ++i) (*values)[i] = sampled_value(*this, component, double(i));
+    column = std::move(values);
+  }
+  return column;
+}
 
 void SampledTable::find_ranges() {
   ranges.clear();

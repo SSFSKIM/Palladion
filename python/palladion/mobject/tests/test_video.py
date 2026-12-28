@@ -69,6 +69,36 @@ def test_it_begins_when_it_comes_on_screen_and_stays_on_its_last_frame(files, se
     assert np.allclose(seconds(s, [0, 1, 1.5, 3, 4.9, 6.9]), [0, 0, .5, 2, 3.9, 4 - 1 / 30])
 
 
+def test_the_picture_bent_as_one_reads_the_movies_own_clock(files):
+    from palladion.core.tests.test_paints import kind_of, nodes_of
+    from palladion.ir import schema_fb as fb
+
+    lake = P.VideoMobject("lake.mp4", width=3, sound=False)
+    s = P.Scene(fps=20)
+    s.add(lake)
+    s.wait(.5)
+    s.play(P.Transform(lake, P.Circle(fill_opacity=1), as_one=True))
+    nodes = nodes_of(s)
+    clocks = [kind_of(n, fb.ImagePaint).Footage() for n in nodes if n.KindType() == fb.NodeKind.ImagePaint]
+    movies = [n for n in clocks if n != 0xffffffff]
+    assert len(movies) == 2 and len(set(movies)) == 1
+    assert any(n.KindType() == fb.NodeKind.SoftPicture for n in nodes)
+
+
+def test_a_target_movie_counts_from_the_change_not_the_host(files, pld_ir):
+    s = P.Scene(fps=20)
+    s.add(a := P.Circle(fill_opacity=1))
+    s.wait(5)
+    lake = P.VideoMobject("lake.mp4", width=3, sound=False)
+    lake.set(speed=.5)
+    s.play(P.Transform(a, lake, as_one=True), run_time=1)
+    s.wait(1)
+    film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    movie, = [str(n["id"]) for n in film.nodes if n["kind"]["type"] == "Footage"]
+    for frame, second in [(100, 0), (114, .35), (130, .75)]:
+        assert float.fromhex(film.frames[frame][movie]["properties"]["sample_time"][0]) == pytest.approx(second)
+
+
 def test_a_trim_a_speed_a_delay_and_a_loop(files, seconds):
     def shown(at, **how):
         s = P.Scene(fps=60)
@@ -281,6 +311,73 @@ def test_its_sound_goes_with_it_and_follows_what_is_seen(files):
     s.wait(1)
     [(start, lasts, second, levels, _)] = heard(s)
     assert (start, lasts, second) == (0, 3, 0) and levels == [(0, 1), (1, 1), (1.005, 0), (2, 0), (2.005, 1), (3, 1)]
+
+
+def test_who_speaks_in_it_is_speech_and_a_street_goes_under_it(files):
+    from palladion.ir import schema_fb as fb
+    from palladion.ir.container import read
+
+    def said(**how):
+        s = P.Scene(fps=60)
+        s.add(P.VideoMobject("lake.mp4", **how))
+        s.wait(1)
+        comp = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir).Composition()
+        [c] = [comp.Sounds(k) for k in range(comp.SoundsLength())]
+        return c.Speech(), c.UnderSpeech()
+
+    assert said() == (False, -1)
+    assert said(speech=True) == (True, -1)
+    assert said(under_speech=True) == (False, 12) and said(under_speech=0) == (False, 0)
+    with pytest.raises(ValueError, match="what is speech doesn't stay under it"):
+        P.VideoMobject("lake.mp4", speech=True, under_speech=6)
+    with pytest.raises(ValueError, match="from 0 to 60"):
+        P.VideoMobject("lake.mp4", under_speech=90)
+
+
+def test_what_is_not_seen_of_it_is_not_heard(files):
+    def of(place):
+        s = P.Scene(fps=60)
+        place(s, P.VideoMobject("lake.mp4", speech=True))
+        s.wait(2)
+        return heard(s)
+
+    def hidden(s, lake):
+        lake.visible = False
+        s.add(lake)
+
+    def within(s, lake):
+        group = P.Group(lake)
+        group.visible = False
+        s.add(group)
+
+    def till_one(s, lake):
+        s.add(lake)
+        s.wait(1)
+        lake.visible = False
+
+    def as_told(s, lake):
+        x = P.ValueTracker(0)
+        lake.visible = x.value > .5
+        s.add(lake)
+        s.play(x.animate.set_value(1), rate_func=P.linear)
+
+    assert of(hidden) == [] and of(within) == []
+    [(_, _, _, levels, _)] = of(as_told)
+    assert levels[0] == (0, 0) and all(v == (at > .5) for at, v in levels if abs(at - .5) > .11) and levels[-1][1] == 1
+    [(start, _, _, levels, _)] = of(till_one)
+    assert start == 0 and levels[0] == (0, 1) and levels[-1][1] == 0 and all(v == (at <= 1) for at, v in levels)
+    assert len(of(lambda s, lake: s.add(P.Layer(lake, clip=P.Circle())))) == 1
+    assert of(lambda s, lake: s.add(P.Layer(P.Square(), clip=lake))) == []
+
+
+def test_a_group_moves_with_a_video_and_a_part_that_was_drawn_anew(files):
+    s = P.Scene(fps=60)
+    lake, dot = P.VideoMobject("lake.mp4", width=2, speech=True), P.Square(1)
+    group = P.Group(lake, dot)
+    s.add(group)
+    s.play(P.Transform(dot, P.Circle(1)))
+    s.play(group.animate.shift(P.RIGHT))
+    assert len(heard(s)) == 1
 
 
 def test_a_loop_is_heard_in_each_round_and_a_group_fades_it(files):

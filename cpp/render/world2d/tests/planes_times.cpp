@@ -63,6 +63,22 @@ int run(int laps, int height, const std::string& only, const std::string& into =
                          t.box(t.plane(meet || side < 0 ? 14 : 22, {5. * k - 5, 0}, turned(1, side * .8)), 0, 0, 5, 8, side < 0 ? kRed : kBlue);
                      lens(t, 1, 30);
                    }});
+  // A frame full of cards that lean, each painted with a sharp picture of a drawing.
+  all.push_back({"cards with pictures", [](Town& t) {
+                   t.box(t.layer(30), 0, 0, 40, 24, kDark);
+                   using V = S::PathVerb;
+                   const std::vector<V> four{V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close};
+                   const auto filled = [&](std::uint32_t in, double x, double y, double wide, double high, Rgb c) {
+                     const auto n = t.s.path(in, kit::path_data(four, {x, y, x + wide, y, x + wide, y + high, x, y + high}));
+                     t.s.base(n, P::FillColor, kit::constant({c[0], c[1], c[2]})), t.s.base(n, P::FillOpacity, kit::constant({1})), t.s.base(n, P::StrokeOpacity, kit::constant({0}));
+                     return n;
+                   };
+                   const auto drawing = t.s.group();
+                   t.s.base(drawing, P::Translation, kit::constant({64, 0, 0}));  // itself out of sight
+                   for (int k = 0; k < 72; ++k) filled(drawing, -1.7 + .29 * (k % 12), 1.1 * (k / 12) - 3.2, .17, 1. - .03 * (k % 12), k % 3 ? kRed : kStone);
+                   const auto picture = t.s.soft_picture(drawing, {0, 0});
+                   for (int k = -2; k <= 2; ++k) t.s.paint_with(filled(t.plane(12, {2.4 * k, 0}, turned(1, .8)), -1.8, -3.4, 3.6, 6.8, {1, 1, 1}), true, picture, S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, -64, 0});
+                 }});
   if (!into.empty()) {
     for (const Scenery& s : all) {
       const Filmed film(s);
@@ -90,7 +106,7 @@ int run(int laps, int height, const std::string& only, const std::string& into =
     }
     std::uint64_t bytes = 0;
     for (const PlanePicture& p : world->planes.pictures) bytes += 4 * (p.words() + (p.blurred ? p.shown_words() : 0));
-    stage.draw(d, width, height);
+    keep(s.name, stage.draw(d, width, height));
     std::map<std::string, double> best;
     for (int lap = 0; lap < laps; ++lap) {
       stage.draw(d, width, height, false, true);

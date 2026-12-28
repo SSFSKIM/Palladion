@@ -228,11 +228,16 @@ class Copies(Node):
     """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,
     `shown` and `which`: the names of the table's columns that say where a copy stands, how it is turned, how large it is,
     whether it is there and which child it is; None, no column does. A surface below it may have a base_color, metalness,
-    roughness and emission of the copy's row (`table.cell(name)`)."""
+    roughness and emission of the copy's row (`table.cell(name)`). Once a compile makes the copies themselves,
+    `table` is None: the same node, with its tracks and all reads of it, is then a group."""
 
     KIND = fb.NodeKind.Copies
     NAMES = ("table",)
     COLUMNS = ("place", "turn", "size", "shown", "which")
+    thins = False  # whether far copies may be fewer and larger (package.fbs)
+    sides: list | None = None  # how large what is copied is, where that may be so (three_d/copies.py)
+    lies_on: tuple = ()  # the surfaces that its places are on, wherever it stands itself (three_d/strewn.py)
+    strewn_at = None  # and where on them its copies were as they were strewn, a row each
 
     def __init__(self, table: Table, *children: Node, place: str | None = None, turn: str | None = None, size: str | None = None,
                  shown: str | None = None, which: str | None = None, **kw):
@@ -242,6 +247,7 @@ class Copies(Node):
 
 
 LINE_WIDTHS = {"frame": fb.LineWidth.Frame, "space": fb.LineWidth.Space}
+LINE_GLOWS = {None: fb.LineGlow.None_, "own": fb.LineGlow.Own, "stated": fb.LineGlow.Stated, "alone": fb.LineGlow.Alone}
 
 
 class Lines(Node):
@@ -267,6 +273,7 @@ class Lines(Node):
     - `trim_start` and `trim_end`, from 0 to 1: the share of every line that is there.
     - `motion_blur`, from 1, as filmed, to 0, sharp: the share of the shutter, about its middle, that it is seen for. It sends as
       much light either way.
+    - `glow_size`, in the units of stroke_width, `glow_strength` and `glow_color`: of its `glow`, below.
 
     The columns, by their names in the table. Only `place` has to be there; None for any other: no column says it.
 
@@ -295,6 +302,9 @@ class Lines(Node):
       blend mode "screen" does.
     - `most_smear`: how far motion may smear it across itself, in its own widths, its light staying the same; 0: as far as it
       goes. A drawing that must stay readable while it moves takes about 3.
+    - `glow`: light round it in the picture, as `P.Glow` is round what is drawn in 2D: "own", each row's in the line's own colour, light and
+      opacity; "alone", the same with nothing of the line itself; or "stated", all of it in `glow_color`, which is said as the line's own is:
+      encoded of a drawing, else linear, a light. None: it has none.
     - `casts_shadows`: refused by the build for now, as nothing draws it yet.
 
     A `Copies` may hold one, and copies the lines whole for each of its own rows. The build refuses, by LINES_INVALID, a column of
@@ -311,13 +321,16 @@ class Lines(Node):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     motion_blur = Prop(P.MotionBlur, 1)
+    glow_color = Prop(P.GlowColor, 3)
+    glow_size = Prop(P.GlowSize, 1)
+    glow_strength = Prop(P.GlowStrength, 1)
 
     def __init__(self, table: Table, *children: Node, place: str, line: str | None = None, width: str | None = None,
                  color: str | None = None, light: str | None = None, shown: str | None = None, start: str | None = None,
                  end: str | None = None, along: str | None = None, dots: bool = False, closed: bool = False,
                  width_in: str = "frame", cap: str = "round", covers: bool = True, casts_shadows: bool = False,
-                 most_smear: float = 0.0, **kw):
-        for what, stated, known in (("width_in", width_in, LINE_WIDTHS), ("cap", cap, CAPS)):
+                 most_smear: float = 0.0, glow: str | None = None, **kw):
+        for what, stated, known in (("width_in", width_in, LINE_WIDTHS), ("cap", cap, CAPS), ("glow", glow, LINE_GLOWS)):
             if stated not in known:
                 raise ValueError(f"Lines({what}={stated!r}): it is one of {', '.join(map(repr, known))}")
         if closed and dots:
@@ -328,7 +341,7 @@ class Lines(Node):
         self.table = table
         self.by = dict(zip(self.COLUMNS, (place, line, width, color, light, shown, start, end, along), strict=True))
         self.dots, self.closed, self.covers, self.casts_shadows = bool(dots), bool(closed), bool(covers), bool(casts_shadows)
-        self.width_in, self.cap, self.most_smear = LINE_WIDTHS[width_in], CAPS[cap], float(most_smear)
+        self.width_in, self.cap, self.most_smear, self.glow = LINE_WIDTHS[width_in], CAPS[cap], float(most_smear), LINE_GLOWS[glow]
 
 
 def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
@@ -400,6 +413,8 @@ def _write_copies(emitter, n: Copies) -> tuple[int, int]:
     fb.CopiesStart(b)
     fb.CopiesAddTable(b, emitter.node_index[id(n.table)])
     _write_columns(b, n, (fb.CopiesAddPlace, fb.CopiesAddTurn, fb.CopiesAddSize, fb.CopiesAddShown, fb.CopiesAddWhich))
+    if n.thins:
+        fb.CopiesAddThins(b, True)
     return n.KIND, fb.CopiesEnd(b)
 
 
@@ -413,7 +428,7 @@ def _write_lines(emitter, n: Lines) -> tuple[int, int]:
     for add, value, usual in ((fb.LinesAddDots, n.dots, False), (fb.LinesAddClosed, n.closed, False),
                               (fb.LinesAddWidthIn, n.width_in, fb.LineWidth.Frame), (fb.LinesAddCap, n.cap, fb.LineCap.Round),
                               (fb.LinesAddCovers, n.covers, True), (fb.LinesAddCastsShadows, n.casts_shadows, False),
-                              (fb.LinesAddMostSmear, n.most_smear, 0.0)):
+                              (fb.LinesAddMostSmear, n.most_smear, 0.0), (fb.LinesAddGlow, n.glow, fb.LineGlow.None_)):
         if value != usual:
             add(b, value)
     return n.KIND, fb.LinesEnd(b)
@@ -490,6 +505,9 @@ def refuse_drawn(n: Table, what: str) -> None:
 def write(emitter, n: Table | Copies | Lines) -> tuple[int, int]:
     """The kind of a Table, of a Copies or of a Lines, by the scene's emitter."""
     if isinstance(n, Copies):
+        if n.table is None:
+            fb.GroupStart(emitter.b)
+            return fb.NodeKind.Group, fb.GroupEnd(emitter.b)
         return _write_copies(emitter, n)
     if isinstance(n, Lines):
         return _write_lines(emitter, n)

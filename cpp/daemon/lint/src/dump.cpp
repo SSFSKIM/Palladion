@@ -89,8 +89,8 @@ std::string text_and_paint(const flatbuffers::Vector<flatbuffers::Offset<S::Node
     if (g.kind == K::None) return "null";
     if (g.kind == K::Solid) return rgba(g.color, g.color[3] * opacity);
     if (g.kind == K::Soft)
-      return "{\"picture_of\": " + std::to_string(g.source) + ", \"blur\": [" + num(g.sigma[0]) + ", " + num(g.sigma[1]) +
-             "], " + (g.tinted ? "\"tint\": " + rgba(e[color], opacity * g.alpha) : "\"opacity\": " + num(opacity * g.alpha)) +
+      return "{\"picture_of\": " + std::to_string(g.source) + ", \"blur\": [" + num(g.sigma[0]) + ", " + num(g.sigma[1]) + "], " +
+             (g.growth.even() && g.growth.by[0] == 1 ? "" : "\"growth\": [" + num(g.growth.by[0]) + ", " + num(g.growth.by[1]) + ", " + num(g.growth.by[2]) + ", " + num(g.growth.horizon[0]) + ", " + num(g.growth.horizon[1]) + "], ") + (g.tinted ? "\"tint\": " + rgba(e[color], opacity * g.alpha) : "\"opacity\": " + num(opacity * g.alpha)) +
              (g.inverse ? ", \"inverse\": true}" : "}");
     if (g.kind == K::Image) return "{\"image\": \"" + g.image.hex() + "\", \"opacity\": " + num(opacity) + "}";
     if (g.kind == K::Field) return "{\"field\": " + std::to_string(g.field.sets.size()) + ", \"opacity\": " + num(opacity) + "}";

@@ -43,6 +43,22 @@ def _look(env, to, python):
     return {d["asset"]: d for d in json.loads(p.stdout)}
 
 
+def test_every_take_can_still_be_seen_after_a_choice(env, tmp_path):
+    import hashlib
+
+    m, lock = env.checkout("a", manifest(*chain(takes=2)))
+    env.materialize(m, lock)
+    pictures = candidates(env, "people/nurse/picture")
+    approve(env, lock, "people/nurse/picture", pictures[0])
+    assert not candidates(env, "people/nurse/picture")
+    for blob in pictures:
+        to = tmp_path / "take.png"
+        p = env.cli("candidates", "--export", blob, to)
+        assert p.returncode == 0, p.stderr
+        assert "sha256:" + hashlib.sha256(to.read_bytes()).hexdigest() == blob
+    assert not candidates(env, "people/nurse/picture")
+
+
 def test_pictures_lie_side_by_side_and_what_was_made_is_drawn_once_and_kept(env, tmp_path):
     from PIL import Image
 
@@ -114,3 +130,13 @@ def test_many_pictures_lie_in_rows_that_a_page_has_room_for(tmp_path):
         high = page.height // 3
         assert ROW == 4 and WIDEST - 8 <= page.width <= WIDEST == 3200 and page.height % 3 == 0
         assert [page.getpixel((page.width * (k % 4) // 4 + 300, high * (k // 4) + high // 2))[1] for k in range(9)] == [28 * k for k in range(9)]
+
+
+def test_no_approval_is_suggested_for_a_piece_the_model_reader_refused(env, tmp_path):
+    python = _interpreter(tmp_path, "#!/bin/sh\necho 'MODEL_NOT_DRAWN_YET: material is not drawn' >&2; exit 1\n")
+    m, lock = env.checkout("a", manifest(*chain()))
+    env.materialize(m, lock)
+    approve(env, lock, "people/nurse/picture")
+    env.materialize(m, lock)
+    p = env.cli("candidates", "--look", tmp_path / "looks", "--python", python)
+    assert "MODEL_NOT_DRAWN_YET" in p.stderr and " approve " not in p.stderr

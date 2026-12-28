@@ -58,20 +58,29 @@ bool slides(const Cutter& cutter, const Draw3& draw, std::size_t steps) {
   return false;
 }
 
+static bool cut_moves(const Scene3& s, const Draw3& w) {
+  if (!w.cut_by.empty() && w.kind == Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) return true;
+  return std::ranges::any_of(w.cut_by, [&](std::uint32_t c) {
+    const Cutter& cutter = s.cutters.at(c);
+    return slides(cutter, w, std::max(cutter.place.size(), w.model.size()));
+  });
+}
+
 bool cutters_slide(const FrameDescription& d) {
-  if (!d.scene3) return false;
+  return d.scene3 && std::ranges::any_of(d.scene3->runs, [&](const Scene3::Placed& p) {
+    return p.run->cut && std::ranges::any_of(p.run->draws, [&](const Draw3& w) { return cut_moves(*d.scene3, w); });
+  });
+}
+
+std::vector<std::uint32_t> cut_in_motion(const FrameDescription& d) {
+  std::vector<std::uint32_t> out;
+  if (!d.scene3) return out;
   for (const Scene3::Placed& p : d.scene3->runs) {
     if (!p.run->cut) continue;
-    for (const Draw3& w : p.run->draws) {
-      if (!w.cut_by.empty() && w.kind == Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) return true;
-      for (const std::uint32_t c : w.cut_by) {
-        const Cutter& cutter = d.scene3->cutters.at(c);
-        const std::size_t steps = std::max(cutter.place.size(), w.model.size());
-        if (slides(cutter, w, steps)) return true;
-      }
-    }
+    for (const Draw3& w : p.run->draws)
+      if (cut_moves(*d.scene3, w)) out.push_back(w.entity);
   }
-  return false;
+  return out;
 }
 
 }  // namespace palladion::scene

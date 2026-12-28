@@ -1,0 +1,42 @@
+{
+  "approval": {"at": "2026-12-26T05:34:09Z", "blob": "sha256:2cf98e217b5b088d7c8d35cfbdcd9b0ace3a474348a076f06b1e729faefcc6f6", "by": "policy:speech-auto"},
+  "blob": "sha256:2cf98e217b5b088d7c8d35cfbdcd9b0ace3a474348a076f06b1e729faefcc6f6",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1933314600, "sample_rate": 24000, "samples": 65759},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-c6990ab435cc239e3b942878d2a735f7",
+    "cost": {"amount": "20", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:09Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:131466573b0f891cf14f0cf1b265e9b72800104782ce5aa388082cef4c7840bd",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "13qkgJWC2eYIFQlphDar", "request-id": "NbliawjUH4mzuf10TBLE"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "In the iron's light, there is none worth counting.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:131466573b0f891cf14f0cf1b265e9b72800104782ce5aa388082cef4c7840bd",
+  "size": 131562,
+  "speech": {
+    "alignment_blob": "sha256:df723684908b91fcbdb8faeda068ca85216f553aeee24f376146cbb1b58e04cf",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 98078400, "w": "In"},
+      {"c0": 3, "c1": 6, "t0": 131241600, "t1": 188395200, "w": "the"},
+      {"c0": 7, "c1": 13, "t0": 237787200, "t1": 467107200, "w": "iron's"},
+      {"c0": 14, "c1": 20, "t0": 515793600, "t1": 712656000, "w": "light,"},
+      {"c0": 21, "c1": 26, "t0": 802972800, "t1": 917280000, "w": "there"},
+      {"c0": 27, "c1": 29, "t0": 941976000, "t1": 991368000, "w": "is"},
+      {"c0": 30, "c1": 34, "t0": 1032292800, "t1": 1155067200, "w": "none"},
+      {"c0": 35, "c1": 40, "t0": 1179763200, "t1": 1334995200, "w": "worth"},
+      {"c0": 41, "c1": 50, "t0": 1368158400, "t1": 1687795200, "w": "counting."}
+    ]
+  },
+  "tier": "final"
+}

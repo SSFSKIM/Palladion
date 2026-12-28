@@ -95,7 +95,7 @@ girl = P.Figure("rain", eye_light=.6).shift((3.95, -.5, 0)).rotate(-90*D, axis=P
 # ---- the story, by its moments
 SMILES, HESITATES = .8, .9
 walk = P.Walk(girl, to=(.54, -.03), through=[(1.45, -.42), (.85, -.36)], facing=plant, mood={"happy": .5, "hurried": .5})
-there    = walk.run_time - .5       # she stands at the table
+there    = walk.run_time + .125     # she stands at the table, and her weight comes to rest
 hopes    = there + .6               # leans over the pot and looks for it
 bare     = hopes + 1.0              # what she sees: a tag, and earth
 falls    = bare + 1.4 + .5          # it goes out of her face

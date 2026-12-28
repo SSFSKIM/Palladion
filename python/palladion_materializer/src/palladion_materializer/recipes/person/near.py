@@ -36,4 +36,4 @@ def make(job: Job) -> dict:
         page.paste(im.crop(its).resize((to[2] - to[0], to[3] - to[1]), Image.LANCZOS), to[:2])
     page.save(job.out / "head.png")
     return {"main": "head.png", "files": [{"path": "head.png", "role": "picture", "media_type": "image/png"}],
-            "tools": {"face": "sha256:" + detect.FILES["face"].sha256, "ai-edge-litert": version("ai-edge-litert"), "pillow": version("pillow")}}
+            "tools": {"face": "sha256:" + detect.FILES["face"].sha256, **detect.reader(), "pillow": version("pillow")}}

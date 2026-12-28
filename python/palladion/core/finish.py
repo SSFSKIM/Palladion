@@ -16,19 +16,20 @@ P = fb.PropertyId
 
 # Each word with its value where nobody says it. Of an amount, 1 is the natural one.
 WORDS = {"exposure": 0.0, "bloom": 0.0, "bloom_from": 1.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 1.0, "contrast_around": 0.18,
-         "saturation": 1.0, "tint_darks": (0.0, 0.0, 0.0), "tint_lights": (0.0, 0.0, 0.0), "tint": 0.15, "grain": 0.0}
+         "saturation": 1.0, "contrast_color": 1.0, "tint_darks": (0.0, 0.0, 0.0), "tint_lights": (0.0, 0.0, 0.0), "tint": 0.15, "grain": 0.0}
 TINTS = ("tint_darks", "tint_lights")
 # Finishes that have a name, `scene.camera.set(finish="film")`: words, each of which gives way to one that is said with it or after it.
 SETS = {
     # What twelve authors of 3D films each wrote by hand, nearly alike (ledgers/2026-12-25-c5-wide-set-read-by-a-director.md, "The
-    # finish"), laid over eight of their scenes and matched by eye.
-    "film": {"bloom": 0.5, "bloom_from": 0.6, "contrast": 1.175, "contrast_around": 0.214, "saturation": 1.075, "vignette": 1.0, "grain": 0.7},
+    # finish"), laid over eight of their scenes and matched by eye. Its contrast_color is the owner's
+    # ruling of 2026-12-28 (the finish's page, "Rulings"): at 1, the look before it, a face in lamp light is orange paint.
+    "film": {"bloom": 0.5, "bloom_from": 0.6, "contrast": 1.175, "contrast_around": 0.214, "saturation": 1.075, "contrast_color": 0.35, "vignette": 1.0, "grain": 0.7},
 }
 # The one that a picture of lit things (`lighting.is_a_picture`) has where neither it nor its film names one: a name in SETS, or None.
 # The owner's ruling of 2026-12-26: every lit 3D scene starts with a film's finish; mathematics on a bare page stays clean.
 OF_A_LIT_SCENE: str | None = "film"
 _NATURAL = {"bloom": 0.28, "halation": 0.15, "vignette": 0.4, "grain": 0.0075}  # what 1 is, as the engine counts it
-_LEAST = {"bloom": 0.0, "bloom_from": 0.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 0.0, "saturation": 0.0, "tint": 0.0, "grain": 0.0}
+_LEAST = {"bloom": 0.0, "bloom_from": 0.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 0.0, "saturation": 0.0, "contrast_color": 0.0, "tint": 0.0, "grain": 0.0}
 
 
 class FrameFinish(Tracker):
@@ -39,6 +40,7 @@ class FrameFinish(Tracker):
     contrast = Prop(P.Contrast, 1)
     contrast_around = Prop(P.ContrastAround, 1)
     saturation = Prop(P.Saturation, 1)
+    contrast_color = Prop(P.ContrastColor, 1)
     tint_darks = Prop(P.TintDarks, 3)
     tint_lights = Prop(P.TintLights, 3)
     grain = Prop(P.FilmGrain, 1)

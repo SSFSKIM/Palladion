@@ -24,7 +24,7 @@ static const uint kCounters = 8;  // kTapeCounters
 static const uint kJobCount = 0, kJobMode = 1, kJobGridU = 2, kJobGridV = 3, kJobU0 = 4, kJobU1 = 5, kJobV0 = 6,
                   kJobV1 = 7, kJobSurface = 8, kJobLeafStride = 9, kJobOutA = 10, kJobOutB = 11, kJobOutF = 12,
                   kJobOutI = 13;
-static const uint kNoRegion = 0xFFFFFFFFu;
+static const uint kNoRegion = 0xFFFFFFFFu, kModeSteps = 8;
 static const uint kFlagNormalFallback = 1, kFlagDerivative = 2, kFlagPosition = 4, kFlagNormalUndetermined = 8;
 
 // lowering.h TapeOp and ExprOp ids
@@ -129,25 +129,38 @@ float sampledValue(uint h, float x, out float slope) {
     return finite_(x) ? (f < 1.0 ? a + f * rise : b) : kNaN;
 }
 
+// Where a sample is, u and v or the place of a point, and the two ways in which it is differentiated from there: along u and
+// along v, or across the point's normal (abi.h, kModePlaces).
 struct Sample {
-    float u, v;
+    float3 at, along, across;
     uint leafBase;
 };
+static const uint kModePlaces = 2u;
 
 Sample sampleOf(uint i, uint step) {
     Sample s;
     uint mode = gExpr.job[kJobMode];
+    if (mode == kModePlaces) {
+        float3 n = float3(gExpr.uv[6u * i + 3u], gExpr.uv[6u * i + 4u], gExpr.uv[6u * i + 5u]);
+        float side = n.z < 0.0 ? -1.0 : 1.0, a = -(1.0 / (side + n.z)), b = n.x * n.y * a;
+        s.at = float3(gExpr.uv[6u * i], gExpr.uv[6u * i + 1u], gExpr.uv[6u * i + 2u]);
+        s.along = float3(1.0 + side * (n.x * n.x * a), side * b, -(side * n.x));
+        s.across = float3(b, side + n.y * n.y * a, -n.y);
+        s.leafBase = 0u;
+        return s;
+    }
+    s.at = float3(0.0), s.along = float3(1.0, 0.0, 0.0), s.across = float3(0.0, 1.0, 0.0);
     uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
     uint x = i % gu, y = i / gu;
     float fu = float(x) / float(gu < 2u ? 1u : gu - 1u);
     float fv = float(y) / float(gv < 2u ? 1u : gv - 1u);
     float u0 = jobf(kJobU0), v0 = jobf(kJobV0);
     if (mode == 0u) {
-        s.u = gExpr.uv[2u * i];
-        s.v = gExpr.uv[2u * i + 1u];
+        s.at.x = gExpr.uv[2u * i];
+        s.at.y = gExpr.uv[2u * i + 1u];
     } else {
-        s.u = u0 + (jobf(kJobU1) - u0) * fu;
-        s.v = v0 + (jobf(kJobV1) - v0) * fv;
+        s.at.x = u0 + (jobf(kJobU1) - u0) * fu;
+        s.at.y = v0 + (jobf(kJobV1) - v0) * fv;
     }
     s.leafBase = step * gExpr.job[kJobLeafStride];
     return s;
@@ -187,6 +200,23 @@ void writeSample(uint i, uint step, float3 P, float3 Pu, float3 Pv) {
     gExpr.outw[gExpr.job[kJobOutF] + step * count + i] = flags;
 }
 
+// Where a point of a mesh goes, with its normal, and what goes along (abi.h, kModePlaces; codegen.cpp's walk_places is the same).
+void writePlace(uint i, float3 was, float3 P, float3 Pa, float3 Pb) {
+    uint from = 6u * i, to = gExpr.job[kJobOutA] + from;
+    float3 n = float3(gExpr.uv[from + 3u], gExpr.uv[from + 4u], gExpr.uv[from + 5u]);
+    bool here = finite_(P.x) && finite_(P.y) && finite_(P.z);
+    if (!here) P = was;
+    float3 dir = float3(Pa.y * Pb.z - Pa.z * Pb.y, Pa.z * Pb.x - Pa.x * Pb.z, Pa.x * Pb.y - Pa.y * Pb.x);
+    float m = max(abs(dir.x), max(abs(dir.y), abs(dir.z)));
+    bool turns = here && 0.0 < n.x * n.x + n.y * n.y + n.z * n.z && finite_(dir.x) && finite_(dir.y) && finite_(dir.z) && 0.0 < m;
+    if (turns) dir = dir / m, n = dir / sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    float all[6] = { P.x, P.y, P.z, n.x, n.y, n.z };
+    for (uint k = 0u; k < 6u; ++k) gExpr.outw[to + k] = asuint(all[k]);
+    uint values = gExpr.job[kJobOutB], rest = gExpr.job[kJobOutI];
+    if (values != kNoRegion) gExpr.outw[values + i] = asuint(gExpr.uv[gExpr.job[kJobGridU] + i * gExpr.job[kJobGridV]]);
+    if (rest != kNoRegion) gExpr.outw[rest + 3u * i] = asuint(was.x), gExpr.outw[rest + 3u * i + 1u] = asuint(was.y), gExpr.outw[rest + 3u * i + 2u] = asuint(was.z);
+}
+
 // The tape at a place: the position and what it changes by with u and with v.
 void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
     // Not zeroed: a tape writes every register (all three channels) before it reads it, and
@@ -218,9 +248,9 @@ void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
         case OpConst: ov = asfloat(A); break;
         case OpLeaf: ov = gExpr.leaves[sm.leafBase + A]; break;
         case OpParam:
-            ov = A == 0u ? sm.u : sm.v;
-            oa = A == 0u ? 1.0 : 0.0;
-            ob = A == 0u ? 0.0 : 1.0;
+            ov = A == 0u ? sm.at.x : A == 1u ? sm.at.y : sm.at.z;
+            oa = A == 0u ? sm.along.x : A == 1u ? sm.along.y : sm.along.z;
+            ob = A == 0u ? sm.across.x : A == 1u ? sm.across.y : sm.across.z;
             break;
         case OpLoopIndex: ov = float(counter[A & (kCounters - 1u)]); break;
         case OpLoopBegin:
@@ -320,9 +350,11 @@ void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
 void exprInterpret(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     if (i >= gExpr.job[kJobCount]) return;
+    Sample sm = sampleOf(i, step);
     float3 P, Pu, Pv;
-    tapeAt(sampleOf(i, step), P, Pu, Pv);
-    writeSample(i, step, P, Pu, Pv);
+    tapeAt(sm, P, Pu, Pv);
+    if (gExpr.job[kJobMode] == kModePlaces) writePlace(i, sm.at, P, Pu, Pv);
+    else writeSample(i, step, P, Pu, Pv);
 }
 
 float3 positionAt(uint a, uint j) {
@@ -396,14 +428,20 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
         gExpr.outw[o + 5u] = asuint(n.z);
     }
 
-    // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.
-    if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv) {
+    // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side. One for all steps is the first's.
+    const uint shared = gExpr.job[kJobMode] >> kModeSteps;
+    if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv && (shared == 0u || step == 0u)) {
         uint cells = (gu - 1u) * (gv - 1u);
         uint c = y * (gu - 1u) + x;
         uint ob = gExpr.job[kJobOutI] + step * cells * 6u + 6u * c;
         uint i00 = i, i10 = i + 1u, i01 = i + gu, i11 = i + gu + 1u;
-        bool p00 = (gExpr.outw[f + i00] & kFlagPosition) != 0u, p10 = (gExpr.outw[f + i10] & kFlagPosition) != 0u;
-        bool p01 = (gExpr.outw[f + i01] & kFlagPosition) != 0u, p11 = (gExpr.outw[f + i11] & kFlagPosition) != 0u;
+        uint f00 = 0u, f10 = 0u, f01 = 0u, f11 = 0u;
+        for (uint s = 0u, at = f; s < max(shared, 1u); ++s, at += count) {
+            f00 |= gExpr.outw[at + i00], f10 |= gExpr.outw[at + i10];
+            f01 |= gExpr.outw[at + i01], f11 |= gExpr.outw[at + i11];
+        }
+        bool p00 = (f00 & kFlagPosition) != 0u, p10 = (f10 & kFlagPosition) != 0u;
+        bool p01 = (f01 & kFlagPosition) != 0u, p11 = (f11 & kFlagPosition) != 0u;
         bool drop0 = p00 || p10 || p11, drop1 = p00 || p11 || p01;
         bool flip = orientation(true) < 0.0;  // the grid's counter-clockwise is clockwise in (u, v)
         gExpr.outw[ob + 0u] = i00;

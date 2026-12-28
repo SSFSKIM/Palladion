@@ -1,0 +1,43 @@
+{
+  "approval": {"at": "2026-12-26T19:19:12Z", "blob": "sha256:48426ca3f72f27606c7ed25d5e91745ebbc466b630a319e7e6a8e6933bdfef2e", "by": "policy:speech-auto"},
+  "blob": "sha256:48426ca3f72f27606c7ed25d5e91745ebbc466b630a319e7e6a8e6933bdfef2e",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2097160800, "sample_rate": 24000, "samples": 71332},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-639b0759dcfcc5fe305a4fd4e583b0cb",
+    "cost": {"amount": "19", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:11Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:6d28967226ed2133627b078202b5dcec006e099c7865f88a06cdd30d5128241c",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "dmUoxTI1ocmFnalsuPIR", "request-id": "t9C8ZezIG2DZzdyIESNi"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "And now a plain question. How much does it hold?", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:6d28967226ed2133627b078202b5dcec006e099c7865f88a06cdd30d5128241c",
+  "size": 142708,
+  "speech": {
+    "alignment_blob": "sha256:c5c74f90bd735a43564032a5077016102a90125d6a1486217620177ee0600804",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 122774400, "w": "And"},
+      {"c0": 4, "c1": 7, "t0": 179928000, "t1": 294940800, "w": "now"},
+      {"c0": 8, "c1": 9, "t0": 344332800, "t1": 360561600, "w": "a"},
+      {"c0": 10, "c1": 15, "t0": 401486400, "t1": 556718400, "w": "plain"},
+      {"c0": 16, "c1": 25, "t0": 606110400, "t1": 934214400, "w": "question."},
+      {"c0": 26, "c1": 29, "t0": 1138838400, "t1": 1245384000, "w": "How"},
+      {"c0": 30, "c1": 34, "t0": 1277841600, "t1": 1400616000, "w": "much"},
+      {"c0": 35, "c1": 39, "t0": 1433779200, "t1": 1540324800, "w": "does"},
+      {"c0": 40, "c1": 42, "t0": 1565020800, "t1": 1622174400, "w": "it"},
+      {"c0": 43, "c1": 48, "t0": 1654632000, "t1": 1883952000, "w": "hold?"}
+    ]
+  },
+  "tier": "final"
+}

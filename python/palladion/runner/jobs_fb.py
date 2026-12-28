@@ -409,8 +409,17 @@ class BuildRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # The package is drawn by this machine and then gone, as that of a first picture is: it need not hold what another backend
+    # draws by, nor is anything wrong with that waited for. The build whose package stays says it.
+    # BuildRequest
+    def DrawnHere(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def BuildRequestStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def BuildRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -426,6 +435,9 @@ def BuildRequestAddShaderFiles(builder, shaderFiles):
 
 def BuildRequestStartShaderFilesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def BuildRequestAddDrawnHere(builder, drawnHere):
+    builder.PrependBoolSlot(4, drawnHere, 0)
 
 def BuildRequestEnd(builder):
     return builder.EndObject()
@@ -5360,8 +5372,22 @@ class ChunkPlanReply(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # ChunkPlanReply
+    def BlurSteps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ChunkPlanReply
+    def RefusedBlur(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ChunkPlanReplyStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(19)
 
 def ChunkPlanReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -5419,6 +5445,12 @@ def ChunkPlanReplyAddRefused(builder, refused):
 
 def ChunkPlanReplyAddBits(builder, bits):
     builder.PrependUint8Slot(16, bits, 0)
+
+def ChunkPlanReplyAddBlurSteps(builder, blurSteps):
+    builder.PrependUint8Slot(17, blurSteps, 0)
+
+def ChunkPlanReplyAddRefusedBlur(builder, refusedBlur):
+    builder.PrependBoolSlot(18, refusedBlur, 0)
 
 def ChunkPlanReplyEnd(builder):
     return builder.EndObject()
@@ -6317,8 +6349,22 @@ class ChunkEncodeReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkEncodeReply
+    def RefusedBlur(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(62))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ChunkEncodeReply
+    def BlurSteps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(64))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkEncodeReplyStart(builder):
-    builder.StartObject(29)
+    builder.StartObject(31)
 
 def ChunkEncodeReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -6415,6 +6461,12 @@ def ChunkEncodeReplyAddProcessorDraws(builder, processorDraws):
 
 def ChunkEncodeReplyAddProcessorWhy(builder, processorWhy):
     builder.PrependUOffsetTRelativeSlot(28, flatbuffers.number_types.UOffsetTFlags.py_type(processorWhy), 0)
+
+def ChunkEncodeReplyAddRefusedBlur(builder, refusedBlur):
+    builder.PrependBoolSlot(29, refusedBlur, 0)
+
+def ChunkEncodeReplyAddBlurSteps(builder, blurSteps):
+    builder.PrependUint8Slot(30, blurSteps, 0)
 
 def ChunkEncodeReplyEnd(builder):
     return builder.EndObject()

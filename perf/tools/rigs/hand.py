@@ -24,7 +24,7 @@ scene.play(P.Act(face, {.4: {"surprised": 1, "nod": 4 * D}, 1.2: "happy", 1.45: 
                        1.88: {"hand": hand(200, 606, 14)}, 2.1: {"hand": hand(262, 596, -9)}, 2.32: {"hand": hand(204, 606, 14)}, 2.55: {"hand": hand(260, 600, -8)},
                        2.8: {"hand": hand(212, 616, 10)}, 3.4: {"hand": hand(240, 650, 4, "loose")}, 4.2: {"hand": hand(270, 1000)}, 4.85: {"hand": hand(240, 640, 10, "fist")},
                        5.5: {"hand": hand(246, 676, 5)}, 5.7: {"hand": hand(246, 640, 8)}, 5.85: {"hand": hand(248, 684, 3)}, 6.4: {"hand": hand(246, 672, 5)},
-                       6.8: {"hand": hand(262, 612, 14, "thumb")}, 8: {"hand": hand(258, 640, 10)}}, overlap={"hand": .04}))
+                       6.8: {"hand": hand(262, 612, 14, "thumb")}, 8: {"hand": hand(258, 640, 10)}}, overlap={"hand": .04}, within={"hand": .4}))
 scene.wait(.3)
 
 if __name__ == "__main__":

@@ -1,11 +1,15 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <tuple>
 
 #include "palladion/graph/graph.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/package/node.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/rows.h"
 #include "palladion/render/exprnodes/kernels.h"
 #include "palladion/render/regions/context.h"
@@ -134,6 +138,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
       if (v.after >= levels) throw std::logic_error("engine.rows: more formulas one behind the other than the package has");
       exprnodes::Record r;
       r.job[expr::kRowsCount] = v.rows;
+      if (v.fields) r.textures = v.fields->first, r.job[expr::abi::kJobTextureStride] = plan.textures;
       r.job[expr::kRowsLeafStride] = w.steps > 1 ? leaf_stride : 0;
       r.job[expr::kRowsOut] = at[k], r.job[expr::kRowsOutStride] = v.rows * v.width;
       r.job[expr::kRowsTurn] = v.kind == schema::ColumnKind::Turn;
@@ -158,17 +163,31 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   p.stream.resize(p.formulas.size() * (sizeof(exprnodes::Record) / 4));
   const U leaves_at = U(p.stream.size());
   for (const float f : w.leaves) p.stream.push_back(std::bit_cast<U>(f));
+  std::map<const std::vector<U>*, U> samples;  // of the functions that the formulas read: where each lies in the stream, once
+  struct Header {
+    U at, from;  // the word that says where its samples are, and that from which it counts them
+    const std::vector<U>* of;
+  };
+  std::vector<Header> headers;
   for (std::size_t f = 0; f < p.formulas.size(); ++f) {
     exprnodes::Record& r = p.formulas[f].record;
     const auto& v = plan.values[p.formulas[f].value];
     r.leaves = leaves_at + leaves[std::size_t(&v - plan.values.data())].second;
     r.aux = U(p.stream.size());
-    for (const float c : p.formulas[f].kernel->lowered->constants) p.stream.push_back(std::bit_cast<U>(c));
+    const Package::Kernel& kernel = *p.formulas[f].kernel;
+    p.stream.insert(p.stream.end(), kernel.constants.begin(), kernel.constants.end());
+    for (std::size_t c = 0; c < kernel.functions.size(); ++c)
+      headers.push_back({U(r.aux + kernel.headers + expr::kColumnHeader * c), r.aux, kernel.functions[c].get()});
     for (const auto& u : v.uses) {
       const auto& of = plan.values[u.value];
       put(p.stream, expr::Use{at[u.value] + u.component, of.rows * of.width, of.width, of.rows});
     }
     std::memcpy(p.stream.data() + f * (sizeof r / 4), &r, sizeof r);
+  }
+  for (const Header& h : headers) {
+    const auto [at, first] = samples.try_emplace(h.of, U(p.stream.size()));
+    if (first) p.stream.insert(p.stream.end(), h.of->begin(), h.of->end());
+    p.stream[h.at] = at->second - h.from;
   }
   p.last = p.stream.size();
   if (placing) {
@@ -204,7 +223,7 @@ const eval::RowWork& work_of(const void* frame, const Node& node) {
   return *w;
 }
 
-enum Slot : U { Input, Values, Table };
+enum Slot : U { Input, Values, Table, Textures };
 enum Pipe : U { MixPipe, PlacePipe, KeepPipe, Kernels };
 std::string axis(U pass) { return "rows." + std::to_string(pass); }
 
@@ -214,7 +233,7 @@ struct Impl {
   std::map<ir::Hash, U> kernel_of;
 };
 
-Fragment plan(const Impl& im) {
+Fragment plan(const Impl& im, const NodeShape& shape) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
@@ -235,10 +254,31 @@ Fragment plan(const Impl& im) {
   constexpr U cs = gpu::kStageCompute;
   pass("rows.mix", 0, {{SlotRef::own(Table), Read, cs}, {SlotRef::own(Values), Write, cs}}, 1);
   f.passes.back().table = Table;
-  for (U k = 0; k < im.levels; ++k)
+  const bool textured = shape.param("textured")->u;
+  if (textured) f.slots.push_back({"textures", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  for (U k = 0; k < im.levels; ++k) {
     pass("rows.formula." + std::to_string(k), 1 + k, {{SlotRef::own(Input), Read, cs}, {SlotRef::own(Values), ReadWrite, cs}}, U(im.kernel_of.size()));
+    if (textured) {
+      auto& p = f.passes.back();
+      p.table = Textures;
+      p.uses.push_back({SlotRef::own(Textures), Read, cs});
+      for (std::size_t t = 0; t < shape.inputs[0].size(); ++t) p.uses.push_back({SlotRef::input(0, std::int32_t(t)), Read, cs});
+    }
+  }
   pass("rows.place", 1 + im.levels, {{SlotRef::own(Input), Read, cs}, {SlotRef::own(Values), Read, cs}, {SlotRef::output(Port::Main), Write, cs}}, 1);
   return f;
+}
+
+// The graph inputs in order of first use, also the order of their handles at record.
+std::vector<ir::Hash> made_of(const eval::RowWork& w, graph::GraphBuilder* b = nullptr, std::vector<graph::Input>* inputs = nullptr) {
+  std::vector<ir::Hash> made;
+  if (w.textures)
+    for (const auto& t : *w.textures)
+      if (t.field && std::ranges::find(made, t.field->hash) == made.end()) {
+        made.push_back(t.field->hash);
+        if (b) inputs->push_back(graph::made_texture(*b, t));
+      }
+  return made;
 }
 
 Sizes sizes(const SizeContext& c, const Impl& im) {
@@ -246,7 +286,8 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
   try {
     const FrameData& fd = frame_data(c.frame);
     if (!fd.package) throw std::invalid_argument("engine.rows: the frame's data holds no opened package");
-    const Prepared p = prepare(work_of(c.frame, *c.nodes.front()), *fd.package, im.levels);
+    const auto& w = work_of(c.frame, *c.nodes.front());
+    const Prepared p = prepare(w, *fd.package, im.levels);
     s.error = p.error;
     for (const auto& f : p.formulas)
       if (s.error.empty() && !im.kernel_of.contains(f.kernel->lowered->structure))
@@ -258,6 +299,9 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     // A pass that has nothing to do is one unit that does nothing.
     for (U k = 0; k < p.units.size(); ++k) s.counts.push_back({axis(k), std::max<Bytes>(1, p.units[k]), std::nullopt});
     s.slots = {4 * p.stream.size(), std::max<Bytes>(4, 4 * p.values), std::max<Bytes>(sizeof(Mix), p.mixes.size() * sizeof(Mix))};
+    if (w.textures) s.slots.push_back(8 * w.textures->size());
+    if (bool(c.nodes.front()->params[1].u) != bool(w.textures) || c.nodes.front()->inputs.at(0).size() != made_of(w).size())
+      s.error = "engine.rows: the graph and the frame disagree on the fields of a table";
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -266,10 +310,12 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
 
 void record(RecordContext& c, const Impl& im) {
   const FrameData& fd = frame_data(c.frame);
-  const Prepared p = prepare(work_of(c.frame, *c.nodes.front()), *fd.package, im.levels);
+  const auto& w = work_of(c.frame, *c.nodes.front());
+  const Prepared p = prepare(w, *fd.package, im.levels);
   const U pass = c.template_index;
   const Bytes begin = c.chunk.end ? c.chunk.begin : 0, end = std::min(p.units[pass], c.chunk.end ? c.chunk.end : p.units[pass]);
-  gpu::PassEncoder* e = c.open();
+  Bytes textures = 0;
+  gpu::PassEncoder* e = pass && pass <= im.levels && w.textures ? exprnodes::open_fields(c, *w.textures, made_of(w), textures) : c.open();
   if (!e) return;
   const auto send = [&](gpu::Pipeline* pipe, const auto& push, Bytes units) {
     if (units) e->dispatch(pipe, &push, sizeof push, U(std::min<Bytes>(units, kFold)), U((units + kFold - 1) / kFold));
@@ -306,7 +352,7 @@ void record(RecordContext& c, const Impl& im) {
       while (to < p.levels[pass] && p.formulas[to].kernel->structure == p.formulas[k].kernel->structure) ++to;
       const Bytes from = std::max<Bytes>(begin, p.formulas[k].record.first[0]);
       const Bytes until = std::min<Bytes>(end, to < p.levels[pass] ? p.formulas[to].record.first[0] : p.units[pass]);
-      if (from < until) send(c.pipelines[Kernels + im.kernel_of.at(p.formulas[k].kernel->lowered->structure)], exprnodes::ExprPush{.job = in, .leaves = in, .aux = in, .uv = values, .out = values, .unit_base = U(from), .unit_end = U(until), .first = k, .count = to - k}, until - from);
+      if (from < until) send(c.pipelines[Kernels + im.kernel_of.at(p.formulas[k].kernel->lowered->structure)], exprnodes::ExprPush{.job = in, .leaves = in, .aux = in, .uv = values, .out = values, .textures = textures, .unit_base = U(from), .unit_end = U(until), .first = k, .count = to - k}, until - from);
       k = to;
     }
   } else if (begin < end) {
@@ -319,15 +365,7 @@ void record(RecordContext& c, const Impl& im) {
 
 }  // namespace
 
-void ensure_form(Registry& r) {
-  if (r.form(kForm)) return;
-  Component words;
-  words.name = "words";
-  words.kind = gpu::SlotKind::Bytes;
-  words.record_bytes = 4;
-  std::string error;
-  if (!r.add_form({kForm, {words}, ""}, &error)) throw std::logic_error("rows: " + error);
-}
+graph::NodeRef add(graph::GraphBuilder& b, const eval::RowWork& w) { return graph::rows_node(b, w); }
 
 void register_kind(Registry& r) {
   NodeKind k;
@@ -338,7 +376,12 @@ void register_kind(Registry& r) {
   ParamDecl rows;
   rows.name = "rows";
   rows.type = ParamType::Hash;
-  k.params = {rows};
+  ParamDecl textured;
+  textured.name = "textured", textured.type = ParamType::Bool, textured.shape = textured.derived = true;
+  k.params = {rows, textured};
+  PortDecl fields;
+  fields.name = "fields", fields.list = fields.derived = true;  // RowWork::hash already holds the textures
+  k.inputs = {fields};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   k.ids = false;
   k.reuse = Reuse::Shared;
@@ -357,7 +400,8 @@ std::size_t add_rows(Registry& r, std::shared_ptr<const Package> package) {
   i.id = kImplementation;
   i.group = kGroup;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kForm, "", {}};
+  package::ensure_texel_forms(r);
+  i.forms = {kForm, "", {package::texel_forms()}};
   i.exec.modules = {fixed};
   i.exec.pipelines = {gpu::ComputePipelineDesc{fixed, "rowsMix", "rows.mix"}, gpu::ComputePipelineDesc{fixed, "rowsPlace", "rows.place"},
                       gpu::ComputePipelineDesc{fixed, "rowsKeep", "rows.keep"}};
@@ -368,7 +412,7 @@ std::size_t add_rows(Registry& r, std::shared_ptr<const Package> package) {
     i.exec.modules.push_back(m);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});
   }
-  i.exec.plan = [im](std::span<const NodeShape>, const PlanContext&) { return plan(im); };
+  i.exec.plan = [im](std::span<const NodeShape> s, const PlanContext&) { return plan(im, s[0]); };
   i.exec.plan_reads = "levels " + std::to_string(im.levels);
   i.exec.sizes = [im](const SizeContext& c) { return sizes(c, im); };
   i.exec.outputs = [](const SizeContext& c) {

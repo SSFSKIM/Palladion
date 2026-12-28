@@ -4,7 +4,7 @@
 // Every lane holds the value rule's number, bit for bit, whatever the other lanes hold and however many
 // there are: + - * / sqrt floor ceil and the comparisons are IEEE operations, one rounding each in a
 // vector as alone (nothing here is contracted or reordered: -ffp-contract=off), and an operation the
-// math library defines (sin, exp, pow ...) is the table's own function called once a lane. Which of the
+// math library defines (exp, pow ...) is the table's own function called once a lane. Which of the
 // builds of these kernels runs (the CPU's widest) changes no bit either. (A NaN keeps that it is a NaN;
 // its payload is not kept, as no compiler keeps it.)
 #pragma once

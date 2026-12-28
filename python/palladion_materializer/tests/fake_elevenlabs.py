@@ -28,6 +28,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from fake_openrouter import _Handler, _Server
 
+from palladion_materializer.formats.speech import pcm_to_wav
+
 KEY = "el-test-key"
 SECONDS_PER_CHAR = Decimal("0.047")
 RATE = 24000
@@ -103,6 +105,8 @@ class _ElevenLabsHandler(_Handler):
         raw = self._body()
         if not self._authorized():
             return
+        if u.path in ("/v1/sound-generation", "/v1/music"):
+            return self._sound(u, json.loads(raw))
         m = re.match(r"^/v1/text-to-speech/([^/]+)/with-timestamps$", u.path)
         if not m:
             return self._send(404, "no route")
@@ -152,6 +156,30 @@ class _ElevenLabsHandler(_Handler):
             del headers["character-cost"]
         item["_gone"] = bool(s.faults.get("vanish"))
         self._send(200, reply, headers)
+
+    def _sound(self, u, body: dict):
+        """A sound as long as it was asked for (``short``: so many seconds less), in the reply and nowhere else."""
+        s: FakeElevenLabs = self.s
+        body["_path"], body["_query"] = u.path, parse_qs(u.query)
+        if s.faults.get("submit_status"):
+            s.refused.append(body)
+            return self._send(s.faults["submit_status"], {"detail": {"status": "bad_prompt", "message": "names a band",
+                                                                     "data": {"prompt_suggestion": "a rock song of the sixties"}}})
+        with s.lock:
+            s.submits.append(body)
+            n = len(s.submits)
+        if s.faults.get("drop"):
+            self.close_connection = True
+            self.connection.shutdown(2)
+            return
+        plan = body.get("composition_plan")
+        seconds = body.get("duration_seconds") or (sum(c["duration_ms"] for c in plan["chunks"]) if plan else body["music_length_ms"]) / 1000
+        pcm = (bytes([n % 250, 1]) * 40 + bytes([n % 250, 254]) * 40) * int((seconds - s.faults.get("short", 0)) * RATE / 80)
+        headers = {"content-type": "audio/mpeg", "request-id": f"req{n:04d}", "character-cost": str(round(40 * seconds)),
+                   **({"song-id": f"song{n:04d}"} if u.path == "/v1/music" else {})}
+        if s.faults.get("no_cost"):
+            del headers["character-cost"]
+        self._send(200, b"not a sound" if s.faults.get("bad_audio") else pcm_to_wav(pcm, RATE), headers)
 
     def do_GET(self):
         s: FakeElevenLabs = self.s

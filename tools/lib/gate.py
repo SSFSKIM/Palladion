@@ -2106,8 +2106,9 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
 
     def running(pid: int) -> bool:
         h = held[pid]
-        if h is None:
-            return alive(pid)
+        if h is None:  # one that ended counts as ended here too, though its parent has yet to collect it
+            return alive(pid) and not subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
+                                                     text=True).stdout.startswith("Z")
         p = select.poll()
         p.register(h, select.POLLIN)
         return not p.poll(0)  # a pidfd is readable once its process has ended

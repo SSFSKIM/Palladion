@@ -93,7 +93,7 @@ def covered(outlines: Sequence[tuple], box: Sequence[float], size: tuple[int, in
             segments.append(np.array([at, start]))
         if apart and sum(float(s[:-1, 0] @ s[1:, 1] - s[1:, 0] @ s[:-1, 1]) for s in segments[first:]) < 0:
             segments[first:] = [s[::-1] for s in segments[first:]]
-    out = np.zeros((h * rows, w + 2))
+    out = np.zeros((h, w))
     if segments:
         a, b = np.vstack([s[:-1] for s in segments]), np.vstack([s[1:] for s in segments])
         scale = np.array([w / (x1 - x0), -h * rows / (y1 - y0)])
@@ -108,11 +108,18 @@ def covered(outlines: Sequence[tuple], box: Sequence[float], size: tuple[int, in
         o = np.lexsort((x, row))
         row, x, turn = row[o], x[o], np.cumsum(turn[o])
         full = turn % 2 != 0 if evenodd else turn != 0
-        for x, sign in ((x[:-1][full[:-1]], 1), (x[1:][full[:-1]], -1)):
-            r, c = row[:-1][full[:-1]], np.floor(x).astype(int)
-            np.add.at(out, (r, c), sign * (1 - (x - c)))
-            np.add.at(out, (r, c + 1), sign * (x - c))
-    return np.clip(np.cumsum(out, axis=1)[:, :w].reshape(h, rows, w).mean(1), 0, 1)
+        if full.any():  # only the pixels about it are summed: a lash on a head is a small part of them
+            low, high = row[0] // rows, row[-1] // rows + 1
+            left, right = int(x.min()), int(x.max()) + 2
+            it = np.zeros(((high - low) * rows, right - left))
+            for x, sign in ((x[:-1][full[:-1]], 1), (x[1:][full[:-1]], -1)):
+                r, c = row[:-1][full[:-1]] - low * rows, np.floor(x).astype(int)
+                np.add.at(it, (r, c - left), sign * (1 - (x - c)))
+                np.add.at(it, (r, c + 1 - left), sign * (x - c))
+            it = np.cumsum(it, axis=1).reshape(high - low, rows, -1).mean(1)
+            out[low:high, left:right] = it[:, :w - left]
+            out[low:high, right:] = it[:, -1:]  # what rounding leaves
+    return np.clip(out, 0, 1)
 
 
 def widths(places: Mapping[tuple[float, float], float], box: Sequence[float], size: tuple[int, int]) -> np.ndarray:

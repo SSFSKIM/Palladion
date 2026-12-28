@@ -190,6 +190,7 @@ class OpenedScene {
   struct Formula {
     ir::Hash kernel;
     std::vector<std::uint32_t> outputs;
+    std::uint32_t params = 2;  // u and v; 3 of a bend, which is told a place (Shape::bend)
     auto operator<=>(const Formula&) const = default;
   };
   std::vector<Formula> formulas() const;
@@ -220,6 +221,24 @@ class OpenedScene {
   /// step of the later's (a run of identical frames found without describing them). False when a frame
   /// is out of range or the shutter is at fault.
   bool holds_between(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const;
+
+  /// Where the scene's camera stands as a frame's shutter opens.
+  struct Standpoint {
+    std::array<double, 3> at{}, ahead{0, 0, -1};  // in the world; the second of length 1
+    double lens = 0;  // the tangent of half its angle from the picture's bottom to its top; without perspective how high a picture it takes
+    bool perspective = true;
+    bool operator==(const Standpoint&) const = default;
+  };
+  /// That of every frame, by its number; none in a scene without a camera. Found when first asked for: a run of what moves the
+  /// camera for each frame.
+  std::span<const Standpoint> standpoints() const;
+  /// The frames about `frame`, of [first, end), over which surface `node` keeps its place, its shape and its opacity and stays
+  /// shown; none where it changes in `frame` itself.
+  struct Frames {
+    std::int64_t first = 0, end = 0;
+    bool operator==(const Frames&) const = default;
+  };
+  Frames rests(std::uint32_t node, std::int64_t frame, std::int64_t first, std::int64_t end) const;
 
   /// Frames [first, end) as the longest runs holds_between proves, in order and without a gap (a frame that
   /// equals neither neighbour is a run of one). One pass over the frames and over what changes in the scene.
@@ -402,6 +421,11 @@ class Worker {
   /// Whether a surface or volume may take different shader numbers within this frame's shutter,
   /// even if the moments already described happen to agree.
   bool shading_varies(std::int64_t frame, const eval::Shutter& shutter);
+
+  /// The lights of the last frame described, `of`, at each step of `shutter`: a description of its lamps, its sky, its fill and what
+  /// surfaces send on, and of nothing else, but for whether it has light from all round. Only what the lights go by is worked out, where
+  /// describe() has every figure and thing stand at every step. Null where the frame can't be described so.
+  std::shared_ptr<const FrameDescription> lights(const FrameDescription& of, std::int64_t frame, const eval::Shutter& shutter);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not

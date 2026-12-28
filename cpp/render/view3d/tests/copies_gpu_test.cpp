@@ -3,11 +3,13 @@
 #include <array>
 #include <bit>
 #include <random>
+#include <utility>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/rungs.h"
 #include "raster_frames.h"
 #include "table_build.h"
 
@@ -116,6 +118,10 @@ struct Case {
   double wide = 12;
   U width = 160, height = 90, steps = 2, margin = 0;
   A dispatch_ns = 0;
+  bool thins = false;
+  bool coarser = false;  // those that are small are drawn by coarser lists
+  bool hard = false;     // under a lamp whose shadows have hard edges
+  float sees = 1;        // how long a metre is to the camera
 };
 
 class CopiesOnTheGpu : public ::testing::Test {
@@ -160,7 +166,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     scene::View v;
     v.frame_size = {16, 9};
     for (U k = 0; k < c.steps; ++k)
-      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .2f * float(k), .1f, -6, 1}, schema::Projection::Perspective, .8f, 0, .1f, 100.f});
+      v.steps.push_back({{c.sees, 0, 0, 0, 0, c.sees, 0, 0, 0, 0, c.sees, 0, .2f * c.sees * float(k), .1f * c.sees, -6 * c.sees, 1}, schema::Projection::Perspective, .8f, 0, .1f, 100.f});
     db.view(v);
     struct Thing {
       ir::Hash mesh;
@@ -173,7 +179,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     std::vector<Thing> things = {{meshes.fan, 0, nullptr, Kind::Fading, {-1, -1, 0}, {1, 1, 0}},
                                  {meshes.cube, 0, nullptr, Kind::Opaque, {-1, -1, -1}, {1, 1, 1}},
                                  {meshes.cube, 2, nullptr, Kind::Holes, {-1, -1, -1}, {1, 1, 1}},
-                                 {meshes.hills, 1, nullptr, Kind::Opaque, {-1, -1, -.14}, {1, 1, .14}}};
+                                 {c.coarser ? meshes.dunes : meshes.hills, 1, nullptr, Kind::Opaque, {-1, -1, -.14}, {1, 1, .14}}};
     {
       scene::Draw3 d;  // one that is no copy
       d.mesh = meshes.cube;
@@ -201,7 +207,8 @@ class CopiesOnTheGpu : public ::testing::Test {
       }
       for (const scene::Pose& p : poses) d.model.push_back(p);
       auto copied = std::make_shared<scene::Copied>();
-      copied->places = work, copied->child = t.child, copied->below = lower;
+      copied->places = work, copied->child = t.child, copied->below = lower, copied->thins = c.thins;
+      if (c.coarser) copied->triangles = i == 3 ? 28800 : i == 0 ? 40 : 12;
       if (i < 2) copied->looks = look, copied->own[0] = 0;
       if (i == 1) copied->own[2] = 1;
       if (i == 0) copied->own[4] = 1;
@@ -231,7 +238,18 @@ class CopiesOnTheGpu : public ::testing::Test {
       }
       db.draw3(d);
     }
-    const auto desc = db.finish();
+    if (c.coarser) {
+      scene::Lamp l;
+      l.kind = schema::LightKind::Directional, l.angular_size = c.hard ? 0 : .0093f, l.casts_shadows = true;
+      db.lamp(l);
+    }
+    auto desc = db.finish();
+    if (c.coarser) {
+      auto known = std::make_shared<scene::FrameDescription>(*desc);
+      known->picture_height = c.height;
+      desc = known;
+      ASSERT_TRUE(scene::has_coarser(*desc));
+    }
 
     Registry r;
     register_today_kinds(r);
@@ -240,7 +258,9 @@ class CopiesOnTheGpu : public ::testing::Test {
     rows::register_kind(r);
     const auto package = rows::Package::open(std::array{ask, kept});
     rows::add_rows(r, package);
+    shapes::ensure_table_form(r);
     register_copies_kind(r), register_copies(r);
+    register_rungs_kind(r), register_rungs(r);
     register_reader(r);
     const auto reg = r.freeze(&why);
     ASSERT_TRUE(reg) << why;
@@ -288,18 +308,33 @@ class CopiesOnTheGpu : public ::testing::Test {
     const auto* places = reinterpret_cast<const abi::Place*>(words.data() + head.places_at);
     const auto* looks = reinterpret_cast<const abi::Look*>(words.data() + head.looks_at);
     U place = 0, next[3] = {};
+    std::size_t left_out = 0, half = 0, thinned = 0, widened = 0, shrinking = 0;
+    // The box about all that a row shows, in its child's space: its middle and half its size.
+    const auto whole_of = [&](U child, U k) {
+      std::array<double, 3> lo{HUGE_VAL, HUGE_VAL, HUGE_VAL}, hi{-HUGE_VAL, -HUGE_VAL, -HUGE_VAL};
+      for (std::size_t j = 0; j < things.size(); ++j)
+        for (int corner = 0; things[j].child == child && corner < 8; ++corner)
+          for (int a = 0; a < 3; ++a) {
+            double x = below[j][k][12 + a];
+            for (int b = 0; b < 3; ++b) x += below[j][k][4 * b + a] * (corner >> b & 1 ? things[j].hi[b] : things[j].lo[b]);
+            lo[a] = std::min(lo[a], x), hi[a] = std::max(hi[a], x);
+          }
+      std::array<std::array<double, 3>, 2> out;
+      for (int a = 0; a < 3; ++a) out[0][a] = (lo[a] + hi[a]) / 2, out[1][a] = (hi[a] - lo[a]) / 2;
+      return out;
+    };
     bool turned[3] = {};
-    std::size_t left_out = 0, half = 0;
     for (const Copies::Draw& d : listed->draws) {
       const U draw = d.draw.chunk.draw, i = draw - 1;
       const Thing& t = things[i];
       ASSERT_EQ(d.draw.kind, U(t.kind));
-      const U triangles = d.draw.chunk.triangles;
+      if (!c.coarser) ASSERT_EQ(d.draw.rungs[0][1], 0u);
       for (U row = 0; row < c.rows; ++row) {
         // Where it stands and whether a sample lies in its box, with the edges a 32nd of a pixel in and out.
         std::array<M, 2> stands;
         std::array<bool, 2> there{};
-        bool must = false, may = false;
+        bool must = false, may = false, first = true, near = false;
+        double share = 1, larger[3] = {1, 1, 1};
         for (U k = 0; k < c.steps; ++k) {
           double p[3], q[4], size, which;
           tables->value(field.table, Field::kPlace, row, at[k], p), tables->value(field.table, Field::kTurn, row, at[k], q);
@@ -309,7 +344,42 @@ class CopiesOnTheGpu : public ::testing::Test {
                          size * 2 * (q[0] * q[1] - q[2] * q[3]), size * (1 - 2 * (q[0] * q[0] + q[2] * q[2])), size * 2 * (q[1] * q[2] + q[0] * q[3]), 0,
                          size * 2 * (q[0] * q[2] + q[1] * q[3]), size * 2 * (q[1] * q[2] - q[0] * q[3]), size * (1 - 2 * (q[0] * q[0] + q[1] * q[1])), 0,
                          p[0] - origin[0], p[1] - origin[1], p[2] - origin[2], 1};
-          stands[k] = mul(model[i][k], mul(own, below[i][k]));
+          if (c.thins) {
+            const auto [mid, size3] = whole_of(t.child, k);
+            if (std::exchange(first, false)) {  // as it stands where it is first there
+              const M at_eye = mul(of(desc->view->steps[k].view_from_world), mul(model[i][k], own));
+              const double away = -(at_eye[2] * mid[0] + at_eye[6] * mid[1] + at_eye[10] * mid[2] + at_eye[14]);
+              std::array<double, 3> side;
+              for (int a = 0; a < 3; ++a)
+                side[a] = 2 * size3[a] * std::hypot(at_eye[4 * a], at_eye[4 * a + 1], at_eye[4 * a + 2]) / std::tan(double(desc->view->steps[k].vertical_fov) / 2) * c.height / 2 / away;
+              const int longest = int(std::ranges::max_element(side) - side.begin());
+              auto sorted = side;
+              std::ranges::sort(sorted);
+              const double wide = sorted[1], high = sorted[2];
+              U v = row * 747796405u + 2891336453u;
+              v = ((v >> ((v >> 28) + 4)) ^ v) * 277803737u;
+              const double chance = double(((v >> 22) ^ v) >> 8) / 16777216;
+              if (away > 0 && wide < .7) {
+                share = std::max(.7 / wide <= high / wide ? wide / .7 : wide * high / .49, std::min(1., 64. / c.rows));
+                if (share < 1) {
+                  const double last = .1 * share * (1 - share), grown = 1 / (share - last * 2 / 3), across = std::min(grown, high / wide);
+                  const double both = std::sqrt(grown / across) * std::clamp((share - chance) / last, 0., 1.);
+                  for (int a = 0; a < 3; ++a) larger[a] = both * (a == longest ? 1 : across);
+                  shrinking += chance < share && chance > share - last;
+                }
+              }
+              near = std::abs(chance - share) < 1e-5;  // where rounding decides
+              if (chance >= share && !near) {
+                ++thinned;
+                break;
+              }
+              widened += share < 1;
+            }
+            const M wider = {larger[0], 0, 0, 0, 0, larger[1], 0, 0, 0, 0, larger[2], 0, mid[0] * (1 - larger[0]), mid[1] * (1 - larger[1]), mid[2] * (1 - larger[2]), 1};
+            stands[k] = mul(model[i][k], mul(own, mul(wider, below[i][k])));
+          } else {
+            stands[k] = mul(model[i][k], mul(own, below[i][k]));
+          }
           const M seen = mul(of(desc->view->steps[k].view_from_world), stands[k]);
           const double f1 = 1 / std::tan(double(desc->view->steps[k].vertical_fov) / 2), aspect = double(c.width) / c.height;
           double lo[2] = {1e30, 1e30}, hi[2] = {-1e30, -1e30}, nearest = 1e30, farthest = -1e30;
@@ -340,8 +410,9 @@ class CopiesOnTheGpu : public ::testing::Test {
         }
         const bool is = place < head.places && [&] {  // the next one in the list
           const abi::Chunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]];
-          return next[U(t.kind)] < words[4 * U(t.kind)] / 3 >> head.bits && k.draw == draw && k.place == place && places[place].word >> 2 == row;
+          return next[U(t.kind)] < words[4 * U(t.kind)] / 3 >> head.bits && k.draw == draw && k.place == place && places[place].word >> 3 == row;
         }();
+        if (near) may = true, must = false;
         if (is) ASSERT_TRUE(may) << "draw " << draw << " row " << row << " is listed for no sample";
         else ASSERT_FALSE(must) << "draw " << draw << " row " << row << " is not listed, or not where it should be: " << place;
         if (!is) {
@@ -349,15 +420,58 @@ class CopiesOnTheGpu : public ::testing::Test {
           continue;
         }
         half += c.steps == 2 && there[0] != there[1];
-        for (U n = 0, got = 0; n < d.draw.chunks; ++n) {
+        // By the coarsest list that is off by a quarter of a pixel at most where the copy is nearest to the eye, in the shutter's middle.
+        U first_index = d.draw.chunk.indices, triangles = d.draw.chunk.triangles;
+        if (const U k = c.steps / 2; c.coarser && scene::coarsens(desc->scene3->draw(draw)) && there[k]) {
+          const M seen = mul(of(desc->view->steps[k].view_from_world), stands[k]);
+          double middle[3], reach = 0, most = 0;
+          for (int a = 0; a < 3; ++a) {
+            middle[a] = seen[12 + a];
+            for (int b = 0; b < 3; ++b) middle[a] += seen[4 * b + a] * (t.lo[b] + t.hi[b]) / 2;
+          }
+          for (int corner = 0; corner < 8; ++corner) {
+            double l = 0;
+            for (int a = 0; a < 3; ++a) {
+              double x = 0;
+              for (int b = 0; b < 3; ++b) x += seen[4 * b + a] * (corner >> b & 1 ? 1 : -1) * (t.hi[b] - t.lo[b]) / 2;
+              l += x * x;
+            }
+            reach = std::max(reach, std::sqrt(l));
+          }
+          for (int n = 0; n < 2000; ++n) {  // the way that it lengthens the most
+            const double z = 1 - (2 * n + 1) / 2000., r = std::sqrt(1 - z * z), w = 2.399963 * n, way[3] = {r * std::cos(w), r * std::sin(w), z};
+            double l = 0;
+            for (int a = 0; a < 3; ++a) {
+              const double x = seen[a] * way[0] + seen[4 + a] * way[1] + seen[8 + a] * way[2];
+              l += x * x;
+            }
+            most = std::max(most, std::sqrt(l));
+          }
+          const double at_tan = std::tan(double(desc->view->steps[k].vertical_fov) / 2), corner_way = 1 + at_tan * at_tan * (1 + double(c.width * c.width) / (c.height * c.height));
+          const double away = std::hypot(middle[0], middle[1], middle[2]) - reach, off = most * c.height / (2 * at_tan) * corner_way / away * (c.hard ? 4 : 1);
+          const PackedMesh& mesh = producers.view->mesh(draw);
+          U is_by = 0;
+          for (U n = 1; n <= shapes::kRungs; ++n)
+            if (chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]].indices == mesh.rungs[n - 1].first && mesh.rungs[n - 1].count) is_by = n;
+          if (is_by) {
+            ASSERT_GT(away, 0);
+            ASSERT_LE(off * mesh.rungs[is_by - 1].far, .25 * 1.001) << "row " << row;
+            first_index = mesh.rungs[is_by - 1].first, triangles = mesh.rungs[is_by - 1].count / 3;
+          }
+          // And by no finer one than it must: what the kernel takes for its reach and its stretch is somewhat more where a copy is sheared.
+          for (U n = is_by + 1; !c.thins && n <= shapes::kRungs && away > 0; ++n) ASSERT_GT(off * mesh.rungs[n - 1].far, .25 * .5) << "row " << row << " by " << is_by << " and not " << n;
+          ++drawn_by[is_by];
+        }
+        const U of_it = (triangles + (1u << head.bits) - 1) >> head.bits;
+        for (U n = 0, got = 0; n < of_it; ++n) {
           const abi::Chunk& k = chunks[head.first_chunk[U(t.kind)] + next[U(t.kind)]++];
           ASSERT_EQ(k.draw, draw);
           ASSERT_EQ(k.place, place);
           ASSERT_EQ(k.mesh, d.draw.chunk.mesh);
-          ASSERT_EQ(k.indices, d.draw.chunk.indices + 3 * got);
+          ASSERT_EQ(k.indices, first_index + 3 * got);
           ASSERT_EQ(k.triangles, std::min(triangles - got, 1u << head.bits));
           got += k.triangles;
-          if (n + 1 == d.draw.chunks) ASSERT_EQ(got, triangles);
+          if (n + 1 == of_it) ASSERT_EQ(got, triangles);
         }
         if (i < 2) {
           double tint[3], size;
@@ -380,14 +494,14 @@ class CopiesOnTheGpu : public ::testing::Test {
         ASSERT_EQ((d.draw.chunk.looks >> abi::kRunFrom == d.draw.chunk.places >> abi::kRunFrom), i < 2);
         for (U k = 0; k < c.steps; ++k) {
           const abi::Place& p = places[k * head.places + place];
-          ASSERT_EQ(p.word >> 2, row);
+          ASSERT_EQ(p.word >> 3, row);
           if (!there[k]) {
             for (const float x : p.turn) ASSERT_EQ(x, 0);
             continue;
           }
           const M& m = stands[k];
-          for (int a = 0; a < 9; ++a) ASSERT_NEAR(p.turn[a], m[a / 3 * 4 + a % 3], 1e-6);
-          for (int a = 0; a < 3; ++a) ASSERT_NEAR(double(p.high[a]) + p.low[a], m[12 + a], 3e-6 * (1 + c.wide));
+          for (int a = 0; a < 9; ++a) ASSERT_NEAR(p.turn[a], m[a / 3 * 4 + a % 3], c.thins ? 3e-3 * std::hypot(m[a / 3 * 4], m[a / 3 * 4 + 1], m[a / 3 * 4 + 2]) + 1e-6 : 1e-6);
+          for (int a = 0; a < 3; ++a) ASSERT_NEAR(double(p.high[a]) + p.low[a], m[12 + a], (c.thins ? 3e-5 : 3e-6) * (1 + c.wide));
           const double det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
           ASSERT_EQ(p.word & 1, U(det < 0));
           turned[d.draw.kind] |= det < 0;
@@ -407,17 +521,37 @@ class CopiesOnTheGpu : public ::testing::Test {
     EXPECT_EQ(words[abi::kCopiesShown], place);
     if (c.rows > 100) {
       EXPECT_GT(left_out, 100u);
-      EXPECT_GT(place, 100u);
+      EXPECT_GT(place, c.thins ? 20u : 100u);
+    }
+    if (c.thins) {
+      EXPECT_GT(thinned, 300u);
+      EXPECT_GT(widened, 300u);
+      EXPECT_GT(shrinking, 3u);
     }
     if (c.rows > 100 && c.steps == 2) EXPECT_GT(half, 0u) << "one that is there at one step only";
   }
   std::unique_ptr<gpu::Device> dev_;
+  std::array<std::size_t, 1 + shapes::kRungs> drawn_by{};  // how many were drawn by each list, in all of a test's cases
 };
 
 TEST_F(CopiesOnTheGpu, ThoseThatASampleCanMeetAreListedInOrder) { check({}); }
 TEST_F(CopiesOnTheGpu, OfOneStepAndPastTheEdges) { check({.rows = 3000, .steps = 1, .margin = 24}); }
 TEST_F(CopiesOnTheGpu, OfOneRow) { check({.rows = 1, .wide = .1, .steps = 1}); }
 TEST_F(CopiesOnTheGpu, OfMoreThanABlockOfUnitsAndCutAnywhere) { check({.rows = 40000, .wide = 30, .dispatch_ns = 100'000}); }
+
+TEST_F(CopiesOnTheGpu, SmallOnesAreDrawnByCoarserListsOfTheirMesh) {
+  check({.rows = 20000, .wide = 60, .coarser = true});
+  check({.rows = 20000, .wide = 60, .width = 640, .height = 360, .steps = 1, .margin = 24, .dispatch_ns = 100'000, .coarser = true});
+  check({.rows = 20000, .wide = 120, .coarser = true, .hard = true});
+  check({.rows = 20000, .wide = 60, .coarser = true, .sees = .25f});
+  check({.rows = 4000, .wide = 9, .width = 960, .height = 540, .coarser = true, .hard = true});
+  for (const std::size_t n : drawn_by) EXPECT_GT(n, 3u) << drawn_by[0] << " " << drawn_by[1] << " " << drawn_by[2] << " " << drawn_by[3];
+  check({.rows = 20000, .wide = 600, .thins = true, .coarser = true});  // some of those drawn larger
+}
+TEST_F(CopiesOnTheGpu, OfThoseThatStandCloseFarOnesAreFewerAndLarger) {
+  check({.rows = 20000, .wide = 600, .thins = true});
+  check({.rows = 20000, .wide = 250, .width = 480, .height = 270, .steps = 1, .thins = true});
+}
 
 }  // namespace
 }  // namespace palladion::render::view3d::raster_test

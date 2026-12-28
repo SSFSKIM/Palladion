@@ -12,6 +12,7 @@ C11's record: what was timed and compared, on which scenes, and how far it carri
 | of their illustrated film | 151, again 149 | one film |
 | at 4K, mathematics, science, 3D and film, on the fiftieth | 27, 128, 385 and 1,144 | [the first set's shots](unseen-1-50.md), which are known here, with baked light; the film's cards take a quarter of the time since, at 1080p |
 | Eight seconds of a new author's best film, on any subject | 3.4 to 75, half of them under 11 | [twelve films by lot](wide-1.md) |
+| the same by the next twelve authors, who saw their pictures drawn on a card, on the way to the fifty-second | 22 to 614, half of them over 158, one refused; by the fifty-fourth 24 to 800, half of them over 135 | [twelve more](wide-2.md); by the fifty-second eight of the first twelve take 1.7 to 6 times as long too, and [the fifty-fourth](landed.md#what-the-fifty-second-took-and-what-the-fifty-fourth-gives-back) mends the waiting in it, not the light |
 | Five minutes of our own library's mathematics, science, 3D and film | 7.5, 10.3, 16 to 31, 28 | [its shots](library/README.md) on the forty-seventh, whose 3D had neither blur nor lamps |
 | An edit, until its picture is there, on the forty-seventh | 0.1 to 0.3 | [three scenes](edit-during-master.md), medians |
 | the same while a film is being made | 0.1 to 0.5, the slowest of 120 0.9 | the same, beside three films |
@@ -47,7 +48,8 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | **Scenes by new authors** | What does somebody get whose scene nobody here has seen? | [the second set, on the fiftieth](unseen-2.md), [the first, on the forty-seventh](unseen-1.md), [how such a set is drawn, written and read](unseen.md) |
 | | What do light from all round and lamps' shadows cost them? | [nine films on the fiftieth](unseen-1-light.md) |
 | | What did a landing change for them, once they were known? | [the fifty-first](unseen-51.md), [the fiftieth](unseen-1-50.md), [the forty-ninth](unseen-1-49.md), [the forty-eighth](unseen-1-48.md) |
-| | Is it as good as the films people watch, in any field, and what holds it back? | [twelve films on the fiftieth](wide-1.md), [the rules](wide.md) |
+| | Is it as good as the films people watch, in any field, and what holds it back? | [twelve films on the way to the fifty-second](wide-2.md), [twelve on the fiftieth](wide-1.md), [the rules](wide.md) |
+| | Has a landing made anybody's film slower? | [four whole films, before each landing](landed.md) |
 | **Our own scenes** | What is in the library, and what does each shot ask of a renderer? | [library](library/README.md) |
 | | Does the present renderer's lead hold on shots it wasn't tuned on? | [43 shots](renderer-transfer.md) |
 | | Are its pictures as good, before and after encoding? | [22 shots against the exact area](renderer-quality.md) |
