@@ -496,6 +496,12 @@ float lumpy(uint name, uint k) {
     q = (q ^ q >> 15) * 0x846ca68bu;
     return .65 + .6 * float((q ^ q >> 16) & 1023) / 1023;
 }
+/// Where a drop of radius r is that parted from one at `from` and would be at x: neither through a wall nor in one.
+float3 beside(uint mask, float3 from, float3 x, float r) {
+    if (parted(mask, G.steps, from, x)) x = from;
+    const float d = wallFar(mask, G.steps, x);
+    return d < .7 * r ? x + wayOut(mask, G.steps, x) * (.7 * r - d) : x;
+}
 /// Lone drops, each a ball, in an order that hangs on where they are alone. What is larger than a drop of water can be, since the cells are, flies as so many: the
 /// largest one a ball, the rest smaller and plainer, that part from it as it flies. P.a, P.b: behind which points and faces; P.c: how many each is.
 [shader("compute")]
@@ -555,7 +561,7 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             float3 x = of(p.x) + way * (grains_ ? (parts_ < 8 ? .75 : 1) * G.h : far * (1 - slower));
             const float3 v = of(p.v) + (grains_ ? 0 : way * (u * slower));
             const float s = r * (grains_ ? (parts_ < 8 ? .3 + .5 * float(q.x >> 12) / 1048576 : .6 + .5 * float(q.x >> 12) / 1048576) : pow(.62, float(m) / 3));
-            if (grains_) x = settled(x, s, mask, slow);
+            if (grains_) x = settled(x, s, mask, slow); else if (mask != 0) x = beside(mask, of(p.x), x, s);
             const uint p0 = first + kBall + 6 * (m - 1);
             for (uint k = 0; k < 6; k++) {
                 float3 d = 0;

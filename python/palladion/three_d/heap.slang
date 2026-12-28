@@ -21,7 +21,8 @@ struct Grains : ISurfaceMaterial {
         const float loose = smoothstep(0.35, 0.7, at.noise(float3(5.0), 3, float3(0), 7)), high = p.uneven * p.grain;
         const SpreadNormal fine = at.uneven(float3(often / 3.0), 4.0 * high * (0.3 + 0.7 * loose), 4), broad = at.uneven(float3(often / 36.0), 18.0 * high, 5, float3(0), 11);
         SpreadNormal n;
-        n.direction = normalize(fine.direction) + normalize(broad.direction) - at.normal, n.spread = fine.spread + broad.spread;
+        n.direction = normalize(fine.direction) + normalize(broad.direction) - at.normal;
+        n.spread = fine.spread + broad.spread;
         return metalRough(saturate(color), 0.0, rough).withNormal(n);
     }
 };

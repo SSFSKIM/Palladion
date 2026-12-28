@@ -39,8 +39,8 @@ void lqHeapNear(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     grains(1)[i].s[4] = w.x, grains(1)[i].s[5] = w.y, grains(1)[i].J = w.z, grains(1)[i].D = asfloat(k);
 }
 
-/// Where a cell stands on a wall: from its lowest corner, by its length; the way out; how far it may yet go; how fast the wall goes; what it is pushed with; and which shape it is.
-struct Stand { V3 x, n; float gap; V3 w, by; uint whose, none[2]; };
+/// Where a cell stands on a wall: from its lowest corner, by its length; the way out; how far it may yet go; how fast the wall goes; what it is pushed with; which shape it is; and whether that has pushed it before.
+struct Stand { V3 x, n; float gap; V3 w, by; uint whose, held, none; };
 Stand* standsOf(uint cell, uint j) { return (Stand*)(G.touch + 48 * cell) + j; }
 
 /// Which of the things that it moves a shape is, or none.
@@ -100,7 +100,7 @@ void stand(uint slot, uint cell, int3 at_, uint lo, uint hi) {
         const float3 m = float3(n) * one;
         Stand s;
         were[j] = m / max(length(m), 1e-6);
-        s.x = to(float3(x) * one), s.n = to(were[j]), s.gap = max(float(far) * one - kStands, 0) * G.h, s.w = to(float3(w) * one * G.toSpeed), s.by = to(float3(by) * (one * most * G.dt / G.h)), s.whose = asuint(b.D), s.none[0] = 0, s.none[1] = 0;
+        s.x = to(float3(x) * one), s.n = to(were[j]), s.gap = max(float(far) * one - kStands, 0) * G.h, s.w = to(float3(w) * one * G.toSpeed), s.by = to(float3(by) * (one * most * G.dt / G.h)), s.whose = asuint(b.D), s.held = most > 0 ? 1 : 0, s.none = 0;
         *to_ = s;
         if (movedBy(s.whose) != NONE) InterlockedAdd(G.tied[8 * movedBy(s.whose) + colourOf(slot)], 1);  // those that push it at once share its weight
     }
@@ -291,7 +291,7 @@ void stands(uint slot, uint cell, int3 c, bool first) {
             for (int a = 0; a < 3; a++) { const float3 t = cross(arm, float3(along(a))); all += dot(t, by9(f.turns, t)); }
             out_ += many * (f.share + one), aside += many * (f.share + all - one);
         }
-        const float cling = G.clings * G.pull * G.dt / G.h * saturate(1 - s->gap / (.1 * G.h));  // what only comes near isn't drawn over
+        const float cling = G.clings * G.pull * G.dt / G.h * saturate(1 - s->gap / ((s->held != 0 ? .5 : .1) * G.h));  // what only comes near isn't drawn over; what it holds is let go half a cell off
         const float3 was = first ? 0 : of(s->by);
         float3 by = of(s->by);
         if (!first) {
