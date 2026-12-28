@@ -131,5 +131,6 @@
 #     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
+#     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 version = 86
-fingerprint = "3f0fab2a46b6c0722c69e09908bf8b616dd570c9930e83cbc6ea620d8e5cc5ce"
+fingerprint = "aa133136e17c552f86f4f290ebf85e74f86e7cdb316b7b5e7e4422b33ae7b532"

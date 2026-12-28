@@ -237,7 +237,7 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
             continue;
           }
           samples.insert(samples.end(), d.shape->samples.begin(), d.shape->samples.end());
-          if (rest && d.shape->triangles >= kRestFrom && rests(*d.shape)) samples.push_back(d.shape->rest);
+          if (rest && rests(*d.shape)) samples.push_back(d.shape->rest);
         }
   }
   if (meshes.empty()) return nullptr;
@@ -262,9 +262,10 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
   return out;
 }
 
-std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::shared_ptr<const Residents> residents) {
-  auto out = std::make_shared<FrameData>();
-  if (!residents) throw std::invalid_argument("shapes: a frame's shapes without what they are read from");
+namespace {
+/// Works out what the nodes' entries hold.
+struct Preparing {
+  const Residents& residents;
   // What several draws of one skin have at a moment is worked out once.
   struct Pose {
     ir::Hash skin;
@@ -272,20 +273,20 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     std::shared_ptr<const std::vector<float>> points;
   };
   std::vector<Pose> poses;
-  const auto points_at = [&](const scene::Shape& s, const scene::Shape::At& at) {
+  std::shared_ptr<const std::vector<float>> points_at(const scene::Shape& s, const scene::Shape::At& at) {
     std::vector<float> bent = *s.bent.at(at.from);
     if (at.share > 0)
       for (std::size_t k = 0; k < bent.size(); ++k) bent[k] += ((*s.bent.at(at.to))[k] - bent[k]) * at.share;
     for (const Pose& p : poses)
       if (p.skin == s.skin && p.bent.size() == bent.size() && std::memcmp(p.bent.data(), bent.data(), bent.size() * sizeof(float)) == 0) return p.points;
-    const schema::SkinData& skin = residents->skin(s.skin);
+    const schema::SkinData& skin = residents.skin(s.skin);
     auto points = std::make_shared<std::vector<float>>();
-    eval::pose_skin(skin, bent, *points, residents->shares(s.skin) ? skin.stages()->size() - 1 : ~std::size_t(0));
+    eval::pose_skin(skin, bent, *points, residents.shares(s.skin) ? skin.stages()->size() - 1 : ~std::size_t(0));
     poses.push_back({s.skin, std::move(bent), points});
-    return std::shared_ptr<const std::vector<float>>(std::move(points));
-  };
-  const auto add = [&](Prepared& p, const scene::Shape& shape, std::uint32_t value, const PosedLayout& layout, std::uint64_t offset) {
-    const Faces f = faces_of(residents->set()->layout(residents->faces(shape.mesh)));
+    return points;
+  }
+  void add(FrameData::Prepared& p, const scene::Shape& shape, std::uint32_t value, const PosedLayout& layout, std::uint64_t offset) {
+    const Faces f = faces_of(residents.set()->layout(residents.faces(shape.mesh)));
     if (f.vertices != shape.vertices || f.index_count != 3ull * shape.triangles || f.points != shape.points)
       throw std::invalid_argument("shapes: mesh " + shape.mesh.hex() + " has other counts than the frame says");
     std::vector<std::shared_ptr<const std::vector<float>>> points;
@@ -293,9 +294,9 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
       for (const auto& at : shape.at) points.push_back(points_at(shape, at)), p.floats += points.back()->size();
     for (const auto& at : shape.at) {
       if (shape.skinned()) break;
-      const bool normals = block_of(residents->set()->layout(residents->block(shape.samples.at(at.from)))).normals;
+      const bool normals = block_of(residents.set()->layout(residents.block(shape.samples.at(at.from)))).normals;
       for (const std::uint32_t i : {at.from, at.to}) {
-        const Block b = block_of(residents->set()->layout(residents->block(shape.samples.at(i))));
+        const Block b = block_of(residents.set()->layout(residents.block(shape.samples.at(i))));
         const std::string name = "SHAPE_INVALID: the sample sha256:" + shape.samples[i].hex();
         if (b.points != shape.points) throw std::runtime_error(name + " has " + std::to_string(b.points) + " points, and its mesh " + std::to_string(shape.points));
         if (value != kNoValue && value >= b.values) throw std::runtime_error(name + " has no value " + std::to_string(value) + ", which the colour follows");
@@ -304,30 +305,31 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     }
     p.entries.push_back({shape, layout, offset, value, std::move(points)});
     p.units += std::uint64_t(layout.steps) * ((layout.vertices + kThreads - 1) / kThreads);
-  };
+  }
+};
+}  // namespace
+
+std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::shared_ptr<const Residents> residents) {
+  auto out = std::make_shared<FrameData>();
+  if (!residents) throw std::invalid_argument("shapes: a frame's shapes without what they are read from");
+  Preparing by{*residents};
+  RestNames names;
   for (const Group& g : groups_of(s)) {
     Prepared p;
     if (g.bent()) {
       p.hash = rest_hash(s, g), p.bytes = g.rest_bytes;
-      for (const Member& m : g.rest) add(p, *s.draw(m.draw).shape, m.layout.valued ? value_of(s.draw(m.draw)) : kNoValue, m.layout, m.offset);
+      for (const Member& m : g.rest) by.add(p, *s.draw(m.draw).shape, m.layout.valued ? value_of(s.draw(m.draw)) : kNoValue, m.layout, m.offset);
     } else {
       p.hash = group_hash(s, g), p.bytes = g.bytes;
       for (const Member& m : g.members)
-        if (!m.again) add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
+        if (!m.again) by.add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
     }
     if (!out->find(p.hash)) out->prepared_.push_back(std::move(p));
     for (const Member& m : g.members) {
       const scene::Shape& shape = *s.draw(m.draw).shape;
       // One that is the same as an earlier now may have another rest, being told other things: who draws it takes either's.
-      if (shape.triangles < kRestFrom || !rests(shape) || (!shape.skinned() && !residents->has(shape.rest))) continue;
-      const scene::Shape still = at_rest(shape);
-      Prepared rest;
-      rest.hash = shape_hash(still);
-      if (out->find(rest.hash)) continue;
-      const PosedLayout l = layout_of(still, kNoValue);
-      rest.bytes = l.bytes();
-      add(rest, still, kNoValue, l, 0);
-      out->prepared_.push_back(std::move(rest));
+      if (!rests(shape) || (!shape.skinned() && !residents->has(shape.rest))) continue;
+      if (const auto [at, fresh] = out->at_rest_.try_emplace(names.of(shape)); fresh) at->second = std::make_unique<AtRest>(), at->second->shape = at_rest(shape);
     }
   }
   out->residents_ = std::move(residents);
@@ -335,8 +337,18 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
 }
 
 const FrameData::Prepared* FrameData::find(const ir::Hash& hash) const {
-  const auto it = std::ranges::find(prepared_, hash, &Prepared::hash);
-  return it == prepared_.end() ? nullptr : &*it;
+  if (const auto it = std::ranges::find(prepared_, hash, &Prepared::hash); it != prepared_.end()) return &*it;
+  const auto at = at_rest_.find(hash);
+  if (at == at_rest_.end()) return nullptr;
+  AtRest& rest = *at->second;
+  std::call_once(rest.once, [&] {
+    Prepared p;
+    const PosedLayout l = layout_of(rest.shape, kNoValue);
+    p.hash = hash, p.bytes = l.bytes();
+    Preparing{*residents_}.add(p, rest.shape, kNoValue, l, 0);
+    rest.prepared = std::move(p);
+  });
+  return &rest.prepared;
 }
 
 void register_kind(Registry& r) {
@@ -370,9 +382,12 @@ void register_shapes(Registry& r) {
   i.exec.sizes = sizes;
   i.exec.outputs = [](const SizeContext& c) {
     // What `sizes` refuses is laid out at one record, so that its refusal is the one it names.
-    const auto& data = regions::FrameContext::from(c.frame).producers.shapes;
-    const auto* p = data ? data->find(c.nodes.front()->params[0].hash) : nullptr;
-    return std::vector<std::vector<Bytes>>{{p ? p->bytes : 4}};
+    Bytes bytes = 4;
+    try {
+      bytes = prepared(c.frame, *c.nodes.front()).bytes;
+    } catch (const std::exception&) {
+    }
+    return std::vector<std::vector<Bytes>>{{bytes}};
   };
   i.exec.record = record;
   std::string error;

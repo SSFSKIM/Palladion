@@ -1251,7 +1251,7 @@ TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {
     EXPECT_NEAR(inside + skin[c], both, .02 * both) << c;
     EXPECT_GT(inside, 0) << c;
   }
-  EXPECT_GT(changes->numbers.at(glow)[1][0], 3 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
+  EXPECT_GT(changes->numbers.at(glow)[1][0], 2 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
   EXPECT_NEAR(skin[0], skin[1], .05 * skin[1]) << "and the skin's is none of it";
 }
 

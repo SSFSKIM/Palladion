@@ -33,6 +33,7 @@
 #include "palladion/ir/named.h"
 #include "palladion/eval/view_scene.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/picture_file.h"
 #include "equal_steps.h"
 #include "node_marks.h"
 #include "polyline.h"
@@ -317,8 +318,11 @@ class Preparer {
               std::int32_t(node));
       return nullptr;
     }
+    const T* data = flatbuffers::GetRoot<T>(bytes.data());
     if (hash) *hash = e_.container->resources[ref->index()].hash;
-    return flatbuffers::GetRoot<T>(bytes.data());
+    if constexpr (std::is_same_v<T, S::ImageData>)
+      if (hash && data->file()) *hash = ir::picture_file_name(*hash), e_.picture_files.emplace(*hash, ref->index());
+    return data;
   }
 
   using Named = std::function<std::string()>;  // what a message names, put together only for one
@@ -1711,7 +1715,12 @@ bool Preparer::paints(std::uint32_t i) {
   if (maps) {
     p.cut = surface ? float(surface->cut()) : 0;
     for (const S::SurfaceMap* m : *maps)
-      if (auto paint = of(m->paint())) p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
+      if (auto paint = of(m->paint())) {
+        const auto* image = comp_->nodes()->Get(paint->node)->kind_as_ImagePaint();
+        if (image && image->data() && flatbuffers::GetRoot<S::ImageData>(e_.container->resource(image->data()->index()).data())->file())
+          return invalid(node_name(i) + "'s image " + node_name(paint->node) + " is a file: a surface's is its pixels", std::int32_t(i));
+        p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
+      }
     return ok;
   }
   p.fill_paint = of(path->fill_paint(), path->rest());
@@ -5330,6 +5339,7 @@ std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::
                              [](const ir::ResourceSlot& s, const ir::Hash& h) { return s.hash < h; });
   if (it != slots.end() && it->hash == hash) return impl_->container->resource(std::size_t(it - slots.begin()));
   if (auto d = impl_->derived.find(hash); d != impl_->derived.end()) return std::span<const std::uint8_t>(d->second);
+  if (auto f = impl_->picture_files.find(hash); f != impl_->picture_files.end()) return impl_->container->resource(f->second);
   return std::nullopt;
 }
 
