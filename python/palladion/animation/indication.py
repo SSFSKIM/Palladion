@@ -304,6 +304,8 @@ class Flash(HandOver, AnimationGroup):
         return [ShowPassingFlash(line, time_width=self.time_width, run_time=run_time, **self.animation_config)
                 for line in self.lines]
 
+    _can_defer = True
+
     def _handles(self) -> list:
         return [*super()._handles(), *([self.focus] if self.focus is not None else [])]
 
@@ -493,6 +495,8 @@ class Circumscribe(ManimGroup, Succession):
             members = [_placed(ShowPassingFlash)(frame, time_width, run_time=run_time)]
         members[0]._placement = self._placement
         super().__init__(*members, key=key, **kwargs)
+
+    _can_defer = True
 
     def _handles(self) -> list:
         return [*super()._handles(), self.subject]
