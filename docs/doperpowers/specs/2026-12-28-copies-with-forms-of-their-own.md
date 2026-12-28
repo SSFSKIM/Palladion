@@ -55,7 +55,7 @@ The structures at rest are built quickly (`fastBuild` with `refit`): their refit
 
 **The function that reads a corner takes the moment as a number,** and nothing new asks for two views: motion will come from the triangle's number and one view in the middle of the shutter.
 
-**Cost, to be measured first.** 60,000 blades of 14 vertices and 12 triangles: 840,000 points, 20 MB a step and 10 MB more for the rays; 720,000 triangles to refit. Working out the points is a compute pass over simple formulas. What far copies save by thinning they save here too, and more: a copy that isn't drawn isn't posed.
+**Cost, to be measured first.** 60,000 blades of 14 vertices and 12 triangles: 840,000 points, 20 MB a step and 10 MB more for the rays; 720,000 triangles to refit. Working out the points is a compute pass over simple formulas. What far copies save by thinning they save here only once it goes by the width at rest (below, Later), and a form that neither the view nor the rays ask for isn't posed.
 
 **Laying along a surface.** `r.on(x, y, z)` for a formula's surface is the formula itself at the row's u and v moved by the steps that x and y ask for, so it is exact as far as the steps are small beside the formula's own changes. For a mesh it is the tangent plane bent by the surface's curvature at the row: three numbers a row, taken as the rows are dealt from how the normals turn over the triangles about it. The thing's own bends then act on the point, exactly. A stroke that is long beside the radius of what it lies on wants pieces, and the build says so.
 
@@ -64,6 +64,8 @@ The structures at rest are built quickly (`fastBuild` with `refit`): their refit
 1. Bends that read the row, raster and rays; what stands still is kept.
 2. Samples at a moment of the row's own; formulas.
 3. `r.on`.
+
+Later: far copies fewer and larger, for what bends too. What is drawn larger now is so along the thing's axes after the bend (`Copies.thins`, `drawnFor` in copies.slang), which would draw the bend out with it, ten times the lean for a reed ten times as wide; and a form's box says how far a reed leans, not how wide it is, so by it a swaying reed would go in and out of the drawn share all the time. So a thing with a part whose points are worked out isn't thinned yet. The width belongs to the shape at rest, before the bend: a few forms posed wider, picked by the rung in the upper four bits of a copy's word.
 
 ## Where it caps
 
