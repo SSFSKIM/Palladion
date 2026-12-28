@@ -86,7 +86,7 @@ def make(job: Job) -> dict:
         if eyes:
             _eyes(its, pieces, eyes, by, body, card)
         _written(g, pieces, its, body, sockets, form)
-        g.compact()
+        g.compact(job.signs)
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
     (job.out / "figure.glb").write_bytes(g.bytes())

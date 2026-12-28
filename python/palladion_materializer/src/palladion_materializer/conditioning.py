@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 from typing import Any, Callable, Mapping, Protocol
 
+from . import signs
 from .adapters.base import Input
 from .blobstore.local import BlobStore
 from .formats import capabilities as caps
@@ -168,7 +169,8 @@ class Conditioner:
         return _fit(load_rgb(self._local(key)), size, exact)
 
     def freeze(
-        self, request: Mapping[str, Any], model_caps: caps.ModelCapabilities, lock: LockDirectory, *, persist: bool = True
+        self, request: Mapping[str, Any], model_caps: caps.ModelCapabilities, lock: LockDirectory, *, persist: bool = True,
+        collect: list[dict] | None = None,
     ) -> list[dict]:
         """Pins of the current conditioning: ``{"role", "kind", "key", "blob"[, "width", "height"]}``.
 
@@ -189,6 +191,13 @@ class Conditioner:
                         pin["container"] = files.CONTAINER
                 elif persist:
                     self._local(pin["blob"])
+                if collect is not None:
+                    # Freeze alongside the pin, from this same reading of the lock. A rigger or an albedo model
+                    # may return a wholly new file; the next recipe must still know what the input said.
+                    marks = entry["media"].get("signs", []) if kind == "asset" else []
+                    if not marks and request["kind"] != made.KIND:
+                        marks = signs.file(self.store.get(files.main_file(pin["blob"], pin, self.store)))
+                    collect[:] = signs.merge(collect, marks)
                 pins.append(pin)
                 continue
             if kind == "render":

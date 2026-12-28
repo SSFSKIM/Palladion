@@ -406,3 +406,18 @@ def test_every_entry_that_ships_is_whole():
         assert library.NAME.fullmatch(n) and n not in adding.RESERVED and e["kind"] in library.KINDS and all(e[k] for k in ("words", "licence", "source", "made")), n
         assert e.get("better_than", n) in there and ("BY" not in e["licence"].upper().split("-") or e["credit"]), n
         assert all(len(r["sha256"]) == 64 and r["bytes"] > 0 for r in (*e["files"].values(), e["page"], e["small"])), n
+
+
+def test_the_same_sign_in_a_model_a_figures_folder_and_their_entries(shelf, tmp_path):
+    from palladion_materializer.standins import pack
+
+    at = person(tmp_path / "from.glb")
+    g = vrm.Glb(at)
+    g.json["asset"]["generator"] = "https://tripo3d.ai"
+    at.write_bytes(pack(g.json, g.body))
+    folder = vrm.Source(at).write(tmp_path / "made/alina")
+    expected = [{"generator": "https://tripo3d.ai"}]
+    assert json.loads((folder / "alina.rig.json").read_text())["signs"] == expected
+    for name, where in (("one", folder), ("two", at)):
+        entry, _ = adding.add(name, str(where), out=shelf, page=page_of(tmp_path), **NURSE)
+        assert entry["signs"] == expected and entry["made"] == NURSE["made"]

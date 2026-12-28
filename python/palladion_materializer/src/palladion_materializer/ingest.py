@@ -117,6 +117,8 @@ def irregularities(times: list[Fraction], rate: Fraction, video: dict) -> list[s
 def probe_image(data: bytes) -> dict:
     from PIL import Image
 
+    from . import signs
+
     with Image.open(io.BytesIO(data)) as im:
         media = {"container": (im.format or "unknown").lower(), "width": im.width, "height": im.height}
         if "A" in im.getbands():
@@ -124,4 +126,6 @@ def probe_image(data: bytes) -> dict:
             lo, hi = alpha.getextrema()
             # S4: transparent PNGs from the image models use 254 for opaque.
             media["alpha"] = {"mode": "straight", "snap_at": 254 if hi == 254 else 255}
+    if marks := signs.picture(data):
+        media["signs"] = marks
     return media
