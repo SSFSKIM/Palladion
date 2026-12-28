@@ -197,8 +197,10 @@ void plan_soft(Fragment& f) {
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o, bool folds, What what) {
   const bool layer = what == What::Layer || what == What::Cards || what == What::Parts, several = what != What::Step && what != What::Layer;
   const bool soft = what == What::Soft, gathered = soft || what == What::Pictures;
-  // What is made before is rounded to sixteen bits a channel. (On apple_tile nobody has timed it: there the tiles' kernels draw all.)
-  const bool makes = folds && !soft && !o.exact && pc.device_class == gpu::DeviceClass::VulkanCore;
+  // What is made before is rounded to sixteen bits a channel. That is nothing in a picture, but the code of a kept layer's tile
+  // (coverage2d_pack.slang) can turn on it, and such a layer is drawn once for many frames: it is drawn without the pass. (On
+  // apple_tile nobody has timed it: there the tiles' kernels draw all.)
+  const bool makes = folds && !soft && !layer && !o.exact && pc.device_class == gpu::DeviceClass::VulkanCore;
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
