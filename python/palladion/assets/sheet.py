@@ -13,6 +13,7 @@ from pathlib import Path
 
 import palladion as P
 from palladion.assets import Asset
+from palladion.figures import going
 
 D = P.DEGREES
 EVERY = 2  # seconds from picture to picture: a pose is there long before its own
@@ -94,7 +95,10 @@ def _figure(scene, it, body: str) -> None:
     x, y, _ = middle = tuple(float(a + b) / 2 for a, b in zip(low, high))
     size, ground = max(float(b - a) for a, b in zip(low, high)), float(low[2])
     _lamps(scene, 1.4 * size, middle)
-    scene.add(P.Box(12 * size, 12 * size, .02 * size, color="#7a7d82", roughness=.9).move_to((x, y, ground - .01 * size)), it)
+    aloft = going.never_lands(it.plain)
+    if not aloft:  # the floor would cut off the downstroke
+        scene.add(P.Box(12 * size, 12 * size, .02 * size, color="#7a7d82", roughness=.9).move_to((x, y, ground - .01 * size)))
+    scene.add(it)
     whole = dict(look_at=middle, distance=3.3 * size, fov=20 * D, elevation=8 * D)
     face = dict(look_at=it["head"], fov=20 * D, elevation=3 * D, distance=(.9 if body == "person" else 1.5) * size)
     acts, shots = {}, []
@@ -136,10 +140,10 @@ def _figure(scene, it, body: str) -> None:
         cell(face, -90, {"head": {"turn": .5, "nod": .15}}, {"head": {"turn": 0, "nod": 0}})
         if winged := "wings open" in known.get("its own words", ()):  # shut and near, open, and at both ends of a stroke
             high, wide = float(high[2]) - ground, dict(look_at=(x, y, middle[2] + .15 * size), distance=3.6 * size, fov=20 * D)
-            cell(dict(look_at=(x, y, ground + .55 * high), fov=20 * D, distance=2.9 * high, elevation=10 * D), -20)
+            cell(dict(look_at=(x, y, ground + .55 * high), fov=20 * D, distance=2.9 * high, elevation=10 * D), -20, {"wings open": 0} if aloft else None)
             cell(wide | dict(elevation=40 * D), -70, {"wings open": 1})
             cell(wide | dict(elevation=3 * D), -130, {"flaps": .9, "in flight": 1})
-            cell(wide | dict(elevation=35 * D), 50, {"flaps": -.8, "wings bent": -.4}, {"wings open": 0, "flaps": 0, "wings bent": 0, "in flight": 0})
+            cell(wide | dict(elevation=35 * D), 50, {"flaps": -.8, "wings bent": -.4}, {"wings open": 1 if aloft else 0, "flaps": 0, "wings bent": 0, "in flight": 0})
         else:
             cell(whole, -40, {"head": {"turn": -.4, "nod": -.4}}, {"head": {"turn": 0, "nod": 0}})
         for word in () if winged else known.get("its own words", [])[:3]:
@@ -147,7 +151,7 @@ def _figure(scene, it, body: str) -> None:
     stands = EVERY * len(shots) - 1.1
     walks = "left foot" in known.get("hands and feet", ()) or any(limb.limb.stands for limb in it.plain.chains.values())
     scene.play(P.Wait(stands), P.Act(it, acts), *plays, *_shots(scene, shots))
-    if walks:  # two shots of where it is then: the camera stays where a part of a figure was, and doesn't follow it
+    if walks or aloft:  # two shots of where it is then: the camera stays where a part of a figure was, and doesn't follow it
         far, long, view = 2.1 * size, 3.9, scene.camera
         one, two = (whole | dict(look_at=(x, y - far * (EVERY * k + 1.1) / long, middle[2]), azimuth=a * D) for k, a in ((0, -30), (1, -150)))
         view.set(**one)

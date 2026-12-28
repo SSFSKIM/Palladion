@@ -361,3 +361,22 @@ def test_moods_come_one_after_the_other():
     way = half(spring(), "tired", "happy")[1]
     tops = [way.rows["place", "z"][(way.times > a) & (way.times < b)].max() for a, b in way.leaps]
     assert tops[0] == pytest.approx(.1, abs=.01) and tops[-1] == pytest.approx(.3, abs=.01) and (np.diff(tops) > -1e-3).all()
+
+
+def test_only_one_that_never_lands_refuses_to():
+    kite = bird().shift((0, 0, 1))  # its card says `flies = true` alone, as cards did before any could say that it never lands
+    for how in (dict(lands=True), dict(flies=False), dict(flies=True), {}):
+        assert P.Walk(kite.copy(), by=2, **how)._way.far[0][1] == pytest.approx(-2)
+    with pytest.raises(ValueError, match="only one that walks and flies"):
+        P.Walk(kite.copy(), by=2, lands=False)
+    assert P.Act(kite, {0: {"hips": {"at": (0, 0, .4)}}, 1: {"hips": {"at": None}}})
+    swift = bird(lands=False).shift((0, 0, 1))
+    P.Walk(swift.copy(), by=2), P.Walk(swift.copy(), by=2, lands=False)
+    for how in (dict(lands=True), dict(flies=False)):
+        with pytest.raises(ValueError, match="cannot land"):
+            P.Walk(swift.copy(), by=2, **how)
+    for at in ((0, 0, .4), None):
+        with pytest.raises(ValueError, match="cannot land, walk or sit"):
+            P.Act(swift, {0: {"hips": {"at": at}}})
+    with pytest.raises(ValueError, match="flies = true"):
+        P.Walk(bird(flies=False, lands=False), by=2)

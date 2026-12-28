@@ -136,6 +136,7 @@ def make(job: Job) -> dict:
     tree.places, its = by(tree.places), its.moved(by, its.back)
     inside.balls = [replace(b, middle=by(b.middle), size=b.size * k) for b in inside.balls]
     g = _file(parts, {n: (faces, far * k) for n, (faces, far) in few.items()}, tree, h.under, job.form, origin, log)
+    g.compact(job.signs, painted={*SKINS, "glasses"})  # the neck and the arms of glasses take their colours from those pictures too
     (job.out / "figure.glb").write_bytes(g.bytes())
     card = _card(inside, its, tree, parts["head"])
     (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this person: a line in metres is where it is at rest, x to its left, y behind it, z up."))
@@ -358,7 +359,6 @@ def _file(parts: dict[str, Surface], few: dict[str, tuple[np.ndarray, float]], i
         "specVersion": "1.0", "meta": {"name": form["parts"][0]["name"], "version": "1", "authors": ["generated"], "licenseUrl": "https://vrm.dev/licenses/1.0/"},
         "humanoid": {"humanBones": {n: {"node": i} for i, n in enumerate(its.names)}}}}
     thin.pictures_within(g, size)
-    g.compact()
     log(f"{before} triangles to {count}")
     return g
 

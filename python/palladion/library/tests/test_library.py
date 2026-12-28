@@ -259,6 +259,13 @@ def test_the_list_says_what_there_is_and_draws_it(both, tmp_path, capsys):
     assert Path(out.split("Its page: ")[1].split("\n")[0]).read_bytes()[:2] == b"\xff\xd8"
 
 
+def test_what_its_maker_keeps_users_from_is_said_with_the_licence(shelf, tmp_path, capsys):
+    adding.add("fern", str(fern(tmp_path / "fern.glb")), out=shelf, page=page_of(tmp_path), **FERN, limits="Not for training rival models.")
+    assert main(["fern"]) == 0 and "Its limits: Not for training rival models." in capsys.readouterr().out
+    adding.add("moss", str(fern(tmp_path / "fern.glb")), out=shelf, page=page_of(tmp_path), **FERN)
+    assert main(["moss"]) == 0 and "limits" not in capsys.readouterr().out and "limits" not in library.entries()["moss"]
+
+
 def test_the_list_is_there_without_its_pictures(both, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PALLADION_LIBRARY", str(tmp_path / "nowhere"))
     assert main([]) == 0
@@ -406,3 +413,42 @@ def test_every_entry_that_ships_is_whole():
         assert library.NAME.fullmatch(n) and n not in adding.RESERVED and e["kind"] in library.KINDS and all(e[k] for k in ("words", "licence", "source", "made")), n
         assert e.get("better_than", n) in there and ("BY" not in e["licence"].upper().split("-") or e["credit"]), n
         assert all(len(r["sha256"]) == 64 and r["bytes"] > 0 for r in (*e["files"].values(), e["page"], e["small"])), n
+
+
+def test_the_same_sign_in_a_model_a_figures_folder_and_their_entries(shelf, tmp_path):
+    from palladion_materializer.standins import pack
+
+    at = person(tmp_path / "from.glb")
+    g = vrm.Glb(at)
+    g.json["asset"]["generator"] = "https://tripo3d.ai"
+    at.write_bytes(pack(g.json, g.body))
+    folder = vrm.Source(at).write(tmp_path / "made/alina")
+    expected = [{"generator": "https://tripo3d.ai"}]
+    assert json.loads((folder / "alina.rig.json").read_text())["signs"] == expected
+    for name, where in (("one", folder), ("two", at)):
+        entry, _ = adding.add(name, str(where), out=shelf, page=page_of(tmp_path), **NURSE)
+        assert entry["signs"] == expected and entry["made"] == NURSE["made"]
+
+
+def test_a_library_model_with_inline_and_separate_texture_signs(shelf, tmp_path):
+    import base64
+    import struct
+    import zlib
+
+    from palladion_materializer.standins import pack
+
+    folder = tmp_path / "leaves"
+    folder.mkdir()
+    at = fern(folder / "plant.glb")
+    g = vrm.Glb(at)
+
+    def picture(label):
+        data = page_of(tmp_path).read_bytes()
+        chunk = b"tEXtAIGC\0" + label
+        return data[:33] + struct.pack(">I", len(chunk) - 4) + chunk + struct.pack(">I", zlib.crc32(chunk)) + data[33:]
+
+    (folder / "a leaf.png").write_bytes(picture(b"one"))
+    g.json["images"] = [{"uri": "a%20leaf.png"}, {"uri": "data:image/png;base64," + base64.b64encode(picture(b"two")).decode()}]
+    at.write_bytes(pack(g.json, g.body))
+    entry, _ = adding.add("fern", str(folder), out=shelf, page=page_of(tmp_path), **FERN)
+    assert entry["signs"] == [{"AIGC": "one"}, {"AIGC": "two"}]

@@ -25,7 +25,7 @@ def make(job: Job) -> dict:
         g = Glb.read(job.input("mesh"))
         named(g, job.form)
         found = pictured(g, job) | within(g, job.form["limits"], ask, drawable=True) | _glass(g) | placed(g, job.form, ask)
-        g.compact()
+        g.compact(job.signs)
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
     (job.out / "thing.glb").write_bytes(g.bytes())

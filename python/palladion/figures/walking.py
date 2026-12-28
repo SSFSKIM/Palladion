@@ -598,7 +598,7 @@ class Walk(Animation):
     _known = False
     _during = None, 0.0  # in which play of the script it is, and how many seconds after that begins
 
-    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None, flies: bool | None = None, lands: bool = True,
+    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None, flies: bool | None = None, lands: bool | None = None,
                  along=None, late: float = LATE, run_time=None, rate_func=linear, key: str | None = None, **gait):
         self._figure = f = figure._itself
         self._along, self._with = along, None
@@ -611,8 +611,11 @@ class Walk(Animation):
         through = tuple(through)  # what is read more than once
         waits = [w for w in f._walks if not w._known]
         stands = waits[-1].after if waits else f._stands_at()
-        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), lands
-        if not lands and not self._air:
+        only = going.never_lands(f.plain)
+        if only and (lands or flies is False):
+            raise ValueError(going.aloft_for_good(f.plain.name))
+        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), True if lands is None else lands
+        if not self._lands and not (self._air or only):
             raise ValueError("lands: only one that walks and flies goes on in the air at the end of its way, and this walk is on the ground")
         self._own = self._air or going.of_its_own(f.plain)
         ways, kind = (going.TRAVELS, going.Travel) if self._own else (PACES, Paces) if len(_pairs(f.plain.legs)) > 1 else (G.GAITS, G.Gait)

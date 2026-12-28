@@ -243,6 +243,8 @@ class Source:
         return 0 if i not in self.parent else 1 + self._deep(self.parent[i])
 
     def write(self, folder):
+        from palladion_materializer import signs
+
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         name = folder.name
@@ -252,6 +254,8 @@ class Source:
             A |= {f"{n}/{k}": v for k, v in a.items()}
             looks[n] = self._look(m["material"], pictures)
         rig = files.rig_data(name, self.bones(), {n: [k for k, *_ in of["keys"]] for n, of in meta.items()}, {n: m["halfway"] for n, m in self.meshes.items()}, licence=self.vrm.get("meta", {}))
+        if marks := signs.model(self.file.json, self.file.view):
+            rig["signs"] = marks
         json.dump(rig, open(folder / f"{name}.rig.json", "w"), ensure_ascii=False)
         np.savez_compressed(folder / f"{name}.skin.npz", meta=json.dumps(meta), **A)
         np.savez_compressed(folder / f"{name}.look.npz", meta=json.dumps(looks), **pictures)
