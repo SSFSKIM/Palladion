@@ -341,6 +341,9 @@ enum class Mutation : std::uint8_t {
   TrustAheadOfSource,        // a product is trusted ahead of what it was made from                      -> trust
   TrustForgotten,            // what couldn't be trusted before its source isn't asked about once that is -> due
   TrustByLaterReads,         // ... waits also for what a later round of its frame came to read         -> due
+  OthersAreForGood,          // a frame is given up for what other programs hold, as if they never gave it back -> progress
+  OthersForEver,             // ... or waits for them without an end                                    -> progress
+  SleepsInFront,             // ... or keeps its place while it waits, before those who have room         -> its test
   LossUnheard,               // a frame whose source is lost before it is submitted is held as if it weren't -> due
   EarlyBehindJudged,         // one made from what an overflowing unit of its frame wrote is read ahead  -> trust
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
@@ -452,6 +455,7 @@ struct CoreCounters {
   std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
   std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
   std::uint64_t noLoanAdmits = 0;        // admissions asked without a loan (a replay after a sibling's refusal)
+  std::uint64_t othersWaits = 0;         // asks put off because other programs held the device's memory
   std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
 };
 
@@ -572,6 +576,7 @@ enum class Failure : std::uint8_t {
   None,
   Incident,       // a counted error attributed to it (S7); the text is the count's
   Impossible,     // a request its budget could never hold (S4)
+  OthersHold,     // a request that an empty device would hold: other programs held its memory for as long as it waited
   RetryLimit,     // a frame retried past its bound (Config::retryLimit)
   DrainFailed,    // a sink whose consumer released nothing under an active drain (S7's sinks)
   Instantiation,  // an instance could not be made
@@ -616,6 +621,9 @@ struct DeviceRoom {
   std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
   std::uint64_t pinnedProducts = 0;
   std::uint64_t residentUsed = 0;  // for the failure's text alone: no verdict reads it
+  // The device's memory as the system tells it (0: it doesn't): all there is, what other programs hold of it, and what this
+  // process does.
+  std::uint64_t card = 0, others = 0, used = 0;
   bool outstanding() const { return pendingFrees || makersInFlight || idleBytes || stagingBytes || spareRanges; }
 };
 
@@ -1016,6 +1024,10 @@ struct Config {
   ReserveForm reserveForm = ReserveForm::None;
   std::uint64_t reserveBytes = 0;
   std::uint64_t reserveLingerNs = 0;
+  // Where the device refuses what would fit if other programs held none of its memory, the position is asked again every
+  // `othersGapNs`. Between two asks it holds nothing and comes before nobody. Refused `othersForNs` after the first time and
+  // later, its job ends as Failure::OthersHold.
+  std::uint64_t othersGapNs = 2'000'000'000, othersForNs = 600'000'000'000;
   Mutation mutation = Mutation::None;
   bool log = false;                 // keep the per-event log: for a test, since it grows with every event
 };
@@ -1110,6 +1122,16 @@ class Core {
   std::string waitHolds() const;
   bool jobDone(JobId) const;
   std::size_t openJobs() const { return openJobs_.size(); }
+  // A position that waits for memory other programs hold: what was refused, as the device's room was then, how often since
+  // `since`, and when it is asked for next (both on the events' time). It is over once its round is recorded.
+  struct OthersWait {
+    std::uint32_t asks = 0;
+    bool gone = false;  // at the last refusal nobody else held any
+    std::uint64_t since = 0, next = 0, refused = 0;
+    DeviceRoom room;
+  };
+  std::optional<OthersWait> othersWait(JobId) const;  // of its streams' heads, the first that waits
+  std::uint64_t dueNs() const;  // when a Tick is needed next (0: none is)
   bool loadPaused() const { return loadPaused_; }  // the load guard holds the master jobs back
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
@@ -1730,7 +1752,7 @@ class Core {
   bool coldWithoutLoans(const Attempt&) const;
   bool wholeAsk(const Attempt&) const;  // whether a refusal of it beside its own frames says what they need together
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
-  void instanceFinal(Attempt&, const Unit&, const std::string&);
+  void instanceFinal(Attempt&, const Unit&, const std::string&, Failure how = Failure::Impossible);
   void refusedIn(const Attempt& a);  // Position::refusedRound
   bool lastStep(const Attempt& w);  // it alone holds what it waits for: whether it has no step down left. Else one is taken
   bool holdsAlone(const Attempt& w) const;  // frames or holds, and nobody else any, a dead attempt's included
@@ -1738,8 +1760,10 @@ class Core {
   void goesCold(Attempt& w);
   void growthRefused(Attempt& a, std::uint32_t unit, bool never = false);
   void alone(Attempt& w);  // ends its job, or asks once more
+  bool sleeps(std::uint32_t stream) const;  // its head waits for what other programs hold, and isn't asked for yet
+  bool waitsForOthers(Attempt& w, std::uint64_t refused, const DeviceRoom& room);  // whether it is asked again later
   bool askOnceMore(Attempt& a);  // unwinds it, unless a refusal of it is final (Position::lastAsk); whether it did
-  void placementFinal(Attempt& a, const std::string& text);
+  void placementFinal(Attempt& a, const std::string& text, Failure how = Failure::Impossible);
   Req deviceWait() const;
   const Unit* deviceUnit() const;  // the winner's unit whose placement or admission waits on a Device ticket
   void judgeDevice(Req probe, const DeviceRoom& room);
@@ -1889,6 +1913,7 @@ class Core {
   bool loadPaused_ = false;  // the load guard pauses master admission and submission
   bool reserveHeld_ = false;  // the edit reserve lowers the master class's limit
   bool editLive_ = false;  // an edit job was live at the last pass (kept for the reserve and for mastersAhead)
+  std::map<std::pair<std::uint32_t, std::uint32_t>, OthersWait> others_;  // by (stream, position)
   std::uint64_t nowNs_ = 0, lastEditNs_ = 0;  // the latest event's time; the last time an edit job was live
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
   PositionKey pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }

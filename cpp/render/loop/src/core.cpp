@@ -230,6 +230,9 @@ const char* name(Mutation m) {
     case Mutation::TrustForgotten: return "trust-forgotten";
     case Mutation::TrustByLaterReads: return "trust-by-later-reads";
     case Mutation::LossUnheard: return "loss-unheard";
+    case Mutation::OthersAreForGood: return "others-are-for-good";
+    case Mutation::OthersForEver: return "others-for-ever";
+    case Mutation::SleepsInFront: return "sleeps-in-front";
     case Mutation::EarlyBehindJudged: return "early-behind-judged";
     case Mutation::WhoeverAsksMakes: return "whoever-asks-makes";
     case Mutation::JudgedBeforeTrust: return "judged-before-trust";
@@ -266,6 +269,7 @@ const char* name(Failure f) {
     case Failure::None: return "none";
     case Failure::Incident: return "incident";
     case Failure::Impossible: return "impossible";
+    case Failure::OthersHold: return "others-hold";
     case Failure::RetryLimit: return "retry-limit";
     case Failure::DrainFailed: return "drain-failed";
     case Failure::Instantiation: return "instantiation";
@@ -708,7 +712,7 @@ std::optional<std::pair<JobId, std::uint32_t>> Core::winnerHead() const {
   for (const std::uint32_t s : openStreams_) {
     const Stream& st = streams_[s];
     const Job& j = jobs_.at(st.job);
-    if (j.stopped || st.finishing || st.head >= st.positions.size()) continue;
+    if (j.stopped || st.finishing || st.head >= st.positions.size() || sleeps(s)) continue;
     if (st.makesFor && config_.mutation == Mutation::AheadNeverLeads) continue;
     const Turn t = turnOf(s, st.head);
     const auto k = std::make_tuple(j.spec.cls, j.order, t.pos, t.frame, s);
@@ -1567,6 +1571,7 @@ void Core::stopJob(Job& j, Failure f, const std::string& text) {
     for (auto it = bindPending_.begin(); it != bindPending_.end();)
       it = streams_[it->first].job == j.spec.id ? bindPending_.erase(it) : std::next(it);
   std::erase_if(bindWaiting_, [&](const auto& sp) { return streams_[sp.first].job == j.spec.id; });
+  std::erase_if(others_, [&](const auto& x) { return streams_[x.first.first].job == j.spec.id; });
   j.failure = f;
   j.text = text;
   outsideLock_ = config_.mutation == Mutation::StopOutsideLock;
@@ -2433,12 +2438,66 @@ bool Core::revokeDeviceHolders(Attempt& w) {
 
 // M2, "An instance's finality" in the frame-loop plan: the owner judges the whole
 // requirement. This is a verdict about a still-waiting ticket, never a layer Never.
-void Core::instanceFinal(Attempt& w, const Unit& u, const std::string& detail) {
+void Core::instanceFinal(Attempt& w, const Unit& u, const std::string& detail, Failure how) {
   const std::string why = "the loop judged the instance final: " + detail;
   if (w.lastAsk)
     note(w, u.wait == Unit::Wait::Room ? StageNote::Stage::Admit : StageNote::Stage::Record,
          pending_.at(u.req).unit, false, why);
-  placementFinal(w, why);
+  placementFinal(w, why, how);
+}
+
+// What `w` asks for fits a device that nobody else uses. The others may give theirs back, which no event tells: it lets go of
+// all it holds and is asked again after a while. False: that was so for as long as it waits, or it is made ahead of a frame,
+// which makes it then and does the waiting.
+bool Core::waitsForOthers(Attempt& w, std::uint64_t refused, const DeviceRoom& room) {
+  if (streams_[w.stream].makesFor) return false;
+  OthersWait& o = others_[{w.stream, w.pos}];
+  // They gave it back between the refusal and this sample: asked again at once, and one more refusal then is the device's own.
+  if (std::exchange(o.gone, !room.others) && o.gone) return false;
+  if (!o.asks++) o.since = nowNs_;
+  o.refused = refused, o.room = room;
+  if (!o.gone && nowNs_ - o.since >= config_.othersForNs && config_.mutation != Mutation::OthersForEver) return false;
+  o.next = o.gone ? nowNs_ : nowNs_ + config_.othersGapNs;
+  tally_.add(&CoreCounters::othersWaits);
+  cause(w, Cause::BindRefused);
+  selfUnwind(w);
+  if (o.gone) return true;
+  // Its turn passes to whoever has room, so nothing keeps that from them: neither its stream's places among the refused, nor
+  // what the stream would make behind it, or ahead of what is behind it, which it would have to take back at each ask.
+  streams_[w.stream].positions[w.pos].refused = 0;
+  if (config_.mutation != Mutation::SleepsInFront)
+    std::erase_if(bindPending_, [&](const auto& at) { return turnOf(at.first, at.second).stream == w.stream; });
+  std::vector<AttemptId> behind;
+  for (const auto& [id, a] : attempts_)
+    if (turnOf(a.stream, a.pos).stream == w.stream && id != w.id && a.death == Death::None && revocableAttempt(a)) behind.push_back(id);
+  for (const AttemptId id : behind)
+    if (Attempt* a = attempt(id); a && a->death == Death::None) cause(*a, Cause::Revoked), kill(*a, Death::Revoked);
+  return true;
+}
+
+bool Core::sleeps(std::uint32_t stream) const {
+  const std::uint32_t frames = streams_[stream].makesFor.value_or(stream);
+  const auto o = others_.find({frames, streams_[frames].head});
+  if (o == others_.end() || config_.mutation == Mutation::SleepsInFront) return false;
+  if (o->second.next > nowNs_) return true;
+  // Its time has come. One at a time: not before the one that has the turn is through, or lets go to wait like it.
+  return config_.conservative && std::ranges::any_of(attempts_, [&](const auto& x) {
+    const Attempt& a = x.second;
+    return turnOf(a.stream, a.pos).stream != frames && a.death == Death::None && a.phase != Phase::Committed &&
+           effClass(a) <= jobs_.at(streams_[stream].job).spec.cls;
+  });
+}
+
+std::optional<Core::OthersWait> Core::othersWait(JobId job) const {
+  const auto it = std::ranges::find_if(others_, [&](const auto& x) { return streams_[x.first.first].job == job; });
+  return it == others_.end() ? std::nullopt : std::optional(it->second);
+}
+
+std::uint64_t Core::dueNs() const {
+  std::uint64_t due = 0;
+  for (const auto& [at, o] : others_)
+    if (o.next > nowNs_ && (!due || o.next < due)) due = o.next;
+  return due;
 }
 
 void Core::judgeDevice(Req probe, const DeviceRoom& room) {
@@ -2516,6 +2575,12 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
     selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
     return;
   }
+  // A placement's bytes have its frame's own reservation, and so has what is used.
+  const std::uint64_t beside = room.used - std::min(room.used, placement ? frameCharged(u->frame) : 0);
+  const bool fitsAlone = beside <= room.card && refused <= room.card - beside &&
+                         config_.mutation != Mutation::OthersAreForGood;
+  if (fitsAlone && waitsForOthers(w, refused, room)) return;
+  const Failure how = fitsAlone && room.others ? Failure::OthersHold : Failure::Impossible;
   const std::uint64_t kept = holdCharged(w.id);
   const std::uint64_t siblings = heldBy(w) - kept - (placement ? frameCharged(u->frame) : 0);
   const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
@@ -2531,12 +2596,15 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
       " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
       reported + ", residents " + std::to_string(residents) + " bytes, " + others + "pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
+  if (how == Failure::OthersHold)
+    why = "other programs held " + std::to_string(room.others) + " of the device's " + std::to_string(room.card) + " bytes for the " +
+          std::to_string((nowNs_ - others_.at({w.stream, w.pos}).since) / 1'000'000'000) + " s that it was asked for again: " + why;
   if (!u) {
     const auto detail = "the loop judged the instance final: " + why;
     note(w, StageNote::Stage::Instantiate, 0, false, detail);
-    placementFinal(w, detail);
+    placementFinal(w, detail, how);
   } else {
-    instanceFinal(w, *u, why);
+    instanceFinal(w, *u, why, how);
   }
 }
 
@@ -3634,11 +3702,11 @@ bool Core::askOnceMore(Attempt& a) {
   return true;
 }
 
-void Core::placementFinal(Attempt& a, const std::string& text) {
+void Core::placementFinal(Attempt& a, const std::string& text, Failure how) {
   if (askOnceMore(a)) return;
   cause(a, Cause::RecordTooLarge);
   tally_.job(a.job, &JobCounts::recordTooLarge);
-  failJob(a, Failure::Impossible, text.empty() ? "a placement was refused for good" : text);
+  failJob(a, how, text.empty() ? "a placement was refused for good" : text);
 }
 
 void Core::onRecorded(const Event& e) {
@@ -4496,6 +4564,7 @@ void Core::onCommitted(const Event& e) {
     unnameSet(pd.stream, pos);
     p.wants.clear();
     p.holdNoLoan.clear();
+    others_.erase({pd.stream, pos});
     if (config_.mutation == Mutation::HoldForgottenAtCommit) holds_.erase(pd.att);
     bindPending_.erase({pd.stream, pos});
     PositionRecord& pr = posRecords_[positionKey(st.job, st.index, pos)];
@@ -5674,6 +5743,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       p.noLoanUnits.clear();
       p.exactReplay = p.lastAsk = p.unwound = p.starved = false;
       p.refusedRound = 0;
+      others_.erase({a.stream, a.pos});
     }
     p.reclaimWoke = p.reclaimDeaf = false;
     bindPending_.erase({a.stream, a.pos});
@@ -6038,6 +6108,8 @@ void Core::startAttempts() {
       return;
     }
     const Turn t = turnOf(si, p);
+    // While its head waits for other programs, what the stream made beyond it would only take from what there is.
+    if (const auto o = others_.find({t.stream, streams_[t.stream].head}); o != others_.end() && o->second.next > nowNs_) return;
     if (!begins || (behindStart(streams_[t.stream], t.pos) && (t.frame || config_.mutation != Mutation::AheadOpensAtOnce)) || behindMade(si, p) ||
         (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p)))
       return;
@@ -6818,6 +6890,9 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   h(reserveHeld_);
   h(lastEditNs_ ? 1 : 0);
   h(editLive_);
+  for (const auto& [at, o] : others_)
+    h(std::uint64_t(at.first) << 40 | std::uint64_t(at.second) << 24 | std::min<std::uint64_t>((o.next - o.since) / config_.othersGapNs, 0xffff) << 2 |
+      o.gone << 1 | (o.next > nowNs_) | std::uint64_t(3) << 62);
   if (config_.mastersAhead) h(lastEditNs_ && nowNs_ < lastEditNs_ + config_.editQuietNs);
   for (const auto& [st, ps] : bindPending_) h(std::uint64_t(st) << 32 | ps | std::uint64_t(1) << 63);
   for (const auto& [r, g] : ledger_.grants) {

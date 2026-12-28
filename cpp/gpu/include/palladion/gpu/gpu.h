@@ -168,12 +168,18 @@ struct DeviceOptions {
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
     // Fill the lives: each scratch slot and frame-local texture that is not carried is filled on the GPU before its first
-    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target). A
+    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target); a
+    // product's component before its first producer's first use; and a target Write that discards clears to the pattern. Not
+    // filled: under guard a slot whose size is no multiple of 4, and what only the second half of a continued render pass uses. A
     // kernel that reaches a slot by address from a pass that doesn't declare it finds the pattern there instead of what the
     // slot held, so a picture that keeps its bytes under two patterns has no such access that matters: another slot may take
     // the memory between a slot's last use and the next slot's first. For tests, and slow: the fills stand between two full
     // barriers. Vulkan alone; elsewhere it does nothing. PALLADION_GPU_FILL_LIVES=<pattern> in the environment asks for it too.
     std::optional<uint32_t> fillLives;
+    // With fillLives (and then PALLADION_GPU_SHARE_MEMORY is left aside), the pattern of each slot by its name: its graph's label, which has its node or its product's in it, or
+    // "slot <index>" where it has none. Asked on the threads that record, as a slot is filled: fills.h finds by it the slot
+    // whose contents show though nobody wrote them.
+    std::function<uint32_t(const std::string& slot)> fillOf;
     // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
     // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
     // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range
@@ -1040,7 +1046,7 @@ struct SurfaceAnswer {
 // (below); and the trim past the floor once the device has been idle for its time.
 // The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
 // GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
-// in three ways:
+// in four ways:
 //  - A share of it: where no owner set the frame budget's limit, new frames are held to the fraction of the reading that
 //    the limit is of the device's memory (a half), so that on a device others fill, frames leave the rest of what is
 //    there to the other budgets. It follows each reading, down and up, and the limit holds again once the reading is
@@ -1050,6 +1056,9 @@ struct SurfaceAnswer {
 //    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
 //    take, and again each time it passes until the idle time itself; a device at work takes none for it.
 //  - Passed: the process holds more than the budget (below).
+//  - Others hold a part (the budget is more than a sixteenth under the heap's size): the device's refusal is a wait, also
+//    where this process holds nothing that could come back, since they may give theirs back. Nothing tells of it but the next
+//    reading, so a caller that must end sets itself a time (Outstanding::systemOthers).
 // A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
 // tells a process that it is over it: there the last way never acts. It is for a driver that asks for memory back, or
 // keeps a part of the heap out of its budget.
@@ -2359,6 +2368,11 @@ struct Outstanding {
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
     uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
+    // As the last reclaim step read them, where the driver tells (0: it doesn't): the size of the heap the GPU's own memory
+    // comes from, what other programs hold of it (0 up to a sixteenth, which the driver keeps of an empty device too), and what
+    // this process holds (0 also where a free ran beside the reading, which may still have counted what it gave back). While
+    // others hold some, no refusal of the device's is final: they may give it back.
+    uint64_t systemHeap = 0, systemOthers = 0, systemUsed = 0;
 };
 
 class Device {
@@ -2562,6 +2576,14 @@ public:
     // Every error counted against any submission or recording since the device opened: the number of incidents, and
     // the id of the last (Incident).
     virtual uint64_t errorCount() const = 0;
+    // Of the pipelines made since the device opened, how many were compiled and how many were taken as another device had
+    // left them (DeviceOptions::pipelineCache). From any thread; one being made is in neither yet. `missed`: of the compiled, those
+    // that the driver was given as kept and didn't find. None is the rule: a file is offered only for the pipeline it was made
+    // from and to the driver that made it, so a number here says that the store doesn't work.
+    struct PipelineCounts {
+        uint64_t compiled = 0, kept = 0, missed = 0;
+    };
+    virtual PipelineCounts pipelineCounts() const { return {}; }
     // The incidents counted after `sinceId` that the record still holds, in id order, as they are now (an incident's
     // pendingNext may have been replaced by its serial since an earlier read), with what it no longer holds in the same
     // answer (IncidentRead: firstHeld, lost). From any thread; it takes the device's lock, and runs in no callback's

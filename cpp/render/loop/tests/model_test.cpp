@@ -219,6 +219,7 @@ void coverageBudget(WorldConfig& w) {
       {"lent-master-over-backlog", {200'000, 1'000}},
       {"non-winner-own-reclaim", {0, 1'000}},
       {"one-chunk/lent", {300'000, 0}},
+      {"others/admission/return/edit", {90'000, 0}},
       {"pack-quarantine-retry", {400'000, 0}},
       {"parked-holder/pooled", {0, 1'000}},
       {"pool-lends-larger-chunk", {0, 1'000}},
@@ -4834,6 +4835,149 @@ TEST(DeviceRoom, JointReturn) {
     EXPECT_EQ(r.witness.colds, 0u);
   }
 }
+// Other programs hold some of the device, and what is left is too little for the first position. It fits a device that is
+// theirs alone, so it is asked for again, holding nothing, and only at the end is its job given up, by that name. Nobody
+// tells the loop when they give it back.
+enum class Others { Admission, Placement, Product, Load, TooLarge };
+WorldConfig othersHold(Others what, bool returns, bool edit = false) {
+  static const char* const names[] = {"admission", "placement", "product", "load", "too-large"};
+  WorldConfig w = world(std::string("others/") + names[int(what)] + (returns ? "/return" : "/stay") + (edit ? "/edit" : ""), 16);
+  w.pooled = true;
+  w.deviceLimit = 4;
+  w.othersBytes = 2;
+  w.othersReturn = returns;
+  w.core.othersGapNs = 1'000'000;
+  w.core.othersForNs = 2'000'000;
+  w.attemptBound = 10;
+  w.jobs = {job(1, what == Others::Admission && !edit ? 2 : 1, 2)};  // a second frame that would fit
+  PositionPlan& p = w.jobs[0].positions[0];
+  if (what == Others::Admission) p.frame.bytes = 3;
+  if (what == Others::Placement) p.frame.bindCharge = 2;
+  if (what == Others::Load) p.ranges = {RangeNeed{11, 2}};
+  if (what == Others::Product) {
+    w.productBytes = 1;
+    w.products[kK] = UnitPlan{};
+    w.productSizes[kK] = 3;
+    p.reads = {kK};
+    p.frame.bytes = 1;
+    w.deviceLimit = 6, w.othersBytes = 4;
+  }
+  if (what == Others::TooLarge) p.frame.bytes = 5, w.impossibleAllowed = true;
+  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(DeviceRoom, WhatOtherProgramsHoldIsWaitedFor) {
+  for (const Others what : {Others::Admission, Others::Placement, Others::Product, Others::Load})
+    for (const bool returns : {false, true})
+      for (const bool edit : {false, true}) {
+        if (edit && what != Others::Admission) continue;
+        const Result r = run(othersHold(what, returns, edit));
+        ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+        expectComplete(r);
+        std::set<std::string> ends{edit ? "others-hold;none;" : "others-hold;"};
+        if (returns) ends.insert(edit ? "none;none;" : "none;");
+        EXPECT_EQ(r.witness.ends, ends) << int(what) << returns;
+      }
+}
+TEST(DeviceRoom, WhatNoDeviceHoldsIsFinalWhoeverElseHoldsSome) {
+  const Result r = run(othersHold(Others::TooLarge, true));
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+}
+// With products made ahead of the frames: the frame waits, and what is made ahead of the one behind it doesn't go on (frame);
+// or what makes the product has no room, and leaves it to the frame, which waits (maker).
+WorldConfig othersHoldAhead(bool maker, bool returns) {
+  WorldConfig w = othersHold(Others::Admission, returns);
+  w.name = std::string("others/ahead/") + (maker ? "maker" : "frame") + (returns ? "/return" : "/stay");
+  JobPlan& j = w.jobs[0];
+  j.spec.cls = Class::Master;
+  j.spec.streams.push_back(StreamSpec{.makesFor = 0});
+  for (std::uint32_t p = 0; p < 2; ++p) {
+    PositionPlan& at = j.positions[p];
+    at.frame.bytes = maker || p ? 1 : 3;
+    at.reads = {kK + p}, at.ahead = {{.makes = {kK + p}, .reads = {}}};
+    w.products[kK + p] = UnitPlan{.bytes = maker && !p ? 3u : 1u};
+  }
+  return w;
+}
+TEST(DeviceRoom, WhatIsMadeAheadIsLeftToTheFrameThatWaitsForOthers) {
+  for (const bool maker : {false, true})
+    for (const bool returns : {false, true}) {
+      const Result r = run(othersHoldAhead(maker, returns));
+      ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+      expectClosed(r, false);
+      std::set<std::string> ends{"others-hold;"};
+      if (returns) ends.insert("none;");
+      EXPECT_EQ(r.witness.ends, ends) << maker << returns;
+    }
+}
+// Whoever has room is drawn while a job waits: a later one of its class, a master behind an edit, or one at a time.
+WorldConfig besideASleeper(int what) {
+  WorldConfig w = othersHold(what == 2 ? Others::Admission : Others::Placement, false);
+  w.name = std::string("others/beside/") + (what == 0 ? "later" : what == 1 ? "edit" : what == 2 ? "conservative" : "edit-window");
+  if (what == 1) w.jobs[0] = editJob(1, 1, 1, false), w.jobs[0].positions[0].frame.bindCharge = 2;
+  if (what == 3) {  // whose second frame is refused too
+    w.jobs[0] = editJob(1, 2, 2, false);
+    for (PositionPlan& p : w.jobs[0].positions) p.frame.bindCharge = 2;
+    w.core.othersForNs = w.core.othersGapNs;  // asked for twice: three times is four million transitions
+  }
+  if (what == 2) w.jobs[0].spec.streams[0].positions = 1, w.jobs[0].positions.resize(1);
+  w.jobs.push_back(job(2, 1));
+  if (what == 2) w.core.conservative = true;
+  return w;
+}
+std::optional<std::vector<Action>> drawnBesideASleeper(const WorldConfig& w) {
+  const Pick pick = [&](const World& x, const Core& c, const std::vector<Action>& acts) {
+    // With a second frame in the window: it is refused first, while the head is still at work.
+    const bool first = w.jobs[0].positions.size() > 1 && std::ranges::none_of(c.attemptRecords(), [](const auto& r) {
+      return r.second.job == 1 && r.second.pos == 1 && r.second.cause == Cause::BindRefused;
+    });
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Effect* e = acts[i].kind == Action::Kind::Pool ? &x.pool[acts[i].index] : nullptr;
+      if (acts[i].kind != Action::Kind::AskAgain && !(first && e && e->att == c.current(1, 0, 0))) return i;
+    }
+    return acts.size();
+  };
+  return steer(w, pick, [](const World&, const Core& c) { return c.jobDone(2) && !c.jobDone(1); });
+}
+TEST(DeviceRoom, OthersMemoryIsWaitedForBehindWhoeverHasRoom) {
+  for (int what = 0; what < 4; ++what) {
+    const WorldConfig w = besideASleeper(what);
+    EXPECT_TRUE(drawnBesideASleeper(w)) << w.name;
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"others-hold;none;"}) << w.name;
+  }
+}
+// Two jobs that others leave no room: neither keeps the other from asking, whichever asks while the other's answer is out.
+TEST(DeviceRoom, TwoThatWaitForOthersDontStrandEachOther) {
+  for (const bool conservative : {false, true})
+    for (const bool returns : {false, true}) {
+      WorldConfig w = othersHold(Others::Admission, returns);
+      w.name = std::string("others/both") + (returns ? "/return" : "/stay") + (conservative ? "/conservative" : "");
+      w.jobs[0] = job(1, 1), w.jobs.push_back(job(2, 1));
+      for (JobPlan& j : w.jobs) j.positions[0].frame.bytes = 3;
+      w.core.conservative = conservative;
+      const Result r = run(w);
+      ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+      expectComplete(r);
+      EXPECT_EQ(r.witness.ends.count("others-hold;others-hold;"), 1u) << w.name;
+      EXPECT_EQ(r.witness.ends.count("none;none;"), returns ? 1u : 0u) << w.name;
+    }
+}
+TEST(DeviceRoom, SleepsInFront) {
+  for (int what = 0; what < 3; ++what) {
+    WorldConfig w = besideASleeper(what);
+    w.core.mutation = Mutation::SleepsInFront;
+    EXPECT_FALSE(drawnBesideASleeper(w)) << w.name;
+  }
+}
+
+TEST(DeviceRoom, OthersAreForGood) { expectRed(othersHold(Others::Admission, true), Mutation::OthersAreForGood, "progress: "); }
+TEST(DeviceRoom, OthersForEver) { expectRed(othersHold(Others::Admission, false), Mutation::OthersForEver, "progress: "); }
+
 TEST(DeviceRoom, PerFrameOnly) { expectOnceMore(siblingPlacement(false), Mutation::PerFrameOnly); }
 TEST(DeviceRoom, ReturnOwnFrames) { expectRed(siblingPlacement(true), Mutation::ReturnOwnHoldings, "return: stranded Device ticket"); }
 

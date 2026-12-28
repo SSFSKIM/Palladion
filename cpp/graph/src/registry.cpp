@@ -130,6 +130,8 @@ class Item {
       if (k.inputs[p].other_contexts) u8(2).u32(std::uint32_t(p));  // likewise
     for (std::size_t p = 0; p < k.inputs.size(); ++p)
       if (k.inputs[p].tables) u8(3).u32(std::uint32_t(p));
+    for (std::size_t p = 0; p < k.inputs.size(); ++p)
+      if (k.inputs[p].derived) u8(4).u32(std::uint32_t(p));
     return *this;
   }
   Item& exec(const Executable& e) {

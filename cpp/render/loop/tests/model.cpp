@@ -52,6 +52,8 @@ const char* name(Action::Kind k) {
     case Action::Kind::SchedOutgrown: return "sched-outgrown";
     case Action::Kind::Extend: return "extend";
     case Action::Kind::Close: return "close";
+    case Action::Kind::OthersReturn: return "others-return";
+    case Action::Kind::AskAgain: return "ask-again";
   }
   return "?";
 }
@@ -114,6 +116,7 @@ World::World(const WorldConfig& config) : cfg(config) {
   }
   streamQ.resize(streams);
   foreignResident = cfg.foreignResident;
+  others = cfg.othersBytes;
   if (cfg.pooled) {
     idle3 = cfg.initialIdle;
     pendingDevice = cfg.initialPending;
@@ -522,6 +525,9 @@ std::vector<Action> World::actions(const Core& core) const {
   for (std::uint32_t i = 0; i < workerTails.size(); ++i) v.push_back({Action::Kind::WorkerReturn, i});
   if (!cfg.learnedSizes.empty() && !learned) v.push_back({Action::Kind::Learn, 0});
   if (foreignResident) v.push_back({Action::Kind::ForeignResident, 0});
+  if (others && cfg.othersReturn) v.push_back({Action::Kind::OthersReturn, 0});
+  if (core.dueNs() && std::ranges::none_of(events, [](const Event& e) { return e.kind == Event::Kind::Tick; }))
+    v.push_back({Action::Kind::AskAgain, 0});
   if (cfg.productBytes) {
     std::uint32_t i = 0;
     for (const auto& [kg, product] : products) {
@@ -1157,7 +1163,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
           a.answer = Answer::Never;
           a.text = "larger than the frame budget could ever hold";
         } else if (d && cfg.deviceLimit &&
-                   held3() + residentUsed + pendingDevice + productUsed() + cfg.foreignBytes +
+                   held3() + residentUsed + pendingDevice + productUsed() + outside() +
                            std::accumulate(d->begin(), d->end(), std::uint64_t(0),
                                            [](std::uint64_t s, const auto& x) {
                                              return s + (x.second < 0 ? x.first.second : 0);
@@ -1379,7 +1385,9 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
             evicted = collectProducts(core);
             room.pinnedProducts = productUsed();
           }
-          room.residentUsed = residentUsed + cfg.foreignBytes;
+          room.residentUsed = residentUsed + outside();
+          room.card = cfg.othersBytes ? cfg.deviceLimit : 0, room.others = others;
+          room.used = held3() + residentUsed + pendingDevice + productUsed() + cfg.foreignBytes;
           r.returning = room.pendingFrees || room.makersInFlight;
           if (e.flag) r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
@@ -1742,7 +1750,7 @@ void World::execPool(Core& core, const Effect& e) {
           break;
         }
         if (cfg.pooled && cfg.deviceLimit &&
-            held3() + residentUsed + pendingDevice + productUsed() + cfg.foreignBytes + bytes > cfg.deviceLimit) {
+            held3() + residentUsed + pendingDevice + productUsed() + outside() + bytes > cfg.deviceLimit) {
           a.answer = Answer::Wait;
           a.obstacle = Obstacle::Device;
           a.demand = bytes;
@@ -1818,7 +1826,7 @@ void World::execPool(Core& core, const Effect& e) {
         if (step.acquire && (cfg.derivedLimit || (cfg.deviceLimit && cfg.productBytes))) {
           const auto total = productUsed() + size;
           const bool root = cfg.derivedLimit && total > cfg.derivedLimit;
-          if (root || (cfg.deviceLimit && held3() + residentUsed + pendingDevice + cfg.foreignBytes + total > cfg.deviceLimit)) {
+          if (root || (cfg.deviceLimit && held3() + residentUsed + pendingDevice + outside() + total > cfg.deviceLimit)) {
             const auto why = root ? Obstacle::Root : Obstacle::Device;
             if (!root) deviceProducts.insert(e.req), pressure = cfg.pooled;
             const bool never = root && size > cfg.derivedLimit;  // no return makes room for it (gpu.h, Product::refused)
@@ -2323,7 +2331,7 @@ void World::execPool(Core& core, const Effect& e) {
         for (const auto& [fid, fr] : frames) growthWaits |= bool(fr.growReq);
         const Part chunk{partsOf(e.att, e.unit, 0).front().first, extra};
         if (cfg.deviceLimit && !growthWaits && credit3(extra, fr.master) &&
-            held3() + residentUsed + pendingDevice + cfg.foreignBytes + productUsed() + extra > cfg.deviceLimit) {
+            held3() + residentUsed + pendingDevice + outside() + productUsed() + extra > cfg.deviceLimit) {
           placementRefusal(Refusal::Bind, Obstacle::Device, fr.bytes + extra);
           break;
         }
@@ -3155,6 +3163,7 @@ void World::apply(Core& core, const Action& a) {
       const AttemptId winnerBefore = core.winnerAttempt();
       const bool inPlacement = core.deviceTurn(), inTurn = core.productTurn();
       const std::uint64_t taken = counters(core).editTakeovers, parks = counters(core).parkUnwinds;
+      const std::uint64_t slept = counters(core).othersWaits;
       bool candidateBefore = false;  // a candidate that has not lost to the winner
       if (waitingForRetryAnswer && !holdOff(cfg.core.mutation))
         for (const auto& [id, r] : core.attemptRecords())
@@ -3311,6 +3320,10 @@ void World::apply(Core& core, const Action& a) {
                              (r.cause == Cause::BindRefused || r.cause == Cause::HolderEnds);
         const bool revoked = r.cause == Cause::Revoked && !(e.kind == Event::Kind::Revoke && e.att == id);
         const bool parked = r.cause == Cause::OverflowGrowth && counters(core).parkUnwinds != parks;
+        // Gone with its stream's head, which waits for what other programs hold: it lost to nobody.
+        if (counters(core).othersWaits != slept && headBefore && r.job == std::get<0>(*headBefore) &&
+            std::get<1>(frameOf(core, pk(r.job, r.stream, r.pos))) == std::get<1>(*headBefore))
+          continue;
         if (!core.attemptDead(id) || !(refused || revoked || parked)) continue;
         if (lostTo != head) lostOut.clear();
         lostTo = head;
@@ -3746,6 +3759,18 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::EvictProduct:
       if (collectProducts(core, a.index)) memoryReturned();
       break;
+    case Action::Kind::OthersReturn:
+      others = 0;
+      moved(Device);
+      break;
+    case Action::Kind::AskAgain: {
+      Event e;
+      e.kind = Event::Kind::Tick;
+      e.ns = core.dueNs();
+      events.push_back(e);
+      moved(Device);  // a time passed in which the others could have given it back
+      break;
+    }
     case Action::Kind::EndQuiet:
     case Action::Kind::ExpireReserve: {
       Event e;
@@ -4650,6 +4675,9 @@ std::string World::checkFinal(const Core& core) const {
       case Failure::Impossible:  // its judgement's text and its attempts are judged where it fails (deviceFinality)
         if (!cfg.impossibleAllowed) return "progress: a job failed as impossible: " + core.failureText(j);
         break;
+      case Failure::OthersHold:
+        if (!cfg.othersBytes) return "progress: a job gave up waiting for memory that no other program held";
+        break;
       case Failure::DrainFailed:
         if (!cfg.drainFailAllowed) return "progress: a drain failed whose consumer releases";
         break;
@@ -5147,6 +5175,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& p : described) w.push_back(hk(p) ^ 0x10ad300000000000ull);
   w.push_back(residentUsed);
   w.push_back(foreignResident);
+  if (cfg.othersBytes) w.push_back(others);
   for (const Req q : triedBesideFree) R(q);
   for (Req c : queuedCopies) R(c);
   w.insert(w.end(), {errorCount, injected, idlePending, attributed});

@@ -307,6 +307,8 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // Where a frame of the job waits for memory that other programs hold (Config::othersForNs).
+  std::optional<Core::OthersWait> othersWait(JobId job) const;
   // How much of what a description makes for later (graph::Form::for_later) is there to go on from: how many products were made,
   // each from the one before, up to the last one that is stored and trusted; 0: none is. Of several such chains, the least.
   // `preset`, `registry`, `epoch`: its job's. For a source whose positions leave such products to the next one (frames() is 0):
@@ -565,7 +567,8 @@ class Engine {
   // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
   bool mayHost(const AttRt& a, Key key, bool permitted = false) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
-  void trimKept();                            // under eM_
+  void mayAsk(JobRt& j, std::size_t products);  // under eM_: sets the job's `asks`
+  void trimKept();                              // under eM_
 
   gpu::Device& dev_;
   EngineOptions options_;
@@ -595,6 +598,7 @@ class Engine {
   // last one, one of them takes no master's task but a submit. A pool of one keeps none back.
   std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
   std::uint32_t edits_ = 0;     // live edit jobs
+  std::uint64_t dueNs_ = 0;  // Core::dueNs after the last step; the scheduler's own
   std::chrono::steady_clock::time_point keptUntil_{};
   bool keptForEdits() const;
   bool masterMayRun() const;
@@ -643,10 +647,12 @@ class Engine {
     std::uint32_t before = 0;
   };
   std::multimap<Key, Want> wants_;  // the products each described position not yet committed can ask for
-  // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
-  // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
-  // shot: a second render of it would then publish every view.
+  // Products kept of late and who kept them, oldest first: as many as this, or twice what the live jobs' whole windows can
+  // ask for, whichever is more, so a product held across frames is found again when its next position asks. By what the
+  // windows can hold and not what is described at the time, or a film whose descriptions come late would draw more. Not as
+  // long as a shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
+  std::size_t windowAsks_ = 0;  // over the live jobs: positions described at once times JobRt::asks
   struct KeptBefore {
     Key key = 0;
     Where at;

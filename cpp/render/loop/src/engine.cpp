@@ -279,7 +279,7 @@ struct Engine::UnitTrack {
   // the engine (kept_), or the commit or DiscardHold takes them.
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
-  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
+  std::shared_ptr<const FoldedRows> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -287,9 +287,9 @@ struct Engine::UnitTrack {
 };
 
 namespace {
-// The hashes of a surface's rows, which the pass that wrote it left in this segment: a sum over two words for each cell.
+// The hashes and means of a surface's places, from the cells its writer left in this segment.
 // Null: not known, so its picture is taken as changed everywhere.
-std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
+std::shared_ptr<const FoldedRows> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
                                         const gpu::Recording& rec) {
   for (const graph::JudgedSegment& j : inst.units[unit].judged) {
     const graph::Work& w = inst.works[j.work];
@@ -297,7 +297,7 @@ std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32
     if (j.segment != segment || of == std::end(kRowCells)) continue;
     const auto cells = rec.readback(j.readbacks.at(0));  // none where the layer has a reason; a hook may not throw
     if (cells.size() < row_cells_bytes(*of, w.width, w.height)) return nullptr;
-    return std::make_shared<const RowHashes>(fold_row_cells(*of, cells, w.width, w.height));
+    return std::make_shared<const FoldedRows>(fold_row_cells(*of, cells, w.width, w.height));
   }
   return nullptr;
 }
@@ -425,6 +425,7 @@ struct Engine::JobRt {
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier job's sizes kept a frame of it from being made, or from its views
   KeptAsks keptAsks;  // under eM_
+  std::size_t asks = 0;  // under eM_: the most products that one of its positions can ask for
   // Under eM_, by the plan's hash: how many steps' views the composite holds at once in this shape of frame. It only
   // ever goes down.
   struct Views {
@@ -469,7 +470,7 @@ struct Engine::StreamRt {
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
   // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
   // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
-  std::map<std::uint32_t, std::shared_ptr<const RowHashes>> gave;  // ... and what its writer said of its rows: the attempt can go first
+  std::map<std::uint32_t, std::shared_ptr<const FoldedRows>> gave;  // ... and what its writer said of its rows: the attempt can go first
   // Under eM_: why a surface's frame was released without giving it. Its commit is refused with it.
   std::map<std::uint32_t, std::string> ungiven;
   std::mutex m;
@@ -1111,6 +1112,11 @@ std::string Engine::failureText(JobId job) {
   return core_.failureText(job);
 }
 
+std::optional<Core::OthersWait> Engine::othersWait(JobId job) const {
+  std::lock_guard l(coreM_);
+  return core_.othersWait(job);
+}
+
 std::optional<std::uint32_t> Engine::failedAt(JobId job) {
   std::lock_guard l(coreM_);
   const auto at = core_.failedAt(job);
@@ -1256,6 +1262,15 @@ void Engine::worked(const Effect& e, std::uint64_t ns) {
   }
 }
 
+namespace {
+// How many of the job's positions can be described at once.
+std::uint64_t framesAtOnce(const JobSpec& spec) {
+  std::uint64_t n = 0;
+  for (const StreamSpec& s : spec.streams) n += s.open ? spec.window : std::min(s.positions, spec.window);
+  return n;
+}
+}  // namespace
+
 bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const {
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
@@ -1265,10 +1280,8 @@ bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) con
   std::uint64_t room = c.frameLimit;
   if (spec.cls == Class::Master) room -= c.reserveForm == ReserveForm::Standing ? std::min(room, c.reserveBytes) : 0;
   else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
-  std::uint64_t most = 0;  // of its frames at once
-  for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
   const AtOnce all = enoughFrames(gpuNs, of);
-  const std::uint64_t n = std::min<std::uint64_t>(most, all.frames);
+  const std::uint64_t n = std::min<std::uint64_t>(framesAtOnce(spec), all.frames);
   room -= std::min(room, std::min<std::uint64_t>(all.packs, n) * of.packs.bytes);  // what makes products ahead of them holds less
   return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
 }
@@ -1834,10 +1847,17 @@ void Engine::schedulerLoop() {
     {
       std::unique_lock l(in.m);
       requireNonWorker("scheduler inbox");
-      in.cv.wait(l, [&] { return in.closed || !in.q.empty(); });
+      const auto comes = [&] { return in.closed || !in.q.empty(); };
+      if (!dueNs_) in.cv.wait(l, comes);
+      else in.cv.wait_until(l, start_ + std::chrono::nanoseconds(dueNs_), comes);
       if (in.closed) return;
-      e = std::move(in.q.front());
-      in.q.pop_front();
+      if (in.q.empty()) {
+        e.kind = Event::Kind::Tick;
+        e.ns = std::max(in.now(), dueNs_);
+      } else {
+        e = std::move(in.q.front());
+        in.q.pop_front();
+      }
       drained = in.q.empty();
       ++in.stepping;
     }
@@ -1855,6 +1875,7 @@ void Engine::schedulerLoop() {
       const std::size_t open = core_.openJobs();
       core_.step(e, out);
       jobOver = core_.openJobs() < open;
+      dueNs_ = core_.dueNs();
       held = core_.loadPaused();
       guard = held != was;
       if (jobOver && e.kind == Event::Kind::Finished) {  // an edit is over by no other event: nothing is made ahead of one
@@ -2089,8 +2110,14 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   return keep;
 }
 
+void Engine::mayAsk(JobRt& j, std::size_t products) {
+  const std::size_t frames = framesAtOnce(j.job.spec);
+  windowAsks_ += frames * products, windowAsks_ -= frames * j.asks;
+  j.asks = products;
+}
+
 void Engine::trimKept() {
-  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
+  while (keptBefore_.size() > std::max(kKeptBefore, 2 * windowAsks_)) {
     keptAt_.erase(keptBefore_.front().key);
     keptBefore_.pop_front();
   }
@@ -2231,7 +2258,7 @@ void Engine::reclaim() {
     }
     for (const JobId id : accepted_) {
       JobRt& j = *jobs_.at(id);
-      if (core_.jobDone(id)) j.ended = true;
+      if (!j.ended && core_.jobDone(id)) j.ended = true, mayAsk(j, 0), trimKept();
       ended |= j.ended;
       if (j.ended) continue;  // what it has left is the reaper's
       for (std::uint32_t local = 0; local < j.job.spec.streams.size(); ++local) {
@@ -2385,13 +2412,12 @@ void Engine::reapJob(JobId job) {
     for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
     std::swap(gone, j->job);
     while (!j->picks.empty()) dropWants(*j, {job, j->picks.begin()->first.first, j->picks.begin()->first.second});
-    trimKept();  // not at each commit: the described positions are few for a moment then, and the job goes on
     described.swap(j->described);
     j->current.clear();
     j->cancelled.clear();
     j->committed.clear();
   }
-  if (const Failure how = failure(job); how == Failure::Impossible || how == Failure::Instantiation) capacities_->forget(job);
+  if (const Failure how = failure(job); how == Failure::Impossible || how == Failure::OthersHold || how == Failure::Instantiation) capacities_->forget(job);
   for (StreamRt* s : streams) {
     {
       std::lock_guard l(s->m);
@@ -2869,6 +2895,7 @@ void Engine::execSched(const Effect& e) {
         // is read after pressure has evicted the store entries no live instance still holds.
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
                             dev_.derivedBudget().used(), dev_.residentBudget().used()};
+        r.room->card = o.systemHeap, r.room->others = o.systemOthers, r.room->used = o.systemUsed;
         // A release can already be visible under the device lock while its callback has not yet
         // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
@@ -3011,6 +3038,7 @@ void Engine::execPool(const Effect& e) {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
             for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k], chain[k], before[k]});
+            if (wants.size() > in.job->asks) mayAsk(*in.job, wants.size());
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             d.wants = wants;
             picks.ahead = std::move(ahead);
@@ -4258,7 +4286,7 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
 void Engine::doCommit(StreamRt& s, const Effect& e) {
   JobRt* j = nullptr;
   std::uint64_t frameKey = 0;
-  std::shared_ptr<const RowHashes> rows;
+  std::shared_ptr<const FoldedRows> rows;
   std::shared_ptr<JobSource> source;  // asked before the core hears of the commit, after which the job can go
   {
     std::lock_guard l(eM_);
@@ -4342,7 +4370,10 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
-    o.rows = std::move(rows);
+    if (rows) {
+      if (!rows->rows.empty()) o.rows = {rows, &rows->rows};
+      o.small = {rows, &rows->small};
+    }
     if (output) {
       struct Held final : OutputHold {
         const gpu::ReadbackHold* h;

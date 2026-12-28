@@ -13,6 +13,12 @@ namespace palladion::render::coverage2d {
 
 using LayerWords = std::vector<uint32_t>;  // of a part: a word a tile, and what those name (layer_layout.h)
 
+// A cell of a tile that has a value a cell (LAYER_FULL, LAYER_PAIRS), a byte a channel: `w`: the tile's words; `col` and
+// `row` count from the first of the border.
+uint32_t layer_cell(uint32_t word, const uint32_t* w, uint32_t col, uint32_t row);
+// The words that a tile names.
+uint32_t layer_tile_words(uint32_t word, const uint32_t* w);
+
 // Where a part shows anything: its tiles, by the layer's grid, and those drawn for them, one more beside each that is
 // cut off there.
 struct LayerPlace {

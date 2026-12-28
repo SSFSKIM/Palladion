@@ -13447,6 +13447,46 @@ TEST(FramePool, ItsBoundFollowsWhatTheSystemLetsTheProcessHold) {
     EXPECT_EQ(std::count(said.begin(), said.end(), '\n'), 2) << said;
 }
 
+// Another program holds what a range needs. Its refusal is no final one though nothing here could come back, and once that
+// program gives memory back the same request, which the gate held back till then, is made.
+TEST(Device, WhatAnotherProgramGivesBackOpensTheGate) {
+    DeviceOptions o;
+    o.budgets.resident = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    constexpr uint64_t kCard = 256 * MiB;
+    f.t->memoryBudget(1 * MiB, kCard);
+    f.t->capMemory(1 * MiB);
+    (void)f.d().reclaim();
+    EXPECT_EQ(f.d().outstanding().systemOthers, kCard - 1 * MiB);
+    Lineage of;
+    const auto ask = [&] {
+        auto r = f.d().allocate(f.d().residentBudget(), 8 * MiB, "r", of);
+        of = r->refused().lineage();
+        return r;
+    };
+    for (int k = 0; k < 3; ++k) {
+        const auto r = ask();
+        ASSERT_TRUE(r->refused().waits()) << k << ": " << r->refusal();
+        (void)f.d().reclaim();
+    }
+    f.t->capMemory(8 * MiB);
+    EXPECT_TRUE(ask()->refused().waits()) << "nothing told of it yet";
+    f.t->memoryBudget(1 * MiB + 4096, kCard);  // however little it is
+    (void)f.d().reclaim();
+    EXPECT_FALSE(ask()->refused());
+    // Nobody else's now: what is refused is refused for good.
+    f.t->memoryBudget(kCard, kCard);
+    (void)f.d().reclaim();
+    f.t->capMemory(1 * MiB);
+    of = {};
+    bool never = false;
+    for (int k = 0; k < 4 && !never; ++k) {  // what it kept of the last goes first
+        never = ask()->refused().never();
+        (void)f.d().reclaim();
+    }
+    EXPECT_TRUE(never);
+}
+
 // A range replaced every frame, as an animated mesh is: its memory comes back to it, with no allocation and no free
 // after the first two, in a budget with room for no more than its two memories too; and it is charged what it asked for.
 TEST(Device, ARangeReplacedEveryFrameKeepsItsTwoMemories) {
