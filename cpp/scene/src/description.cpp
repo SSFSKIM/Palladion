@@ -71,7 +71,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
   const auto largest = [&](double x) { r.reach = std::isfinite(x) ? std::max(r.reach, std::fabs(x)) : HUGE_VAL; };
   for (const Draw3& d : r.draws) {
     r.opaque += !d.translucent;
-    r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
+    r.places = std::max(r.places, std::uint32_t(d.model.size()));
     if (d.shader) r.steps = std::max(r.steps, std::uint32_t(d.shader->moments()));
     if (d.cut_shader) r.steps = std::max(r.steps, std::uint32_t(d.cut_shader->moments()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
@@ -79,12 +79,12 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.layers |= d.layers != nullptr;
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
-    if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
+    if (d.copied) r.copied = true, r.places = std::max({r.places, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Shape) {
-      r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
+      r.sampled = true, r.places = std::max(r.places, std::uint32_t(d.shape->at.size()));
     } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
-      r.steps = std::max(r.steps, d.kernel.steps());
+      r.places = std::max(r.places, d.kernel.steps());
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
       r.meshes.push_back(d.mesh);
     }
@@ -94,6 +94,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
       for (const double x : p.at) largest(x);
     }
   }
+  r.steps = std::max(r.steps, r.places);
   std::sort(r.meshes.begin(), r.meshes.end());
   r.meshes.erase(std::unique(r.meshes.begin(), r.meshes.end()), r.meshes.end());
   r.hash = run3_hash(r.leaves.leaves);
@@ -317,11 +318,12 @@ bool shape_changes(const Draw3& d) {
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 bool paint_changes(const Draw3& d) { return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1); }
 
-std::size_t moving_steps(const FrameDescription& d) {
+// `paint`: with their shaders' numbers.
+static std::size_t steps_of(const FrameDescription& d, bool paint) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
     for (const Scene3::Placed& p : d.scene3->runs) {
-      n = std::max<std::size_t>(n, p.run->steps);
+      n = std::max<std::size_t>(n, paint ? p.run->steps : p.run->places);
       if (!p.run->cut) continue;
       for (const Draw3& w : p.run->draws)
         for (const std::uint32_t c : w.cut_by) n = std::max(n, d.scene3->cutters.at(c).place.size());
@@ -329,7 +331,7 @@ std::size_t moving_steps(const FrameDescription& d) {
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
     for (const Density& a : d.scene3->densities) {
       n = std::max(n, a.pose.size());
-      if (a.shader) n = std::max(n, a.shader->moments());
+      if (a.shader && paint) n = std::max(n, a.shader->moments());
     }
     for (const Lines& l : d.scene3->lines) {
       n = std::max({n, l.pose.size(), l.part.size(), l.places ? std::size_t(l.places->steps) : 1});
@@ -338,6 +340,9 @@ std::size_t moving_steps(const FrameDescription& d) {
   }
   return n;
 }
+
+std::size_t moving_steps(const FrameDescription& d) { return steps_of(d, true); }
+std::size_t placing_steps(const FrameDescription& d) { return steps_of(d, false); }
 
 std::size_t scene3_steps(const FrameDescription& d) {
   return std::max(moving_steps(d), d.scene3 ? light_steps(*d.scene3).value_or(1) : 1);
@@ -462,7 +467,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   close_run();
   if (!scene3_->runs.empty() || !scene3_->densities.empty() || !scene3_->lines.empty()) scene3_->origin = origin_;
   if (scene3_->runs.empty()) scene3_->cutters.clear();
-  if (scene3_->develops()) scene3_->air_look = view_->look;
+  if (scene3_->develops()) scene3_->air_look = view_->look, scene3_->air_exposure = finish_ ? finish_->exposure : 1;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);
@@ -1013,6 +1018,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
     if (t.runs.empty() && t.densities.empty() && t.lines.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
     if (t.air_look != (t.develops() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
+    if (t.air_exposure != (t.develops() && d.finish ? d.finish->exposure : 1)) in.fail("tier1.air_exposure", "is not the finish's");
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";

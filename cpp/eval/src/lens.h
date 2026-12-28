@@ -62,5 +62,12 @@ inline std::array<double, 3> counted_from(const Mat4& camera, double nearest) {
   for (double& x : out) x = cell * std::nearbyint(x / cell) + 0.0;  // no negative zero
   return out;
 }
+/// The same of a scene's camera. `several`: other cameras see the same things in the same frame (SceneEvaluator::Impl::
+/// seen_by_several). Then the cells of a Perspective camera are 16 times as large, so that all the cameras in a room count from
+/// one place, and one structure for rays serves them all. What stands right before the lens is off by at most 1 / 16 of a pixel,
+/// and what is ten times as far by 1 / 160. An Orthographic one keeps its cells: all of its picture is as near as the nearest.
+inline std::array<double, 3> counted_from(const Mat4& camera, schema::Projection projection, double nearest, bool several) {
+  return counted_from(camera, several && projection == schema::Projection::Perspective ? 16 * nearest : nearest);
+}
 
 }  // namespace palladion::eval

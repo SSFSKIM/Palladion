@@ -24,12 +24,21 @@ RigProgram read_rig(const schema::RigProgram& from, std::string& problem);
 struct RigPrep {
   RigProgram program;
   std::vector<std::uint32_t> told;        // Rig.inputs
-  std::shared_ptr<const Program> values;  // an output for each of them
-  std::shared_ptr<const RowTables> rows;  // where one of those is a row's of a table
+  /// What some of those are told, worked out together: those that go by the same of what else the scene has worked out. A gaze goes by
+  /// where the head is, which goes by most of the others: told all at once, they would be worked out anew at every such reading.
+  struct Told {
+    std::shared_ptr<const Program> values;  // an output for each of `of`
+    std::vector<std::uint32_t> of;          // places in `told`
+    std::vector<std::uint32_t> reads;       // what `values` read, of Composition.reads
+    std::shared_ptr<const RowTables> rows;  // where one of those is a row's of a table
+    bool timed = false;
+  };
+  std::vector<Told> values;
   std::vector<std::uint32_t> outputs;     // the places that RigNumber reads name
   std::uint32_t rest = ~0u;               // Rig.rest, by its place in `told`; ~0: none
   bool timed = false;                     // the inputs go with time, themselves or by what they read
   std::uint64_t id = 0;                   // of this one alone, while the program runs
+  std::shared_ptr<const void> here = std::make_shared<char>();  // gone with it, so that what threads keep of it goes too
 };
 
 /// What a skin takes of its rig, and what it takes of the skin (resources.fbs RigPart, SkinData).
