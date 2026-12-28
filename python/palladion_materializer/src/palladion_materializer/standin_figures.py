@@ -439,7 +439,7 @@ def _look(b: Body, bone: str, at: Vec, r: float, out: float) -> None:
         b.spots[f"{side} eye"] = _add(middle, way, r)
 
 
-def four_legged(wings: int = 0) -> Body:
+def four_legged(wings: int = 0, *, lands: bool = True) -> Body:
     b = Body({"hips": (None, (0.0, 0.36, 0.700)), "spine 1": ("hips", (0.0, 0.19, 0.715)), "spine 2": ("spine 1", (0.0, 0.01, 0.715)), "spine 3": ("spine 2", (0.0, -0.17, 0.710)), "neck 1": ("spine 3", (0.0, -0.30, 0.750)),
               "neck 2": ("neck 1", (0.0, -0.385, 0.835)), "head": ("neck 2", (0.0, -0.455, 0.915)), "snout 1": ("head", (0.0, -0.560, 0.890)), "tail 1": ("hips", (0.0, 0.440, 0.735)), "tail 2": ("tail 1", (0.0, 0.525, 0.660)),
               "tail 3": ("tail 2", (0.0, 0.600, 0.565))})
@@ -456,8 +456,9 @@ def four_legged(wings: int = 0) -> Body:
         b.bones[f"{side} ear 1"] = ("head", root)
         b.spots[f"{side} ear's end"] = _add(root, (x * 0.30, 0.02, 1.0), 0.058)
         b.tube([(_add(root, (x * 0.30, 0.02, 1.0), v), (0.026 * w, 0.0, 0.0), (0.0, -0.011 * w, 0.0)) for v, w in ((-0.030, 0.1), (-0.020, 0.8), (0.004, 1.0), (0.030, 0.8), (0.050, 0.4), (0.058, 0.05))], [("head", 0), (f"{side} ear 1", 0.02)], around=12, step=0.01)
-    _legs(b, "front leg", [(0.105, -0.235, 0.610), (0.112, -0.165, 0.420), (0.112, -0.205, 0.210), (0.112, -0.215, 0.050)], (0.070, 0.047, 0.034, 0.030), "spine 3", (0.085, 0.030, 0.042))
-    _legs(b, "hind leg", [(0.098, 0.350, 0.620), (0.110, 0.270, 0.415), (0.108, 0.390, 0.215), (0.108, 0.360, 0.050)], (0.088, 0.058, 0.034, 0.030), "hips", (0.085, 0.032, 0.042))
+    if lands:
+        _legs(b, "front leg", [(0.105, -0.235, 0.610), (0.112, -0.165, 0.420), (0.112, -0.205, 0.210), (0.112, -0.215, 0.050)], (0.070, 0.047, 0.034, 0.030), "spine 3", (0.085, 0.030, 0.042))
+        _legs(b, "hind leg", [(0.098, 0.350, 0.620), (0.110, 0.270, 0.415), (0.108, 0.390, 0.215), (0.108, 0.360, 0.050)], (0.088, 0.058, 0.034, 0.030), "hips", (0.085, 0.032, 0.042))
     if wings:
         _wings(b, "spine 3", (0.105, -0.200, 0.780), 1.20, 0.50)
     _look(b, "head", (0.050, -0.545, 0.948), 0.0155, 0.65)
@@ -488,7 +489,7 @@ def _wings(b: Body, above: str, root: Vec, span: float, chord: float) -> None:
         b.spots[f"{side} wing's tip"] = at(tip, lead(1.0))
 
 
-def bird(wings: int = 0) -> Body:
+def bird(wings: int = 0, *, lands: bool = True) -> Body:
     b = Body({"hips": (None, (0.0, 0.050, 0.520)), "spine 1": ("hips", (0.0, -0.060, 0.565)), "neck 1": ("spine 1", (0.0, -0.140, 0.655)), "neck 2": ("neck 1", (0.0, -0.165, 0.755)), "head": ("neck 2", (0.0, -0.165, 0.880)),
               "snout 1": ("head", (0.0, -0.225, 0.890)), "tail 1": ("hips", (0.0, 0.200, 0.485))})
     b.tube(_bent([((0.0, 0.215, 0.480), 0.055, 0.045), ((0.0, 0.140, 0.505), 0.105, 0.095), ((0.0, 0.040, 0.530), 0.135, 0.130), ((0.0, -0.060, 0.565), 0.125, 0.128), ((0.0, -0.125, 0.615), 0.090, 0.095), ((0.0, -0.155, 0.685), 0.055, 0.060), ((0.0, -0.165, 0.770), 0.042, 0.045), ((0.0, -0.165, 0.860), 0.040, 0.044)]),
@@ -501,13 +502,14 @@ def bird(wings: int = 0) -> Body:
     for side, x in SIDES if not wings else ():  # shut, and part of the trunk, as a generated bird's are
         b.tube([((x * w, y, z), (x * 0.026 * r, 0.0, 0.0), (0.0, 0.35 * 0.080 * r, 0.94 * 0.080 * r)) for y, z, w, r in ((-0.140, 0.590, 0.080, 0.05), (-0.125, 0.585, 0.098, 0.75), (-0.060, 0.575, 0.122, 1.05), (0.040, 0.548, 0.130, 1.05), (0.140, 0.510, 0.105, 0.80), (0.240, 0.470, 0.066, 0.42), (0.290, 0.452, 0.050, 0.05))],
                [("spine 1", 0), ("hips", 0.14)], of="lids", around=16, step=0.025)
-    _legs(b, "leg", [(0.070, 0.035, 0.425), (0.074, 0.075, 0.215), (0.074, 0.020, 0.030)], (0.050, 0.017, 0.013), "hips", (0.100, 0.045, 0.036))
+    if lands:
+        _legs(b, "leg", [(0.070, 0.035, 0.425), (0.074, 0.075, 0.215), (0.074, 0.020, 0.030)], (0.050, 0.017, 0.013), "hips", (0.100, 0.045, 0.036))
     _look(b, "head", (0.043, -0.192, 0.932), 0.0150, 1.0)
     b.spots |= {"beak's tip": (0.0, -0.400, 0.884), "forehead": (0.0, -0.175, 0.988), "chest": (0.0, -0.185, 0.590), "back": (0.0, 0.040, 0.660), "belly": (0.0, 0.040, 0.400), "tail's end": (0.0, 0.400, 0.421)}
     return b
 
 
-def songbird(wings: int = 0) -> Body:
+def songbird(wings: int = 0, *, lands: bool = True) -> Body:
     """A bird on short legs, whose head sits on its shoulders: a sparrow, a robin, an owl; or a bat."""
     b = Body({"hips": (None, (0.0, 0.100, 0.420)), "spine 1": ("hips", (0.0, -0.080, 0.520)), "neck 1": ("spine 1", (0.0, -0.170, 0.670)), "head": ("neck 1", (0.0, -0.200, 0.780)),
               "snout 1": ("head", (0.0, -0.330, 0.810)), "tail 1": ("hips", (0.0, 0.300, 0.330))})
@@ -521,7 +523,8 @@ def songbird(wings: int = 0) -> Body:
     for side, x in SIDES if not wings else ():
         b.tube([((x * w, y, z), (x * 0.030 * r, 0.0, 0.0), (0.0, 0.50 * 0.130 * r, 0.86 * 0.130 * r)) for y, z, w, r in ((-0.200, 0.620, 0.160, 0.05), (-0.180, 0.610, 0.180, 0.70), (-0.080, 0.555, 0.215, 1.05), (0.060, 0.480, 0.212, 1.05), (0.200, 0.405, 0.165, 0.75), (0.330, 0.335, 0.095, 0.40), (0.400, 0.300, 0.060, 0.05))],
                [("spine 1", 0), ("hips", 0.18)], of="lids", around=16, step=0.03)
-    _legs(b, "leg", [(0.095, 0.050, 0.290), (0.100, 0.115, 0.165), (0.100, 0.030, 0.035)], (0.070, 0.022, 0.017), "hips", (0.150, 0.075, 0.045))
+    if lands:
+        _legs(b, "leg", [(0.095, 0.050, 0.290), (0.100, 0.115, 0.165), (0.100, 0.030, 0.035)], (0.070, 0.022, 0.017), "hips", (0.150, 0.075, 0.045))
     _look(b, "head", (0.096, -0.235, 0.880), 0.0270, 1.1)
     b.spots |= {"beak's tip": (0.0, -0.460, 0.801), "forehead": (0.0, -0.230, 0.985), "chest": (0.0, -0.310, 0.560), "back": (0.0, 0.060, 0.660), "belly": (0.0, 0.020, 0.230), "tail's end": (0.0, 0.700, 0.135)}
     return b
@@ -593,7 +596,7 @@ def _standing(form: Mapping[str, Any]) -> Body:
         if kind != "person":
             _still_face(b)
     else:
-        b = CREATURES[kind](form["wings"]) if form.get("wings") else CREATURES[kind]()
+        b = CREATURES[kind](form["wings"], lands=form.get("lands", True)) if form.get("wings") else CREATURES[kind]()
     points = [p for s in b.skins.values() for p in s.points]
     low, top = ([f(p[k] for p in points) for k in range(3)] for f in (min, max))
     b.spots["ground"] = (0.0, 0.0, low[2])

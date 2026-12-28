@@ -347,7 +347,7 @@ def _parser(strict: bool) -> _Parser:
                         "(every; the cleanest and slowest)")
     p.add_argument("--light", type=_light, default=None, metavar="{full,quick,all,all:CODES}",
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
-                        "light's mean at their place, for looks while working (default: full). all: 3D with all of its light, "
+                        "light's mean at their place, and planes that meet out of focus do so less finely, for looks while working (default: full). all: 3D with all of its light, "
                         "every way of it from thing to thing followed, until a picture is off by no more than CODES of 255 "
                         "(2 where none are given); seconds to minutes for each frame, of a video too, on Linux with a GPU that "
                         "traces rays")
