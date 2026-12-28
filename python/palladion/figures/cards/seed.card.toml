@@ -1,3 +1,9 @@
+# The figure that this card goes with is a changed copy of "Seed-san", version 1, (c) VirtualCast, Inc.,
+# https://github.com/vrm-c/vrm-specification/tree/master/samples/Seed-san . Licensed under the VRM Public License 1.0
+# (https://vrm.dev/licenses/1.0/), as it is and without warranties (section 4 of the licence). Whoever shows it in a film names it.
+# Changed: converted from the maker's VRM file into Palladion's own files; its cartoon shading and its springs are replaced by
+# Palladion's look and by this card. The maker's licence settings go with the copy, word for word, as "licence" in seed.rig.json,
+# and they are the terms on which this copy is passed on: redistribution and changed copies allowed, credit required.
 # Seed-san, by VirtualCast, Inc., VRM public licence 1.0 (vrm.dev/licenses/1.0), changed and passed on with credit. Drafted by
 # `palladion.figures.vrm` and set by looking at its sheets. The face is drawn: its keys are whole eyes and mouths, and few of them.
 sides = ["left", "right"]
@@ -80,11 +86,11 @@ eyeLookOutLeft = ["key:look_left .5"]             # one key moves both eyes, and
 eyeLookOutRight = ["key:look_right .5"]
 eyeLookInLeft = ["key:look_right .5"]
 eyeLookInRight = ["key:look_left .5"]
-browDown = ["key:eye_brow_down_* 1"]
+browDown = ["key:eye_brow_down_* 1.6"]
 browOuterUp = ["key:eye_brow_up_* .6"]
-browInnerLift = ["key:eye_brow_up_* .4"]
+browInnerLift = ["key:eye_brow_up_* .8"]
 mouthSmile = ["key:lip_up 1"]
-mouthFrown = ["key:lip_down .9"]
+mouthFrown = ["key:lip_down 2"]                  # drawn for a face that is seen near: once isn't read from a few steps away
 mouthStretch = ["key:mouth_wide .8"]
 mouthNarrow = ["key:mouth_short .5"]
 cheekPuff = ["key:cheek_pop 1"]
