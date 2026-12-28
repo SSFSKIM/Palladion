@@ -203,6 +203,8 @@ struct Casters {
   static bool blocks(const scene::Draw3&);
   /// Whether it stands there to be seen, in a mirror as by the eye, whether or not it throws a shadow.
   static bool shows(const scene::Draw3&);
+  /// The things that are seen, by draw, where they aren't the very ones that block: a mirror then asks a scene of rays of its own.
+  static std::optional<std::vector<std::uint8_t>> seen_apart(const scene::Scene3&);
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);

@@ -584,12 +584,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.all = of({});
   if (!out.all) return out;
   // Whoever looks into a mirror sees a thing whether or not it throws a shadow: a backdrop that lets the sun by, a sky painted on a ball.
-  std::vector<std::uint8_t> seen(d->scene3->draw_count);
-  bool more = false;
-  d->scene3->each_draw([&](U i, const scene::Draw3& w) {
-    seen[i] = rays::Casters::shows(w), more = more || (seen[i] && !rays::Casters::blocks(w));
-  });
-  if (more) out.seen = rays::Casters::of(d, steps, kMoments, {.seen = true, .only = seen, .bytes = bytes});
+  if (const auto seen = rays::Casters::seen_apart(*d->scene3)) out.seen = rays::Casters::of(d, steps, kMoments, {.seen = true, .only = *seen, .bytes = bytes});
   std::vector<std::uint8_t> moving(a.still.size());
   for (std::size_t i = 0; i < moving.size(); ++i) {
     moving[i] = !a.still[i];

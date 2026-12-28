@@ -119,6 +119,9 @@ TEST(Casters, WhatThrowsNoShadowIsSeenBesideTheSameStructures) {
   for (const Casters::Node& n : blocks->nodes) EXPECT_TRUE(std::ranges::any_of(all->nodes, [&](const Casters::Node& o) { return o.hash == n.hash; }));
   EXPECT_FALSE(Casters::blocks(draws[1]));
   EXPECT_TRUE(Casters::shows(draws[1]));
+  EXPECT_EQ(Casters::seen_apart(*d->scene3), (std::vector<std::uint8_t>{1, 1, 1, 1}));
+  draws[1].casts_shadows = true;
+  EXPECT_FALSE(Casters::seen_apart(*frame(draws)->scene3)) << "what is seen is what blocks: one scene of rays serves both";
 }
 
 TEST(Casters, GroupsAreCutWhereTheirMeshesSay) {

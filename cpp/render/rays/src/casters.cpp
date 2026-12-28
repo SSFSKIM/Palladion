@@ -206,6 +206,12 @@ scene::Pose Places::at(std::uint32_t moment) const {
 
 bool Casters::shows(const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::SceneReferred && !(d.translucent && d.material.base_color[3] < kFaint); }
 bool Casters::blocks(const scene::Draw3& d) { return shows(d) && d.casts_shadows; }
+std::optional<std::vector<std::uint8_t>> Casters::seen_apart(const scene::Scene3& s) {
+  std::vector<std::uint8_t> seen(s.draw_count);
+  bool apart = false;
+  s.each_draw([&](std::uint32_t i, const scene::Draw3& d) { seen[i] = shows(d), apart = apart || bool(seen[i]) != blocks(d); });
+  return apart ? std::optional(std::move(seen)) : std::nullopt;
+}
 
 std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps,
                                            std::uint32_t moments, const Choice& choice) {
