@@ -114,16 +114,18 @@ static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', 
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
 // and what arrives are the front's.
-Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u - glass) * uint64_t(sizeof(Lit))); }
+// Back by a constant and then forward by the class: Metal's compiler gets a step back by a value wrong (coverage2d_view.slang's viewAt).
+Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u * sizeof(Lit))) + glass; }
 uint sharesPlace(Lit* lit, uint lamp) { return lamp < 8u ? lampPlace(lit->shares.where[lamp >> 2], lamp) : 0u; }
 LampShareAt sharesOf(Lit* lit, uint place) { return shareOf(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place); }
 // Of what a surface `at` of pixel `p` scatters (x) and mirrors (y) of a lamp's light how much arrives; 1 of one that does not cast.
 bool castsShares(Lit* lit, uint lamp) { return (lit->kinds & kManyLit) != 0u || sharesPlace(lit, lamp) != 0u; }
+float2 knownShare(ManyKnown known, Surface at, uint lamp) { return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0; }
+float2 manyShareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+    return knownShare(manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at), lampBit(lamp)), at, lamp);
+}
 float2 shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
-    if ((lit->kinds & kManyLit) != 0u) {
-        const ManyKnown known = manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at));
-        return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0;
-    }
+    if ((lit->kinds & kManyLit) != 0u) return manyShareAt(lit, lamp, p, at);
     const uint place = sharesPlace(lit, lamp);
     return place == 0u || !at.lit ? 1.0 : sharesOf(lit, place).at(p, at);
 }

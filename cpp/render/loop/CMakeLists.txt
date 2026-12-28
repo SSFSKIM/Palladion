@@ -139,7 +139,7 @@ pld_test(pld_loop_trace_test SOURCES tests/trace_test.cpp
 target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests" src)
 target_compile_options(pld_loop_trace_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_trace_test PROPERTIES TIMEOUT 300)
-pld_test_memory(pld_loop_trace_test 5 4)
+pld_test_memory(pld_loop_trace_test 5 1)
 
 # The resident store's client interface (the plan's "Residency and opened packages"): a header only, so that a producer
 # (view3d's mesh residency) includes it without linking the loop. It links only the layer, the graph and the IR.
@@ -238,6 +238,7 @@ pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp tests/output
        pld_gpu_testkit LABELS gpu)
 target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)
+pld_pushes_test(pld_loop_output)
 # These open their device with validation, and Metal reads its switches when the process starts.
 set(_pld_loop_metal_validation "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 if(APPLE)
@@ -254,6 +255,7 @@ target_compile_options(pld_loop_finish_test PRIVATE ${_pld_loop_prefix_map})
 pld_test(pld_loop_finish_gpu_test SOURCES tests/finish_gpu_test.cpp DEPS ${_pld_loop_finish_deps} LABELS gpu)
 target_compile_options(pld_loop_finish_gpu_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_finish_gpu_test PROPERTIES TIMEOUT 900)
+pld_pushes_test(pld_loop_finish)
 if(APPLE)
   set_tests_properties(pld_loop_finish_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
 endif()
