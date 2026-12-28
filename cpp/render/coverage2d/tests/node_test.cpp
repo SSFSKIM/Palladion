@@ -724,6 +724,58 @@ TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
   EXPECT_TRUE(std::ranges::all_of(names, [&](const LayerName& n) { return store->begun(n).empty(); }));
 }
 
+// What paints a card that changes with the camera goes with the frame where it is new, and lies in resident memory once where it stands, in one set for all the shutter's steps.
+TEST(CoverageNode, CardsReadThePicturesThatStandFromResidentMemory) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  view3d::TestStore residents(*dev);
+  const auto spot = scene::make_picture_content({square(200, {1, 0, 0, 1, 0, 0}, {1, .5f, .2f, 1}, 0)});
+  const auto painted = [&](double soft) {
+    scene::Draw2 d = square(1500, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 0);
+    scene::paint_with(d, scene::make_soft_picture(spot, {soft, soft}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
+    return scene::make_picture_content({d});
+  };
+  const auto& resources = coverage2d::testing::scene_images;
+  // A picture that stands and one that is another in each frame, both from an eye that moves.
+  const auto step = [&](double soft, double at) {
+    std::vector<DrawnCard> cards;
+    std::vector<DrawnCards::Input> laid;
+    for (const double s : {9., soft}) {
+      DrawnCard c;
+      c.content = painted(s), c.to = {.1, 0, 0, -.1, 160 + at, 90};
+      c.place = drawn_place({-1500, -1500, 1500, 1500}, c.to, 320, 180);
+      laid.push_back(DrawnCards::lay(c, resources)), cards.push_back(std::move(c));
+      EXPECT_TRUE(laid.back().upload) << laid.back().upload.refusal;
+    }
+    return std::make_shared<const DrawnCards>(std::move(cards), std::move(laid));
+  };
+  PictureHistory history;
+  for (int frame = 0; frame < 3; ++frame) {
+    std::vector<std::shared_ptr<const DrawnCards>> steps{step(5 + frame, frame), step(5 + frame, frame + .5)};
+    const auto before = steps;
+    DrawnCards::keep(steps, {residents, history, 320, 180, resources});
+    ASSERT_TRUE(steps[0]->residents());
+    EXPECT_EQ(steps[0]->residents(), steps[1]->residents());
+    for (size_t i = 0; i < steps.size(); ++i) {
+      ASSERT_EQ(steps[i]->makers().size(), before[i]->makers().size());
+      for (size_t m = 0; m < steps[i]->makers().size(); ++m) EXPECT_EQ(steps[i]->makers()[m].hash, before[i]->makers()[m].hash);  // the same pixels
+      for (size_t k = 0; k < 2; ++k) {
+        const PaintTable& t = steps[i]->laid()[k].upload.paints;
+        ASSERT_FALSE(t.sources.empty());
+        const bool stands = !frame || !k;
+        for (const auto& s : t.sources) EXPECT_EQ(s.resident.has_value(), stands) << frame << " " << i << " " << k;
+        EXPECT_EQ(t.own_words == 0, stands);
+        EXPECT_GT(before[i]->laid()[k].upload.paints.own_words, 0u);
+      }
+    }
+  }
+  // Without room they go with the frame.
+  std::vector<std::shared_ptr<const DrawnCards>> steps{step(9, 0)};
+  PictureHistory fresh;
+  DrawnCards::keep(steps, {residents, fresh, 320, 180, resources, 16});
+  EXPECT_FALSE(steps[0]->residents());
+  EXPECT_GT(steps[0]->laid()[0].upload.paints.own_words, 0u);
+}
+
 TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   coverage2d::testing::KeptScenes make(7);
   const std::array contents{make.content(400, 3, true, false), make.content(60, 3, true, false)};

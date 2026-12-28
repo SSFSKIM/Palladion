@@ -271,7 +271,7 @@ class FrameMaker final {
   std::shared_ptr<MeshSpreads> spreads_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
-  std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::PictureHistory> pictures_, card_pictures_;  // of the overlay, and of the cards that change
   std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 

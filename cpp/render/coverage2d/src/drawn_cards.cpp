@@ -8,6 +8,8 @@
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "node_parts.h"
+#include "resident_pictures.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/tier0/strips.h"
 
@@ -134,6 +136,33 @@ DrawnCards::DrawnCards(std::vector<DrawnCard> cards, std::vector<Input> laid) : 
     for (const auto& row : c.rows) put(row.content->hash), put(row.place);  // the names hold the map and what of it a strip has
   }
   for (size_t m = 0; m < named.size(); ++m) makers_[m].hash = ir::blake3({named[m].data(), named[m].size()});
+}
+
+void DrawnCards::keep(std::span<std::shared_ptr<const DrawnCards>> of, const KeepPictures& with) {
+  std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
+  std::vector<PaintsWith> all, standing;
+  for (uint32_t step = 0; step < of.size(); ++step)
+    for (uint32_t i = 0; i < of[step]->laid_.size(); ++i) {
+      const Input& in = of[step]->laid_[i];
+      const auto look = [&](uint32_t row, const bin::Upload& u) {
+        for (uint32_t k = 0; const auto& s : u.paints.sources) names.push_back({{step, i, row, k++}, s.of->name}), all.push_back({s.of});
+      };
+      look(0, in.upload);
+      for (uint32_t row = 0; row < in.rows.size(); ++row) look(row + 1, in.rows[row]);
+    }
+  const auto stands = with.history.standing(names);
+  for (size_t i = 0; i < all.size(); ++i)
+    if (stands[i]) standing.push_back(all[i]);
+  const auto lie = keep_pictures(with.store, standing, with.room);
+  if (!lie.set) return;
+  for (auto& cards : of) {
+    auto out = std::make_shared<DrawnCards>(*cards);
+    for (Input& in : out->laid_) {
+      in.upload.paints.reside(lie.places);
+      for (auto& row : in.rows) row.paints.reside(lie.places);
+    }
+    out->residents_ = lie.set, cards = std::move(out);
+  }
 }
 
 void register_cards2d(graph::Registry& r, const Options& options) {
