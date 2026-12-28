@@ -48,7 +48,7 @@
 #include "palladion/ir/schema.h"
 #include "palladion/scene/frame_block.h"
 
-namespace palladion::eval { struct RowWork; }
+namespace palladion::eval { struct RowWork; class GridField; }
 
 namespace palladion::scene {
 
@@ -456,6 +456,10 @@ struct FieldSample {
   std::uint8_t width = 1;     // numbers to a place, 1 to 4
   std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
   std::uint32_t across = 1;   // GridTexture's
+  // A curved sample names the shared, bounded cache, never a moment's large array. The frame pins the package.
+  std::shared_ptr<const eval::GridField> curve;
+  std::uint32_t column = 0, moment = 0, plane = 0;  // texture within the curved column, or kPair for a 2D flow
+  static constexpr std::uint32_t kPair = 0xfffffffeu;
 };
 struct ShaderCall;
 /// A column of a SampledField that a shader makes (ColumnSource.Made): the texture of `maker`, each number held from its
@@ -472,7 +476,8 @@ inline constexpr std::uint32_t kFieldTextures = 4;
 /// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
 /// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread), then whether its
 /// textures have smaller copies beside the numbers.
-enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */, kFieldCopied = 1 << 11 };
+enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */, kFieldCopied = 1 << 11,
+                               kFieldCurve = 1 << 12, kOtherCurve = 1 << 13, kFlowPair = 1 << 14 };
 /// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
 /// the way from the first sample to the second, the seconds between them, and FieldSample::across.
 constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }

@@ -32,13 +32,17 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
   };
   const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
   std::map<std::uint32_t, std::shared_ptr<const FieldPrep>> fields;
+  std::map<std::uint32_t, std::shared_ptr<const eval::GridField>> grids;
+  for (const auto& [index, reading] : e.graph.fields) grids.emplace(comp.column_reads()->Get(index)->table(), reading->field);
   const auto field_of = [&](std::uint32_t node) {
     auto& at = fields[node];
     if (at) return at;
     const S::SampledField& f = *comp.nodes()->Get(node)->kind_as_SampledField();
     auto p = std::make_shared<FieldPrep>();
     p->node = node;
-    p->rows = std::make_shared<const eval::RowTable>(f, eval::PackageResources{[&e](std::uint32_t r) { return e.container->resource(r); }, std::uint32_t(e.container->resources.size())});
+    if (const auto it = grids.find(node); it != grids.end()) p->grid = it->second;
+    else p->grid = std::make_shared<const eval::GridField>(f, eval::PackageResources{[&e](std::uint32_t r) { return e.container->resource(r); }, std::uint32_t(e.container->resources.size())});
+    p->rows = std::shared_ptr<const eval::RowTable>(p->grid, &p->grid->rows());
     for (const auto part : {0, 1, 2})
       for (const S::FieldAxis* a : *f.axes()) p->axes.push_back(part == 0 ? a->count() : std::bit_cast<std::uint32_t>(float(part == 1 ? a->first() : a->step())));
     for (std::uint32_t a = 0; a < f.axes()->size(); ++a) p->past |= std::uint32_t(f.axes()->Get(a)->past()) << (kFieldPast + 2 * a);
@@ -149,20 +153,29 @@ std::array<std::uint32_t, 3> ShaderPlan::words(std::uint32_t node, std::uint32_t
   return {at, 0, 0};
 }
 
-std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::uint32_t k) const {
+std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::uint32_t k, std::uint32_t plane) const {
   if (!rows->sampled(column)) k = 0;
   {
     const std::lock_guard hold(kept->lock);
-    if (const auto at = kept->samples.find({column, k}); at != kept->samples.end()) return at->second;
+    if (const auto at = kept->samples.find({column, k, plane}); at != kept->samples.end()) return at->second;
   }
   auto s = std::make_shared<FieldSample>(shape);
   const eval::RowTable::Part part = rows->part(column, k);
   s->resource = resources[part.resource], s->first = part.first;
   s->bits = part.width == eval::RowTable::Width::Half ? 16 : part.width == eval::RowTable::Width::Single ? 32 : 64;
   s->width = columns[column].width;
+  if (plane != eval::kNone) {
+    s->curve = grid, s->column = column, s->moment = k, s->plane = plane;
+    s->bits = 32, s->width = 4;
+    if (plane == FieldSample::kPair) {
+      s->count[0] *= 2;
+      if (s->count[0] > eval::GridTexture::kMost || s->count[1] > eval::GridTexture::kMost)
+        s->count[0] *= s->count[1], s->count[1] = 1;
+    }
+  }
   s->hash = field_sample_hash(*s, part.hash);
   const std::lock_guard hold(kept->lock);
-  return kept->samples.emplace(std::pair(column, k), std::move(s)).first->second;
+  return kept->samples.emplace(std::array{column, k, plane}, std::move(s)).first->second;
 }
 
 namespace {
@@ -252,17 +265,26 @@ struct Calls {
       for (std::uint32_t k = 0; k < kFieldTextures; ++k) c.textures[g.first + k].field = made;
       return finite;
     }
-    const auto now = f.sample(g.column, m.k);
+    // Field1/2.reading is the scalar view. sample and at still read the original value in channel zero.
+    const bool scalar = column.width == 1 && f.grid->axes() <= 2;
+    const bool curve = scalar && f.grid->curved(g.column);
+    if (curve) form |= kFieldCurve;
+    const auto now = f.sample(g.column, m.k, curve ? 0 : eval::kNone);
     std::array<std::shared_ptr<const FieldSample>, kFieldTextures> all{now, now, now, now};
     if (f.rows->sampled(g.column) && m.share > 0 && column.kind != S::ColumnKind::Whole) {
-      const auto next = f.sample(g.column, m.k + 1);
+      const auto next = f.sample(g.column, m.k + 1, curve ? 0 : eval::kNone);
       const std::uint32_t beside = f.flow != 0xFFFFFFFFu ? f.flow : column.rate;
       if (beside != 0xFFFFFFFFu) {
-        const auto from = f.sample(beside, m.k), to = f.sample(beside, m.k + 1);
         // What neither moves nor changes is one still field, whatever the share.
         const bool rest = f.rows->zero(beside, m.k) && f.rows->zero(beside, m.k + 1);
         if (!rest || next->hash != now->hash) form |= beside != f.flow ? kFieldCubic : rest ? kFieldMixed : kFieldFollowed;
-        if ((form & 3) >= kFieldCubic) all[2] = from, all[3] = to;
+        if ((form & 3) >= kFieldCubic) {
+          const bool other = scalar && f.grid->curved(beside), pair = other && f.columns[beside].width == 2;
+          if (other) form |= kOtherCurve;
+          if (pair) form |= kFlowPair;
+          const auto plane = pair ? FieldSample::kPair : other ? 0 : eval::kNone;
+          all[2] = f.sample(beside, m.k, plane), all[3] = f.sample(beside, m.k + 1, plane);
+        }
       } else if (next->hash != now->hash) {
         form |= kFieldMixed;
       }
@@ -322,7 +344,14 @@ void surface_fields_at(const ShaderPlan& plan, std::uint32_t node, const eval::K
     // At a sample's own moment its share is 0, and what the kernel mixes in with it is that sample again.
     const std::uint32_t next = m.share > 0 ? m.k + 1 : m.k, beside = p.flow != eval::kNone ? p.flow : column.rate;
     const std::array<std::pair<std::uint32_t, std::uint32_t>, kFieldTextures> all{{{f.column, m.k}, {f.column, next}, {beside, m.k}, {beside, next}}};
-    for (std::uint32_t t = 0; t < f.textures; ++t) out.push_back({.sample = p.sample(all[t].first, all[t].second)});
+    std::uint32_t remaining = f.textures;
+    for (const auto& [column, at] : all) {
+      if (!remaining) break;
+      const auto planes = f.field->textures(column);
+      for (std::uint32_t i = 0; i < planes; ++i)
+        out.push_back({.sample = p.sample(column, at, f.field->curved(column) ? i : eval::kNone)});
+      remaining -= planes;
+    }
   }
 }
 
@@ -705,6 +734,16 @@ namespace {
 /// `from`th, or as many as there are.
 template <class F>
 void each_number(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, F&& take, std::size_t from = 0, std::size_t count = SIZE_MAX) {
+  if (s.curve) {
+    const CurveTexels texel(s);
+    const std::size_t total = std::size_t(s.count[0]) * s.count[1] * s.count[2] * 4;
+    const auto end = from + std::min(count, total - std::min(total, from));
+    for (std::size_t i = from; i < end;) {
+      const auto v = texel(i / 4);
+      do { take(v[i % 4]); } while (++i < end && i % 4);
+    }
+    return;
+  }
   const auto* data = flatbuffers::GetRoot<S::ColumnData>(resource(s.resource).data());
   const auto over = [&](const auto* v, auto&& number) {
     const std::size_t n = std::size_t(s.count[0]) * s.count[1] * s.count[2] * s.width;
