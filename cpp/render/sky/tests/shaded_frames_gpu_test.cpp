@@ -1,6 +1,7 @@
 // A small film of the shadows alone of sheets that a shader makes faint, whose sheets stand beside the picture: each frame is the same
 // bytes whoever draws it, and the picture of sheets that say by themselves how faint they are.
 #include <cmath>
+#include <fstream>
 #include <set>
 
 #include "frames.h"
@@ -98,27 +99,29 @@ struct Film : eval::test::Rows {
     if (how != How::None) halves(how, group(add(std::move(u), 0, "Copies")), {0, 0, 0}, .12, .9, .5, b.column(reads(rows, 1)));
     return opened();
   }
-  // The sheets hang low beside the picture, one that flies past and copies among them, and a bar is behind them.
+  // The sheets hang low over the floor above and below the picture, whose camera sees 4.9 by 2.7 of it from straight above: one that
+  // flies past, copies, and a bar over them. So the picture has their shadows alone.
   std::shared_ptr<const scene::OpenedScene> sky(How how) {
     const auto above = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
+    base(camera(), P::Translation, constant({0, 0, 1.5}));
     base(above, P::LightColor, constant({.4, .6, 1})), base(above, P::HorizonColor, constant({.7, .8, 1})), base(above, P::GroundColor, constant({.3, .3, .3}));
-    base(above, P::Illuminance, constant({2})), base(fill, P::Illuminance, constant({.6}));
+    base(above, P::Illuminance, constant({.7})), base(fill, P::Illuminance, constant({.2}));
     base(sheet(0, {0, 0, 0}, {12, 12, 1}), P::BaseColor, constant({.6, .6, .6}));
     t().root = frames(kFrames);
-    halves(how, 0, {3.85, -.95, .5}, .9, .85, .3);
-    halves(how, 0, {4.0, -.5, .42}, .8, .25, .6);
+    halves(how, 0, {-.2, 3.95, .8}, 2.5, .85, .3);
+    halves(how, 0, {.4, -3.9, .7}, 2.45, .25, .9);
     const auto flies = group();
-    base(flies, P::Translation, expr({b.constant(0).id, (b.time() * 4. - .5).id, b.constant(0).id}));
-    halves(how, flies, {3.65, .3, .75}, .6, .7, .4);
-    sheet(0, {4.2, 0, .9}, {.1, 2, 1});
+    base(flies, P::Translation, expr({(b.time() * 4. - .5).id, b.constant(0).id, b.constant(0).id}));
+    halves(how, flies, {0, 2.05, .5}, .6, .7, .4);
+    sheet(0, {.2, 1.65, 1.2}, {2, .2, 1});
     const auto rows = table(kRows);
     const E k = b.param(0);
-    formula(rows, "place", {3.6 + 0.35 * cos(k * 2.4 + b.time() * 3.0), 0.9 + 0.5 * sin(k * 1.7), 0.25 + 0.01 * k}, Kind::Place), formula(rows, "share", {0.2 + 0.06 * k});
+    formula(rows, "place", {1.1 * cos(k * 2.4 + b.time() * 3.0), -1.95 + 0.2 * sin(k * 1.7), 0.3 + 0.005 * k}, Kind::Place), formula(rows, "share", {0.2 + 0.06 * k});
     S::CopiesT c;
     c.table = rows, c.place = 0;
     S::NodeKindUnion u;
     u.Set(std::move(c));
-    if (how != How::None) halves(how, group(add(std::move(u), 0, "Copies")), {0, 0, 0}, .2, .9, .5, b.column(reads(rows, 1)));
+    if (how != How::None) halves(how, group(add(std::move(u), 0, "Copies")), {0, 0, 0}, .3, .9, .5, b.column(reads(rows, 1)));
     return opened();
   }
   std::shared_ptr<const scene::OpenedScene> opened() {
@@ -173,16 +176,18 @@ TEST_P(ShadedFrames, TheShadowsOfWhatAShaderFadesAreThoseOfWhatIsAsFaint) {
   };
   for (const auto& [steps, film] : {std::pair{1u, false}, {8u, false}, {8u, true}}) {
     if (film && !kLit) continue;
+    const bool quick = std::getenv("PLD_QUICK");
+    if (quick && steps > 1) continue;
     std::vector<ir::Hash> want, other, empty;
     Pictures asked, told, bare;
     const gpu::DeviceOptions plain = tk::options();
     ASSERT_NO_FATAL_FAILURE(draw("in order", shaded, plain, all, 0, steps, film, want, &asked));
     if (IsSkipped()) return;
     EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
-    ASSERT_NO_FATAL_FAILURE(draw("one at a time", shaded, plain, all, 1, steps, film, want, nullptr));
+    if (!quick) ASSERT_NO_FATAL_FAILURE(draw("one at a time", shaded, plain, all, 1, steps, film, want, nullptr));
     gpu::DeviceOptions how = plain;
     how.poison = true, how.poisonPattern = 0x7f7fffffu;
-    ASSERT_NO_FATAL_FAILURE(draw("backwards, poisoned", shaded, how, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
+    if (!quick) ASSERT_NO_FATAL_FAILURE(draw("backwards, poisoned", shaded, how, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("said by the sheets", said, plain, all, 0, steps, film, other, &told));
     ASSERT_NO_FATAL_FAILURE(draw("without them", none, plain, all, 0, steps, film, empty, &bare));
     for (std::size_t f = 0; f < all.size(); ++f) {
@@ -190,7 +195,13 @@ TEST_P(ShadedFrames, TheShadowsOfWhatAShaderFadesAreThoseOfWhatIsAsFaint) {
       double far, mean, shade, shades;
       apart(asked[f], told[f], far, mean), apart(told[f], bare[f], shade, shades);
       std::fprintf(stderr, "[shaded] frame %zu: %.4f %% of the pixels are apart, %.4f of 255 in the mean; the shadows are %.1f %% and %.2f\n", f, 100 * far, mean, 100 * shade, shades);
-      EXPECT_GT(shade, GetParam() == By::Sky ? .03 : .05) << "the shadows aren't in the picture";
+      if (const char* to = std::getenv("PLD_PICTURES"); to && f == 2)
+        for (const auto& [name, of] : {std::pair{"asked", &asked}, {"told", &told}, {"bare", &bare}}) {
+          std::ofstream o(std::string(to) + "/" + name + "-" + std::to_string(steps) + (film ? "f" : "") + ".ppm", std::ios::binary);
+          o << "P6\n640 360\n255\n";
+          for (std::size_t i = 0; i < (*of)[f].size(); i += 4) o.write(reinterpret_cast<const char*>((*of)[f].data() + i), 3);
+        }
+      EXPECT_GT(shade, .05) << "the shadows aren't in the picture";
       EXPECT_LT(far, .002) << "frame " << f << ", " << steps << " steps";
       EXPECT_LT(mean, .3) << "frame " << f << ", " << steps << " steps";
     }
