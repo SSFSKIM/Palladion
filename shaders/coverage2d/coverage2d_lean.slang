@@ -18,7 +18,8 @@ static const uint P_PLAIN = 0u, P_SOFT = 1u, P_IMAGE = 2u, P_OWN = 3u, P_OPEN = 
 static const float kSoftOff = 0.0009765625f;
 groupshared uint2 sPool[kPool];  // a colour by sixteen bits a channel, or half of what is held whole
 uint2 packed16(float4 c) {
-    const uint4 v = uint4(clamp(c, float4(0.0f), float4(1.0f)) * 65535.0f + 0.5f);
+    uint4 v = uint4(clamp(c, float4(0.0f), float4(1.0f)) * 65535.0f + 0.5f);
+    v = max(v, select(c > 0.0f, uint4(1u), uint4(0u)));  // what is there at all stays, however faint: it has an id
     return uint2(v.x | v.y << 16, v.z | v.w << 16);
 }
 float4 unpacked16(uint2 v) { return float4(uint4(v.x & 0xFFFFu, v.x >> 16, v.y & 0xFFFFu, v.y >> 16)); }  // of 65535ths
