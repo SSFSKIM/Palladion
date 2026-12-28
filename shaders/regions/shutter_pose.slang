@@ -317,7 +317,13 @@ Found beside(uint k, uint slot, float2 x, float t) {
     const Edge e = edgeFrom(r, q, clamp(at, float2(0.5), float2(g.p->size) - 0.5), x, t);
     Found f = { e.gone && !e.through && e.there.s.z > e.own.s.z ? e.before : e.past, 0.0, 0.0, kNothing, true };
     const Shown s = shownAt<0>(r, q, int2(floor(f.at)));
-    f.z = e.through && m > 0u ? list->z[m - 1u] : s.z;  // through: that of the farthest thing here
+    f.z = s.z;
+    if (e.through) {
+        // As far as the farthest thing here, or as what begins a pixel on: a tile that one thing fills has no other in its list.
+        const float longest = max(max(abs(e.back.x), abs(e.back.y)), 1e-6);
+        f.z = shownAt<0>(r, q, int2(floor(e.past + e.back / longest))).z;
+        if (m > 0u) f.z = min(f.z, list->z[m - 1u]);
+    }
     f.set = e.through ? kThrough : s.set;
     f.depth = f.z;
     return f;
