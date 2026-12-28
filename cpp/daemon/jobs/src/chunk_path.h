@@ -43,6 +43,9 @@ struct ChunkFile {
 struct ChunkCounts {
   std::uint64_t frames = 0, rendered = 0, reused = 0, cached = 0;  // of the files made
   std::uint64_t bitstream_bytes = 0, frame_bytes_read_on_cpu = 0, host_barriers = 0, readbacks = 0, cache_readback_bytes = 0;
+  std::uint64_t processor_frames = 0;  // as ChunkEncodeReply's
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
 };
 
 struct ChunkOrder {
@@ -61,6 +64,13 @@ struct ChunkOrder {
 class ChunkSupply {
  public:
   virtual ~ChunkSupply() = default;
+  // All that is asked for, in its order, whether or not its files are there yet. As ChunkFile has its frames.
+  struct Stretch {
+    std::uint32_t package = 0;
+    std::int64_t first = 0, count = 0;
+    std::span<const W::MixedFrame> mixed;
+  };
+  virtual std::vector<Stretch> film() const = 0;
   // By package; empty for one that no file is of. It may wait until they are all open.
   virtual std::vector<render::source::Brought> brought() = 0;
   // Those that came since the last call, which stay where they are; waits for one where there is none, `most` at the

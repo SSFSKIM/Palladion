@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-23T19:15:08Z", "blob": "sha256:f06a6d19a87adc5822732ff776f3b382603376e9cf87d9af63fcc7726acd916d", "by": "policy:speech-auto"},
+  "blob": "sha256:f06a6d19a87adc5822732ff776f3b382603376e9cf87d9af63fcc7726acd916d",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5996541600, "sample_rate": 24000, "samples": 203964},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-faefc5394ce2106d3be0f8833e4d80f0",
+    "cost": {"amount": "59", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:15:07Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:dda80ceac01494a3c0747c1dba734ac4c54d70b83f7a1f9dece762c086471d18",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "gEGNhOv8X0WOrjOuBGPR", "request-id": "pF4lcbScgmatoXz82Rbh"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "In the first quarter, nothing is new. Across and up are the base and the height of the old triangle, so every value you ever learnt is still right.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:dda80ceac01494a3c0747c1dba734ac4c54d70b83f7a1f9dece762c086471d18",
+  "size": 407972,
+  "speech": {
+    "alignment_blob": "sha256:519c923988755635cded48c19f34ade5674c788af803d6fa2734d6a8fe704658",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 98078400, "w": "In"},
+      {"c0": 3, "c1": 6, "t0": 122774400, "t1": 172166400, "w": "the"},
+      {"c0": 7, "c1": 12, "t0": 204624000, "t1": 376790400, "w": "first"},
+      {"c0": 13, "c1": 21, "t0": 409248000, "t1": 663264000, "w": "quarter,"},
+      {"c0": 22, "c1": 29, "t0": 835430400, "t1": 1048521600, "w": "nothing"},
+      {"c0": 30, "c1": 32, "t0": 1089446400, "t1": 1146600000, "w": "is"},
+      {"c0": 33, "c1": 37, "t0": 1195992000, "t1": 1359691200, "w": "new."},
+      {"c0": 38, "c1": 44, "t0": 1711785600, "t1": 2015193600, "w": "Across"},
+      {"c0": 45, "c1": 48, "t0": 2047651200, "t1": 2113272000, "w": "and"},
+      {"c0": 49, "c1": 51, "t0": 2171131200, "t1": 2269209600, "w": "up"},
+      {"c0": 52, "c1": 55, "t0": 2318601600, "t1": 2367288000, "w": "are"},
+      {"c0": 56, "c1": 59, "t0": 2384222400, "t1": 2432908800, "w": "the"},
+      {"c0": 60, "c1": 64, "t0": 2466072000, "t1": 2670696000, "w": "base"},
+      {"c0": 65, "c1": 68, "t0": 2695392000, "t1": 2761012800, "w": "and"},
+      {"c0": 69, "c1": 72, "t0": 2785003200, "t1": 2834395200, "w": "the"},
+      {"c0": 73, "c1": 79, "t0": 2875320000, "t1": 3039019200, "w": "height"},
+      {"c0": 80, "c1": 82, "t0": 3072182400, "t1": 3104640000, "w": "of"},
+      {"c0": 83, "c1": 86, "t0": 3137803200, "t1": 3186489600, "w": "the"},
+      {"c0": 87, "c1": 90, "t0": 3235881600, "t1": 3358656000, "w": "old"},
+      {"c0": 91, "c1": 100, "t0": 3383352000, "t1": 3817296000, "w": "triangle,"},
+      {"c0": 101, "c1": 103, "t0": 4071312000, "t1": 4161628800, "w": "so"},
+      {"c0": 104, "c1": 109, "t0": 4218782400, "t1": 4407177600, "w": "every"},
+      {"c0": 110, "c1": 115, "t0": 4448102400, "t1": 4669660800, "w": "value"},
+      {"c0": 116, "c1": 119, "t0": 4694356800, "t1": 4751510400, "w": "you"},
+      {"c0": 120, "c1": 124, "t0": 4800196800, "t1": 4931438400, "w": "ever"},
+      {"c0": 125, "c1": 131, "t0": 4972363200, "t1": 5177692800, "w": "learnt"},
+      {"c0": 132, "c1": 134, "t0": 5218617600, "t1": 5275771200, "w": "is"},
+      {"c0": 135, "c1": 140, "t0": 5308228800, "t1": 5480395200, "w": "still"},
+      {"c0": 141, "c1": 147, "t0": 5529787200, "t1": 5759107200, "w": "right."}
+    ]
+  },
+  "tier": "final"
+}

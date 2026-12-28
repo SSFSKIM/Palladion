@@ -234,7 +234,8 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
   ASSERT_NE(serial, 0u) << rec->refusal();
   dev.wait(serial);
   a.frame->release();
-  if (linear(form)) EXPECT_TRUE(cells == cells_of(out, width, height, bits_of(form)));
+  // Over a stored view the form's groups are squares.
+  if (linear(form)) EXPECT_TRUE(cells == cells_of(out, width, height, bits_of(form), fused && in.view && !wide(form) ? kSquareCells : kWideCells));
 }
 
 // A linear plane without what its rows hold past the even width, which is unspecified.

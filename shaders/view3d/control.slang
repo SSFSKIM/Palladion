@@ -1,7 +1,8 @@
 // Fixture only: a screen layer from records the test made (view3d/tests/pixels.cpp), and the picture read back.
+import palladion.gpu.push;
 struct Args {
     uint4* overlay;
-    uint* entities;
+    [MayBeNull] uint* entities;
     uint* pixels;
     uint2 size;
     uint firstRow;

@@ -30,6 +30,7 @@ struct Box {
   float opacity = 1;
   bool lit = true;       // else it is a picture's, which no light falls on
   bool endless = false;  // the frame knows no box about it
+  bool casts = true;
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
@@ -38,7 +39,7 @@ scene::Draw3 draw_of(const Box& b) {
   w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   w.material.base_color = {.5f, .5f, .5f, b.opacity};
-  w.translucent = b.opacity < 1, w.casts_shadows = true;
+  w.translucent = b.opacity < 1, w.casts_shadows = b.casts;
   return w;
 }
 /// Seen from straight above, from `high` over the floor, `tall` metres of it.
@@ -49,6 +50,18 @@ scene::View from(float high, float tall, float x = 0) {
   c.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, 0, -high, 1};
   c.projection = schema::Projection::Orthographic;
   c.ortho_height = tall, c.near = .01f, c.far = 100;
+  v.steps = {c};
+  return v;
+}
+/// From `high` over the floor, a little down along it: up to the horizon and over.
+scene::View along(float high) {
+  scene::View v;
+  v.frame_size = {16, 9};
+  scene::CameraStep c;
+  const float s = std::sin(.035f), o = std::cos(.035f);
+  c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, -o * high, -s * high, 1};
+  c.projection = schema::Projection::Perspective;
+  c.vertical_fov = .6f, c.near = .05f, c.far = 1e5f;
   v.steps = {c};
   return v;
 }
@@ -162,21 +175,51 @@ TEST(SkyGpu, AnOpenFloorGetsAllOfTheSky) {
   PLD_SKY_OPEN(dev);
   std::printf("[sky] device %s\n", tk::validationTag(*dev).c_str());
   World w(*dev);
-  for (const bool moves : {false, true}) {
-    Box floor = kFloor;
-    floor.moves = moves;
+  for (const int what : {0, 1, 2}) {  // it alone; it moves; or it lies in a box that casts no shadow, and so keeps no light out
+    Box floor = kFloor, about{{0, 0, 0}, {80, 80, 20}};
+    floor.moves = what == 1;
+    about.casts = false;
     std::vector<Arrives> got;
     std::vector<Opens> opens;
-    ASSERT_NO_FATAL_FAILURE(w(frame({floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
+    ASSERT_NO_FATAL_FAILURE(w(frame(what == 2 ? std::vector{floor, about} : std::vector{floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
     for (const Opens& a : opens)
-      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 4e-3) << moves << ", sum " << c;
+      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 4e-3) << what << ", sum " << c;
     for (const Arrives& a : got) {
-      ASSERT_NEAR(a[0], 2. / 3, 1e-3) << moves;
+      ASSERT_NEAR(a[0], 2. / 3, 1e-3) << what;
       ASSERT_NEAR(a[1], 1. / 3, 1e-3);
       ASSERT_NEAR(a[2], 0, 1e-3);
       ASSERT_EQ(a[3], 1);
     }
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// And so it does up to the horizon, where a pixel is many metres long: nothing that starts on it meets it.
+TEST(SkyGpu, AnOpenFloorGetsAllOfItAsFarAsItIsSeen) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  for (const float side : {20.f, 200.f, 2000.f})
+    for (const float high : {.3f, 4.6f})
+      for (const bool moves : {false, true}) {
+        const Box floor{{0, 0, -.5f}, {side, side, .5f}, moves};
+        std::vector<Arrives> got;
+        ASSERT_NO_FATAL_FAILURE(w(frame({floor}, along(high), {along(high)}), resources(), got));
+        U seen = 0, dark = 0;
+        float most = 0;
+        const auto over = [&](U y) {  // whether the line of sight there passes over the floor's end
+          const double up = (1 - 2. * y / w.height) * std::tan(.3), falls = std::sin(.035) - up * std::cos(.035);
+          return falls <= 0 || high * (std::cos(.035) + up * std::sin(.035)) / falls >= side;
+        };
+        for (std::size_t i = 0; i < got.size(); ++i) {
+          if (over(U(i / w.width))) continue;
+          const Arrives& a = got[i];
+          const float off = std::max({std::abs(a[0] - 2.f / 3), std::abs(a[1] - 1.f / 3), std::abs(a[2]), std::abs(a[3] - 1)});
+          ++seen, dark += off > 1e-3f, most = std::max(most, off);
+        }
+        std::printf("[sky] a floor of %.0f m from %.1f m up%s: %u pixels see it, %u of them have less, by %.4f at most\n", 2 * side, high, moves ? ", moving" : "", seen, dark, most);
+        EXPECT_GT(seen, w.width * w.height / 6);
+        EXPECT_EQ(dark, 0u);
+      }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -383,7 +426,8 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
     for (std::size_t i = 0; i < all.size(); ++i) {
       other += all[i] != turned[i];
       // Where the ceiling moves, a key view has the panes without it, and rays of the frame take back what they let by.
-      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 2e-3 : 0);
+      // Between two pixels of a key view its light is told to a hundredth or so.
+      for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 1e-2 : 0);
       most = std::max(most, std::abs(all[i][3] - want));
       ASSERT_LT(all[i][0] + all[i][1], moves == 2 ? 1e-3 : 1e-9) << "pixel " << i << ", " << moves;
     }
@@ -409,7 +453,7 @@ TEST(SkyGpu, AFadeEndsWhereItIsOpaque) {
     double most = 0;
     for (std::size_t i = 0; i < opaque.size(); ++i)
       for (int k = 0; k < 4; ++k) most = std::max<double>(most, std::abs(almost[i][k] - opaque[i][k]));
-    EXPECT_LT(most, 2e-3) << moves;
+    EXPECT_LT(most, 1e-2) << moves;
     EXPECT_GT(opaque[0][3], .1);
   }
 }

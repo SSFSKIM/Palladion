@@ -1,4 +1,4 @@
-"""Existing live attachments follow the displayed drawing, not the hidden endpoints."""
+"""What is placed by the live box of an object follows the drawing that is seen while a Transform changes it."""
 
 import numpy as np
 import pytest
@@ -7,7 +7,8 @@ import palladion as P
 from palladion.morph import Transform
 from palladion.rate import linear, there_and_back
 
-from .test_transform_owned_build import _run
+from .golden import drawers
+from .ink import ink, middle, run
 from .test_transform_typeset_build import daemon, release  # noqa: F401 (fixtures)
 
 
@@ -24,13 +25,11 @@ def test_collection_tracks_new_members_but_another_list_keeps_its_own(release, p
         Transform(group, target, rate_func=linear),
         group.animate(rate_func=linear).shift(P.UP),
         P.Wait(.1))
-    ev = _run(s, tmp_path, pld_ir)
+    ev = run(s, tmp_path, pld_ir)
     for f in range(21):
         t, y = min(f / 10, 1.), max(0., f / 10 - 1.)
         for key, expected in (("marker", [t, y, 0.]), ("other", [3 - t, y / 2, 0.])):
-            pts = ev.points(key, f)
-            np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, expected, atol=1e-6,
-                                       err_msg=f"{key} frame {f}")
+            np.testing.assert_allclose(middle(ev, f, key), expected, atol=1e-6, err_msg=f"{key} frame {f}")
 
 
 def test_collection_still_tracks_a_member_transformed_on_its_own(release, pld_ir, tmp_path):
@@ -43,11 +42,10 @@ def test_collection_still_tracks_a_member_transformed_on_its_own(release, pld_ir
         Transform(group, group.copy().shift(P.UP), rate_func=linear),
         Transform(member, P.Square().shift(P.UP + 2 * P.RIGHT), rate_func=linear),
         P.Wait(.1))
-    ev = _run(s, tmp_path, pld_ir)
+    ev = run(s, tmp_path, pld_ir)
     for f in range(21):
-        pts = ev.points("marker", f)
         expected = [2 + max(0., f / 10 - 1.), min(f / 10, 1.), 0.]
-        np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, expected, atol=1e-6, err_msg=f"frame {f}")
+        np.testing.assert_allclose(middle(ev, f, "marker"), expected, atol=1e-6, err_msg=f"frame {f}")
 
 
 def test_outer_collection_tracks_expansion_only_through_the_list_it_holds(release, pld_ir, tmp_path):
@@ -60,11 +58,10 @@ def test_outer_collection_tracks_expansion_only_through_the_list_it_holds(releas
           P.Dot(key="separate").move_to(separate.live.get_center()))
     target = P.VGroup(P.Square().shift(2 * P.RIGHT), P.Square().shift(4 * P.LEFT))
     s.timeline = P.Sequential(Transform(inner, target, rate_func=linear), P.Wait(.1))
-    ev = _run(s, tmp_path, pld_ir)
+    ev = run(s, tmp_path, pld_ir)
     for f in range(11):
         for key, x in (("outer", 3 - 2 * f / 10), ("separate", 3 + f / 10)):
-            pts = ev.points(key, f)
-            assert (pts[:, 0].min() + pts[:, 0].max()) / 2 == pytest.approx(x, abs=1e-6), (key, f)
+            assert middle(ev, f, key)[0] == pytest.approx(x, abs=1e-6), (key, f)
 
 
 def test_expanded_collection_tracks_a_later_transform_of_a_sibling(release, pld_ir, tmp_path):
@@ -77,11 +74,10 @@ def test_expanded_collection_tracks_a_later_transform_of_a_sibling(release, pld_
         Transform(group, target, rate_func=linear),
         Transform(left, P.Square().shift(4 * P.RIGHT), rate_func=linear),
         P.Wait(.1))
-    ev = _run(s, tmp_path, pld_ir)
+    ev = run(s, tmp_path, pld_ir)
     for f in range(21):
-        pts = ev.points("marker", f)
         x = 5 + 5 * min(f / 10, 1.) + 2 * max(0., f / 10 - 1.)
-        assert (pts[:, 0].min() + pts[:, 0].max()) / 2 == pytest.approx(x, abs=1e-6), f
+        assert middle(ev, f, "marker")[0] == pytest.approx(x, abs=1e-6), f
 
 
 def test_an_empty_branch_contributes_only_from_its_own_first_drawing(release, pld_ir, tmp_path):
@@ -93,13 +89,12 @@ def test_an_empty_branch_contributes_only_from_its_own_first_drawing(release, pl
         Transform(group, group.copy(), rate_func=linear),
         Transform(empty, P.VGroup(P.Square().shift(2 * P.RIGHT)), rate_func=linear),
         P.Wait(.1))
-    ev = _run(s, tmp_path, pld_ir)
+    ev = run(s, tmp_path, pld_ir)
     # The new square grows from a point at the origin; before its cut
     # there is no point there to bring into the collection's bounds.
     for f in range(21):
-        pts = ev.points("marker", f)
         expected = 6 if f < 10 else (7 + (f - 10) / 10) / 2
-        assert (pts[:, 0].min() + pts[:, 0].max()) / 2 == pytest.approx(expected, abs=1e-6), f
+        assert middle(ev, f, "marker")[0] == pytest.approx(expected, abs=1e-6), f
 
 
 def test_empty_collection_cannot_silently_freeze_a_live_attachment():
@@ -117,28 +112,20 @@ def test_live_cell_tracks_each_glyph_through_a_row_move(second, lag, release, pl
     row = matrix.get_rows()[0]
     s = P.Scene(fps=10)
     s.add(matrix, marker)
-    steps = [Transform(cell, target, rate_func=linear, lag_ratio=lag, key="expand"),
+    steps = [Transform(cell, target, rate_func=linear, lag_ratio=lag),
              row.animate(rate_func=linear).shift(P.UP)]
     if second:
-        steps += [Transform(cell, P.MathTex("3").move_to(2 * P.LEFT), rate_func=linear,
-                            lag_ratio=lag, key="shrink"),
+        steps += [Transform(cell, P.MathTex("3").move_to(2 * P.LEFT), rate_func=linear, lag_ratio=lag),
                   row.animate(rate_func=linear).shift(P.DOWN)]
     s.timeline = P.Sequential(*steps, P.Wait(.2))
-    ev = _run(s, tmp_path, pld_ir)
-
-    def midpoint(pts):
-        return (pts.min(0) + pts.max(0)) / 2
+    ev = run(s, tmp_path, pld_ir)
 
     def dot(f):
-        return midpoint(ev.points("marker", f))
+        return middle(ev, f, "marker")
 
     for f in range(10 * len(steps) + 1):
-        prefix = "expand" if f < 20 or not second else "shrink"
-        drawn = [ev.points(k, f) for k in ev.ids if k.startswith(prefix + ".morph.")
-                 and ev.visible(k, f) and float.fromhex(ev.node(k, f)["opacity"]) > 0]
-        assert drawn
-        points = np.vstack(drawn).reshape(-1, 4, 3)[:, [0, 3], :].reshape(-1, 3)
-        np.testing.assert_allclose(dot(f), midpoint(points), atol=2e-6, err_msg=f"frame {f}")
+        assert ink(ev, f, cell)
+        np.testing.assert_allclose(dot(f), middle(ev, f, cell), atol=2e-6, err_msg=f"frame {f}")
     np.testing.assert_allclose(dot(20) - dot(10), P.UP, atol=1e-6)
     if second:
         np.testing.assert_allclose(dot(40) - dot(30), P.DOWN, atol=1e-6)
@@ -148,34 +135,27 @@ def test_live_cell_tracks_each_glyph_through_a_row_move(second, lag, release, pl
 def test_alignment_glyphs_do_not_become_permanent_members(start, target, rate, release, pld_ir, tmp_path):
     cell = P.MathTex(start)
     follower = P.Dot(key="marker").move_to(cell.live.get_center())
+    second = Transform(cell, P.MathTex("3").shift(P.DOWN), lag_ratio=1.)
     s = P.Scene(fps=10)
     s.add(cell, follower)
-    s.timeline = P.Sequential(
-        Transform(cell, P.MathTex(target).shift(P.UP), rate_func=rate, key="first"),
-        Transform(cell, P.MathTex("3").shift(P.DOWN), lag_ratio=1., key="next"),
-        P.Wait(.1))
-    ev = _run(s, tmp_path, pld_ir)
-    # At the next cut one glyph should morph to one. Retaining the
-    # transparent extra pair causes the held family to grow forever.
-    assert [n["key"] for n in ev.nodes if n.get("key", "").startswith("next.morph")
-            and n["kind"]["type"] == "Path2D"] == ["next.morph"]
-    assert ev.visible("next.morph", 15)
-    np.testing.assert_allclose(ev.prop("next.morph", "opacity", 15), [1.], atol=1e-7)
+    s.timeline = P.Sequential(Transform(cell, P.MathTex(target).shift(P.UP), rate_func=rate), second, P.Wait(.1))
+    ev = run(s, tmp_path, pld_ir)
+    # The second change takes one glyph to one. If the glyph the first one left as nothing
+    # stayed a part, what is held would grow for ever.
+    assert len(drawers(second)) == 1
+    [(_, _, look)] = ink(ev, 15, cell)
+    assert look[3] == pytest.approx(1., abs=1e-7)
 
 
 def test_path_alignment_is_not_a_permanent_extra_member(release, pld_ir, tmp_path):
     group = P.VGroup(P.Square().shift(P.LEFT), P.Square().shift(P.RIGHT))
     marker = P.Dot(key="marker").move_to(group.live.get_center())
+    second = P.Transform(group, P.VGroup(P.Square().shift(P.UP)), lag_ratio=1., rate_func=linear)
     s = P.Scene(fps=10)
     s.add(group, marker)
-    s.timeline = P.Sequential(
-        P.Transform(group, P.VGroup(P.Square()), key="first"),
-        P.Transform(group, P.VGroup(P.Square().shift(P.UP)), lag_ratio=1., rate_func=linear, key="next"),
-        P.Wait(.1))
-    ev = _run(s, tmp_path, pld_ir)
-    assert [n["key"] for n in ev.nodes if n.get("key", "").startswith("next.morph")
-            and n["kind"]["type"] == "Path2D"] == ["next.morph"]
+    s.timeline = P.Sequential(P.Transform(group, P.VGroup(P.Square())), second, P.Wait(.1))
+    ev = run(s, tmp_path, pld_ir)
+    assert len(drawers(second)) == 1
     for f in range(10, 21):
-        pts = ev.points("marker", f)
-        assert (pts[:, 1].min() + pts[:, 1].max()) / 2 == pytest.approx((f - 10) / 10, abs=1e-6)
-    assert ev.visible("next.morph", 15)
+        assert middle(ev, f, "marker")[1] == pytest.approx((f - 10) / 10, abs=1e-6)
+    assert len(ink(ev, 15, group)) == 1

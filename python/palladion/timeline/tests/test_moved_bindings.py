@@ -5,6 +5,7 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.ink import corners, outlines
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.core import PLACING
@@ -343,10 +344,6 @@ def test_what_stands_and_turns_as_another_shape_does_stays_on_it_however_both_mo
         s.play(first(shape.animate), run_time=.3)
     s.play(move(P.VGroup(shape, line, other).animate), run_time=.3)
     s.wait(.1)
-    if first is not None and move(P.Square()).width == 4 and first(P.Square()).width > 2:
-        with pytest.raises(NotImplementedError, match="turned"):  # by a play, before it is stretched
-            build()
-        return
     ev = build()
     for f in range(len(ev.frames)):
         np.testing.assert_allclose(ev.points("b", f), ev.points("a", f), atol=1e-5, err_msg=str(f))
@@ -383,18 +380,6 @@ def test_a_group_of_one_keeps_its_members_binding(pld_ir):
     assert center(build(), "d", -1) == pytest.approx([2, 1, 0])
 
 
-def _ink(ev, frame):
-    """The box of every path on screen."""
-    pts = []
-    for n in ev.nodes:
-        ev.ids[n["id"]] = str(n["id"])
-        at = ev.node(n["id"], frame)
-        if at["visible"] and at.get("geometry", {}).get("kind") in ("Path", "PathResource"):
-            pts.append(ev.points(n["id"], frame))
-    pts = np.concatenate(pts)
-    return pts.min(0), pts.max(0)
-
-
 @pytest.mark.parametrize("make", [
     lambda: P.Arrow(P.LEFT, P.RIGHT, buff=0, key="it"),
     lambda: P.Line(P.LEFT, P.RIGHT, key="it").add_tip(),
@@ -412,8 +397,12 @@ def test_an_object_of_several_nodes_is_placed_as_one(pld_ir, make, run_time):
     s.play(t.animate.set_value(3))
     s.wait(.1)
     ev = build()
-    lo, hi = _ink(ev, 0)
-    now = _ink(ev, -1)
+
+    def box(ev, frame):
+        return corners(np.concatenate([p for _, p, _ in outlines(ev, frame)]))
+
+    lo, hi = box(ev, 0)
+    now = box(ev, -1)
     assert now[1] - now[0] == pytest.approx(hi - lo, abs=1e-6)
     assert (now[0] + now[1]) / 2 == pytest.approx([1, 1, 0], abs=1e-6)
 
@@ -596,3 +585,40 @@ def test_moves_of_a_followed_place_that_do_not_add_up_are_refused():
 
     with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*follows a value.*Sequential"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("first", [lambda g: g.scale(2), lambda g: g.shift(P.UP), lambda g: g.rotate(1.)],
+                         ids=["scale", "shift", "turn"])
+@pytest.mark.parametrize("then", [lambda g: g.to_corner(P.DR), lambda g: g.scale(.5, about_edge=P.RIGHT)], ids=["corner", "edge"])
+def test_a_chain_places_a_group_by_where_a_member_that_follows_another_has_gone(pld_ir, first, then):
+    ends = []
+    for i, chained in enumerate((True, False)):
+        a, b = P.Square(1, key="a").shift(P.LEFT), P.Square(.5, key="b")
+        b.always.next_to(a, P.RIGHT, buff=1)
+        g, s = P.VGroup(a, b), P.Scene(fps=10)
+        s.add(g)
+        for step in ((lambda x: then(first(x)),) if chained else (first, then)):
+            s.play(step(g.animate))
+        s.wait(.2)
+        (folder := pld_ir.tmp / str(i)).mkdir()
+        ev = Evaluated(pld_ir.exe, s, folder)
+        ends.append([ev.points(k, len(ev.frames) - 1) for k in "ab"])
+    for one, other in zip(*ends, strict=True):
+        np.testing.assert_allclose(one, other, atol=1e-6)
+
+
+def test_what_follows_an_object_that_a_play_took_off_another_goes_with_the_first_alone(pld_ir):
+    a, b, c = (P.Square(1, key=k) for k in "abc")
+    b.shift(a.live.get_center() + P.RIGHT)
+    c.shift(b.live.get_center() + P.UP)
+    s = P.Scene(fps=10)
+    s.add(a, b, c)
+    s.play(b.animate.move_to((1, 1, 0)))  # which ends its following of `a`
+    s.play(P.VGroup(c, a).animate(run_time=0).scale(1.5, about_point=P.RIGHT))
+    s.play(P.VGroup(a, b, c).animate.shift((1, .5, 0)).move_to(P.ORIGIN))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "c", 10) == pytest.approx([1, 3, 0])
+    # the shift takes `c`, half as far again as `b`, to (2.5, 3.75): the middle of the three is then (1.5, 2.125)
+    for key, at in (("a", [-1, -1.625, 0]), ("b", [.5, -.625, 0]), ("c", [.25, .5625, 0])):
+        assert center(ev, key, 20) == pytest.approx(at, abs=1e-6), key

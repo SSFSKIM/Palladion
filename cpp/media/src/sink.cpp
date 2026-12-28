@@ -39,7 +39,7 @@ std::string streamSettings(rhi::Backend backend, const HardwareSinkOptions& o) {
         std::snprintf(b, sizeof b, "hevc videotoolbox quality=%.6g keyframes=%u rate=%s", o.quality, gop, o.format.rate.str().c_str());
     else {
         const Quantizer q = quantizer(o.qp, o.format);
-        std::snprintf(b, sizeof b, "hevc nvenc%s qp=%u%s keyframes=%u rate=%s", o.format.bits == 10 ? " main10" : "", q.qp,
+        std::snprintf(b, sizeof b, "hevc nvenc%s qp=%u%s keyframes=%u rate=%s", o.format.bits == 10 ? " main10 left" : "", q.qp,
                       q.chroma ? (" chroma=" + std::to_string(q.chroma)).c_str() : "", gop, o.format.rate.str().c_str());
     }
     return b;

@@ -10,7 +10,7 @@ import pytest
 from palladion import rate as R
 from palladion.animation import (Create, DrawBorderThenFill, ShowIncreasingSubsets, ShowSubmobjectsOneByOne, SpiralIn,
                                  Uncreate, Write)
-from palladion.geometry import Line, Square
+from palladion.geometry import Arrow, Line, Square
 from palladion.mobject import VGroup
 from palladion.mobject.typeset import using_measure_provider
 from palladion.timeline import AnimationGroup, Scene, Sequential, Wait
@@ -161,12 +161,30 @@ def test_a_reveal_of_a_path_left_partial_is_refused_naming_the_rewrite(first, se
         _second_reveal(make, second).to_wire()
 
 
-def test_a_reveal_beside_another_of_the_same_path_is_refused() -> None:
-    sq = Square()
-    s = Scene(fps=30)
-    s.timeline = Sequential(AnimationGroup(Create(sq), Write(sq, run_time=1)))
-    with pytest.raises(NotImplementedError, match="changes its trim_end beside it"):
-        s.to_wire()
+def test_an_arrow_shown_one_by_one_keeps_its_tip_which_it_draws_too(pld_ir, tmp_path) -> None:
+    """Manim goes over an arrow as the arrow, with its tip, and then the tip alone."""
+    arrow = Arrow(key="arrow")
+    arrow.tip.node.key = "tip"
+    s = Scene(fps=10)
+    s.add(arrow)
+    s.play(ShowSubmobjectsOneByOne(arrow))
+    e = golden.Evaluated(pld_ir, s, tmp_path)
+    shown = [(e.prop("arrow", "stroke_opacity", f)[0], e.prop("tip", "fill_opacity", f)[0]) for f in range(1, 11)]
+    assert shown == [(1., 1.)] * 5 + [(0., 1.)] * 5
+
+
+def test_of_two_reveals_that_start_together_the_one_written_later_shows(pld_ir, tmp_path) -> None:
+    def shown(*reveals):
+        sq = Square(key="sq")
+        s = Scene(fps=30)
+        s.timeline = Sequential(AnimationGroup(*(make(sq) for make in reveals)))
+        e = golden.Evaluated(pld_ir, s, tmp_path)
+        return [e.prop("sq", "trim_end", f) for f in range(len(e.frames))]
+
+    def write(x):
+        return Write(x, run_time=1)
+
+    assert shown(Create, write) == shown(write) and shown(write, Create) == shown(Create) != shown(write)
 
 
 @pytest.mark.parametrize("first", [Create, Write, DrawBorderThenFill])

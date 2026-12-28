@@ -403,7 +403,7 @@ def draft(s: Source, name: str) -> str:
         out += ['head = [["head", 1.0]]']
     if has("Shoulder"):
         out += ['shoulder = "*Shoulder"']
-    out += ['arm = "*UpperArm"', 'forearm = "*LowerArm"', 'hand = "*Hand"', 'leg = "*UpperLeg"', 'shin = "*LowerLeg"', 'foot = "*Foot"', "", "[eyes]"]
+    out += ['arm = "*UpperArm"', 'forearm = "*LowerArm"', 'hand = "*Hand"', 'leg = "*UpperLeg"', 'shin = "*LowerLeg"', 'foot = "*Foot"', *(['toes = "*Toes"'] if has("Toes") else []), "", "[eyes]"]
     if has("Eye"):
         out += ['bone = "*Eye"', "moves = 0.45                                       # of how far a round eye would turn"]
     else:

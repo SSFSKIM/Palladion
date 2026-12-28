@@ -54,7 +54,7 @@ def machine(tmp_path, monkeypatch):
             ran.clear()
             assert shaderc.main(["gpu", "--src", str(root / "shaders/mod.slang"), "--out-dir", str(root / "build/s"),
                                  "--namespace", "n", "-I", str(root / "shaders/first"), "-I", str(root / "shaders/common"),
-                                 "--depfile", str(root / "build/s/mod.d")]) == 0
+                                 "--depfile", str(root / "build/s/mod.d"), "--pack", "cat"]) == 0
             return bool(ran)
 
     return Machine()

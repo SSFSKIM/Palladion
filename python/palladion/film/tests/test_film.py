@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import re
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -172,6 +173,7 @@ def test_a_passage_in_a_scenes_play_is_refused_with_what_to_write():
 @pytest.mark.parametrize("second, b, said", [
     (P.Shot("b.py"), built("b", rate=60), "a film has one rate"),
     (P.Shot("b.py"), built("b", shape=(8., 8.)), "a film has one frame shape"),
+    (P.Shot("b.py"), replace(built("b", 1), still=True), "its script plays and waits for nothing, so it lasts 0 s: end it with `scene.wait(1)`"),
     (P.Shot("b.py", until=10.1), built("b"), "until=10.1: the scene ends at 10 s"),
     (P.Shot("b.py", picture_from=10), built("b"), "picture_from=10: the scene ends at 10 s"),
     (P.Shot("b.py", picture_from=5, until=5), built("b"), "nothing of it is shown"),
@@ -285,10 +287,10 @@ def test_the_worst_status():
 
 
 def test_the_flags_that_reach_a_shot():
-    flags = main_flags(["--lint", "--no-cache", "--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--sheet",
+    flags = main_flags(["--lint", "--no-cache", "--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--light", "quick", "--sheet",
                         "--at", "3", "--out", "x"])
     assert run._shot_flags(flags) == ["--lint", "--no-cache", "--preset", "preview", "--size", "640x360",
-                                      "--look", "soft", "--shutter-angle", "180"]
+                                      "--look", "soft", "--shutter-angle", "180", "--light", "quick"]
     assert run._shot_flags(main_flags(["--encode", "--sink", "readback", "--cache-write"])) == ["--preset", "preview"]
     assert run._shot_flags(main_flags(["--all"])) == ["--lint", "--dump", "--sheet", "--render", "--preset", "preview"]
 

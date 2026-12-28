@@ -6,8 +6,8 @@ an animation of the theme changes gets no clip in the package. It is written as 
 (`moments`): what each animation makes of what was there before it, as it runs and as it ends, with the tokens as they are at
 the frame, and all else as it was at the instant the animation took it or let it go.
 
-A Transform's drawing has its fill and its stroke from the build, made of its two shapes' as the play began and ended. From
-its end on a clip says them in the same way, of the shape it turned into, and so on through the next Transform.
+A Transform is such an animation of the fill and the stroke: it ends on what the shape it turned into names. The outline it
+leaves is the build's, which is made once: one that a token says is refused where the theme changes after it.
 
 The theme is the film's: it changes in a layer with time of its own (`mobject.own_time`) when it changes in the film, and all
 else in that layer goes by the layer's. So a layer has a tracker of its own for each number of a token that changes, which
@@ -18,7 +18,7 @@ refused."""
 from __future__ import annotations
 
 from palladion import expr as X
-from palladion.core import PLACING, Morph, Tracker
+from palladion.core import PLACING, Tracker
 from palladion.core import nodes as N
 from palladion.core.reach import interval_frames
 from palladion.core.timing import FLICKS_PER_SECOND, Flicks
@@ -28,7 +28,6 @@ from palladion.ir.diagnostics import DiagnosticError
 from .moments import _Moments, _label, _own_times, _tree, _When
 
 Op = X.Op
-_PAINT = "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"  # what a morph takes from its ends
 
 
 def go_on(compiler, trackers: dict) -> _Themed | None:
@@ -60,32 +59,19 @@ class _Themed(_Moments):
         self.held: dict[tuple, Tracker] = {}  # (a layer with time of its own, a token's tracker) -> the layer's own
 
     def write(self) -> None:
-        core, new = self.compiler.core, []
-        nodes = _tree(core.root)
-        morphs = [n for n in nodes if type(n) is Morph and n.during is not None]
-        for n in sorted(morphs, key=lambda n: self._span_of(n)):  # each asks its source, an earlier one
-            for name in _PAINT:
-                self.token(n, name)
-        for n in nodes:
-            if not hasattr(n, "swatch") and type(n) is not Morph:
+        new = []
+        for n in _tree(self.compiler.core.root):
+            if not hasattr(n, "swatch"):
                 for name in dict.fromkeys(c.prop.name for c in n.clips() if c.kind != "warp"):
                     if self.token(n, name) and self._stale(n, name):
                         new.append((n, name, self._values(n, name)))
-        drawn = self._results()
-        after = [(n, name, self._values(n, name)) for n in morphs if id(n) in drawn and self._goes_stale(n, drawn[id(n)])
-                 for name in _PAINT if self.token(n, name)]
+            for k, d in enumerate(getattr(n, "drawings", ()) if self.compiler.only is None else ()):
+                self._check_outline(n, k, d)
         for n, name, values in new:
             n.replace_stated_properties({**n.stated_properties(), name: values})
-        for n, name, _ in (*new, *after):
+        for n, name, _ in new:
             for c in n.clips(name):
                 n.drop_clip(c)
-        rest: dict = {}  # an interval -> the one from its end to the film's
-        for n, name, values in after:
-            during, frames = n.during, self.length - self.frames[id(n.during)][1]
-            if id(during) not in rest:
-                rest[id(during)] = core.beat(Flicks(frames * core.frame), label="theme", site=during.site)
-                core.constrain(during.end, rest[id(during)].start, lo=0, hi=0, label="theme", site=during.site)
-            n.follow(name, lambda _, values=values: values, during=rest[id(during)], site=drawn[id(n)].site)
 
     # -- in a layer with time of its own ----------------------------------------------------------------
     def _line(self, node) -> tuple | None:
@@ -167,10 +153,7 @@ class _Themed(_Moments):
         key = id(node), name
         if key not in self.named:
             self.named[key] = None  # of what reads itself
-            found = self._names(node.base(name), *map(_told, node.clips(name)))
-            if found is None and type(node) is Morph and name in _PAINT:
-                found = self.token(node.source, name) or self.token(node.target, name)
-            self.named[key] = found
+            self.named[key] = self._names(node.base(name), *map(_told, node.clips(name)))
         return self.named[key]
 
     def _stale(self, node, name: str) -> bool:
@@ -228,53 +211,38 @@ class _Themed(_Moments):
         since = self.flicks - float(start)
         return since / FLICKS_PER_SECOND, since / float(end - start)
 
-    def _base(self, node, name, k, when):
-        if type(node) is not Morph or name not in _PAINT:
-            return super()._base(node, name, k, when)
-        start, end = self._span_of(node)
-        at = when if when.flicks is not None and when.flicks < end else _When(end / FLICKS_PER_SECOND, end)
-        p = self.property(node, "morph_progress", 0, at)
-        first = lambda: self.property(node.source, name, k, _When(start / FLICKS_PER_SECOND, start, "capture"))  # noqa: E731
-        last = lambda: self.property(node.target, name, k, _When(end / FLICKS_PER_SECOND, end, "left"))  # noqa: E731
-        if p.op == Op.Const and p.value in (0.0, 1.0):
-            return last() if p.value else first()
-        return (1.0 - p) * first() + p * last()
-
     def _frames_of(self, interval) -> tuple[int, int] | None:
         return self.frames.get(id(interval))
 
-    def _span_of(self, morph) -> tuple[int, int]:
-        start, end = self.frames[id(morph.during)]
-        return start * self.compiler.core.frame, end * self.compiler.core.frame
-
-    # -- what a Transform leaves ------------------------------------------------------------------------
-    def _results(self) -> dict:
-        """The Transform of each drawing that stays when its play has ended, by the drawing's id."""
-        lens = self.compiler.__dict__.get("lens")
-        return {} if lens is None else {id(d.node): d.transform for v in lens.versions() for d in v.drawings if not d.transform.remover}
-
-    def _goes_stale(self, node, item) -> bool:
-        """Whether the theme changes once `item` has begun, whose drawing `node` is, and the film goes on after it."""
-        start, end = self._span_of(node)
-        if self.compiler.only is None and end < self.last:
-            self._check_outline(node, end, item)
-        return start < self.last and self.frames[id(node.during)][1] < self.length
-
-    def _check_outline(self, node, end: int, item) -> None:
-        """Refuses a drawing whose outline a token says, which the build makes once."""
-        of, up = node.target, node.target
-        name = self._names(*(v for a, v in vars(of).items() if not a.startswith("_") and a not in ("parent", "children")))
+    def _check_outline(self, node, k: int, d) -> None:
+        """Refuses the outline that `d`, the `k`th change of `node`'s shape, leaves, which the build makes once, where a token says it."""
+        of, end = d.target.node, self.frames[id(d.during)][1] * self.compiler.core.frame
+        if of is None or of is node or end >= self.last:
+            return
+        name, up = self._names(*N.outline_exprs(of)), of
         while up is not None and name is None:
             name = next(filter(None, (self.token(up, p) for p in PLACING)), None)
             up = up.parent
-        if name is None or not any(self._shown(node, t) for start, stop, _ in self.changes if stop > end for t in (max(start, end), stop)):
+        choice = N.choice_of(node, k)
+        if name is None or not any(self._shows(node, choice, t) for start, stop, _ in self.changes if stop > end
+                                   for t in (max(start, end), stop)):
             return
+        item = self.compiler.item_of[id(d.during)]
         what, (file, line) = item.__dict__.get("_read_at_line") or type(item).__name__, item.site[:2]
         raise DiagnosticError(
             "MANIM_FORM_UNSUPPORTED",
             f"{what}(...) leaves {_label(of)}'s outline as it was when it ended, which the theme's {name!r} says, and the scene goes over into "
             "another theme after it. Write `ReplacementTransform(a, b)`, or `scene.replace(a, b)` at a line: then b itself is on screen, and "
             "follows the theme", file, line)
+
+    def _shows(self, node, choice: int, t: int) -> bool:
+        """Whether that drawing of `node` shows at the Flick `t`, or may."""
+        when = _When(t / FLICKS_PER_SECOND, t)
+        try:
+            k = self.property(node, "choice", 0, when)
+        except DiagnosticError:  # not known in closed form
+            return True
+        return (k.op != Op.Const or k.value == choice) and self._shown(node, t)
 
     def _shown(self, node, t: int) -> bool:
         while node is not None:

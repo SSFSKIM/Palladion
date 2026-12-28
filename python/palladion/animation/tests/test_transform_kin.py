@@ -2,8 +2,9 @@
 against evaluation of the built package (`morph_golden.py`; V5 M3), and morphs as
 members of a lagged group (`golden.py`).
 
-A group whose members overlap begins every member at its start, as Manim's does, and
-is compared with Manim's frames whole. A plain group with a lag of at least one is a
+The target draws each morph, from its first frame on: in the source's place, or beside
+it for `TransformFromCopy`. A group whose members overlap begins every member at its
+start, as Manim's does, and is compared with Manim's frames whole. A plain group with a lag of at least one is a
 Succession on the native timeline: each member starts from what the one before left and
 hands its subject over at its own end. Manim's group defers that hand-over to its own
 end and begins every member at its start, so those cases are compared with Manim's
@@ -24,7 +25,7 @@ LAGGED = [c for c in golden.load("v5_transform_lagged") if c["name"] not in (WIT
 @pytest.mark.parametrize("case", KIN, ids=[c["name"] for c in KIN])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
     if case["name"].startswith("TransformFromCopy"):
-        # the source stays where it is; the target, never on screen, comes on at the end
+        # the source stays where it is
         morph_golden.compare(case, pld_ir, tmp_path, stays=["a"])
     else:  # Manim's `Transform` leaves the source in the target's shape; here the target takes its place
         morph_golden.compare(case, pld_ir, tmp_path, gone=["a"], after=["b"])
@@ -32,8 +33,7 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
 
 @pytest.mark.parametrize("case", LAGGED, ids=[c["name"] for c in LAGGED])
 def test_morphs_in_a_lagged_group_equal_manim(case, pld_ir, tmp_path) -> None:
-    golden.compare(case, pld_ir, tmp_path, keys={"r1": "r1", "r2": "r2"},
-                   drawn_during={"a": ["r1.morph"], "c": ["r2.morph"]})
+    golden.compare(case, pld_ir, tmp_path, drawn_during={"a": "b", "c": "d"})
 
 
 def _lagged(name: str, extra=None) -> tuple:
@@ -53,21 +53,15 @@ def _lagged(name: str, extra=None) -> tuple:
     return case, objs, scene, manim
 
 
-def _on(ev, frame: int) -> set:
-    return {k for k in ("a", "b", "c", "d", "r1.morph", "r2.morph") if k in ev.ids and ev.visible(k, frame)}
-
-
 def _same_drawing(got, want) -> bool:
     """The same curves, whatever their count (Manim's source is aligned to its target)."""
     return golden.drawn_apart(got.reshape(-1, 4, 3), want.reshape(-1, 4, 3), golden.TOL) <= golden.TOL
 
 
 def test_morphs_in_a_lag_one_group_play_in_turn_each_handing_over_at_its_own_end(pld_ir, tmp_path) -> None:
-    """Lag one: the morph along an arc plays its own half, then its target replaces it and
-    the second morph begins from its untouched source. Each morph's points and opacity are
-    Manim's at every frame it draws (Manim's first member holds the target's shape after its
-    window, which the target now draws), and the second source stands as it was until its
-    morph begins."""
+    """Lag one: the morph along an arc plays its own half, then the second one begins from its
+    untouched source. Each morph's points and opacity are Manim's at every frame, and the
+    second source stands as it was until its morph begins."""
     import numpy as np
 
     case, objs, scene, manim = _lagged(IN_TURN)
@@ -77,22 +71,22 @@ def test_morphs_in_a_lag_one_group_play_in_turn_each_handing_over_at_its_own_end
     o, n, join = 1, case["frames"], case["frames"] // 2
     assert ev.spans["r1"] == (o, o + join) and ev.spans["r2"] == (o + join, o + n), ev.spans
     style = golden.decode(case["style"])
-    assert _on(ev, o - 1) == {"a", "c"}
+    assert ev.drawn(o - 1) == ["a", "c"]
     for k in range(n):
         f = o + k
-        first, second = ("r1.morph", "c") if k < join else ("b", "r2.morph")
-        assert _on(ev, f) == {first, second}, (k, _on(ev, f))
+        first, second = "b", "c" if k < join else "d"
+        assert ev.drawn(f) == [first, second], (k, ev.drawn(f))
         np.testing.assert_allclose(ev.points(first, f), manim[0][k], rtol=0, atol=golden.TOL, err_msg=str(k))
         np.testing.assert_allclose(ev.style(first, f)[[3, 7]], style[k, 0][[3, 7]], rtol=0, atol=golden.TOL)
         if k < join:
             assert _same_drawing(ev.points("c", f), manim[2][k]), k
         else:
-            np.testing.assert_allclose(ev.points("r2.morph", f), manim[2][k], rtol=0, atol=golden.TOL, err_msg=str(k))
-            np.testing.assert_allclose(ev.style("r2.morph", f)[[3, 7]], style[k, 2][[3, 7]], rtol=0, atol=golden.TOL)
+            np.testing.assert_allclose(ev.points("d", f), manim[2][k], rtol=0, atol=golden.TOL, err_msg=str(k))
+            np.testing.assert_allclose(ev.style("d", f)[[3, 7]], style[k, 2][[3, 7]], rtol=0, atol=golden.TOL)
     # the arc is drawn, not a straight line: halfway, the morph's centre leaves the chord
     chord = (manim[0][0].mean(axis=0) + manim[1][n].mean(axis=0)) / 2
     assert np.abs(manim[0][join // 2].mean(axis=0) - chord)[:2].max() > 0.1
-    assert _on(ev, o + n) == {"b", "d"}
+    assert ev.drawn(o + n) == ["b", "d"]
     for i, key in ((1, "b"), (3, "d")):
         np.testing.assert_allclose(ev.points(key, o + n), manim[i][n], rtol=0, atol=golden.TOL)
 
@@ -124,55 +118,48 @@ def test_a_morph_after_a_move_in_a_lag_one_group_starts_where_the_move_left_its_
     for k in range(n):
         f = o + k
         if k < join:  # the move, drawn by the source itself
-            assert _on(ev, f) == {"a"}, (k, _on(ev, f))
+            assert ev.drawn(f) == ["a"], (k, ev.drawn(f))
             assert _same_drawing(ev.points("a", f), manim_a[k]), k
         else:
-            assert _on(ev, f) == {"r1.morph"}, (k, _on(ev, f))
+            assert ev.drawn(f) == ["b"], (k, ev.drawn(f))
             left = 1.0 - float(smooth((k - join) / (n - join)))
-            np.testing.assert_allclose(ev.points("r1.morph", f), manim_a[k] + left * right, rtol=0,
+            np.testing.assert_allclose(ev.points("b", f), manim_a[k] + left * right, rtol=0,
                                        atol=golden.TOL, err_msg=str(k))
     # the boundary: the morph's first frame is the source as the move left it, a unit right
     # of where it stood
-    assert _same_drawing(ev.points("r1.morph", o + join), manim_a[0] + right)
-    assert _on(ev, o + n) == {"b"}
+    assert _same_drawing(ev.points("b", o + join), manim_a[0] + right)
+    assert ev.drawn(o + n) == ["b"]
     np.testing.assert_allclose(ev.points("b", o + n), manim_b[n], rtol=0, atol=golden.TOL)
 
 
-def _faded_target(lagged: bool):
-    """A target faded in by a clip before a morph into it: the morph reads its node
-    opacity at its end. `lagged`: the morph is the second member of a LaggedStart, else
-    beside the same move in a Parallel."""
+def test_a_target_that_comes_on_before_the_morph_stays_while_the_source_goes_there(pld_ir, tmp_path) -> None:
+    """The target is in sight when the morph begins, whether its fade is over by then or still under way: it goes on
+    as it is, and the source goes there, untouched by the fade, and leaves."""
     from palladion import RIGHT, Circle, FadeIn, LaggedStart, ReplacementTransform, Square, Triangle
-    from palladion.timeline import Parallel, Scene, Sequential, Wait
+    from palladion.rate import smooth
+    from palladion.timeline import Scene, Sequential, Wait
 
-    a, b, other = Square(), Circle(), Triangle()
-    a.node.key, b.node.key, other.node.key = "a", "b", "o"
-    scene = Scene(fps=30)
-    scene.add(a, other)
-    move, rt = other.animate.shift(RIGHT), ReplacementTransform(a, b, key="m")
-    body = LaggedStart(move, rt, lag_ratio=0.5) if lagged else Parallel(move, rt)
-    scene.timeline = Sequential(FadeIn(b, run_time=1 / 30), body, Wait(1 / 30))
-    return scene
+    def scene(*fade, before=()):
+        a, b, other = Square(fill_opacity=1.0), Circle(fill_opacity=0.5), Triangle()
+        a.node.key, b.node.key, other.node.key = "a", "b", "o"
+        s = Scene(fps=30)
+        s.add(a, other)
+        group = LaggedStart(other.animate.shift(RIGHT), *(f(b) for f in fade), ReplacementTransform(a, b),
+                            lag_ratio=0.5)
+        s.timeline = Sequential(*(f(b, run_time=1 / 30) for f in before), group, Wait(1 / 30))
+        return s
 
-
-def test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused(
-        pld_ir, tmp_path) -> None:
-    """A target faded in by a clip that ends before the group: the timeline holds its
-    opacity at 1 when the morph starts (`held`), so the member reads that number, not
-    live state, and builds as Manim's. A fade of the target overlapping the morph
-    inside the group is still refused."""
-    from palladion import RIGHT, Circle, FadeIn, LaggedStart, ReplacementTransform, Square, Triangle
-    from palladion.timeline import Scene, Sequential
-
-    ev = golden.Evaluated(pld_ir, _faded_target(lagged=True), tmp_path)
-    assert ev.visible("m.morph", 25) and ev.style("m.morph", 25)[7] > 0.99 and ev.visible("b", 46)
-    a, b, other = Square(), Circle(), Triangle()
-    scene = Scene(fps=30)
-    scene.add(a, other)
-    scene.timeline = Sequential(LaggedStart(other.animate.shift(RIGHT), FadeIn(b), ReplacementTransform(a, b),
-                                            lag_ratio=0.25))
-    with pytest.raises(NotImplementedError, match="changes its target's opacity while it plays"):
-        scene.to_wire()
+    ev = golden.Evaluated(pld_ir, scene(before=(FadeIn,)), tmp_path)
+    for k in range(30):  # the group from frame 1, the morph from 16
+        r = float(smooth(k / 30))
+        assert ev.style("a", 16 + k)[[3, 7]] == pytest.approx([1 - r + r * 0.5, 1.0], abs=golden.TOL), k
+        assert ev.style("b", 16 + k)[[3, 7]] == pytest.approx([0.5, 1.0], abs=golden.TOL), k
+    assert [ev.drawn(f) for f in (0, 16, 45, 46)] == [["a", "o", "b"]] * 3 + [["b", "o"]]
+    ev = golden.Evaluated(pld_ir, scene(FadeIn), tmp_path, name="beside")
+    for k in range(31):  # the fade from frame 15, the morph from 30: each in its own interval
+        seen = float(smooth(min((k + 15) / 30, 1.0)))
+        assert ev.style("b", 30 + k)[[3, 7]] == pytest.approx([seen * 0.5, seen], abs=golden.TOL), k
+        assert ev.visible("a", 30 + k) == (k < 30), k
 
 
 def _owned_source(opacity: float, fade: str | None = None):
@@ -190,36 +177,23 @@ def _owned_source(opacity: float, fade: str | None = None):
     b.node.key = "b"
     scene = Scene(fps=30)
     scene.add(owner)
-    play = TransformFromCopy(m, b, key="m")
+    play = TransformFromCopy(m, b)
     steps = {None: [Wait(1 / 30), play], "before": [FadeIn(owner, run_time=1 / 30), play],
              "beside": [Wait(1 / 30), Parallel(play, FadeOut(owner))], "after": [Wait(1 / 30), play, FadeOut(owner)]}
     scene.timeline = Sequential(*steps[fade], Wait(1 / 30))
     return scene
 
 
-@pytest.mark.parametrize("opacity", [0.25, 1.0])
-def test_a_morph_from_inside_an_owner_starts_at_the_owners_opacity(opacity, pld_ir, tmp_path) -> None:
-    """The morph node is drawn at the top, so it carries the opacity of the owner its
-    source is drawn inside: Manim's copy of a member of a group at 0.25 is drawn at 0.25
-    (its stroke alpha), and runs to the target's 1."""
+@pytest.mark.parametrize("opacity, fade", [(0.25, None), (1.0, None), (0.25, "before"), (0.25, "beside"), (0.25, "after")])
+def test_a_morph_from_inside_an_owner_starts_at_the_owners_opacity(opacity, fade, pld_ir, tmp_path) -> None:
+    """The copy is drawn at the top: Manim's copy of a member of a group at 0.25 is drawn at 0.25 (its
+    stroke alpha), and runs to the target's 1, whatever happens to the owner once it is taken."""
     from palladion.rate import smooth
 
-    ev = golden.Evaluated(pld_ir, _owned_source(opacity), tmp_path)
-    for k in (1, 15, 29):
+    ev = golden.Evaluated(pld_ir, _owned_source(opacity, fade), tmp_path)
+    for k in range(1, 31):
         a = float(smooth((k - 1) / 30))
-        assert abs(ev.style("m.morph", k)[7] - ((1 - a) * opacity + a)) <= golden.TOL, (k, ev.style("m.morph", k))
-
-
-def test_an_owner_faded_beside_the_morph_is_refused_and_before_or_after_it_builds(pld_ir, tmp_path) -> None:
-    """An owner whose opacity a clip changes while the morph plays: an opacity the morph
-    node cannot inherit. Faded in before it (the timeline holds the owner's opacity when
-    it starts) or out after it, the morph builds and draws."""
-    with pytest.raises(NotImplementedError, match="drawn inside an owner whose opacity follows an expression, or a "
-                                                  "clip beside the morph"):
-        _owned_source(0.25, fade="beside").to_wire()
-    for when in ("before", "after"):
-        ev = golden.Evaluated(pld_ir, _owned_source(0.25, fade=when), tmp_path, name=when)
-        assert ev.visible("m.morph", 15) and abs(ev.style("m.morph", 1)[7] - 0.25) <= golden.TOL, when
+        assert abs(ev.style("b", k)[7] - ((1 - a) * opacity + a)) <= golden.TOL, (k, ev.style("b", k))
 
 
 def _following(cls):

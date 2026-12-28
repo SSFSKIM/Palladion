@@ -88,7 +88,7 @@ class Later final : public PictureWords {
   Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
       : PictureWords(name, words, T::kNanos), width(w), height(h), from_(std::move(from)) {}
   std::shared_ptr<const std::vector<uint32_t>> make() const override {
-    auto made = from_();
+    auto made = at_.load(std::memory_order_acquire) ? kept_ : from_();
     return {made, &made->words};
   }
   const T& operator*() const {  // kept from here on
@@ -123,6 +123,7 @@ struct Cells {
   }
 };
 struct ImageCopy;  // image.h
+class AlphaMap;    // paint_tiles.h
 // A field's set as the kernels read it (paint_layout.h).
 struct FieldCells {
   static constexpr uint32_t kNanos = 1;  // PictureWords::nanos
@@ -130,15 +131,27 @@ struct FieldCells {
   std::vector<uint32_t> words;
 };
 struct LayerView;  // layer_read.h
+// What a shader of the package makes for a draw (graph::kPackagePaint): the frame's pixels from (x, y) on. `turn` is what a place
+// in the shader's space gains by a pixel along x, then along y, `box_turn` the same of its share of the shape's box, and `from`
+// has the two at the first pixel's middle. Where it lies in the frame is no part of what is made.
+struct ShaderPicture {
+  std::shared_ptr<const scene::ShaderCall> call;
+  std::array<float, 4> turn{}, from{}, box_turn{};
+  uint32_t width = 0, height = 0, x = 0, y = 0;
+  bool same(const ShaderPicture& o) const;
+};
 struct PlacedPicture {
   std::array<uint32_t, PICTURE_WORDS> place{};       // a blurred picture's or an image's, without its addresses
   std::shared_ptr<const Later<Cells>> kept, narrow;  // either may be missing
   std::shared_ptr<const Later<Cells>> points;        // the narrow one's alphas at the four positions, with PICTURE_POINTS
   std::array<std::shared_ptr<const Later<ImageCopy>>, 2> copies;  // of an image, whose place it then is
+  std::shared_ptr<const AlphaMap> alphas, own_alphas;  // how those of an image with some, or of `kept`, and of `narrow` lie, where that is known
   std::shared_ptr<const Later<FieldCells>> cells;    // of a field's set, whose place it then is
   std::shared_ptr<const ColourList> list;            // of a field's first set
   uint32_t net = 0;                                  // the same: 1 + its place among the nets
   std::shared_ptr<const LayerView> layer;            // it is a kept layer's, and none of the above
+  std::optional<ShaderPicture> shader;               // it is a shader's, and none of the above
+  std::shared_ptr<const std::array<uint32_t, VIEW_WORDS>> view;  // it is a view's: its place
   std::array<int, 4> reach{};                        // the pixels it can show in: from, up to
   std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> sources() const;  // as its addresses, null where there is none
 };
@@ -178,10 +191,10 @@ struct Paint {
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
-  bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
+  bool pictured() const { return (kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER) || kind() == PAINT_SHADER || kind() == PAINT_VIEW; }
   bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
   std::array<int, 4> reach(const Placed& of) const;
-  bool plain() const { return !(what & 255u); }  // solid and normal
+  bool plain() const { return !(what & PAINT_NOT_PLAIN); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 
@@ -250,7 +263,10 @@ Paint paint_of(const scene::Draw2& draw, const scene::Affine2d& px, int width, i
 // encoded, premultiplied colours, sRGB's curve taken at the brightness; the alpha keeps. Without `above` it is at most 1.
 void light_paint(Paint& paint, std::vector<PlacedGradient>& gradients, float brightness, bool above);
 // The draw's geometry to pixels, before any rounding to binary32.
-scene::Affine2d to_pixels(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width, int height);
+scene::Affine2d to_pixels(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header, float px, int width, int height,
+                           const std::array<double, 2>& aside = {});
+// How far the middle of the frame lies from the middle of a picture of it, in pixels, y down (scene::View::middle).
+inline std::array<double, 2> aside_of(const scene::View& v, float px) { return {-double(px) * v.middle[0], double(px) * v.middle[1]}; }
 // The colour at pixel (x, y).
 C4 colour_at(const Paint& paint, const Paints& of, int x, int y);
 inline C4 colour_at(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {
@@ -297,10 +313,13 @@ struct PaintTable {
   std::vector<Source> sources;
   std::vector<std::array<uint32_t, PLACE_ADDRESSES>> reads;  // by place and address: 1 + a source; 0: none
   size_t own_words = 0;
+  std::vector<ShaderPicture> shaders;  // those that shaders make, each once
+  std::vector<uint32_t> made;          // by place: 1 + which of them it is; 0: none
   size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
+  void reside(const ResidentPlaces& resident);  // which of the sources lie there, and so where the others are
   void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
-  // The addresses of a picture's place, that of the words behind the places and the set's being given.
-  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const;
+  // The addresses of a picture's place, that of the words behind the places, the set's and those of what shaders make being given.
+  std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident, std::span<const uint64_t> shaded = {}) const;
 };
 // A draw's soft edge at a pixel, by which its colour is multiplied: the share of it inside, or a list's colour at the depth.
 C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int x, int y, const RestPlace& at_rest);

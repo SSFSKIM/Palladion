@@ -36,3 +36,7 @@ Teal, green, yellow and wood most: in the ordinary room the teal wall is off by 
 - Rec. 2020 and ACEScg differ by less than 0.2 in nearly every row. Rec. 2020 has daylight as its white, as sRGB has, so grey stays grey with no adaptation.
 
 A first run of the chart's rooms had daylight made of narrow diodes and seemed to favour sRGB; the table's rows have smooth daylight.
+
+## In a real scene
+
+`classroom`, frame 300, drawn exactly in both primaries (480 by 270, neighbours in the mirror, 1 code): 0.10 in the median, 0.46 at the 95th percentile, 0.77 at the most, half a code RMS. **Nobody sees it there:** daylight, pale walls and wood. So the change shows where a coloured lamp meets a strong paint, and not in every lit picture. For comparison, the new `film` moves the same picture by up to 2.3.

@@ -351,7 +351,7 @@ TEST(PathSwitch, ItDrawsTheChosenSourceAsTheNodesOwn) {
   }
 }
 
-/// A stroke's widths are those of the source it draws, and its reach is by the widest any of them gets (C2).
+/// A stroke's widths are those of the source it draws, and its reach is by the widest that one gets (C2).
 TEST(PathSwitch, ASourceBringsItsWidths) {
   Package s;
   const auto brush = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 4, 0, 4, 4}, {0, 3, 0.5f});
@@ -377,7 +377,9 @@ TEST(PathSwitch, ASourceBringsItsWidths) {
     ASSERT_TRUE(n.geometry.path && as.geometry.path) << f;
     EXPECT_EQ(n.geometry.path->widths, as.geometry.path->widths) << f;
     EXPECT_EQ(n.geometry.path->widths.empty(), f < 2);
-    EXPECT_EQ(stroke_reach(impl_of(*e), n, node), stroke_reach(impl_of(*e), at.nodes[own], own));
+    const auto reach = [&](std::uint32_t i) { return stroke_reach(at.nodes[i], impl_of(*e).nodes[i].drawn(at.nodes[i])); };
+    EXPECT_EQ(reach(node), reach(f < 2 ? plain : own)) << f;
+    EXPECT_EQ(reach(own), 3 * reach(plain));
   }
 }
 
@@ -402,12 +404,13 @@ TEST(PathSwitch, AStrokeWhosePointsMoveReachesByItsWidestToo) {
   const auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const EvaluatedScene at = e->evaluate(0);
-  const double want = stroke_reach(impl_of(*e), at.nodes[fixed], fixed);
+  const auto reach = [&](std::uint32_t i) { return stroke_reach(at.nodes[i], impl_of(*e).nodes[i].drawn(at.nodes[i])); };
+  const double want = reach(fixed);
   EXPECT_GE(want, 0.15 - 1e-6);
   for (const auto i : {each, sum, chosen}) {
     ASSERT_TRUE(at.nodes[i].geometry.path);
     EXPECT_EQ(at.nodes[i].geometry.path->widths, (std::vector<double>{0.5, 3}));
-    EXPECT_EQ(stroke_reach(impl_of(*e), at.nodes[i], i), want);
+    EXPECT_EQ(reach(i), want);
   }
 }
 
@@ -453,16 +456,6 @@ TEST(PathSwitch, WhatIsNotAChoiceIsRefusedByName) {
   m = why([](Drawings& x) { x.s.step(x.node, P::Choice, x.iv, {(x.s.b.param(1) + 0.75).id}); });
   EXPECT_TRUE(has(m, "at frame 1: a choice is an integer from 0")) << m;
   m = why([](Drawings& x) {
-    x.s.step(x.node, P::Choice, x.iv, {x.s.b.param(1).id});
-    S::WarpClipT w;
-    w.map = std::make_unique<S::ExprRefT>();
-    w.map->outputs = {x.s.b.param(1).id, x.s.b.param(2).id};
-    S::ClipContentUnion u;
-    u.Set(std::move(w));
-    x.s.clip(x.node, P::Geometry, x.iv, std::move(u));
-  });
-  EXPECT_TRUE(has(m, "a warp takes the points at its start")) << m;
-  m = why([](Drawings& x) {
     S::ValueUnion v;
     S::ExprRefT ref;
     ref.outputs = {floor(read(x.s, x.m1, C::Property, 0, P::Value)).id};
@@ -472,15 +465,6 @@ TEST(PathSwitch, WhatIsNotAChoiceIsRefusedByName) {
     x.s.tween(x.node, P::Choice, now, from_current(), std::move(v));
   });
   EXPECT_TRUE(has(m, "sets it to an expression where no StepClip starts")) << m;
-  m = why([](Drawings& x) {  // an outline cut to bend, as a morph's end
-    const E one = x.s.b.constant(1), zero = x.s.b.constant(0);
-    S::MorphT morph;
-    morph.source = x.s.linear_path(0, path_verbs(kSquare, {2, 1}), {{linear_data(4, pair(kX, kY)), {one, zero, zero, one}}});
-    morph.target = x.s.path(0, unit_square());
-    morph.interval = x.iv;
-    x.s.path2d(0, source(std::move(morph)), "Morph");
-  });
-  EXPECT_TRUE(has(m, "cut into pieces to bend")) << m;
   m = why([](Drawings& x) { x.s.path_switch(0, [] { std::vector<S::PathSourceUnion> k(1); k[0].Set(S::StepTrailT{}); return k; }()); });
   EXPECT_TRUE(has(m, "alternate 1 is a StepTrail")) << m;
 }

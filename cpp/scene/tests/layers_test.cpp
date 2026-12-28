@@ -8,6 +8,7 @@
 #include <set>
 
 #include "corpus.h"
+#include "table_build.h"
 #include "layers.h"
 #include "palladion/scene/compose.h"
 
@@ -116,14 +117,14 @@ void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std
 std::vector<std::vector<std::size_t>> frames_of(const Told& t, const std::string& name, std::uint32_t steps = 1) {
   std::vector<std::vector<std::size_t>> out;
   if (!t.scene) return out;
-  Worker w(t.scene), plain(t.scene);
+  Worker w(t.scene, {.layer_least = 1.2}), plain(t.scene);
   for (std::int64_t f = 0; f < t.scene->duration(); ++f) {
     const std::string what = name + ", frame " + std::to_string(f);
     const auto a = described(w, f, true, steps), b = described(plain, f, false, steps);
     if (!a || !b) return out;
     ir::Diagnostics d;
     const auto again = OpenedScene::open(t.built->file, d);
-    Worker alone(again);
+    Worker alone(again, {.layer_least = 1.2});
     EXPECT_EQ(described(alone, f, true, steps)->digest, a->digest) << what << ": a frame described alone is another";
     for (std::size_t k = 0; k < std::max(a->overlay.size(), b->overlay.size()); ++k)
       expect_laid(*a->overlay[std::min(k, a->overlay.size() - 1)], *b->overlay[std::min(k, b->overlay.size() - 1)], what);
@@ -158,7 +159,7 @@ TEST(SceneLayers, WhatSlidesTogetherIsOnePictureAndRestsDrawn) {
   for (std::int64_t f = 5; f < 35; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{3}) << f;
   for (std::int64_t f = 35; f < 80; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{}) << f;
 
-  Worker w(t.scene);
+  Worker w(t.scene, {.layer_least = 1.2});
   std::set<Hash> pictures;
   for (const std::int64_t f : {5, 7, 20, 34})
     for (const Draw2* d : described(w, f, true)->overlay[0]->draws)
@@ -180,7 +181,7 @@ TEST(SceneLayers, ItHoldsThePaintsOfItsDraws) {
   s.tween(hills, P::Translation, span(5, 30), constant({0, 0, 0}), constant({3, 1, 0}));
   const Told t = told(s, span, 40);
   std::size_t fields = 0, forms = 0, edges = 0;
-  Worker w(t.scene);
+  Worker w(t.scene, {.layer_least = 1.2});
   for (const Draw2* d : described(w, 10, true)->overlay[0]->draws)
     if (kept(*d))
       for (const Draw2& c : d->picture->soft->content->draws) {
@@ -322,6 +323,44 @@ TEST(SceneLayers, BlurredPicturesCountByWhatTheyCover) {
   }
 }
 
+// Reading a layer costs as much as drawing a few plain shapes, and a soft edge as much as many.
+TEST(SceneLayers, OnlyWhatCostsMoreToDrawThanToReadIsKept) {
+  for (const double soft : {0., .3}) {
+    Package s;
+    Spans span{s, {}};
+    const auto world = s.group();
+    s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+    for (int k = 0; k < 5; ++k)
+      if (const auto n = sheet(s, world); soft > 0) s.edge_with(n, s.edge(soft));
+    const Told t = told(s, span, 40);
+    Worker w(t.scene);
+    EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), soft > 0 ? Sizes{5} : Sizes{}) << soft;
+  }
+}
+
+// Copies stand where their rows say, and not where what is copied does: things made far apart may all be copied to one place.
+TEST(SceneLayers, ABlurredPictureOfCopiesReachesWhereTheyStand) {
+  eval::test::Rows s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+  for (int k = 0; k < 60; ++k) {
+    const auto table = s.table(1);
+    s.constants(table, "at", eval::test::Kind::Place, 2, {-20.f * float(k), 0});
+    S::CopiesT c;
+    c.table = table, c.place = 0;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto copies = s.add(std::move(u), world, "Copies");
+    s.pkg->composition->nodes[copies]->part = S::Part::Source;
+    s.base(sheet(s, copies), P::Translation, constant({20. * k, 0, 0}));
+    s.whole_picture(world, s.soft_picture(copies, {0.05, 0.05}));
+  }
+  const auto got = frames_of(told(s, span, 40), "glows of copies");
+  ASSERT_EQ(got.size(), 40u);
+  for (const std::size_t deep : got[10]) EXPECT_LE(deep, 48u) << "deeper than one picture may be";
+}
+
 TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
   Package s;
   Spans span{s, {}};
@@ -332,6 +371,21 @@ TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
   const auto got = frames_of(told(s, span, 40), "deep");
   ASSERT_EQ(got.size(), 40u);
   EXPECT_EQ(got[5], (Sizes{48, 48, 5}));
+}
+
+// A layer that nothing ever changes has no end to be named by: whichever frame a worker begins with, it finds what the first made.
+TEST(SceneLayers, WorkersThatBeginAtOtherFramesShareOnePicture) {
+  Package s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+  for (int k = 0; k < 5; ++k) s.edge_with(sheet(s, world), s.edge(.3));
+  const Told t = told(s, span, 40);
+  Worker one(t.scene), other(t.scene);
+  const auto a = described(one, 3, true), b = described(other, 29, true);
+  ASSERT_EQ(layers_of(*a->overlay[0]), Sizes{5});
+  ASSERT_EQ(layers_of(*b->overlay[0]), Sizes{5});
+  EXPECT_EQ(a->overlay[0]->draws[0]->picture->soft->content.get(), b->overlay[0]->draws[0]->picture->soft->content.get());
 }
 
 // At two shutter steps the frame after a trim ends is written first as the one before it was, whose paths were cut.
@@ -377,7 +431,7 @@ TEST(SceneLayers, AChangeFartherOffThanTheReachChangesNoFrame) {
   };
   const Told a = film(false), b = film(true);
   ASSERT_TRUE(a.scene && b.scene);
-  Worker x(a.scene), y(b.scene);
+  Worker x(a.scene, {.layer_least = 1.2}), y(b.scene, {.layer_least = 1.2});
   for (std::int64_t f = 0; f <= 60 - detail::LayerRule::kReach; ++f)
     EXPECT_EQ(described(x, f, true)->overlay[0]->list, described(y, f, true)->overlay[0]->list) << f;
   EXPECT_NE(described(x, 65, true)->overlay[0]->list, described(y, 65, true)->overlay[0]->list);

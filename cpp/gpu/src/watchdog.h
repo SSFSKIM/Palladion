@@ -22,6 +22,8 @@ namespace palladion::gpu::detail {
 constexpr std::chrono::seconds kStallBound{20};
 // Under DeviceOptions::guard every access is checked, and a submission can take a hundred times as long.
 constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
+// A processor's driver translates a program while it runs it first, a large one in half a minute, and has no watchdog.
+constexpr std::chrono::seconds kProcessorStallBound{5 * kStallBound};
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();
@@ -194,6 +196,11 @@ bool deliveryLinesAsked();
 // first that was not (marksReport): where a stalled device stands. Read once as a device opens. Unset, nothing is
 // recorded. Metal has no such marks and ignores it.
 bool marksAsked();
+// Whether this process asked what the driver made of each pipeline (PALLADION_GPU_FIGURES=1): the Vulkan backend then
+// prints a line for each as it is built, `[gpu][vulkan] figures <name>: Register Count=80; ...` (what a figure means and
+// how to read it: docs/gpu-figures.md). Read once as a device opens. Such pipelines are built and cached apart from the
+// others; what they draw is the same. Metal gives no such figures and ignores it.
+bool figuresAsked();
 struct MarkState {
     const std::string* name;  // the work it follows
     bool done;                // the device wrote it: that work and all before it completed

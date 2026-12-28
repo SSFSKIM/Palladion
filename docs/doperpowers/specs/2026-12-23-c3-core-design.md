@@ -100,15 +100,15 @@ It begins "Authoring a mathematical shot" and "You know Manim", and every exampl
 
 Steps 1 to 3 are independent of each other, and 4 waits only for its number.
 
-**Where they stand (2026-12-24).** Nothing of it is on `main` yet.
+**Where they stand (2026-12-28).**
 
 | Step | State |
 |---|---|
-| 1 to 3, the package's half of 4, and rule 8 | Built, on `c3/core-49`, in the row for the 50th (schema 50, inside that landing's 52) |
-| 4, the words for authors | In progress: a lean on `c3/core-lean`, `set_order(in_front_of=, behind=)` on `c3/core-beside` |
-| 5 | Built on `c3/core-shape`, being joined with the 50th: a row of its own after it, schema 53. [Its page](2026-12-24-c3-change-of-shape.md) comes with it |
-| 6 | The compile's half is built on `c3/core-members`, the half that answers a script's reads is in progress. `attach_to` isn't begun |
-| `frames_held` and a time of its own | `C2-rigs`, on `c3/core-49` |
+| 1 to 3, the package's half of 4, overlapping moves, and rule 8 | On `main` with the 50th (#980) |
+| 4, the words for authors | On `main`: layouts whose lines go along with what moves (51st), the lean by any turn, stretch and mirror, and order by a named object (52nd) |
+| 5 | On `main` with the 52nd, with [its page](2026-12-24-c3-change-of-shape.md). One record of what an object is made of since a change, which film and script both read, is built for the 54th (`c3/one-answer`) |
+| 6 | Built on `c3/core-members` with `attach_to`, for the 54th |
+| `frames_held` and a time of its own | In the 51st (`C2-rigs`, #994) |
 
 **Next in this part: an edit says what it is when it is made.** Today `x.animate.scale(2).shift(UP)` records what it does to the object's points or numbers, and the code that joins overlapping moves finds out what kind of move that was by trying it on numbers. Recorded as a map about a point, a displacement or a place to reach, the trying goes, and with it the refusals that exist only because the trial can't tell. It follows step 5, which changes the same records.
 

@@ -2,8 +2,9 @@
 
 Of a real lamp that mirror image is often under a lid, on the white or nowhere, and then a face looks asleep. So film lights the eyes apart, and a
 drawn figure has its spot painted. Here it is a disc on the eye's front, put where the lamps before the figure would show themselves to the camera
-(halfway between the two, each lamp counted by the light it gives there), and held inside the iris, lower as the lids come down. It is as bright as
-the lamps make a white thing, times `Figure.eye_light`, so it goes with a scene's light and is no lamp itself. Everything here is an expression of
+(halfway between the two, each lamp counted by the light it gives there), and held inside the iris, lower as the lids come down. It is a white
+thing on which the lamps shine, times `Figure.eye_light`, so it is dark where they don't reach, in the shade of a wall as well; a small part of it is there
+wherever they are, for the lid's own shade. Everything here is an expression of
 where eyes, camera and lamps are: worked out when the scene is compiled, true at every moment."""
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from palladion.core.nodes import Camera, Light, Node
 from palladion.ir import schema_fb as fb
 
 WITHIN = .235  # the sine of how far from the middle of the iris it goes
-STRONG = 1.5  # how much brighter than a white thing
+STRONG = .45  # how bright it is by itself, for a white thing on which all the lamps shine
 
 
 def _dot(a, b):
@@ -89,7 +90,7 @@ def settle(core) -> None:
             w = X.sqrt(2 * (1 + z) + 1e-9)  # from +z to where it lies
             spot.rotation = -y / w, x / w, 0.0, w / 2
             spot.scale = (size, size, size)
-            spot.base_color, spot.roughness = (0.0, 0.0, 0.0), 1.0
+            spot.base_color, spot.roughness = (X.minimum(told.read("value", 0), 1.0),) * 3, 1.0
             spot.emission = tuple(STRONG / np.pi * told.read("value", 0) * (.5 * lux + .5 * c) for c in light)  # as warm as they are, by half
             eye.add(spot)
 

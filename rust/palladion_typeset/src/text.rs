@@ -114,6 +114,31 @@ struct Placed {
     source: Option<(u32, u32)>,
     on_run: f64,
     on_line: f64,
+    /// The space that sets it apart from the letter after it.
+    after: f64,
+}
+
+/// Leaves each glyph's advance without the space after it. The layout put that after the last glyph of every letter but the
+/// one a line ends with.
+fn own_widths(placed: &mut [Placed]) {
+    if placed.iter().all(|p| p.after == 0.0) {
+        return;
+    }
+    let mut ends: Vec<(f64, f64, usize)> = Vec::new(); // of each line its baseline, and where its last glyph stands
+    let last: Vec<bool> = (0..placed.len()).map(|i| placed.get(i + 1).is_none_or(|n| n.source.map(|s| s.0) != placed[i].source.map(|s| s.0))).collect();
+    for (i, p) in placed.iter().enumerate().filter(|(i, _)| last[*i]) {
+        let (y, x) = (p.on_line, p.item.transform[4]);
+        match ends.iter_mut().find(|l| (l.0 - y).abs() < 1e-3) {
+            Some(l) if x >= l.1 => (l.1, l.2) = (x, i),
+            Some(_) => {}
+            None => ends.push((y, x, i)),
+        }
+    }
+    for (i, p) in placed.iter_mut().enumerate() {
+        if last[i] && !ends.iter().any(|l| l.2 == i) {
+            p.item.advance -= p.after;
+        }
+    }
 }
 
 impl Placed {
@@ -157,10 +182,10 @@ fn body(text: &str, stretches: &[Stretch], t: &TextRequest, weight: u16, setting
         pieces.push(Piece { doc: at..out.len(), src, plain, raised });
     };
     for (bytes, run) in stretches {
-        let setting = run.map_or(setting, |r| &r.setting);
         if let Some(r) = run {
-            out.push_str(&run_open(r, &text[bytes.clone()], t, weight));
+            out.push_str(&run_open(r, setting, &text[bytes.clone()], t, weight));
         }
+        let setting = run.map_or(setting, |r| &r.setting);
         let mut at = bytes.start;
         for (i, c) in text[bytes.clone()].char_indices().map(|(i, c)| (bytes.start + i, c)) {
             let Some((kind, base)) = script_char_in(c, setting) else { continue };
@@ -191,7 +216,7 @@ fn body(text: &str, stretches: &[Stretch], t: &TextRequest, weight: u16, setting
 
 /// The call that sets what follows it, up to `]`, in the style of run `r`, which holds `words`. It is
 /// shaped apart from what stands beside it whatever its style: a ligature does not cross its ends.
-fn run_open(r: &Run, words: &str, t: &TextRequest, weight: u16) -> String {
+fn run_open(r: &Run, around: &Setting, words: &str, t: &TextRequest, weight: u16) -> String {
     let (weight, italic) = (r.weight.unwrap_or(weight), r.italic.unwrap_or(t.italic));
     let style = if italic { "italic" } else { "normal" };
     let mut out = format!(
@@ -200,19 +225,31 @@ fn run_open(r: &Run, words: &str, t: &TextRequest, weight: u16) -> String {
         r.size,
         -r.rise / r.size
     );
-    for (what, said) in faced(&r.setting) {
+    for (what, said) in faced(&r.setting, Some(around)) {
         out.push_str(&format!(", {what}: {said}"));
     }
     out.push_str(")[");
     out
 }
 
-/// A setting's features and its places on its face's axes, as Typst's `text` takes them.
-fn faced(setting: &Setting) -> Vec<(&'static str, String)> {
+/// The features by which a face draws letters as one, or by what stands beside them, and whether they are on as it comes.
+const JOINING: [(&str, u32); 4] = [("liga", 1), ("clig", 1), ("calt", 1), ("dlig", 0)];
+
+/// A setting's features, its places on its face's axes and the space between its letters, as Typst's `text` takes them;
+/// `around` is the text's own, for a run in it, which has what the run says nothing of. Letters that are set apart are not
+/// drawn as one, unless the text asks for the feature that does it.
+fn faced(setting: &Setting, around: Option<&Setting>) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    if !setting.features.is_empty() {
-        let on: Vec<String> = setting.features.iter().map(|(tag, v)| format!("\"{tag}\": {v}")).collect();
+    let spaced = setting.letter_spacing != 0.0;
+    let changes = spaced || around.is_some_and(|a| a.letter_spacing != 0.0);
+    let named = |tag: &str| setting.features.iter().chain(around.iter().flat_map(|a| &a.features)).any(|(said, _)| said == tag);
+    let joining = JOINING.iter().filter(|(tag, _)| changes && !named(tag)).map(|(tag, on)| (*tag, if spaced { 0 } else { *on }));
+    let on: Vec<String> = joining.chain(setting.features.iter().map(|(tag, v)| (&**tag, *v))).map(|(tag, v)| format!("\"{tag}\": {v}")).collect();
+    if !on.is_empty() {
         out.push(("features", format!("({})", on.join(", "))));
+    }
+    if changes {
+        out.push(("tracking", format!("{}em", setting.letter_spacing)));
     }
     if !setting.axes.is_empty() {
         let at: Vec<String> = setting.axes.iter().map(|(tag, v)| format!("\"{tag}\": {v:?}")).collect();
@@ -327,7 +364,7 @@ fn document(t: &TextRequest, setting: &Setting, stretches: &[Stretch], wrap: Opt
         let height = setting.line_height.unwrap_or(MANIM_LINE_GAP);
         more = format!("#set text(top-edge: {cap}em)\n#set par(leading: {}em)\n", height - cap);
     }
-    for (what, said) in faced(setting) {
+    for (what, said) in faced(setting, None) {
         more.push_str(&format!("#set text({what}: {said})\n"));
     }
     // its direction is that of its first letter, as Pango takes it and Unicode advises (UAX 9, P2)
@@ -448,8 +485,12 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
         let at = source.map_or(0, |s| s.0 as usize);
         let run = stretches.iter().find(|(b, _)| b.contains(&at)).and_then(|(_, r)| *r);
         let on_run = item.base - piece.map_or(0.0, |p| p.raised);
-        Placed { item, source, on_run, on_line: on_run - run.map_or(0.0, |r| r.rise) }
+        let joined = source.is_some_and(|s| t.text[s.0 as usize..].chars().next().is_some_and(typst_layout::is_joined));
+        let em = if piece.is_some_and(|p| p.raised != 0.0) { world::script_shift().size } else { 1.0 } * run.map_or(1.0, |r| r.size);
+        let after = if joined { 0.0 } else { run.map_or(setting.letter_spacing, |r| r.setting.letter_spacing) * em };
+        Placed { item, source, on_run, on_line: on_run - run.map_or(0.0, |r| r.rise), after }
     }).collect();
+    own_widths(&mut placed);
     if leftward {
         // in the order it is read, not the one its runs stand in from left to right
         placed.sort_by_key(|p| p.source.map_or(u32::MAX, |s| s.0));

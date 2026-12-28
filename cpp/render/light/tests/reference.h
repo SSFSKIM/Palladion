@@ -27,7 +27,7 @@ inline V across(V n) { return unit(cross(n, std::abs(n.x) < .7 ? V{1, 0, 0} : V{
 struct Surface {
   V n, v;
   double a = 1;  // GGX's alpha
-  double f0 = .04, diffuse = 1;
+  double f0 = .04, diffuse = 1, f90 = 1;
   double nv() const { return std::max(dot(n, v), 1e-4); }
 };
 
@@ -46,7 +46,7 @@ inline double answer(const Surface& s, V l) {
   const double nl = dot(s.n, l);
   if (nl <= 0) return 0;
   const V h = unit(s.v + l);
-  const double f = s.f0 + (1 - s.f0) * fresnel5(dot(s.v, h));
+  const double f = s.f0 + (s.f90 - s.f0) * fresnel5(dot(s.v, h));
   return f * height(dot(s.n, h), s.a) * visible(s.nv(), nl, s.a) * nl;
 }
 
@@ -81,7 +81,7 @@ double mirrored(const Surface& s, int n, Light&& light) {
       if (nl <= 0 || vh <= 0) continue;
       const double much = light(l);
       if (much == 0) continue;
-      sum += 2 * k * much * (s.f0 + (1 - s.f0) * fresnel5(vh)) * visible(nv, nl, s.a) * nl * 4 * vh / c;
+      sum += 2 * k * much * (s.f0 + (s.f90 - s.f0) * fresnel5(vh)) * visible(nv, nl, s.a) * nl * 4 * vh / c;
     }
   }
   return sum / n / n;
@@ -89,7 +89,7 @@ double mirrored(const Surface& s, int n, Light&& light) {
 // What the bounces after the first multiply that by: a surface of f0 = 1 mirrors all that it gets.
 inline double bounces(Surface s) {
   const double f0 = s.f0;
-  s.f0 = 1;
+  s.f0 = s.f90 = 1;
   const double whole = mirrored(s, 160, [](V) { return 1.; }), leaves = std::sqrt(whole);
   return 1 + f0 * (1 / whole - 1) * leaves / (1 - f0 * (1 - leaves));
 }

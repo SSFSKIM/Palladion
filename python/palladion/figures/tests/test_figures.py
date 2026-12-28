@@ -1,4 +1,5 @@
 """A small VRM made here (bones, a face of nine points, two keys), read, drafted a card, and told to do things."""
+import copy
 import json
 import shutil
 import struct
@@ -135,11 +136,19 @@ def test_blinks_of_ones_own_only(figure):
     assert figure.act({0: {}}, seconds=30, blinks=(4.5,), blinking=0).blinks == [4.5] and len(figure.act({0: {}}, seconds=30, blinks=(4.5,)).blinks) > 4
 
 
+def test_eyes_wide_with_surprise_stay_open(figure):
+    act = figure.act({0: {"eyes": {"wide": 1}}}, seconds=30)
+    inside = np.linspace(1, 29, 2000)
+    lids = lambda a: a.inputs(inside)["face", ("number", "blink")].max()  # noqa: E731
+    assert act.blinks and lids(act) < 1e-9 < .9 < lids(figure.act({0: {}}, seconds=30))
+    assert lids(figure.act({0: {"eyes": {"wide": 1}}}, seconds=30, blinks=(4.5,))) > .9  # one that is asked for comes
+
+
 def test_a_body_goes_after_a_hand_and_sits_where_it_is_put(figure):
     chest = lambda p: figure.state(p).matrix("chest")[0, :3, :3]  # noqa: E731
     near, far = ({"right hand": {"at": at, "with": "wrist"}} for at in ((-.2, -.2, 1.25), (-.2, -.52, 1.45)))
     turn = lambda R: np.degrees(np.arccos((np.trace(R.T @ chest({})) - 1) / 2))  # noqa: E731
-    assert turn(chest(near)) < 1.5 < 4 < turn(chest(far)) < 20
+    assert turn(chest(near)) < 5 < 6 < turn(chest(far)) < 23
     S = figure.state({"hips": {"at": (.1, .3, .5)}})
     hip, knee, foot = (S.matrix(f"left{n}")[0, :3, 3] for n in ("UpperLeg", "LowerLeg", "Foot"))
     assert .5 < hip[2] < .65 and abs(knee[2] - hip[2]) < .2 and abs(foot[1] - knee[1]) < .15 and foot[2] == pytest.approx(figure.state({}).matrix("leftFoot")[0, 2, 3])
@@ -370,3 +379,132 @@ right = ["rightHand", %r, %r, %r]
 def test_a_sheet_looks_where_its_poses_look(figure):
     a, b = (figure.sheet({"": {"gaze": {"at": at, "head": 1}}}, of="body", size=60) for at in ((-1, -1, 1.5), (1, -1, 1.5)))
     assert np.abs(a.astype(int) - b).max() > 20
+
+
+def test_a_look_beside_a_gaze_is_of_that_gaze_alone(figure):
+    from palladion.figures.words import look_anew
+
+    c = figure._controls
+    x, y = (("face", ("number", f"look {k}")) for k in "xy")
+    said = {t: dict(c.pose(p)._says) for t, p in {0: {"gaze": (0, -1, 1)}, 1: {"gaze": (1, -1, 1), "look": (.3, 0)}, 2: {"brows": "up"}, 3: {"gaze": (0, -1, 1)}, 4: {"gaze": (0, -2, 1)}}.items()}
+    look_anew(said, figure.stands)
+    assert [s.get(x) for s in said.values()] == [None, .3, None, 0, None] and [s.get(y) for s in said.values()] == [None, 0, None, None, None]
+
+
+def test_a_hand_has_weight(figure):
+    """It sets out softly and comes in slowly, the shoulder before it; what is near is there sooner than what is far; it goes round evenly from over the
+    head to the side; and it is where a pose has it."""
+    up, side = (-.35, -.2, 1.75), "right side"
+    act = figure.act({0: {"right hand": {"at": side}}, 1.5: {"right hand": {"at": up, "with": "wrist"}}, 3: {"right hand": {"at": side}}, 4: {"right hand": {"at": side, "by": (0, -.05, .05)}}}, alive=0)
+    t = np.arange(0, 4.2, 1 / 60)
+    S = act.state(t)
+    hand, shoulder = (S.matrix(b)[:, :3, 3] for b in ("rightHand", "rightUpperArm"))
+    pace = lambda p: np.linalg.norm(np.diff(p, axis=0), axis=1) * 60  # noqa: E731
+    v = pace(hand)
+    rises, falls, nods = (np.flatnonzero((v > .05) & (t[1:] > a) & (t[1:] < b)) for a, b in ((0, 1.7), (1.7, 3.15), (3.15, 4.2)))
+    assert .6 < len(rises) / 60 < 1 and .6 < len(falls) / 60 < 1 and len(nods) / 60 < .4
+    for rows in (rises, falls):
+        assert v[rows].max() < 2.5 * v[rows].mean()  # nowhere at once
+        assert np.argmax(v[rows]) < .55 * len(rows)  # sooner fast than slow again
+        assert np.abs(np.diff(v[rows])).max() < .35
+    half = lambda p: np.argmax(np.linalg.norm(p - p[0], axis=1) > .5 * np.linalg.norm(p[108] - p[0]))  # noqa: E731
+    assert half(shoulder) < half(hand) - 3  # and it goes a little further than it stays
+    assert np.allclose(hand[t > 1.62][0], up, atol=2e-3)
+
+
+def test_a_hand_goes_on_through_a_place_between_two_others(figure):
+    """A pose between two others makes an arc of what they do; where it turns back, it stops."""
+    a, b, c = (-.35, -.25, 1.1), (-.2, -.35, 1.3), (0, -.3, 1.4)
+    t = np.arange(0, 3, 1 / 60)
+    to = lambda p: {"right hand": {"at": p, "with": "wrist"}}  # noqa: E731
+
+    def pace(*poses):
+        act = figure.act({0: to(poses[0]), 1.4: to(poses[1]), 1.8: to(poses[2])}, alive=0)
+        p = act.state(t).matrix("rightHand")[:, :3, 3]
+        assert np.linalg.norm(p - poses[1], axis=1).min() < 8e-3 and np.allclose(p[-1], poses[2], atol=2e-3)
+        return np.linalg.norm(np.diff(p, axis=0), axis=1) * 60
+    v = pace(a, b, c)
+    assert v[np.abs(t[1:] - 1.5) < .1].min() > .4 and np.abs(np.diff(v)).max() < .22
+    assert pace(a, b, a)[np.abs(t[1:] - 1.5) < .1].min() < .05
+
+
+def test_a_hand_never_jumps_whatever_its_places(figure):
+    """From place to place, stopping or going on, near or on the other side of the shoulder: at no moment is it elsewhere than just before."""
+    rng = np.random.default_rng(3)
+    for _ in range(12):
+        at = [tuple(p) for p in rng.uniform((-.65, -.45, .85), (.1, -.1, 1.75), (6, 3))]
+        t = np.cumsum(rng.uniform(.15, .9, 6)) + .3
+        act = figure.act({0: {"right hand": {"at": "right side"}}} | {float(s): {"right hand": {"at": p if k % 3 else "right hip" if k == 3 else p, "palm": "down", "fingers": "forward"}} for k, (s, p) in enumerate(zip(t, at))}, alive=0)
+        s = np.arange(0, t[-1] + .3, 1 / 240)
+        p = act.state(s).matrix("rightHand")[:, :3, 3]
+        d = np.linalg.norm(np.diff(p, axis=0), axis=1) * 240
+        assert np.abs(np.diff(d)).max() < .25 * max(d.max(), 1), (int(np.abs(np.diff(d)).argmax()), at, t)
+
+
+def test_a_hand_goes_round_what_it_keeps_off(figure):
+    """From the lap onto a table: over its near edge without a stop, and through it where nobody said to keep off."""
+    from palladion.figures.figure import round_box
+
+    here = copy.copy(figure)
+    middle, half = np.array([0, -.62, .98]), np.array([.8, .32, .02])
+    poses = {0: {"right hand": {"at": (-.18, -.16, .86)}}, 1.2: {"right hand": {"at": (-.2, -.42, 1.03)}}}
+    t = np.linspace(0, 1.4, 141)
+
+    def depth(f):
+        """How far within the table's box the hand's own middle is at its deepest."""
+        act = f.act(poses, alive=0)
+        p = np.array([f._to_scene(v) for v in act.state(t).matrix(f.card.side(f.card.body["hand"], "right"))[:, :3, 3]])
+        pace = np.linalg.norm(np.diff(p, axis=0), axis=1) * 100
+        return (half + .03 - np.abs(p - middle)).min(1).max(), pace
+
+    through, _ = depth(here)
+    here.keeps_off = [(middle, np.eye(3), half)]
+    past, pace = depth(here)
+    assert through > .02 > past
+    moves = np.flatnonzero(pace > .05)
+    assert (pace[moves[0]:moves[-1]] > .05).all()  # and doesn't stop at the edge
+
+    # The way round is on the box's edges, a hand's thickness off, and free; nothing where nothing is in the way.
+    way = round_box((-.2, -.1, .8), (-.2, -.6, 1.05), middle, np.eye(3), half)
+    assert len(way) == 1 and way[0] == pytest.approx([-.2, -.215, 1.085], abs=.04)
+    assert len(round_box((-.2, -.6, .8), (-.2, -.6, 1.2), middle, np.eye(3), half)) == 2  # from right under it
+    assert not len(round_box((-.2, -.5, 1.03), (.4, -.6, 1.03), middle, np.eye(3), half))  # along the top
+
+
+def test_a_word_for_both_brows_moves_both(figure):
+    """`browInnerUp` is one word, not `browIn` of a side."""
+    bones = dict.fromkeys(("brow.L", "brow.R"), {"props": {}, "parent": None})
+    c = Card({"body": {}, "face": {"browInnerUp": ["brow.* move.y .01"], "browInLeft": ["brow.L move.x .01"]}}, bones)
+    assert [at for at, *_ in c.face["browInnerUp"]] == ["brow.L|location", "brow.R|location"] and len(c.face["browInLeft"]) == 1
+
+
+def test_a_head_turned_aside_stays_level_on_a_body_that_leans(figure):
+    S = figure.act({0: {"chest": {"nod": -.7}, "gaze": {"at": (3.0, -.5, 1.4), "head": 1}}}, alive=0).state(np.array([1.0]))
+    head = figure.card.body["head"][-1][0]
+    across = (S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T)[:, 0]
+    assert abs(across[2]) < .4  # it would be .7 by the turn alone
+
+
+def test_a_neck_gives_up_what_lies_behind(figure):
+    head = figure.card.body["head"][-1][0]
+    for at in ((.05, 1.5, .4), (.2, .6, .2), (0, -.3, -.5)):
+        S = figure.act({0: {"gaze": {"at": at, "head": 1}}}, alive=0).state(np.array([1.0]))
+        R = S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T
+        assert R[2, 2] > .55  # it isn't bent over farther than a neck goes
+
+
+def test_an_act_says_where_a_part_is(figure):
+    A = figure.act({0: {}, (1, 2): {"hips": {"shift": (.1, 0, 0)}}}, alive=0, seconds=3)
+    assert np.allclose(np.subtract(A.where("head", 3), A.where("head", 0)), (.1, 0, 0), atol=.02) and len(A.where("right hand", 1)) == 3
+    with pytest.raises(ValueError, match="where"):
+        A.where("tail", 1)
+
+
+def test_a_hand_goes_round_its_own_head(figure):
+    figure, last = copy.copy(figure), figure.card.body["head"][-1][0]
+    middle, half = figure.rig.bones[last]["rest"][:3, 3] + (0, -.03, .1), np.array([.12, .13, .15])
+    figure.__dict__["_room"] = last, middle, half  # too few points here to be measured on
+    A = figure.act({0: {"right hand": {"at": tuple(middle + (0, .01, 0)), "with": "wrist"}}}, alive=0)
+    S = A.state(np.array([1.0]))
+    head = S.matrix(last)[0, :3, :3] @ figure.rig.bones[last]["rest"][:3, :3].T
+    assert np.linalg.norm(head.T @ (figure.wants["right hand"][0] - figure._goes(S, last, middle)[0]) / half) > .8

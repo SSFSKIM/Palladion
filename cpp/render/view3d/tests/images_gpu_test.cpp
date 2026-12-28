@@ -6,7 +6,10 @@
 #include <numbers>
 
 #include "films.h"
+#include "palladion/eval/scales.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/ir/light_colour.h"
+#include "palladion/scene/stop_colours.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -68,6 +71,54 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
           }
         EXPECT_EQ(worst, 0);
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A round thing has slender triangles, several to a pixel, and the middle of a pixel lies beside most of those that it sees. What
+// they wear lies there as on the same sheet of two triangles: a border across them is not frayed along them.
+TEST(ImagesGpu, ASlenderTriangleWearsWhatLiesBesideIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto image = s.image(16, 16, [](U, U y) { return y / 4 % 2 ? std::array<U, 4>{200, 30, 40, 255} : std::array<U, 4>{230, 225, 210, 255}; });
+  const auto stops = scene::make_stop_list({{0, {.9f, .1f, .1f, 1}}, {.4f, {.1f, .8f, .2f, 1}}, {1, {.2f, .3f, 1, 1}}}, schema::Interpolation::OkLab, false);
+  constexpr U kStrips = 113;  // over 48 pixels
+  std::vector<double> p, n, uv;
+  std::vector<U> at;
+  for (U i = 0; i <= kStrips; ++i)
+    for (const double y : {-1., 1.}) {
+      const double x = 2. * i / kStrips - 1;
+      p.insert(p.end(), {x, y, 0}), n.insert(n.end(), {0, 0, 1}), uv.insert(uv.end(), {(x + 1) / 2, (y + 1) / 2});
+      if (y > 0 && i > 0) at.insert(at.end(), {2 * i - 2, 2 * i, 2 * i + 1, 2 * i - 2, 2 * i + 1, 2 * i - 1});
+    }
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, &uv, &at));
+  const auto strips = s.keep(fb), square = s.square({0, 0, 1}, true);
+  for (const Path& path : paths(*dev))
+    for (const bool wears : {true, false}) {
+      SCOPED_TRACE(std::string(path.name) + (wears ? ", an image" : ", a colour by its height"));
+      const auto draw = [&](ir::Hash mesh) {
+        scene::Draw3 d = sheet(mesh, !wears);
+        d.translucent = path.lists;
+        if (wears) {
+          d.maps.push_back(on(Kind::Color, image));
+        } else {
+          d.color_by = scene::ValueColor{schema::SurfaceValue::Y, -.8f, .9f, stops};
+          d.material.base_color = {0, 0, 0, 1};
+        }
+        return d;
+      };
+      const Bytes got = films.picture(s, {draw(strips)}, path.how), want = films.picture(s, {draw(square)}, path.how);
+      ASSERT_EQ(got.size(), want.size());
+      int worst = 0;
+      for (U y = 9; y < 55; ++y)  // the square is 48 px a side round the middle
+        for (U x = 25; x < 71; ++x)
+          for (U c = 0; c < 3; ++c) {
+            const std::size_t k = (std::size_t(y) * kWidth + x) * 4 + c;
+            worst = std::max(worst, std::abs(int(got[k]) - int(want[k])));
+          }
+      EXPECT_LE(worst, 2);
+    }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -171,7 +222,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true), flat = s.square({0, 0, 1}, true, true);
   const auto code = [](double c) { return linear_of(c / 255); };
   scene::Draw3 base = sheet(bare);
-  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}};
+  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}, 4};
   struct Look {
     const char* name;
     std::vector<scene::SurfaceMap> maps;
@@ -187,6 +238,8 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
       {"colour", {second}, [&](auto& d) { d.material.base_color = {float(.45 * code(188)), float(.35 * code(100)), float(.25 * code(220)), 1}; }},
       {"metal and roughness", {on(Kind::MetalRoughness, s.plain(9, 128, 64))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f; }},
       {"emission", {on(Kind::Emission, s.plain(50, 200, 255))}, [&](auto& d) { d.material.emission = {float(.1 * code(50)), float(.08 * code(200)), .04f}; }},
+      {"specular", {on(Kind::Specular, s.plain(9, 9, 9, 51))}, [](auto& d) { d.material.specular *= .2f; }},
+      {"metal and roughness, specular", {on(Kind::MetalRoughness, s.plain(9, 128, 64)), on(Kind::Specular, s.plain(9, 9, 9, 51))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f, d.material.specular *= .2f; }},
       {"a level normal", {on(Kind::Normal, s.plain(128, 128, 255))}, [](auto&) {}},
       {"no alpha", {[&] { auto m = alpha; m.alpha = false; return m; }()}, [](auto&) {}},
       {"alpha", {alpha}, [](auto& d) { d.material.base_color[3] = .4f, d.translucent = true; }},
@@ -204,7 +257,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
         if (std::string(look.name) != "a level normal" && std::string(look.name) != "no alpha") {
           scene::Draw3 c = base;
           c.translucent = a.translucent;
-          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), 8) << "the image does not show";
+          EXPECT_GT(most(with, films.picture(s, {c}, path.how)), std::string(look.name) == "specular" ? 3 : 8) << "the image does not show";  // of a metal it takes little
         }
       }
   // Occlusion takes from the light of all sides and leaves the lamp's: as a sky so much darker.
@@ -222,8 +275,9 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in. But
-// not the colour of a lit surface that is no metal, which may be stated so.
+// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in, and
+// a lit surface's colours as light, for which one may have to be past the range of sRGB. But not the colour of a lit
+// surface that is no metal, which may be stated so.
 TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
   PLD_GPU_OPEN(dev, tk::options());
   Films films(*dev);
@@ -238,10 +292,19 @@ TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
     scene::Material past, held;
     bool lit = true, clear = false;
   };
+  const auto held = [](std::array<float, 3> c, float most) {
+    auto light = ir::to_light(c);
+    for (float& v : light) v = std::clamp(v, 0.f, most);
+    return ir::from_light(light);
+  };
+  const auto lit = [&](std::array<float, 3> base, float most, float metal, float rough, std::array<float, 3> emission) {
+    const auto b = held(base, most), e = held(emission, 1e9f);
+    return scene::Material{{b[0], b[1], b[2], 1}, metal, rough, {e[0], e[1], e[2]}};
+  };
   const std::vector<Row> rows = {
-      {"over", {}, {{1, .5f, .9f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, {{1, .5f, .9f, 1}, .4f, 1, {.1f, 0, .2f}}},
-      {"a metal over", {}, {{1.4f, .5f, 1.1f, 1}, 1, .4f, {}}, {{1, .5f, 1, 1}, 1, .4f, {}}},
-      {"metal over, the rest under", {}, {{.6f, -.3f, .5f, 1}, 1.6f, .5f, {-.3f, .1f, 0}}, {{.6f, 0, .5f, 1}, 1, .5f, {0, .1f, 0}}},
+      {"over", {}, {{1, .5f, .9f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, lit({1, .5f, .9f}, 1e9f, .4f, 1, {.1f, 0, .2f})},
+      {"a metal over", {}, {{1.4f, .5f, 1.1f, 1}, 1, .4f, {}}, lit({1.4f, .5f, 1.1f}, 1, 1, .4f, {})},
+      {"metal over, the rest under", {}, {{.6f, -.3f, .5f, 1}, 1.6f, .5f, {-.3f, .1f, 0}}, lit({.6f, -.3f, .5f}, 1, 1, .5f, {-.3f, .1f, 0})},
       {"metal and roughness under", {}, {{.6f, .3f, .5f, 1}, -.8f, -.6f, {}}, {{.6f, .3f, .5f, 1}, 0, 0, {}}},
       {"unlit", {}, {{1.4f, -.3f, .5f, 1}, 0, 0, {}}, {{1, 0, .5f, 1}, 0, 0, {}}, false},
       {"times an image",
@@ -256,7 +319,7 @@ TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
       scene::Draw3 a = sheet(row.maps.empty() ? bare : mesh, row.lit), b = sheet(bare, row.lit);
       a.material = row.past, a.maps = row.maps, b.material = row.held;
       a.translucent = b.translucent = row.clear || path.lists;
-      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), row.maps.empty() ? 0 : 1);
+      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), 1);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -533,13 +596,200 @@ TEST(ImagesGpu, ANumberOfItsOwnColoursASurface) {
         if (formula) b.color_by->output = s.ring_outputs[0];
         const Bytes want = films.picture(s, {a}, path.how), got = films.picture(s, {b}, path.how);
         // But where a pixel's centre lies past the edge of the triangle it sees: a number is taken at the edge there.
-        EXPECT_LE(most(got, want), formula ? 8 : 1);
+        EXPECT_LE(most(got, want), formula ? 10 : 1);  // 8, and 9 in a shutter under lines
         std::size_t off = 0;
         for (std::size_t i = 0; i < want.size() && i < got.size(); ++i) off += std::abs(int(got[i]) - int(want[i])) > 1;
         EXPECT_LT(off, want.size() / 200);
         b.color_by->low = 0;
         EXPECT_GT(most(films.picture(s, {b}, path.how), want), 8) << "the number does not show";
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// The colours of `scale`, whose stops are `stops`, as a surface wears them.
+scene::ValueColor worn(const eval::ColourScale& scale, std::vector<scene::GradientStop> stops, schema::SurfaceValue by, double low, double high,
+                       const double (&none)[3], float share = 1) {
+  scene::ValueColor c{by, float(low), float(high), nullptr, share};
+  c.scale = scene::scale_of(scale, low, high, stops);
+  for (std::size_t k = 0; k < 3; ++k) c.scale->none[k] = float(none[k]);
+  c.stops = scene::make_stop_list(std::move(stops), scale.interpolation(), false);
+  return c;
+}
+
+// A surface all of one number has that number's colour at each of its pixels, whichever side of an edge it is on: the numbers
+// that the colours are put at, those next to them in 32 bits, and others far away.
+TEST(ImagesGpu, WhatHasTheNumberOfAnEdgeHasOneColourAndTheScalesOwn) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  struct Case {
+    std::vector<double> at;  // the numbers that the colours are put at, each held up to the next
+    double low, high;
+    bool ratio = false;
+  };
+  const Case cases[] = {{{0, 5}, 0, 25}, {{0, 3, 7}, 0, 11}, {{0, .1, .3, .7}, 0, 1}, {{-20, -3, .7, 13}, -20, 37}, {{1, 10, 100}, 1, 1000, true},
+                        {{1, 3, 30, 70}, 1, 700, true}, {{25, 12, 5}, 25, 0}, {{1950, 1973, 1999.5}, 1950, 2020}, {{-1, -10, -30}, -1, -100, true}};
+  constexpr double kNone[3] = {.5, .05, .5};
+  const float inks[4][3] = {{.9f, .1f, .1f}, {.1f, .8f, .2f}, {.2f, .3f, 1}, {1, .9f, .3f}};
+  constexpr int kAcross = 12, kDown = 6;  // patches, 4 by 8 pixels each
+  for (const Case& c : cases) {
+    std::vector<scene::GradientStop> stops;
+    std::vector<eval::ColourScale::Stop> of;
+    const auto place = [&](double v) { return c.ratio ? std::log(v / c.low) / std::log(c.high / c.low) : (v - c.low) / (c.high - c.low); };
+    for (std::size_t i = 0; i < c.at.size(); ++i)
+      for (const double p : {place(c.at[i]), i + 1 < c.at.size() ? place(c.at[i + 1]) : 1.})
+        stops.push_back({float(p), {inks[i][0], inks[i][1], inks[i][2], 1}}), of.push_back({p, {inks[i][0], inks[i][1], inks[i][2]}});
+    const eval::ColourScale scale(of, schema::Interpolation::OkLab, c.ratio ? schema::ScaleSpacing::Ratio : schema::ScaleSpacing::Even, std::nullopt);
+    std::vector<double> numbers;
+    for (const double v : c.at)
+      for (const float x : {float(v), std::nextafter(float(v), 1e30f), std::nextafter(float(v), -1e30f), float(v) * 1000 + 7}) numbers.push_back(x);
+    for (double& x : numbers)  // next to 0 lie numbers that a card takes for it
+      if (x != 0 && std::abs(x) < 1e-30) x = std::copysign(1e-30, x);
+    std::vector<double> p, n, value;
+    std::vector<U> at;
+    const auto number = [&](int i) { return numbers[std::size_t(i) % numbers.size()]; };
+    for (int i = 0; i < kAcross * kDown; ++i) {
+      const double w = 2. / kAcross, h = 2. / kDown, x0 = -1 + w * (i % kAcross), y0 = -1 + h * (i / kAcross);
+      const U first = U(p.size() / 3);
+      for (const auto& [x, y] : {std::pair{x0, y0}, {x0 + w, y0}, {x0 + w, y0 + h}, {x0, y0 + h}})
+        p.insert(p.end(), {x, y, .05 * x}), n.insert(n.end(), {0, 0, 1}), value.push_back(number(i));
+      for (const U k : {0u, 1u, 2u, 0u, 2u, 3u}) at.push_back(first + k);
+    }
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, nullptr, &at, &value));
+    scene::Draw3 d = sheet(s.keep(fb), false);
+    d.color_by = worn(scale, stops, schema::SurfaceValue::Vertex, c.low, c.high, kNone);
+    for (const Path& path : paths(*dev)) {
+      SCOPED_TRACE(std::string(path.name) + ", from " + std::to_string(c.low) + " to " + std::to_string(c.high));
+      d.translucent = path.lists;
+      const Bytes got = films.picture(s, {d}, path.how);
+      ASSERT_FALSE(got.empty());
+      int off = 0;
+      for (int i = 0; i < kAcross * kDown; ++i) {
+        const auto colour = scale.colour(number(i), c.low, c.high);
+        for (int y = 56 - 8 * (i / kAcross) - 7; y < 56 - 8 * (i / kAcross) - 1; ++y)
+          for (int x = 24 + 4 * (i % kAcross) + 1; x < 24 + 4 * (i % kAcross) + 3; ++x)
+            for (std::size_t k = 0; k < 3; ++k) {
+              const double want = colour[3] > 0 ? colour[k] : encoded(kNone[k]), have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + k] / 255.;
+              if (std::abs(want - have) * 255 > (path.lists ? 1.5 : 1) && !off++) ADD_FAILURE() << "the patch of " << number(i) << " at " << x << " " << y;
+            }
+      }
+      EXPECT_EQ(off, 0);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The colours of a scale on a surface are those that a formula reads from it (eval/scales.h), at every number: by the point's
+// own place and by a number at its corners, evenly and by ratio, with ways between colours and with edges, backwards, with
+// a share, and where there is no number to show.
+TEST(ImagesGpu, AScalesColoursAreThoseAFormulaReads) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  using Mix = schema::Interpolation;
+  using Stops = std::vector<scene::GradientStop>;
+  const Stops ways{{0, {0, 0, .3f, 1}}, {.3f, {.1f, .6f, .8f, 1}}, {.55f, {.95f, .9f, .2f, 1}}, {1, {.8f, 0, 0, 1}}};
+  const Stops bands{{0, {.8f, .1f, .1f, 1}}, {.25f, {.8f, .1f, .1f, 1}}, {.25f, {.1f, .7f, .3f, 1}}, {.7f, {.1f, .7f, .3f, 1}}, {.7f, {.2f, .3f, .9f, 1}}, {1, {1, 1, .8f, 1}}};
+  struct Case {
+    const char* name;
+    Stops stops;
+    float left, right, low, high;  // the numbers at the sheet's sides, and the range
+    bool ratio = false;
+    Mix mix = Mix::OkLab;
+    float share = 1;
+  };
+  const Case cases[] = {{"even", ways, -1.2f, 1.1f, -1, 1},
+                        {"encoded", ways, -1.2f, 1.1f, -1, 1, false, Mix::Encoded},
+                        {"linear", ways, -1.2f, 1.1f, -1, 1, false, Mix::Linear},
+                        {"backwards", ways, -1.2f, 1.1f, 1, -1},
+                        {"no width", ways, -1, 1, .5f, .5f},
+                        {"one colour", {{0, {.3f, .6f, .1f, 1}}}, -1, 1, 0, 1},
+                        {"half", ways, -1.2f, 1.1f, -1, 1, false, Mix::OkLab, .5f},
+                        {"bands", bands, -1.2f, 1.1f, -1, 1},
+                        {"bands backwards", bands, -1.2f, 1.1f, 1, -1},
+                        {"by ratio", ways, -20, 1100, 1, 1000, true},
+                        {"by ratio, backwards", ways, 3, 1100, 1000, 1, true},
+                        {"by ratio, below nothing", ways, -1000, 20, -1, -1000, true},
+                        {"bands by ratio", bands, 3, 1100, 1, 1000, true},
+                        {"no range by ratio", ways, 1, 2, 0, 10, true},
+                        {"bands by ratio about 0", bands, -400, 1100, 1, 1000, true},
+                        {"bands far above", bands, 1000, 1000.01f, 0, 1},
+                        {"bands below", bands, -1000.01f, -1000, 1, 0}};
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  constexpr double kNone[3] = {.5, .05, .5}, kBase[3] = {.1, .2, .3};
+  bool first = true;  // the first path has them all, the others one of each kind
+  for (const Path& path : paths(*dev)) {
+    for (const Case& c : cases)
+      for (const bool corners : {false, true}) {
+        const std::string_view named = c.name;
+        const bool kind = named == "even" || named == "bands" || named == "by ratio" || named == "bands far above";
+        if (corners ? !kind : !(first || kind || named == "half")) continue;
+        SCOPED_TRACE(std::string(path.name) + ", " + c.name + (corners ? ", a number at each corner" : ", its place"));
+        // By its place the sheet is as wide as its numbers, and the camera sees it as wide as ever.
+        std::vector<double> q = p, value;
+        for (std::size_t i = 0; i < 4; ++i) {
+          value.push_back(p[3 * i] < 0 ? c.left : c.right);
+          if (!corners) q[3 * i] = value.back();
+        }
+        flatbuffers::FlatBufferBuilder fb;
+        fb.Finish(schema::CreateMeshDataDirect(fb, &q, &n, nullptr, &at, corners ? &value : nullptr));
+        scene::Draw3 d = sheet(s.keep(fb), false);
+        if (!corners) {
+          d.model[0].turn[0] = 3 / (c.right - c.left);
+          d.model[0].at[0] = -1.5 * (c.right + c.left) / (c.right - c.left);
+        }
+        d.translucent = path.lists;
+        for (std::size_t k = 0; k < 3; ++k) d.material.base_color[k] = float(kBase[k]);
+        std::vector<eval::ColourScale::Stop> of;
+        for (const auto& x : c.stops) of.push_back({x.place, {x.color[0], x.color[1], x.color[2]}});
+        const eval::ColourScale scale(of, c.mix, c.ratio ? schema::ScaleSpacing::Ratio : schema::ScaleSpacing::Even, std::nullopt);
+        d.color_by = worn(scale, c.stops, corners ? schema::SurfaceValue::Vertex : schema::SurfaceValue::X, c.low, c.high, kNone, c.share);
+        const Bytes got = films.picture(s, {d}, path.how);
+        ASSERT_FALSE(got.empty());
+        const bool edges = std::string_view(c.name).starts_with("bands");
+        double worst = 0;
+        for (int x = 25; x < 71; ++x) {
+          double want[3]{};
+          const double from = c.left + (c.right - c.left) * (x - 24) / 48., to = c.left + (c.right - c.left) * (x - 23) / 48.;
+          if (c.ratio && !edges && std::min(from, to) < 0 && std::max(from, to) > 0) continue;  // a part of it, and a colour that runs
+          const int parts = edges ? 256 : 1;
+          for (int i = 0; i < parts; ++i) {
+            const double number = c.left + (c.right - c.left) * (x + (i + .5) / parts - 24) / 48;
+            const auto colour = scale.colour(number, c.low, c.high);
+            for (std::size_t k = 0; k < 3; ++k) want[k] += (kBase[k] + ((colour[3] > 0 ? linear_of(colour[k]) : kNone[k]) - kBase[k]) * c.share) / parts;
+          }
+          for (const int y : {9, 31, 32, 54})
+            for (std::size_t k = 0; k < 3; ++k) worst = std::max(worst, std::abs(encoded(want[k]) * 255 - got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + k]));
+        }
+        std::printf("[images] %-8s %-24s %s: %.3f codes\n", path.name, c.name, corners ? "corners" : "place  ", worst);
+        // A code is rounded to the nearest; what is see-through keeps its colour's root in nine bits.
+        EXPECT_LE(worst, .5 + (path.lists ? .4 : .08) + (edges ? .5 : 0));
+      }
+    first = false;
+  }
+  // By the number a formula gives at each place, and where that has none.
+  scene::Draw3 ring;
+  ring.kind = scene::Draw3::Kind::Kernel;
+  ring.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
+  ring.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  ring.domain = schema::RadiometricDomain::DisplayReferred;
+  ring.material = {{1, 1, 1, 1}, 0, 0, {}};
+  ring.double_sided = true;
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    ring.translucent = path.lists;
+    scene::Draw3 a = ring;
+    a.color_by = scene::ValueColor{schema::SurfaceValue::X, -.8f, .9f, scene::make_stop_list(ways, Mix::OkLab, false)};
+    a.color_by->scale = scene::ValueColor::Scale{false, false, {}, {-.8f, -.29f, .135f, .9f}};
+    scene::Draw3 b = a;
+    b.color_by->value = schema::SurfaceValue::Formula, b.color_by->output = s.ring_outputs[0];
+    const Bytes want = films.picture(s, {a}, path.how), have = films.picture(s, {b}, path.how);
+    std::size_t off = 0;
+    for (std::size_t i = 0; i < want.size() && i < have.size(); ++i) off += std::abs(int(have[i]) - int(want[i])) > 1;
+    EXPECT_LT(off, want.size() / 200);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

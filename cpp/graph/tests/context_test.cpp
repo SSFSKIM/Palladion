@@ -1,7 +1,9 @@
 // A frame of several contexts (graph.h): what a node of one may read, which of equal nodes is kept, whose data each work
 // has, and that a graph of context 0 alone is what it was.
 #include <algorithm>
+#include <map>
 #include <optional>
+#include <set>
 
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
@@ -145,11 +147,28 @@ TEST(Contexts, ANodeReadsItsOwnButThroughAPortOfWholePictures) {
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(b.graft(a, 1))}}, {}, 0, 1));
     refused(b, "wiring", "a root on a node of another context");
   }
-  // One level: what is grafted holds one context alone.
+}
+
+// The contexts of a grafted graph follow on the one that it is grafted at, and the size of its frame goes with its nodes.
+TEST(Contexts, OnesOfAGraftedGraphFollowOn) {
+  const Pictures w;
+  const Graph a = chain(*w.snapshot(), {{"t.tint", tint(.1f)}});
   const Graph two = w.both(a, 0, chain(*w.snapshot(), {{"t.tint", tint(.2f)}}), 1);
   GraphBuilder b(*w.snapshot());
-  b.picture(b.graft(two));
-  refused(b, "wiring", "a grafted picture reads a node of another frame or context");
+  b.picture(b.add("t.pictures", {}, {{Input::of(b.graft(a))}, {Input::of(b.graft(two, 1, {64, 32}))}}));
+  const BuildResult r = b.build();
+  ASSERT_TRUE(r.graph) << all(r);
+  std::map<std::uint32_t, std::set<std::uint32_t>> widths;
+  std::map<std::uint32_t, std::set<ir::Hash>> were, are;  // of the grafted ones, in their own graph
+  for (const Node& n : two.nodes()) are[n.context].insert(n.hash);
+  for (const Node& n : r.graph->nodes()) {
+    widths[n.context].insert(n.extent[0]);
+    if (!n.context) continue;
+    were[n.context - 1].insert(n.was);
+    EXPECT_NE(n.was, n.hash) << "its size is in it";
+  }
+  for (const std::uint32_t c : {0u, 1u}) EXPECT_TRUE(!were[c].empty() && std::ranges::includes(are[c], were[c])) << c;  // but for its outputs
+  EXPECT_EQ(widths, (std::map<std::uint32_t, std::set<std::uint32_t>>{{0, {0}}, {1, {64}}, {2, {64}}}));
 }
 
 // Each work has its own context's data, a fused form's too; none is taken from one context into another.
@@ -185,7 +204,7 @@ TEST(Contexts, AWorkHasItsContextsData) {
     for (const auto& [contexts, what] : std::initializer_list<std::pair<std::vector<InstanceContext::Context>, const char*>>{
              {{}, "of context 1, which the instance is given no data of"},
              {{{}}, "of context 1, which the instance is given no data of"},
-             {{{.frame = &other, .width = 32, .height = 64}}, "of context 1, whose pictures are 32x64 in a frame of 64x64"}}) {
+             {{{.frame = &other, .width = 32, .height = 64}}, "of context 1, whose pictures are 32x64 and not of the size that the graph states"}}) {
       ctx.contexts = contexts;
       const Instantiated none = instantiate(ctx);
       EXPECT_FALSE(none.instance);
@@ -231,6 +250,22 @@ TEST(Contexts, ANeighbourIsOfItsContext) {
     EXPECT_EQ(wk.frame, &data[n.context][n.frame == 0]) << wk.implementation;
   }
   EXPECT_EQ(seen.size(), 4u);
+
+  // A node that is made from data of its own has that as a neighbour's too, and the neighbour's others have the neighbour's.
+  int own = 0;
+  const auto before = std::ranges::find_if(p.plan->nodes, [&](const PlanNode& n) { return n.context == 0 && n.frame == -1; }) - p.plan->nodes.begin();
+  const ir::Hash of = g.nodes()[p.canonical.graph_node[std::size_t(before)]].hash;
+  ctx.node_frame = [&](const ir::Hash& node) -> const void* { return node == of ? &own : nullptr; };
+  const Instantiated with = instantiate(ctx);
+  ASSERT_TRUE(with.instance) << with.error;
+  int made = 0;
+  for (const Work& wk : with.instance->works) {
+    const PlanNode& n = p.plan->nodes[wk.node];
+    const bool its = std::ptrdiff_t(wk.node) == before;
+    made += its;
+    EXPECT_EQ(wk.frame, its ? static_cast<const void*>(&own) : &data[n.context][n.frame == 0]) << wk.implementation;
+  }
+  EXPECT_EQ(made, 1);
 }
 
 }  // namespace

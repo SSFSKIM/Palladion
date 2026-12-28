@@ -437,10 +437,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       if (cov!=0u) sc=partly(one,sc,cov);
 #endif
     } else if (cov!=0u) sc=partly(one,sc,cov);
-    if ((bits&1u)!=0u) {
-      entity=gDraws[db+15u];
-      tr.x*=om;
-    }
+    if (bits!=0u) entity=gDraws[db+15u];
+    if ((bits&1u)!=0u) tr.x*=om;
     if ((bits&2u)!=0u) tr.y*=om;
     if ((bits&4u)!=0u) tr.z*=om;
     if ((bits&8u)!=0u) tr.w*=om;

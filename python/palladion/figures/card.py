@@ -36,7 +36,7 @@ class Card:
                     rows = [(self._line(x, s.lower()), "*" in x) for x in lines]
                     self.face[name + s] = [(at, axis, much if own else much / 2) for (at, axis, much), own in rows]  # what moves both sides each asks half of
             elif name in FACE:
-                self.face[name] = [self._line(x, "right" if name.endswith("Right") else "left") for x in lines] if name[:-4] in SIDED or name[:-5] in SIDED else [r for x in lines for r in self._both(x)]
+                self.face[name] = [self._line(x, "right" if name.endswith("Right") else "left") for x in lines] if name.endswith(SIDES) and name.removesuffix("Left").removesuffix("Right") in SIDED else [r for x in lines for r in self._both(x)]
             else:
                 raise KeyError(f"the card says {name!r} of the face, which is no face control")
         for name, lines in self.own.items():
@@ -71,7 +71,7 @@ class Card:
             if without:
                 raise KeyError(f"the card's [body] has a {limb} and no {' and no '.join(without)}: what carries it is needed to put it somewhere")
         self.fingers, self.limbs = data.get("fingers", {}), limbs.read(data.get("limbs", {}), bones, self.side)
-        self.hidden, self.clear = tuple(data.get("hidden", ())), tuple(data.get("clear", ()))
+        self.hidden, self.clear, self.inside = (tuple(data.get(k, ())) for k in ("hidden", "clear", "inside"))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
         self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}
 

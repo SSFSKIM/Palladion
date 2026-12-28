@@ -22,7 +22,6 @@ VkInstance instance(Device&);
 VkPhysicalDevice physicalDevice(Device&);
 VkDevice device(Device&);
 uint32_t queueFamily(Device&);       // of the queue native passes run on
-VkPipelineCache pipelineCache(Device&);  // the device's (DeviceOptions::pipelineCache), or VK_NULL_HANDLE
 
 VkImage image(Texture*);                         // the root texture's image (a view shares it)
 VkImageView imageView(Texture*);                 // the texture's or the view's

@@ -1,0 +1,3 @@
+# every kernel's SPIR-V by the validator, as it goes to the driver (after pin)
+cd "$(dirname "$0")"; . ~/p3/env.sh; V=$(dirname $SLANGC)/spirv-val; O=$(mktemp -d)
+for f in *.slang; do for e in $(grep -A2 '^\[shader' $f | grep -o 'void [a-zA-Z]*(' | sed 's/void //; s/(//'); do ( timeout 60 $SLANGC $f -entry $e -stage compute -target spirv -profile spirv_1_6 -fvk-use-scalar-layout -fp-mode precise -O3 -I . -o $O/$e.spv 2>/dev/null; python -c "import sys; sys.path.insert(0, '.'); from card import pin; pin('$O/$e.spv')"; $V --target-env vulkan1.3 --scalar-block-layout $O/$e.spv > $O/$e.txt 2>&1 && echo "$f $e valid" || { echo "$f $e INVALID"; head -5 $O/$e.txt; } ) & done; done; wait; echo $O

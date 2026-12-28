@@ -60,6 +60,20 @@ def test_it_dims_turns_and_takes_a_colour_over_time():
     assert tracks == {fb.PropertyId.Illuminance, fb.PropertyId.Angle, fb.PropertyId.LightColor}
 
 
+def test_a_sky_may_be_seen_and_mirrored_and_light_nothing_and_its_suns_with_it():
+    plain, kept = P.Scene(sky="#9db8d8"), P.Scene(sky="#9db8d8")
+    kept.sky.diffuse = 0
+    assert kept.sky.diffuse == 0 and (kept.sky.specular, plain.sky.diffuse) == (1, 1)
+    words = {"diffuse", "specular"}
+    assert not words & plain.sky.node.stated_properties().keys() and words & kept.sky.node.stated_properties().keys() == {"diffuse"}
+    scene = P.Scene(sky=P.SkyPicture(harbour(), specular=.5))
+    scene.add(P.Box())
+    assert scene.sky.specular == .5
+    scene.play(scene.sky.animate.set(diffuse=0), run_time=1)
+    tracks = [t.Property() for t in _tracks(scene)]
+    assert tracks == [fb.PropertyId.LightDiffuse]
+
+
 def _tracks(scene):
     c = package(scene).Composition()
     return [c.Tracks(i) for i in range(c.TracksLength())]
@@ -86,6 +100,22 @@ def test_a_file_is_read_as_the_light_it_holds(tmp_path, monkeypatch, ending, dep
     from palladion.three_d.sky import _read
 
     assert np.allclose(_read(f"harbour.{ending}"), picture, rtol=.02, atol=.02)
+
+
+def test_things_keep_the_light_of_a_sky_off_one_another_unless_it_says_not_to():
+    for sky in ("#9db8d8", P.SkyPicture(harbour(32))):
+        scene = P.Scene(sky=sky)
+        scene.add(P.Box())
+        assert scene.sky.casts_shadows and lights(scene)[0].CastsShadows()
+    for scene in (P.Scene(sky=P.SkyPicture(harbour(), casts_shadows=False)), P.Scene(sky="#9db8d8")):
+        scene.sky.casts_shadows = False
+        scene.add(P.Box())
+        of_sky, *suns = lights(scene)
+        assert not of_sky.CastsShadows() and all(sun.CastsShadows() for sun in suns)
+    with pytest.raises(ValueError, match="whole film"):
+        scene.play(scene.sky.animate.set(casts_shadows=True))
+    with pytest.raises(ValueError, match="True or False"):
+        scene.sky.casts_shadows = "all"
 
 
 def test_what_is_no_sky_is_refused_with_the_reason():

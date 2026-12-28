@@ -2,7 +2,7 @@
 //
 //   pld-scene verify <package> [--all-modes | --steps n [--order in|shuffled|random] [--every-step]
 //                    [--no-shortcut] [--threads n [--deal blocks|interleaved|claimed]]
-//                    [--memo-cap n | --no-memo] [--empty-memos]] [--frames a:b]
+//                    [--memo-cap n | --no-memo] [--empty-memos] [--all-light]] [--frames a:b]
 //       Every frame's description against the snapshot of a second evaluator, byte for byte, and
 //       the two key partitions, on one worker or one per thread. Exits 0 when every run has
 //       differing 0, refused_one_side 0, merged 0, runs_differing 0; a split (a lost reuse, never a
@@ -124,7 +124,7 @@ Args parse(int argc, char** argv) {
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
                         s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas" || s == "--counts" ||
-                        s == "--no-gate";
+                        s == "--no-gate" || s == "--all-light";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -302,12 +302,13 @@ int verify(const Args& a) {
     m.memo_cap = std::uint32_t(std::stoul(a.get("--memo-cap", "0")));
     m.memos = !a.has("--no-memo");
     m.empty_memos = a.has("--empty-memos");
+    m.all_light = a.has("--all-light");
     m.name = order + "-s" + std::to_string(m.shutter.steps) +
              (m.shutter.angle != 360 ? "-a" + std::to_string(m.shutter.angle) : "") + (m.every_step_varies ? "-every-step" : "") +
              (m.shortcut ? "" : "-no-shortcut") +
              (m.threads > 1 ? "-threads" + std::to_string(m.threads) + "-" + deal : "") +
              (!m.memos ? "-no-memo" : m.memo_cap ? "-memo" + std::to_string(m.memo_cap) : "") +
-             (m.empty_memos ? "-emptied" : "");
+             (m.empty_memos ? "-emptied" : "") + (m.all_light ? "-all-light" : "");
     modes.push_back(m);
   }
   const auto [first, last] = frames_of(a);

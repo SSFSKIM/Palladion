@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "palladion/eval/view_scene.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -15,6 +16,23 @@ std::shared_ptr<const OpenedPackage> OpenedPackage::open(std::vector<std::uint8_
   if (!container) return nullptr;
   out->container_ = std::move(*container);
   if (known == Bytes::Known && out->container_.built()) out->container_.verified = ir::Verify::Full;
+  if (const schema::Composition* comp = out->container_.package()->composition()) out->views_ = views_shown(*comp, std::nullopt);
+  return out;
+}
+
+std::shared_ptr<const OpenedPackage> OpenedPackage::view(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node,
+                                                         ir::Diagnostics& diagnostics) {
+  std::shared_ptr<OpenedPackage> out(new OpenedPackage());
+  out->of_ = package->of_ ? package->of_ : package;
+  const schema::ScenePackage& whole = *out->of_->container_.package();
+  auto made = view_scene(whole, node, diagnostics);
+  if (!made) return nullptr;
+  out->bytes_ = std::move(*made);
+  out->container_ = out->of_->container_;
+  out->container_.ir = out->bytes_;
+  const std::string name = "palladion.view.v0 " + out->container_.package_hash.hex() + " " + std::to_string(node);
+  out->container_.package_hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(name.data()), name.size()});
+  out->views_ = views_shown(*whole.composition(), node);
   return out;
 }
 

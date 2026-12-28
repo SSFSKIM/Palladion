@@ -6,7 +6,8 @@
 // register count, kTapeMagic, 0}; group k (1-based) is instruction k:
 //   {op | dst << 8, a, b, c}
 // op is a TapeOp (lowering.h); computational ops are their ExprOp id with operand
-// registers a, b, c. Every register holds a value and its two tangents (d/du, d/dv); a
+// registers a, b, c (Random's fields a and b have the low and the high half of its seed above their registers, and all
+// three are there). Every register holds a value and its two tangents (d/du, d/dv); a
 // Bool is 0 or 1. An instruction reads all its operands before it writes dst. Loops are
 // instructions, not unrolled: LoopBegin {trip count, counter slot, the instruction after
 // the loop's LoopEnd}, then the body, then LoopEnd {counter slot, the body's first
@@ -41,6 +42,8 @@ struct Tape {
 /// Compiles a lowered expression. Fails when it needs more registers or nested loops
 /// than the interpreter has.
 std::optional<Tape> compile_tape(const Lowered& lowered, std::string& error);
+/// How many registers a surface's or a curve's tape needs, be it more than the interpreter has.
+std::uint32_t tape_registers(const Lowered& lowered);
 
 /// Empty when every register the tape reads was written before on every path (the
 /// interpreter does not zero its registers); otherwise the first undefined read. A loop's
@@ -56,5 +59,10 @@ struct TapeResult {
   std::array<float, 3> p{}, du{}, dv{};
 };
 TapeResult run_tape(std::span<const std::uint32_t> tape, float u, float v, std::span<const float> leaves);
+/// The positions alone, to the bit those of run_tape, at many places at once: what is the same everywhere is worked out once,
+/// and the rest an instruction at a time over all of them.
+inline constexpr std::size_t kTapePlaces = 64;
+using TapePlaces = std::array<float, kTapePlaces>;
+std::array<TapePlaces, 3> run_tape_over(std::span<const std::uint32_t> tape, const TapePlaces& u, const TapePlaces& v, std::span<const float> leaves);
 
 }  // namespace palladion::render::expr

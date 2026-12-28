@@ -85,7 +85,8 @@ struct Given {
 
 /// Part 2: every fault the module holds, each once. It reads its pushed block, and textures and samplers through the
 /// handles there; nothing else that differs from one place it runs to another, nothing of a neighbouring pixel, no memory
-/// it shares, no bits of a handle, and no value that was never set.
+/// it shares, no bits of a handle, and nothing that it returns, branches by or finds its way with is made of a value that no
+/// path set. One that some path left unset is found by the run (part 3), at a pixel.
 std::vector<Fault> scan(const Module& module, const Given& given);
 
 /// Which leaves of its pushed block a module reads, by any way it may take; of one that scan() found nothing in.
@@ -117,6 +118,7 @@ std::vector<std::uint32_t> shipped(const Module& module, bool differ = false);
 struct RunTexture {
   std::uint32_t width = 0, height = 0, levels = 1;
   std::function<std::array<std::uint32_t, 4>(std::uint32_t level, std::uint32_t x, std::uint32_t y)> texel;
+  bool single = false;  // a table of floats of 32 bits, whose means not every GPU takes
 };
 struct RunSampler {
   bool smooth = true;
@@ -148,9 +150,11 @@ class Runner {
  private:
   struct Leaf {
     std::uint32_t v = 0;
-    std::uint32_t from = 0;  // of what is no finite number, the instruction that made it, plus 1; kUnset: never set
+    // Of what is no finite number, the instruction that made it, plus 1. With kUnset, a value that was never set, or was made
+    // of one: the instruction that first computed with it, plus 1, or 0.
+    std::uint32_t from = 0;
   };
-  static constexpr std::uint32_t kUnset = 0xffffffffu;
+  static constexpr std::uint32_t kUnset = 0x80000000u;
   struct Stop {
     std::string what;
     std::uint32_t from;  // as Leaf's, where another instruction than the last is the cause; else 0

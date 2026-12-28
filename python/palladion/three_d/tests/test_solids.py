@@ -5,6 +5,8 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject.frame import quaternion_matrix
@@ -140,6 +142,78 @@ def test_what_shows_its_far_side_draws_it():
     for angle in (1, t.value):
         glass = P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)], angle=angle, opacity=0.3)
         assert all(m.node.opacity == 0.3 and m.node.double_sided for m in glass.submobjects)
+
+
+CLOSED = {**{name: lambda make=make, **kw: make(**kw) for name, make in (
+    ("sphere", P.Sphere), ("dot", P.Dot3D), ("box", P.Box), ("cube", P.Cube), ("prism", P.Prism), ("cylinder", P.Cylinder), ("cone", P.Cone),
+    ("torus", P.Torus), ("line", P.Line3D), ("arrow", P.Arrow3D))},
+    "rounded": lambda **kw: P.Box(bevel=.1, **kw), "extrusion": lambda **kw: P.Extrusion(P.Circle(), **kw),
+    "turned": lambda **kw: P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)], **kw)}
+
+
+def sides(mob) -> list:
+    """What the package says of each surface of it: both sides stated, and that it shuts a space in."""
+    scene = P.Scene(default_lights=False)
+    scene.add(mob)
+    scene.wait(1)
+    composition = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
+    out = []
+    for node in (composition.Nodes(i) for i in range(composition.NodesLength())):
+        if node.KindType() == fb.NodeKind.Surface:
+            surface = fb.Surface()
+            surface.Init(node.Kind().Bytes, node.Kind().Pos)
+            out.append((surface.DoubleSided(), surface.Closed()))
+    return out
+
+
+@pytest.mark.parametrize("name", CLOSED)
+def test_a_closed_solid_says_so_until_its_sides_are_stated(name):
+    make = CLOSED[name]
+    assert set(sides(make())) == {(False, True)}
+    assert set(sides(make(double_sided=True))) == {(True, False)}
+    assert set(sides(make(double_sided=False))) == {(False, False)}
+    assert set(sides(make(opacity=.5))) == {(True, False)}
+    assert set(sides(make(opacity=.5, double_sided=False))) == {(False, False)}
+
+
+def test_the_stated_sides_stay_and_what_is_open_shows_both():
+    ball = P.Sphere(double_sided=False)
+    assert sides(ball.copy().set_opacity(.5)) == [(False, False)]
+    assert sides(P.Cone(show_base=False)) == [(True, False)] and sides(P.Cone(show_base=False, double_sided=False)) == [(False, False)]
+    glass = P.ImagePaint(np.full((2, 2, 4), 100, np.uint8))
+    assert sides(P.Sphere(color=glass)) == [(True, False)] and sides(P.Sphere(color=glass, double_sided=False)) == [(False, False)]
+    swept = lambda **kw: P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)], angle=P.ValueTracker(1).value, **kw)  # noqa: E731
+    assert set(sides(swept())) == {(False, True)} and set(sides(swept(double_sided=False))) == {(False, False)}
+    assert set(sides(P.Tetrahedron())) == {(True, False), (False, True)}, "its faces, and the balls and rods"
+
+
+def test_a_side_of_a_solid_has_the_box_round_all_of_it():
+    swept = P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)], angle=P.ValueTracker(1).value)
+    assert len(swept.submobjects) > 3 and {m.node.closed_box for m in swept.submobjects} == {(-2, -2, 0, 2, 2, 1)}
+    tube = P.Curve3D([(0, 0, 0), (2, 0, 0), (2, 3, 0), (2, 3, 1)], thickness=.2)
+    low, high = tube._points().min(0), tube._points().max(0)
+    assert tube.node.shuts and not tube.node.closed_box
+    scene = P.Scene()
+    scene.play(P.Create(tube))
+    scene.to_wire()
+    parts = [tube.node, *(n for n in tube.node.children if n.type_name == "Stretch")]
+    assert len(parts) > 3 and all(n.shuts and not n.double_sided for n in parts)
+    for n in parts:  # in the tube's space it holds the tube, and is no larger than a turn makes it
+        box = np.array(n.closed_box).reshape(2, 3)
+        corners = np.array([[box[k >> a & 1][a] for a in range(3)] for k in range(8)])
+        own = np.eye(3) if n is tube.node else quaternion_matrix(now(n.rotation))
+        at = corners @ own.T + (0 if n is tube.node else now(n.translation))
+        assert (at.min(0) <= low + 1e-9).all() and (at.max(0) >= high - 1e-9).all()
+        assert np.linalg.norm(np.ptp(box, axis=0)) < 3 * np.linalg.norm(high - low)
+
+
+def test_what_is_no_solid_says_what_it_did():
+    corners, faces = [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+    assert sides(P.Mesh(corners, faces)) == [(False, False)] and sides(P.Mesh(corners, faces, double_sided=True)) == [(True, False)]
+    assert sides(P.ParametricSurface(lambda u, v: (u, v, 0))) == [(True, False)]
+    # A tube shuts a space in as a solid does.
+    assert sides(P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0)])) == [(False, True)]
+    assert sides(P.Curve3D(lambda t: (X.cos(t), X.sin(t), t), t_range=(0, 3))) == [(False, True)]
 
 
 def test_an_unchanging_surface_answers_and_a_changing_one_says_how():

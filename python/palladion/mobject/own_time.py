@@ -24,6 +24,8 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import FormLamp, FormLight, Group, Tracker
+from palladion.core.fields import SampledField
+from palladion.core.tables import Copies, Lines, Table, worked_out
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir import schema_fb as fb
@@ -342,9 +344,8 @@ class OwnTimeMixin:
 
 
 # -- as the package has it -------------------------------------------------------------------------------------------------------
-def lower(compiler) -> None:
-    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
-    that held it out of the tree."""
+def _said(compiler) -> dict[int, dict]:
+    """What the layers of the scene say of their time: by the id of a layer's node, its words."""
     words: dict[int, dict] = {}
     stack = [compiler.core.root]
     while stack:
@@ -353,6 +354,48 @@ def lower(compiler) -> None:
         for c in n.children:
             if isinstance(c, Word):
                 words.setdefault(id(c.of), {})[c.word] = c
+    return words
+
+
+def first_seen(compiler, node, solved) -> int | None:
+    """The moment, in the time that the layers around `node` keep for it, at which it is first seen, in Flicks: None where none of
+    them keeps any, or it is never seen. A layer that is later (`delay=`) shows that moment for so long, and one that goes round
+    begins with its round. Before `lower`."""
+    from palladion.core import timing as T
+    from palladion.core.reach import _at as at_time
+    from palladion.timeline.moments import _Moments
+    from palladion.timeline.trails import entrance
+
+    words, around, n = _said(compiler), [], node  # (a layer, what it says, what of it holds `node`), the innermost first
+    while words and n.parent is not None:
+        said = {w: c for w, c in words.get(id(n.parent), {}).items() if w != "frames_held"}
+        if said and n.group_part == fb.Part.Content:  # a mask is at the time around the layer, as `lower` has it
+            around.append((n.parent, said, n))
+        n = n.parent
+    if not around or (seen := entrance(compiler, node, solved)) is None:
+        return None
+    film, first = _Film(compiler, _Moments(compiler)), None
+    for k, (layer, said, _) in enumerate(reversed(around)):
+        came = entrance(compiler, layer, solved)[1] * film.frame
+        now = came if first is None else first
+        inner = around[-k - 2][0] if k + 1 < len(around) else node
+        by_itself = entrance(compiler, inner, solved)[1] * film.frame
+        if by_itself > came:  # a part that comes later does so in the layer's time (`_Film.come_and_go`)
+            first = by_itself
+            continue
+        if "loop" in said and _at(film._steps(said["loop"]), now):
+            first = 0
+            continue
+        e = film.time({w: c for w, c in said.items() if w not in ("delay", "loop", "drawings")})
+        got = None if e is None else at_time(e, now / T.FLICKS_PER_SECOND)
+        first = now if got is None else round(got * T.FLICKS_PER_SECOND)
+    return first
+
+
+def lower(compiler) -> None:
+    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
+    that held it out of the tree."""
+    words = _said(compiler)
     if not words:
         return
     from palladion.timeline.moments import _Moments
@@ -401,10 +444,16 @@ def _bring_in(root) -> None:
         return n if n is not root and (isinstance(n, Tracker) or any(isinstance(c, FormLamp) for c in n.children)) else None
 
     def reading(n) -> list:
-        own = [e for e in _stated_exprs(n) if e is not n.shown_frame and e is not n.own_time]
-        clips = [x for c in n.clips() for v in (c.start, c.end, c.rate, *c.expr) for x in (v if isinstance(v, tuple) else (v,))]
+        """The nodes that `n` is as it is by, at its own time. A table's formulas are had at the time of who reads its rows."""
+        if isinstance(n, Table):
+            own = [e for _, es in n.authored_exprs() for e in es]
+        else:
+            own = [e for e in _stated_exprs(n) if e is not n.shown_frame and e is not n.own_time]
+        own += [x for c in n.clips() for v in (c.start, c.end, c.rate, *c.expr) for x in (v if isinstance(v, tuple) else (v,)) if is_expr(x)]
+        tables, formulas = worked_out(own, [n.table] if isinstance(n, (Copies, Lines)) else ())
         lamp = [n.lamp] if isinstance(n, FormLight) else []
-        return [*(r.node for r in _read_targets([*own, *(x for x in clips if is_expr(x))])), *lamp]
+        rows = [t for t in tables if not isinstance(t, SampledField)]  # a read of a field has its moment by it
+        return [*(r.node for r in _read_targets([*own, *formulas])), *rows, *lamp]
 
     asked, stack = [], [(root, ())]
     while stack:
@@ -423,7 +472,7 @@ def _bring_in(root) -> None:
         if (n := value(n)) is None:
             continue
         if id(n) not in known:
-            of = [r.node for r in _reads_in_scene(n, ())]
+            of = reading(n) if isinstance(n, Table) else [r.node for r in _reads_in_scene(n, ())]
             values = [v for m in of if (v := value(m)) is not None and v is not n]
             known[id(n)] = n, values, {id(d) for m in of for d in layers.get(id(m), ())}
         new = {id(d) for d in at} - followed.setdefault(id(n), set())
@@ -662,7 +711,7 @@ class _Film:
             stack.extend(() if n.keeps_time() else n.children)
             clips += [(self._span(c)[0], c, n) for c in n.clips()]
         clips = [c for c in clips if c[0] > 0]
-        if not clips or X.holds(inner.own_time, X.Op.Read, X.DRAWN, X.AT, X.SINCE):
+        if not clips or X.holds(inner.own_time, X.Op.Read, *X.MOMENTS):
             return
         from palladion.core.reach import _at as at_time
         from palladion.ir.diagnostics import DiagnosticError

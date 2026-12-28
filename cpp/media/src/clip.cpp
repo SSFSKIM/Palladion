@@ -16,8 +16,13 @@ namespace {
 constexpr int64_t kReadOn = 48;
 
 size_t rowBytes(const ClipFile& c) { return size_t(c.width) * (c.bits > 8 ? 2 : 1); }
-size_t chromaRowBytes(const ClipFile& c) { return size_t(c.width + 1) / 2 * 2 * (c.bits > 8 ? 2 : 1); }
-size_t chromaRows(const ClipFile& c) { return (size_t(c.height) + 1) / 2; }
+size_t chromaRowBytes(const ClipFile& c) { return (c.halfAcross ? size_t(c.width + 1) / 2 : c.width) * 2 * (c.bits > 8 ? 2 : 1); }
+size_t chromaRows(const ClipFile& c) { return c.halfDown ? (size_t(c.height) + 1) / 2 : c.height; }
+const char* layout(const ClipFile& c) {
+    if (c.halfDown) return c.bits > 8 ? "p010le" : "nv12";
+    if (c.halfAcross) return c.bits > 8 ? "p210le" : "nv16";
+    return c.bits > 8 ? "p410le" : "nv24";
+}
 
 }  // namespace
 
@@ -29,7 +34,7 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
         return std::nullopt;
     };
     const RunResult r = run(ffprobe, {"-v", "error", "-select_streams", "v:0", "-show_entries",
-                                      "stream=width,height,pix_fmt,avg_frame_rate,sample_aspect_ratio,color_transfer:"
+                                      "stream=width,height,pix_fmt,avg_frame_rate:"
                                       "stream_side_data=rotation:packet=pts_time,flags", "-of",
                                       "compact=nk=0", "file:" + file});
     if (r.status != 0) return refuse("cannot be read: " + r.err);
@@ -54,14 +59,12 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
             c.width = uint32_t(std::strtoul(f["width"].c_str(), nullptr, 10));
             c.height = uint32_t(std::strtoul(f["height"].c_str(), nullptr, 10));
             format = f["pix_fmt"];
-            const std::string& aspect = f["sample_aspect_ratio"];
-            if (!aspect.empty() && aspect != "1:1" && aspect != "0:1" && aspect != "N/A")
-                return refuse("its pixels are not square (" + aspect + ")");
-            if (const std::string& t = f["color_transfer"]; t == "smpte2084" || t == "arib-std-b67")
-                return refuse("it is HDR (" + t + "), which is not read");
             for (const auto& [name, value] : f)
-                if (name.ends_with("rotation") && std::strtod(value.c_str(), nullptr) != 0)
-                    return refuse("it is to be shown turned by " + value + " degrees");
+                if (name.ends_with("rotation")) {  // counterclockwise
+                    const double quarters = -std::strtod(value.c_str(), nullptr) / 90;
+                    if (quarters != std::round(quarters)) return refuse("it is to be shown turned by " + value + " degrees; whole quarters are read");
+                    c.turned = uint8_t(int(std::fmod(quarters, 4) + 4) % 4);
+                }
             if (std::sscanf(f["avg_frame_rate"].c_str(), "%u/%u", &c.rate.num, &c.rate.den) != 2) c.rate = {0, 0};
         }
     }
@@ -69,15 +72,14 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
     if (!(format.starts_with("yuv") || format.starts_with("nv12") || format.starts_with("p010")) || format.starts_with("yuva"))
         return refuse("its pixel format " + format + " is not read");
     c.bits = format.ends_with("le") || format.ends_with("be") ? 10 : 8;
+    // Colour that is as fine as the picture stays so: red letters on black are soft otherwise.
+    c.halfAcross = format.find("444") == std::string::npos;
+    c.halfDown = c.halfAcross && format.find("422") == std::string::npos;
     if (!c.rate.num || !c.rate.den) return refuse("it states no frame rate");
     c.frames = int64_t(times.size());
     std::sort(times.begin(), times.end());
-    for (size_t i = 0; i < times.size(); ++i) {
-        const double want = double(i) * c.rate.den / c.rate.num;
-        if (std::fabs(times[i] - times[0] - want) * c.rate.num > 0.45 * c.rate.den)
-            return refuse("its frames are not evenly spaced: frame " + std::to_string(i) + " is at " +
-                          std::to_string(times[i] - times[0]) + " s, not " + std::to_string(want));
-    }
+    for (size_t i = 0; i < times.size(); ++i)
+        c.even = c.even && std::fabs(times[i] - times[0] - double(i) * c.rate.den / c.rate.num) * c.rate.num <= 0.45 * c.rate.den;
     c.times = std::move(times);
     return c;
 }
@@ -97,7 +99,7 @@ bool ClipCursor::seek(int64_t n, std::string* error) {
     }
     // The planes as they are: no change of rate, range or matrix, only their layout.
     args.insert(args.end(), {"-i", "file:" + clip_.file, "-map", "0:v:0", "-fps_mode", "passthrough", "-pix_fmt",
-                             clip_.bits > 8 ? "p010le" : "nv12", "-f", "rawvideo", "pipe:1"});
+                             layout(clip_), "-f", "rawvideo", "pipe:1"});
     child_ = ChildReader::start(ffmpeg_, args, error);
     next_ = n;
     return child_ != nullptr;
@@ -140,7 +142,7 @@ bool ClipCursor::read(int64_t n, ClipFrame* out, std::string* error) {
     const size_t row = rowBytes(clip_), lumaBytes = row * clip_.height;
     std::shared_ptr<uint8_t[]> bytes(new uint8_t[clip_.frameBytes()]);
     if (!readInto(n, bytes.get(), row, bytes.get() + lumaBytes, chromaRowBytes(clip_), error)) return false;
-    out->planes = {clip_.width, clip_.height, clip_.bits, bytes.get(), row, bytes.get() + lumaBytes, chromaRowBytes(clip_)};
+    out->planes = {clip_.width, clip_.height, clip_.bits, bytes.get(), row, bytes.get() + lumaBytes, chromaRowBytes(clip_), clip_.halfAcross, clip_.halfDown};
     out->size = clip_.frameBytes();
     out->bytes = std::move(bytes);
     return true;

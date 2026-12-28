@@ -102,6 +102,26 @@ def test_data_and_pictures_say_where_they_are_from() -> None:
         (["Scripps"], "ppm", [("Dot", None)])])
 
 
+def test_a_field_says_where_its_numbers_are_from_and_a_column_of_it_shows_a_claim() -> None:
+    s, own, air = P.Scene(), dict(y=(0, 1), x=(0, 1)), dict(heat=np.zeros((2, 3, 4)), use=np.zeros((2, 3, 4), int), velocity=np.zeros((2, 3, 4, 2)))
+    relief = P.Field(np.zeros((3, 4)), source=USGS, unit="m", **own)
+    gas = P.Field.from_samples(1, air, smooth=dict(use=False), source="a run", unit=dict(heat="K"), **own)
+    alone = P.Field(np.zeros((3, 4)), unit=dict(value="K"), **own)
+    sky = P.Field([[P.RED, P.BLUE]], source="ESA", y=[0], x=(0, 1))
+    s.claim("So hot it is.", "computed", model="Navier-Stokes", about=gas["heat"])
+    s.claim("Land lies here.", "measured", about=[relief, relief["value"]])
+    for k, f in enumerate((relief, relief.copy(), alone)):
+        s.add(P.Dot([k, f(P.time(), 0), 0]))
+    s.add(P.Dot([0, gas.live["heat"](0, 0), 0]), P.Dot(color=sky(P.time(), 0)))
+    s.wait(1)
+    name = "USGS Earthquake Catalog"
+    got = [(k.get("Says", ""), k.get("Sources", []), k.get("Unit", ""), k["About"], k.get("Names", [])) for k in held(s)]
+    assert got[:2] == [("So hot it is.", [], "", [("Field", 0)], ["gas"]), ("Land lies here.", [], "", [("Field", None), ("Field", 0)], ["relief"]*2)]
+    assert sorted(got[2:]) == sorted([
+        ("", [name], "m", [("Field", None)]*2, []), ("", ["a run"], "K", [("Field", 0)], []), ("", ["a run"], "", [("Field", 1), ("Field", 2)], []),
+        ("", [], "K", [("Field", 0)], []), ("", ["ESA"], "", [("Field", None)], [])])
+
+
 def test_the_sources_for_a_films_credits_each_once() -> None:
     s, mine, sky = P.Scene(), P.Source("a table of mine"), P.Source("a list of stars", version="5")
     quakes(source=mine)
@@ -118,6 +138,8 @@ def test_the_sources_for_a_films_credits_each_once() -> None:
     (lambda s: s.claim("It is so.", "staged", changed=[None, ["x"]]), "is words"),
     (lambda s: quakes(unit="km"), "say which, unit=dict(depth='km')"),
     (lambda s: quakes(unit=dict(depht="km")), "did you mean 'depth'"),
+    (lambda s: P.Field(dict(heat=[1, 2], wet=[1, 2]), x=(0, 1), unit="K"), "of one column, and there are heat, wet: say which, unit=dict(heat='K')"),
+    (lambda s: P.Field([1, 2], x=(0, 1), unit=dict(heat="K")), "names 'heat', which is no column: they are value"),
     (lambda s: quakes()["depht"], "no column 'depht'"),
 ])
 def test_what_cannot_be_read_is_refused(said, why: str) -> None:

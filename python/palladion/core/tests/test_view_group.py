@@ -10,7 +10,8 @@ import flatbuffers
 import pytest
 
 from palladion import expr as E
-from palladion.core import ExprPath, Group, Morph, Path, Scene
+from palladion.core import ExprPath, Group, Path, Scene
+from palladion.core.nodes import Captured, OutlineEnd, draw
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
@@ -121,24 +122,25 @@ def pld_ir() -> str:
     return exe
 
 
-def test_a_morph_and_an_expression_path_under_a_moving_view_group_build(pld_ir, tmp_path) -> None:
-    # For V3's camera content: a ReplacementTransform's morph (a Path2D with a Morph source) and an
-    # expression path (a Path2D with an ExprPath source) under a view group that is not the
-    # identity, zoomed and panned while the morph runs, build through pld-ir with no refusal.
+def test_a_change_of_shape_and_an_expression_path_under_a_moving_view_group_build(pld_ir, tmp_path) -> None:
+    # A Transform's outline (one a node captures from two others) and an expression path (a Path2D
+    # with an ExprPath source) under a view group that is not the identity, zoomed and panned
+    # while the shape changes, build through pld-ir with no refusal.
     V = fb.PathVerb
     s = Scene(fps=30)
     view = Group(key="view")
     square = Path([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [[0, 0], [1, 0], [1, 1], [0, 1]], key="square")
     triangle = Path([V.MoveTo, V.LineTo, V.LineTo, V.Close], [[2, 0], [3, 0], [2.5, 1]], key="triangle")
     triangle.visible = 0.0
-    morphing = s.beat(1)
-    morph = Morph(square, triangle, during=morphing, key="morph")
+    changing = s.beat(1)
+    square.choice = draw(square, Captured(OutlineEnd(square, 1), OutlineEnd(triangle), changing,
+                                          (1 - E.time(), 0.0, E.time(), 0.0)))
     wave = ExprPath([V.MoveTo, V.LineTo, V.LineTo], [(0, -1), (1, -1 + 0.5 * E.time()), (2, -1)], key="wave")
-    view.add(square, triangle, morph, wave)
+    view.add(square, triangle, wave)
     s.add(view)
-    s.timeline = morphing
+    s.timeline = changing
     view.scale = (2.5, 2.5, 1.0)
-    view.tween("translation", to=(1.5, -0.5, 0.0), during=morphing)
+    view.tween("translation", to=(1.5, -0.5, 0.0), during=changing)
     s.view_group = view
     wire = tmp_path / "s.wire"
     s.write_wire(wire)

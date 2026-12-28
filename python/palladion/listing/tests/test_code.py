@@ -142,22 +142,22 @@ def test_another_program_has_its_settings_its_size_and_its_place(tool):
 @pytest.fixture
 def played(monkeypatch):
     """The pairs of each morph a scene is built with, as (what is at its start, what at its end, its share of the play)."""
-    from palladion.morph.morphing import Morphing
+    from palladion.timeline.shapes import Shapes
 
-    out, real = [], Morphing._set_up
+    out, real = [], Shapes.plan
 
     def said(end):
-        h = getattr(end.handle, "handle", end.handle)
+        h = end.handle if end.shows is None else end.shows
         letter = getattr(h, "item", None)
         what = type(h).__name__ if letter is None else h._typeset_from.encode()[slice(*letter.source)].decode()
-        return None if end.faded or type(end.handle).__name__ == "_FadedCopy" else what
+        return None if end.faded else what
 
-    def set_up(self):
-        made = real(self)
-        out.append([(said(p.source), said(p.target), p.source.when) for p in made])
-        return made
+    def plan(self, *args, **more):
+        shape = real(self, *args, **more)
+        out.append([(said(p.source), said(p.target), p.source.when) for p in shape.pairs])
+        return shape
 
-    monkeypatch.setattr(Morphing, "_set_up", set_up)
+    monkeypatch.setattr(Shapes, "plan", plan)
     return out
 
 
@@ -196,8 +196,8 @@ def test_a_transform_after_a_transform_starts_from_what_is_shown(tool, played):
     scene.play(P.Transform(a, c))
     scene.play(P.FadeOut(a))
     assert len(scene.to_wire()) > 0
-    stay = [x for x, y, _ in played[-1] if x is not None and y is not None]
-    assert sorted(stay)[1:] == ["2", "=", "Result", "b"] or len(stay) == 5, "the card, the number 1 and b = 2"
+    stay = [(x, y) for x, y, _ in played[-1] if x is not None and y is not None]
+    assert stay == [(x, x) for x in ("RoundedRectangle", "1", "b", "=", "2")], "the card, the number 1 and b = 2"
 
 
 @pytest.mark.parametrize("name, ask", [

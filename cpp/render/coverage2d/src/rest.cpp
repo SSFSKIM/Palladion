@@ -8,6 +8,7 @@
 
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/paint.h"
+#include "reads.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -37,10 +38,17 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     const double x = double(rest.corners[i][0]), y = double(rest.corners[i][1]);
     corners[i] = {to[0] * x + to[2] * y + to[4], to[1] * x + to[3] * y + to[5]};
   }
+  const auto side = [](const std::array<std::array<double, 2>, 3>& p) {  // the longest
+    double longest = 0;
+    for (size_t k = 0; k < 3; ++k) longest = std::max(longest, std::hypot(p[k][0] - p[(k + 1) % 3][0], p[k][1] - p[(k + 1) % 3][1]));
+    return longest;
+  };
   static thread_local std::vector<Triangle> all;
   all.clear();
   all.reserve(rest.net->triangles.size() / 3);
   double now = 0, then = 0;
+  std::array<double, 2> turns{};  // how much of it goes round as it did at rest, and how much the other way
+  double first = 0;               // which way round the first is at rest, as they all are here
   std::array<double, 3> square{};  // the sum of J^T J times the area at rest: xx, xy, yy
   Box own{INFINITY, INFINITY, -INFINITY, -INFINITY}, seen = own;
   for (size_t i = 0; i + 2 < rest.net->triangles.size(); i += 3) {
@@ -51,12 +59,15 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
       t.at[k] = corners[c], t.rest[k] = {double(rest.net->places[c][0]), double(rest.net->places[c][1])};
     }
     const auto twice = [](const auto& p) { return (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]); };
-    const double area = twice(t.at), before = twice(t.rest);
-    if (!(std::fabs(area) >= 1e-9 && std::fabs(area) <= 1e18)) continue;  // without an area, or without a place
+    double area = twice(t.at), before = twice(t.rest);
+    // Without a height that single precision can hold beside its length, or without a place.
+    if (const double longest = side(t.at); !(std::fabs(area) >= longest * std::max(1e-3, 1e-6 * longest) && std::fabs(area) <= 1e18)) continue;
+    if (first == 0) first = before;
+    if (before * first < 0) std::swap(t.at[1], t.at[2]), std::swap(t.rest[1], t.rest[2]), area = -area, before = -before;
     const double ax = t.at[0][0], ay = t.at[0][1];
     const double bx = (t.at[2][1] - ay) / area, by = (ax - t.at[2][0]) / area, cx = (ay - t.at[1][1]) / area, cy = (t.at[1][0] - ax) / area;
     t.l1 = {bx, by, -(bx * ax + by * ay)}, t.l2 = {cx, cy, -(cx * ax + cy * ay)};
-    now += .5 * std::fabs(area);
+    now += .5 * std::fabs(area), turns[area < 0] += std::fabs(before);
     if (std::fabs(before) > 0) {  // J takes the triangle at rest to its place in pixels
       const double ux = t.rest[1][0] - t.rest[0][0], uy = t.rest[1][1] - t.rest[0][1], vx = t.rest[2][0] - t.rest[0][0], vy = t.rest[2][1] - t.rest[0][1];
       std::array<double, 2> jx, jy;
@@ -73,6 +84,16 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
       seen = {std::min(seen[0], t.rest[k][0]), std::min(seen[1], t.rest[k][1]), std::max(seen[2], t.rest[k][0]), std::max(seen[3], t.rest[k][1])};
     }
     all.push_back(t);
+  }
+  // A row that is squashed to less than a pixel across, as where a limb bends at once, has no place to show: what lies beside goes on.
+  // Whether or not the net has folded over: a row is as thin just before, and a figure must not change at once.
+  if (then > 0) {
+    const double size = std::sqrt(2 * now / then);
+    const auto high = [&](const std::array<std::array<double, 2>, 3>& p) {
+      return std::fabs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])) / side(p);
+    };
+    const auto squashed = [&](const Triangle& t) { return high(t.at) < std::min(1., .25 * size * high(t.rest)); };
+    if (!std::ranges::all_of(all, squashed)) std::erase_if(all, squashed);
   }
   // The symmetric root of the mean of J^T J.
   const double xx = square[0] / then, xy = square[1] / then, yy = square[2] / then, root = std::sqrt(std::max(0., xx * yy - xy * xy)), by = 1 / std::sqrt(xx + yy + 2 * root);
@@ -161,7 +182,7 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   const size_t list = NET_HEADER + 2 * cell_count, triangles = (list + many + 3) / 4 * 4;
   w.assign(triangles + size_t(used) * TRIANGLE_WORDS, 0);
   w[NET_CORNER] = uint32_t(x0 * kCell), w[NET_CORNER + 1] = uint32_t(y0 * kCell), w[NET_COLUMNS] = columns, w[NET_ROWS] = rows, w[NET_SHIFT] = uint32_t(shift);
-  w[NET_LIST] = uint32_t(list), w[NET_TRIANGLES] = uint32_t(triangles);
+  w[NET_LIST] = uint32_t(list), w[NET_TRIANGLES] = uint32_t(triangles), w[NET_FOLDED] = turns[0] > 0 && turns[1] > 0 ? turns[1] <= turns[0] ? NET_FOLDS_BACK : NET_FOLDS_ON : 0;
   for (uint32_t c = 0, first = 0; c < cell_count; ++c) w[NET_HEADER + 2 * c] = first, w[NET_HEADER + 2 * c + 1] = ends[c], first += std::exchange(ends[c], first);
   for (const auto& [cell, i] : named) w[list + ends[cell]++] = number[i];
   for (size_t c = 0; c < cell_count; ++c)
@@ -183,6 +204,12 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
 }
 
 // coverage2d_rest.slang.
+// The square of how far a place is from the stretch that goes from 0 to (ex, ey).
+static float off_stretch(float x, float y, float ex, float ey) {
+  const float s = std::clamp((x * ex + y * ey) * reads::inverse((ex * ex + ey * ey) + 0x1p-60f), 0.f, 1.f), dx = x - s * ex, dy = y - s * ey;
+  return dx * dx + dy * dy;
+}
+
 RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
   const float x = float(px), y = float(py);
   const auto cell = [&](int at, uint32_t corner, uint32_t count) { return uint32_t(std::clamp((at - int32_t(corner)) >> net[NET_SHIFT], 0, int32_t(count) - 1)); };
@@ -191,15 +218,44 @@ RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
   const auto triangle = [&](uint32_t k) { return net.data() + net[NET_TRIANGLES] + size_t(TRIANGLE_WORDS) * net[first + k]; };
   const uint32_t* best = triangle(count - 1);
   float most = -1.0e30f, l1 = 0, l2 = 0;
-  for (uint32_t k = count; k-- > 0 && most < -NET_SLACK;) {
+  uint32_t k = count;
+  while (k > 0 && most < -NET_SLACK) {
+    --k;
     const uint32_t* t = triangle(k);
     const auto real = [&](size_t i) { return std::bit_cast<float>(t[i]); };
     const float a = (real(0) * x + real(1) * y) + real(2), b = (real(3) * x + real(4) * y) + real(5);
     const float least = std::min(std::min(a, b), (1.f - a) - b);
     if (least > most) most = least, l1 = a, l2 = b, best = t;
   }
+  // A border's pixels may lie beside all: theirs is the place in the last triangle that is within NET_BESIDE of them, or in the
+  // nearest. By its shares it would be a large one, though of another limb. And where the net has folded over, they may be held by
+  // what lies under the border, of quite another place, or by what has folded over, which is the other side of a cloth.
+  const auto place_in = [](const uint32_t* t, float a, float b, size_t i) {
+    const auto real = [&](size_t i) { return std::bit_cast<float>(t[i]); };
+    return std::clamp((real(6 + i) + a * real(8 + i)) + b * real(10 + i), -NET_FAR, NET_FAR);
+  };
+  const bool held = most >= -NET_SLACK;
+  if (held ? net[NET_FOLDED] != 0 : count > 1) {
+    const uint32_t over = held ? k + 1 : 0;
+    const float x0 = place_in(best, l1, l2, 0), y0 = place_in(best, l1, l2, 1);
+    float near = held ? 0x1p-60f : 1.0e38f;
+    const uint32_t folds = net[NET_FOLDED];
+    for (k = count; k > over;) {
+      --k;
+      const uint32_t* t = triangle(k);
+      const auto real = [&](size_t i) { return std::bit_cast<float>(t[i]); };
+      const float a = (real(0) * x + real(1) * y) + real(2), b = (real(3) * x + real(4) * y) + real(5);
+      const float det = real(0) * real(4) - real(1) * real(3), one = reads::inverse(std::fabs(det)), per = det < 0.f ? -one : one;
+      const float ex = real(4) * per, ey = -(real(3) * per), fx = -(real(1) * per), fy = real(0) * per;  // its sides from the first corner
+      const float qx = a * ex + b * fx, qy = a * ey + b * fy;
+      const float beside = std::min(std::min(off_stretch(qx, qy, ex, ey), off_stretch(qx, qy, fx, fy)), off_stretch(qx - ex, qy - ey, fx - ex, fy - ey));
+      const bool folded = folds != 0 && (det < 0.f) == (folds == NET_FOLDS_BACK);
+      const float off = std::max(beside - NET_BESIDE * NET_BESIDE, 0.f) + (folded ? 1.f : 0.f), dx = place_in(t, a, b, 0) - x0, dy = place_in(t, a, b, 1) - y0;
+      if (off < near && (!held || dx * dx + dy * dy > NET_ANOTHER * NET_ANOTHER)) near = off, l1 = a, l2 = b, best = t;
+    }
+  }
   const auto real = [&](size_t i) { return std::bit_cast<float>(best[i]); };
-  const auto place = [&](size_t i) { return std::clamp((real(6 + i) + l1 * real(8 + i)) + l2 * real(10 + i), -NET_FAR, NET_FAR); };
+  const auto place = [&](size_t i) { return place_in(best, l1, l2, i); };
   const auto turn = [&](size_t along, size_t i) { return real(along) * real(8 + i) + real(3 + along) * real(10 + i); };
   return {place(0), place(1), {turn(0, 0), turn(0, 1), turn(1, 0), turn(1, 1)}};
 }

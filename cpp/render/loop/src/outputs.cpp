@@ -292,21 +292,24 @@ SlotTemplate row_cells_slot(const RowCells& of) {
 Judgement judge_row_cells(std::uint32_t, std::span<const std::span<const std::byte>>) { return {}; }
 
 RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
-  static_assert(std::ranges::all_of(kRowCells, [](const RowCells& c) { return kRowBand % c.height == 0; }));
+  static_assert(std::ranges::all_of(kRowCells, [](const RowCells& c) { return kRowBand % c.height == 0 && kPlaceWidth % c.width == 0; }));
   if (cells.size() < row_cells_bytes(of, width, height)) throw std::invalid_argument("fewer cells than the picture's");
   const Extent e = even_extent(width, height);
   const std::size_t across = groups(e.width, of.width), down = groups(e.height, of.height);
-  RowHashes out(groups(e.height, kRowBand));
+  const std::size_t places = places_across(e.width), wide = kPlaceWidth / of.width;
+  RowHashes out(places * row_bands(e.height));
   for (std::size_t y = 0; y < down; ++y) {
-    // The halves add up apart, as in a cell: a band's hash is then the same however its blocks are shared out to cells.
-    std::uint32_t sum[2] = {};
-    for (std::size_t x = 0; x < across; ++x) {
-      std::uint32_t cell[2];
-      std::memcpy(cell, cells.data() + 8 * (y * across + x), 8);
-      sum[0] += cell[0], sum[1] += cell[1];
+    std::uint64_t* place = out.data() + y / (kRowBand / of.height) * places;
+    for (std::size_t x = 0; x < across; x += wide, ++place) {
+      // The halves add up apart, as in a cell: a place's hash is then the same however its blocks are shared out to cells.
+      std::uint32_t sum[2] = {std::uint32_t(*place), std::uint32_t(*place >> 32)};
+      for (std::size_t i = x; i < std::min(x + wide, across); ++i) {
+        std::uint32_t cell[2];
+        std::memcpy(cell, cells.data() + 8 * (y * across + i), 8);
+        sum[0] += cell[0], sum[1] += cell[1];
+      }
+      *place = std::uint64_t(sum[1]) << 32 | sum[0];
     }
-    std::uint64_t& band = out[y / (kRowBand / of.height)];
-    band = std::uint64_t(std::uint32_t(band >> 32) + sum[1]) << 32 | std::uint32_t(std::uint32_t(band) + sum[0]);
   }
   return out;
 }
@@ -440,7 +443,7 @@ Implementation make_implementation(Out k, std::shared_ptr<const gpu::ShaderModul
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (linear(k)) i.classes = {gpu::DeviceClass::VulkanCore};
   i.forms = {!linear(k) ? output_form(kind_of(k)) : bits_of(k) == 10 ? kLinearSurface10Form : kLinearSurfaceForm, "",
-             {{regions::kPicture, regions::kPackagePicture}}};
+             {regions::picture_forms()}};
   i.exec.modules = {module};
   const char* entry = k == Out::Rgba8        ? "csRgba8"
                       : k == Out::Nv12       ? "csNv12"

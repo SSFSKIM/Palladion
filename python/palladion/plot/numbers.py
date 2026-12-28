@@ -103,6 +103,7 @@ def decimal_number(number: float = 0, num_decimal_places: int = 2, mob_class=Non
     number's string, then `\\dots` when `show_ellipsis`, then `unit`. Style keywords
     (`color`, ...) go to the node."""
     from palladion.tex import MathTex
+    from palladion.tex.numbers import unit_as_tex
 
     if mob_class is None:
         mob_class = MathTex
@@ -110,6 +111,7 @@ def decimal_number(number: float = 0, num_decimal_places: int = 2, mob_class=Non
     if show_ellipsis:
         s += "\\dots"
     if unit is not None:
+        unit = unit_as_tex(unit) if mob_class is MathTex else unit
         s += r"\ " + unit.lstrip() if mob_class is MathTex and unit[:1].isspace() else unit
     mob = mob_class(s, font_size=font_size, key=key, **kwargs)
     if stroke_width != 0:

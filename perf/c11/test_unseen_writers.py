@@ -9,11 +9,14 @@ def test_a_set_is_staged_for_two_makers_and_repeats_no_topic(tmp_path):
     assert len(shots) == 13 and not earlier & {a["topic"] for a in shots.values()}
     makers = {f: [a["maker"] for a in shots.values() if a["family"] == f] for f in unseen.AIMS}
     assert all(m == ["Claude Opus", "Gemini Neon"]*2 for m in list(makers.values())[:3]) and makers["illustrated film"] == ["Gemini Neon"]
+    later = json.loads((tmp_path/"set/then.json").read_text())
+    assert set(later) == set(shots)
     for shot, about in shots.items():
+        assert {p.name for p in (tmp_path/"set"/shot).iterdir()} == {"brief.txt", "run", ".host"}  # and no word of the second request
         said, silent = (tmp_path/"set"/shot/"brief.txt").read_text(), about["family"] == "3D with light"
         assert writers.phrase(about["topic"]) in said and f"{tmp_path}/set/{shot}/run preview scene.py" in said
         assert ("--rehearse" in said) != silent and (" silent." in said) == silent and "perf/" in said  # named as what they may not read
-        assert "changed.py" in (tmp_path/"set"/shot/"then.txt").read_text() and (tmp_path/"set"/shot/".host").read_text().strip() in ("one", "two")
+        assert "changed.py" in later[shot] and (tmp_path/"set"/shot/".host").read_text().strip() in ("one", "two")
     assert json.loads((tmp_path/"set/set.json").read_text())["shots"] == shots
 
 

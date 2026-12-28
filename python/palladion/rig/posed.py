@@ -182,9 +182,9 @@ class Posable(Mobject):
         return self._pose_of({c for p in poses for c in p} | {c for c in self._all_said() if c[0] in hands and is_place(c[1])})
 
     def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
-        """Where the script has come to the act and it stands elsewhere than at `start`, in a way that an act can't make good by going over
-        from there to its first pose: where it stands."""
-        return None
+        """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
+        stands = self._starts(poses)
+        return stands if any(abs(v - start.get(c, self._at_rest(c))) > 1e-9 for c, v in stands.items()) else None
 
     def _ways_through(self, keys: Mapping[float, Pose], start: Pose, **how) -> dict:
         """Each control's way through the poses at their seconds (`pose.act`)."""
@@ -269,6 +269,14 @@ class Posed(Posable, Layer):
         """Whether a path of it is rounded by itself, in light, on the body it belongs to."""
         return True
 
+    def _throws(self, path) -> bool:
+        """Whether a path of it throws a shadow, in light. What throws none is a body by itself."""
+        return True
+
+    def _stuff(self, path) -> str | None:
+        """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""
+        return None
+
     # What bends the paths of it, for light and for paints on them (`sheet`).
     def _lies(self, how) -> tuple:
         """Of what is bent by `how` (`parts.Bent`): the body it belongs to, and the name of the way it is bent."""
@@ -276,6 +284,11 @@ class Posed(Posable, Layer):
 
     def _sheet(self, name) -> Sheet:
         raise NotImplementedError
+
+    def _by_itself(self, how) -> Sequence | None:
+        """None where what is bent by `how` goes as its sheet does to the last bit. What goes about so, or moves on what does, has here where it
+        comes to in all that it does: a ring of places round it, as it lies on the sheet, for each of some poses of that. Empty: nobody knows."""
+        return None
 
     def _bind(self) -> None:
         for j in self._places.values():

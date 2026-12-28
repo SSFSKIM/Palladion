@@ -49,6 +49,12 @@ constexpr uint32_t kMaxDrawIndexValue = 0xFFFFFFFEu;
 
 struct DeviceLimits {
     uint64_t maxSlotBytes = 0;  // the largest single slot or binding
+    // No texture lies across a multiple of this many bytes, counted from the start of the memory it is placed in, and
+    // the layer places none so; a texture larger than it is refused by name. A power of two. 0: the device has no such
+    // border. NVIDIA's is 4 GiB: a frame's textures in one memory of 5632 MB lost the card where images lay across or
+    // past its 4 GiB, on an L4 (driver 615.71.10) and an L40S (620.70.06), and were drawn from memories of 4 GiB with no
+    // image across two. Buffers past 4 GiB of one memory did no harm. DeviceOptions::textureBorder sets it for a test.
+    uint64_t textureBorder = 0;
     uint32_t maxTextureExtent = 0;
     uint32_t maxDispatch[3] = {0, 0, 0};  // groups per dimension
     uint32_t timestampsPerSubmission = 0, timestampsInFlight = 0;

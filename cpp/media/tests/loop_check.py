@@ -13,10 +13,11 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - the same packages with the loop's other 2D function (PALLADION_2D=tier0), from the same daemon: `frame` draws its
   video's frames too, under keys of their own, and neither function takes a chunk of the other's;
 - requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
-- a 4K video is encoded in strips (NVENC): most of its pictures, each close to the lossless one, also after one of
-  its chunks is made again by itself;
+- a 4K video is encoded in whole pictures (NVENC), each close to the lossless one, also after one of its chunks is
+  made again by itself;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
-- the next daemon finds the last one's pipelines in the cache directory, and a file of them cut short costs it a compile;
+- the next daemon finds the last one's pipelines, of another project too and though that one was killed; one whose file was
+  cut short it makes again;
 - a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
@@ -45,6 +46,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -90,11 +92,13 @@ title = P.Text("a box, moved", font_size=40, key="title")
 title.shift(P.UP * 3)
 s.timeline = P.Parallel(solid, P.Sequential(P.Wait(0.5), P.FadeIn(title, run_time=0.5)))
 '''
-# The same without light from all round, which is darker where things stand in its way: on a device that traces rays the
-# frame loop alone draws that, and the present renderer takes over nothing (frame_keys.h, lamp_that_casts).
-SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + BOTH
+# The same without what the frame loop alone draws, where the present renderer takes over nothing: a finish, which every lit
+# scene has, and light from all round, which is darker where things stand in its way (frame_keys.h, lamp_that_casts).
+SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + "s.camera.finish = None\n" + BOTH
 # Still but for frame 270, and it reads the clock at every frame. The two waits meet at frame 180: a cut inside the first row.
+# Without a finish, whose grain is another at every frame.
 CLOCK = '''
+s.camera.finish = None
 s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))
       .shift([X.where(X.time() >= 4.5, 1.0, -1.0), 0, 0]))
 s.timeline = P.Sequential(P.Wait(3.0), P.Wait(3.0))
@@ -170,6 +174,12 @@ def main() -> int:
     def run(*args, env=env) -> subprocess.CompletedProcess:
         return subprocess.run([str(BIN / "palladion"), *map(str, args)], env=env, capture_output=True, text=True)
 
+    def stop(*envs: dict) -> None:
+        """Ends the daemons of these environments, the frame loop's own too, all at once: a queue that stops this gives it 5 s."""
+        for p in [subprocess.Popen([BIN / "palladion", "daemon", "stop"], env=its, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  for e in envs for its in (e, {**e, "PALLADION_FRAME_PATH": "loop"})]:
+            p.wait()
+
     def pid(env) -> int:
         return int(re.search(r"palladiond pid (\d+)", run("daemon", "status", env=env).stdout)[1])
 
@@ -186,13 +196,13 @@ def main() -> int:
             time.sleep(0.02)
         return its, p, log
 
-    def ends(p: subprocess.Popen) -> str:
+    def ends(p: subprocess.Popen, limit: float = 15) -> str:
         """Empty where the daemon ends by itself and in order."""
         try:
-            return "" if p.wait(15) == 0 else f"exit {p.returncode}"
+            return "" if p.wait(limit) == 0 else f"exit {p.returncode}"
         except subprocess.TimeoutExpired:
             p.kill()
-            return "still there after 15 s"
+            return f"still there after {limit} s"
 
     def pixels(video: Path, width: int = width, height: int = height) -> np.ndarray:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -235,10 +245,10 @@ def main() -> int:
             said.append(f"number {k} in {(by > 0).sum()} pixels, by {by.max()} at {x}, {y}")
         return f": {len(where)} of {len(a)} frames differ: " + "; ".join(said[:3])
 
-    def rows(listing: dict, chunks: list[dict]) -> int:
-        """Rows of frames of one key, a new one at the start of each of `chunks`."""
+    def rows(listing: dict, chunks: list[dict]) -> list[int]:
+        """Where rows of frames of one key begin, a new one at the start of each of `chunks`."""
         starts, keys = {c["first"] for c in chunks}, [f["render_key"] for f in listing["frames"]]
-        return sum(k in starts or keys[k] != keys[k - 1] for k in range(len(keys)))
+        return [k for k in range(len(keys)) if k in starts or keys[k] != keys[k - 1]]
 
     def scene(name: str, text: str, **files: str) -> Path:
         (scratch / name).mkdir()
@@ -247,6 +257,8 @@ def main() -> int:
         (scratch / name / "scene.py").write_text(text)
         return b.build(scratch / name)
 
+    for s in (signal.SIGTERM, signal.SIGHUP):  # stopped from outside, as by a queue at its limit: its daemons end too
+        signal.signal(s, lambda n, _: sys.exit(128 + n))
     try:
         packages = {"shapes": b.beats("shapes", [(1, 200), (2, 180), (3, 60)]), "meshes": scene("meshes", SOLID + RUN),
                     "both": scene("both", SOLID + BOTH + RUN), "clock": scene("clock", SOLID + CLOCK + RUN),
@@ -266,8 +278,10 @@ def main() -> int:
                  f"{name}: {result['encode']['rendered']} frames drawn for {count} in {len(listing['chunks'])} chunks: "
                  f"the bytes of the loop's own program ({result['encode']['seconds']:.2f} s){wrong}")
             measured[name] = result["encode"]
-            hold(result["encode"]["rendered"] == rows(listing, listing["chunks"]) and
-                 (name != "clock" or [result["encode"]["rendered"], len(listing["chunks"])] == [3, 2]),
+            begun = rows(listing, listing["chunks"])
+            # The clock's one jump is at frame 270; frames share their mirrored rays with those up to three away (kRecordOffsets).
+            hold(result["encode"]["rendered"] == len(begun) and
+                 (name != "clock" or (len(listing["chunks"]) == 2 and 270 in begun and all(k in (0, 180) or 267 <= k <= 273 for k in begun))),
                  f"{name}: one frame drawn for each row of one key in a chunk")
             before = pid(env)
             shutil.rmtree(b.store())
@@ -294,7 +308,7 @@ def main() -> int:
                  "neighbour's")
             measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
             listing = json.loads(Path(f"{finished}.json").read_text())
-            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"]),
+            hold(encode["jobs"] == 1 and encode["rendered"] == len(rows(listing, listing["chunks"])),
                  f"{name}: {encode['rendered']} drawn for the finished video in one job: one for each row of one key in a chunk")
 
             deep = scratch / f"{name}-ten.mp4"
@@ -354,10 +368,10 @@ def main() -> int:
                 near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
                 shown.append(frame_md5(tight))
                 last = listing["chunks"][-1]
-                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and counts.count(8) > len(counts) // 2 and
+                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and max(counts) <= 2 and
                      min(near) > 40 and result["encode"]["kept"] == (last["first"] if again else 0) and
                      (not again or shown[0][:last["first"]] == shown[1][:last["first"]]),
-                     f"at 4K, {bits} bits, {counts.count(8)} of {len(counts)} pictures are made of strips, in {len(files)} chunks, "
+                     f"at 4K, {bits} bits, {len(counts)} whole pictures, of up to {max(counts)} slices, in {len(files)} chunks, "
                      f"{result['encode']['kept']} frames of them kept: {min(near):.1f} dB at least")
                 shutil.rmtree(files[-1].parent)
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
@@ -560,13 +574,13 @@ def main() -> int:
             its_own.append(its)
             result, listing, said = b.master(packages["sunlit"], video, "--sink", "readback", "--no-cache", env=its)
             theirs = pixels(scratch / "sunlit-present.mkv")
-            hold(result["encode"]["renderer"] == "present" and "budget" in result["encode"]["loop_refused"] and
+            hold(result["encode"]["renderer"] == "present" and "could ever hold" in result["encode"]["loop_refused"] and
                  "FRAME_LOOP_REFUSED" in said and refusals() == 2 and np.array_equal(pixels(video), theirs) and
                  len({c["render_epoch"] for c in listing["chunks"]}) == 1,
                  f"frames that never fit: all the present renderer's, and why: {result['encode']['loop_refused'][:160]}")
             p = run("master", packages["sunlit"], "--size", a.size, "--sink", "readback", "--no-cache", "--out", scratch / "no.mkv",
                     env={**its, "PALLADION_FRAME_PATH": "loop"})
-            hold(p.returncode == 1 and "budget" in p.stderr and not (scratch / "no.mkv").exists(),
+            hold(p.returncode == 1 and "could ever hold" in p.stderr and not (scratch / "no.mkv").exists(),
                  "asked for the loop by name: the same frames are refused")
             if encoder:
                 video, seen = scratch / "depth.mp4", {}
@@ -583,19 +597,21 @@ def main() -> int:
                      not any(c[2] or c[3] for c in chosen),
                      f"a finished preset has 10 bits by default, and none that is a quick look or asks for 8: {chosen}")
                 small_loop = of_depth({**unset, "PALLADION_RUNTIME_DIR": its["PALLADION_RUNTIME_DIR"], "PALLADION_LOOP_FRAMES_MB": "1"})
-                hold(small_loop[:2] == (depth, "present") and bool(small_loop[2]) == (depth == 8) and "budget" in small_loop[3],
+                hold(small_loop[:2] == (depth, "present") and bool(small_loop[2]) == (depth == 8) and "could ever hold" in small_loop[3],
                      f"a scene that the loop refuses is the present renderer's, in a stream of {depth} bits")
+                stop(its)  # each holds gigabytes
                 for mb in (4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512):  # 8 bits take half of what 10 do
                     own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
                     its_own.append(own)
                     seen[mb] = of_depth(own)
-                    if seen[mb][:2] == (10, "loop"):
-                        break
-                    if seen[mb][1] == "loop":
+                    if seen[mb][:2] == (8, "loop"):
                         p = run("master", packages["sunlit"], *SHARP, "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
                                 "--out", scratch / "no.mp4", env=own)
                         hold(p.returncode == 1 and "ring" in p.stderr and not (scratch / "no.mp4").exists(),
                              f"--bits 10 with no room for it: refused, {p.stderr.strip()[-200:]}")
+                    stop(own)
+                    if seen[mb][:2] == (10, "loop"):
+                        break
                 kinds = [s[:2] for s in seen.values()]
                 hold(kinds == sorted(kinds, key=[(8, "present"), (8, "loop"), (10, "loop")].index) and (8, "loop") in kinds and
                      kinds[-1] == (10, "loop") and all(bool(s[2]) == (s[0] == 8) for s in seen.values()),
@@ -606,6 +622,7 @@ def main() -> int:
         hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
              all(w in full.stderr for w in ("scene frame ", "over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
              f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
+        stop(its)
         # A new daemon opens the device beside its first job, whatever that is, and once.
         def opened(log: Path) -> tuple[int, int]:
             said = log.read_text()
@@ -617,7 +634,7 @@ def main() -> int:
 
         # A picture waits for its own pipelines, so the last of a set may come after it.
         def until(log: Path, sets: int) -> tuple[int, int]:
-            for _ in range(9000):  # a busy machine's compiler has taken 44 s
+            for _ in range(90000):  # a driver that has none of them compiled has taken 16 min
                 if opened(log)[1] >= sets:
                     break
                 time.sleep(0.02)
@@ -642,16 +659,7 @@ def main() -> int:
         its, p3, log = daemon("barely")
         run("lint", packages["both"], env=its)
         run("daemon", "stop", env=its)
-        # A daemon that ends before a set is made leaves what its requests used.
-        its, p6, log = daemon("early", PALLADION_CACHE_DIR=str(scratch / "early"))
-        meanwhile &= first_picture("early", its).returncode == 0
-        for _ in range(500):
-            if sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin")):
-                break
-            time.sleep(0.02)
-        meanwhile &= sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin"))
-        run("daemon", "stop", env=its)
-        daemons, without = [p, p2, p3, p5, p6], "not asked"
+        daemons, without = [p, p2, p3, p5], "not asked"
         if sys.platform != "darwin":  # where the system names the device, and no variable can take it away
             its, p4, log = daemon("none", PALLADION_GPU_ADAPTER="no such device")
             without = run("lint", packages["both"], env=its).returncode == 0
@@ -664,6 +672,45 @@ def main() -> int:
              f"a new daemon opens the device once, beside its first job: {ahead}, for a picture at once: {meanwhile}, with {made} pipelines for a preview and a master, without a "
              f"device: {without} ({bad})")
 
+        # What a daemon made is there for the next one, of whatever project, though it was killed at once. A Mac's system
+        # keeps a program's by itself, and the CPU's driver keeps none.
+        if sys.platform != "darwin":
+            took, files = [], lambda: {f: f.read_bytes() for f in (scratch / "user/palladion/pipelines").rglob("*.bin")}
+            sound = True
+            for turn in ("killed", "after"):
+                its, p, log = daemon(turn, PALLADION_CACHE_DIR=str(scratch / turn), XDG_CACHE_HOME=str(scratch / "user"))
+                t = time.perf_counter()
+                sound &= first_picture(turn, its).returncode == 0
+                took.append(time.perf_counter() - t)
+                if "llvmpipe" in log.read_text():
+                    left = {}
+                    run("daemon", "stop", env=its)
+                    break
+                if turn == "killed":
+                    p.kill()
+                    p.wait()
+                    left = files()
+                    cut = max(left, key=lambda f: len(left[f]), default=None)
+                    if cut:
+                        os.truncate(cut, len(left[cut]) // 2)
+                else:
+                    def whole() -> bool:
+                        now = files()
+                        # The driver's data for the one made anew may be a few bytes longer or shorter than before.
+                        return bool(left) and all(len(now[f]) > len(b) // 2 if f == cut else now[f] == b for f, b in left.items())
+
+                    # The one cut short may be of no use to this picture: then it is made anew while nobody asks.
+                    for _ in range(9000):
+                        if whole():
+                            break
+                        time.sleep(0.02)
+                    sound &= whole()
+                    run("daemon", "stop", env=its)
+                    sound &= not ends(p)
+            if left or not sound:
+                hold(sound, f"a killed daemon leaves its {len(left)} pipelines, {sum(map(len, left.values())) / 1e6:.1f} MB, to the next one, which writes the one "
+                            f"cut short whole again: a first picture in {took[0]:.2f} s, then {took[1]:.2f}")
+
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         # Of a preset other than the one that a new daemon opens with, so that the log tells whose pipelines are ready.
         master = ("master", packages["shapes"], "--preset", "master-1080p", *SHARP, "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
@@ -671,52 +718,44 @@ def main() -> int:
         MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: \w+, formulas by Kernel"
 
         def ready(log: Path) -> float:
-            for _ in range(9000):  # a busy machine's compiler has taken 44 s
+            for _ in range(90000):  # a driver that has none of them compiled has taken 16 min
                 if found := re.search(MASTERS, log.read_text()):
                     return float(found[1])
                 time.sleep(0.02)
             raise SystemExit(f"{log}: the pipelines were never ready:\n{log.read_text()[-3000:]}")
 
-        kept = list((scratch / "cache/pipelines").glob("*"))  # the first daemon's, which drew with this preset too
-        was = kept[0].stat() if kept else None
         its, p, log = daemon("told")
         made = run(*master, "--size", a.size, env=its).returncode == 0
         found = ready(log)
         stopped = [run("daemon", "stop", env=its)]
         bad = [ends(p)]
-        # A Mac's system keeps a program's by itself, and the CPU's driver keeps none.
-        keeps = sys.platform != "darwin" and "llvmpipe" not in log.read_text()
-        now = kept[0].stat() if kept else None
-        same = bool(kept) and now.st_size == was.st_size  # it may write the same again: a driver doesn't always say what it found
-        size = f" ({was.st_size} bytes, then {now.st_size})" if kept and not same else ""
-        if kept:  # (what is written then is this preset's alone, and the first daemon's had more)
-            os.truncate(kept[0], was.st_size // 2)
         its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
         made &= run(*master, "--size", a.size, env=its).returncode == 0
         bad.append(ends(p))
-        hold(len(kept) == (sys.platform != "darwin") and (same or not keeps) and
-             (not kept or kept[0].stat().st_size != was.st_size // 2) and "error" not in log.read_text(),
-             f"a second daemon's pipelines were ready in {found:.2f} s{', all found in the file of the first' * keeps}{size}, and in "
-             f"{ready(log):.2f} s from a file cut short, written whole again")
         during = True
         if encoder:  # the CPU takes longer over a chunk than `daemon stop` waits for one
+            # Long enough: an L4 that has its pipelines draws 440 such frames in 1.2 s.
+            longer = [b.beats("longer", [(1, 900), (2, 900)]) if x is packages["shapes"] else x for x in master]
             its, p, log = daemon("during")
-            client = subprocess.Popen([str(x) for x in (BIN / "palladion", *master, "--size", "3840x2160")], env=its,
+            client = subprocess.Popen([str(x) for x in (BIN / "palladion", *longer, "--size", "3840x2160")], env=its,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            while client.poll() is None and not re.search(MASTERS, log.read_text()):
+            # What no frame asks for is made while nobody draws, so the log doesn't tell when this one does.
+            while client.poll() is None and "palladiond: device: " not in log.read_text():
                 time.sleep(0.02)
+            time.sleep(1.5)
             during = client.poll() is None
             stopped.append(run("daemon", "stop", env=its))
             bad.append(ends(p))
             client.wait()  # it goes on with a daemon of its own
         hold(made and during and not any(bad) and not any("killed" in x.stdout + x.stderr for x in stopped),
-             f"the loop's daemon ends in order: told to after a master, idle after one{', told to during one' * encoder} "
+             f"the loop's daemon ends in order: told to after a master, whose set of pipelines was ready in {found:.2f} s, idle after one{', told to during one' * encoder} "
              f"({bad}, drawn: {made}, stopped while it drew: {during}, {[(x.stdout + x.stderr).strip()[-120:] for x in stopped]})")
         measured.update(encoder=encoder, failed=failed)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        for e in (env, present, *its_own, *({**e, "PALLADION_FRAME_PATH": "loop"} for e in its_own)):
-            subprocess.run([BIN / "palladion", "daemon", "stop"], env=e, capture_output=True)
+        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(s, signal.SIG_IGN)
+        stop(env, present, *its_own)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)
     print(f"{len(failed)} failed" if failed else "all held")

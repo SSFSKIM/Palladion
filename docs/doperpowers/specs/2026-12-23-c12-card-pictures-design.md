@@ -149,7 +149,7 @@ The four shots with it on the 51st, the same way, frames from 460 on (`drops`: 3
 
 `trick` would take 2.1 and 3.3 with every card drawn anew in every frame: its camera moves along the view, a card's cells grow by the root of two at a time, and the frames in flight wait for each part that this makes. The frame loop is to be asked for such parts ahead (`N4`).
 
-**In the 50th** (9f837ffedd, 2026-12-24, L4 `palladion-l4-spot` beside other jobs, so only good for a rough comparison; blurred frames described at two moments):
+**In the 50th** (9f837ffedd, 2026-12-24, L4 an L4 beside other jobs, so only good for a rough comparison; blurred frames described at two moments):
 
 | ms a frame | paths | pictures | `shutter.picture` of it |
 |---|---|---|---|

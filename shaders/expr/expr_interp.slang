@@ -6,6 +6,7 @@
 // The ParameterBlock below is the pre-pass ABI (abi.h): its layout is the one bind-group layout of both
 // evaluators, and every payload is an array of 4-byte scalars.
 
+#ifndef EXPR_TAPE_ALONE  // of who includes this for tapeAt, and has a gExpr of its own (view3d/formula_hits.slang)
 struct ExprParams {
     StructuredBuffer<uint> job;
     StructuredBuffer<float> leaves;
@@ -14,6 +15,7 @@ struct ExprParams {
     RWStructuredBuffer<uint> outw;
 };
 ParameterBlock<ExprParams> gExpr;
+#endif
 
 static const uint kRegs = 64;     // kTapeRegisters
 static const uint kCounters = 8;  // kTapeCounters
@@ -30,7 +32,7 @@ static const uint OpConst = 0, OpLeaf = 1, OpParam = 2, OpAdd = 3, OpSub = 4, Op
                   OpPow = 8, OpSin = 9, OpCos = 10, OpTan = 11, OpAsin = 12, OpAcos = 13, OpAtan = 14, OpAtan2 = 15,
                   OpSinh = 16, OpCosh = 17, OpTanh = 18, OpExp = 19, OpLog = 20, OpSqrt = 21, OpAbs = 22,
                   OpFloor = 23, OpCeil = 24, OpMin = 25, OpMax = 26, OpLt = 27, OpLe = 28, OpEq = 29, OpNot = 30,
-                  OpAnd = 31, OpOr = 32, OpSelect = 33, OpLoopIndex = 34, OpLoopBegin = 36, OpMod = 39, OpSampled = 40,
+                  OpAnd = 31, OpOr = 32, OpSelect = 33, OpLoopIndex = 34, OpLoopBegin = 36, OpMod = 39, OpSampled = 40, OpRandom = 44,
                   OpMov = 60,
                   OpLoopEnd = 61, OpOut = 62;
 
@@ -42,6 +44,23 @@ float tm(float f, float t) { return t == 0.0 ? 0.0 : f * t; }
 float tq(float num, float d) { return num == 0.0 ? 0.0 : num / d; }
 
 static const float kNaN = asfloat(0x7fc00000u), kInf = asfloat(0x7f800000u), kPi = 3.14159265358979;
+
+// The nearest whole numbers modulo 2^32, and PCG's hash of three with a seed: palladion.shader's random(seed, 0, cell), as
+// codegen.cpp's whole_bits and chance.
+uint wholeBits(float x) {
+    float under = floor(x), n = under + (x - under >= 0.5 ? 1.0 : 0.0), size = abs(n);  // from 2^23 on x + 0.5 is rounded
+    uint bits = uint(size - floor(size * 0x1p-32) * 0x1p32);
+    return n < 0.0 ? 0u - bits : bits;
+}
+float chance(uint seed, float3 x) {
+    if (!(finite_(x.x) && finite_(x.y) && finite_(x.z))) return kNaN;
+    uint3 v = uint3(wholeBits(x.x), wholeBits(x.y), wholeBits(x.z)) ^ uint3(seed, 0u, seed * 0x85ebca6bu);
+    v = v * 1664525u + 1013904223u;
+    v += v.yzx * v.zxy;
+    v ^= v >> 16u;
+    v += v.yzx * v.zxy;
+    return float(v.x >> 8) * 0x1p-24;
+}
 
 // C's pow, case by case (codegen.cpp's pow_value is the same): the sign of a negative base
 // by the exponent's parity, zero and infinite bases, NaN operands.
@@ -161,18 +180,14 @@ void writeSample(uint i, uint step, float3 P, float3 Pu, float3 Pv) {
     gExpr.outw[gExpr.job[kJobOutF] + step * count + i] = flags;
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void exprInterpret(uint3 gid : SV_DispatchThreadID) {
-    uint i = gid.x, step = gid.y;
-    if (i >= gExpr.job[kJobCount]) return;
-    Sample sm = sampleOf(i, step);
+// The tape at a place: the position and what it changes by with u and with v.
+void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
     // Not zeroed: a tape writes every register (all three channels) before it reads it, and
     // zeroing 3 x kRegs floats per thread cost more than the evaluation itself (a pass over
     // 768 bytes of thread memory per sample).
     float rv[kRegs], ra[kRegs], rb[kRegs];
     uint counter[kCounters];
-    float3 P = float3(0.0), Pu = float3(0.0), Pv = float3(0.0);
+    P = float3(0.0), Pu = float3(0.0), Pv = float3(0.0);
     uint n = gExpr.aux[0];
     uint pc = 1u;
     while (pc <= n) {
@@ -185,7 +200,7 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         bool unary = op == OpMov || op == OpOut || op == OpNeg || (op >= OpSin && op <= OpCeil && op != OpAtan2) ||
                      op == OpNot || op == OpSampled;
         bool binary = (op >= OpAdd && op <= OpPow && op != OpNeg) || op == OpAtan2 || op == OpMin || op == OpMax ||
-                      (op >= OpLt && op <= OpSelect && op != OpNot) || op == OpMod;
+                      (op >= OpLt && op <= OpSelect && op != OpNot) || op == OpMod || op == OpRandom;
         float av = 0.0, aa = 0.0, ab = 0.0, bv = 0.0, ba = 0.0, bb = 0.0;
         if (unary || binary) { av = rv[ia]; aa = ra[ia]; ab = rb[ia]; }
         if (binary) { bv = rv[ib]; ba = ra[ib]; bb = rb[ib]; }
@@ -266,6 +281,7 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
             oa = tm(f, aa);
             ob = tm(f, ab);
         } break;
+        case OpRandom: ov = chance((A >> 16u) | (B & 0xFFFF0000u), float3(av, bv, rv[ic])); break;
         case OpMin:
         case OpMax: {
             bool eq = av == bv;
@@ -289,6 +305,16 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         if (write) { rv[d] = ov; ra[d] = oa; rb[d] = ob; }
         pc = next;
     }
+}
+
+#ifndef EXPR_TAPE_ALONE
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void exprInterpret(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x, step = gid.y;
+    if (i >= gExpr.job[kJobCount]) return;
+    float3 P, Pu, Pv;
+    tapeAt(sampleOf(i, step), P, Pu, Pv);
     writeSample(i, step, P, Pu, Pv);
 }
 
@@ -397,3 +423,4 @@ void exprFlags(uint3 gid : SV_DispatchThreadID) {
         flags |= kFlagNormalUndetermined;
     gExpr.outw[f + i] = flags;
 }
+#endif

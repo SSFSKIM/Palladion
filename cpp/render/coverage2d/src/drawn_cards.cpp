@@ -83,7 +83,8 @@ DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resour
   CellsJob job{c.content, c.to, LAYER_TILE * p.drawn_across, LAYER_TILE * p.drawn_down, {true, false, 0}, {}, {}};
   job.to[4] -= double(LAYER_TILE) * (p.x - int32_t(p.skip_x)), job.to[5] -= double(LAYER_TILE) * (p.y - int32_t(p.skip_y));
   Input in;
-  in.upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft);
+  in.upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr, nullptr, false, {}, false,
+                         bin::See::Never);  // the cards' passes take steps of solids alone
   if (!in.upload) return in;
   uint32_t tiles = p.tiles(), edges = in.upload.bounds.edge_tiles + in.upload.bounds.shaded_tiles;
   for (const auto& row : c.rows) {

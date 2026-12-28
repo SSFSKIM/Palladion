@@ -85,7 +85,7 @@ struct Drawn {
 
 class Program {
  public:
-  Program(gpu::Device& device, const ir::Hash& build, media::VideoFormat format, U steps, bool tiles)
+  Program(gpu::Device& device, const ir::Hash& build, media::VideoFormat format, U steps, bool tiles, bool finish)
       : shutter{steps}, device_(device), format_(format) {
     const auto change = [&](schema::PresetT& p) {
       p.settings->output_width = format.width, p.settings->output_height = format.height, p.settings->shutter_steps = steps;
@@ -93,6 +93,11 @@ class Program {
     source::Parts parts;
     if (tiles) parts.reads = regions::ViewReads::ActiveTiles;
     job_ = source::make_job(device, build, "preview", change, parts);
+    if (finish) {  // as the daemon's
+      job_.registry = source::add_finish(*job_.registry);
+      job_.preset = source::make_preset("preview", *job_.registry, device, change);
+      job_.pipelines = source::warm_pipelines(*job_.registry, *job_.preset, device, job_.pipelines.get());
+    }
   }
 
   Drawn draw(const Film& f, bool keep = false, bool timed = false, bool publishAll = false) {
@@ -321,7 +326,8 @@ int main(int argc, char** argv) try {
   require(state.api == options.validation, "a check needs validation, and a rate none");
   int bad = 0;
   {
-    Program program(*device, ir::blake3(ir::read_file(argv[0], why).value()), format, number(4), tiles);
+    const bool finish = std::ranges::any_of(packages, [](const Package& p) { return p.scene->may_finish(); });
+    Program program(*device, ir::blake3(ir::read_file(argv[0], why).value()), format, number(4), tiles, finish);
     if (mode == "check") bad = check(program, packages, first, count);
     else if (mode == "stores") bad = stores(program, packages, first, count);
     else if (mode == "rate") rate(program, packages, first, count);

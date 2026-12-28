@@ -26,6 +26,17 @@ bool refused(uint lid) {
   GroupMemoryBarrierWithGroupSync();
   return sRefused;
 }
+// The same of a pass that takes from `pool`, B_PIXELS or B_CHUNK_WORDS. Where a step may pass its room there (B_ROUGH), its
+// groups go on counting once it has, so that the frame asks for as much as it needs and is drawn again once.
+bool refused(uint lid, uint pool) {
+  if (lid == 0u) {
+    bool past = gCtr[found(B_ROUGH)-1u] != 0u && (pool == B_PIXELS || gCtr[found(B_PIXELS)] <= cU(C_PROMISE+B_PIXELS));
+    for (uint i=0u; i<5u; ++i) if (gCtr[K_ERROR+i] != 0u) past = false;
+    sRefused = failed() && !past;
+  }
+  GroupMemoryBarrierWithGroupSync();
+  return sRefused;
+}
 uint cover_at(uint part) { return cU(C_COVER+part); }
 
 // A pixel's share of a path.

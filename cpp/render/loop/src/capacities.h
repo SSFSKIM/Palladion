@@ -36,7 +36,8 @@ class Capacities {
     return size_of(name, id, [](const Needs& n) { return std::ranges::max(n.by, {}, &Need::most).most; });
   }
   // What a node's own capacity takes (Fragment::node_capacities): not an estimate from other frames, so it has no spare,
-  // no history and no name: the node's hash says whose it is. Forgotten, it costs the node one more retry.
+  // no history and no name: the node's hash says whose it is. Forgotten, it is found again, by one more
+  // retry or one more product larger than it has to be (graph::Verdict::smaller).
   std::optional<std::uint64_t> fact(const graph::CapacityId& id) const {
     std::lock_guard l(m_);
     const auto it = facts_.find(id);

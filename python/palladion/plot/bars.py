@@ -620,9 +620,9 @@ class Bars(KeyedGroup):
         self._picked = []
 
     def _draw_change(self, item):
-        """Draws `ReplacementTransform` into other bars in the item's group (`morph`), and gives its
-        changes; None where the item's own morph does it: the bars match one for one, or the target
-        is something else."""
+        """`(what is drawn between, its changes, whose places it takes, what takes its)` of a `ReplacementTransform` into
+        other bars, the last two by node; None where the target changes shape by itself: the bars match one for one,
+        or the target is something else."""
         other = item.target_mobject
         if not isinstance(other, Bars) or item.path_arc or (
                 not self.outlined and not other.outlined and self._runs == other._runs
@@ -641,14 +641,12 @@ class Bars(KeyedGroup):
             tracker.value = 0., 0.
         us = [tracker.read("value") for tracker in progress]
         shapes = [_piece(*piece, us[i % len(us)], key(f"morph.{i}")) for i, piece in enumerate(pieces)]
-        group = item.morph.node
-        for old in list(group.children):
-            group.children.remove(old)
-            old.parent = None
-        group.key, group.z_index = key("morph"), self.submobjects[0].node.base("z_index")
-        group.add(*progress, *(m.node for m in shapes))
-        return lambda: [Change(tracker, "value", lambda p, *now, i=i: (item.alpha(p, i, n), 0.))
-                        for i, tracker in enumerate(progress)]
+        places, last = {}, next(m for m, _, _ in pieces if m is not None)
+        for shape, (m, _, _) in zip(shapes, pieces):  # one that comes out of the ground lies by its neighbour
+            places[id(shape.node)] = (last := m or last).node
+        ends = {id(m.node): shape.node for shape, (_, m, _) in zip(shapes, pieces) if m is not None}
+        return VGroup(*shapes), lambda: [Change(tracker, "value", lambda p, *now, i=i: (item.alpha(p, i, n), 0.))
+                                         for i, tracker in enumerate(progress)], places, ends
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} of {len(self.keys)}, {self.keys[0]!r} to {self.keys[-1]!r}>"

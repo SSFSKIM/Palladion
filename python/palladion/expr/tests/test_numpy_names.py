@@ -49,8 +49,20 @@ def test_a_smooth_step_goes_over_its_range_either_way() -> None:
     assert all(at(t) == smoothstep(t) for t in np.linspace(0, 1, 33))  # Manim's rate function of the name
     with pytest.raises(ValueError, match="two different values"):
         X.smoothstep(X.param(0), over=(1, 1))
-    with pytest.raises(TypeError):
-        X.smoothstep(0, 1, X.param(0))  # GLSL's order is not taken for ours
+
+
+def test_a_smooth_step_is_written_as_in_every_shading_language() -> None:
+    x, a, b = X.param(0), X.param(1), X.param(2)
+    assert X.smoothstep(3, 1, x) is X.smoothstep(x, over=(3, 1)) and X.smoothstep(a, b, x) is X.smoothstep(x, over=(a, b))
+    assert X.smoothstep(0, 1, x) is X.smoothstep(x)
+    assert [float(X.smoothstep(1, 3, X.const(v))) for v in (0, 1, 2, 3, 4)] == [0, 0, .5, 1, 1]
+    with pytest.raises(ValueError, match="two different values"):
+        X.smoothstep(1, 1, x)
+    with pytest.raises(ValueError, match=r"the value stands last in smoothstep, `X.smoothstep\(1, 3, value\)`"):
+        X.smoothstep(x, 1, 3)
+    for given, over in (((1, x), None), ((), None), ((0, 1, x), (0, 2))):
+        with pytest.raises(TypeError, match=r"`X.smoothstep\(1, 3, distance\)`"):
+            X.smoothstep(*given, over=over)
 
 
 def test_a_name_it_does_not_have_is_refused_with_near_ones() -> None:

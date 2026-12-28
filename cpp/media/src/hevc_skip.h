@@ -5,19 +5,20 @@
 
 namespace palladion::media::hevc {
 
-// The part of a picture a slice covers: `count` coding tree blocks in raster order from `first`, whole rows of them.
+// The part of a picture a slice covers, in coding tree blocks: whole rows of the picture, or of a tile.
 struct CtbRegion {
-    uint32_t first = 0, count = 0;
-    static CtbRegion whole(const Sps& s) { return {0, s.ctbs()}; }
+    uint32_t left = 0, top = 0, columns = 0, rows = 0;
+    static CtbRegion whole(const Sps& s) { return {0, 0, s.ctbColumns(), s.ctbRows()}; }
 };
 
 // The slice of one configuration. Its data depends only on the parameter sets, so it is built once and every repeat
 // refers to it; only the header differs from one repeat to the next.
 class SkipSlice {
 public:
-    // `orderBits` is the width of the picture order field in the stream the slice goes into. A slice over part of the
-    // picture needs parameters that filter nothing across slices. A block has no neighbour in another slice, so its data
-    // is that of a picture of the part's height.
+    // `orderBits` is the width of the picture order field in the stream the slice goes into. A slice
+    // narrower than the picture needs parameters whose tiles are cut there. A block has no neighbour in another slice, so
+    // its data is that of a picture of the part's size. Over part of a picture whose parameters filter across slices,
+    // deblocking stays on: it changes nothing inside, and the edges to what has changed around the part need it.
     bool build(const Sps&, const Pps&, CtbRegion, uint32_t orderBits, Failure&);
 
     // Appends the NAL unit up to its slice data: header byte to alignment, without a start code.

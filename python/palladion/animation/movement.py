@@ -45,7 +45,7 @@ runs.
   parallel), or after one that leaves it partial (an `Uncreate` before), the move is
   refused with `WALKS_WHOLE_PATH` once the clips are written (`_check`). The shape
   walked is the one Python holds: after or beside a warp of the path's geometry or a
-  morph of it, where Manim walks the changed shape, the move is refused with
+  `Transform` of it, where Manim walks the changed shape, the move is refused with
   `WALKS_BUILT_SHAPE`.
 - A plot (`ax.plot`) is walked by its Manim control points, a sampled one by the
   segments it is drawn in. One whose shape follows a value is refused, naming the form
@@ -91,7 +91,7 @@ WALKS_WHOLE_PATH = ("MoveAlongPath walks the whole of its path, and this path's 
 
 # What the move's check raises after or beside a change of its path's shape (`_check`).
 WALKS_BUILT_SHAPE = ("MoveAlongPath walks its path's points as they were built, and an animation before the move or "
-                     "beside it changes the path's shape (a warp of its geometry, or a morph of it): Manim walks the "
+                     "beside it changes the path's shape (a warp of its geometry, or a `Transform`): Manim walks the "
                      "changed shape. To walk the shape as built, move along a copy of the path that nothing changes "
                      "(`path.copy()`, taken before the change); to walk the changed shape, build it as a path of its "
                      "own and move along that")
@@ -101,7 +101,16 @@ class MoveAlongPath(ManimAnimation):
     """Moves `mobject`'s centre along `path`, from the path's start to its end at the rate
     function of progress. Manim's `interpolate_mobject` applies `rate_func(alpha)` itself,
     so `reverse_rate_function` reaches nothing, as there, and a `lag_ratio`, which would
-    reach nothing either, is refused."""
+    reach nothing either, is refused.
+
+    `MoveAlongPath(scene.camera, way)` leads the camera along a curve in space, a flat path or a list of points, while it goes on
+    looking at what it looks at. The picture goes evenly, whatever the way's own pace; `picture_speed=.25` in place of a
+    `run_time` has it go a quarter of the frame's width a second."""
+
+    def __new__(cls, mobject=None, path=None, *args, **kwargs):
+        from palladion.three_d.camera import Camera
+
+        return mobject._along(path, *args, **kwargs) if isinstance(mobject, Camera) else super().__new__(cls)
 
     _NO_LAG = ("the subject travels as one, its centre on the path, so a lag starts nothing later; send its members "
                "along the path one after another as `LaggedStart(*(MoveAlongPath(m, path) for m in group), "
@@ -120,9 +129,8 @@ class MoveAlongPath(ManimAnimation):
     def _check_view_operands(self, views):
         if views[id(self.path)] is not self.path:
             raise NotImplementedError(
-                f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} needs a path's "
-                "points before the morph is baked. Use ReplacementTransform for the earlier play "
-                "and follow its target instead.")
+                f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} walks a path that another takes the "
+                "place of while it plays. Move along one of the two after that, or along a copy of it (`path.copy()`).")
 
     def _plan(self, compiler) -> None:
         """Before the compile emits anything: whether the path's transform, or an
@@ -131,11 +139,13 @@ class MoveAlongPath(ManimAnimation):
         it at each instant; and the path as built, taken while no clip is on it. A
         follower drawn inside an owner that may move during the move is kept for the
         check, which refuses it where the owner's transform can change then (`_check`)."""
-        _local_curves(self.path, f"{type(self).__name__} at {self.site[0]}:{self.site[1]}")
+        formula = hasattr(self.path, "_point_along")
+        if not formula:
+            _local_curves(self.path, f"{type(self).__name__} at {self.site[0]}:{self.site[1]}")
         self._inside_moving = [node for node, frame in self._ready()["nodes"]
                                if frame is not D.ROOT and compiler.may_change_during(node.parent, self)]
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
-        self._as_built = _as_built(self.path)
+        self._as_built = None if formula else _as_built(self.path)
 
     def _check(self, compiler) -> None:
         """After the clips are written, of the node whose curves the move samples (the
@@ -144,8 +154,7 @@ class MoveAlongPath(ManimAnimation):
         trim beside the move, and the trim it holds when the move starts covers [0, 1]
         (`trim_start <= 0`, `trim_end >= 1`: a lagged reveal that overshoots leaves 2); and
         its shape is the one Python holds (`WALKS_BUILT_SHAPE`): nothing before the move or
-        beside it warps the node's geometry or morphs it (a morph of the path takes it off
-        screen, and Manim's path is left with the morph's last shape)."""
+        beside it warps the node's geometry, transforms it, or puts another in its place."""
         super()._check(compiler)
         for inside in self.__dict__.get("_inside_moving", ()):
             moving = D.owner_moving(compiler, inside, self)
@@ -210,6 +219,8 @@ def _path_point(path, name: str, moves: bool, as_built):
     took."""
     from palladion.mobject.membership import _is_root
 
+    if (along := getattr(path, "_point_along", None)) is not None:  # a way over a map, whose points are a formula
+        return along
     curves = _local_curves(path, name)
     top = path.node
     while top is not None and top.parent is not None:

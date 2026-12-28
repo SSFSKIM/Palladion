@@ -151,6 +151,11 @@ def test_it_looks_at_a_thing_as_that_moves(poses):
     assert turn[0] == pytest.approx(looking((0, -10, 1), (2, 0, 0)), abs=1e-5) and turn[1] == pytest.approx(looking((0, -10, 1), (4, 0, 3)), abs=1e-5)
 
 
+def share(s, times):
+    """Of a way whose end is `times` as far from what is looked at as its start, how much is gone at `s`."""
+    return (times**s - 1) / (times - 1)
+
+
 def test_places_go_straight_and_angles_round_and_each_goes_on_from_the_other(poses):
     s = scene(at=(0, -10, 0))
     s.play(s.camera.animate(rate_func=P.linear).set(at=(10, 0, 5)))
@@ -159,13 +164,14 @@ def test_places_go_straight_and_angles_round_and_each_goes_on_from_the_other(pos
     s.play(s.camera.animate(rate_func=P.linear).set(at=(0, -10, 0)))
     s.wait(.1)
     eye, turn = poses(s, 5, 10, 15, 19, 20, 30)
-    assert eye[0] == pytest.approx([5, -5, 2.5], abs=1e-4) and eye[1] == pytest.approx([10, 0, 5], abs=1e-4)
+    half = share(.5, math.sqrt(125) / 10)
+    assert eye[0] == pytest.approx([10 * half, -10 + 10 * half, 5 * half], abs=1e-4) and eye[1] == pytest.approx([10, 0, 5], abs=1e-4)
     r = 10 * math.sqrt(.5)
     assert eye[2] == pytest.approx([r, r, 5], abs=1e-4)
     assert eye[4] == pytest.approx(np.array([0, 10, 5]) * 5 / math.sqrt(125), abs=1e-4)  # nearer, on the same ray
     assert eye[5] == pytest.approx([0, -10, 0], abs=1e-4)
-    for e, t in zip(eye, turn):
-        assert t == pytest.approx(looking(e, (0, 0, 0)), abs=1e-5)
+    for e, t in zip(eye, turn):  # the last goes over the top, and comes to it without a stop
+        assert t == pytest.approx(looking(e, (0, 0, 0)), abs=5e-3)
 
 
 def test_where_it_stands_it_stays_as_it_looks_elsewhere(poses):
@@ -203,6 +209,96 @@ def test_it_follows_a_table_and_leaves_it_without_a_jump(poses):
     assert np.linalg.norm(eye[5]) == pytest.approx(np.linalg.norm(left), abs=1e-4)
     assert math.atan2(eye[6][1], eye[6][0]) == pytest.approx(math.atan2(left[1], left[0]), abs=1e-5)
     assert eye[6][2] == pytest.approx(np.linalg.norm(left) * math.sin(1.2), abs=1e-4)
+
+
+# -- nearer and nearer ----------------------------------------------------------------------------------------
+def reads(s, poses, *which):
+    """Where the camera stands and how far that is, by its own words, in each of these frames."""
+    eye, turn = poses(s, *which)
+    return eye, np.linalg.norm(eye, axis=1)
+
+
+def test_a_distance_goes_by_ratio_and_takes_what_it_looks_at_along(poses):
+    s = scene(distance=1000, azimuth=-90 * D, elevation=0)
+    s.play(s.camera.animate(rate_func=P.linear, run_time=2).set(distance=.1, look_at=(3, 0, 0)))
+    s.wait(.1)
+    eye, _ = reads(s, poses, 0, 5, 10, 15, 20)
+    far = 1000 * 10.0 ** (-4 * np.arange(5) / 4)  # one power of ten in each quarter
+    assert -eye[:, 1] == pytest.approx(far, rel=1e-5)
+    assert eye[:, 0] == pytest.approx(3 * share(np.arange(5) / 4, 1e-4), abs=1e-5)  # on one straight line
+
+
+@pytest.mark.parametrize("end", [2.5, 9.999999, 10.0, 10.02, 400.0])
+def test_a_place_on_the_line_of_sight_and_a_distance_are_one_move(poses, end):
+    def film(move):
+        s = scene(at=(0, -10, 0)) if move == "at" else scene(distance=10, azimuth=-90 * D, elevation=0)
+        s.play(s.camera.animate.set(**({"at": (0, -end, 0)} if move == "at" else {"distance": end})))
+        s.wait(.1)
+        return poses(s, 0, 3, 5, 9, 10)[0]
+    a, b = film("at"), film("distance")
+    assert a == pytest.approx(b, abs=1e-5 * max(end, 10)) and a[-1] == pytest.approx([0, -end, 0], abs=1e-4)
+    assert (np.diff(-a[:, 1]) * (end - 10) >= -1e-4).all()
+
+
+def test_a_deep_flight_to_a_place_keeps_its_aim(poses):
+    s = scene(at=(0, -1e6, 2e6))
+    s.play(s.camera.animate(rate_func=P.linear).set(at=(1e-3, -2e-3, 1e-3)))
+    s.wait(.1)
+    eye, far = reads(s, poses, 0, 5, 10)
+    assert far[1] == pytest.approx(math.sqrt(far[0] * far[2]), rel=1e-4) and far[2] == pytest.approx(math.sqrt(6) * 1e-3, rel=1e-4)
+
+
+def test_what_it_looks_at_may_move_meanwhile_and_even_come_to_where_it_goes(poses):
+    ball = P.Dot3D((2, 0, 0))
+    s = scene(at=(0, -10, 0), look_at=ball)
+    s.add(ball)
+    s.play(s.camera.animate.set(at=(4, 0, 0)), ball.animate.move_to((4, 0, 0)))
+    s.wait(.1)
+    eye, _ = poses(s, *range(12))
+    assert eye[10] == pytest.approx([4, 0, 0], abs=1e-4) and np.isfinite(eye).all()
+    ball = P.Dot3D((2, 0, 0))
+    s = scene(at=(0, -10, 0), look_at=ball)
+    s.add(ball)
+    s.play(s.camera.animate(rate_func=P.linear).set(at=(0, -1, 0)), ball.animate(rate_func=P.linear).move_to((0, 9, 0)))
+    s.wait(.1)
+    eye, _ = poses(s, 5, 10)
+    assert eye[1] == pytest.approx([0, -1, 0], abs=1e-4) and -10 < eye[0][1] < -1
+
+
+def test_a_play_that_moves_what_it_looks_at_goes_its_own_way(poses):
+    s = scene(distance=100, azimuth=-90 * D, elevation=0)
+    s.play(s.camera.animate(rate_func=P.linear).set(distance=1), s.camera.animate(rate_func=P.linear).set(look_at=(6, 0, 0)))
+    s.wait(.1)
+    assert poses(s, 5)[0][0] == pytest.approx([3, -10, 0], abs=1e-4)
+
+
+@pytest.mark.parametrize("placed", [False, True])
+def test_what_reads_the_distance_halfway_has_the_new_middle(frames, placed):  # noqa: F811
+    s = scene(**(dict(at=(0, -100, 0)) if placed else dict(distance=100, azimuth=-90 * D, elevation=0)))
+    counter, mark = P.Dot(), P.Dot()
+    s.add(counter, mark)
+    counter.move_to(P.expr.log(s.camera.distance) * P.RIGHT)
+    mark.move_to(s.camera.project((0, 0, 1)))
+    s.play(s.camera.animate(rate_func=P.linear).set(distance=1))
+    s.wait(.1)
+    (at, _), (_, y) = (m[4:6] for m in frames(s, 5)[0].flat)
+    assert at == pytest.approx(math.log(10), abs=1e-5) and y == pytest.approx(20 / 10, abs=1e-5)
+
+
+def test_the_near_and_the_far_go_with_the_distance_unless_they_are_said():
+    def clips(**camera):
+        s = scene(**camera)
+        s.play(s.camera.animate.set(distance=camera.pop("to", 20)))
+        s.to_wire()
+        return tuple(float(v) for v in now([s.camera.node.near, s.camera.node.far]))
+    assert clips() == (.1, P.core.Camera.UNENDING)  # nothing is too far to be seen
+    assert clips(near=.5, far=50, distance=1e7) == (.5, 50)
+    assert clips(far=50) == (.1, 50)
+    assert clips(distance=1e13) == (.1, 4e13)
+    s = scene()
+    s.play(s.camera.animate.set(distance=1e-4))
+    s.to_wire()
+    assert float(now([s.camera.node.near])[0]) < 1e-5
 
 
 # -- straight above -------------------------------------------------------------------------------------------
@@ -322,6 +418,7 @@ def test_a_distance_is_counted_by_how_far_it_has_come(frames):  # noqa: F811
     (lambda c: c.set(turn=(0, 0, 0, 1), roll=1), "which way the camera looks"),
     (lambda c: c.set(turn=(0, 0, 1)), "four numbers"),
     (lambda c: c.set(at=(0, 0, 0)), "the point that it looks at"),
+    (lambda c: c.animate.set(distance=0), "above 0"),
 ])
 def test_what_says_one_thing_twice_is_refused(said, says):
     with pytest.raises(DiagnosticError, match=says) as e:
@@ -333,6 +430,10 @@ def test_a_way_through_what_it_looks_at_is_refused():
     s = scene(at=(0, -10, 0))
     s.play(s.camera.animate.set(at=(0, 10, 0)))
     with pytest.raises(DiagnosticError, match="straight through what the camera looks at"):
+        s.to_wire()
+    s = scene(at=(0, -10, 0))
+    s.play(s.camera.animate.set(at=(0, 0, 0)))
+    with pytest.raises(DiagnosticError, match="Stop before it"):
         s.to_wire()
 
 
@@ -453,3 +554,17 @@ def test_a_glance_beside_a_travel_holds_in_either_order(poses, order, glance):
     (eye, turn), (first, as_first) = film(order), film(1)
     assert eye == pytest.approx(first, abs=1e-4) and turn == pytest.approx(as_first, abs=1e-5)
     assert turned_by(turn).max() < 4 and np.linalg.norm(np.diff(eye, axis=0), axis=1).max() < .8
+
+
+@pytest.mark.parametrize("placed", [True, False])
+@pytest.mark.parametrize("live", [True, False])
+def test_from_ten_thousand_to_one_it_begins_where_it_was(poses, placed, live):
+    s = scene(at=(0, -10000, 0)) if placed else scene(distance=10000, azimuth=-math.pi / 2, elevation=0)
+    v = P.ValueTracker(1.0)
+    s.wait(.5)
+    s.play(s.camera.animate(rate_func=P.linear).set(distance=v.get_value() if live else 1), v.animate.set_value(1.0))
+    s.wait(.1)
+    eye, _ = poses(s, 4, 5, 10, 15)
+    far = np.linalg.norm(eye, axis=1)
+    assert far[[0, 1, 3]] == pytest.approx((10000, 10000, 1), rel=1e-5)
+    assert (90 < far[2] < 110) if not live else far[2] < 1000

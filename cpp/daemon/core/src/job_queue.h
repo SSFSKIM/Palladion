@@ -189,12 +189,14 @@ struct QueuedJob {
   std::vector<Bytes> resources;
   std::shared_ptr<SessionChannel> session;  // Calls::Yes jobs only
   bool no_edit = false;                     // its client's word (Hello.no_edit)
+  bool notes = false;                       // Submit's
   std::uint64_t arrival = 0;                // set by push(), as is
   SteadyClock::time_point since{};          // when it came
 };
 
 struct JobEvent {
-  bool started = false;  // else finished
+  bool started = false;  // else finished,
+  bool note = false;     // or neither: `message` is a word of the running job's to its client (JobRequest::note)
   bool parked = false;   // a finished job that had given up its worker: no gate is its
   std::size_t worker = 0;  // whose job it is, unless it parked
   std::uint64_t conn = 0;

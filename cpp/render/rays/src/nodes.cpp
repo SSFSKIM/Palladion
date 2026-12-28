@@ -112,9 +112,9 @@ Need rays() {
 // ---- A mesh ---------------------------------------------------------------------------------------------------------
 //
 // Kept to the frame, it is built into its product and that is all. Published, its compacted size is worth having, and
-// that is known only once it is built: so the first time it is published as built, and measured, and the frame that
-// did so is made again with a product of the size found. What a mesh's structure takes is learned by its node, and any
-// later production of it is right at once.
+// that is known only once it is built: so the first time it is published as built, and measured. The frame reads that one,
+// and whoever stores it is told that made again it would be smaller. What a mesh's structure takes is learned by its node,
+// and any later production of it is compacted at once. A ray meets the same in both.
 
 namespace mesh {
 
@@ -136,7 +136,7 @@ gpu::StructureDesc description(std::span<const FrameData::Mesh> meshes, const No
   return d;
 }
 
-// `published`: and of one mesh, whose structure is found compact. Several are as built.
+// `published`: and of one mesh that stays, whose structure is found compact. Several, and a fleeting one, are as built.
 Fragment plan(bool published) {
   Fragment f;
   f.slots = {scratch()};
@@ -160,8 +160,8 @@ Fragment plan(bool published) {
   return f;
 }
 
-// What a production does. `room`, for its judge, in units of 256 bytes: 0 where the size is yet to be found, kSettled
-// where the product is as it will stay.
+// What a production does. `room`, for its judge, in units of 256 bytes: what the product holds, with kFirst where a
+// compacted one's size is yet to be found; kSettled where the product is as it will stay.
 struct Way {
   gpu::StructureDesc desc;
   gpu::StructureSizes z;
@@ -169,7 +169,7 @@ struct Way {
   std::uint64_t bytes = 0;  // the product's
   std::uint32_t room = 0;
 };
-constexpr std::uint32_t kSettled = ~0u;
+constexpr std::uint32_t kSettled = ~0u, kFirst = 1u << 31;  // 512 GB
 
 Way way(const gpu::Device* device, const FrameData& data, const Node& node, const Fragment& f,
         std::span<const std::optional<std::uint64_t>> learned, std::uint64_t laid = 0) {
@@ -185,7 +185,7 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& node, cons
     w.bytes = laid ? laid : up(*learned[0], 256);
     w.room = std::uint32_t(w.bytes / 256);
   } else if (learned.empty() || !learned[0]) {
-    w.room = 0;
+    w.room = kFirst | std::uint32_t(whole / 256);
   }
   return w;
 }
@@ -259,8 +259,8 @@ Judgement judge(std::uint32_t, std::span<const std::span<const std::byte>> words
   std::memcpy(&room, words[1].data(), 4);
   Judgement j;
   // Built again as it was measured it takes what it took: a copy into less would have gone past its end.
-  if (room == 0) j.overflowed(0, size);
-  else if (room != kSettled && size > std::uint64_t(room) * 256) j.exceeded("a mesh's compacted structure, bytes", std::uint64_t(room) * 256, size);
+  if (room != kSettled && (room & kFirst) && up(size, 256) < std::uint64_t(room ^ kFirst) * 256) j.smaller(0, size);
+  else if (room != kSettled && !(room & kFirst) && size > std::uint64_t(room) * 256) j.exceeded("a mesh's compacted structure, bytes", std::uint64_t(room) * 256, size);
   else j.needed(0, size);
   return j;
 }

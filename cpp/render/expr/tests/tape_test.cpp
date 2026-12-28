@@ -3,6 +3,7 @@
 // the same tapes on the interpreter kernel.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -74,6 +75,27 @@ TEST(Tape, ReferenceExpressionsWithinS5Tolerance) {
   }
 }
 
+TEST(Tape, ManyPlacesAtOnceAreTheSameToTheBit) {
+  for (const auto& e : pe::testing::reference_expressions()) {
+    const auto pts = pe::testing::sample_points(e);
+    std::string err;
+    const auto l = lower(e.graph, e.outputs, e.params, err);
+    ASSERT_TRUE(l) << err;
+    auto t = compile_tape(*l, err);
+    ASSERT_TRUE(t) << err;
+    put_samples(t->words, t->headers(), *l);
+    const std::vector<float> leaves(l->leaf_count, static_cast<float>(e.time));
+    TapePlaces u, v;
+    for (std::size_t i = 0; i < kTapePlaces; ++i) u[i] = float(pts[i % pts.size()][0]), v[i] = float(pts[i % pts.size()][1]);
+    const auto all = run_tape_over(t->words, u, v, leaves);
+    for (std::size_t i = 0; i < kTapePlaces; ++i) {
+      const auto p = run_tape(t->words, u[i], v[i], leaves).p;
+      for (std::size_t a = 0; a < 3; ++a)
+        EXPECT_TRUE(std::bit_cast<std::uint32_t>(all[a][i]) == std::bit_cast<std::uint32_t>(p[a]) || (std::isnan(all[a][i]) && std::isnan(p[a]))) << e.id << " " << i << " " << a << ": " << all[a][i] << " " << p[a];
+    }
+  }
+}
+
 // S5's mutation check: the tolerance is not vacuous. A position three tolerances off
 // is rejected on (nearly) every compared sample of every expression.
 TEST(Tape, ToleranceRejectsAnOffsetPosition) {
@@ -118,6 +140,43 @@ TEST(Tape, ModWithinS5Tolerance) {
     const auto c = palladion::render::expr::testing::check(e, pts, r.out);
     EXPECT_TRUE(c.ok()) << what << ": " << c.json();
     EXPECT_GT(c.pos_checked, 0) << what;
+  }
+}
+
+/// Chance has the operation table's own bits, for whole numbers of any sign that f32 has.
+TEST(Tape, RandomIsTheTablesToTheBit) {
+  pe::Builder b;
+  const pe::E n[3] = {b.param(0), b.param(1), -b.param(1)};
+  const std::uint32_t outputs[3] = {b.random(0xFFFF0001u, {n, 1}).id, b.random(12345u, {n, 2}).id, b.random(7u, n).id};
+  std::string error;
+  const auto l = lower(b.graph, outputs, 2, error);
+  ASSERT_TRUE(l) << error;
+  const auto tape = compile_tape(*l, error);
+  ASSERT_TRUE(tape) << error;
+  const auto program = pe::Program::compile(b.graph, outputs, 2, error);
+  ASSERT_TRUE(program) << error;
+  std::vector<double> asked{0., 1., -1., 77., -4096., 16777216., 3e9, -5e9, 1e15, 2.4, -2.5, .49999997};
+  for (const double x : {0x1p22, 0x1p23, 0x1p24})  // where a half is no longer between two of them
+    for (int k = -3; k <= 3; ++k) asked.insert(asked.end(), {x + k, -x - k, x + k + .5});
+  for (const double x : asked) {
+    const double at[2] = {double(float(x)), double(float(x / 2))};
+    double want[3];
+    program->evaluate(pe::Point{0, at}, want);
+    const TapeResult got = run_tape(tape->words, float(at[0]), float(at[1]), {});
+    for (int k = 0; k < 3; ++k) EXPECT_EQ(double(got.p[std::size_t(k)]), want[k]) << x << " " << k;
+  }
+  const auto first = [&](float x) { return run_tape(tape->words, x, 0, {}).p[0]; };
+  EXPECT_NE(first(8388609), first(8388610));
+  // And at many places at once.
+  for (std::size_t from = 0; from < asked.size(); from += kTapePlaces) {
+    const auto x = [&](std::size_t i) { return float(asked[std::min(from + i, asked.size() - 1)]); };
+    TapePlaces u, v;
+    for (std::size_t i = 0; i < kTapePlaces; ++i) u[i] = x(i), v[i] = x(i) / 2;
+    const auto all = run_tape_over(tape->words, u, v, {});
+    for (std::size_t i = 0; i < kTapePlaces; ++i) {
+      const TapeResult got = run_tape(tape->words, u[i], v[i], {});
+      for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(all[k][i], got.p[k]) << x(i) << " " << k;
+    }
   }
 }
 

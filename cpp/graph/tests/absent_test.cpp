@@ -994,7 +994,7 @@ TEST(Absent, TheCapacitiesOfAPointThatIsNotJudgedStand) {
   EXPECT_EQ(m->in.instance->units[0].graph.segments.size(), 1u);
   Runner run(*w.td);
   const std::vector<UnitOutcome> out = ran(w, *m, *m->in.instance, run);
-  for (const SegmentOutcome& s : out.at(0)) EXPECT_TRUE(!s.verdict.retry && !s.verdict.count && !s.verdict.needed);
+  for (const SegmentOutcome& s : out.at(0)) EXPECT_TRUE(!s.verdict.retry && s.verdict.demands.empty() && s.verdict.needs.empty());
   run.release();
   EXPECT_TRUE(w.log.points.empty());
   EXPECT_EQ(learned, 777u) << "and what is known of it is handed on as ever";

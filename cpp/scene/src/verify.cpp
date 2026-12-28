@@ -121,7 +121,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
   else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
-  worker_options.formulas = mode.formulas;
+  worker_options.formulas = mode.formulas, worker_options.all_light = mode.all_light;
   const std::uint32_t lanes = std::max<std::uint32_t>(1, mode.threads);
   struct Lane {
     VerifyResult r;
@@ -166,7 +166,8 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         if (!d.empty()) ++r.differing, example(at + ": " + d);
         return;
       }
-      const auto want = oracle->snapshot(f, mode.shutter, want_d);
+      auto want = oracle->snapshot(f, mode.shutter, want_d);
+      if (mode.all_light && want) want = detail::with_all_light(*want);
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;

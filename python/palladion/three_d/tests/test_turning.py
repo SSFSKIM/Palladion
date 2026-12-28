@@ -155,14 +155,12 @@ def test_a_part_of_a_mirrored_owner_turns_the_way_it_is_told(film, by_clip) -> N
     same(f.world("tip", start + LAST), (R @ M, (1, 1, 1) + R @ (c - (1, 1, 1))))
 
 
-def test_a_solid_turned_about_out_may_be_drawn_out_in_depth_after_that(film) -> None:
+@pytest.mark.parametrize("axis", [P.OUT, P.UP])
+def test_a_solid_turned_may_be_drawn_out_in_depth_after_that(film, axis) -> None:
     box = P.Box(1, 2, 3, key="it")
-    f = film(box)(P.Rotate(box, 1.), box.animate.stretch(2., 2))
+    f = film(box)(P.Rotate(box, 1., axis=axis), box.animate.stretch(2., 2))
     M, c = f.world("it", 0)
-    same(f.world("it", 3 + 2 * LAST), (np.diag((1, 1, 2)) @ turn(P.OUT, 1) @ M, c))
-    tilted = P.Box(1, 2, 3)
-    with pytest.raises(NotImplementedError, match="out of the plane"):
-        film(tilted)(P.Rotate(tilted, 1., axis=P.UP), tilted.animate.stretch(2., 2))
+    same(f.world("it", 3 + 2 * LAST), (np.diag((1, 1, 2)) @ turn(axis, 1) @ M, c))
 
 
 def test_an_owner_and_its_part_in_one_chain(film) -> None:
@@ -180,23 +178,21 @@ def test_a_solid_flipped_turns_over(film) -> None:
     same(f.world("it", 3 + LAST // 2), (turn(P.RIGHT, P.PI / 2) @ M, c))
 
 
-def test_a_part_of_an_owner_stretched_unevenly_does_not_turn() -> None:
+def test_a_part_of_an_owner_stretched_unevenly_turns(film) -> None:
     arrow = P.Arrow3D(key="arrow").stretch(2., 0)
-    scene = P.Scene()
-    scene.add(arrow)
-    scene.timeline = P.Sequential(P.Rotate(arrow.tip, 1., axis=P.UP))
-    with pytest.raises(NotImplementedError, match="drawn inside <Arrow3D.*stretched unevenly"):
-        scene.to_wire()
+    f = film(arrow)(P.Rotate(arrow.tip, 1., axis=P.UP, about_point=P.ORIGIN))
+    (M, c), R = f.world("tip", 0), turn(P.UP, 1)
+    same(f.world("tip", 3 + LAST), (R @ M, R @ c))
 
 
 @pytest.mark.parametrize("axis", [0, 2])
-def test_nor_beside_a_stretch_of_its_owner(axis) -> None:
+def test_so_it_does_beside_a_stretch_of_its_owner(film, axis) -> None:
     arrow = P.Arrow3D(key="arrow")
-    scene = P.Scene()
-    scene.add(arrow)
-    scene.timeline = P.Parallel(arrow.animate.stretch(2., axis), P.Rotate(arrow.tip, 1., axis=P.UP))
-    with pytest.raises(NotImplementedError, match="Rotate turns .*drawn inside Arrow3D.*stretches"):
-        scene.to_wire()
+    f = film(arrow)(P.Parallel(arrow.animate.stretch(2., axis, about_point=P.ORIGIN),
+                               P.Rotate(arrow.tip, 1., axis=P.UP, about_point=P.ORIGIN)))
+    (M, c), S = f.world("tip", 0), np.diag([2. if i == axis else 1. for i in range(3)])
+    A = S @ turn(P.UP, 1)
+    same(f.world("tip", 3 + LAST), (A @ M, A @ c))
 
 
 def test_a_flat_shape_on_a_card_stays_on_it() -> None:

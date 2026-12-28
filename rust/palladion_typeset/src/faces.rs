@@ -161,6 +161,8 @@ pub(crate) struct Setting {
     /// OpenType features by tag, and the variable faces' axes.
     pub features: Vec<(String, u32)>,
     pub axes: Vec<(String, f64)>,
+    /// What is added between two letters, in the em they are set in.
+    pub letter_spacing: f64,
     /// From one line's baseline to the next, in em.
     pub line_height: Option<f64>,
     /// Where nothing is said a line begins at the left, or at the right in a script written from there.
@@ -173,7 +175,7 @@ pub(crate) struct Setting {
 
 impl Setting {
     pub(crate) fn linked(family: &'static str) -> Setting {
-        Setting { families: vec![Family::Linked(family)], features: vec![], axes: vec![], line_height: None, align: None, runs: vec![], marks: vec![] }
+        Setting { families: vec![Family::Linked(family)], features: vec![], axes: vec![], letter_spacing: 0.0, line_height: None, align: None, runs: vec![], marks: vec![] }
     }
 
     /// `font` as a request states it; empty is the library's default family.
@@ -234,6 +236,10 @@ impl Setting {
                     let at = rest.parse().ok().filter(|v: &f64| v.is_finite()).ok_or_else(|| bad("an axis has a number"))?;
                     self.axes.push((known(tag).map_err(|e| bad(&e))?, at));
                 }
+            }
+            "letter-spacing" => {
+                let spacing = value.parse().ok().filter(|v: &f64| v.is_finite() && *v > -1.0);
+                self.letter_spacing = spacing.ok_or_else(|| bad("a number of em, above -1"))?;
             }
             _ => return Ok(false),
         }

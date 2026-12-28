@@ -50,6 +50,14 @@ MOUTHS: dict[str, dict] = {
     "snarl": {"noseSneer": 1.0, "mouthUpperUp": 1.0, "mouthLowerDown": .8, "mouthStretch": .4, "jawOpen": .05},
     "oh": {"jawOpen": .45, "mouthFunnel": .9}, "wail": {"jawOpen": .45, "mouthFrown": .9, "mouthStretch": .8, "mouthLowerDown": .5, "mouthUpperUp": .3},
     "yawn": {"jawOpen": 1.0, "mouthFunnel": .5, "mouthUpperUp": .2},
+    # As it says a sound: what a spoken line is made of (`rig.speech`).
+    "ah": {"jawOpen": .72, "mouthLowerDown": .25, "mouthUpperUp": .15}, "eh": {"jawOpen": .46, "mouthStretch": .35, "mouthLowerDown": .40, "mouthUpperUp": .30},
+    "uh": {"jawOpen": .42, "mouthLowerDown": .20, "mouthUpperUp": .10}, "ee": {"jawOpen": .16, "mouthStretch": .60, "mouthSmile": .12, "mouthLowerDown": .32, "mouthUpperUp": .22},
+    "aw": {"jawOpen": .55, "mouthFunnel": .75, "mouthNarrow": .15}, "oo": {"jawOpen": .12, "mouthPucker": .75, "mouthFunnel": .45}, "er": {"jawOpen": .26, "mouthFunnel": .45, "mouthNarrow": .30, "mouthLowerDown": .25},
+    "mm": {"mouthPress": .35, "mouthRollUpper": .30, "mouthRollLower": .35, "mouthClose": .12}, "ff": {"jawOpen": .06, "mouthRollLower": .85, "mouthUpperUp": .45},
+    "th": {"jawOpen": .14, "tongueOut": .35, "mouthLowerDown": .35, "mouthUpperUp": .25}, "ss": {"jawOpen": .07, "mouthStretch": .25, "mouthLowerDown": .32, "mouthUpperUp": .14},
+    "sh": {"jawOpen": .07, "mouthFunnel": .75, "mouthNarrow": .20, "mouthLowerDown": .30, "mouthUpperUp": .30}, "ll": {"jawOpen": .24, "mouthLowerDown": .22, "mouthUpperUp": .10},
+    "kk": {"jawOpen": .20, "mouthLowerDown": .22},
 }
 
 #: How a hand is held: the curl of each finger's three joints in radians, from the palm out, and how far the thumb lies across the palm and
@@ -73,6 +81,10 @@ BODY = ("hips", "chest", "neck", "head")
 #: Ways that a hand's fingers and palm may point, in the body's own directions; "in" is to the middle, "out" away from it.
 WAYS = ("forward", "back", "up", "down", "in", "out")
 DOWN_FOR = {"blink": 0.0, "look x": 0.0, "look y": 0.0, "breath": 0.0}
+
+
+#: How far from the middle of a face what is looked at in it lies: its eyes and the corners of its mouth.
+_FACE_WIDE = .045
 
 
 class Follows:
@@ -113,6 +125,9 @@ class Goal:
     """A place that a hand goes to or a gaze: a name of the figure's own (`"mouth"`), a point of the scene, a thing of the scene, which it goes on
     being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
+    passes = False  # whether a hand only comes by it, on its way round a thing
+    wide = 0.0  # of something looked at, how far from its middle the eyes wander on it, in the scene's units
+
     def __init__(self, at, on: str | None = None):
         from palladion.expr import Expr
 
@@ -124,6 +139,8 @@ class Goal:
                 raise ValueError(f"a place is a point (x, y, z), a thing of the scene or a name of the figure's own, not {at!r}")
             at = Follows(at) if any(isinstance(v, Expr) for v in at) else tuple(float(v) for v in at)
         self.at = at
+        #: Whether it is a mere point of the scene: a hand up there drifts and beats time, one that is on a thing stays with that.
+        self.point = isinstance(at, tuple)
         #: The hand or foot on it. A thing that this hand holds is elsewhere for it than for a look or for the other hand (`holding.Held`).
         self.on = on if isinstance(at, Follows) else None
 
@@ -274,7 +291,9 @@ class SolidControls(Controls):
     def _joint(self, name, v, number):
         self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ())))
         out = {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
-        if "at" in v:
+        if "at" in v and v["at"] is None:  # it stands up (`Figure.on_goals`)
+            out[name, ("off",)] = 1.0
+        elif "at" in v:
             if isinstance(v["at"], str):
                 raise ValueError(f"hips: it sits on a thing of the scene or at a point, not at {v['at']!r}")
             out |= self._put(name, v["at"], v.get("by"), number)
@@ -298,7 +317,17 @@ class SolidControls(Controls):
             if at is None or isinstance(at, str):
                 raise ValueError("gaze: `by` is how far beside a thing or a point of the scene it looks, so say what it looks `at`")
             at = Follows(at, tuple(float(x) for x in v["by"])) if hasattr(at, "get_center") else tuple(a + b for a, b in zip(at, v["by"], strict=True))
-        return (None if at is None else Goal(at), None if head == "still" else float(head), bool(v.get("blink", True)))
+        return (None if at is None else self._seen(at), None if head == "still" else float(head), bool(v.get("blink", True)))
+
+    @staticmethod
+    def _seen(at):
+        """Something looked at. Eyes that stay on a face go from one eye of it to the other and to the mouth, and on a thing from place to place."""
+        goal = Goal(at)
+        if isinstance(goal.at, Follows) and hasattr(goal.at.of, "_stays"):
+            goal.wide = _FACE_WIDE
+        elif (half := goal.across()) is not None:
+            goal.wide = min(max(half), 1.5 * _FACE_WIDE)
+        return goal
 
     def _put(self, name, at, by, number) -> dict:
         """Something of the figure on a place. On a thing, and with nothing said of where, it is on that side of it that it comes from, and not in its
@@ -381,6 +410,17 @@ class SolidControls(Controls):
         return Pose(self.told({**(says or {}), **more}), self, figure)
 
 
+def look_anew(poses: Mapping[float, dict], start: Mapping) -> None:
+    """`look` beside a gaze is the correction of that look: the next gaze forgets it. `poses`: what each says at its seconds, which this adds to."""
+    for c in (("face", ("number", f"look {k}")) for k in "xy"):
+        stands = start.get(c, 0.0)
+        for t in sorted(poses):
+            says = poses[t]
+            if stands and ("gaze", "at") in says:
+                says.setdefault(c, 0.0)
+            stands = says.get(c, stands)
+
+
 def face_of(values: Mapping, controls: SolidControls) -> dict:
     """The face controls that the features' shapes and a pose's own come to: numbers or arrays, by the names of `FACE`."""
     out = {}
@@ -392,6 +432,9 @@ def face_of(values: Mapping, controls: SolidControls) -> dict:
     for (part, what), v in values.items():
         if part == "face" and what[0] == "number" and (what[1] in _FACE or what[1] in controls.words):
             add(what[1], v)
+        elif part == "mouth" and what[0] == "says":  # what a line adds to it
+            for name in (what[1] + "Left", what[1] + "Right") if what[1] in SIDED else (what[1],):
+                add(name, v)
         elif part in ("mouth",) or part.split(" ")[-1] in ("eye", "brow"):
             side = part.split(" ")[0].title() if part != "mouth" else None
             for name, w in controls.shapes["mouth" if side is None else part.split(" ")[-1] + "s"][what[1]].items():
@@ -416,4 +459,4 @@ def face_of(values: Mapping, controls: SolidControls) -> dict:
 
 
 _FACE = set(FACE)
-__all__ = ["BROWS", "EYES", "FACE", "Goal", "HANDS", "MOUTHS", "SolidControls", "face_of"]
+__all__ = ["BROWS", "EYES", "FACE", "Goal", "HANDS", "MOUTHS", "SolidControls", "face_of", "look_anew"]

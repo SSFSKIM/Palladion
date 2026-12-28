@@ -4,6 +4,7 @@ face_middle = [0.0, -0.10, 1.475]
 always = ["Properties_Character_Rain prop:Quality 2", "Properties_Face prop:sticky_eyelids .3", "Properties_Face prop:eye_target_parents 0"]
 hidden = ["GEO-rain-eye_dots"]                 # marks for whoever works in Blender
 clear = ["GEO-rain-eye_cornea"]                # nothing is seen of it but what it mirrors
+inside = ["GEO-rain-gums_upper", "GEO-rain-gums_lower", "GEO-rain-tongue"]   # what lies in her mouth, darker to the back
 breath = ["MSTR-Chest_Parent turn.x -.03", "MSTR-Chest_Parent move.y .012", "MSTR-Chest_Parent move.z .006", "MSTR-Clavicle.* ~turn.z .10"]
 
 [body]
@@ -17,6 +18,7 @@ hand = "IK-Hand_Parent.*"
 elbow = "IK-Pole-Forearm.*"
 leg = "Root_Leg.*"
 foot = "MSTR-Foot_Parent.*"
+toes = "FK-Toe.*"                              # they stay flat as the heel comes up
 
 [eyes]
 bone = "MSTR-Eye.*"
@@ -45,10 +47,11 @@ belly = ["MSTR-Hips", 0.0, -0.14, 1.0]
 "right hip" = ["MSTR-Hips", -0.18, -0.02, 0.93]
 
 [hangs]                                        # what hangs from her: by how much of what it is short of the ground each bone of it gives, how much of that at rest,
-                                               # how often a second it swings and how soon it stands still, and the round places that it hangs before
+                                               # how often a second it swings and how soon it stands still, and the round places that it hangs before,
+                                               # or what it lies on, and then sinks in no deeper than at rest
 ponytail = { bones = ["FK-Hair_Ponytail1", "FK-Hair_Ponytail2", "FK-Hair_Ponytail3", "FK-Hair_Ponytail4"], gives = [0.22, 0.42, 0.42, 0.42], swings = [1.7, 0.26, 0.8], before = [["FK-Head", 0.0, -0.01, 1.52, 0.14], ["FK-Neck", 0.0, 0.0, 1.36, 0.10], ["MSTR-Chest_Parent", 0.0, -0.04, 1.2, 0.16]] }
 strand = { bones = ["FK-Hair_Strand1", "FK-Hair_Strand2"], gives = [0.10, 0.20], falls = 0.0, swings = [3.4, 0.30, 0.6] }
-scarf = { bones = ["FK-Scarf1", "FK-Scarf2", "FK-Scarf3"], gives = [0.25, 0.5, 0.5], falls = 0.0, swings = [2.2, 0.45, 0.8], before = [["MSTR-Chest_Parent", 0.0, -0.02, 1.13, 0.125]] }
+scarf = { bones = ["FK-Scarf1", "FK-Scarf2", "FK-Scarf3"], gives = [0.25, 0.5, 0.5], falls = 0.0, swings = [2.2, 0.45, 0.8], on = "MSTR-Chest_Parent" }
 
 [stands]                                       # how she stands when nothing is said
 "left hand" = { at = "left side", relaxed = 1.0 }
@@ -72,7 +75,8 @@ browIn = ["MSTR-Eyebrow.* ~move.x -.009"]
 noseSneer = ["ACT-Sneer.* move.y .020", "ACT-Cheek_Inner.* move.y .006"]
 cheekPuff = ["SK-Cheek_Puff.* move.y .020"]
 cheekPuffOne = ["SK-Cheek_Puff.* move.y .020"]
-jawOpen = ["MSTR-Jaw turn.x .35", "Teeth.B move.z .010", "MSTR-LowerLip move.y .002"]
+# An open mouth shows the upper teeth; the lower ones stay behind the lip, and the tongue goes down and back.
+jawOpen = ["MSTR-Jaw turn.x .35", "Teeth.B move.z .025", "Teeth.T move.z .005", "MSTR-LowerLip move.y .002", "Tongue_Root move.y -.0156", "Tongue_Root move.z -.0133"]
 jawForward = ["MSTR-Jaw move.y .008"]
 jawLeft = ["MSTR-Jaw move.x .009"]
 jawRight = ["MSTR-Jaw move.x -.009"]
@@ -81,11 +85,12 @@ mouthFrown = ["ACT-Lips_Corner.* move.y -.018", "ACT-Lips_Corner.* move.z .003"]
 mouthDimple = ["ACT-Lips_Corner.* move.z .010", "ACT-Lips_Corner.* ~move.x -.004"]
 mouthStretch = ["ACT-Lips_Corner.* move.z .018", "ACT-Lips_Corner.* move.y -.004"]
 mouthPress = ["ACT-Lips_Corner.* move.z .004", "ACT-Lips_Corner.* ~move.x -.003"]
-mouthNarrow = ["ACT-Lips_Corner.* move.z -.018"]
+# Teeth that stay where they are stand out at the corners of lips that are drawn together: they go back and narrower with them.
+mouthNarrow = ["ACT-Lips_Corner.* move.z -.018", "Teeth.T move.y -.003", "Teeth.B move.y -.003", "Teeth.B move.z .003", "Teeth.T scale.x -.05", "Teeth.B scale.x -.05"]
 mouthUpperUp = ["GRP-Lip_Top_1.* move.y .006", "GRP-Lip_Top_2.* move.y .005"]
 mouthLowerDown = ["GRP-Lip_Bot_1.* move.y -.006", "GRP-Lip_Bot_2.* move.y -.005"]
-mouthFunnel = ["ACT-Lips_Corner.* move.z -.018", "ACT-Lip_Roll_Upper turn.x -.25", "ACT-Lip_Roll_Lower turn.x -.25"]
-mouthPucker = ["ACT-Lips_Corner.* move.z -.032", "MSTR-Mouth move.z -.003"]
+mouthFunnel = ["ACT-Lips_Corner.* move.z -.018", "ACT-Lip_Roll_Upper turn.x -.25", "ACT-Lip_Roll_Lower turn.x -.25", "Teeth.T move.y -.0065", "Teeth.B move.y -.0065", "Teeth.B move.z .007", "Teeth.T scale.x -.10", "Teeth.B scale.x -.10"]
+mouthPucker = ["ACT-Lips_Corner.* move.z -.032", "MSTR-Mouth move.z .004", "Teeth.T move.y -.011", "Teeth.B move.y -.011", "Teeth.B move.z .006", "Teeth.T scale.x -.18", "Teeth.B scale.x -.18"]
 mouthClose = ["MSTR-LowerLip move.y .006", "MSTR-UpperLip move.y -.003"]
 mouthLeft = ["MSTR-Mouth move.x .009"]
 mouthRight = ["MSTR-Mouth move.x -.009"]

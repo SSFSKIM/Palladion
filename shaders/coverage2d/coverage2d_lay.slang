@@ -62,7 +62,7 @@ struct Layers {
 [shader("compute")]
 [numthreads(64,1,1)]
 void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (refused(lid)) return;
+  if (refused(lid,B_CHUNK_WORDS)) return;
   const uint h = at(R_HELD,G2_HELD_WORDS,group.x,0u), tile = gWork[h], what = gWork[h+2u], n = what&0xffffu, layers = gWork[h+3u]&0xffffu;
   const uint steps = regOff(R_STEPS)+gWork[h+1u];
   const bool sampled = (what&H_SAMPLED) != 0u, block = layers >= (sampled ? 1u : 2u);

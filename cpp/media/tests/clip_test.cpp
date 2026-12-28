@@ -27,7 +27,7 @@ struct Clip : ::testing::Test {
     // Frame n has luma 16 + n in its left half and 200 in its right, Cb 90 and Cr 160.
     std::string make(const std::string& name, int frames, std::vector<std::string> codec, const std::string& rate = "30",
                      const std::string& size = "34x18", const std::string& format = "yuv420p") {
-        const std::string file = (dir / name).string(), scale = format.ends_with("10le") ? "4*" : "";
+        const std::string file = (dir / name).string(), scale = format.ends_with("10le") ? "4*" : format.ends_with("12le") ? "16*" : "";
         std::vector<std::string> args = {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                                          "color=s=" + size + ":r=" + rate + ",format=" + format + ",geq=lum='" + scale +
                                              "(if(lt(X,W/2),16+N,200))':cb='" + scale + "90':cr='" + scale + "160'",
@@ -156,6 +156,17 @@ TEST_F(Clip, OddSizesTenBitsAndFullRange) {
     EXPECT_EQ(c->bits, 10);
     ASSERT_TRUE(ClipCursor(*c).read(1, &f, &error)) << error;
     EXPECT_EQ(luma(f, 0, 0), 68); EXPECT_EQ(luma(f, 33, 0), 800);
+    // Colour that is finer than a quarter of the picture is read as fine as it is.
+    for (const auto& [format, bytes] : {std::pair("yuv422p", 33u * 17 + 34 * 17), {"yuv444p", 33u * 17 * 3}, {"yuv422p10le", 2 * (33u * 17 + 34 * 17)}, {"yuv444p12le", 2 * 33u * 17 * 3}}) {
+        c = openClip(make(std::string(format) + ".mkv", 3, kFfv1, "25", "33x17", format), &error);
+        ASSERT_TRUE(c) << error;
+        EXPECT_EQ(c->frameBytes(), bytes) << format;
+        ASSERT_TRUE(ClipCursor(*c).read(2, &f, &error)) << error;
+        const size_t each = c->bits > 8 ? 2 : 1, last = size_t(16) * f.planes.chromaPitch + (c->halfAcross ? 32 : 64) * each;
+        EXPECT_EQ(f.planes.chroma[last + each - 1], 90) << format;
+        EXPECT_EQ(f.planes.chroma[last + 2 * each - 1], 160) << format;
+        EXPECT_EQ(luma(f, 32, 16), c->bits > 8 ? 800 : 200) << format;
+    }
     // Made for this encoder, 17, 200 and 90 become 1, 214 and 85 of the full range; reading the file does not turn them back.
     c = openClip(make("full.mkv", 3, {"-c:v", "mjpeg", "-q:v", "1"}, "25", "34x18", "yuvj420p"), &error);
     ASSERT_TRUE(c) << error;
@@ -173,8 +184,10 @@ TEST_F(Clip, WhatCannotBeReadIsNamed) {
                                                      "testsrc2=s=64x48:r=30,select='not(between(n,5,8))'", "-frames:v", "20",
                                                      "-fps_mode", "passthrough", (dir / "gap.mkv").string()});
     ASSERT_EQ(gap.status, 0) << gap.err;
-    EXPECT_FALSE(openClip((dir / "gap.mkv").string(), &error));
-    EXPECT_NE(error.find("not evenly spaced"), std::string::npos) << error;
+    const auto uneven = openClip((dir / "gap.mkv").string(), &error);
+    ASSERT_TRUE(uneven) << error;
+    EXPECT_FALSE(uneven->even);
+    EXPECT_NEAR(uneven->times[5] - uneven->times[4], 5 / 30.0, 2e-3);  // Matroska's clock is a thousandth's
     const auto made = [&](const std::string& name, std::vector<std::string> before, std::vector<std::string> after) {
         std::vector<std::string> args = {"-hide_banner", "-loglevel", "error"};
         args.insert(args.end(), before.begin(), before.end());
@@ -185,12 +198,14 @@ TEST_F(Clip, WhatCannotBeReadIsNamed) {
         EXPECT_EQ(r.status, 0) << r.err;
         return (dir / name).string();
     };
-    EXPECT_FALSE(openClip(made("turned.mp4", {"-display_rotation", "90"}, {"-c", "copy"}), &error));
-    EXPECT_NE(error.find("shown turned by"), std::string::npos) << error;
-    EXPECT_FALSE(openClip(made("wide.mkv", {}, {"-vf", "setsar=4/3", "-c:v", "ffv1"}), &error));
-    EXPECT_NE(error.find("not square (4:3)"), std::string::npos) << error;
-    EXPECT_FALSE(openClip(made("hdr.mkv", {}, {"-vf", "setparams=color_trc=smpte2084", "-c:v", "ffv1"}), &error));
-    EXPECT_NE(error.find("it is HDR (smpte2084)"), std::string::npos) << error;
+    EXPECT_FALSE(openClip(made("leaning.mp4", {"-display_rotation", "45"}, {"-c", "copy"}), &error));
+    EXPECT_NE(error.find("whole quarters are read"), std::string::npos) << error;
+    for (const auto& [degrees, quarters] : {std::pair("90", 3), {"-90", 1}, {"180", 2}, {"0", 0}}) {
+        const auto turned = openClip(made("turned.mp4", {"-display_rotation", degrees}, {"-y", "-c", "copy"}), &error);
+        ASSERT_TRUE(turned) << error;
+        EXPECT_EQ(turned->turned, quarters) << degrees;
+        EXPECT_TRUE(turned->even);
+    }
     std::optional<ClipFile> c = openClip(make("short.mkv", 40, kFfv1), &error);
     ASSERT_TRUE(c) << error;
     c->frames = 60;

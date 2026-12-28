@@ -1,5 +1,5 @@
 // C3 V1's view group tests (view_group_test.cpp): one scene's content of every kind a draw can
-// take (a path resource, a trimmed and dashed path, a curve, a warp, a morph, glyphs with a trim
+// take (a path resource, a trimmed and dashed path, a curve, a warp, a change of shape, glyphs with a trim
 // and a box read in the content's own frame), hung under one group. Built by hand glyphs
 // (hand_glyphs.h) and with no libm function (no turn, no sine, no arc length), so
 // the same bits on every IEEE host.
@@ -20,13 +20,13 @@ inline double curve_y(double t) { return 0.6 * (t - t * t * t * (1.0 / 6)) + 0.1
 struct ViewContent {
   std::uint32_t a = 0, b = 0;  // the scene's two intervals, in sequence: 20 frames each
   std::uint32_t holder = 0;  // the moving path's group
-  std::uint32_t path = 0, dashed = 0, curve = 0, warped = 0, source = 0, target = 0, morph = 0, follower = 0;
+  std::uint32_t path = 0, dashed = 0, curve = 0, warped = 0, source = 0, target = 0, mixture = 0, follower = 0;
   HandEquation glyphs;
 };
 
 /// The content under `group` (a node of `s`), with the scene's timing. The box read answers in
 /// `frame`'s coordinates (Read.frame): `group`'s own for the view group, so that it reads scene units.
-inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t frame, bool with_morph = true) {
+inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t frame, bool with_mixture = true) {
   using P = S::PropertyId;
   using V = S::PathVerb;
   ViewContent c;
@@ -89,26 +89,18 @@ inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t f
     u.Set(std::move(w));
     s.clip(c.warped, P::Geometry, c.b, std::move(u));
   }
-  // A morph from a square to a triangle over the first interval; its endpoints hidden. Left out for
-  // a caller whose evaluator does not take a morph (the range evaluator refuses its points).
-  if (with_morph) {
-    c.source = s.path(group, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
-                                       {1, 1, 2, 1, 2, 2, 1, 2}));
-    c.target = s.path(group, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {2.5, 1.5, 3.5, 1.2, 3, 2.4}));
+  // The outline from a square to a triangle over the first interval; the two hidden.
+  if (with_mixture) {
+    c.source =
+        s.path(group, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {1, 1, 2, 1, 2, 2, 1, 2}));
+    c.target =
+        s.path(group, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {2.5, 1.5, 3.5, 1.2, 3, 2.4}));
     style(c.source, 0.03);
     style(c.target, 0.03);
     s.base(c.source, P::Visible, constant({0}));
     s.base(c.target, P::Visible, constant({0}));
-    S::MorphT m;
-    m.source = c.source;
-    m.target = c.target;
-    m.interval = c.a;
-    S::Path2DT p;
-    p.source.Set(std::move(m));
-    S::NodeKindUnion k;
-    k.Set(std::move(p));
-    c.morph = node(std::move(k), "Morph");
-    style(c.morph, 0.03);
+    c.mixture = s.mixture(group, c.source, c.target, c.a);
+    style(c.mixture, 0.03);
   }
   // Glyphs, the first trimmed over the first interval.
   c.glyphs = three_items(s, true, group);

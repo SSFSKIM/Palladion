@@ -1093,7 +1093,7 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
     UnitOutcome outcomes(old.graph.segments.size());
     auto& v = outcomes.at(point.segment).verdict;
     v.retry = true;
-    v.demands[v.count++] = {work.capacities.at(overflow.capacity), overflow.demand};
+    v.demands.push_back({work.capacities.at(overflow.capacity), overflow.demand});
     const auto grown = retry(*cold.instance, std::span(&outcomes, 1), ctx);
     ASSERT_TRUE(grown.instance) << grown.error;
     check(*grown.instance, 97);
@@ -1699,7 +1699,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
         for (const auto& j : old.judged) {
           auto& v = outcomes.at(j.segment).verdict;
           v.retry = true;
-          v.demands[v.count++] = {base, n};
+          v.demands.push_back({base, n});
         }
         // Same cold projections for both routes. Only the upstream
         // node count is a real demand.
@@ -1981,11 +1981,10 @@ TEST(View3dRecord, SplitResolveKeepsOneVerdictAndReplaysOnlyFiveViews) {
 
 // A pick is a Readback root, and a Readback root's last write lies in its unit's last segment (graph's L4). The
 // composite writes the pick at its first fold step, right after view 0, so views 1..n-1 are judged together in the
-// last segment. A segment's judges report at most kMaxCapacitiesPerSegment distinct capacities, else the frame is
-// refused. Capacity ids are interned by (kind, implementation, role, preset), with no step, so the merged segment
+// last segment. Capacity ids are interned by (kind, implementation, role, preset), with no step, so the merged segment
 // holds one view's capacities however many views it judges. Swept over shutter step counts (the builtin presets ask
 // for 1, the W3d package for 8, and no preset field bounds it), both view storages and both classes. Pinned at 6.
-TEST(View3dRecord, APicksMergedViewsStayWithinTheJudgesCapacityLimit) {
+TEST(View3dRecord, APicksMergedViewsReportOneViewsCapacities) {
   std::size_t most = 0, merged = 0;
   for (U steps : {1u, 2u, 4u, 8u, 16u, 64u}) {
     SCOPED_TRACE(steps);
@@ -2064,14 +2063,12 @@ TEST(View3dRecord, APicksMergedViewsStayWithinTheJudgesCapacityLimit) {
           for (const auto& k : u.judged)
             if (k.segment == j.segment)
               caps.insert(inst.instance->works[k.work].capacities.begin(), inst.instance->works[k.work].capacities.end());
-          EXPECT_LE(caps.size(), kMaxCapacitiesPerSegment);
           most = std::max(most, caps.size());
         }
       }
     }
   }
-  std::cout << "pick frames: at most " << most << " distinct capacities in a judged segment, of "
-            << kMaxCapacitiesPerSegment << ", with up to " << merged << " views judged in the last segment\n";
+  std::cout << "pick frames: at most " << most << " distinct capacities in a judged segment, with up to " << merged << " views judged in the last segment\n";
   EXPECT_GT(merged, 8u);  // the sweep reached a segment judging many views
   EXPECT_EQ(most, 7u);
 }

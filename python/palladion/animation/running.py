@@ -115,8 +115,8 @@ class ConcreteReads:
                 if isinstance(m, (N._Shape, N.Surface)):  # the build makes its geometry
                     raise BoxUnavailable(f"{m.type_name} node{_key(m)}, whose geometry the build makes")
                 continue
-            if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in m.clips()):
-                return None  # a warp or a trim: its points vary
+            if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in m.clips()) or redrawn(self, m):
+                return None  # a warp, a trim or a change of shape: its points vary
             w = self.world(m, frame)
             if w is None:
                 return None
@@ -132,6 +132,13 @@ class ConcreteReads:
         if not lo[0] <= hi[0]:
             return (0.0,) * 6  # Manim's empty box
         return (*lo, *hi)
+
+
+def redrawn(reads: ConcreteReads, node) -> bool:
+    """Whether `node` draws another outline than its own as the call runs."""
+    from palladion.core.nodes import own_drawing
+
+    return bool(getattr(node, "drawings", ())) and reads.prop(node, "choice") != (own_drawing(node),)
 
 
 def _key(node) -> str:

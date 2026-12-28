@@ -194,6 +194,9 @@ struct Barrier {
     // Issue #343's rule widened this barrier's source (derive.cpp, computeSrc): its derived source named transfer
     // stages alone. The rule's counts read this mark.
     bool widened = false;
+    // The dependency a recording begins with before it uses the queue's memory (lowerQueueHead): there the images it
+    // has in that memory leave UNDEFINED, inside this dependency.
+    bool queue = false;
     friend bool operator==(const Barrier&, const Barrier&) = default;
 };
 
@@ -221,6 +224,11 @@ struct Seed {
 // mutation removes its part. `seeds` is indexed by slot (only seeded slots are read).
 void lowerPass(std::vector<Command>& out, const Derivation&, uint32_t pass, SyncMode, Mutation,
                const std::vector<Seed>& seeds);
+// A pass at which a recording begins to use the queue's memory (gpu.h, "The queue's memory"), its commands `out` from
+// `from` on as lowerPass gave them: a full dependency in place of its own from outside its encoder, which it contains.
+// On Vulkan that is the first pass of the first segment that uses it; on Metal, where a consumer barrier orders its own
+// encoder alone, every encoder from there on. Mutation::QueueMemory leaves the dependency empty, and the pass its own.
+void lowerQueueHead(std::vector<Command>& out, size_t from, Api, Mutation);
 // Every pass of list `list`, in order.
 void lowerList(std::vector<Command>& out, const PassGraph&, const Derivation&, uint32_t list, SyncMode, Mutation,
                const std::vector<Seed>& seeds);

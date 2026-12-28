@@ -94,7 +94,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const bool folds = thread < 4 && count != 0;
     uint front = kNoDraw;
     if (folds && (mine >> thread & 1u) == 0) {
-        Acc acc = emptyAcc();
+        Acc acc = startSample(p, thread);
         const uint layers = foldOrder(start, count, thread, acc);
         front = finishSample(20 * local, p, thread, acc, layers);
     }
@@ -105,7 +105,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             const bool again = (mine >> s & 1u) != 0;
             sort(start, thread, extent, s, again);
             if (again && folds && thread == s) {
-                Acc acc = emptyAcc();
+                Acc acc = startSample(p, s);
                 const uint layers = foldOrder(start, count, s, acc);
                 front = finishSample(20 * local, p, s, acc, layers);
             }

@@ -113,13 +113,13 @@ default or establish that the differences matter in motion.
 
 ## Existing evidence: the five preview scenes
 
-`bench.py quality GATE_RUN --host mac` (or `l4`) reads the completed
-K9 encode-check, not the examples job. K9 renders a package without frame
-cache into each sink and compares the decoded HEVC on that device against
-**its own** NV12 conversion of that same package. It separately checks the
-lossless output against RGBA. Its [K4 comparator](../../tests/reference/README.md)
-supplies the measurements and existing gate verdict. Neither the archive nor
-this adapter supplies a paired timing.
+These come from K9's encode-check, not the examples job. At that commit it encoded each scene
+without cache and compared the decoded HEVC on that device against **its
+own** pre-encoder NV12, and separately checked lossless output against RGBA.
+Its [K4 comparator](../../tests/reference/README.md) supplies the measurements
+and the gate's verdict. The archive supplies no paired timing. (`bench.py`
+read such an archive until the 52nd, when the job that wrote the NV12 went;
+encode-check now takes its references from a lossless `palladion master`.)
 
 At `a356a2b7b`, run `20261214-164602-thirtieth-a356a2b-2633`, 640×360,
 each host rendered 1,612 fresh frames for hardware encode and reused
@@ -157,8 +157,9 @@ one direct redraw and **requires** this option on its check. Otherwise
 this is opt-in: an absent report means unmeasured, not bit-exact delivery.
 
 After normal validation, use the actual HEVC files from the direct
-redraw and replay each original package through the GPU conversion's
-NV12 sink without cache. Require a matching package, binary, device,
+redraw and replay each original package losslessly without cache
+(`palladion master --sink readback`), converted to NV12 by
+`examples/tools/encode_check.py`. Require a matching package, binary, device,
 driver, validation level, preset key, render epoch and ordered render
 keys. Decode the verified files without changing rate, resolution or
 bit depth. This reference is a deterministic replay, **not** a capture
