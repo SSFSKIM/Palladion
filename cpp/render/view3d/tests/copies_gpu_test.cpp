@@ -323,6 +323,7 @@ class CopiesOnTheGpu : public ::testing::Test {
       for (int a = 0; a < 3; ++a) out[0][a] = (lo[a] + hi[a]) / 2, out[1][a] = (hi[a] - lo[a]) / 2;
       return out;
     };
+    bool turned[3] = {};
     for (const Copies::Draw& d : listed->draws) {
       const U draw = d.draw.chunk.draw, i = draw - 1;
       const Thing& t = things[i];
@@ -503,6 +504,7 @@ class CopiesOnTheGpu : public ::testing::Test {
           for (int a = 0; a < 3; ++a) ASSERT_NEAR(double(p.high[a]) + p.low[a], m[12 + a], (c.thins ? 3e-5 : 3e-6) * (1 + c.wide));
           const double det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
           ASSERT_EQ(p.word & 1, U(det < 0));
+          turned[d.draw.kind] |= det < 0;
         }
         ++place;
       }
@@ -513,6 +515,8 @@ class CopiesOnTheGpu : public ::testing::Test {
       EXPECT_EQ(words[4 * k + 2], 0u);
       EXPECT_EQ(words[4 * k + 3], 0u);
       if (c.rows > 100) EXPECT_GT(next[k], 0u);
+      EXPECT_EQ(words[abi::kCopiesFacing + 4 * k], turned[k] ? 0u : words[4 * k]) << k;
+      EXPECT_EQ(words[abi::kCopiesAsking + 4 * k], turned[k] ? words[4 * k] : 0u) << k;
     }
     EXPECT_EQ(words[abi::kCopiesShown], place);
     if (c.rows > 100) {

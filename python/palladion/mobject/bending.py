@@ -446,7 +446,15 @@ class _Placing:
             if (own := self.on.get(id(n))) is not None:
                 acts = tuple(sorted({*acts, *own}))
             if isinstance(n, Copies) and n.lies_on:  # which go by what they lie on
+                for k in acts:
+                    reads = [e for e in _reads(self.acts[k].map) if e.op == Op.Column and not e.args]
+                    if reads:
+                        word = "r.on" if any(_chart_read(e) for e in reads) else "bent_by"
+                        _refuse(f"Copies inside Copies: {word} by an outer row cannot bend the inner copies that follow a host of their own. "
+                                "Give the outer Copies one mesh to bend, or place all the copies by one table", self.acts[k].site)
                 lying.append(n)
+                # The rows ride the host, but what stands at a row may itself be bent in the copy's space.
+                stack.extend((c, ()) for c in n.children)
                 continue
             if not acts:
                 stack.extend((c, ()) for c in n.children)
@@ -505,6 +513,14 @@ class _Placing:
         for n, acts in copies:
             self._copies(n, acts)
         self._ride(wrapped)
+        warned = set()
+        for n, acts in surfaces:
+            if n.shape is not None and (table := _laid_on(n)) is not None:
+                from palladion.three_d.lay import check_edges
+
+                site = self.acts[acts[0]].site
+                if site not in warned and check_edges(n, table, site):
+                    warned.add(site)
 
     def _below(self, n: Node) -> None:
         """What a thing that rides holds goes with it."""
@@ -828,7 +844,33 @@ class _Placing:
             name = next(x for i in range(len(names) + 1) if (x := f"{word}, bent{f' {i + 1}' if i else ''}") not in names)
             table.formula(name, tuple(value), kind=word)
             by[word] = name
+        if n.lies_on:
+            for leaf in _below(n):
+                if isinstance(leaf, Surface) and _laid_on(leaf) is table:
+                    self._laid(n, leaf, by, to)
         n.by = by
+
+    def _laid(self, n, leaf, by, to):
+        """The row still carries its origin and turn (as its other children and anyone following it expect).
+        For a child laid by r.on, take every point through the same bend and undo the new row before drawing."""
+        from palladion.three_d.lay import _axes
+
+        def column(name, width):
+            return tuple(n.table.cell(name, j) for j in range(width))
+
+        size = column(by["size"], next(c.width for c in n.table.columns if c.name == by["size"]))
+        if len(size) == 1:
+            size *= 3
+        local = self._reach(leaf, n)
+        p = _at(local, leaf.bend)
+        axes = _axes(column(n.by["turn"], 4))
+        move = tuple(v*s for v, s in zip(p, size, strict=True))
+        at = tuple(v + _dot(r, move) for v, r in zip(column(n.by["place"], 3), zip(*axes, strict=True), strict=True))
+        bent = X.substitute(to, dict(enumerate(at)))
+        delta = tuple(v - o for v, o in zip(bent, column(by["place"], 3), strict=True))
+        back = _axes(column(by["turn"], 4))
+        carried = tuple(_dot(r, delta) / X.where(abs(s) > 0, s, 1.) for r, s in zip(back, size, strict=True))
+        leaf.bend = _at(_inverse(local), carried)
 
     def _ride(self, wrapped: list) -> None:
         together: dict = {}  # what is one thing: the nodes that one act names and one node holds
@@ -875,6 +917,16 @@ def _cut(points, corners, more, most: float, many: int):
         fine //= 2
     longest = np.linalg.norm(points[corners] - points[np.roll(corners, 1, axis=1)], axis=2).max(initial=0)
     return meshes.divided(points, corners, more, math.inf) if longest < most * _FINE / 4 else got
+
+
+def _chart_read(e):
+    """Only r.on writes the private chart columns."""
+    return e.op == Op.Column and not e.args and e.owner.table.columns[e.owner.column].name.startswith("_lay ")
+
+
+def _laid_on(leaf):
+    """Which table's surface a bend follows."""
+    return next((e.owner.table for e in _reads(leaf.bend) if _chart_read(e)), None)
 
 
 def _reads(exprs) -> list:

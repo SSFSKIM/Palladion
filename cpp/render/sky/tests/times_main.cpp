@@ -12,7 +12,7 @@
 //       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
 //       from frame to frame, and each makes the one that is new to it.
 //       PLD_LEAST: goes through FRAMES so many times and counts the least of each frame's times, on a card that others use too.
-//       PALLADION_BLOB_ROOT: the store that the package's samples lie in, where that isn't the usual one.
+//       PALLADION_BLOB_ROOT: where the files lie that the package names, shapes by samples among them; else the usual store.
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts.
 #include <chrono>
 #include <iostream>
