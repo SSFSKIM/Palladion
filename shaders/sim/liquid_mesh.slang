@@ -418,6 +418,13 @@ bool before(uint i, uint j) {
     if (a.x.z != b.x.z) return a.x.z < b.x.z;
     return i < j;
 }
+/// A crumb of radius r near the heap or a wall lies on it: the cells hold what is by itself up to one of theirs above.
+float3 settled(float3 x, float r, uint mask) {
+    float3 up;
+    const float d = mixed(about(0, 5, x, mask, G.steps), 5, up, 3 * G.h), s = length(up), wall = mask != 0 ? wallFar(mask, G.steps, x) : 1e6;
+    if (wall < min(d, 1.6 * G.h)) return x - wayOut(mask, G.steps, x) * (wall - .8 * r);
+    return d < 1.6 * G.h && s > .3 ? x - up / s * (d / s - .5 * r) : x;
+}
 /// Lone drops, each a ball, in an order that hangs on where they are alone. What is larger than a drop of water can be, since the cells are, flies as so many: the
 /// largest one a ball, the rest smaller and plainer, that part from it as it flies. P.a, P.b: behind which points and faces; P.c: how many each is.
 [shader("compute")]
@@ -437,6 +444,8 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         const bool grains_ = G.heap != 0;
         const uint name = grains_ ? asuint(grains(0)[i].name) : asuint(p.c[0]) >> 3;
         const float r = grains_ ? mean * pow(float(parts_), -1. / 3) : mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1) * pow(whole, -1. / 3);
+        const uint mask = nearOf(0, of(p.x));
+        const float3 middle = grains_ ? settled(of(p.x), r, mask) : of(p.x);
         const float age = p.free >= 1 ? max(p.c[1], 0) : 0, fast = length(of(p.v));
         const uint first = P.a + (kBall + 6 * (parts_ - 1)) * n;
         for (uint k = 0; k < kBall; k++) {
@@ -448,7 +457,7 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 if (pair == 0) d.x = s, d.y = t; else if (pair == 1) d.x = s, d.z = t; else d.y = s, d.z = t;
             }
             Point o;
-            o.x = to(of(p.x) + r * d), o.n = to(d), o.v = p.v;
+            o.x = to(middle + r * d), o.n = to(d), o.v = p.v;
             G.point[first + k] = o;
         }
         // Each place is worked out from its number: a pointer that goes along with two loops, one in the other, was compiled to one that stood still.
@@ -470,8 +479,10 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             way /= max(length(way), .3);
             // It parts at a tenth of the speed of the whole and more, and is stayed by the air within two cells.
             const float u = (.2 + .12 * fast) * (.4 + .6 * float(m) / float(parts_)), far = 2 * G.h, slower = exp(-age * u / far);
-            const float3 x = of(p.x) + way * (grains_ ? .6 * G.h : far * (1 - slower)), v = of(p.v) + (grains_ ? 0 : way * (u * slower));
+            float3 x = of(p.x) + way * (grains_ ? .6 * G.h : far * (1 - slower));
+            const float3 v = of(p.v) + (grains_ ? 0 : way * (u * slower));
             const float s = r * (grains_ ? .7 + .6 * float(q.x >> 12) / 1048576 : pow(.62, float(m) / 3));
+            if (grains_) x = settled(x, s, mask);
             const uint p0 = first + kBall + 6 * (m - 1);
             for (uint k = 0; k < 6; k++) {
                 float3 d = 0;
