@@ -469,6 +469,7 @@ int main(int argc, char** argv) try {
   gpu::DeviceOptions options;
   options.validation = validated;
   options.submissionTiming = mode == "profile" || mode == "passes";
+  if (mode == "passes" && std::getenv("PLD_EACH_PASS")) options.timestampsPerList = 4096;  // a painted frame has hundreds of dispatches
   if (executor == "cpu") options.adapter = "llvmpipe";
   // Room for the rings by name: the default is a share of what other processes leave of the device's memory.
   if (surface_bits())  // of the warm-up's ring and the measured one's
