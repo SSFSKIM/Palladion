@@ -45,18 +45,16 @@ std::uint32_t said_threads() {
   return v ? std::uint32_t(std::clamp(std::atoi(v), 1, 64)) : 0;
 }
 
-// Whether two declarations make the same pipeline: all alike, of the same code, wherever the module that holds it was opened.
+// Whether two declarations make the same pipeline: all alike, of modules that say the same, wherever each was opened.
 // A module with no code is only itself.
 bool alike(const PipelineDesc& a, const PipelineDesc& b) {
   return a.index() == b.index() && std::visit([&](const auto& x) {
     const auto& y = std::get<std::decay_t<decltype(x)>>(b);
     if (x.module == y.module) return x == y;
-    if (!x.module || !y.module || x.label != y.label || x.module->id != y.module->id || (x.module->spirv.empty() && x.module->msl.empty()) ||
-        x.module->spirv != y.module->spirv || x.module->msl != y.module->msl)
-      return false;
+    if (!x.module || !y.module || (x.module->spirv.empty() && x.module->msl.empty())) return false;
     auto of_x = y;
     of_x.module = x.module;
-    return x == of_x;
+    return x == of_x && *x.module == *y.module;
   }, a);
 }
 

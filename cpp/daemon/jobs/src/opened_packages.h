@@ -4,7 +4,9 @@
 // again. So the file a request names is compared with what is here: one that is byte for byte what this process built, or
 // verified in full before, needs no hash of its resources again and no second evaluator. Every other file is read and
 // verified whole, a damaged one with the header of a kept one too. The one that this process wrote is not even compared
-// while nobody has touched it: a scene of large meshes has 150 MB, which take as long to read as its frame to draw.
+// while nobody has touched it: a scene of large meshes has 150 MB, which take as long to read as its frame to draw. That goes
+// by the file's inode and times, so other bytes of the same number, written into the same file within the tick of the clock
+// (a few ms) in which it was put there, are not seen.
 //
 // What a build has just made is opened beside the job's end, its file's writing and its reply: the request that follows
 // finds the evaluator, or waits for the rest of it.
@@ -38,8 +40,16 @@ class OpenedPackages {
   Package open(const std::filesystem::path&, ir::Diagnostics&);
   // The one this process has just built, whose file may still have to be written.
   Package built(std::vector<std::uint8_t> file);
-  // This process has just put the package's file there, and nobody else writes it before this returns (publish_in_order).
-  void written(const std::filesystem::path&, const Package&);
+  // What tells a file from itself changed, or from another at its path. None where it can't be asked.
+  struct File {
+    std::array<std::int64_t, 5> is;       // stays when it is renamed
+    std::array<std::int64_t, 2> changed;  // may not
+    bool operator==(const File&) const = default;
+  };
+  static std::optional<File> file_at(const std::filesystem::path&);
+  // This process has just moved the package's file there; `put`: what it was before that. Another process may have put its own
+  // there since, which is then not taken for it.
+  void written(const std::filesystem::path&, const std::optional<File>& put, const Package&);
   // What a request makes of a package beyond its evaluator: made ahead too from then on.
   void ahead(std::function<void(const Package&)>);
   // Until nothing is being opened ahead.
@@ -59,10 +69,9 @@ class OpenedPackages {
   const std::size_t entries_, bytes_;
   mutable std::mutex mutex_;
   Kept kept_;  // the last used first
-  // A file as it was written here: another one in its place, or other bytes in it, are another time or inode.
   struct Written {
     std::filesystem::path path;
-    std::array<std::int64_t, 7> file;
+    File file;
     std::weak_ptr<const eval::OpenedPackage> holds;
   };
   std::vector<Written> written_;

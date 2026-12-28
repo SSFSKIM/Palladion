@@ -314,9 +314,10 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     try {
       const bool published = publish_in_order(q.arrival, out, [&] {
         session.check_open();
+        const auto put = OpenedPackages::file_at(staged);
         if (!ir::move_over(staged, out))
           throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + std::strerror(errno));
-        opened_packages().written(out, opened);
+        opened_packages().written(out, put, opened);
       });
       if (!published) {
         ::unlink(staged.c_str());

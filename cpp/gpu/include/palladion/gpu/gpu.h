@@ -1402,6 +1402,7 @@ constexpr uint32_t kPushBytesUnknown = ~0u;
 struct PushPointer {
     uint32_t offset = 0;
     std::string name;
+    bool operator==(const PushPointer&) const = default;
 };
 using PushPointers = std::vector<PushPointer>;
 
@@ -1439,6 +1440,7 @@ struct ShaderEntry {
     // Written in the Metal Shading Language beside the module's Slang (tools/shaders, `//! metal`): the module's SPIR-V
     // has no such entry, and a Vulkan device refuses a pipeline of it by name.
     bool metalOnly = false;
+    bool operator==(const ShaderEntry&) const = default;
 };
 // A constant of a module (Slang: `[SpecializationConstant] const bool kName = true;`) whose value a pipeline may fix as it
 // is made: the driver then compiles the code without what that value leaves out.
@@ -1446,6 +1448,7 @@ struct ShaderConstant {
     std::string name;
     uint32_t id = 0;  // SPIR-V's SpecId, Metal's function_constant
     enum class Type : uint8_t { Bool, Uint, Int, Float } type = Type::Bool;
+    bool operator==(const ShaderConstant&) const = default;
 };
 
 struct ShaderModule {
@@ -1467,6 +1470,7 @@ struct ShaderModule {
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
     bool mutationSafe = false;
     std::vector<ShaderConstant> constants;
+    bool operator==(const ShaderModule&) const = default;  // the whole code is compared
 };
 
 // The value a pipeline gives one of its module's constants, in its 32 bits (a bool: 0 or 1). One that it doesn't name has the

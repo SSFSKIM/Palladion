@@ -90,12 +90,18 @@ TEST_F(OpenedPackagesTest, AFileOfAKeptPackagesBytesIsThatPackage) {
 }
 
 TEST_F(OpenedPackagesTest, AFileWrittenHereIsNotReadAgainUntilSomebodyTouchesIt) {
+  const auto put = [&](OpenedPackages& o, const char* name, const Bytes& bytes, const OpenedPackages::Package& p) {
+    const auto staged = file("staged", bytes);
+    const auto was = OpenedPackages::file_at(staged);
+    std::filesystem::rename(staged, dir / name);
+    o.written(dir / name, was, p);
+  };
   OpenedPackages opened;
   const Bytes a = sliding(2), b = sliding(3);
   ir::Diagnostics d;
   const auto first = opened.built(a), second = opened.built(b);
-  opened.written(file("scene", a), first);
-  opened.written(file("other", b), second);
+  put(opened, "scene", a, first);
+  put(opened, "other", b, second);
   for (int i = 0; i < 2; ++i) {
     EXPECT_EQ(opened.open(dir / "scene", d), first);
     EXPECT_EQ(opened.open(dir / "other", d), second);
@@ -106,7 +112,13 @@ TEST_F(OpenedPackagesTest, AFileWrittenHereIsNotReadAgainUntilSomebodyTouchesIt)
   std::filesystem::rename(dir / "other", dir / "scene");
   EXPECT_EQ(opened.open(dir / "scene", d), second);
   EXPECT_EQ(opened.counts().compared, 1u);
-  opened.written(file("scene", a), first);
+  // Another process put its own there between this one's file and the look at it.
+  const auto mine = OpenedPackages::file_at(file("scene", a));
+  file("others", b), std::filesystem::rename(dir / "others", dir / "scene");
+  opened.written(dir / "scene", mine, first);
+  EXPECT_EQ(opened.open(dir / "scene", d), second);
+  EXPECT_EQ(opened.counts().compared, 2u);
+  put(opened, "scene", a, first);
   std::this_thread::sleep_for(std::chrono::milliseconds(20));  // a file's times go by the kernel's ticks
   Bytes damaged = a;
   damaged[a.size() / 2] ^= 0x40;
@@ -116,7 +128,7 @@ TEST_F(OpenedPackagesTest, AFileWrittenHereIsNotReadAgainUntilSomebodyTouchesIt)
   EXPECT_FALSE(opened.open(dir / "scene", d));
   // Written by this process, and the package gone from here since: read and verified as any other's.
   OpenedPackages few(1);
-  few.written(file("scene", a), few.built(a));
+  put(few, "scene", a, few.built(a));
   few.built(b), few.settle();
   ir::Diagnostics said;
   const auto again = few.open(dir / "scene", said);

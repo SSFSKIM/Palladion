@@ -12,10 +12,8 @@
 #include <sys/stat.h>
 
 namespace palladion::daemon::jobs::detail {
-namespace {
 
-// What tells a file from itself changed, or from another at its path. None where it can't be asked.
-std::optional<std::array<std::int64_t, 7>> file_at(const std::filesystem::path& path) {
+std::optional<OpenedPackages::File> OpenedPackages::file_at(const std::filesystem::path& path) {
   struct stat s;
   if (::stat(path.c_str(), &s) != 0 || !S_ISREG(s.st_mode)) return std::nullopt;
 #ifdef __APPLE__
@@ -23,10 +21,8 @@ std::optional<std::array<std::int64_t, 7>> file_at(const std::filesystem::path& 
 #else
   const timespec &m = s.st_mtim, &c = s.st_ctim;
 #endif
-  return std::array{std::int64_t(s.st_dev), std::int64_t(s.st_ino), std::int64_t(s.st_size), std::int64_t(m.tv_sec), std::int64_t(m.tv_nsec), std::int64_t(c.tv_sec), std::int64_t(c.tv_nsec)};
+  return File{{std::int64_t(s.st_dev), std::int64_t(s.st_ino), std::int64_t(s.st_size), std::int64_t(m.tv_sec), std::int64_t(m.tv_nsec)}, {std::int64_t(c.tv_sec), std::int64_t(c.tv_nsec)}};
 }
-
-}  // namespace
 
 OpenedPackages::Package OpenedPackages::open(const std::filesystem::path& path, ir::Diagnostics& d) {
   Kept kept;
@@ -96,11 +92,11 @@ OpenedPackages::Package OpenedPackages::built(std::vector<std::uint8_t> file) {
   return opened;
 }
 
-void OpenedPackages::written(const std::filesystem::path& path, const Package& package) {
+void OpenedPackages::written(const std::filesystem::path& path, const std::optional<File>& put, const Package& package) {
   const auto file = file_at(path);
   std::lock_guard lock(mutex_);
   std::erase_if(written_, [&](const Written& w) { return w.path == path || w.holds.expired(); });
-  if (file) written_.push_back({path, *file, package});
+  if (file && put && file->is == put->is) written_.push_back({path, *file, package});
 }
 
 void OpenedPackages::ahead(std::function<void(const Package&)> more) {
