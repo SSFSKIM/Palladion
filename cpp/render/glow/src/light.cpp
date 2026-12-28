@@ -44,7 +44,7 @@ static_assert(sizeof(Push) == shaders::push::light::g::size && offsetof(Push, sc
 enum Ports : U { Seen, CellsOf, Scene };
 enum Slot : U { Values, Table, Counts, Tiles, Listed, Fields, Blocks, List, Own, Sums, Report, Whole, Way, Asked, SeenBy, Spread, Bend, Wide, RowsAsked, RowsSeen, Share, Index, Squares, kSlots };
 constexpr U kTextures = 16;  // light.slang's: K, S, More, then those from Whole on, and the light
-constexpr Bytes kCounts = 64, kListedBytes = 12, kFieldBytes = 416, kGlintBytes = 24;  // light.slang's Listed and Field, lamps_of.slang's Glint
+constexpr Bytes kCounts = 64, kListedBytes = 12, kFieldBytes = 416, kGlintBytes = 40;  // light.slang's Listed and Field, lamps_of.slang's Glint
 constexpr U kListed = 8, kList = 9, kRest = 10, kGlinting = 11;  // words of it
 constexpr const char* kNames[] = {"tiles", "fields", "places", "blocks", "bend", "wide", "across", "down", "read", "all", "own", "own_across", "own_down"};
 constexpr const char* kEntries[] = {"csTiles", "csFields", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csAll", "csOwn", "csOwnAcross", "csOwnDown"};

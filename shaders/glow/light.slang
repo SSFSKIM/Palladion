@@ -107,6 +107,15 @@ float2 lotsOf(uint2 p) {
     return float2(reversebits(mixing(i, 0x51633e2du)) >> 8, reversebits(mixing(reversebits(o), 0x68bc21ebu)) >> 8) * (1.0 / 16777216.0);
 }
 
+// Nine bits for each colour and five for their exponent.
+uint sharedExponent(float3 c) {
+    c = clamp(c, 0.0, 65408.0);
+    const float top = max(c.x, max(c.y, c.z));
+    const float e = max(floor(log2(max(top, 1e-9))) + 1.0, -15.0);
+    const float up = top * exp2(9.0 - e) > 511.4 ? e + 1.0 : e;
+    const uint3 m = uint3(min(c * exp2(9.0 - up) + 0.5, 511.0));
+    return m.x | m.y << 9 | m.z << 18 | uint(up + 15.0) << 27;
+}
 struct Box { float3 off, half_; };
 Box boxOf(uint b[3], float size) { const float2 x = wholes(b[0]), y = wholes(b[1]), z = wholes(b[2]); Box o; o.half_ = float3(x, y.x) * size, o.off = float3(y.y, z) * size; return o; }
 float formOf(uint a[3], float3 d) { const float2 x = wholes(a[0]), y = wholes(a[1]), z = wholes(a[2]); return x.x * d.x * d.x + x.y * d.y * d.y + y.x * d.z * d.z + 2 * (y.y * d.x * d.y + z.x * d.x * d.z + z.y * d.y * d.z); }
@@ -323,7 +332,7 @@ uint2 pixelOf(uint2 place, float which) { const uint k = uint(which + .5) - 1; r
 // ---- The cells of a tile ----------------------------------------------------------------------------------------------
 
 static const uint kMost = 384, kQueue = 2048, kMostGlints = 96, kUnder = 0x80000000u;
-static const float kOpenGlints = .3;  // a gloss sees cells of this part of how far off they are as balls
+static const float kOpenGlints = .2;  // a gloss sees cells of this part of how far off they are as balls
 static const uint kRounds = 1024;  // more than any tree takes; a broken one must not hold the card
 groupshared uint gQueue[kQueue], gTo[64], gOut[kMost], gGlints[kMostGlints], gHead, gTail, gMany, gShown;
 groupshared float gTotal[64], gNear[64];
@@ -466,15 +475,32 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
         t[1 + (me & 1)] = shown == 0 ? 0 : glints | shown << 25;
         if ((me & 1) == 0) t[0] = asuint(split), t[3] = 0;
     }
+    // Each as an ellipse, and what it sends to where the lines of sight through the tile's corners meet the surfaces' plane: the next tile's meet it there, too.
+    uint* to = v.glints + 4 * across.x * across.y;
     for (uint k = lane; k < shown; k += 64) {
-        const uint i = gGlints[k];
-        const Lit q = v.lit[i];
+        const Lit q = v.lit[gGlints[k]];
+        const Box b = boxOf(q.box, q.size);
+        const float3 at_ = midOf(q), n_ = normalize(at_ - mid), u = normalize(cross(n_, abs(n_.z) < .7 ? float3(0, 0, 1) : float3(1, 0, 0))), w = cross(n_, u);
+        const float2 sx = wholes(q.spread[0]), sy = wholes(q.spread[1]), sz = wholes(q.spread[2]);
+        const float3 cu = float3(sx.x * u.x + sy.y * u.y + sz.x * u.z, sy.y * u.x + sx.y * u.y + sz.y * u.z, sz.x * u.x + sz.y * u.y + sy.x * u.z);
+        const float3 cw = float3(sx.x * w.x + sy.y * w.y + sz.x * w.z, sy.y * w.x + sx.y * w.y + sz.y * w.z, sz.x * w.x + sz.y * w.y + sy.x * w.z);
+        const float uu = dot(u, cu), uw = dot(u, cw), ww = dot(w, cw), half_ = (uu + ww) * .5, off = sqrt((uu - ww) * (uu - ww) * .25 + uw * uw);
+        const float large = max(half_ + off, 1e-12), small = max(half_ - off, .0025 * large), turn = .5 * atan2(2 * uw, uu - ww);
+        const float3 a = (u * cos(turn) + w * sin(turn)) * (2 * q.size * sqrt(large)), c = (w * cos(turn) - u * sin(turn)) * (2 * q.size * sqrt(small));
+        uint* o = to + 10 * (glints + k);
+        o[0] = asuint(at_.x), o[1] = asuint(at_.y), o[2] = asuint(at_.z), o[3] = halves(a.x, a.y), o[4] = halves(a.z, c.x), o[5] = halves(c.y, c.z);
+    }
+    const SurfaceCamera eye_ = v.camera;
+    for (uint k = lane; k < 4 * shown; k += 64) {
+        const float2 px = float2(t) + float2(k & 1, k >> 1 & 1) * kTile;
+        const float3 aside = eye_.across * px.x + eye_.down * px.y, o = eye_.origin + (eye_.perspective != 0 ? 0 : aside), sight_ = eye_.ahead + (eye_.perspective != 0 ? aside : 0);
+        const float down = dot(sight_, n), z_ = abs(down) > 1e-6 ? dot(mid - o, n) / down : zHigh;
+        const float low = (me & 1) != 0 ? split : zLow, high = (me & 1) != 0 ? zHigh : min(zHigh, split);
+        const float3 at_ = o + sight_ * clamp(z_, .8 * low, 1.25 * high);
+        const uint i = gGlints[k >> 2];
         float3 way, d;
-        const float3 color = sends(i, q, mid, way, d) * (length(way) * dot(d, d) * g.view->scale), s2 = float3(wholes(q.spread[0]), wholes(q.spread[1]).x);
-        uint* to = v.glints + 4 * across.x * across.y + 6 * (glints + k);
-        d += mid;
-        to[0] = asuint(d.x), to[1] = asuint(d.y), to[2] = asuint(d.z), to[3] = asuint(2 * q.size * sqrt(max(s2.x + s2.y + s2.z, 0) / 3));
-        to[4] = halves(color.r, color.g), to[5] = halves(color.b, 0);
+        const float3 color = sends(i, v.lit[i], at_, way, d) * (length(way) * dot(d, d) * v.scale);
+        to[10 * (glints + (k >> 2)) + 6 + (k & 3)] = sharedExponent(max(color, 0));
     }
     if (first + many > v.listedRoom) many = 0;  // the frame is drawn again with more room
     for (uint k = lane; k < many; k += 64) { const uint i = gOut[k]; g.view->listed[first + k].cell = i, g.view->listed[first + k].name = v.lit[i].name; }

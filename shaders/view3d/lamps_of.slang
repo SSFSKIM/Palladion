@@ -59,11 +59,12 @@ struct LitGlow {
     uint* glints;  // what a gloss sees of it: for each 16 x 16 pixels the depth from which on a surface is of the second of two lists, and of each list the first
                    // and, from the 25th bit on, how many; then the Glints
 };
-// Some of what glows, as a place about its tile sees it: a ball so large.
+// Some of what glows, as a place about its tile sees it: an ellipse that faces it.
 struct Glint {
     float at[3];
-    float radius;
-    uint light[2];  // halves: what a white matte surface that faces it a metre off sends back
+    uint half_[3];   // halves: its two half axes
+    uint light[4];   // where a line of sight through each corner of the tile meets its surfaces: what a white matte surface that faces it a metre off sends
+                     // back, by shared exponents
 };
 static const uint kShaped = 1u << 14;  // of Lit::kinds: the lobes' table is there for the glints
 
@@ -128,6 +129,19 @@ float4 glowIn(LitGlow at, int2 p, Surface s) {
     const float2 last = unpackHalf2(w.y);
     return float4(float3(unpackHalf2(w.x), last.x) * at.scale, last.y);
 }
+float3 glintLight(uint x) { return float3(x & 511u, x >> 9 & 511u, x >> 18 & 511u) * exp2(float(x >> 27) - 24.0); }
+// The part of a lobe that an ellipse holds, `to` from the surface to its middle, over the ellipse's area over pi: times what a surface that faces it a metre off gets,
+// over pi, the light that is mirrored.
+float lobeOverEllipse(Lobe lobe, float3 to, float3 a, float3 b) {
+    const float3 area = cross(a, b);
+    const float size = max(length(area), 1e-12);
+    const float3 p = float3(dot(lobe.row0, to), dot(lobe.row1, to), dot(lobe.row2, to));
+    const float3 pa = float3(dot(lobe.row0, a), dot(lobe.row1, a), dot(lobe.row2, a)), pb = float3(dot(lobe.row0, b), dot(lobe.row1, b), dot(lobe.row2, b));
+    const EllipseLight e = ellipseLight(p, pa, pb);
+    const float length1 = rsqrt(max(dot(e.w, e.w), 1e-30));
+    const float flux = clamp(e.size * abs(e.away) * sqrt(e.scale) * length1 / e.mu, 1e-8, 0.9999), up = e.w.z * length1 * (dot(p, e.w) < 0.0 ? -1.0 : 1.0);
+    return flux * ballCosine(up, flux) / size;
+}
 // What a lobe finds of what glows, by so many times what the lobe's own colour is: nothing in the way.
 float3 glintsIn(LitGlow g, SurfaceCamera* camera, int2 p, float depth, Scattering s, Lobe lobe) {
     if (uint64_t(g.glints) == 0u) return 0.0;
@@ -135,14 +149,14 @@ float3 glintsIn(LitGlow g, SurfaceCamera* camera, int2 p, float depth, Scatterin
     uint* t = g.glints + 4u * (tile.y * tiles.x + tile.x);
     uint list = depth >= asfloat(t[0]) ? t[2] : t[1];
     if (list >> 25 == 0u) list = t[1] | t[2];  // a pixel between those that the lists were made for: one of the two is empty
+    const float2 in = (float2(p) + .5) / 16.0 - float2(tile);
     Glint* all = (Glint*)(g.glints + 4u * tiles.x * tiles.y);
     float3 light = 0.0;
     for (uint k = list & 0x1ffffffu, end = k + (list >> 25); k < end; ++k) {
         const Glint one = all[k];
-        Lamp lamp = (Lamp)0;
-        lamp.at = float3(one.at[0], one.at[1], one.at[2]), lamp.size = one.radius, lamp.light = float3(unpackHalf2(one.light[0]), h2f(one.light[1]));
-        BallSeen ball;
-        if (seesBall(s, lamp, pointOn(), ball)) light += ball.light * lobeOverBall(lobe, ball, kLampPi);
+        const float2 x = unpackHalf2(one.half_[0]), y = unpackHalf2(one.half_[1]), z = unpackHalf2(one.half_[2]);
+        const float part = lobeOverEllipse(lobe, float3(one.at[0], one.at[1], one.at[2]) - s.position, float3(x, y.x), float3(y.y, z));
+        if (part > 0.0) light += lerp(lerp(glintLight(one.light[0]), glintLight(one.light[1]), in.x), lerp(glintLight(one.light[2]), glintLight(one.light[3]), in.x), in.y) * part;
     }
     return light * g.scale;
 }
