@@ -49,7 +49,7 @@ struct FrontArrives : IArriving {
         if (!far) return there;
         return every[lamp].flags >> kLampWithinFrom == sThing + 1u ? 1.0 : lerp(float2(1.0), there, alike) * (1.0 - takes);
     }
-    float3 thrown(Lit* lit) { return 0.0; }
+    float4 thrown(Lit* lit) { return 0.0; }
     bool own(out float3 normal) {
         normal = at.normal;
 #ifdef VIEW_LAYERS

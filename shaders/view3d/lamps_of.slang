@@ -54,7 +54,7 @@ struct Lit {
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     uint* moved;            // moved_place.slang's words of the surfaces; null where nothing that shows reads them
     LitMirror mirror;
-    LitMirror thrown;       // the light that clear solids throw on the surfaces (clear.slang)
+    LitMirror thrown;       // the light that clear solids throw on the surfaces (clear.slang, passed.slang)
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
@@ -97,13 +97,14 @@ float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
-// The light that clear solids throw on a surface: what a white matte one would send of it.
-float3 thrownIn(LitMirror at, int2 p, Surface s) {
+// The light that clear solids throw on a surface and that keeps its way through sheets: what a white matte one would send of it, and how much of
+// it falls on a sheet's far side.
+float4 thrownIn(LitMirror at, int2 p, Surface s) {
     if (uint64_t(at.rest) == 0u) return 0.0;
-    if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb;
+    if (s.index == kFirstSurface) return at.first.Load(int3(p, 0));
     if (s.index >= at.room) return 0.0;
     const uint2 r = at.rest[s.index];
-    return float3(unpackHalf2(r.x), h2f(r.y & 0xffffu));
+    return float4(unpackHalf2(r.x), unpackHalf2(r.y));
 }
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class (view.h's FrontClass): 1 for one of glass (kFlagGlass),
@@ -182,7 +183,7 @@ float overOwn(Lamp lamp, float3 at, float3 normal, float3 leant) {
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
     float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
-    float3 thrown(Lit* lit);
+    float4 thrown(Lit* lit);
     bool own(out float3 normal);  // the normal by which that was asked, where the surface may be shaded by another
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
@@ -193,7 +194,7 @@ interface IArriving {
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
     float2 share(uint lamp) { return 1.0; }
-    float3 thrown(Lit* lit) { return 0.0; }
+    float4 thrown(Lit* lit) { return 0.0; }
     bool own(out float3 normal) { normal = 0.0; return false; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
@@ -403,6 +404,9 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
         if (sheet && any(behind > 0.0)) light += behind * (leans ? overOwn(lamps[k], s.position, -askedBy, -s.normal) : 1.0);
     }
-    if (uint64_t(lit->thrown.rest) != 0u) light += lobe.matte * arriving.thrown(lit);
+    if (uint64_t(lit->thrown.rest) != 0u) {
+        const float4 thrown = arriving.thrown(lit);
+        light += (sheet ? lerp(lobe.matte, other.through, thrown.a) : lobe.matte) * thrown.rgb;
+    }
     return light;
 }

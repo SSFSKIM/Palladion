@@ -28,7 +28,7 @@ struct ArrivesAt : IArriving {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
-    float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
+    float4 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
     bool own(out float3 normal) {
         normal = at.normal;
 #ifdef VIEW_LAYERS
