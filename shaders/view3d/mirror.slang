@@ -227,6 +227,7 @@ struct Asking {
     Round round;      // what the sky's node says there
     float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
     bool moves;       // in the shutter
+    Own own;
 };
 Asking askingOfOne(uint2 p, Surface f) {
     Asking o = (Asking)0;
@@ -276,7 +277,9 @@ Asking askingOfOne(uint2 p, Surface f) {
     const SurfaceCamera v = *camera();
     const float3 way = sight(v, float2(p) + f.place);
     sides(v, way, f.depth, f.flat, o.across, o.down);
-    o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
+    const Least begins = leastOf(g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing]), thing);
+    o.own = begins.own;
+    o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, f.lift, begins.least));
     if (f.samples != 15u) o.across = o.down = 0.0;
     return o;
 }
@@ -301,6 +304,19 @@ Asking askingOf(uint2 p, Surface f) {
 // ---- the rays -----------------------------------------------------------------------------------------------------
 
 Hit hitOf(float3 from, float3 way, uint moment, float width) { return hitOf(table()->scene, g.frame->reach, from, way, moment, width); }
+// Of a ray that a surface with the side `flat` sends: its own thing is passed over near it, and `from` is where it goes on.
+Hit hitPast(inout float3 from, float3 way, uint moment, float width, Own own, float3 flat) {
+    Hit hit = hitOf(from, way, moment, width);
+    if (!own.is()) return hit;
+    float within = own.within(way, flat);
+    for (uint k = 0; k < 8u && hit.far < 1e6 && hit.draw == own.draw && hit.far <= within; ++k) {
+        const float on = hit.far * 1.000001 + 1e-4 * own.high, before = hit.before;
+        from += way * on, within -= on;
+        hit = hitOf(from, way, moment, width);
+        hit.before *= before, hit.through *= before, hit.fill *= before;
+    }
+    return hit;
+}
 
 // The `n`th of the shutter's moments that the view shows, as the structure's bit.
 uint momentOf(uint n) {
@@ -776,10 +792,10 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     }
     const float3 aside = v.across * place.x + v.down * place.y;
     float3 from = v.at + aside;
-    Hit hit = hitOf(from, way, moment, v.s.width);
+    Hit hit = hitPast(from, way, moment, v.s.width, v.own, v.flat);
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
     // met as near as that is asked for from the pixel's own place.
-    if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
+    if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitPast(from, way, moment, v.s.width, v.own, v.flat);
     // What it meets is lit by chance of its own: only a surface's further rays are an even set there, and not those of the next pixel.
     if (i >= first) u.i = (scattered(turn) * 64u + i - first) * kTurns + g.frame->turn + g.frame->set * 0x1f35a7u;
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);

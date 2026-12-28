@@ -186,7 +186,7 @@ Room room_of(const Node& n, const void* frame) {
   r.chunks = r.things + sizeof(Thing) * (A(d.scene3->draw_count) + 1);
   r.insides = r.chunks + aligned(4 * chunks);
   r.starts = r.insides + aligned(8 * A(d.scene3->draw_count));
-  r.end = r.starts + aligned(4 * chunks);
+  r.end = r.starts + aligned(8 * chunks);
   return r;
 }
 
