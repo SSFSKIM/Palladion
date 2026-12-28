@@ -15,7 +15,7 @@ import numpy as np
 
 from palladion import expr as X
 
-from . import breath, gaze
+from . import breath, gaze, waiting
 from .forces import ANSWERS, FORCES, GIVES, MUCH, works
 from .places import AT_ONCE, GROUND, STEP, Round, is_amount, is_place, shared, stepping, through
 from .places import told as _place
@@ -129,6 +129,9 @@ class Controls:
                 continue
             if name == ANSWERS and name not in self.skeleton.rest and name not in self.skeleton.chains:
                 out[MUCH] = number(name, v)
+                continue
+            if name == waiting.STANDS and name not in self.skeleton.rest and name not in self.skeleton.chains and name not in self.drawings and name not in self.whole:
+                out.update(waiting.told(v, number))
                 continue
             if name == TURN and self.view is not None or name in self.turned:
                 out[self.turned.get(name, TURN), "view"] = number(name, v)
@@ -414,7 +417,7 @@ class Controls:
         if name == breath.BREATH and self._has_breath:
             return breath.REST.get(what, 0.0)
         if name == ANSWERS:
-            return self.answers if what == "much" else 0.0
+            return self.answers if what == "much" else float(what[0] == "rests" and what[1] != "seconds")
         if is_place(what) or name in (gaze.GAZE, "holds") or what == "grips" or what[0] in ("holds", "round", "curl", "over"):
             return Reach.soft if what == "soft" else 0.0
         if isinstance(what, str):
@@ -484,7 +487,7 @@ class Pose(_Mapping):
             return Pose(mirror(self._says), self.of, self.figure)
         out = {}
         for (name, what), v in self._says.items():
-            if name == ANSWERS and what != "much":
+            if name == ANSWERS and what != "much" and what[0] != waiting.STANDS:
                 out[name, (swapped(what[0], "turn"), what[1])] = -v if what[1] == "works x" and not self.of.skeleton.profile else v
                 continue
             to = swapped(name, what)

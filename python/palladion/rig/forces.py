@@ -22,7 +22,7 @@ GIVES = "gives"
 
 def is_said(c) -> bool:
     """Whether a control of this name is an author's word and not what comes of it."""
-    return c[0] == ANSWERS and (c[1] == "much" or c[1][1] in (*WORKS, GIVES))
+    return c[0] == ANSWERS and (c[1] == "much" or c[1][0] == "stands" or c[1][1] in (*WORKS, GIVES))
 
 
 def is_answer(c) -> bool:

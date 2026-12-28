@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from typing import Callable, Mapping, NamedTuple, Sequence
+from zlib import crc32
 
 import numpy as np
 
@@ -26,8 +27,9 @@ from .moving import FALLS_AT, goes
 from .paces import Legs
 from .places import Follow, is_place
 from .pose import TURN, Pose, Way, _slopes, act
-from .reads import goes_with, leaves_of, now
+from .reads import by_itself, goes_with, leaves_of, now, write
 from .skeleton import HIPS, SHOULDERS, SIDES, Moves, Skeleton
+from .waiting import STANDS, stands
 from .walk import sole_of
 
 #: How long before a pose the body is thought to set out for it, in seconds, where the way there is looked for (`moving`).
@@ -40,6 +42,8 @@ HANGS = .90
 EACH, RESTS, HOLDS, NEAR = 16, 1.0, .6, .9
 #: How long it takes a force to come on, and how much longer the hardest. And how long what gives way holds yet.
 COMES_ON, AT_ONCE = (.12, .30), .05
+#: Nobody pushes evenly with all he has: by how much of it he heaves, and how long each time takes, in seconds.
+HEAVES = .13, 1.15
 #: How long it takes somebody to do anything about that, in seconds, and how long the foot that catches him is on its way.
 STARTLED, CATCHES = .14, .27
 #: How dear it is that he bends or straightens until that foot is down, and how much of it that he goes up or down; and how much farther he tips over that way, whom nothing holds now, in radians.
@@ -73,6 +77,8 @@ TWISTS = (.6, .0, .0), (1.05, .13, .10), (1.57, .35, .26), (2.3, .55, .50), (3.2
 
 _OF_JOINT = ("x", "y", "turn", "twist")
 _FEET = ("goes x", "goes y", "tips")
+#: How much of standing as one stands who is told nothing (`waiting`) there is of hips and of chest: none of it while he works. And how many seconds of that he has stood so.
+HIPS_REST, CHEST_REST, STOOD = ((ANSWERS, ("rests", k)) for k in ("hips", "chest", "seconds"))
 
 
 # -- a figure as a body --------------------------------------------------------------------------
@@ -112,6 +118,22 @@ class _Frame(NamedTuple):
     def along(self, x, y) -> tuple:
         """And a way in it."""
         return (self.profile * x, 0.0, y) if self.profile else (0.0, self.side * x, y)
+
+    def by_joints(self, s: Skeleton, W: Mapping) -> dict:
+        """What ways of the body, by `balance.WAYS`, are of the joints of its drawing, numbers or expressions."""
+        b, P, sign = self.body, self.profile, self.sign
+        lean, bend = (W["hips nod"], W["chest nod"]) if P else (W["hips tilt"], W["chest tilt"])
+        out = {(s.root, "x"): sign * b.L * W["hips f" if P else "hips l"], (s.root, "y"): b.L * W["hips z"], (s.root, "turn"): -sign * lean}
+        for j in self.spine:
+            out[j, "turn"] = -sign * bend / len(self.spine)
+        if s.root in s.carriers:
+            out[s.root, "twist"] = -W["hips yaw"]
+        if self.spine and self.spine[-1] in s.carriers:
+            out[self.spine[-1], "twist"] = -(W["hips yaw"] + W["chest yaw"])
+        for side, (top, _, _) in zip(SIDES, self.arms if self.own else ()):
+            if f"{side} shoulder f" in W:
+                out[top, "x"], out[top, "y"] = P * b.A * W[f"{side} shoulder f"], b.A * W[f"{side} shoulder z"]
+        return out
 
 
 def _frame(rig) -> _Frame | None:
@@ -456,6 +478,8 @@ class _Asked:
         ramps = self._course(stands, spans, times, told)
         told.force = np.stack([_strong(r, np.minimum(times, holds)) for r in ramps], 1)
         told.force[..., :2] *= (STEPPING + (1.0 - STEPPING) * np.clip(told.bears.min(1), 0.0, 1.0))[:, None, None]
+        hard = np.minimum(np.linalg.norm(told.force[..., :2].sum(1), axis=1) / HARDEST, 1.0)
+        told.force[..., :2] *= (1.0 + HEAVES[0] * hard ** 2 * np.sin(2 * math.pi * times / HEAVES[1]))[:, None, None]
         # What is lifted weighs more while it gathers speed upwards, and less as it is let down.
         there = told.on[..., None] * told.hands
         faster = np.zeros((n + 1, 2))
@@ -571,21 +595,8 @@ class _Asked:
 
     def _in_drawing(self, m: _Moment, own: np.ndarray, got, k: int, feet: np.ndarray) -> dict:
         """What a way to stand in space is in the figure's own controls, over what is said."""
-        s, frame = self.s, self.frame
-        b, P, sign = frame.body, frame.profile, frame.sign
-        much = min(max(m.much, 0.0), 1.0)
-        W = dict(zip(balance.WAYS, own * much))
-        lean, bend = (W["hips nod"], W["chest nod"]) if P else (W["hips tilt"], W["chest tilt"])
-        out = {(s.root, "x"): sign * b.L * W["hips f" if P else "hips l"], (s.root, "y"): b.L * W["hips z"], (s.root, "turn"): -sign * lean}
-        for j in frame.spine:
-            out[j, "turn"] = -sign * bend / len(frame.spine)
-        if s.root in s.carriers:
-            out[s.root, "twist"] = -W["hips yaw"]
-        if frame.spine and frame.spine[-1] in s.carriers:
-            out[frame.spine[-1], "twist"] = -(W["hips yaw"] + W["chest yaw"])
-        if frame.own:
-            for side, (top, _, _) in zip(SIDES, frame.arms):
-                out[top, "x"], out[top, "y"] = P * b.A * W[f"{side} shoulder f"], b.A * W[f"{side} shoulder z"]
+        frame, sign, much = self.frame, self.frame.sign, min(max(m.much, 0.0), 1.0)
+        out = frame.by_joints(self.s, dict(zip(balance.WAYS, own * much)))
         for i, (_, _, foot) in enumerate(frame.legs):
             out[foot, "goes x"] = sign * feet[i] * much
             out[foot, "tips"] = self._tips_up(got.feet[k, i], got.sockets[k, i]) * much * float(m.told.bears[0, i])
@@ -657,7 +668,29 @@ class _Asked:
         out = self._feet(stands, spans, ways, through)
         out |= self._body_goes(stands, through)
         out |= self._upright(out, stands, through)
+        out |= self._rests(stands, through)
         return out | self._turns(keys, stands, out)
+
+    def _rests(self, stands: Sequence["_Stand"], through: Sequence["_Stretch"]) -> dict:
+        """How much he stands meanwhile as one stands who is told nothing, by hips and by chest: not while he works, nor where poses say how these are. And for how long he does not, for his feet don't stir then."""
+        if through:
+            times = np.concatenate([it.times for it in through])
+            rows = [(m, it.told.held[k], np.linalg.norm(it.told.force[k].sum(0)) / HARDEST, it.x[k] - m.said - self.frame.still) for it in through for k, m in enumerate(it.moments)]
+        else:
+            times, rows = np.zeros(1), [(stands[0].m, stands[0].m.told.held[0], stands[0].m.work, stands[0].own)]
+        out, h = {}, np.array([w[:4] == "hips" for w in balance.WAYS])
+        for c, of in ((HIPS_REST, h), (CHEST_REST, np.array([w[:5] == "chest" for w in balance.WAYS]))):
+            v = np.array([1.0 - min(1.0, 4.0 * work + 5.0 * max(np.abs(own[of | h]).max() - .03, 0.0) + (held[of] & ~_UNSEEN[self.frame.axis][of]).any() + m.walks) for m, held, work, own in rows])
+            if len(v) > 3:  # by and by
+                near = max(int(round(.3 / float(np.median(np.diff(times))))), 1)
+                v = np.array([v[max(k - near, 0):k + near + 1].min() for k in range(len(v))])
+                v = np.convolve(np.pad(v, near, "edge"), np.hanning(2 * near + 3)[1:-1] / np.hanning(2 * near + 3).sum(), "valid")
+            if np.abs(v - 1.0).max() > 1e-6 or self.start.get(c, 1.0) != 1.0:
+                out[c] = _line(times, v)
+                if c == HIPS_REST and len(v) > 1:
+                    gone = self.start.get(STOOD, 0.0) + np.concatenate([[0.0], np.cumsum(np.diff(times) * (1.0 - (v[1:] + v[:-1]) / 2))])
+                    out[STOOD] = _line(times, gone)
+        return out
 
     def _stays(self, a: _Moment, b: _Moment) -> bool:
         """Whether the hands that work at the second of two poses are there at the first already."""
@@ -969,6 +1002,7 @@ class Answers:
     """The part of a figure whose body answers its limbs."""
 
     answers: float = 0.0
+    _idles: tuple | None = None  # the seconds that it stands by itself, how much of that there is, and where in its minute the film finds it
 
     @property
     def _in_space(self) -> _Frame | None:
@@ -1095,25 +1129,64 @@ class Answers:
 
     # -- in a frame -------------------------------------------------------------------------
     def _with_answers(self, posed: dict) -> dict:
-        """What poses say of the joints, with what the body does for them."""
+        """What poses say of the joints, with what the body does for them, and how it stands by itself."""
         out = dict(posed)
-        for c, t in self._said.items():
-            if is_answer(c) and c[1][1] in _OF_JOINT:
-                v = t.node.read("value", 0)
-                out[c[1]] = out[c[1]] + v if c[1] in out else v
+        more = [(c[1], t.node.read("value", 0)) for c, t in self._said.items() if is_answer(c) and c[1][1] in _OF_JOINT]
+        self.__dict__["_waits"] = waits = self._waiting()
+        for c, v in (*more, *(waits[0].items() if waits else ())):
+            out[c] = out[c] + v if c in out else v
         return out
+
+    def _waiting(self) -> tuple | None:
+        """How it stands by itself, by its joints, and where its feet are for that, the left one first (`waiting`)."""
+        it = self._itself
+        if not it._answers_now() or (frame := it._in_space) is None:
+            return None
+        if it._idles is None:
+            it._idles = tuple(it._own(by_itself(v, 0.0)) for v in (X.time(), 1.0, 0.0))
+        read = lambda c, rest: it._said[c].node.read("value", 0) if c in it._said else rest  # noqa: E731
+        clock, there, first = (t.node.read("value", 0) for t in it._idles)
+        much = there * (X.clip(read(MUCH, 0.0), 0.0, 1.0) if MUCH in it._said else min(it.answers, 1.0))
+        s, b, P, sign = it.skeleton, frame.body, frame.profile, frame.sign
+        how = {c[1][1]: v.node.read("value", 0) for c, v in it._said.items() if c[0] == ANSWERS and c[1][0] == STANDS}
+        ways, head, feet = stands(clock + first - read(STOOD, 0.0), crc32(repr(sorted(s.rest.items())).encode()) % 9973, how, float(np.abs(b.ankles[:, 1]).mean()) / b.L)
+        rests = {"hips": much * read(HIPS_REST, 1.0), "chest": much * read(CHEST_REST, 1.0)}
+        W = {w: v * rests[w.split()[0]] for w, v in ways.items()}
+        out = frame.by_joints(s, W)
+        lean = W["hips nod"] + W["chest nod"] if P else W["hips tilt"] + W["chest tilt"]
+        for top, elbow, _ in frame.arms:
+            j = top if frame.own else elbow
+            out[j, "turn"] = HANGS * sign * lean * s.side[j]
+        for j in frame.above:
+            out[j, "turn"] = sign * (UPRIGHT * lean - rests["chest"] * head[0 if P else 1]) / len(frame.above)
+        if P:  # the hip on the free side hangs, and its knee is loose
+            for i, (hip, _, _) in enumerate(frame.legs):
+                if hip != s.root:
+                    out[hip, "y"] = -W["hips tilt"] * (b.sockets[i, 1] - b.hips[1])
+        return out, [((P * f if P else sign * aside) * b.L * much, up * b.L * much) for f, aside, up in feet]
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        it = self._itself
+        if it._idles is not None and it.__dict__.get("_found") != id(it.node):  # nobody else's minute begins there: by where it stands
+            it.__dict__["_found"] = id(it.node)
+            at = now([it.node.read_world(12), it.node.read_world(13)], "where it stands").tolist()
+            write(it._idles[2].node, "value", (crc32("{:.2f} {:.2f}".format(*at).encode()) % 6007 / 100, 0.0))
 
     def _foot_goes(self, foot: str) -> tuple | None:
         """How far a foot has gone by itself; and how far its ankle is from where it would stand there flat, along the picture and up, and how far it is turned. None where it never does any of that."""
         got = [self._said.get((ANSWERS, (foot, w))) for w in _FEET]
-        if not any(t is not None for t in got):
+        aside, up = 0.0, 0.0
+        if waits := self.__dict__.get("_waits"):
+            aside, up = next((w for leg, w in zip(self._in_space.legs, waits[1]) if leg[2] == foot), (0.0, 0.0))
+        elif not any(t is not None for t in got):
             return None
         x, y, tips = (0.0 if t is None else t.node.read("value", 0) for t in got)
         if got[2] is None or self._in_space is None:
-            return x, 0.0, y, 0.0
+            return x + aside, 0.0, y + up, 0.0
         P = self.skeleton.profile
         dx, dz = _tipped(self._in_space.body.sole, tips, X)
-        return x, P * dx, y + dz, -P * tips
+        return x + aside, P * dx, y + up + dz, -P * tips
 
 
 def _tipped(sole: tuple, a, m=np) -> tuple:
@@ -1124,13 +1197,15 @@ def _tipped(sole: tuple, a, m=np) -> tuple:
 
 
 _W = {w: i for i, w in enumerate(balance.WAYS)}
+#: Of a figure seen from the side, and of one that faces us, what is said of it all the time because its drawing doesn't show it.
+_UNSEEN = [np.array([w in n for w in balance.WAYS]) for n in (("hips l", "hips tilt", "chest tilt"), ("hips f", "hips nod", "chest nod"))]
 #: From where it looks for the way to have hold of something heavy: low, and his hips behind it.
 _SQUATS = np.array([{"hips z": -.35, "hips f": -.12, "hips nod": .35}.get(w, 0.0) for w in balance.WAYS])
 
 
 def _asks(c) -> bool:
     """Whether what goes on with a control may be something for the body to answer."""
-    return c[0] not in ("gaze", "breath", "holds") and not (isinstance(c[1], tuple) and c[1][0] in ("drawing", "along", "number", "curl", "round"))
+    return c[0] not in ("gaze", "breath", "holds") and not (c[0] == ANSWERS and c[1][0] == STANDS) and not (isinstance(c[1], tuple) and c[1][0] in ("drawing", "along", "number", "curl", "round"))
 
 
 def _smooth(u: float) -> float:
