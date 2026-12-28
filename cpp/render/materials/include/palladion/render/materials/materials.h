@@ -12,7 +12,7 @@
 // Copies (view3d/copies.h) have a look for each place, made on the GPU from their draw's and the row's numbers before the first
 // pass (shaders/view3d/copied_materials.slang), so that a kernel sees no difference.
 //
-// For Vulkan alone, as engine.surfaces is.
+// The kinds of a shutter's two views, and flat copies' tiles, are Vulkan's alone: a Mac draws a blurred frame step by step.
 #pragma once
 #include <array>
 #include <cstdint>

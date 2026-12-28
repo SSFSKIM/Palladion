@@ -145,7 +145,7 @@ constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16, kLooksTwice = 1,
 // copied_materials.slang's.
 struct CopiedPush {
   Bytes copies, places, looks, tables, worn;
-  U own_at, own_stride, draws, wears, first, values, stride, room;
+  U own_at, own_stride, draws, wears, first, values, stride, room, from = 0, pad = 0;
 };
 static_assert(sizeof(CopiedPush) == view3d::shaders::push::copied_materials::g::size);
 constexpr U kTables = 8;  // the words of Tables before its codes
@@ -408,6 +408,7 @@ U widest(const FrameData& d, bool through) {
 }
 
 // How many groups the rays to the places may come to, and what they take where a pass is cut (shadows/placed.h).
+constexpr char kPlaceGroups[] = "copies' groups", kGroupedPlaces[] = "groups' copies";  // of csCopiedMaterials
 constexpr char kFewGroups[] = "places' groups", kManyGroups[] = "places' lamps", kFewPs[] = "places' rays ps", kManyPs[] = "places' many rays ps";
 constexpr Bytes kMostStated = shadows::placed::kMostPlaces - 64;
 // Of places that shaders state: a guess at first, some hundred pixels to a mark.
@@ -556,6 +557,10 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   s.counts = {{listed ? "batches" : "rows", listed ? groups : c.height, 1}, {"pixels", listed ? rest : pixels, listed ? kBatch : c.width}, {"slabs", l.slab_count, 1}, {"operations", operations, most_operations}, {"reads", reads, most_reads},
               {"blocks", blocks, std::nullopt}, {"runs", runs, std::nullopt}, {"rest", rest, std::nullopt}, {"further", further, std::nullopt}, {"lists", list_room, std::nullopt}, {"again", again, std::nullopt}, {"bound", c.dispatch_bound_ps, std::nullopt},
               {"places", std::max<Bytes>(l.places, 1), std::nullopt}, {"copies", l.places, std::nullopt}};
+  if (cls == gpu::DeviceClass::AppleTile) {
+    const Bytes parts = std::max<Bytes>((l.places + 63) / 64, 1);
+    s.counts.insert(s.counts.end(), {{kPlaceGroups, parts, 1}, {kGroupedPlaces, parts * 64, 64}});
+  }
   if (lit && cls == gpu::DeviceClass::AppleTile) {
     std::array<std::array<Bytes, 2>, 3> ps{};  // of all slabs, and of the dearest
     for (U k = 0; k < l.codes.size(); ++k) {
@@ -645,6 +650,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   } else if (of_copies(n)) copied.uses.push_back({SlotRef::input(Formulas, std::int32_t(n.inputs[Formulas].size()) - 1), Read, cs});
   const U dear = pc.device_class == gpu::DeviceClass::AppleTile ? 10 : 1;  // what is guessed from an L4, as engine.surfaces has it
   copied.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"places", Cost::Fs::fs(dear * 2'000'000)}}};  // provisional
+  if (pc.device_class == gpu::DeviceClass::AppleTile && !tiles) copied.cut = CutAxis{kPlaceGroups, 1, std::nullopt}, copied.cost->counts = {{kGroupedPlaces, Cost::Fs::fs(dear * 2'000'000)}};
   PassTemplate find{"find materials", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Slabs), ReadWrite, cs}}, {}, {}};
   if (tiles) find.uses.push_back({SlotRef::input(Seen), Read, cs});
   else if (listed) find.uses.push_back({SlotRef::output(graph::Port::Main, view3d::ThroughEntries), Read, cs});
@@ -680,7 +686,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       p->uses = {{placed(Casters), Read, cs}, {placed(Places), Read, first ? sizes : cs}, {placed(Shares), first ? Write : ReadWrite, cs}, {placed(Asking), first ? ReadWrite : Read, first ? cs : sizes}};
       if (parts) {
         p->cut = CutAxis{first ? kFewGroups : kManyGroups, 1, std::nullopt};
-        p->cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {{first ? kFewPs : kManyPs, Cost::Fs::fs(1'000)}}};
+        p->cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {{first ? kFewPs : kManyPs, Cost::Fs::fs(1'000)}}, view3d::kMostNodes};  // one for each three lamps
       }
       for (U e = 0; e < casters(n).size(); ++e) p->uses.push_back({SlotRef::input(textures_port(n) - 1, std::int32_t(e)), Read, cs});
       if ((stated & view3d::PlacesMove) && of_copies(n)) p->uses.push_back({SlotRef::input(Formulas, std::int32_t(n.inputs[Formulas].size()) - 1), Read, cs});
@@ -1015,11 +1021,12 @@ void record(RecordContext& c, const Impl& im) {
     } else if (l.places) {
       const view3d::Copies& all = view3d::Copies::of_frame(c.frame, d.view());
       const Bytes product = e->address(c.uses[1][0]);
-      const CopiedPush push{product, product + all.places_of(node.params[2].u), product + Bytes(all.head.looks_at) * sizeof(U), work + l.tables, work + l.looks,
+      CopiedPush push{product, product + all.places_of(node.params[2].u), product + Bytes(all.head.looks_at) * sizeof(U), work + l.tables, work + l.looks,
                             all.head.own_at, all.head.own_stride, U(kTables + 4 * l.codes.size()), l.wears_at, l.copy_first(), U((l.copy_values - l.looks) / sizeof(U)), l.stride, l.places};
       constexpr U kAcross = 32768;  // copied_materials.slang's
       const U groups = (l.places + 63) / 64;
-      e->dispatch(c.pipelines[CsCopied], &push, sizeof push, std::min(groups, kAcross), (groups + kAcross - 1) / kAcross);
+      if (c.tmpl.cut) push.from = U(c.chunk.begin), e->dispatch(c.pipelines[CsCopied], &push, sizeof push, U(c.chunk.end - c.chunk.begin));
+      else e->dispatch(c.pipelines[CsCopied], &push, sizeof push, std::min(groups, kAcross), (groups + kAcross - 1) / kAcross);
     }
   } else if (at == Find) {
     const U begin = U(c.chunk.begin), end = U(c.chunk.end), words = widest(d, through(node) || tiles);

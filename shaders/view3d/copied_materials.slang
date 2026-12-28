@@ -22,13 +22,21 @@ struct Push {
     uint values;         // where the places' own Params begin, in words from `worn`
     uint stride;         // of them, words
     uint room;           // places
+    uint from, pad;      // of a part of the pass, where a device holds a dispatch to some milliseconds: its first group
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
+// A Mac's dispatches are such parts, of one row each.
+uint firstGroup() {
+    __target_switch {
+    case metal: return g.from;
+    default: return 0u;
+    }
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
-    const uint place = t.x + 64u * 32768u * t.y;
+    const uint place = 64u * firstGroup() + t.x + 64u * 32768u * t.y;
     if (place >= g.room || place >= g.copies[kShown]) return;
     uint* own = g.copies + g.ownAt + place * g.ownStride;
     const uint look = g.tables[g.draws + own[0]];

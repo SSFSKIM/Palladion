@@ -178,11 +178,11 @@ void record(RecordContext& c, const Impl& im) {
   if (const auto* held = shaders.residents(); held && held->size() && held->pin(c).size() != held->size()) return;  // refused
   auto* e = c.open();
   if (!e) return;
-  const view3d::BodyArea a = area_of(c);
+  const Bytes listed_tiles = std::ranges::find(c.sizes.counts, "rows", &Count::name)->total * kPerRow;  // as sizes() had them: a frame may have thousands of parts
   const Bytes stream = e->address(c.uses[0][0]);
   const bool tiles = c.tmpl.cut->extent == kTiles;  // and else rows of them
   std::array<std::byte, gpu::kPushBytes> push{};
-  const Push fixed{stream, e->address(c.uses[1][view3d::BodiesPlaces]), stream + aligned(sizeof(Head) + listed(a.list.size())), U(c.chunk.begin) * (tiles ? 1 : kPerRow), 0};
+  const Push fixed{stream, e->address(c.uses[1][view3d::BodiesPlaces]), stream + aligned(sizeof(Head) + listed(listed_tiles)), U(c.chunk.begin) * (tiles ? 1 : kPerRow), 0};
   std::memcpy(push.data(), &fixed, sizeof fixed);
   std::size_t at = sizeof fixed, texture = 0, made = 0;
   const auto put = [&](Bytes handle) {
