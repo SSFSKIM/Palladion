@@ -1242,6 +1242,12 @@ struct AmongPlaces : IPlaces {
     }
     bool one() { return false; }
 };
+// Those with the lines over them already.
+struct LaidPlaces : IPlaces {
+    Parts of[4];
+    Parts place(uint j) { return of[j]; }
+    bool one() { return false; }
+};
 // What a run of steps sums of a place that holds still, by as many additions as where it moves.
 struct RunOf<P : IPlaces> : IPlaces {
     P of;
@@ -1828,12 +1834,26 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         hide(xy);
         return;
     }
-    if (!moved && (kind == AMONG_CARDS || kind == AMONG_STILL)) {
-        const AmongPlaces still = { samplesAmong(xy, tile), xy };
-        leave(out, closeRun(still, 1.0, ov, meanOf(still, sampleShares(ov), 1.0)));
-        return;
-    }
-    if (!moved) {
+    if (kind == AMONG_CARDS || kind == AMONG_STILL) {
+        // The pixel's four places where nothing moves, or the light of all. The lines are laid over either in one place of the kernel, since that walks
+        // through the cards too: at three it was 3.25 MB of SPIR-V for 1.06.
+        Samples of;
+        if (!moved) of = samplesAmong(xy, tile);
+        else sentAllAlong(sum, 1.0);
+        LaidPlaces still;
+        [loop] for (uint j = 0; j < (moved ? 1u : 4u); ++j) {
+            Parts p = sum.all;
+            float4 front = sum.front;
+            if (!moved) p = placeWith(of.ow[j], of.s[j]), front = float4(0.0);
+            if (lined()) linesOver(p, front, 1.0, xy);
+            still.of[j] = p;
+            if (moved) sum.all = p, sum.front = front;
+        }
+        if (!moved) {
+            leave(out, closeRun(still, 1.0, ov, meanOf(still, sampleShares(ov), 1.0)));
+            return;
+        }
+    } else if (!moved) {
         linesBegin();
         const Mean mean = meanOf(stillPlaces(kind != PLAIN && kind != ALONG && kind != GENERAL, tile, xy, cardsLieOver<kind>(tile)), sampleShares(ov), 1.0);
         sum = unexposed();
