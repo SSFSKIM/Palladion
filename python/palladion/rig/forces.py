@@ -1,0 +1,59 @@
+"""What a pose says of how hard a hand works where it is put: `{"right hand": {"at": crate, "pushes": .8}}`, `pulls` and `lifts`; and how much of what a body does for its hands and feet
+by itself there is, `"answers"` (`answering`)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Callable
+
+import numpy as np
+
+from .skeleton import Skeleton
+
+ANSWERS = "answers"
+MUCH = ANSWERS, "much"
+#: How hard a hand works: away from the body where it is, below 0 towards it; and by ways in the figure's own picture.
+WORKS = "works", "works x", "works y"
+#: The words for it, and what each says of the first of those.
+FORCES = {"pushes": 1.0, "pulls": -1.0, "lifts": 0.0}
+
+
+def is_said(c) -> bool:
+    """Whether a control of this name is an author's word and not what comes of it."""
+    return c[0] == ANSWERS and (c[1] == "much" or c[1][1] in WORKS)
+
+
+def is_answer(c) -> bool:
+    return c[0] == ANSWERS and not is_said(c)
+
+
+def works(name: str, says: dict, s: Skeleton, number: Callable) -> dict:
+    """The controls of how hard a hand works, taken out of what a pose says of it."""
+    out = dict.fromkeys(((ANSWERS, (name, w)) for w in WORKS), 0.0)
+    for word, way in FORCES.items():
+        if word not in says:
+            continue
+        v = says.pop(word)
+        if v is None or isinstance(v, bool):
+            v = float(bool(v))
+        if isinstance(v, (int, float, np.integer, np.floating)):
+            if word == "lifts":
+                out[ANSWERS, (name, "works y")] += number(name, v)
+            else:
+                out[ANSWERS, (name, "works")] += way * number(name, v)
+            continue
+        ways = {"up": (0.0, 1.0), "down": (0.0, -1.0)} | ({"forward": (float(s.profile), 0.0), "back": (-float(s.profile), 0.0)} if s.profile else {"out": (float(s.side[name]), 0.0), "in": (-float(s.side[name]), 0.0)})
+        if isinstance(v, str):
+            v = {v: 1.0}
+        if isinstance(v, Mapping):
+            if odd := [k for k in v if k not in ways]:
+                raise ValueError(f"{name!r}: `{word}` is how hard it works there, 1 as hard as it can, or one of {', '.join(map(repr, ways))}, several with how much of each, or (x, y), not {odd[0]!r}")
+            v = [sum(number(name, m) * ways[k][i] for k, m in v.items()) for i in (0, 1)]
+        if len(v) not in (2, 3):
+            raise ValueError(f"{name!r}: `{word}`={v!r} is no way in the picture: (x, y), as long as it is hard, 1 as hard as it can")
+        for k, x in zip(("works x", "works y"), v):
+            out[ANSWERS, (name, k)] += number(name, x)
+    return out
+
+
+__all__ = ["ANSWERS", "FORCES", "MUCH", "WORKS", "is_answer", "is_said", "works"]

@@ -30,6 +30,7 @@ from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
 from . import holding
+from .answering import Answers
 from .bend import TOLERANCE, Marks, bendables, widths_cut
 from .breath import Breathes
 from .chain import Chain
@@ -72,7 +73,7 @@ HINGES, NEAR = ("elbow", "knee"), .3
 HANGS, PRESSED = .45, 2.5
 
 
-class Rig(DrawnHands, Breathes, Stages, Sees):
+class Rig(Answers, DrawnHands, Breathes, Stages, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -84,6 +85,9 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
     forward to the ball; as legs have it unless given. `alive`: how much the body does by itself, 0 for nothing: it breathes while it stands, and leans against a raised arm, the head
     a little late; 1 as a calm person does. `gives`: how much its back bows where its hands carry its weight and where it is pressed together, 1 unless
     said, 0 for a body as stiff as a board.
+
+    `answers`: how much its body does by itself for what its hands and feet do (`answering`), 0 for nothing, 1 as people do: hips, back and shoulders go along with a hand that reaches, and
+    against what it `pushes`, `pulls` or `lifts`, and a foot goes where it is needed. What a pose says of a part stays as it says it. A pose has the number too, `{"answers": .4}`, and an act.
 
     `add(part, on=...)` puts a part on a joint, with which it goes whole, on a chain, along which it bends, or on marks (`mark`), by
     which it bends. What is added later lies on top. `girl["right hand"]` is a joint, to read, to follow and to turn;
@@ -97,7 +101,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
 
     def __init__(self, art: Mobject | None = None, *, joints: Mapping[str, Sequence[float]] | Mobject,
                  chains: Mapping[str, str | Sequence[str]] | None = None, sides: Iterable[str] = (), profile: str | None = None,
-                 parts: Mapping[str, str | Mobject | Sequence] | None = None, loose: Mapping[str, Spring] | None = None, alive: float = 0.0, gives: float = 1.0,
+                 parts: Mapping[str, str | Mobject | Sequence] | None = None, loose: Mapping[str, Spring] | None = None, alive: float = 0.0, gives: float = 1.0, answers: float = 0.0,
                  sole: Sole | Sequence[float] | None = None, key: str | None = None, **layer):
         if isinstance(joints, Mobject):
             joints = dots(joints, art)
@@ -109,7 +113,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self._columns: dict = {}  # a way of bending, and the values that its parts bend by: (a chain or marks, which of them)
         self._marks: dict[str, _Hung] = {}
         self._drawn: dict[str, Mobject] = {}  # its parts that have a name
-        self.gives = float(gives)
+        self.gives, self.answers = float(gives), float(answers)
+        self._controls.answers = self.answers
         self.alive, self._late = float(alive), {}  # what the body does by itself, and the values in it that come after
         self._breath: tuple | None = None  # the time and how much, by which it breathes
         self._steps: dict[str, ValueTracker] = {}  # a walk's numbers, those that any walk of it has moved
@@ -1092,7 +1097,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
     def _moves(self) -> Moves:
         """All that is said of the figure: its pose, a walk's numbers on it, and what its hands and feet reach for."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
-        s, posed = self.skeleton, {c: read(v) for c, v in self._said.items() if c[0] in self.skeleton.rest}
+        s, posed = self.skeleton, self._with_answers({c: read(v) for c, v in self._said.items() if c[0] in self.skeleton.rest})
         pose, own, row = Moves.said(posed), Moves(), None
         told = self._directed()
         if self._steps or (self.alive or told) and self._stands_alive():
@@ -1104,7 +1109,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             own = limbs.said(row, alive=clock, much=much)
             if full is not None and limbs.back:
                 own = own + filled(s, full, back=limbs.back, arms=limbs.arm_chains)
-        if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
+        if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains and not self._answers_now():
             own = own + answer(self.skeleton, (pose + own).turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
         out = pose + own
         held, down = self._standing(posed, own, row)
@@ -1168,6 +1173,9 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             if self._declared:
                 alone[ankle] = alone[ankle]._replace(y=self._longer(leg, mine, alone[ankle].y))
             to = tuple(w + (1 - held) * (a - r) for w, a, r in zip(walk.to, alone[ankle][:2], s.rest[ankle]))
+            if (gone := self._foot_goes(ankle)) is not None:
+                to = tuple(v + (1 - held) * by for v, by in zip(to, gone))
+                alone[ankle] = alone[ankle]._replace(turn=alone[ankle].turn + gone[2])
             l1, l2 = (math.hypot(*s.bone(j)) * leg_own.get((j, "stretch"), 1.0) for j in (knee, ankle))
             feet.append((leg, alone, walk, to, l1, l2))
             if moved:  # no higher than the leg reaches, slowly stopping as it comes to be straight

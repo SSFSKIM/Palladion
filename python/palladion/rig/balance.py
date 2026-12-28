@@ -29,10 +29,16 @@ WAYS = ("hips f", "hips l", "hips z", "hips yaw", "hips nod", "hips tilt", "ches
 DEAR = np.array([.70, 1.0, .85, .30, .30, 1.1, .13, .40, .9, 1.2, 1.2, 1.2, 1.2, .30, .8, .30, .8])
 #: From what share of its length on an arm would rather not go further, and how dear that is; the same of a leg, that carries and that only stands there.
 ARM, LEG = (.90, 9.0), (.965, 14.0)
+#: How much longer a leg is that stands behind him on its ball, by how far that is from the ankle.
+TIPS = .5
 #: How near to its shoulder a hand is that works, at which bend of the elbow, by share of the arm: pushing and pulling. And how dear it is to be elsewhere, for the whole of a force.
 WORKS_AT, FOR_WORK = {"push": .80, "pull": .96}, 1.4
+#: How much dearer that is where something heavy hangs on the arms: these are ropes then, and the legs lift.
+HANGS_ON = 2.2
 #: How dear it is to have what the hands do bend the back: about the hips, the chest and the shoulders, by the body's weight times its leg.
 BENDS = 1.5, 1.7, 1.1
+#: How much of that counts under a load; and how far, in radians, a chest bends back on the hips and a body leans back, and how dear more of it is.
+BOWS_UNDER, BACK = .12, (.10, .20, 3.0)
 #: Who works against something that stands before or behind him is one line from the foot that he pushes off from to his shoulders: how dear it is to be bent at the hips, and how much of the legs' slant the back has; and
 #: how far apart, in legs, his feet are then for the whole of a force, one before the other.
 LINE, APART = (.55, .85), (.62, .9)
@@ -149,7 +155,7 @@ def stands(body: Body, told: Told, x: np.ndarray) -> Bearing:
     F = told.feet.copy()
     F[:, 0, :2] += L * x[:, 13:15]
     F[:, 1, :2] += L * x[:, 15:17]
-    free = S + np.einsum("nij,nkj->nki", Rc, told.hang)
+    free = S + np.einsum("nij,nkj->nki", _rolled(x[:, 3] + x[:, 6], .1 * (x[:, 4] + x[:, 7]), .1 * (x[:, 5] + x[:, 8])), told.hang)  # an arm that hangs hangs down
     P = free + told.on[..., None] * (told.hands - free)
     # A hand is no further from its shoulder than the arm is long.
     off = P - S
@@ -204,7 +210,7 @@ def _over(v):
     return np.maximum(v, 0.0)
 
 
-def _trouble(body: Body, told: Told, x: np.ndarray, start: np.ndarray) -> np.ndarray:
+def _trouble(body: Body, told: Told, x: np.ndarray, long: np.ndarray) -> np.ndarray:
     """All that is dear of standing so, one row a moment, to be squared and added."""
     b, L, A = stands(body, told, x), body.L, body.A
     n = told.n
@@ -217,13 +223,14 @@ def _trouble(body: Body, told: Told, x: np.ndarray, start: np.ndarray) -> np.nda
         away = told.hands - b.shoulders
         push = (told.force * away).sum(-1) / (np.linalg.norm(away, axis=-1) + 1e-9)  # how much of it goes away from the shoulder
         best = np.where(push > 0, WORKS_AT["push"], WORKS_AT["pull"])
-        out.append(FOR_WORK * np.sqrt(strong) * (far - best))
+        weighs = _over(told.force[..., 2]) / HARDEST * (_over(-away[..., 2]) / (np.linalg.norm(away, axis=-1) + 1e-9)) ** 4
+        out.append((FOR_WORK * np.sqrt(strong) + HANGS_ON * np.sqrt(weighs)) * (far - best))
         out.append(told.on * 3.0 * _over(.30 - far))
     # Legs: long enough, and one that carries doesn't stand on its last tenth.
     legs = np.linalg.norm(b.feet - b.sockets, axis=-1) / L
     behind = _over(b.sockets[..., 0] - b.feet[..., 0]) / L  # one that is behind comes up on its ball, and is so much the longer
-    room = .14 * body.sole[2] / (.15 * L) * np.minimum(behind / .4, 1.0)
-    out.append(LEG[1] * _over(legs - np.maximum(LEG[0], start) - room))
+    room = TIPS * body.sole[2] / L * np.minimum(behind / .4, 1.0)
+    out.append(LEG[1] * _over(legs - np.maximum(LEG[0], long) - room))
     out.append(2.0 * _over(.45 - legs))
     # The weight, and what the hands do, over the feet.
     stand = told.bears.max(1)
@@ -237,7 +244,8 @@ def _trouble(body: Body, told: Told, x: np.ndarray, start: np.ndarray) -> np.nda
     # What the hands do bends the back about hips and chest and pulls at the shoulders, and what of the body is over these bends it too.
     if body.has_arms:
         back = -told.force * told.on[..., None]
-        load = strong.sum(1)
+        # Against a push or a pull it stands so that nothing bends it; under a load it bows as far as the arms need that.
+        load = np.linalg.norm((told.force * told.on[..., None])[..., :2], axis=-1).sum(1) + BOWS_UNDER * np.abs(told.force[..., 2] * told.on).sum(1)
         m = WEIGHS
         up_c = (m["head"] * b.head + m["upper trunk"] * (b.chest + .45 * (b.neck - b.chest)) + .046 * (b.hands.sum(1) + b.shoulders.sum(1)) / 2) / (m["head"] + m["upper trunk"] + .092)
         up_h = b.chest + .1 * (b.neck - b.chest)
@@ -253,6 +261,9 @@ def _trouble(body: Body, told: Told, x: np.ndarray, start: np.ndarray) -> np.nda
     legs_ = (b.hips - np.concatenate([b.comes_down, 0 * b.hips[:, 2:]], 1))
     slant = np.arctan2(legs_[:, 0], np.maximum(legs_[:, 2], .2 * L))
     out.append((LINE[0] * np.sqrt(aim) * stand)[:, None] * (x[:, 4] + x[:, 7] - LINE[1] * slant)[:, None])
+    pulls = _over(-(told.force * told.on[..., None]).sum(1)[:, 0]) / HARDEST
+    out.append((BACK[2] * _over(-x[:, 7] - BACK[0]))[:, None])
+    out.append((BACK[2] * _over(-x[:, 4] - x[:, 7] - BACK[1] - .5 * pulls))[:, None])
     # Two feet that are free to step are about as far apart as one stands, and not in one place.
     may = told.steps.max(1)
     apart = b.feet[:, 0] - b.feet[:, 1]
@@ -262,23 +273,25 @@ def _trouble(body: Body, told: Told, x: np.ndarray, start: np.ndarray) -> np.nda
     return np.concatenate([o if o.ndim == 2 else o[:, None] for o in out], 1)
 
 
-def solve(body: Body, told: Told, rounds: int = 24) -> Bearing:
-    """The way to stand that is least trouble at each moment."""
+def solve(body: Body, told: Told, start: np.ndarray | None = None, rounds: int = 24) -> Bearing:
+    """The way to stand that is least trouble at each moment. `start`: from where it looks for that, unless given from where it would rather be."""
     n, k, h = told.n, len(WAYS), 1e-5
     x, free = told.wants.copy(), ~told.held
     for i in (0, 1):
         free[:, 13 + 2 * i:15 + 2 * i] &= (told.steps[:, i] > 0)[:, None]
     if not body.has_arms:
         free[:, 9:13] = False
+    if start is not None:
+        x = np.where(free, start, x)
     ways = np.flatnonzero(free.any(0))
     # As long as its legs are at rest they may be: many are drawn quite straight.
-    start = np.broadcast_to(np.minimum(np.linalg.norm(body.ankles - body.sockets, axis=-1) / body.L * .985, .985), (n, 2))
+    long = np.broadcast_to(np.minimum(np.linalg.norm(body.ankles - body.sockets, axis=-1) / body.L * .985, .985), (n, 2))
     each = told.rows(np.tile(np.arange(n), len(ways) + 1))
-    starts = np.tile(start, (len(ways) + 1, 1))
+    longs = np.tile(long, (len(ways) + 1, 1))
     by = np.concatenate([np.zeros((1, k)), h * np.eye(k)[ways]])[:, None]
 
     def slopes(x) -> tuple:
-        rows = _trouble(body, each, (x[None] + by).reshape(-1, k), starts).reshape(len(ways) + 1, n, -1)
+        rows = _trouble(body, each, (x[None] + by).reshape(-1, k), longs).reshape(len(ways) + 1, n, -1)
         return rows[0], np.moveaxis(rows[1:] - rows[:1], 0, 2) / h * free[:, None, ways]
 
     cost, damp = None, np.full(n, 1e-2)

@@ -16,6 +16,7 @@ import numpy as np
 from palladion import expr as X
 
 from . import breath, gaze
+from .forces import ANSWERS, FORCES, MUCH, works
 from .places import AT_ONCE, GROUND, STEP, Round, is_amount, is_place, shared, stepping, through
 from .places import told as _place
 from .setting_out import BY_HOW_FAR, takes
@@ -55,6 +56,7 @@ class Controls:
         self.stances: dict[str, dict] = {}  # how a figure stands in the drawings it has besides its first ones (`stances`): the controls that have it stand so
         self.view: float | None = None  # from which side a figure is seen as it was drawn first, of one that turns
         self.turned: dict[str, str] = {}  # and what of it a pose may turn by itself: "chest turn" and the joint that is of
+        self.answers = 0.0  # how much the body does by itself for its hands and feet where no pose says it (`answering`)
         self.left: tuple[str, ...] = ()  # parts whose drawing follows from how the figure stands, where no pose says one
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
@@ -123,6 +125,9 @@ class Controls:
             if name == breath.BREATH and self._has_breath:
                 out.update(breath.told(v, number))
                 continue
+            if name == ANSWERS and name not in self.skeleton.rest and name not in self.skeleton.chains:
+                out[MUCH] = number(name, v)
+                continue
             if name == TURN and self.view is not None or name in self.turned:
                 out[self.turned.get(name, TURN), "view"] = number(name, v)
                 continue
@@ -140,6 +145,11 @@ class Controls:
             if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in HELD):
                 out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}))
                 v = {k: x for k, x in v.items() if k not in HELD}
+                if not v:
+                    continue
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in FORCES):
+                v = dict(v)
+                out.update(works(name, v, self.skeleton, number))
                 if not v:
                     continue
             if name in self.curls and isinstance(v, _Mapping):
@@ -380,6 +390,8 @@ class Controls:
         name, what = control
         if name == breath.BREATH and self._has_breath:
             return breath.REST.get(what, 0.0)
+        if name == ANSWERS:
+            return self.answers if what == "much" else 0.0
         if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "round", "curl"):
             return Reach.soft if what == "soft" else 0.0
         if isinstance(what, str):
@@ -416,8 +428,9 @@ class Pose(_Mapping):
         """What `other` says, and this where it says nothing. `other` may be a plain dict, as `pose` takes it."""
         other = other if isinstance(other, Pose) else self.of.pose(other, self.figure)
         self._same(other)
-        placed = {c[0] for c in other._says if c[1] == "reach" or c == gaze.AT}  # where a hand is and what the eyes are on is said as a whole
-        return Pose({**{c: v for c, v in self._says.items() if not (c[0] in placed and (c[0] == gaze.GAZE or is_place(c[1])))}, **other._says}, self.of, self.figure)
+        placed = {c[0] for c in other._says if c[1] == "reach" or c == gaze.AT}  # where a hand is, how hard it works there and what the eyes are on is said as a whole
+        whole = lambda c: c[0] in placed and (c[0] == gaze.GAZE or is_place(c[1])) or c[0] == ANSWERS and c[1][0] in placed  # noqa: E731
+        return Pose({**{c: v for c, v in self._says.items() if not whole(c)}, **other._says}, self.of, self.figure)
 
     def __ror__(self, other) -> "Pose":
         """A plain dict first, `{"right hand": {"at": cup}} | girl.pose("sit")`: what this says, and that where this says nothing."""
@@ -432,7 +445,7 @@ class Pose(_Mapping):
         keep: set = set()
         for n in names:
             keep |= set(self.of.named(n))
-        return Pose({c: v for c, v in self._says.items() if c[0] in keep or c in keep}, self.of, self.figure)
+        return Pose({c: v for c, v in self._says.items() if c[0] in keep or c in keep or c[0] == ANSWERS and c[1][0] in keep}, self.of, self.figure)
 
     def mirrored(self) -> "Pose":
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
@@ -448,6 +461,9 @@ class Pose(_Mapping):
             return Pose(mirror(self._says), self.of, self.figure)
         out = {}
         for (name, what), v in self._says.items():
+            if name == ANSWERS and what != "much":
+                out[name, (swapped(what[0], "turn"), what[1])] = -v if what[1] == "works x" and not self.of.skeleton.profile else v
+                continue
             to = swapped(name, what)
             if isinstance(what, tuple) and (is_place(what) or name == gaze.GAZE) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
