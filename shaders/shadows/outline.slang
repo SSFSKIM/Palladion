@@ -629,6 +629,24 @@ bool drawnIn(uint2 tile, uint apart) {
     return false;
 }
 
+// Past the last tile of the edges a surface keeps what the rays say, where an outline may still be a little off: so towards such a tile
+// it gives way to them, or its light would end in a step at the tile's border.
+static const float kGivesWay = 4.0;  // pixels
+float drawnOn(uint2 id) {
+    const int2 tile = int2(id / 8u), last = int2(tilesOf()) - 1;
+    const float2 at = float2(id & 7u) + .5;
+    float least = 1e9;
+    [ForceUnroll] for (int y = -1; y <= 1; ++y)
+        [ForceUnroll] for (int x = -1; x <= 1; ++x) {
+            if (x == 0 && y == 0) continue;
+            const int2 q = tile + int2(x, y);
+            if (any(q < 0) || any(q > last) || (g.tiles[nearAt(uint2(q))] & kIsEdge) != 0u) continue;
+            const float2 to = float2(x < 0 ? at.x : x > 0 ? 8.0 - at.x : 0.0, y < 0 ? at.y : y > 0 ? 8.0 - at.y : 0.0);
+            least = min(least, dot(to, to));
+        }
+    return saturate(sqrt(least) / kGivesWay);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
@@ -650,7 +668,7 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             const About about = aboutPixel(p, planeOf(id, key, side, part), of);
             const Within inside = within(s);
             const float2 at = float2(p) + s.place;
-            kept = kDrawnBy;
+            kept = drawnOn(id) < 1.0 ? 0u : kDrawnBy;
             for (uint j = 0; j < f->lamps; ++j) {
                 const uint first = g.own[toldAt(id, j, 0u)];
                 if ((first & 3u) == kAway) continue;
@@ -826,6 +844,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     ShadowFrame* f = g.frame;
     const Pixel x = pixelAt(p);
     const float3 width = lessWidth(p);
+    const float on = drawnOn(id);
     for (uint n = 0; n < x.count; ++n) {
         const Surface s = surfaceIn(x, p, n);
         if (!s.lit) continue;
@@ -841,7 +860,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             const Seen o = seenFrom(about, j, float2(p) + s.place);
             if (!(o.trust > 0.0) || !everFaces(f, j, spot)) continue;
             if (!gathered) less = gatherLess<true>(p, m, width * along[1] / side.y, false, known), gathered = true;
-            result[j] = lerp(result[j], saturate(partBy(o, castLamp(f, kMoments / 2u, j), spot) + less[j]), saturate(o.trust));
+            result[j] = lerp(result[j], saturate(partBy(o, castLamp(f, kMoments / 2u, j), spot) + less[j]), saturate(o.trust) * on);
         }
         keepLight(p, s.index, packLight(result, kept >> 30));
     }

@@ -104,9 +104,9 @@ uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint tileList(uint which) { return kTileHead + which * tilesOf().x * tilesOf().y; }
-// From csEdges on, of each tile whether it is in kNear, as the uppermost bit, and the width of each lamp's edges there, as packWidth.
+// From csEdges on, of each tile whether it is in kNear, as the uppermost bit, whether in kEdge, as the next, and the width of each lamp's edges there, as packWidth.
 uint nearAt(uint2 tile) { return tileList(6u) + tile.y * tilesOf().x + tile.x; }
-static const uint kIsNear = 1u << 31;
+static const uint kIsNear = 1u << 31, kIsEdge = 1u << 30;
 
 // Three shares in ten bits each. In the upper two, what csOwn leaves: 0 a surface that shares; else it has asked some lamps
 // for itself (`width` says which), and of those 1 shares on along its row, 2 along its column, 3 with nobody.
@@ -620,7 +620,7 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
     const uint apart = near ? claims(id.xy, pixels, !differs) : 0u;
     if (here) list(kEdge, id.xy, apart);
     if (near) list(kNear, id.xy, apart);
-    g.tiles[nearAt(id.xy)] = (near ? kIsNear : 0u) | packWidth(widths);
+    g.tiles[nearAt(id.xy)] = (near ? kIsNear : 0u) | (here ? kIsEdge : 0u) | packWidth(widths);
 }
 static const int kFarTiles = 5;
 static const float kFarWidth = 40.0;  // pixels of an edge's width for each tile past it
