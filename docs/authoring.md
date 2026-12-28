@@ -967,7 +967,7 @@ P.run(scene)
 ```
 
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It [turns into another drawing](#one-drawing-into-another) with `P.Transform`.
-- `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel of the picture is in the scene.
+- `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel is in the scene, counted in the whole sheet as those of `crop` are.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many. A frame of 1080p shows 135 pixels a unit, of 4K 270; what is finer isn't seen, and takes time to read. What is empty about a painting costs nothing.
 - `arm.copy().fade_to("#3b2145", .4)` is the picture four tenths of the way to a colour, what is empty staying so: an arm or a leg on the far side. It has no pixels of its own.
 
@@ -1128,7 +1128,7 @@ P.run(scene)
 - **The drawing is a file beside the picture**, `fox-painted.png.trace.svg`. Open it in a drawing program to put a point right or name a part: an edited file is used as it is and never written over. Remove it to trace anew. `svg=False` writes none; two tracings of one picture need a file each, `svg="fox-coarse.svg"`.
 - `colors=8`, or a list of colours, where there come out too many or too few. `lines=False` for flat art whose thin shapes came out as strokes, `lines=True` for the other way. `tolerance=1.5` (pixels a curve may be off) for fewer points. `ground="white"` takes the paper away, or use a picture with a transparent ground.
 - `parts={"arm": (x, y, width, height)}` puts what lies in a box of pixels into a layer `fox["arm"]`. With `labels="fox-parts.png"`, a flat colour for each part over the same picture, `parts={"arm": "#ff0000"}` follows its shape.
-- One drawing of a sheet of several: `P.trace("heads.png", crop=(x, y, width, height))`. With crops of one size the drawings stay in register; SVG files drawn on pages of one size do with `P.SVGMobject(file, height=5, page=True)`.
+- One drawing of a sheet of several: `P.trace("heads.png", crop=(x, y, width, height))`. The boxes of `parts=` and `at_pixel` go on counting in the pixels of the whole sheet. With crops of one size the drawings stay in register; SVG files drawn on pages of one size do with `P.SVGMobject(file, height=5, page=True)`.
 
 ## Shapes from shapes
 
@@ -1488,7 +1488,7 @@ boy = P.Rig(joints={"shoulder": shoulder, "elbow": elbow, "hand": hand}, chains=
 boy.add(arm, on="arm")                                             # the painting bends with the arm
 ```
 
-- A painted part, `P.ImageMobject`, bends by what is painted of it: leave what is round it empty. The far arm and leg are the near ones once more, `arm.copy().fade_to("#3b2145", .4)`, before they join the figure, and so of a shape that is painted with an `ImagePaint`. A drawing, `P.trace("boy.png", crop=..., ground="white")` or `P.SVGMobject`, bends path by path, can be lit (`boy.set_light(lamp)`) and follows a theme. The same rig takes either, or both.
+- A painted part, `P.ImageMobject`, bends by what is painted of it: leave what is round it empty. The far arm and leg are the near ones once more, `arm.copy().fade_to("#3b2145", .4)`, before they join the figure, and so of a shape that is painted with an `ImagePaint`. A drawing, `P.trace("boy.png", crop=..., ground="white")` or `P.SVGMobject`, bends path by path, can be lit (`boy.set_light(lamp)`) and follows a theme; one shape of it, `boy.add(art["red-1"], on="arm")`, or those of a `select`, come out of it onto the figure and stay where they are seen. The same rig takes either, or both.
 - Type the joints straight where the drawing is straight. A drawn or painted limb whose joint is called elbow or knee bends there as one does, within its own thickness, with a point outside and the two halves touching inside. A `P.Limb` and any other chain, a tail, a sash, go round as a hose does; `round=.3` on a part makes it so for a sleeve. `boy["elbow"].bend = -1` says to which side the elbow goes as the hand reaches: right of the way from shoulder to hand, 1 left of it.
 - Where a limb goes under another part, draw it on under there: the end of a thigh is seen when the leg swings. In an armhole paint the bare shoulder, not the dark of an empty sleeve: some of it is seen beside the arm.
 - **A figure drawn three-quarters that walks to a side** has its shoulders and its hips apart: say `profile="right"`, by which it walks as one seen from the side, type the joints of both sides, `{"right shoulder": (-.5, 2.4), "left shoulder": (.6, 2.4), ...}`, and the chains without a side, `chains={"arm": "chest shoulder elbow hand"}, sides=("arm",)`.
@@ -2288,6 +2288,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
 | go through values at given seconds or words | `P.stops({0: 3, 5: 90, 8: 80})`: [above](#values-that-change) |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
+| something from one time to another | `t = P.time()`, `P.where((t > 1) & (t < 2), a, b)`: `&` is both, `\|` either, `~` not. Each comparison in its brackets, for `&` binds more than `<` |
 | let one colour mean one number all through | `heat = P.ColorScale("inferno", (0, 40))`, then `heat(x.value)`, `heat(r.warmth)` in a copy, `palette=heat` on a surface; its key is `P.ColorBar(heat, "warmth", unit="°C", within=page.area("key"))`, lying with `direction=P.RIGHT`. `heat.animate.set(range=(0, 60))` moves them all. Names: `P.ColorScale({"ill": P.RED, "well": P.BLUE})` |
 | give light its true colour | `P.color_of(temperature=1900)` in kelvin, `wavelength=532` in nanometres, or of a `spectrum=`: for a lamp, an `emission=` or a shape |
 | let chance decide in a formula | `X.random(4, r.number)`, from 0 to 1, the same whenever it is asked |

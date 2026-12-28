@@ -47,7 +47,7 @@ from .landing import Hung, Lands
 from .landing import writes as steps_of
 from .loose import Stage, bone
 from .paces import Legs
-from .parts import AT, Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
+from .parts import AT, Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called, taken_out
 from .passing import Joined, Mixture
 from .places import is_place, is_rest
 from .points import Joint, Mark
@@ -367,6 +367,8 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
                     self._unknown(n)
         elif on not in self._places and on not in self.skeleton.chains and self._through(on) is None:
             self._unknown(on)
+        for m in parts:
+            self._takes(m)
         given = parts
         if self._views is not None:
             self._makes_its_other_half()
@@ -406,6 +408,16 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
         if name is not None:
             self._drawn[name] = parts[0]
         return self
+
+    def _takes(self, part: Mobject) -> None:
+        """One shape of a picture, a tracing's, comes out of that, and so does each that a group holds. Of what the figure has already each stays where it lies."""
+        if self._within(part) is not None:
+            return
+        if part.node is not None:
+            taken_out(part)
+            return
+        for m in list(part._submobjects):
+            self._takes(m)
 
     def _within(self, part: Mobject) -> Mobject | None:
         """What holds a part that the figure has already, in a picture it was made of."""

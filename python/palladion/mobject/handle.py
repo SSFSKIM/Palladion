@@ -541,7 +541,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
     def family_members_with_points(self) -> list:
         its = None if at_line.plain_reads.HOOK[0] is None else at_line.family_asked(self)
-        return [m for m in (self.get_family() if its is None else its) if m._has_own_points()]
+        return [m for m in (self.get_family() if its is None else its) if not m._holds_points() and m._has_own_points()]
+
+    def _holds_points(self) -> bool:
+        """Whether what points it has are those of its members, which a family lists beside it."""
+        return False
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> Mobject:
         if submob_func is None:

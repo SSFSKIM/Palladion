@@ -50,7 +50,7 @@ from .form import Alike, Form, Turn, leaning
 from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
 from .neck import ALONG, BENDS, LATE, Stand, UnderJaw
-from .parts import Bent, bend, bent_by, map_of, outline_of, outlines
+from .parts import Bent, bend, bent_by, map_of, outline_of, outlines, taken_out
 from .places import Follow
 from .points import Place
 from .pose import FELT, Controls, follows
@@ -399,7 +399,7 @@ class Acting(Feels, Sees):
         self._assert_valid_submobjects([body])
         if odd := next((h for h in body.get_family() if isinstance(h, Posed)), None):
             raise ValueError(f"body: {odd!r} moves by itself, so the head is put on it, `rig.add(head, on=\"head\")`, and has no other body")
-        _taken_out(body)
+        taken_out(body)
         for h in outlines(body):  # once, and the copies have it from that
             outline_of(h)
         copies = [body, *(body.copy() for _ in under[1:])]
@@ -614,8 +614,8 @@ class Face(Acting):
         super().__init__(key=key, **layer)
         for what in ("eyes", "brows"):
             for m in given.values() if isinstance(given := self._given[what], Mapping) else ():
-                _taken_out(m)
-        _taken_out(mouth)
+                taken_out(m)
+        taken_out(mouth)
         self._given = None
         self._behind, self._under, self._skin, self._drawn_on, self._front = (_plain() for _ in range(5))
         super().add(self._behind, self._under, self._skin, self._drawn_on, self._front)
@@ -656,7 +656,7 @@ class Face(Acting):
         """Lays the drawings of a feature on the head: which of them is seen, held for all of a frame, and what that comes to."""
         shown, comes = self._own(Pair()), self._own(ValueTracker(0.0))
         for i, d in enumerate(them.values()):
-            _taken_out(d)
+            taken_out(d)
             one = One(d)
             one.visible = X.eq(held(shown, comes), float(i))
             self._drawn_on.add(one)
@@ -766,7 +766,7 @@ class Face(Acting):
         self._let_go()
         inside = lining(parts, [self._skin], float(self.form.radii[0]) * math.sqrt(abs(np.linalg.det(M))), lambda p: self._is_head((p - t) @ np.linalg.inv(M).T)) if lined else None
         for m in parts:
-            _taken_out(m, but=self)
+            taken_out(m, but=self)
         if self._stand is not None and self._body is None and over == 1 and loose is None:
             self._stands_wider(parts)
         (self._behind if behind else self._skin if over == 1 and loose is None else self._front).add(*parts)
@@ -1400,17 +1400,6 @@ def _ink(ink, eyes) -> Ink:
             if filled[0]:
                 said = {"white": _painted(paths[0], "fill_color")} | said
     return replace(out, **{k: v if isinstance(v, (int, float, Paint)) or v is None else tuple(_one_color("ink", v))[:3] for k, v in said.items()})
-
-
-def _taken_out(m, but: Mobject | None = None) -> None:
-    """Takes a part out of the picture it is in."""
-    if not isinstance(m, Mobject):
-        return
-    top = owner_of(m) if m.node is not None else None
-    if top is None or top is but:
-        return
-    if (holder := next((h for h in top.get_family() if any(q is m for q in h._submobjects)), None)) is not None:
-        holder.remove(m)
 
 
 __all__ = ["Face"]

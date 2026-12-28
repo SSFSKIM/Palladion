@@ -193,6 +193,15 @@ class Bent:
         return np.c_[out, np.zeros(len(out))]
 
 
+def taken_out(m, but: Mobject | None = None) -> None:
+    """Takes a part out of the picture it is in, unless that is `but`: it stays where it is seen."""
+    top = owner_of(m) if isinstance(m, Mobject) and m.node is not None else None
+    if top is None or top is but:
+        return
+    if (holder := next((h for h in top.get_family() if any(q is m for q in h._submobjects)), None)) is not None:
+        holder.remove(m)
+
+
 def outlines(part: Mobject) -> list[VMobject]:
     """The paths of a part, back to front, each a plain outline or something refused in `bend`."""
     return [h for h in part.get_family() if h.node is not None and h._has_own_points() and not h._owns_members()]

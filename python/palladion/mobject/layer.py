@@ -102,6 +102,9 @@ class Layer(OwnTimeMixin, Owner):
         finally:
             del self._filling
 
+    def _holds_points(self) -> bool:
+        return bool(self._submobjects)
+
     def _made(self, key) -> GroupNode:
         node = GroupNode(key=key, type_name="Layer")
         node.isolate = True
