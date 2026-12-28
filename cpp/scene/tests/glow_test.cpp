@@ -138,8 +138,8 @@ TEST(GlowBodies, MoreThanThereIsRoomForIsInLargerCells) {
 TEST(GlowBodies, MoreCopiesThanCellsShareThem) {
   Stage s;
   const U many = 20000, table = s.table(many);
-  std::vector<double> place;
-  for (U k = 0; k < many; ++k) place.insert(place.end(), {double(k % 200) * 2, double(k / 200) * 2, 0});
+  std::vector<float> place;
+  for (U k = 0; k < many; ++k) place.insert(place.end(), {float(k % 200) * 2, float(k / 200) * 2, 0.f});
   s.constants(table, "place", S::ColumnKind::Place, 3, place);
   S::CopiesT c;
   c.table = table, c.place = 0;
