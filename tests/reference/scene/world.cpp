@@ -329,7 +329,7 @@ Trees::Trees(std::span<const World> instants) {
   for (const World& w : instants)
     for (const Body& b : w.bodies) {
       check(b);
-      if (b.clear && !b.clear->thin && looked.insert(b.shape.get()).second && !closed(*b.shape)) throw std::runtime_error(b.name + ": a clear body with an open edge, and not thin");
+      if (b.clear && !b.clear->thin && !b.shape->triangles.empty() && looked.insert(b.shape.get()).second && !closed(*b.shape)) throw std::runtime_error(b.name + ": a clear body with an open edge, and not thin");
       const auto it = seen.try_emplace(b.node, Seen{&b, 0, true}).first;
       ++it->second.times;
       if (!b.cut_by.empty() || b.clear || !(it->second.first->shape == b.shape && it->second.first->place == b.place)) it->second.same = false;
@@ -551,7 +551,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
     }
     Glass g{.mover = std::move(m), .index = body.clear->index, .alpha = std::pow(std::clamp(body.roughness, 0.0, 1.0), 2), .sheet = body.clear->thin, .opacity = std::clamp(body.opacity, 0.0, 1.0)};
     const double much = std::fabs(body.place.determinant()), grown = std::cbrt(much);
-    if (!(g.opacity > 0) || (!g.sheet && !(much > 0))) continue;  // it isn't there, or holds nothing
+    if (!(g.opacity > 0) || body.shape->triangles.empty() || (!g.sheet && !(much > 0))) continue;  // it isn't there, or holds nothing
     if (g.opacity < 1) g.fades = fading++;
     if (fading > 16) throw std::runtime_error("more than 16 clear bodies that fade at once");
     const Vec color = lit_in(world_.primaries, held(body.color));
@@ -564,8 +564,10 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
     }
     glasses_.push_back(std::move(g));
   }
-  // The later in the scene before others as small.
+  // What flows gives way to all others. The later in the scene before others as small.
   std::stable_sort(glasses_.begin(), glasses_.end(), [&](const Glass& a, const Glass& b) {
+    const auto flows = [&](const Glass& g) { return world_.bodies[g.mover.body].clear->flows; };
+    if (flows(a) != flows(b)) return flows(b);
     return std::fabs(a.size - b.size) > 1e-9 * std::max(a.size, b.size) ? a.size < b.size : world_.bodies[a.mover.body].order() > world_.bodies[b.mover.body].order();
   });
   // Those that bound a body together are one, under the first of them where that is drawn.

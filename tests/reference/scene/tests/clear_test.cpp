@@ -224,6 +224,13 @@ TEST(ExactClear, APane) {
     const double rest = std::pow(0.5, 0.75);
     expect(seen(Stage(w), 1 << 16), {lets(rest * 0.5), lets(0.25), lets(rest)}, "with another in it");
   }
+  // One that flows gives way to one that doesn't, however small it is, and is seen where it is alone. Of two that flow the smaller rules.
+  for (const bool both : {false, true}) {
+    w.bodies = {clear_of(box_of("large", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5, 0, {0.5, 1, 0.5}, 0.2), clear_of(box_of("small", {-5, -5, 0}, {5, 5, 0.15}), 1.5, 0, {0.5, 0.25, 1}, 0.05)};
+    w.bodies[1].clear->flows = true, w.bodies[0].clear->flows = both;
+    if (both) expect(seen(Stage(w), 1 << 16), {lets(std::pow(0.5, 0.5) * 0.125), lets(1.0 / 64), lets(std::pow(0.5, 0.5))}, "both flow");
+    else expect(seen(Stage(w), 1 << 16), {lets(0.25), lets(0.25), lets(0.5)}, "one that flows");
+  }
   // One that fades in.
   w.bodies = {clear_of(box_of("pane", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5)}, w.bodies[0].opacity = 0.25;
   expect(seen(Stage(w), 1 << 16), kOne * (0.75 + 0.25 * 0.92308), "that fades in");
