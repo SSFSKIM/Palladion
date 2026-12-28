@@ -122,6 +122,16 @@ What made it faster, all of it together 1.5 times late in the film (9 pictures i
 
 **Drops that fly alone** were all of one size, which reads as beads. Each is given a number as it comes free, and is drawn between .55 and 1.43 of the mean radius by it.
 
+## What floats, and what comes out of a tap, 2026-12-28
+
+On the processor's driver, cells of 1 cm:
+
+- *A block of half its weight* in a can 24 cm wide, let go a millimetre high, bobs by 1.3 mm about 12.00 cm, where the surface is, and doesn't lean. From 6 mm high it is still bobbing by 4 after a second: in a can its waves come back.
+- *A ball a tenth as heavy as water* goes up at 13.2 m/s², where a wide sea would let it at 14.7 (.9 g over .1 + .5) and a solver that doesn't know that the water must give way at 87. A can of four times its width holds it back a little more than a sea.
+- *A ball of glass* lies on the bottom, 25.0 mm for a radius of 25. Stopped after every few pieces and gone on with, all are the same bytes.
+
+**A sheet thinner than a cell took in all that came.** A tap of 1 cm radius runs into a tub 18 cm wide, half a litre in half a second: at the end .003 litres were drawn, with all its particles in a layer 2 mm thick on the floor. A stream that lands spreads thinner than a cell; no cell's middle lies in such a sheet, so no cell of it was liquid, nothing was solved there, and what came to it had no reason to rise. What a pool lacks is given at its surface, and it had none in sight. So a cell is liquid by its particles too: with a quarter more in it than goes into what walls leave of it. Then .529 litres are drawn of .503. The same must have thinned every puddle on a flat floor.
+
 ## Next
 
 1. Cells of 2.5 and 1.25 mm on a card; the coils of honey against their known width.
