@@ -381,7 +381,6 @@ class Motion {
       for (std::size_t p = 0; p < count; ++p) {
         const std::size_t own = p * each + each / 2;
         const double from = double(p * each), to = double(from + double(each));
-        const auto [first, m] = around(t, own, (from + to) / 2);
         const auto told = [&](const std::vector<std::vector<V>>& of, std::size_t i, double time) {
           const auto [f, c] = around(t, own, time);
           const auto w = weights(f, c, time);
@@ -415,13 +414,19 @@ class Motion {
           }
         }
       }
-      for (std::size_t k = 1; k < n; ++k)  // what fades does so with the place at first
-        for (std::size_t c = 0; c < 5; ++c) {
-          const auto of = [&](std::size_t s) { return c < 4 ? t.at[s]->color[c] : t.at[s]->opacity * t.at[s]->brightness; };
-          const double at = double(of(0)) + (double(of(n - 1)) - double(of(0))) * double(k) / double(n - 1);
-          if (std::fabs(at - double(of(k))) > 1. / 512) return false;
-        }
+      for (std::size_t c = 0; c < 5; ++c)
+        if (!held(count, [&](std::size_t k) { return double(c < 4 ? t.at[k]->color[c] : t.at[k]->opacity * t.at[k]->brightness); })) return false;
     }
+    for (std::size_t g = 0; g < steps_[0]->groups.size(); ++g)
+      if (!held(count, [&](std::size_t k) { return double(steps_[k]->groups[g].opacity); })) return false;
+    return true;
+  }
+  /// Whether a colour or an opacity is as good as held in each part: who draws one takes it as in the part's middle.
+  template <class F>
+  bool held(std::size_t count, const F& of) const {
+    const std::size_t each = steps_.size() / count;
+    for (std::size_t k = 0; k < steps_.size(); ++k)
+      if (std::fabs(of(k) - of(k / each * each)) > 1. / 256) return false;
     return true;
   }
 
