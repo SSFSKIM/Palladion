@@ -33,11 +33,6 @@
 // What a ray meets is lit as the view has it where the node is given that and the view shows the place, and by rays of its own
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
 #define VIEW_AROUND
-#ifdef SENDS_ONLY
-#define STUDY(k) ((g.frame->pools >> k & 1u) != 0u)
-#else
-#define STUDY(k) false
-#endif
 #include "scene_types.slang"
 #include "common/palladion/even_numbers.slang"
 #include "half16.slang"
@@ -594,18 +589,10 @@ float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, 
     return open / float(n);
 }
 
-// STUDY: a narrow lobe met on a wide way, no narrower than this, giving as much as its own.
-float leastWidth() { return STUDY(8) ? STUDY(9) ? .15 : .25 : STUDY(9) ? .4 : 0.0; }
-float3 gainOf(Lobe own, Lobe wide) { return leastWidth() > 0.0 ? own.reflected * own.bounces / max(wide.reflected * wide.bounces, 1e-6) : 1.0; }
-
-// All that a thing sends on of an even light, by the way that it is seen: its matte part and what it mirrors.
-float3 sendsOnBy(Lobe lobe) { return clamp(lobe.matte + lobe.reflected * lobe.bounces, 0.0, 1.0); }
-// What the lamps send on by a thing past the first, of one of them, drawn by how much it would give. What it mirrors of them counts as
-// if it were matte too: left out, each bounce would lose it, and a white room lit by many grows darker by all of them.
+// What the lamps send on by a matte thing, of one of them, drawn by how much it would give.
 float3 lampsBy(Met m, uint draw, uint moment, inout Numbers u) {
     const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, draw) : uint2(~0u);
-    Lobe lobe = lobeOf(m.s);
-    if (STUDY(5)) lobe.matte = sendsOnBy(lobe);
+    const Lobe lobe = lobeOf(m.s);
     const float of = u.next().x;
     float sum = 0.0;
     uint which = ~0u;
@@ -614,15 +601,7 @@ float3 lampsBy(Met m, uint draw, uint moment, inout Numbers u) {
         if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(m.s, lobe, lamps()[k]);
         if (one.cosine <= 0.0) continue;
-        float3 all = one.diffusePart();
-        if (STUDY(6)) {  // as it is seen from there
-            Scattering dull = m.s;
-            dull.width = max(dull.width, leastWidth());
-            const Lobe own = lobeOf(m.s), wide = lobeOf(dull);
-            LampLight o = lampLight<kLitLamps>(dull, wide, lamps()[k]);
-            o.mirrored *= gainOf(own, wide);
-            all = o.total();
-        }
+        const float3 all = one.diffusePart();
         const float weighs = dot(all, float3(1));
         if (weighs <= 0.0) continue;
         sum += weighs;
@@ -643,12 +622,11 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     facing += c.fill.rgb;
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
-    const bool whole = STUDY(1);  // every way to its end, nothing of what is measured
-    float past = whole ? 0.0 : met.fill * min(met.far / g.frame->reach, 1.0);
+    float past = met.fill * min(met.far / g.frame->reach, 1.0);
     float3 comes = skyAlong(c, to) * met.through + facing * past, sends = met.before, at = m.from, along = to;
-    for (uint k = step; k < (whole ? 24u : 4u) && met.far < (whole ? 1e6 : g.frame->reach); ++k) {
+    for (uint k = step; k < 4u && met.far < g.frame->reach; ++k) {
         const Met next = metAt(met, at, along, met.far * .3);
-        const float3 of = STUDY(5) ? sendsOnBy(lobeOf(next.s)) : min(next.s.diffuse + next.s.f0, 1.0);
+        const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
         const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
         // Of itself, and by its lamps: what is measured says that of what stands further off alone.
         if (left > 0.0) comes += sends * left * (next.s.emitted * thrown(met.draw, 1.0) + lampsBy(next, met.draw, moment, u));
@@ -658,13 +636,15 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
         const float s = sqrt(b.x), angle = 6.28318531 * b.y;
         at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
         met = hitOf(at, along, moment, .3);
-        past = whole ? 0.0 : met.fill * min(met.far / g.frame->reach, 1.0);
+        past = met.fill * min(met.far / g.frame->reach, 1.0);
         comes += sends * (skyAlong(c, along) * met.through + facing * past);
     }
     return comes;
 }
 
+#ifdef SENDS_ONLY
 #include "leaving.slang"
+#endif
 
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
 // as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
@@ -698,16 +678,14 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 light += part * m.s.emitted * thrown(h.draw, width);
                 Surface shown;
                 int2 p;
-                const bool inView = !STUDY(0) && (table()->has & 4u) != 0u && shownAt(m, shown, p);
+                const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
                 // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
                 // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
                 Scattering dull = m.s;
                 const float by = forks > 1u ? 2.0 : 1.0;  // the few that are asked for from a thing on lie wide apart
                 const float turns = 2.0 * h.far * width * m.bent * g.frame->bent * by;
                 dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * by * width * width + turns * turns), 1.0);
-                dull.width = max(dull.width, leastWidth());
                 Lobe wider = lobeOf(dull);
-                const float3 gain = gainOf(lobe, wider);
                 shapeLobe(wider, dull, lobes());
                 // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray, or each by several.
                 const float2 of = u.next();
@@ -728,9 +706,8 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                         asked = which, gives = kept * sum;
                     } else {
                         if (!hasLamp(mine, k)) continue;
-                        LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
+                        const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
                         if (one.cosine <= 0.0) continue;
-                        one.mirrored *= gain;
                         const float3 all = one.total();
                         const float weighs = dot(all, float3(1));
                         if (weighs <= 0.0) continue;

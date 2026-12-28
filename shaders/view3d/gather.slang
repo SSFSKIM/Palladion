@@ -1,7 +1,6 @@
 //! targets spirv
-// The light that comes to a view's places other than from their lamps (arrived.slang), by a few rays each that go out to the nearest
-// thing on their way: what that sends, lit as the view has it where the view shows it and by rays of its own elsewhere, all that comes
-// to it from further things as the build has measured it (sentOn); and past all things the sky. Two passes:
+// The light that comes to a view's places other than from their lamps (arrived.slang), by some rays each that go out to the nearest
+// thing on their way: what leaves that towards the place (leaving.slang); and past all things the sky. Two passes:
 //
 //   csGather  a place in each cell of n x n pixels sends its rays: some by the cosine, some along its own lobe. Each counts for both by
 //             how likely the two together were to take it, so that the matte part has the lobe's too and a bright spot in one is no dot.
@@ -10,7 +9,8 @@
 // Of a view whose light is known at most places from elsewhere (engine.arrived_kept) the first asks the others alone, by a list, and the
 // second leaves the known ones as they are: these too lend theirs.
 //
-// nearBy is all of the first for one place, whoever asks: it knows a place, how many rays, and the numbers that they begin at.
+// nearBy is all of the first for one place, whoever asks: it knows a place, how many rays, and the numbers that they begin at. One who
+// asks for a place's rays in parts calls `bring` for each of them and arrivedOf at the end.
 #define SENDS_ONLY
 #include "mirror.slang"
 #include "arrived_join.slang"
@@ -43,13 +43,17 @@ Asker askerOf(uint2 p, Surface f) {
     return o;
 }
 
-// What `count` rays of a place find. `first`: the number of its first one in a row in which 2^k of them from a multiple of that on lie evenly;
-// `seed`: which row.
-Arrived nearBy(Asker v, uint count, uint first, uint seed) {
+// What a place's rays have brought, in sums, so that they may be asked in several goes.
+struct Brought {
+    float3 matte, gloss, way[kArrivedWays];
+    float ways, mirrors, close, all[kArrivedWays];  // what each of these is to be divided by; and `close` over `ways`: one over how far off things stand
+};
+Brought noneBrought() { return (Brought)0; }
+// `count` more rays of the `total` that a place will have. `first`: the number of the first of these in a row in which 2^k of them from
+// a multiple of that on lie evenly; `seed`: which row. The same place, numbers and total are the same rays, whichever view or frame asks.
+void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint total) {
     const GlintLight c = *(GlintLight*)sky(), seen = glinting();
-    float3 matte = 0.0, gloss = 0.0, way[kArrivedWays];
-    float ways = 0.0, mirrors = 0.0, close = 0.0, all[kArrivedWays];
-    for (uint k = 0u; k < kArrivedWays; ++k) way[k] = 0.0, all[k] = 0.0;
+    const float least = leastFor(total);
     for (uint i = 0u; i < count; ++i) {
         Numbers u = { first + i, seed, 0u };
         const uint moment = v.moment != 0u ? v.moment : momentOf((first + i) * 5u);
@@ -68,26 +72,32 @@ Arrived nearBy(Asker v, uint count, uint first, uint seed) {
         }
         const float cosine = max(dot(to, v.s.normal), 0.0) / 3.14159265, by = 1.0 / max((1.0 - v.lobed) * max(cosine, .01) + v.lobed * density, 1e-6);
         const float3 from = v.from.start(place);
-        const float wide = lobed ? v.s.width : .5;
-        const Hit h = hitOf(from, to, moment, wide);
-        float3 sent = c.fill.rgb * h.fill, tint;
-        if (h.far < 1e6) sent += STUDY(10) ? leaving(h, from, to, lobed ? v.s.width : 1.0, leastFor(count), moment, u) : sentBy(h, from, to, wide, 1.0, moment, u, tint);
+        const Hit h = hitOf(from, to, moment, lobed ? v.s.width : .5);
+        float3 sent = c.fill.rgb * h.fill;
+        if (h.far < 1e6) sent += leaving(h, from, to, lobed ? v.s.width : 1.0, least, moment, u);
         // What a way that got out stands for: the more of them there are the less of the sky each.
-        const float part = sqrt(by / (3.14159265 * float(count)));
+        const float part = sqrt(by / (3.14159265 * float(total)));
         const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * h.through;
-        matte += light * (cosine * by), ways += cosine * by, close += cosine * by / clamp(h.far, 1e-4, 1e9);
+        o.matte += light * (cosine * by), o.ways += cosine * by, o.close += cosine * by / clamp(h.far, 1e-4, 1e9);
         const uint k = arrivedCell(mul(v.axes, to));
-        way[k] += light * by, all[k] += by;
+        o.way[k] += light * by, o.all[k] += by;
         if (v.lobed <= 0.0) continue;
         const float mirrored = dot(share, float3(1.0 / 3.0)) * density * by;
-        gloss += (sent + skyAlong(seen, to, part, 1.0) * h.through) * mirrored, mirrors += mirrored;
+        o.gloss += (sent + skyAlong(seen, to, part, 1.0) * h.through) * mirrored, o.mirrors += mirrored;
     }
+}
+Arrived arrivedOf(Brought b, Asker v) {
     Arrived o;
-    o.matte = matte / max(ways, 1e-9), o.close = close / max(ways, 1e-9);
+    o.matte = b.matte / max(b.ways, 1e-9), o.close = b.close / max(b.ways, 1e-9);
     const Along lobe = alongLobe(float3(0, 0, 1), mul(v.axes, v.s.toEye), v.s.width);
-    o.gloss = mirrors > 0.0 ? gloss / mirrors : o.matte, o.lobe = mirrors > 0.0 ? float4(lobe.way, lobe.sharp) : float4(0, 0, 1, -1);
-    for (uint k = 0u; k < kArrivedWays; ++k) o.way[k] = all[k] > 0.0 ? way[k] / all[k] : o.matte;
+    o.gloss = b.mirrors > 0.0 ? b.gloss / b.mirrors : o.matte, o.lobe = b.mirrors > 0.0 ? float4(lobe.way, lobe.sharp) : float4(0, 0, 1, -1);
+    for (uint k = 0u; k < kArrivedWays; ++k) o.way[k] = b.all[k] > 0.0 ? b.way[k] / b.all[k] : o.matte;
     return o;
+}
+Arrived nearBy(Asker v, uint count, uint first, uint seed) {
+    Brought b = noneBrought();
+    bring(b, v, count, first, seed, count);
+    return arrivedOf(b, v);
 }
 
 // ---- the passes ---------------------------------------------------------------------------------------------------------------------
@@ -221,9 +231,6 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const Arrived a = nearBy(askerOf(p, f), kOwnRays, turn * kOwnRays, seedOf(g.frame->set, 0xbb67u));
                 matte = matteAt(a, f.normal, s.normal), gloss = glossAt(a, f.normal, float4(lobe.way, lobe.sharp)), sum = 1.0;
             }
-            if (STUDY(2)) matte = float3(.2, 0, 0), gloss = 0.0, sum = 1.0;
-            if (STUDY(3)) gloss = 0.0;
-            if (STUDY(4)) matte = 0.0;
             to[into] = uint2(packRadiance(matte / sum), packRadiance(gloss / sum));
         }
     }
