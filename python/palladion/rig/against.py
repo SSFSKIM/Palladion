@@ -24,6 +24,7 @@ from palladion.mobject.frame import Frame
 from palladion.mobject.membership import _PROBE, _affine, alone, to_scene
 
 from .chain import Chain
+from .forces import ANSWERS, GIVES
 from .parts import Carried, all_along, edge_of, map_of, outlines
 from .passing import Joined
 from .places import GROUND, Follow
@@ -87,7 +88,7 @@ class Against:
 
 
 #: The words of a pose that go with `against`.
-WORDS = ("against", "press", "pushes", "rubs", "moves")
+WORDS = ("against", "press", "pushes", "rubs", "moves", GIVES)
 
 
 def told(name: str, says: Mapping, number: Callable) -> dict:
@@ -105,6 +106,8 @@ def told(name: str, says: Mapping, number: Callable) -> dict:
         if says["moves"] not in (True, False, None, 0, 1):
             raise TypeError(f"{name!r}: `moves` is whether what it is against goes along with it, True or False, not {says['moves']!r}")
         out[name, "moves"] = float(bool(says["moves"]))
+    if GIVES in says:
+        out[ANSWERS, (name, GIVES)] = float(says[GIVES]) if isinstance(says[GIVES], bool) else number(name, says[GIVES])
     if "against" not in says:
         return out
     thing = says["against"]
@@ -792,7 +795,7 @@ class Rests:
             if not isinstance(c.pushes, X.Expr) and not c.pushes:
                 continue
             much = X.maximum(much, c.much * c.pushes)
-        if not legs or not isinstance(much, X.Expr):
+        if not legs or not isinstance(much, X.Expr) or self._answers_now():  # with its feet and all, there (`answering`)
             return dict(posed)
         goes, feet = _ease(much / SOON), sorted((leg[2] for leg in legs), key=lambda foot: s.rest[foot][0])
         for behind, steps in ((feet[0], side), (feet[-1], -side)) if self._views is not None else ((feet[0 if side > 0 else -1], 1.0),):

@@ -908,10 +908,13 @@ class Stages:
         out, root = {}, s.rest[s.root][0]
         ahead = {j: s.profile * (p.x - at[0] - root) for j, p in placed.items()}
         seen = self._apart_seen(ahead, frames) if any(frames.values()) else {j: (f * sine + v.across[j] * cosine, (f - v.forward(j)) * cosine) for j, f in ahead.items()}
+        more = self._to_its_left(lambda j: self._faces(frames[j] if j in v.feet else ())[1])
         for j, p in placed.items():
-            (aside, near), (x, y) = seen[j], self._by_stances("out", j, True, frames[j])
+            (aside, near), (x, y), angle = seen[j], self._by_stances("out", j, True, frames[j]), s.profile * p.turn * self._faces(frames[j])[0]
+            if more is not None:
+                aside, y, angle = (a + b for a, b in zip((aside, y, angle), more[j]))
             place = root + gone[0] + aside + x, p.y - at[1] + gone[1] - DOWN * near + y
-            out[j] = Placed(*put("place", j, place), *put("angle", j, (s.profile * p.turn * self._faces(frames[j])[0],)))
+            out[j] = Placed(*put("place", j, place), *put("angle", j, (angle,)))
         return out
 
     def _apart_seen(self, ahead: Mapping[str, object], frames: Mapping[str, Frame]) -> dict:

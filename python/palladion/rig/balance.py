@@ -41,6 +41,12 @@ WORKS_AT, FOR_WORK = {"push": .80, "pull": .96}, 1.4
 HANGS_ON = 2.2
 #: How much dearer a shoulder's way is whose arm hangs.
 HANGING = 5.0
+#: How dear it is to have what is to lie on something a leg off it.
+LIES = 14.0
+#: How dear it is to have a knee or the toes a leg inside what one works against, and how far before it they keep.
+OUTSIDE = 7.0, .07
+#: And how dear it is to be turned round there, by a radian.
+SQUARE = 1.2
 #: How dear it is to have a hand at work behind the chest, for each length of the arm.
 BEHIND = 5.0
 #: How dear it is to have what the hands do bend the back: about the hips, the chest and the shoulders, by the body's weight times its leg.
@@ -110,12 +116,19 @@ class Told:
     keeps: np.ndarray  #: n x len(WAYS)
     presses: np.ndarray  #: n x 2, where on the ground it still presses, by itself
     still: np.ndarray  #: n, by how much it has to be there
+    rests: np.ndarray  #: n x 2, by how much each of two places of the body itself lies on something
+    spots: np.ndarray  #: n x 2 x 3, these, on the body as it stands at rest
+    low: np.ndarray  #: n x 2, whether each belongs to the hips and not to the chest
+    faces: np.ndarray  #: n x 2 x 3, a place of what each lies on
+    outs: np.ndarray  #: n x 2 x 3, and the way out of that
+    works: np.ndarray  #: n x 3, with what force it works there, by the body's weight
 
     @staticmethod
     def of(body: Body, n: int) -> "Told":
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n, *np.shape(v))).copy()  # noqa: E731
         return Told(n, full(body.hands), np.zeros((n, 2)), np.zeros((n, 2, 3)), full(body.hands - body.shoulders), np.ones((n, 2)), full(body.ankles), np.zeros((n, 2)), np.ones((n, 2)),
-                    np.zeros((n, 2)), np.zeros((n, 2)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS)), bool), np.zeros((n, 2)), np.ones(n), np.zeros((n, 3)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS))), np.zeros((n, 2)), np.zeros(n))
+                    np.zeros((n, 2)), np.zeros((n, 2)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS)), bool), np.zeros((n, 2)), np.ones(n), np.zeros((n, 3)), np.zeros((n, len(WAYS))), np.zeros((n, len(WAYS))), np.zeros((n, 2)), np.zeros(n),
+                    np.zeros((n, 2)), np.zeros((n, 2, 3)), np.zeros((n, 2)), np.zeros((n, 2, 3)), np.zeros((n, 2, 3)), np.zeros((n, 3)))
 
     def rows(self, which) -> "Told":
         return replace(self, n=int(np.sum(which)) if np.asarray(which).dtype == bool else len(which), **{k: getattr(self, k)[which] for k in _ROWS})
@@ -126,7 +139,7 @@ class Told:
         return Told(sum(t.n for t in them), **{k: np.concatenate([getattr(t, k) for t in them]) for k in _ROWS})
 
 
-_ROWS = ("hands", "on", "force", "hang", "arm", "feet", "turned", "bears", "steps", "look", "wants", "held", "leans", "dear", "going", "pins", "keeps", "presses", "still")
+_ROWS = ("hands", "on", "force", "hang", "arm", "feet", "turned", "bears", "steps", "look", "wants", "held", "leans", "dear", "going", "pins", "keeps", "presses", "still", "rests", "spots", "low", "faces", "outs", "works")
 
 
 def _rolled(yaw, nod, tilt) -> np.ndarray:
@@ -158,6 +171,7 @@ class Bearing:
     comes_down: np.ndarray  #: where on the ground that and what its hands do comes to
     turns: tuple[np.ndarray, np.ndarray]  #: hips and chest
     reaches: np.ndarray | None = None  #: where the hands are to be, as far off as that is
+    spots: np.ndarray | None = None  #: what of the body itself lies on something
     cost: np.ndarray | None = None  #: how much trouble it is
 
     def rows(self, which) -> "Bearing":
@@ -194,7 +208,8 @@ def stands(body: Body, told: Told, x: np.ndarray) -> Bearing:
         parts += [(m["upper arm"], mid(S, elbow, MIDDLES["upper arm"])), (m["forearm"], mid(elbow, P_, MIDDLES["forearm"])), (m["hand"], P_)]
     whole = sum(w * p.shape[1] for w, p in parts)
     com = sum(w * p.sum(1) for w, p in parts) / whole
-    out = Bearing(x, H, C, N, top, S, J, P_, F, knee, elbow, com, com[:, :2], (Rh, Rc), reaches=P)
+    spots = np.where(told.low[..., None] > 0, H[:, None] + np.einsum("nij,nkj->nki", Rh, told.spots - body.hips), C[:, None] + np.einsum("nij,nkj->nki", Rc, told.spots - body.chest)) if told.rests.any() else None
+    out = Bearing(x, H, C, N, top, S, J, P_, F, knee, elbow, com, com[:, :2], (Rh, Rc), reaches=P, spots=spots)
     out.comes_down = comes_down(told, out)
     return out
 
@@ -204,7 +219,17 @@ def comes_down(told: Told, b: Bearing) -> np.ndarray:
     back = -told.force * (told.on > .5)[..., None]
     heavy, z = 1.0 + told.going[:, 2:], b.hands[..., 2:3]
     down = b.middle[:, :2] * heavy - b.middle[:, 2:] * told.going[:, :2] - (b.hands[..., :2] * back[..., 2:3]).sum(1) + (z * back[..., :2]).sum(1)
-    return down / np.maximum(heavy - back[..., 2].sum(1)[:, None], .25)
+    up = back[..., 2].sum(1)
+    if b.spots is not None:
+        shares, leant = _shares(told), -told.works
+        at = (b.spots * shares[..., None]).sum(1)
+        down, up = down + at[:, 2:] * leant[:, :2] - at[:, :2] * leant[:, 2:], up + leant[:, 2]
+    return down / np.maximum(heavy - up[:, None], .25)
+
+
+def _shares(told: Told) -> np.ndarray:
+    """What of the force of what lies on something each of its places has."""
+    return told.rests / np.maximum(told.rests.sum(1, keepdims=True), 1e-9)
 
 
 def _between(a, b, longs, way) -> np.ndarray:
@@ -244,6 +269,8 @@ def trouble(body: Body, told: Told, b: Bearing, long: np.ndarray) -> np.ndarray:
     x, L, A = b.x, body.L, body.A
     n = told.n
     strong = np.linalg.norm(told.force, axis=-1) * told.on  # n x 2
+    effort = strong.sum(1) + np.linalg.norm(told.works, axis=1)
+    pressed = (told.force * told.on[..., None]).sum(1) + told.works
     own = x - told.wants
     own[:, :2] -= (x[:, 13:15] + x[:, 15:17]) / 2  # the hips are at home between the feet, wherever these go
     out = [DEAR * np.sqrt(told.dear)[:, None] * own, told.pins * (x - told.keeps), AT_MOST[1] * _over(np.abs(x - told.wants) - AT_MOST[0])]
@@ -273,29 +300,47 @@ def trouble(body: Body, told: Told, b: Bearing, long: np.ndarray) -> np.ndarray:
     whole = told.bears.sum(1, keepdims=True) + 1e-9
     toe = (body.sole[2] - body.sole[1]) / 2
     under = (told.bears[..., None] * (b.feet[..., :2] + toe * np.stack([np.cos(told.turned), np.sin(told.turned)], -1))).sum(1) / whole
-    easy = EASY / (1.0 + 6.0 * strong.sum(1))
+    easy = EASY / (1.0 + 6.0 * effort)
     out.append((stand * easy)[:, None] * ((b.comes_down - under) / L - told.leans))
     # What the hands do bends the back about hips and chest and pulls at the shoulders, and what of the body is over these bends it too.
     if body.has_arms:
         back = -told.force * told.on[..., None]
         # Against a push or a pull it stands so that nothing bends it; under a load it bows as far as the arms need that.
-        load = np.linalg.norm((told.force * told.on[..., None])[..., :2], axis=-1).sum(1) + BOWS_UNDER * np.abs(told.force[..., 2] * told.on).sum(1)
+        load = np.linalg.norm((told.force * told.on[..., None])[..., :2], axis=-1).sum(1) + np.linalg.norm(told.works[:, :2], axis=1) + BOWS_UNDER * np.abs(told.force[..., 2] * told.on).sum(1)
         m = WEIGHS
         up_c = (m["head"] * b.head + m["upper trunk"] * (b.chest + .45 * (b.neck - b.chest)) + .046 * (b.hands.sum(1) + b.shoulders.sum(1)) / 2) / (m["head"] + m["upper trunk"] + .092)
         up_h = b.chest + .1 * (b.neck - b.chest)
         share = np.sqrt(load / (load + .15))
+        leant = None if b.spots is None else -told.works[:, None] * (_shares(told) * (1.0 - told.low))[..., None]
         for at, k, over, w in ((b.hips, BENDS[0], up_h, .59), (b.chest, BENDS[1], up_c, .395)):
             r = b.hands - at[:, None]
             t = np.cross(r, back).sum(1) + np.cross(over - at, np.array([0.0, 0.0, -w]))
+            if leant is not None:
+                t = t + np.cross(b.spots - at[:, None], leant).sum(1)
             out.append((k * share)[:, None] * t[:, :2] / L)
             out.append((.6 * k * share)[:, None] * t[:, 2:] / L)
         r = b.hands - b.shoulders
         out.append((BENDS[2] * np.cross(r, back) / A).reshape(n, -1))
-    aim = np.linalg.norm((told.force * told.on[..., None]).sum(1)[:, :2], axis=1)
+    if b.spots is not None:  # what lies on something is there, neither off it nor in it
+        out.append(LIES * told.rests * ((told.faces - b.spots) * told.outs).sum(-1) / L)
+        out.append(SQUARE * told.rests * (x[:, 3] + x[:, 6])[:, None])
+    # What he works against stands there: his knees and his toes are before it.
+    toes = b.feet + np.stack([body.sole[2] * np.cos(told.turned), body.sole[2] * np.sin(told.turned), 0 * told.turned], -1)
+    knees = np.concatenate([b.knees, toes], 1)
+    before = []
+    if b.spots is not None:
+        before += [(told.rests[:, k], told.faces[:, k], -told.outs[:, k]) for k in (0, 1)]
+    if body.has_arms and strong.any():
+        level = np.linalg.norm(told.force[..., :2], axis=-1)
+        push = level * told.on * (((told.hands - b.shoulders)[..., :2] * told.force[..., :2]).sum(-1) > 0)
+        before += [(np.minimum(push[:, k] / HARDEST * 3.0, 1.0), told.hands[:, k], np.concatenate([told.force[:, k, :2] / (level[:, k:k + 1] + 1e-9), 0 * level[:, k:k + 1]], 1)) for k in (0, 1)]
+    for much, at, into in before:
+        out.append(OUTSIDE[0] * much[:, None] * _over(((knees - at[:, None]) * into[:, None]).sum(-1) / L + OUTSIDE[1]))
+    aim = np.linalg.norm(pressed[:, :2], axis=1)
     legs_ = (b.hips - np.concatenate([b.comes_down, 0 * b.hips[:, 2:]], 1))
     slant = np.arctan2(legs_[:, 0], np.maximum(legs_[:, 2], .2 * L))
     out.append((LINE[0] * np.sqrt(aim) * stand)[:, None] * (x[:, 4] + x[:, 7] - LINE[1] * slant)[:, None])
-    pulls = _over(-(told.force * told.on[..., None]).sum(1)[:, 0]) / HARDEST
+    pulls = _over(-pressed[:, 0]) / HARDEST
     out.append((BACK[2] * _over(-x[:, 7] - BACK[0]))[:, None])
     out.append((BACK[2] * _over(-x[:, 4] - x[:, 7] - BACK[1] - .5 * pulls))[:, None])
     # Two feet that are free to step are about as far apart as one stands, and not in one place.

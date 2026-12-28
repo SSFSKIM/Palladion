@@ -147,7 +147,7 @@ class Controls:
             if name == TURN and self.view is not None or name in self.turned:
                 out[self.turned.get(name, TURN), "view"] = number(name, v)
                 continue
-            if isinstance(v, _Mapping) and (name in self.skeleton.rest or name in self.skeleton.chains) and any(k in v for k in against.WORDS):
+            if isinstance(v, _Mapping) and (name in self.skeleton.rest or name in self.skeleton.chains) and any(k in v for k in against.WORDS) and ("against" in v or name not in self.skeleton.ends):
                 out.update(against.told(name, v, number))
                 if not (v := {k: x for k, x in v.items() if k not in against.WORDS}):
                     continue
