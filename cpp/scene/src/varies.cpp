@@ -846,8 +846,11 @@ bool Varies::own_varies(std::uint32_t s, Span scene, const Scratch& sc) const {
       if (geometry_time_[step.node] && time_varies(s, span)) return true;
       // A StepTrail's range (eval/trail.h) grows every frame a clip of its track runs, whatever the
       // values (static_path.cpp's line): its track's clips are all moving (the constructor), so
-      // clips_vary answers.
-      if (p.trail) return clips_vary(tracks_[p.trail->track], span_of(e_.tracks[p.trail->track].node, scene, sc));
+      // clips_vary answers; none while its track's time is held.
+      if (p.trail) {
+        const Span its = span_of(e_.tracks[p.trail->track].node, scene, sc);
+        return its.t0 != its.t1 && clips_vary(tracks_[p.trail->track], its);
+      }
       const std::int32_t w = p.track[std::size_t(P::Geometry)];
       return w >= 0 && clips_vary(tracks_[std::size_t(w)], span);
     }
