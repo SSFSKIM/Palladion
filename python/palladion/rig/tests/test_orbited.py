@@ -123,6 +123,21 @@ def test_a_camera_that_goes_round_sees_the_side_it_comes_to(by, pld_ir, tmp_path
     assert np.allclose(out[-1], still(tmp_path, pld_ir, turn=-by), atol=1e-6)
 
 
+@pytest.mark.parametrize("laid", ["as the film opens", "at a line"])
+def test_a_line_of_the_script_reads_it_from_where_the_camera_is_by_then(laid, pld_ir, tmp_path) -> None:  # noqa: F811
+    """It read the places of a head that nobody had gone round."""
+    h, s = all_round(), P.Scene(fps=10)
+    s.add(g := followed(h).shift((1, .5, 0)))
+    if laid == "at a line":
+        s.play(s.camera.animate(run_time=.2).orbit(.4))
+    g.at_distance(30)
+    s.play(s.camera.animate(run_time=.2).travel(3), h.animate(run_time=.2).set("happy", turn=.3))
+    s.play(s.camera.animate(run_time=.2).orbit(.9, .2))
+    read, wide = np.array([h[n].get_center()[:2] for n in SEEN]), h.width
+    assert np.allclose(read, seen(s, tmp_path, pld_ir)[-1], atol=1e-6)
+    assert 1.9 < wide < 2.4
+
+
 def test_it_goes_on_turning_and_acting_by_itself(pld_ir, tmp_path) -> None:  # noqa: F811
     h, s = all_round(), P.Scene(fps=10)
     s.add(followed(h).at_distance(20))

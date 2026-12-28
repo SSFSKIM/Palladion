@@ -15,7 +15,7 @@ import functools
 import math
 import weakref
 from dataclasses import dataclass, replace
-from itertools import groupby
+from itertools import count, groupby
 from typing import Iterable, Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -120,6 +120,7 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
         self._breath: tuple | None = None  # the time and how much, by which it breathes
         self._steps: dict[str, ValueTracker] = {}  # a walk's numbers, those that any walk of it has moved
         self._along_chain: dict[str, list] = {}  # the parts on each chain
+        self._from_one: list[tuple] = []  # parts that were drawn once and are seen from both sides, each with the drawings of it (`_from_both_sides`)
         self._bending: list = []  # the paths it bends
         self._sets: dict[str, Drawings] = {}  # its parts that are several drawings, by what its poses call them
         self._trunk, self._goes_by = Trunk.of_figure(self.skeleton), ()  # its body, which goes with the limbs it carries, and the values of that
@@ -379,11 +380,16 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
                     self.add(*them, on=on, round=round, alike=alike)
                     continue
                 for m in them:
-                    self._add_staged(m, on, name or f"{on if isinstance(on, str) else on[0]} drawing", round, alike)
+                    where, own = on if isinstance(on, str) else on[0], theirs[id(m)]
+                    called = name or f"{where} drawing"
+                    if own is not m:  # to its author it is no set of drawings, of which one alone may have no name
+                        self._from_one.append((own, m))
+                        called = name or next(n for k in count(1) if (n := f"{where} part {k}") not in self._staged and n not in self._sets)
+                    self._add_staged(m, on, called, round, alike)
                     if isinstance(on, str) and on not in self._places:
                         self._along_chain.setdefault(on, []).append(m)
-                    if theirs[id(m)] is not m and name is not None:
-                        self._drawn[name] = theirs[id(m)]
+                    if own is not m and name is not None:
+                        self._drawn[name] = own
             return self
         if isinstance(on, str) and on in self._places:
             if limbs := [m for m in parts if isinstance(m, Limb)]:
@@ -406,6 +412,10 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
         if name is not None:
             self._drawn[name] = parts[0]
         return self
+
+    def remove(self, *mobjects) -> "Rig":
+        """A part that was drawn once goes with its other half."""
+        return super().remove(*(next((its for own, its in self._from_one if own is m), m) for m in mobjects))
 
     def _within(self, part: Mobject) -> Mobject | None:
         """What holds a part that the figure has already, in a picture it was made of."""

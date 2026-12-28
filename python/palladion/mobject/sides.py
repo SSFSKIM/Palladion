@@ -6,11 +6,14 @@ is seen from where the camera is: by how far the way from it to the camera has t
 shows its side, a camera that goes past it a little of that, and one that only turns where it stands, or whose `frame` moves, nothing else than before.
 
 What shows its sides says so by `_shows_sides`, and by `_seen_middle` where its middle is in the layout. It is laid out as the film opens, or at a line
-after a play: then the camera is taken as it stands there (`Taken`). What it has shown by the line that makes it flat it goes on showing."""
+after a play: then the camera is taken as it stands there (`Taken`). What it has shown by the line that makes it flat it goes on showing. A line of the
+script that reads such a thing after the camera has gone finds it as it is seen from there (`gone_by_now`)."""
 
 from __future__ import annotations
 
 import weakref
+
+import numpy as np
 
 from palladion import expr as X
 from palladion.timeline.animation import Animation, Change
@@ -34,6 +37,7 @@ class Taken(Animation):
             kept += [ValueTracker(0.0) for _ in range(_KEPT)]
         super().__init__(*kept, run_time=0.0)
         self._thing, self._stands, self._laid, self._came = thing, float(stands), distance, float(came)
+        thing._laid_now = _kept_now(thing, float(stands), distance, float(came))
 
     def changes(self) -> list[Change]:
         thing = self._thing
@@ -74,14 +78,58 @@ def gone_round(thing, camera) -> tuple | None:
     return _gone(thing, camera, [t.node.read("value", 0) for t in trackers])
 
 
-def _gone(thing, camera, kept) -> tuple:
-    """`gone_round` by what is `kept` of the moment it was laid out at."""
+def gone_by_now(thing) -> tuple[float, float] | None:
+    """`gone_round` at the line of the script that asks, as numbers: None where the camera has gone nowhere by then, and where the script doesn't know where it is."""
+    if (camera := _of_script()) is None or (whole := world.stands_by(thing)) is None or not camera._own_moves():
+        return None
+    first, kept = whole.__dict__.get("_stands"), thing.__dict__.get("_laid_now")
+    if first is not None and first.at is None:
+        there = _pose_now(camera, [], 0.0)
+        kept = None if there is None else [0.0, 0.0, 1.0, _far(whole, base=True), 0.0, *there]
+    if kept is None or (eye := _pose_now(camera, camera._own_moves(), camera._now())) is None:
+        return None
+    from palladion.rig.reads import now
+
+    return tuple(now(_gone(thing, camera, kept, eye[:3]), "how far the camera has gone round it").tolist())
+
+
+def _of_script():
+    """The camera of the scene whose script is under way, None where that has none, and where no line asks."""
+    from palladion.timeline.script_state import current
+
+    state = current()
+    return None if state is None or (scene := state._scene()) is None or scene.core.is_compiling else scene.__dict__.get("_camera_handle")
+
+
+def _pose_now(camera, moves: list, at: float) -> list[float] | None:
+    """`_pose` after some of its moves, as numbers; None where the script doesn't know them."""
+    from palladion.three_d import place
+    from palladion.three_d.course import Course, camera_axes
+
+    by, kept = (at, *map(id, moves)), camera.__dict__.setdefault("_poses_now", {})
+    if len(moves) not in kept or kept[len(moves)][0] != by:  # each of a head's paths asks
+        s = Course(camera, camera._pose(camera._levelled_base), moves, None).settled()
+        axes = camera_axes(s) if s.aside is None else place.turned_aside(camera_axes(s), s.aside)
+        found = place.over_time([*s.stands, *(c for axis in axes for c in axis)], np.array([at]), camera._animated())
+        kept[len(moves)] = by, None if found is None else found.reshape(-1).tolist()
+    return kept[len(moves)][1]
+
+
+def _kept_now(thing, stands: float, distance, came: float) -> list | None:
+    """What `Taken` keeps, as numbers, at the line that has it."""
+    if (camera := _of_script()) is None or (there := _pose_now(camera, camera._own_moves(), camera._now())) is None:
+        return None
+    return [*(gone_by_now(thing) or (0.0, 0.0)), stands, add(distance, -came), came, *there]
+
+
+def _gone(thing, camera, kept, eye=None) -> tuple:
+    """`gone_round` by what is `kept` of the moment it was laid out at. `eye`: where the camera is, if not where it stands as the film plays."""
     was, over, stands, laid, came, *pose = kept
     first, back, right, up = (pose[k:k + 3] for k in (0, 3, 6, 9))
     x, y = thing._seen_middle()
     far, size = add(_far(world.stands_by(thing)), mul(-1.0, came)), mul(laid, 1.0 / camera._plane())
     at = [add(add(e, mul(-1.0, mul(far, b))), mul(size, add(mul(x, r), mul(y, u)))) for e, b, r, u in zip(first, back, right, up)]
-    a, b = ([X.lift(add(v, mul(-1.0, p))) for v, p in zip(eye, at)] for eye in (first, _pose(camera)[:3]))
+    a, b = ([X.lift(add(v, mul(-1.0, p))) for v, p in zip(e, at)] for e in (first, _pose(camera)[:3] if eye is None else eye))
     turned = X.arctan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
     high = [X.arctan2(v[2], X.sqrt(v[0] * v[0] + v[1] * v[1])) for v in (a, b)]
     return tuple(fold(add(v, mul(stands, more))) for v, more in ((was, turned), (over, high[1] - high[0])))
@@ -108,4 +156,4 @@ def _moves(camera) -> bool:
     return bool(camera._own_moves()) or any(is_expr(fold(t.base)) for t in camera._trackers())
 
 
-__all__ = ["Taken", "gone_round", "taken"]
+__all__ = ["Taken", "gone_by_now", "gone_round", "taken"]

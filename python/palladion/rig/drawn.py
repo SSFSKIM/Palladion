@@ -24,6 +24,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 
+from .alike import looks, looks_as
 from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics, widths_cut
 from .chain import Chain
 from .drawings import DrawnKeys, along, changes_at, largest, switched
@@ -124,6 +125,7 @@ class Drawings(Posed):
         #: Why they change places and don't blend; None where they blend.
         self._curves: list = []  # of drawings that blend, each path of the first: its outlines in every drawing, which of them close, and the map from its coordinates
         self._given, self._drawn_paint = given, []  # and its paint as it was drawn
+        self._over: list = []  # the paths and groups of a drawing, each with the same of its mirror picture (`_across`), and how that looked at first (`alike`)
         self.apart = "they have marks" if self._keys is not None else self._pair(given)
         self._ones: dict = {}
         self._lay_apart()
@@ -261,7 +263,7 @@ class Drawings(Posed):
         return self.apart is None
 
     def _across(self, more: Mapping[str, str], middles: Mapping[str, float]) -> None:
-        """Has more drawings, which a figure calls so, each the mirror picture of one of its own about a middle."""
+        """Has more drawings, which a figure calls so, each the mirror picture of one of its own about a middle, painted as that is whatever becomes of it."""
         from palladion.mobject.plain_reads import deepcopy_at_line
 
         c, first = self._controls, self.names[0]
@@ -278,9 +280,15 @@ class Drawings(Posed):
                 continue
             # A copy that is nobody's: of what the figure has it would be another.
             self._given[n] = d = deepcopy_at_line(self._given[of], {}, own=True).flip(about_point=(middles[n], 0.0, 0.0))
+            self._over += [(h, its, looks(its.node)) for h, its in zip(self._given[of].get_family(), d.get_family()) if its.node is not None]
             self._ones[n] = One(d)
             self.add(self._ones[n])
         self._unsettled = True
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        for h, its, first in self._over:
+            looks_as(its.node, h.node, first)
 
     def _unpair(self) -> None:
         """Makes drawings that blend, whose outlines only were cut to be as many, drawings by themselves again."""
