@@ -388,6 +388,7 @@ TEST_F(LampsGpu, AStripIsMirroredAsItIsAtFlatAngles) {
             if (!q.lights()) q.x = q.x * -1;
             s.c.lamp = record(s.c, q);
             q = rounded(s.c);
+            s.c.lamp.light = {100, 100, 100};  // what is dark is not walked
             cases.push_back(s.c);
             want.push_back(ref::mirrored(s.s, 400, [&](V w) { return q.holds(w) ? 1. : 0.; }) * ref::bounces(s.s));
           }

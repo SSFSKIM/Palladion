@@ -664,6 +664,7 @@ float2 overHorizon(float height, float rise, float reach) {
     return o.y > o.x ? o : float2(0.0);
 }
 static const float kGlossUnseen = 0.004;  // of the matte part: half a code and less
+static const float kGlossDark = 0.00015;   // of white: half a code beside black
 static const float kFive[5] = { 0.04691008, 0.23076534, 0.5, 0.76923466, 0.95308992 }, kFiveShares[5] = { 0.11846344, 0.23931434, 0.28444444, 0.23931434, 0.11846344 };
 static const float kThree[3] = { 0.11270167, 0.5, 0.88729833 }, kThreeShares[3] = { 0.27777778, 0.44444444, 0.27777778 };
 // What comes back of a rectangle's light, by the first bounce. `way`: about where the middle of what is seen of it lies, of any length;
@@ -789,7 +790,8 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
     const float fitted = fittedShare(s.width);
     if (fitted < 1.0 && lobe.whole > 0.0) {
         asked.c = c, asked.x = x, asked.y = y, asked.h = h, asked.way = wayInLobe(lobe, flux), asked.held = flux.z, asked.disc = false;
-        asked.least = max(dot(o.diffuse, float3(1.0 / 3.0)) * kGlossUnseen - dot(mirrored, float3(1.0 / 3.0)), 0.0);
+        const float dark = kGlossDark / max(max(luminance.r, max(luminance.g, luminance.b)), 1e-9);
+        asked.least = max(max(dot(o.diffuse, float3(1.0 / 3.0)) * kGlossUnseen, dark) - dot(mirrored, float3(1.0 / 3.0)), 0.0);
         asked.rest = o.mirrored * fitted, asked.counts = lobe.bounces * (1.0 - fitted);
     }
 #endif
@@ -933,7 +935,8 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel, inout Glo
             const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x));
             asked.c = l * cosine, asked.x = a * sine, asked.y = cross(l, a) * sine, asked.disc = true;
             asked.h = float3(nl * cosine, dot(s.normal, asked.x), dot(s.normal, asked.y)), asked.way = wayInLobe(lobe, w), asked.held = fills;
-            asked.least = max(dot(o.diffuse, float3(1.0 / 3.0)) * kGlossUnseen - dot(lobes, float3(1.0 / 3.0)), 0.0) * (kLampPi * s2);
+            const float dark = kGlossDark / max(max(o.light.r, max(o.light.g, o.light.b)), 1e-9);
+            asked.least = max(max(dot(o.diffuse, float3(1.0 / 3.0)) * kGlossUnseen, dark) - dot(lobes, float3(1.0 / 3.0)), 0.0) * (kLampPi * s2);
             asked.rest = o.mirrored + lobes * lobe.bounces * fitted, asked.counts = lobe.bounces * ((1.0 - fitted) * wide / (kLampPi * s2));
         }
 #endif
