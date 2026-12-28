@@ -849,7 +849,8 @@ class Gatherer {
     if (p.bend) {
       const auto inputs = evaluator_.surface_inputs(i, now);
       of.insert(of.end(), inputs.begin(), inputs.end());
-      pose.time = now.time, pose.reads = now.reads;
+      const auto [time, reads] = e_.taken_by(i, now);
+      pose.time = time, pose.reads.assign(reads.begin(), reads.end());
     }
     if (watching_) return watched(i, std::move(of));
     Shape*& held = posed_[{i, ir::blake3({reinterpret_cast<const std::uint8_t*>(of.data()), of.size() * sizeof(double)})}];
@@ -930,7 +931,10 @@ class Gatherer {
 
   Shape* formula(std::uint32_t i, const NodePrep& p, const EvaluatedScene& now) {
     std::vector<double> inputs = evaluator_.surface_inputs(i, now);
-    if (p.color_by && p.color_by->formula) inputs.push_back(FrameGrid::seconds(now.time));
+    const auto taken = e_.taken_by(i, now);
+    const double seconds = FrameGrid::seconds(taken.first);
+    const std::span<const double> reads = taken.second;
+    if (p.color_by && p.color_by->formula) inputs.push_back(seconds);
     const auto scale = scale_now(p, now.nodes[i]);
     inputs.insert(inputs.end(), scale.begin(), scale.end());
     if (watching_) return watched(i, std::move(inputs));
@@ -949,11 +953,11 @@ class Gatherer {
         const double s = double(x) / (nu - 1), t = double(y) / (nv - 1);
         const double uv[2] = {k.domain[0] + (k.domain[1] - k.domain[0]) * s, k.domain[2] + (k.domain[3] - k.domain[2]) * t};
         double at[3];
-        const Point point{FrameGrid::seconds(now.time), uv, now.reads};
+        const Point point{seconds, uv, reads};
         p.surface->evaluate(point, std::span<double>(at, 3));
         const std::size_t j = y * nu + x;
         std::array<double, 3> there{at[0], at[1], at[2]};
-        if (p.bend) p.bend->evaluate(Point{point.time, at, now.reads}, there);
+        if (p.bend) p.bend->evaluate(Point{seconds, at, reads}, there);
         made->points[j] = {float(there[0]), float(there[1]), float(there[2])};
         if (!made->rests.empty()) made->rests[j] = {float(at[0]), float(at[1]), float(at[2])};
         if (p.color_by) {
@@ -1213,7 +1217,8 @@ class Gatherer {
   void copies(std::uint32_t node, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const std::map<std::uint32_t, Shape*>& worn,
               const EvaluatedScene& now, Instant& out, Wear&& wear) {
     const auto* c = package_.package()->composition()->nodes()->Get(node)->kind_as_Copies();
-    const RowTables::Instant at = rows_at(now.time, now.reads, now.nodes[node].along);
+    const auto [time, reads] = e_.taken_by(node, now);
+    const RowTables::Instant at = rows_at(time, reads, now.nodes[node].along);
     const RowTable* table = e_.rows ? e_.rows->table(c->table()) : nullptr;
     if (!table) return;
     struct Part {
@@ -1237,9 +1242,18 @@ class Gatherer {
     for (std::uint32_t row = 0; row < table->rows(); ++row) {
       const auto value = [&](std::uint32_t column, double& to) { return column == kNone || e_.rows->value(c->table(), column, row, at, {&to, 1}); };
       double shown = 1, which = 0;
-      if (table->there(row, e_.rows->moment(c->table(), at)) && value(c->shown(), shown) && shown != 0 && value(c->which(), which)) there_are.emplace_back(row, std::nearbyint(which));
+      if (table->there(row, e_.rows->moment(c->table(), at)) && value(c->shown(), shown) && std::isfinite(shown) && shown != 0 && value(c->which(), which)) there_are.emplace_back(row, std::nearbyint(which));
     }
-    const std::map<std::uint32_t, Formed> formed = forms(c->table(), of, at, there_are, now, out);
+    // Of a surface in a row's copy; nothing where it doesn't show there, by copies.slang's looked.
+    const auto opacity_of = [&](std::uint32_t surface, std::uint32_t look, std::uint32_t row) -> std::optional<float> {
+      const std::uint32_t column = e_.rows->own(surface, P::Opacity);
+      double own = 1;
+      if (column == kNone) return out.looks[look].opacity;
+      if (!e_.rows->value(c->table(), column, row, at, {&own, 1}) || !std::isfinite(own)) return std::nullopt;
+      const float all = out.looks[look].opacity * std::clamp(float(own), 0.f, 1.f);
+      return opacity_shows(all) ? std::optional(all) : std::nullopt;
+    };
+    const std::map<std::uint32_t, Formed> formed = forms(c->table(), of, at, there_are, now, out, opacity_of);
     for (const auto& [row, which] : there_are) {
       const auto value = [&, row = row](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
       std::array<double, 3> place{}, size{1, 1, 1};
@@ -1260,17 +1274,13 @@ class Gatherer {
         if (double(p.child) != which) continue;
         std::uint32_t look = p.look;
         std::array<double, 3> own{};
-        float opacity = out.looks[look].opacity;  // times its row's; one without a number isn't drawn (copies.slang looked)
-        if (p.opacity != kNone) {
-          if (!e_.rows->value(c->table(), p.opacity, row, at, {own.data(), 1}) || !std::isfinite(own[0])) continue;
-          opacity *= std::clamp(float(own[0]), 0.f, 1.f);
-          if (!opacity_shows(opacity)) continue;
-        }
+        const std::optional<float> opacity = opacity_of(p.surface, p.look, row);
+        if (!opacity) continue;
         const auto other = [&]() -> Look& {
           if (look == p.look) out.looks.push_back(Look(out.looks[look])), look = std::uint32_t(out.looks.size() - 1);
           return out.looks[look];
         };
-        if (p.opacity != kNone) other().opacity = opacity;
+        if (p.opacity != kNone) other().opacity = *opacity;
         if (p.color != kNone && e_.rows->value(c->table(), p.color, row, at, own)) other().color = {float(own[0]), float(own[1]), float(own[2])};
         if (p.glow != kNone && e_.rows->value(c->table(), p.glow, row, at, own)) {
           if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(to_light(out.looks[look].glow)));
@@ -1297,15 +1307,16 @@ class Gatherer {
     Shape* of_row(std::uint32_t row) const { return shapes[forms->of_row.empty() ? row : forms->of_row[row]]; }
   };
   static constexpr std::uint64_t kSentForms = 64, kSentPoints = 1u << 20;  // the most of them, and of their points
+  template <class Opacity>
   std::map<std::uint32_t, Formed> forms(std::uint32_t table, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const RowTables::Instant& at,
-                                        const std::vector<std::pair<std::uint32_t, double>>& rows, const EvaluatedScene& now, Instant& out) {
+                                        const std::vector<std::pair<std::uint32_t, double>>& rows, const EvaluatedScene& now, Instant& out, Opacity&& opacity_of) {
     std::map<std::uint32_t, Formed> all;
     for (const auto& [i, look] : of) {
       const NodePrep& p = e_.nodes[i];
       if (!p.forms) continue;
       std::map<std::uint32_t, std::uint32_t> asked;  // a form that is shown, and a row that has it
       for (const auto& [row, which] : rows)
-        if (which == double(p.child)) asked.emplace(p.forms->of_row.empty() ? row : p.forms->of_row[row], row);
+        if (which == double(p.child) && opacity_of(i, look, row)) asked.emplace(p.forms->of_row.empty() ? row : p.forms->of_row[row], row);
       Formed& to = all[i];
       to.forms = p.forms.get(), to.shapes.resize(p.forms->count);
       const std::size_t most = std::size_t(std::clamp<std::uint64_t>(kSentPoints / std::max(1u, p.shape->vertices), 1, kSentForms)), apart = std::max<std::size_t>(1, (asked.size() + most - 1) / most);
