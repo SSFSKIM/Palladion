@@ -12,7 +12,7 @@ import palladion.gpu.push;
 #include "lines_tiles.h.slang"
 #include "palladion/light_colour.slang"
 #ifdef CARDS
-#include "moment_cards.slang"
+#include "cards_before.slang"
 #endif
 struct Push {
     LinesHead* head;
@@ -126,26 +126,6 @@ float4 awayAt(float first, float last, float2 goes, float4 share, float4 time, b
     const float4 a = max(1.0 + goes.x * (time - 0.5), 0.01), b = max(1.0 + goes.y * (time - 0.5), 0.01);
     return parallel_ ? lerp(first * a, last * b, share) : 1.0 / lerp(first / a, last / b, share);
 }
-
-#ifdef CARDS
-static const float kUnseen = 1.0 / 1024.0;
-// What the cards before something so far away let through of it, at a pixel and a time of the shutter.
-float cardsLeave(Cards* cards, uint2 pixel, float time, float away, bool parallel_) {
-    const uint view = time < 0.5 ? 0u : 1u;  // where each of the shutter's halves has its cards
-    const float2 depth = lineCameras(g.head)[givenAt(g.head, view == 0u ? 0.25 : 0.75)].depth;
-    const float z = depth.x + (parallel_ ? depth.y * away : depth.y / away);
-    const uint until = cardRank(cards, view, z), behind = cardsBehind(cards, view, float2(pixel + g.margin), z);
-    CardBits bits = CardBits(cards, pixel);
-    float left = 1.0;
-    [loop] while (left > kUnseen && bits.more()) {
-        const uint k = bits.next(), leans = cards->of[k].leans;
-        if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
-        CardReader card = CardReader(cards, k);
-        left *= 1.0 - card.time(cards, pixel, time, false).a;
-    }
-    return left;
-}
-#endif
 
 // A group is one of a tile's eight blocks, of whose entries each says whether it touches that.
 [shader("compute")]
@@ -336,7 +316,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
                 const float4 away = (fa * la + fb_ * lb) / (la + lb), when = clamp(from + 0.125, p.x, p.y);
                 [ForceUnroll] for (uint q = 0; q < 4u; ++q)
                     if (parts[q] > 0.0) {
-                        const float left = cardsLeave((Cards*)g.cards, pixel, when[q], away[q], parallel_);
+                        const float left = cardsLeave(g.head, g.margin, (Cards*)g.cards, pixel, when[q], away[q], parallel_);
                         if (left > kUnseen) dims[q] *= left;
                         else parts[q] = 0.0;
                     }

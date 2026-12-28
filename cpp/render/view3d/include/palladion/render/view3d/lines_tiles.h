@@ -33,27 +33,34 @@ enum LineTilesComponent : std::uint32_t { LineAsked, LineListsOf, LineRecords, L
 /// light has been taken from theirs already), how far away they are, and 1.
 inline constexpr char kLinesDrawnForm[] = "lines_drawn.v1";
 inline constexpr std::uint32_t kLineParts = 4, kLinePictures = kLineParts + 1;
+/// The same and one more, of lines some of which glow (engine.lines.drawn.glow): the light round them, as much of it as what stands before it leaves to be seen.
+inline constexpr char kLinesDrawnGlow[] = "engine.lines.drawn.glow", kLinesDrawnGlowForm[] = "lines_drawn_glow.v1";
+/// How many pictures a product of one of the two has.
+template <class Form>
+std::uint32_t line_pictures(const Form& form) { return kLinePictures + (form == kLinesDrawnGlowForm ? 1 : 0); }
 
 /// Whose picture a frame has: a bit for the lines that are light, one for those that are shown as they are, one for strands. Who lays them over the shutter's
 /// light or begins a glow from them has a port with a product for each, in this order.
 inline constexpr std::uint32_t kLinedPictures = 3;
 std::uint32_t lined_of(const scene::FrameDescription&);
-inline constexpr std::uint32_t kLinedParallel = 1, kLinedCards = 2;
+inline constexpr std::uint32_t kLinedParallel = 1, kLinedCards = 2, kLinedGlows = 8;
 /// lined.slang's LinedRef.
 struct LinedRef {
-  std::uint64_t light[kLinedPictures * kLineParts]{}, more[kLinedPictures]{};
-  std::uint32_t pictures = 0, flags = 0;  // LINED_PARALLEL, LINED_CARDS
+  std::uint64_t light[kLinedPictures * kLineParts]{}, more[kLinedPictures]{}, glow[2]{};
+  std::uint32_t pictures = 0, flags = 0;  // and from kLinedGlows on, whose light there is round them; LINED_PARALLEL, LINED_CARDS
 };
-static_assert(sizeof(LinedRef) == 128);
-/// Of a pass that names all pictures of such a port: `handle` of the port's element and its component.
+static_assert(sizeof(LinedRef) == 144);
+/// Of a pass that names all pictures of such a port: `handle` of the port's element and its component. `glows`: halos_of (lines_halo.h).
 template <class Handle>
-LinedRef lined_ref(std::uint32_t pictures, Handle&& handle) {
+LinedRef lined_ref(std::uint32_t pictures, std::uint32_t glows, Handle&& handle) {
   LinedRef r;
-  r.pictures = pictures;
+  r.pictures = pictures | glows << kLinedGlows;
   for (std::uint32_t which = 0, k = 0; which < kLinedPictures; ++which) {
     if (!(pictures >> which & 1)) continue;
     for (std::uint32_t q = 0; q < kLineParts; ++q) r.light[kLineParts * which + q] = handle(k, q);
-    r.more[which] = handle(k++, kLineParts);
+    r.more[which] = handle(k, kLineParts);
+    if (glows >> which & 1) r.glow[which] = handle(k, kLinePictures);
+    ++k;
   }
   return r;
 }

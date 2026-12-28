@@ -1071,7 +1071,7 @@ struct Scene3 {
   /// shown as it is.
   bool develops() const {
     const auto needs = [](const auto& a) { return a.domain == schema::RadiometricDomain::SceneReferred || !a.covers; };
-    return std::any_of(densities.begin(), densities.end(), needs) || std::any_of(lines.begin(), lines.end(), needs);
+    return std::any_of(densities.begin(), densities.end(), needs) || std::any_of(lines.begin(), lines.end(), [&](const auto& l) { return needs(l) || l.glow != schema::LineGlow::None; });
   }
   void add(std::shared_ptr<const Run3> run) {
     const std::uint32_t first = draw_count;

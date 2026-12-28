@@ -1171,7 +1171,7 @@ float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) {
     if (all <= 0.0 && behind > 0.0 && g.views[0].layered != 0u) front = layerThere(g.views[0], float2(xy) + 0.5, m);  // nothing moves
     here.front = { behind / m * front.ow, behind / m * front.s.xyz };
     float4 cards, sent, before = float4(0.0);
-    if (linesAmong(xy, here, cards, sent)) {
+    if (here.lines && linesAmong(xy, here, cards, sent)) {
         here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s };
         before = min(float4(cards.xyz, 1.0 - cards.w), over);
     }

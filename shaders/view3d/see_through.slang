@@ -41,7 +41,11 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
 #ifdef VIEW_AIR
 #include "air.slang"
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
-AirSum airBefore(int2 p, DepthPlane dp) { return airSum(viewAir(), float2(p) + 0.5, airDistance(viewAir(), depthAt(dp, float2(p) + 0.5))); }
+AirSum airBefore(int2 p, DepthPlane dp) {
+    AirHead* air = viewAir();
+    const float z = depthAt(dp, float2(p) + 0.5);
+    return airSum(air, float2(p) + 0.5, airDistance(air, z), true, airLean(air, z, dp.slope));
+}
 #endif
 // Keeps it for them.
 void keepSeen(VSOut i, float4 seen, DepthPlane dp, uint m, bool shown) {

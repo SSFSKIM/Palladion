@@ -159,7 +159,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
     }
     if (asked.glass) p.uses.push_back(own(FinishedOw, Read, cs)), p.uses.push_back(own(FinishedS, Read, cs));
     if (asked.below) p.uses.push_back(own(BelowMotion, Read, cs)), p.uses.push_back(own(BelowNear, Read, cs));
-    for (U k = 0; k < asked.lines * kLinePictures; ++k) p.uses.push_back({SlotRef::input(Lines, std::int32_t(k / kLinePictures), k % kLinePictures), Read, cs});
+    for (U e = 0; e < asked.lines; ++e)
+      for (U k = 0; k < line_pictures(nodes.front().inputs[Lines][e].form); ++k) p.uses.push_back({SlotRef::input(Lines, std::int32_t(e), k), Read, cs});
     if (asked.cards) {
       for (U v = 0; v < kViews; ++v)
         for (U s : {moment_step::ranks(v), moment_step::front(v), moment_step::behind(v)}) p.uses.push_back(card(s, Read));
@@ -504,7 +505,7 @@ void record(RecordContext& c, const Member& member) {
     const OverlayPush between{refs + (kViews + 1) * kGivenRef + kOverlays * kOverlayRef, c.device.samplerHandle({})};
     e->dispatch(c.pipelines[CsOverlays], &between, sizeof between, 1);
     if (asked.lines) {
-      LinedRef lined = lined_ref(lined_of(*f.description), [&](U k, U component) { return by.handle(SlotRef::input(Lines, std::int32_t(k), component)); });
+      LinedRef lined = lined_ref(lined_of(*f.description), halos_of(*f.description), [&](U k, U component) { return by.handle(SlotRef::input(Lines, std::int32_t(k), component)); });
       lined.flags = (f.description->view->steps[0].projection == schema::Projection::Perspective ? 0 : kLinedParallel) | (asked.cards ? kLinedCards : 0);
       for (std::size_t at = 0; at < sizeof lined; at += kOverlayRef) {
         OverlayPush p{refs + kLinedAt + at};
@@ -650,7 +651,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}, {kDrawnForm}, {coverage2d::kLayerForm}, {kLinesDrawnForm}}};
+    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}, {kDrawnForm}, {coverage2d::kLayerForm}, {kLinesDrawnForm, kLinesDrawnGlowForm}}};
     i.exec = lookup_executable(shapes, with);
     require(r.add_implementation(std::move(i), &error));
   }

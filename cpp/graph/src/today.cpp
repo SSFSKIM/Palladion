@@ -358,9 +358,16 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return out;
   };
   // What is walked through, as a step sees it: for the last port of its view.
+  // And behind all that the light round its lines, which every step has of the whole shutter.
   const auto bodies = [&](std::uint32_t step) {
     std::vector<Input> out;
-    if (!s3.bodies()) return out;
+    const auto halos = [&] {
+      if (roots.halo && !pair)
+        for (const bool shown : {false, true})
+          if (const auto n = roots.halo(b, shown)) out.push_back(Input::of(*n));
+      return out;
+    };
+    if (!s3.bodies()) return halos();
     const bool drawn = std::ranges::any_of(s3.densities, [](const scene::Density& a) { return a.shader != nullptr; });
     if (drawn && !roots.walk_of) throw std::invalid_argument("what shaders draw in space: who made this frame's graph doesn't say which step's walk a step reads");
     if (s3.clouds()) {
@@ -372,7 +379,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (a.shader)
         out.push_back(Input::of(b.add("engine.space", {Value::of(view.hash), Value::of(scene::density_hash(s3, a)), Value::of(a.shader->hash), Value::u32(roots.walk_of(std::uint32_t(out.size()), step)), Value::u32(std::uint32_t(out.size())), Value::u32(std::uint32_t(a.shape[0]))},
                                       {made(*a.shader)})));
-    return out;
+    return halos();
   };
   const auto view_params = [&](std::size_t k) {
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
@@ -542,15 +549,21 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (!s3.lines.empty()) {
       const Params whole{Value::of(view.hash), Value::of(s3.hash), Value::u32(steps), Value::u32(roots.margin)};
       const Input stands = Input::of(b.add("engine.solids.tiles", whole, {{need, motion}, {Input::of(one), Input::of(two)}}));
-      std::vector<Input> asked;
+      std::vector<Input> asked, round;
       std::vector<Params> kinds;
+      std::vector<std::optional<NodeRef>> halos;
       for (const bool shown : {false, true})
         if (std::ranges::any_of(s3.lines, [&](const scene::Lines& l) { return (l.domain == schema::RadiometricDomain::DisplayReferred) == shown; })) {
           kinds.push_back({Value::of(view.hash), Value::of(s3.hash), Value::u32(shown)});
           asked.push_back(Input::of(b.add("engine.lines.tiles", kinds.back(), {{lines}, {stands}})));
+          halos.push_back(roots.halo ? roots.halo(b, shown) : std::nullopt);
+          if (halos.back()) round.push_back(Input::of(roots.halo_asks(b, shown, *halos.back(), stands)));
         }
-      const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, asked}));
-      for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
+      std::vector<Input> asks = asked;
+      asks.insert(asks.end(), round.begin(), round.end());
+      const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, std::move(asks)}));
+      for (std::size_t k = 0; k < kinds.size(); ++k)
+        drawn.push_back(Input::of(halos[k] ? b.add("engine.lines.drawn.glow", kinds[k], {{lines}, {asked[k]}, {solids}, cards, {Input::of(*halos[k])}}) : b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
     }
     seen->lined = drawn;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},

@@ -7,6 +7,7 @@ static const uint LINE_LINE = 4u, LINE_WIDTH = 5u, LINE_COLOR = 6u, LINE_LIGHT =
 static const uint LINE_DOTS = 1u, LINE_CLOSED = 2u, LINE_COVERS = 4u, LINE_SPACE = 8u, LINE_LIT = 16u, LINE_ENCODED = 32u, LINE_ALPHA = 64u;
 static const uint LINE_COMES = 128u;  // one picture has the whole shutter, and rows may be there for a part of it
 static const uint LINE_CAP = 8u;  // the bits from here on: LineCap
+static const uint LINE_DARK = 1u << 10;  // it sends nothing and covers nothing: there is only the light round it
 
 struct LinesHead {
     uint draws, points, steps, ordered;  // `points`: of all draws, at one step; `steps`: how many pictures the shutter's part into
@@ -35,7 +36,11 @@ struct LineDraw {
     float width;      // px, or units of its space
     float most, blur;
     uint shown;       // 1: shown as it is, else light
-    uint lies, pad[3];  // where its points begin among those that are looked at for what they lie on; LINE_NONE: they aren't
+    uint lies;        // where its points begin among those that are looked at for what they lie on; LINE_NONE: they aren't
+    uint glows;       // LineGlow: 0 it doesn't, 1 in its own colour, 2 in `glow`
+    float glowSize;   // as its width: how far that spreads,
+    uint pad;
+    float glow[4];    // linear; and how bright it is
 };
 struct LineStep {
     float4 space[3];    // from where its rows are counted from to what the camera sees; of copies from where their matrices lead to
@@ -52,6 +57,7 @@ struct LinePoint {
     uint arc[2];                // how far along its line, in 256ths of a pixel
     uint first, last;           // its line's points
     uint there;                 // a bit for each of the steps `given` at which it is there and seen (bitOf); LINE_ALWAYS: at all
+    float unit;                 // how long a unit of its space is in the middle, px; 0 where its width is of the frame
 };
 struct LineSlid {
     float a0[2], a1[2];   // where its line stands on the point's cross-section at the opening and at the close,
