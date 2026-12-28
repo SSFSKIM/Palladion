@@ -1517,7 +1517,7 @@ struct Sum {
     }
 };
 // ---- the places ----
-struct Seen { float c, a, moves, steep; float2 at; int2 cell; uint l, set, whose; bool near, some; };
+struct Seen { float c, a, moves, steep; float2 at; int2 cell; uint l, set, whose; bool near, some, other; };
 // What was met by the way of another that goes nearly as it does: whether the place sees it by its own too, and where.
 bool byItsOwn<let step : uint>(uint set, float2 px, float4 place, float about, inout Met m, inout float2 on) {
     Refs* r = refs();
@@ -1538,8 +1538,9 @@ bool byItsOwn<let step : uint>(uint set, float2 px, float4 place, float about, i
     on = to;
     return true;
 }
-// The first thing that a place sees, beyond what it has seen before: `gone`, which was of the set `whom`. `covers`: asked is only what stands before something.
-Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool several, float4 place, float2 px, float spread, float last, float gone, uint whom) {
+// The first thing that a place sees, beyond what it has seen before: `gone`, which was of the set `whom`. `covers`: asked is only what stands before something. `any`:
+// what a way comes to is asked for by its own way though it goes by another. Seen::other: there was such a one.
+Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool several, float4 place, float2 px, float spread, float last, float gone, uint whom, bool any = false) {
     Refs* r = refs();
     const DescriptorHandle<Texture2D<uint2>> sets = r->sets;
     const In4 discs = r->discs, bounds = r->bounds;
@@ -1569,7 +1570,8 @@ Seen first<let step : uint, let covers : bool>(Come* come, uint groups, bool sev
             if (several || (its.marks & (its.marks - 1u)) != 0u) {
                 const uint2 of = sets.Load(int3(levelAt(m.l) + m.at, 0));
                 set = m.near ? of.x : of.y;
-                there = has(its.marks, set);
+                there = any || has(its.marks, set);
+                best.other = best.other || !there;
                 if (there && set != its.set && !bends(set)) there = byItsOwn<step>(set, px, place, about, m, on);
             }
             if (there && bends(set) && m.near) there = bent<step, covers>(set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3, gone, whom, last);
@@ -2270,7 +2272,9 @@ float seenPast(uint index, uint groups, bool several, float2 px, float2 o, float
     float gone = 1e9;
     uint whom = 0u;
     for (uint turns = 0; turns < 6u && left > kNone; ++turns) {
-        const Seen x = first<0u, true>(come, groups, several, place, px, cut, until + 1.0, gone, whom);
+        Seen x = first<0u, true>(come, groups, several, place, px, cut, until + 1.0, gone, whom);
+        // Each by its own way, a line may go between two things that touch, a lid and its eye, and a lamp would shine through there.
+        if (!x.some && x.other && turns == 0u) x = first<0u, true>(come, groups, several, place, px, cut, until + 1.0, gone, whom, true);
         if (!x.some) return left;
         left *= 1.0 - x.a; gone = x.c; whom = x.set;
     }
