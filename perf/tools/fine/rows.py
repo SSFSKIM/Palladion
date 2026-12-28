@@ -50,7 +50,9 @@ def group(n):
 def get(times, counts, film, omit=None):
     frames = defaultdict(dict)
     things = defaultdict(dict)
-    for line in (counts / (film+".txt")).read_text().splitlines():
+    path = counts / (film+".txt")
+    has = path.is_file()
+    for line in path.read_text().splitlines() if has else ():
         f, row, *vals = line.split()
         if row == "d":
             things[int(vals[0])][int(f)] = list(map(int,vals[1:]))
@@ -62,8 +64,8 @@ def get(times, counts, film, omit=None):
     working = {r["f"] for r in time if any(group(n) for n in r["p"])}
     for f in expected - working:
         frames.setdefault(f,{})
-    assert set(frames)==expected, (film,expected-set(frames),len(time))
-    if omit is not None:
+    assert not has or set(frames)==expected, (film,expected-set(frames),len(time))
+    if omit is not None and has:
         for k in range(4,8):
             del frames[omit+k]
     # For the unsampled starts use the mean distribution in that pass on
@@ -112,10 +114,15 @@ def get(times, counts, film, omit=None):
             if not k: continue
             x = s.get(parts.get(k), averages.get(parts.get(k), ()))
             t = us / 1000 / len(time)
-            if sum(x):
+            if not has and parts.get(k) not in (None,14,15):
+                # Explicitly unobserved. This bin is used only by the
+                # interval calculation below. No made-up counts.
+                result[k,9] += t
+            elif sum(x):
                 for i,y in enumerate(x): result[k,i] += t*y/sum(x)
             else:
                 result[k,8] += t
+    result["missing"] = int(not has)
     result["draw"] = same / max(1,total)
     result["visits"] = possible / max(1,votes)
     result["static"] = cases
@@ -186,41 +193,37 @@ def show(f,c,detail):
 
 
 
-def tables(table):
-    print("weights: equal frames within a film; equal films between them")
-    avg = Counter()
-    for f in table: avg.update(table[f])
-    avg = Counter({k:v/len(table) for k,v in avg.items()})
-    total = sum(series(avg,passes(avg)))
-    fixed = series(avg,passes(avg))[-1]
-    floor = max(0., (1.2-fixed)/(total-fixed))
-    print(f"common reserve: {floor:.5f} of each charged pass; {fixed:.4f} already fixed")
-    print("film L% S% fast% base q s sCells4 sNoSpread sFreeBinary delete rawDelete qScattered sScattered rays/rest")
-    def summarize(f,c):
-        ps = passes(c)
-        def pc(k):
-            a = series(c,[k])
-            return [100*x/max(sum(a),1) for x in a]
-        def co(k):
-            a = pc(k)
-            return sum(a[:5])
-        def hours(keys): return sum(series(c,keys))
-        def adjust(b): return b + (hours(ps)-b)*floor
-        hard = sum(series(c,ps)[7:])
-        ray = [k for k in ps if parts.get(k) in rays]
-        prices = [adjust(bound(c,4)), adjust(bound(c,16)), adjust(bound(c,16,mode="cell4")),
-                  adjust(bound(c,16,mode="no spread")), adjust(bound(c,16,mode="free binary")),
-                  adjust(hard), hard, adjust(bound(c,4,scattered=True)),adjust(bound(c,16,scattered=True))]
-        def form(seq): return " ".join(f"{x:5.2f}" for x in seq)
-        print(f"{f:16} {co(4):5.1f} {co(9):5.1f} {100*hours([44])/max(1,hours([42])):5.1f}",
-              form([hours(ps),*prices]), "ray pass / non",form([hours(ray),hours(ps)-hours(ray)]))
-    for f,c in table.items(): summarize(f,c)
-    summarize("ALL",avg)
-    if "reading_room" in table:
-        ex = Counter()
-        for f,c in table.items():
-            if f!="reading_room": ex.update(c)
-        summarize("EX ROOM",Counter({k:v/(len(table)-1) for k,v in ex.items()}))
+def middle(c,rate,reserve,proof=.5):
+    # Model, not a measured price. Keep one fixed dispatch and mask the
+    # misses. The screen fraction proxies for filters and sky only.
+    easy = sum(series(c,[4])[:7])
+    simple = sum(series(c,[57,58])[:7])/max(1,easy)
+    earned = 0.
+    for k in passes(c):
+        # Classify by actual affected directions for each lamp pass.
+        q = parts.get(k,-1)
+        for i,t in enumerate(series(c,[k])[:7]):
+            fraction = min(1., c[59+q,i]/max(1,c[q,i])) if q in range(4) else simple
+            if not fraction: continue
+            small = Counter({(k,i):t})
+            earned += (t-bound(small,rate,mode="cell4"))*fraction*proof
+    def price(*keys): return sum(series(c,keys))
+    # Added 32-byte surface word and tests for a whole view (1080p
+    # projection); reuse a lamp list walk and one additional sky knot
+    # lookup, then reconstruct in shading for about half a transfer.
+    find = .05+price("need","edges","sky.knots")
+    rebuild = .5*price("take","sky.apart")
+    total = price(*passes(c))
+    return total-earned*(1.-reserve)+find+rebuild,find,rebuild
+
+
+def detail(c):
+    def percent(j):
+        return 100*c[j,7]/max(1,c[4,7])
+    def by_ray(j):
+        return 100*c[j,7]/max(1,sum(c[k,7] for k in range(4)))
+    return " ".join(f"{percent(j):.1f}/{by_ray(j+1):.1f}" for j in (49,51,53,55))
+
 
 def evidence(table):
     out = csv.writer(sys.stdout,lineterminator="\n")
@@ -236,23 +239,69 @@ def evidence(table):
             if sum(series(c,[20+i])):
                 row("lamp"+str(i),"tiles",[20+i])
                 row("lamp"+str(i),"rays",[30+i])
+        for label,j in [("mixed",49),("partial light",51),("small light",53),("glossy bend",55)]:
+            row(label,"tiles",[j])
+            row(label,"rays",[j+1])
+        for k in range(4):
+            row(list(parts)[k]+" single complete","rays",[59+k])
         for title,j in [("lamps",4),("sky",9),("lit",42),("all fast",44),("some fast",43)]:
             row(title,"tiles",[j])
 
 
+def bounds(table):
+    # Never borrow one film's class frequencies to price another. For
+    # uncounted films allow every variable pass to vanish, all the way
+    # to unchanged. Fixed work includes key views and untargeted passes.
+    total = sum(sum(series(c,passes(c)))+sum(c[k,9] for k in passes(c)) for c in table.values())
+    fixed = sum(series(c,passes(c))[-1] for c in table.values())
+    reserve = max(0.,(1.2*len(table)-fixed)/(total-fixed))
+    print("fixed", fixed/len(table), "reserve",reserve)
+    lines = {}
+    for f,c in table.items():
+        ps = passes(c)
+        unknown = sum(c[k,9] for k in ps)
+        base = sum(series(c,ps))+unknown
+        def adjust(v): return v + (base-v)*reserve
+        def est(rate,split=False):
+            v = bound(c,rate,scattered=split)
+            return [adjust(v),adjust(v+unknown)]
+        def mid(rate,proof=.5):
+            t,find,rebuild=middle(c,rate,reserve,proof)
+            # Reconstruct the cost anchors, not the unknown tile shares.
+            find += sum(c[k,9] for k in ("need","edges","sky.knots"))
+            rebuild += .5*sum(c[k,9] for k in ("take","sky.apart"))
+            if unknown:
+                return [base-unknown*(1-reserve)*proof+find+rebuild,base+find+rebuild]
+            return [t,t]
+        def vals():
+            return [base,*est(4,True),*est(16,True),*est(4),*est(16),*mid(4),*mid(16),
+                    *mid(16,.25),*mid(16,.75),adjust(sum(series(c,ps)[7:])),
+                    *middle(c,16,reserve)[1:]]
+        lines[f]=vals()
+        if unknown:
+            lines[f][-2]+=c["sky.knots",9]
+            lines[f][-1]+=.5*(c["take",9]+c["sky.apart",9])
+    print("film base q-lo/hi s-lo/hi dense-q dense-s mid-q mid-s mid25 mid75 free find rebuild")
+    def display(f,v): print(f," ".join(f"{q:.3f}" for q in v))
+    for f,v in lines.items(): display(f,v)
+    for label,sub in [("ALL",films),("EX ROOM",[f for f in films if f!="reading_room"]),
+                      ("COUNTED",[f for f in films if not table[f]["missing"]])]:
+        display(label,[sum(col)/len(sub) for col in zip(*(lines[f] for f in sub))])
+
+
 if __name__ == "__main__":
-    table = {f:get(Path(sys.argv[1]),Path(sys.argv[2]),f) for f in films}
+    def read(omit=None):
+        return {f:get(Path(sys.argv[1]),Path(sys.argv[2]),f,omit) for f in films}
+    table = read()
     if "--csv" in sys.argv:
         evidence(table)
-        sys.exit()
-    if "--leave" in sys.argv:
+    elif "--leave" in sys.argv:
         for start in (60,780,1140,1500,2220):
             print("omit",start)
-            tables({f:get(Path(sys.argv[1]),Path(sys.argv[2]),f,start) for f in films})
-        sys.exit()
-    tables(table)
-    for f,c in table.items(): show(f,c,"--detail" in sys.argv)
-    for label, subset in [("ALL",films),("EX ROOM",[f for f in films if f!="reading_room"])]:
-        a = Counter()
-        for f in subset: a.update(table[f])
-        show(label,Counter({k:v/len(subset) for k,v in a.items()}),True)
+            bounds(read(start))
+    else:
+        bounds(table)
+        for f,c in table.items():
+            if c["missing"]: continue
+            print("kinds",f,detail(c))
+            show(f,c,"--detail" in sys.argv)
