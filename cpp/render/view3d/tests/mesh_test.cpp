@@ -181,5 +181,24 @@ TEST(View3dMesh, ARingLeadsAcrossEachSide) {
   EXPECT_TRUE(rings_of({}, {}).empty());
 }
 
+// A mesh whose points a kernel works out has no places to go by: two of its corners are at one where they are of one point.
+TEST(View3dMesh, ARingOfAPosedMeshGoesByItsPoints) {
+  const auto rings = [](std::uint32_t points, const std::vector<std::uint32_t>& faces, const std::vector<std::uint32_t>& of) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(schema::CreateShapeMeshDirect(b, points, &faces, of.empty() ? nullptr : &of));
+    const Bytes bytes(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+    auto trace = TraceDevice::create(DeviceClass::VulkanCore);
+    TestStore store(trace->device());
+    const std::vector<loop::ResidentRequest> asked{shape_rings({ir::blake3(bytes)}, resource(bytes))};
+    const auto set = store.request(asked);
+    std::vector<std::uint32_t> out(faces.size());
+    EXPECT_EQ(TestStore::range(*set)->bytes(), out.size() * 4);
+    std::memcpy(out.data(), TestStore::range(*set)->cpu(), out.size() * 4);
+    return out;
+  };
+  EXPECT_EQ(rings(4, {0,1,2, 0,2,3}, {}), (std::vector<std::uint32_t>{0,0,1, 0,1,1}));
+  EXPECT_EQ(rings(40, {0,1,2, 3,4,5}, {30,1,2, 30,2,3}), (std::vector<std::uint32_t>{0,0,1, 0,1,1}));
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d
