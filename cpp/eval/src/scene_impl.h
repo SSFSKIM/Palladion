@@ -1415,6 +1415,7 @@ struct SceneEvaluator::Impl {
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
+  std::vector<std::shared_ptr<const StandIn>> stand_ins;  // by node, where the build found one: what stands for a surface that wears a shader; or empty
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;

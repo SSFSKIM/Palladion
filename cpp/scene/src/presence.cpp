@@ -44,6 +44,7 @@
 #include <string>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/stand_ins.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
@@ -129,8 +130,16 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   one_epoch();
   if (parts)
     for (Parts3::Part& p : parts->parts) p.always = every_step_;
+  // What stands for a surface that wears a shader goes evenly from moment to moment, whatever else of it changes when.
+  const auto stands = [&] {
+    if (!parts || e_.stand_ins.empty()) return;
+    for (Parts3::Part& p : parts->parts)
+      for (std::uint32_t x = p.begin; x < p.end; ++x)
+        if (const auto& as = e_.stand_ins[parts->nodes[x]]) p.always |= as->looks.size() > 1;
+  };
   // Until they are known below: a part with a node that varies.
   const auto unknown = [&] {
+    stands();
     if (parts)
       for (Parts3::Part& p : parts->parts)
         for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
@@ -751,6 +760,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       for (const Change& c : found.scene) parts->changes.push_back({c.first, c.last});
       part.last = std::uint32_t(parts->changes.size());
     }
+    stands();
   }
   std::sort(tagged_.begin(), tagged_.end(), [](const Tagged& a, const Tagged& b) { return a.first < b.first; });
 

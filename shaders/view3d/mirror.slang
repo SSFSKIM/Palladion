@@ -62,8 +62,8 @@ struct MirrorFrame {
     uint2 casts;       // LampShares::where
     uint stands;       // a word a draw, whose bits are the lamps that stand in it: it isn't in their way; 0: none does
     uint takes;        // Takes; 0: nothing is translucent
-    uint things;       // three words a draw: the number of its first triangle (shade.slang), or 0 and where, from here, the Chunk
-                       // of a copied one is; and where the draws of a structure that begins with it are, the second first
+    uint things;       // four words a draw: the number of its first triangle (shade.slang), or 0 and where, from here, the Chunk
+                       // of a copied one is; where the draws of a structure that begins with it are, the second first; and what stands for a shader (met.slang)
     float seen;        // codes of 255: a surface that is less certain than this sends more rays
     uint times;        // how often such a one stands in the list at most, by how many times that it is off
     uint set;          // which place in the row of rays' numbers the frame's begin at

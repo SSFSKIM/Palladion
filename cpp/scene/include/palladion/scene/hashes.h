@@ -166,7 +166,7 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 ///   it, 16 glass, 32 lines, 64 colours at its vertices, 128 copies); of a colour by value, u8 value, f32 low, f32 high, its stops'
 ///   hash, f32 share and, by a formula or a shape's value, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
 ///   kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength, f32x6 to_image; of
-///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added); where it isn't 1,
+///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added), and where something stands for it the f32x8 of StandsFor (u8 translucent has then 4 added); where it isn't 1,
 ///   f32 specular (u8 domain has then 4 added), and f32 throws (8); of layers, the f32x8 of SurfaceLayers (16); of copies, their places' hash (eval RowWork), u32 child,
 ///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; then zeros until the domain and
 ///   all of this fill whole 64-byte blocks, which lets many be hashed

@@ -1,6 +1,7 @@
 #include "field_kernel.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/stand_ins.h"
 
 #include <algorithm>
 #include <atomic>
@@ -639,6 +640,8 @@ bool Preparer::run() {
   {
     std::string error;
     e_.sent = held_sent_light(*e_.container, error);
+    if (!error.empty()) return invalid(error);
+    for (StandIn& s : held_stand_ins(pkg, error)) e_.stand_ins.resize(count), e_.stand_ins[s.surface] = std::make_shared<const StandIn>(std::move(s));
     if (!error.empty()) return invalid(error);
   }
   e_.nodes.resize(count);

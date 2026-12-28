@@ -20,6 +20,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/stand_ins.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
@@ -142,7 +143,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
                    count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
-                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps()))) {
+                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps() || baked->stand_ins()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -692,8 +693,9 @@ bool in_3d(const schema::ScenePackage& package) {
   return camera && surface;
 }
 
-/// How a 3D scene goes from frame to frame (watch.h), on the package with every other bake: writes `baked.jumps`. And what its surfaces
-/// send on of its light (sent_light.h): writes `baked.sent_light`.
+/// How a 3D scene goes from frame to frame (watch.h), on the package with every other bake: writes `baked.jumps`. What stands for its
+/// surfaces that wear a shader (stand_ins.h), beside those that stand there already: `baked.stand_ins`. And what its surfaces send on of
+/// its light (sent_light.h): writes `baked.sent_light`.
 bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
   const bool measured = options.answers ? eval::may_want_sent_light(build.view()) : eval::wants_sent_light(build.view());
   if (!measured && !in_3d(build.view())) return true;
@@ -704,8 +706,18 @@ bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const Light
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
   const eval::SceneWatch watch = eval::watch_scene(*package, options.threads, options.answers, options.says);
   if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
+  std::vector<eval::StandIn> stands;
+  if (options.answers || options.says) stands = eval::bake_stand_ins(*package, diagnostics, {.threads = options.threads, .answers = options.answers, .says = options.says, .blobs = options.blobs, .kept = options.kept_stands});
+  for (const eval::StandIn& s : stands) {
+    auto to = std::make_unique<schema::StandInT>();
+    to->surface = s.surface, to->frames = s.frames, to->told = s.told;
+    const auto vec = [](const std::array<double, 3>& v) { return schema::Vec3(v[0], v[1], v[2]); };
+    for (const eval::StandLook& l : s.looks) to->looks.push_back(schema::StandLook(vec(l.color), vec(l.light), l.metalness, l.roughness));
+    auto& all = baked(build).stand_ins;
+    all.insert(std::ranges::lower_bound(all, s.surface, {}, [](const auto& x) { return x->surface; }), std::move(to));
+  }
   if (!measured) return true;
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .watch = &watch, .blobs = options.blobs, .says = options.says});
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .watch = &watch, .blobs = options.blobs, .says = options.says, .stands = stands});
   if (!sent) return false;
   if (eval::sends_nothing(*package->package(), *sent)) return true;
   auto out = std::make_unique<schema::SentLightT>();
@@ -786,6 +798,7 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, const LightOptio
     PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
     baked(own).sent_light = nullptr, baked(own).jumps.clear();
     if (!frames_and_light(own, diagnostics, options)) return false;
+    baked(build).stand_ins = std::move(baked(own).stand_ins);  // the scene's, and those of what this view alone sees
     auto sent = std::move(baked(own).sent_light);
     if (sent) {
       const auto b = own.resource(sent->numbers->index());

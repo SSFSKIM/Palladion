@@ -18829,6 +18829,163 @@ def SentLightEnd(builder):
 
 
 
+# What a surface that wears a shader is on the whole: linear, as an author states a colour; `light` in cd/m2.
+class StandLook(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 56
+
+    # StandLook
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StandLook
+    def Color(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 0)
+        return obj
+
+    # StandLook
+    def Light(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 24)
+        return obj
+
+    # StandLook
+    def Metalness(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(48))
+    # StandLook
+    def Roughness(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(52))
+
+def CreateStandLook(builder, color_x, color_y, color_z, light_x, light_y, light_z, metalness, roughness):
+    builder.Prep(8, 56)
+    builder.PrependFloat32(roughness)
+    builder.PrependFloat32(metalness)
+    builder.Prep(8, 24)
+    builder.PrependFloat64(light_z)
+    builder.PrependFloat64(light_y)
+    builder.PrependFloat64(light_x)
+    builder.Prep(8, 24)
+    builder.PrependFloat64(color_z)
+    builder.PrependFloat64(color_y)
+    builder.PrependFloat64(color_x)
+    return builder.Offset()
+
+
+# What stands for a surface that wears a shader (Surface.shader) wherever that can't be asked by place, as in what mirrors it: the mean
+# of what it draws over the surface, by area, measured by the build (cpp/eval stand_ins.h). A shader that can't be asked there has a grey
+# as bright as the surface's BaseColor. The shader itself is told that one all the same.
+class StandIn(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StandIn()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStandIn(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def StandInBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # StandIn
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StandIn
+    def Surface(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # StandIn
+    def Frames(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # StandIn
+    def FramesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+        return 0
+
+    # StandIn
+    def FramesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StandIn
+    def FramesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # StandIn
+    def Looks(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 56
+            obj = StandLook()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StandIn
+    def LooksLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StandIn
+    def LooksIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # StandIn
+    def Told(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def StandInStart(builder):
+    builder.StartObject(4)
+
+def StandInAddSurface(builder, surface):
+    builder.PrependUint32Slot(0, surface, 0)
+
+def StandInAddFrames(builder, frames):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(frames), 0)
+
+def StandInStartFramesVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def StandInAddLooks(builder, looks):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(looks), 0)
+
+def StandInStartLooksVector(builder, numElems):
+    return builder.StartVector(56, numElems, 8)
+
+def StandInAddTold(builder, told):
+    builder.PrependBoolSlot(3, told, 0)
+
+def StandInEnd(builder):
+    return builder.EndObject()
+
+
+
 # A field of a shader's Params, as the compiler read it.
 class ShaderField(object):
     __slots__ = ['_tab']
@@ -19823,8 +19980,32 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
         return o == 0
 
+    # Baked
+    def StandIns(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = StandIn()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Baked
+    def StandInsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def StandInsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        return o == 0
+
 def BakedStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -19903,6 +20084,12 @@ def BakedAddJumps(builder, jumps):
 
 def BakedStartJumpsVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def BakedAddStandIns(builder, standIns):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(standIns), 0)
+
+def BakedStartStandInsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def BakedEnd(builder):
     return builder.EndObject()

@@ -215,6 +215,8 @@ bool lit_apart(const scene::Scene3&);
 /// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
 bool has_layers(const scene::Scene3&);
 bool drawn_out(const scene::Scene3&);
+/// Of a draw for which something stands (scene::Draw3::stands), what it is to whoever doesn't ask its shader; else look_of.
+abi::Look stands_as(const scene::Draw3&);
 abi::Look look_of(const scene::Draw3&);  // but for a surface's colours by value and its images, which a step's records have
 
 struct PreparedView {

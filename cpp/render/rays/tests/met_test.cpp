@@ -97,8 +97,9 @@ std::array<U, 7> own_of(std::array<U, 5> own) {
   if (!seen) return out;
   const auto words = met::things(frame.context(), *data.view, *seen);
   EXPECT_LE(words.size() * sizeof(U), met::bytes(*data.view));
-  EXPECT_EQ(words.at(3), 0u) << "a copied one has no triangles of its own in the scene's list";
-  EXPECT_EQ(words.at(4) + sizeof(view3d::abi::Chunk) / sizeof(U) + out.size(), words.size());
+  EXPECT_EQ(words.at(4), 0u) << "a copied one has no triangles of its own in the scene's list";
+  EXPECT_EQ(words.at(7), 0u) << "and wears no shader";
+  EXPECT_EQ(words.at(5) + sizeof(view3d::abi::Chunk) / sizeof(U) + out.size(), words.size());
   if (words.size() >= out.size()) std::copy(words.end() - out.size(), words.end(), out.begin());
   return out;
 }

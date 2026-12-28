@@ -769,7 +769,7 @@ JobReply build_job(const JobRequest& q) {
   ir::Diagnostics d;
   BuildOptions o;
   o.threads = r.threads();
-  o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
+  o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light(), o.kept_stands = &kept_stand_ins();
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
   std::vector<BakeState> bakes;

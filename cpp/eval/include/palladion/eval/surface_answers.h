@@ -36,6 +36,7 @@ struct SurfaceAnswer {
   std::array<float, 3> glow{};             // light of its own, in cd/m2
   float rough = 1, opacity = 1;
   std::uint64_t steps = 0;                 // what finding it took, the same on every machine
+  float metal = 0;                         // how much of its colour is a metal's: `mirror` is that, and the .04 that what is none mirrors
 };
 
 /// The shaders of one scene, for one thread at a time.

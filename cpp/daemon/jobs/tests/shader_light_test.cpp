@@ -17,6 +17,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/sent_light_kept.h"
+#include "palladion/eval/stand_ins.h"
 #include "palladion/ir/container.h"
 #include "scene_build.h"
 #include "shader_stage.h"
@@ -116,6 +117,17 @@ struct Woven : IDataPasses {
                                       : 0.5 * before.load(q) + 0.25 * (before.load(min(q + int2(1, 0), most)) + before.load(min(q + int2(0, 1), most)));
         return now * (1.0 + 1e-6 * sin(sum));
     }
+};
+struct Based : ISurfaceMaterial {
+    struct Params { float much; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(at.base * p.much, 0.0, 0.5); }
+};
+// Bright gilt on a dark ground, a quarter of it.
+struct Gilt : ISurfaceMaterial {
+    struct Params { float3 gold, ground; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) { return at.uv.x < 0.25 ? metalRough(p.gold, 1.0, 0.2) : metalRough(p.ground, 0.0, 0.6); }
 };
 struct Shows : IPaintedSurface {
     struct Params { float3 dark, lit; };
@@ -597,7 +609,7 @@ TEST(ShaderLight, WhatIsPaintedSendsWhatItShowsInTheLight) {
   EXPECT_LT(back(*b, Light::Of::Glow)[2], 1e-6) << "a drawing's shade is no light";
 }
 
-TEST(ShaderLight, WhereAShaderHasNoAnswerItsBaseColourStands) {
+TEST(ShaderLight, WhereAShaderHasNoAnswerWhatStandsForItSends) {
   struct Mute final : ev::SurfaceAnswers {
     struct None final : Call {
       void at(std::span<const ev::SurfacePoint> points, std::span<ev::SurfaceAnswer> answers) const override {
@@ -610,8 +622,7 @@ TEST(ShaderLight, WhereAShaderHasNoAnswerItsBaseColourStands) {
   Room worn(kRed);
   worn.data(worn.wall, {-3, -4, 0, -3, 4, 0, -4, 4, 4, -4, -4, 4}, {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0});  // its corners' own green
   worn.s.base(worn.wall, P::Roughness, et::constant({1}));
-  Room plain(kRed);
-  plain.s.base(plain.wall, P::Roughness, et::constant({1}));
+  Room plain(kGrey);  // which is what the shader draws all over
   worn.colour(worn.wear(At::SurfaceMaterial, "Even"), "colour", kGrey);
   ASSERT_TRUE(worn.light() && plain.light());
   ir::Diagnostics d;
@@ -729,6 +740,138 @@ TEST(ShaderLight, ASceneHasOnePurse) {
       points = t.answers;
     }
   }
+}
+
+// ---- what stands for a surface that wears a shader (eval/stand_ins.h) ----
+
+/// Of the room's wall, or another surface: what a build of it holds.
+ev::StandIn stands(Room& room, std::uint32_t surface = 0) {
+  room.light();
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(room.file, ir::Verify::Full, d);
+  std::string wrong;
+  const auto all = c ? ev::held_stand_ins(*c->package(), wrong) : std::vector<ev::StandIn>{};
+  EXPECT_EQ(wrong, "") << said(d);
+  const auto at = std::ranges::find(all, surface ? surface : room.wall, &ev::StandIn::surface);
+  EXPECT_NE(at, all.end());
+  return at == all.end() ? ev::StandIn{0, {0}, {{}}, false} : *at;
+}
+void looks(const ev::StandLook& got, V3 color, V3 light, double metal, double rough, double within = .01) {
+  for (std::size_t c = 0; c < 3; ++c) {
+    EXPECT_NEAR(got.color[c], color[c], within) << c;
+    EXPECT_NEAR(got.light[c], light[c], within * std::max({light[0], light[1], light[2], 1.})) << c;
+  }
+  EXPECT_NEAR(double(got.metalness), metal, .03);
+  EXPECT_NEAR(double(got.roughness), rough, .03);
+}
+V3 mean(V3 a, V3 b, double of_b = .5) { return {a[0] + (b[0] - a[0]) * of_b, a[1] + (b[1] - a[1]) * of_b, a[2] + (b[2] - a[2]) * of_b}; }
+
+TEST(StandIn, IsTheMeanOfWhatTheShaderDraws) {
+  Room plain(kBlue);
+  const auto n = plain.wear(At::SurfaceMaterial, "Plain");
+  plain.colour(n, "colour", kRed), plain.colour(n, "light", {900, 90, 20}), plain.s.shader_value(n, "metal", {.8}), plain.s.shader_value(n, "rough", {.4});
+  const ev::StandIn one = stands(plain);
+  EXPECT_TRUE(one.told);
+  ASSERT_EQ(one.looks.size(), 1u) << "nothing of it changes";
+  looks(one.looks[0], kRed, {900, 90, 20}, .8, .4);
+  // By area, and nothing of the colour that the surface is said to have.
+  Room halves(kBlue);
+  const auto h = halves.wear(At::SurfaceMaterial, "Halves");
+  halves.colour(h, "near", kRed), halves.colour(h, "far", kGrey);
+  looks(stands(halves).looks[0], mean(kRed, kGrey), {}, 0, .5, .02);
+  // What a shader makes of the surface's own colour: that is still what it is told.
+  Room based(kRed);
+  based.s.shader_value(based.wear(At::SurfaceMaterial, "Based"), "much", {.5});
+  looks(stands(based).looks[0], mean(kRed, {}), {}, 0, .5);
+  // The light that is sent back, of which three quarters are the gilt's here.
+  Room gilt(kBlue);
+  const auto g = gilt.wear(At::SurfaceMaterial, "Gilt");
+  gilt.colour(g, "gold", {.9, .9, .9}), gilt.colour(g, "ground", {.1, .1, .1});
+  looks(stands(gilt).looks[0], {.3, .3, .3}, {}, .75, .5, .03);
+}
+
+TEST(StandIn, APictureAndAPaintedSurfaceHaveOneToo) {
+  std::vector<std::uint8_t> pixels;
+  for (std::uint32_t k = 0; k < 300 * 200; ++k)
+    for (const double c : k % 300 < 100 ? kRed : kBlue) pixels.push_back(std::uint8_t(std::lround(255 * (1.055 * std::pow(c, 1 / 2.4) - .055))));
+  std::vector<std::uint8_t> rgba;
+  for (std::size_t k = 0; k < pixels.size(); k += 3) rgba.insert(rgba.end(), {pixels[k], pixels[k + 1], pixels[k + 2], 255});
+  Room pictured(kGrey);
+  pictured.s.shader_texture(pictured.wear(At::SurfaceMaterial, "Pictured"), "picture", et::image_data(300, 200, rgba));
+  looks(stands(pictured).looks[0], mean(kRed, kBlue, 2. / 3), {}, 0, .5, .02);
+  Room painted(kGrey);
+  const auto n = painted.wear(At::PaintedSurface, "Shows");
+  painted.colour(n, "dark", {.02, .02, .3}), painted.colour(n, "lit", kRed);
+  looks(stands(painted).looks[0], kRed, {}, 0, 1, .02);
+}
+
+TEST(StandIn, GoesWithAShaderWhoseNumbersChange) {
+  // From red to blue in a second, and still for one more.
+  Room worn(kGrey);
+  worn.shines_from_to(worn.wear(At::SurfaceMaterial, "Plain"), {900, 30, 20}, {20, 30, 900}, 60);
+  const ev::StandIn s = stands(worn);
+  EXPECT_GT(s.looks.size(), 1u);
+  EXPECT_LE(s.looks.size(), 32u);
+  const ev::FrameGrid grid(60, 1);
+  for (const auto& [frame, of_b] : {std::pair{0, 0.}, {30, .5}, {60, 1.}, {119, 1.}}) looks(s.at(grid, grid.frame_start(frame)), {.5, .5, .5}, mean({900, 30, 20}, {20, 30, 900}, of_b), 0, .5, .05);
+}
+
+TEST(StandIn, IsFoundOfWhatIsSeenForAMoment) {
+  Room worn(kGrey);
+  worn.colour(worn.wear(At::SurfaceMaterial, "Even"), "colour", kRed);
+  worn.s.t().root = worn.s.par({worn.s.frames(900)});
+  std::erase_if(worn.s.pkg->composition->nodes[worn.wall]->properties, [](const auto& p) { return p->id == P::Visible; });
+  auto& b = worn.s.b;
+  const auto t = b.time();
+  worn.s.base(worn.wall, P::Visible, et::expr({min(lt(b.constant(3.2), t), lt(t, b.constant(3.6))).id}));
+  looks(stands(worn).looks[0], kRed, {}, 0, .5);
+}
+
+TEST(StandIn, OfCopiesIsTheMeanOfAFewRows) {
+  Room worn(kGrey);
+  const auto one = worn.copies(worn.wear(At::SurfaceMaterial, "Even"), "colour", {-3, -4, 0, -3, 0, 0, -4, 0, 4, -4, -4, 4}, {0, 0, 0, 0, 4, 0},
+                               {float(kRed[0]), float(kRed[1]), float(kRed[2]), float(kBlue[0]), float(kBlue[1]), float(kBlue[2])});
+  looks(stands(worn, one).looks[0], mean(kRed, kBlue), {}, 0, .5);
+}
+
+TEST(StandIn, WhatCantBeToldIsGreyAndIsNamed) {
+  std::string text = kLook;
+  text.replace(text.find("[Color] Tex2D picture"), 21, "Tex2D picture");
+  Room worn(kRed);
+  const auto made = worn.s.shader(At::DataTexel, "Woven", text), n = worn.wear(At::SurfaceMaterial, "Pictured", text);
+  worn.colour(made, "colour", kRed), worn.s.shader_value(made, "rounds", {4000});
+  worn.s.shader_texture(n, "picture", {}, made);
+  const ev::StandIn s = stands(worn);
+  EXPECT_FALSE(s.told);
+  const double grey = .2126 * kRed[0] + .7152 * kRed[1] + .0722 * kRed[2];
+  looks(s.looks[0], {grey, grey, grey}, {}, 0, 1);
+  Asked of(worn.s.wire());
+  ASSERT_TRUE(of.package) << said(of.d);
+  ev::bake_stand_ins(*of.package, of.d, {.answers = of.shaders->answers()});
+  EXPECT_NE(said(of.d).find("SHADER_NOT_TOLD"), std::string::npos) << said(of.d);
+  EXPECT_NE(said(of.d).find("node " + std::to_string(worn.wall)), std::string::npos) << said(of.d);
+}
+
+TEST(StandIn, AnEditElsewhereAsksNoShaderAgain) {
+  ev::KeptStandIns kept;
+  const auto of = [&](V3 floor, V3 colour, ev::KeptStandIns* with, ev::StandInOptions::Times& t) {
+    Room worn(kGrey);
+    worn.colour(worn.wear(At::SurfaceMaterial, "Clouds"), "colour", colour);
+    worn.sheet({5, -4, 0, 6, -4, 0, 6, 4, 0, 5, 4, 0}, floor);
+    Asked a(worn.s.wire());
+    EXPECT_TRUE(a.package) << said(a.d);
+    return a.package ? ev::bake_stand_ins(*a.package, a.d, {.answers = a.shaders->answers(), .kept = with, .times = &t}) : std::vector<ev::StandIn>{};
+  };
+  ev::StandInOptions::Times first, elsewhere, edited, alone;
+  const auto a = of(kRed, kRed, &kept, first), b = of(kBlue, kRed, &kept, elsewhere), c = of(kBlue, kBlue, &kept, edited), d = of(kBlue, kBlue, nullptr, alone);
+  ASSERT_TRUE(a.size() == 1 && b.size() == 1 && c.size() == 1 && d.size() == 1);
+  EXPECT_GT(first.steps, 0u);
+  EXPECT_EQ(elsewhere.steps, 0u);
+  EXPECT_EQ(b[0].looks, a[0].looks);
+  EXPECT_GT(edited.steps, 0u);
+  EXPECT_EQ(c[0].looks, d[0].looks) << "the same, whatever was kept";
+  EXPECT_NE(c[0].looks, a[0].looks);
+  std::printf("[stand] %.1f million steps for %llu points in %.1f ms; %.1f ms where they are kept\n", 1e-6 * double(first.steps), static_cast<unsigned long long>(first.asked), 1e3 * first.seconds, 1e3 * elsewhere.seconds);
 }
 
 /// What the light of a scene takes, whose wire form is the file $WIRE; on $THREADS.

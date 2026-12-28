@@ -3267,6 +3267,19 @@ table SentLight {
   gone:[float] (id: 6);
 }
 
+/// What a surface that wears a shader is on the whole: linear, as an author states a colour; `light` in cd/m2.
+struct StandLook { color:Vec3; light:Vec3; metalness:float; roughness:float; }
+
+/// What stands for a surface that wears a shader (Surface.shader) wherever that can't be asked by place, as in what mirrors it: the mean
+/// of what it draws over the surface, by area, measured by the build (cpp/eval stand_ins.h). A shader that can't be asked there has a grey
+/// as bright as the surface's BaseColor. The shader itself is told that one all the same.
+table StandIn {
+  surface:uint (id: 0);
+  frames:[long] (id: 1);      // the moments, ascending; between two of them it goes over evenly, before the first and after the last it stays
+  looks:[StandLook] (id: 2);  // at each of them
+  told:bool (id: 3);          // the shader has said it
+}
+
 /// What a field of a shader's Params holds.
 /// Field1 to Field3: numbers on a grid of as many axes, `size` to a place.
 enum ShaderFieldType : ubyte { Float = 0, Int = 1, Uint = 2, Bool = 3, Texture = 4, TextureUint = 5, Sampler = 6, Field1 = 7, Field2 = 8, Field3 = 9 }
@@ -3361,6 +3374,7 @@ table Baked {
   /// Of a scene with a Camera and Surfaces, the frames at whose start something of it is not where it would be by going on evenly
   /// from the frame before: it comes or goes, it steps, the camera cuts, a lamp is switched (cpp/eval watch.h). Ascending.
   jumps:[long] (id: 13);
+  stand_ins:[StandIn] (id: 14);          // by surface, unique: of a scene with a Camera, those of what is ever seen
 }
 
 table BuildInfo {

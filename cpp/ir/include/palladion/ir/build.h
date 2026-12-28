@@ -40,6 +40,7 @@ namespace palladion::eval {
 class StepCallout;  // step_bake.h: the builder the step stage calls for external StepClips
 struct ExternalOutcome;
 class KeptSentLight;  // sent_light_kept.h
+class KeptStandIns;   // stand_ins.h
 class OpensShaderSays;  // shader_says.h
 struct ReadGraph;  // reads.h
 }  // namespace palladion::eval
@@ -187,9 +188,10 @@ struct LightOptions {
   const eval::OpensShaderSays* says = nullptr;
   /// And those that surfaces wear (surface_answers.h). Without it each is its one BaseColor.
   eval::OpenSurfaceAnswers answers = {};
+  eval::KeptStandIns* kept_stands = nullptr;  // what those said on the whole before (stand_ins.h)
 };
 /// And what stands on all of that and on the package's compiled shaders, which a build that has any writes before it: how a 3D scene goes
-/// from frame to frame (cpp/eval's watch.h), the light that surfaces send on, and what the bakes are for each view that shows the scene
+/// from frame to frame (cpp/eval's watch.h), the light that surfaces send on, what stands for one that wears a shader (stand_ins.h), and what the bakes are for each view that shows the scene
 /// otherwise. The bytes depend on neither `threads` nor `kept`.
 bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options = {});
 

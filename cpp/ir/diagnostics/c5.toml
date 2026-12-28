@@ -50,10 +50,15 @@ severity = "info"
 summary = "The light that a surface sends on to what stands round it is measured as the film is built, and there what its shader draws can't be asked: it reads what another shader makes in passes of more than 4 million texels in all, or rows of its Copies give its numbers, or it ends in a fault. Then it sends light on as bright as its own color= is, and without a colour. The surface itself is drawn as the shader says."
 fix = "Nothing, where what stands round it needs no colour of it. Else give the surface a color= as bright as what the shader draws on the whole, or have what the shader reads made in fewer passes or smaller."
 
+[SHADER_NOT_TOLD]
+severity = "info"
+summary = "A surface wears a shader, and a mirror, a wide gloss and a device that draws no shaders show such a surface in one colour: the mean of what the shader draws, found as the film is built. This shader can't be asked there: it reads a picture that is another one at each moment, or what another shader makes in passes of more than 4 million texels in all, or it ends in a fault. The surface is a grey there, as bright as its own color=. Where the surface itself is seen it is drawn as the shader says."
+fix = "Nothing, where no mirror shows the surface. Else give it a color= as bright as what the shader draws on the whole, or have what the shader reads made in fewer passes or smaller."
+
 [SHADER_LOOKS_NOT_DRAWN]
 severity = "warning"
-summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there yet, as a Mac can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the surface's own color=, or the mean of the material's colours. A film of the scene made on a render host shows the shader."
-fix = "Judge the material on a picture from a render host with an NVIDIA GPU. For a preview nearer to it, give the surface a color= beside its material."
+summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there yet, as a Mac can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the mean of that, by the light that it sends back. A film of the scene made on a render host shows the shader."
+fix = "Judge the material on a picture from a render host with an NVIDIA GPU."
 
 [COPIES_INVALID]
 severity = "error"

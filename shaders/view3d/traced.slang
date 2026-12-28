@@ -110,7 +110,7 @@ bool meets(uint take, Path path, uint instance, uint draw, uint triangle, uint s
 // Which draw a structure's part is of.
 uint drawOf(uint first, uint geometry) {
     uint* things = MET_WORDS + MET_THINGS;
-    return geometry == 0u ? first : things[things[3u * first + 2u] + geometry - 1u];
+    return geometry == 0u ? first : things[things[4u * first + 2u] + geometry - 1u];
 }
 // The first thing on a way that is not passed.
 Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint step) {

@@ -31,42 +31,52 @@ std::vector<std::shared_ptr<const eval::RowWork>> looks_of(const scene::Scene3& 
 }  // namespace
 
 std::size_t bytes(const view3d::FrameData& view) {  // no draw is after two others
-  return 4 * sizeof(U) * view.source->scene3->draw_count + (sizeof(view3d::abi::Chunk) + sizeof(OwnLook)) * view.view3d.list->copied.size();
+  std::size_t stand = 0;
+  for (const auto& placed : view.source->scene3->runs)
+    if (placed.run->shaded) stand += placed.run->draws.size();
+  return 5 * sizeof(U) * view.source->scene3->draw_count + sizeof(view3d::abi::Look) * stand + (sizeof(view3d::abi::Chunk) + sizeof(OwnLook)) * view.view3d.list->copied.size();
 }
 
 std::vector<U> things(const void* frame, const view3d::FrameData& view, const Casters& scene) {
   const scene::Scene3& s = *view.source->scene3;
   const auto& first = view.triangle_ids().first;
-  std::vector<U> out(3 * std::size_t(s.draw_count));
+  std::vector<U> out(4 * std::size_t(s.draw_count));
   std::vector<std::uint8_t> follows(s.draw_count);
   for (const U k : scene.next)
     if (k < s.draw_count) follows[k] = 1;
   for (U i = 0; i < s.draw_count; ++i) {
-    out[3 * i] = i < first.size() ? first[i] : 0, out[3 * i + 2] = U(out.size());
+    out[4 * i] = i < first.size() ? first[i] : 0, out[4 * i + 2] = U(out.size());
     if (!follows[i])
       for (U k = scene.next.at(i); k < s.draw_count; k = scene.next[k]) out.push_back(k);
   }
+  const auto put = [&](const auto& of) {
+    const std::size_t from = out.size();
+    out.resize(from + sizeof of / sizeof(U));
+    std::memcpy(out.data() + from, &of, sizeof of);
+  };
+  // What stands for a draw that wears a shader, which no ray asks here.
+  for (const auto& placed : s.runs)
+    for (U k = 0; placed.run->shaded && k < placed.run->draws.size(); ++k)
+      if (const scene::Draw3& draw = placed.run->draws[k]; draw.stands) out[4 * std::size_t(placed.first + k) + 3] = U(out.size()), put(view3d::stands_as(draw));
   if (!view.view3d.list->copied.empty()) {
-    const auto put = [&](const auto& of) {
-      const std::size_t from = out.size();
-      out.resize(from + sizeof of / sizeof(U));
-      std::memcpy(out.data() + from, &of, sizeof of);
-    };
     const auto works = looks_of(s);
     for (const auto& copied : view3d::Copies::of_frame(frame, view).draws) {
       auto chunk = copied.draw.chunk;
       const auto& list = *view.view3d.list;
       chunk.looks = (U(std::ranges::upper_bound(list.runs, chunk.draw) - list.runs.begin()) - 1) << view3d::abi::kRunFrom | list.flags[chunk.draw];
-      out.at(3 * std::size_t(chunk.draw) + 1) = U(out.size());
+      out.at(4 * std::size_t(chunk.draw) + 1) = U(out.size());
       put(chunk);
       OwnLook own;
-      const scene::Copied& as = *s.draw(chunk.draw).copied;
+      const scene::Draw3& draw = s.draw(chunk.draw);
+      const scene::Copied& as = *draw.copied;
+      // Where something stands for its shader, how that shines is in it; a row's own colour is nearer to that copy's than the mean of some.
+      const bool shader = draw.stands && draw.shader && draw.shader->point != schema::ShaderPoint::Matter;
       const auto at = std::ranges::find(scene.copies, chunk.draw, [](const CopiesOf& c) { return c.index & 0xffffff; });
       if (as.looks && at != scene.copies.end()) {
         own.first = at->first, own.rows = at->rows, own.work = U(std::ranges::find(works, as.looks->hash, [](const auto& w) { return w->hash; }) - works.begin());
         const rows::Layout of = rows::layout_of(*as.looks);
         for (std::size_t k = 0; k < std::size(own.own); ++k)  // a ray asks no row for its opacity, the fifth
-          if (as.own[k] != eval::kNone) own.own[k] = U(of.kept.at(as.own[k]));
+          if (as.own[k] != eval::kNone && (!k || !shader)) own.own[k] = U(of.kept.at(as.own[k]));
       }
       put(own);
     }

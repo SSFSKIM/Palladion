@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,7 @@ struct SentLight {
 
 class KeptSentLight;  // sent_light_kept.h
 class OpensShaderSays;  // shader_says.h
+struct StandIn;  // stand_ins.h
 
 struct SentLightOptions {
   KeptSentLight* kept = nullptr;  // asked first, and told: the result is the same one
@@ -74,6 +76,7 @@ struct SentLightOptions {
   OpenSurfaceAnswers answers = {};
   const SceneWatch* watch = nullptr;  // of the package, where it is there already
   const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
+  std::span<const StandIn> stands = {};  // what stands for surfaces that wear a shader where that isn't told, beside what the package has of it
   const OpensShaderSays* says = nullptr;  // without it what a shader draws sends light back as its stand-in does, without its colour
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;

@@ -150,10 +150,12 @@ struct BuildOptions {
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
   /// What builds before this one measured of the light that surfaces send on, by what that read: same bytes, less waiting.
   eval::KeptSentLight* kept_light = nullptr;
+  eval::KeptStandIns* kept_stands = nullptr;  // and what shaders said on the whole (eval/stand_ins.h)
   std::vector<BakeState>* bakes = nullptr;  // when set, the scene's simulations
 };
-/// The one that the daemon's build jobs share.
+/// Those that the daemon's build jobs share.
 eval::KeptSentLight& kept_sent_light();
+eval::KeptStandIns& kept_stand_ins();
 
 /// Every stage, in FD3's order, from the wire to the package.
 std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& diagnostics,

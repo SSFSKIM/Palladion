@@ -124,7 +124,7 @@ void surface_answers(const wire::CheckT& q, const SceneGives& scene, std::span<c
     if (q.point == kMaterial) {
       const auto u = run();
       if (!u) continue;
-      to.known = true, to.glow = u->light, to.rough = u->rough, to.opacity = u->opacity;
+      to.known = true, to.glow = u->light, to.rough = u->rough, to.opacity = u->opacity, to.metal = u->alone ? 0 : u->metal;
       for (std::size_t c = 0; c < 3 && !u->alone; ++c) to.matte[c] = u->base[c] * (1 - u->metal), to.mirror[c] = u->base[c] * u->metal + .04f * (1 - u->metal);
       continue;
     }

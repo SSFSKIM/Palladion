@@ -663,8 +663,15 @@ struct Copied {
   std::vector<Param> params;  // by word
 };
 
-/// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 struct ShaderCall;
+/// What stands for a draw that wears a shader wherever that isn't asked by place (eval/stand_ins.h): as Material has it.
+struct StandsFor {
+  Vec3 color{}, light{};
+  float metalness = 0, roughness = 1;
+  bool operator==(const StandsFor&) const = default;
+};
+
+/// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1, Shape = 2 };
@@ -681,6 +688,7 @@ struct Draw3 {
   /// base colour alone, of a painted one the metal and the roughness of its highlight too, and of a Matter its own. No FrameSnapshot
   /// holds one.
   std::shared_ptr<const ShaderCall> shader;
+  std::optional<StandsFor> stands;  // for that, where the package has it; `material` is what the shader is told. No FrameSnapshot holds one
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
   std::shared_ptr<const SurfaceLayers> layers;  // null: none. No FrameSnapshot holds them

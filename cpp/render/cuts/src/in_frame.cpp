@@ -632,6 +632,7 @@ struct Faced::Impl {
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
         face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity, face.fleeting = true;
         if (f.shader) face.shader = f.shader, face.inside_of = f.draw, face.skin = f.skin;
+        if (f.shader && f.shader == w.shader) face.stands = w.stands;  // for its skin's shader, which it wears too
         out.of.push_back(f.draw), out.brings.push_back(f.mesh);
       }
     }

@@ -903,6 +903,14 @@ abi::Look look_of(const scene::Draw3& d) {
   return l;
 }
 
+abi::Look stands_as(const scene::Draw3& d) {
+  if (!d.stands) return look_of(d);
+  scene::Draw3 as = d;
+  std::copy_n(d.stands->color.data(), 3, as.material.base_color.data());
+  as.material.emission = d.stands->light, as.material.metalness = d.stands->metalness, as.material.roughness = d.stands->roughness;
+  return look_of(as);
+}
+
 abi::Look PreparedView::look(const scene::Scene3& s, uint32_t draw) const {
   const size_t r = size_t(std::ranges::upper_bound(list->runs, draw) - list->runs.begin()) - 1;
   return runs[r].looks == Run::kKept ? look_of(s.draw(draw)) : looks[runs[r].looks + draw - list->runs[r]];
