@@ -137,7 +137,7 @@ struct Before : IDataPasses {
             else if (box.y == 2) l.pair(p.three, o_, p.sets, later, k, even, odd);
             else l.pair(p.four, o_, p.asked, later, k, even, odd);
             // A wave asked for by hand breaks along its crest and not over all its back: it counts for less here.
-            const float2 v = -even * ((box.y == 3 ? 0.5 * p.chop : p.chop) * sqrt(dot(k, k)));
+            const float2 v = -even * ((box.y == 3 ? 0.7 * p.chop : p.chop) * sqrt(dot(k, k)));
             o += m == 0 ? float4(v, 0.0, 0.0) : m == 1 ? float4(-v.y, v.x, 0.0, 0.0) : m == 2 ? float4(0.0, 0.0, v) : float4(0.0, 0.0, -v.y, v.x);
         }
         return o;
