@@ -894,3 +894,35 @@ def test_a_stand_in_hangs_from_its_socket_and_shows_its_room(tmp_path):
     assert abs(low[1] + 1.7) < 1e-6 and abs(high[1]) < 1e-6
     assert {n["name"]: tuple(m[:3, 3]) for _, n, m in g.nodes()}["hook"] == (0, 0, 0)
     assert measure(tmp_path / "s.glb")["extent"] == form["extent"]
+
+
+@pytest.mark.parametrize("already", [1, 3])
+def test_a_new_chain_finishes_a_pending_page_without_buying_the_same_pictures_again(env, already):
+    rid = "people/nurse/picture"
+    m, lock = env.checkout("a", manifest(*chain(takes=already)))
+    env.materialize(m, lock)
+    first = candidates(env, rid)
+    m.write_bytes(dump_bytes(manifest(*chain(prompt="a nurse, legs apart", takes=3, said="a nurse", version=2))))
+    env.materialize(m, lock)
+    assert len(candidates(env, rid)) == len(env.calls()) == 3
+    approve(env, lock, rid, first[0])
+    assert outcomes(env.materialize(m, lock))[rid]["outcome"] == "locked"
+    assert len(env.calls()) == 4  # the mesh, no more pictures
+    env.materialize(m, lock, rid, extra=("--regenerate",))
+    assert len(env.calls()) == 5
+
+
+def test_a_rewording_does_not_reuse_pictures_of_a_different_reference(env):
+    def draw(prompt, version):
+        requests = chain(prompt=prompt, said="a nurse", version=version)
+        requests[0]["conditioning"] = [asset("reference", "reference")]
+        return manifest(image("reference"), *requests)
+    m, lock = env.checkout("a", draw("a nurse", 1))
+    env.materialize(m, lock)
+    approve(env, lock, "reference")
+    env.materialize(m, lock)
+    env.materialize(m, lock, "reference", extra=("--regenerate",))
+    approve(env, lock, "reference")
+    m.write_bytes(dump_bytes(draw("a nurse, legs apart", 2)))
+    env.materialize(m, lock)
+    assert len(candidates(env, "people/nurse/picture")) == 2

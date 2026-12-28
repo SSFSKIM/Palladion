@@ -864,3 +864,18 @@ def test_a_sparse_table_is_its_rows_with_those_it_names_in_their_place():
     assert g.table(1).tolist() == [[0, 0, 0], [1, 2, 3], [0, 0, 0], [4, 5, 6]]
     with pytest.raises(Exception, match="names a row"):
         g.table(2)
+
+
+def test_opaque_glass_keeps_ignoring_its_texture_alpha_without_losing_it_elsewhere(tmp_path):
+    from palladion_materializer.recipes.bake import opened
+
+    p, f, uv = ball(6)
+    pane = {"points": p, "faces": f, "uv": uv, "material": 0}
+    tex = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0}}
+    glass = {**tex, "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}}
+    picture = np.full((8, 8, 4), [80, 120, 160, 0], "u1")
+    source = file(tmp_path / "in.glb", pane, {**pane, "points": p + 3, "material": 1},
+                  materials=[glass, {**tex, "alphaMode": "BLEND"}], pictures=[picture])
+    _, g = made(tmp_path / "job", source)
+    a, b = [opened(g.picture(g.doc["textures"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"])) for m in g.doc["materials"]]
+    assert np.array_equal(a, picture[..., :3]) and np.array_equal(b, picture)

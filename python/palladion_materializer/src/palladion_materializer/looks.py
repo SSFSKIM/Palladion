@@ -124,15 +124,8 @@ def _pages(waiting: Iterable[L.Row]) -> dict[tuple[str, str, str], str]:
 
 
 def _drawn(m: Materializer, blob: str, media: dict, at: Path, python: str, env: Mapping[str, str] | None, body=None) -> tuple[Path | None, str]:
-    it = at / "it"
-    if files.is_list(media):
-        for f in files.read_files(blob, m.store)["files"]:
-            to = it / f["path"]
-            to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(m.store.get(f["blob"]), to)
-    else:
-        it = at / "it.glb"
-        shutil.copyfile(m.store.get(blob), it)
+    it = at / ("it" if files.is_list(media) else "it.glb")
+    files.copy_out(blob, media, m.store, it)
     try:
         ran = subprocess.run([python, "-m", "palladion.assets.sheet", str(it), "--out", str(at / "out"), *(["--body", body] if body else [])],
                              env=None if env is None else dict(env), cwd=os.sep, capture_output=True, text=True, timeout=LONGEST_S)
@@ -151,9 +144,9 @@ def show_unfit(m: Materializer, out: Path, python: str | None, env: Mapping[str,
     if picture and (entry := lock.read_asset(picture)):
         blobs = [entry["blob"]]
         for row in m.ledger.find("client_request_id = ?", (entry["provenance"]["client_request_id"],)):
-            for take in m.ledger.find("project=? AND scene=? AND asset=? AND submission_hash=? AND state IN (?, ?, ?)",
-                                      (row.project, row.scene, picture, row.submission_hash, L.LOCKED, L.SUPERSEDED, L.DELIVERED)):
-                if take.blob not in blobs and m.store.has(take.blob):
+            for take in m.ledger.find("project=? AND scene=? AND asset=? AND state IN (?, ?, ?)",
+                                      (row.project, row.scene, picture, L.LOCKED, L.SUPERSEDED, L.DELIVERED)):
+                if take.blob not in blobs and L.same_take(row, take) and m.store.has(take.blob):
                     blobs.append(take.blob)
         page = out / "unfit" / f"{picture}.png"
         _side_by_side([m.store.get(b) for b in blobs], page)
@@ -171,7 +164,10 @@ def show_unfit(m: Materializer, out: Path, python: str | None, env: Mapping[str,
                     m.say(f"{rid}: the mesh from all sides: {shown(page)}")
                     return
                 m.say(why)
-        m.say(f"To see the mesh:\n  {m.command} candidates --export {entry['blob']} {shlex.quote(mesh.replace('/', '-') + '.glb')}")
+        # A clone may have no ledger row for it. Copy what the lock names, not what this host bought.
+        to = out / "unfit" / (mesh if files.is_list(entry["media"]) else f"{mesh}.glb")
+        files.copy_out(entry["blob"], entry["media"], m.store, to)
+        m.say(f"{rid}: the mesh: {shown(to)}")
 
 
 def _kept(m: Materializer, row: L.Row, page: Path) -> str:

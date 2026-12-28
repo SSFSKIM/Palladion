@@ -37,7 +37,7 @@ from .codes import (
 )
 from .formats.capabilities import SERVICES
 from .formats.jsonio import canonical_bytes
-from .formats.status import ON_DELIVERY
+from .formats.status import ON_DELIVERY, same_asking
 
 RESERVED = "RESERVED"
 SUBMITTING = "SUBMITTING"
@@ -306,6 +306,21 @@ class Reservation:
     takes: int = 1  # how many candidates there are to be to choose from
     extra: Mapping[str, Any] | None = None
     refused: frozenset[str] = frozenset()  # blobs that what is made from them can't use: they answer nothing, and another take is asked for
+
+
+def same_take(r: Reservation | Row, row: Row) -> bool:
+    """Of one asset: an exact submission, or a picture whose chain alone reworded its prompt. The latter
+    still counts towards the page the author asked for, even before a picture has been chosen."""
+    if row.submission_hash == r.submission_hash:
+        return True
+    if (r.kind != "image" or row.kind != "image" or row.tier != r.tier
+            or not same_asking(r.extra or {}, row.extra or {}) or r.extra["asked"]["version"] == row.extra["asked"]["version"]
+            or r.extra.get("approve") or row.extra.get("approve")):
+        return False
+
+    def picture(call):
+        return ({**call["spec"], "prompt": ""}, call["rendition"], [(i["role"], i["kind"], i["blob"]) for i in call["inputs"]])
+    return picture(r.call) == picture(row.call)
 
 
 class Ledger:
@@ -626,6 +641,14 @@ class Ledger:
 
     # --- reservation (the linearization point) --------------------------------------
 
+    def answers(self, r: Reservation, state: str) -> list[Row]:
+        key = (r.project, r.scene, r.asset)
+        if r.kind != "image" or "asked" not in (r.extra or {}):
+            rows = self.find("project=? AND scene=? AND asset=? AND submission_hash=? AND state=?", (*key, r.submission_hash, state))
+        else:
+            rows = self.find("project=? AND scene=? AND asset=? AND tier=? AND state=?", (*key, r.tier, state))
+        return [row for row in rows if row.blob not in r.refused and same_take(r, row)]
+
     def reserve(self, r: Reservation, *, dry_run: bool = False) -> New | InFlight | Adopt | Candidate | Refused | Unfit | Busy | Would:
         """Apply C6-D9's reservation rules in one transaction; the first that applies decides."""
         ctx = self.read() if dry_run else self.tx()
@@ -648,10 +671,7 @@ class Ledger:
                 return Refused(ATTEMPT_IN_FLIGHT, f"{r.asset} ({r.tier}): attempt {inflight[0].client_request_id} for another submission is in flight")
             if not r.regenerate:  # rule 3
                 for state, outcome in ((LOCKED, Adopt), (DELIVERED, Candidate)):
-                    rows = [row for row in self.find(
-                        "project=? AND scene=? AND asset=? AND submission_hash=? AND state=?",
-                        (*key, r.submission_hash, state),
-                    ) if row.blob not in r.refused]
+                    rows = self.answers(r, state)
                     if rows and (state == LOCKED or len(rows) >= r.takes):
                         return outcome(rows[-1])
             spent = 0

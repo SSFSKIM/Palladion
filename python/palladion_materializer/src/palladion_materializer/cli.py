@@ -30,7 +30,7 @@ from .core import RETRYABLE, Materializer, Outcome, UsageError
 from .ledger import LedgerSchemaError
 from .formats.lockfile import lock_dir_for
 from .formats.manifest import KINDS, load_manifest
-from .formats.files import is_list, read_files
+from .formats.files import copy_out
 
 
 def _lock_dir(args: argparse.Namespace, manifest: Mapping[str, Any] | None = None) -> Path:
@@ -291,13 +291,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
             rows = m.ledger.find("blob = ? AND state IN ('DELIVERED', 'LOCKED', 'SUPERSEDED', 'REJECTED')", (blob,))
             if not rows:
                 raise UsageError(f"no delivered take has blob {blob}")
-            if is_list(rows[0].media):  # several files: a folder of them
-                for r in read_files(blob, m.store)["files"]:
-                    at = Path(dest) / r["path"]
-                    at.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(m.store.get(r["blob"]), at)
-            else:
-                shutil.copyfile(m.store.get(blob), dest)
+            copy_out(blob, rows[0].media, m.store, Path(dest))
             _out(args, {"blob": blob, "path": dest}, dest)
             return 0
         rows = m.candidates(args.project, args.scene_name)
@@ -459,7 +453,6 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
     except MaterializerError:  # the build says it, where it needs one
         own = None
     m.where_to_look = _where_to_look(args, out / "looks")
-    m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
     choose: dict[tuple, Any] = {}
 
     def look(log: RunLog, script: Path, out: Path, env: Mapping[str, str]) -> None:
@@ -472,6 +465,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
                 choose.setdefault((x.lock_dir, x.asset, x.blobs), x)
 
     def one(script: Path, scene: str | None, named: Path, out: Path, env: Mapping[str, str]) -> RunLog:
+        m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
         builder = ScriptBuilder(script, out, script_python(args.python), env, scene=scene)
         m.typed = lambda lock_dir: _materialize_again(  # what the project shares has a manifest of its own beside the scene's
             args, lock_dir, out / ("requests.json" if Path(lock_dir).name == lock_dir_for(named).name else "project-requests.json"))
@@ -492,6 +486,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
             _say(f"{own.name} also declares {', '.join(sorted(left))}: not shown here, so not made; `{_me(args)} run {shown(own)}{_python(args)}` makes all")
 
     if own is not None and os.path.realpath(own) == str(script):
+        m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
         m.typed = lambda lock_dir: _materialize_again(args, lock_dir, out / "requests.json")
         try:
             log = run_assets(declared_assets(script, out, script_python(args.python), env), m, lock_dir_for(script))

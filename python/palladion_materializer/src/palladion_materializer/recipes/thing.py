@@ -10,7 +10,8 @@ from typing import Any, Mapping
 import numpy as np
 
 from . import Job, NotMade, clean, likeness, matter, meshopt, stand, thin
-from .glb import Glb, Unread
+from .bake import opened, written
+from .glb import Glb, Unread, shown
 
 _AXIS = {"x": 0, "y": 2, "z": 1}  # the engine's axes in glTF's
 DEFAULTS: dict[str, Any] = {"turned": "0", "level": "none", "faced": False, "faces": True, "holes": "0.02", "shells": True,
@@ -78,6 +79,16 @@ def _glass(g: Glb) -> dict[str, str]:
             raise NotMade(f"{m.get('name', 'a material')} has transmission that a single opacity can't show; export it with glass by opacity instead")
         pbr = m.setdefault("pbrMetallicRoughness", {})
         *rgb, alpha = pbr.get("baseColorFactor", (1, 1, 1, 1))
+        if mode == "OPAQUE" and (use := pbr.get("baseColorTexture")):
+            # Its alpha (also a baked vertex alpha) had no effect. Other materials may read the very same file with it.
+            tex = g.doc["textures"][use["index"]]
+            if (source := shown(tex)) is None:
+                raise NotMade("the glass has a colour picture that cannot be read; export it as PNG")
+            pixels = opened(g.picture(source))
+            if pixels.shape[2] == 4:
+                g.doc["images"].append({"bufferView": g.hold(written(pixels[..., :3])), "mimeType": "image/png"})
+                g.doc["textures"].append({**{k: v for k, v in tex.items() if k != "extensions"}, "source": len(g.doc["images"]) - 1})
+                use["index"] = len(g.doc["textures"]) - 1
         ior = ext.get("KHR_materials_ior", {}).get("ior", 1.5)
         reflection = ((ior - 1) / (ior + 1)) ** 2
         pbr["baseColorFactor"] = [*rgb, (alpha if mode == "BLEND" else 1) * (1 - amount * (1 - reflection))]

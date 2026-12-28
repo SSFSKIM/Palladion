@@ -1480,8 +1480,7 @@ class Materializer:
                 r, _ = prepared
                 res = self.ledger.reserve(r, dry_run=True)
                 if isinstance(res, L.Would):
-                    there = len(self.ledger.find("project = ? AND scene = ? AND asset = ? AND submission_hash = ? AND state = ?",
-                                                 (r.project, r.scene, r.asset, r.submission_hash, L.DELIVERED)))
+                    there = len(self.ledger.answers(r, L.DELIVERED))
                     calls = min(r.takes - there, r.cap - res.ordinal + 1)
                     item.update(would="call", tier=r.tier, attempt=res.ordinal,
                                 estimate={"amount": str(Decimal(r.estimate[0]) * calls), "unit": r.estimate[1]})

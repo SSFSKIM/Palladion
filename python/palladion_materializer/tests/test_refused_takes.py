@@ -293,5 +293,21 @@ def test_a_clone_counts_the_skeleton_it_brought_with_it_as_the_first_look(env):
     m2, lock2 = clone.checkout("a", json.loads(m.read_bytes()))
     shutil.copytree(lock, lock2)
     for _ in range(2):
-        got = outcomes(clone.materialize(m2, lock2))["nurse"]
-        assert got["outcome"] == "failed" and bought(env) == 2
+        p = clone.materialize(m2, lock2)
+        assert outcomes(p)["nurse"]["outcome"] == "failed" and bought(env) == 2
+        mesh = m2.parent / "looks/unfit/nurse/mesh.glb"
+        assert str(mesh) in p.stderr and mesh.read_bytes().startswith(b"glTF")
+
+
+def test_each_scene_has_its_own_evidence_of_an_unfit_mesh(env):
+    from test_run_says import _film
+
+    d, run = _film(env, *chain(env, "b")["requests"])
+    run()
+    for row in env.rows():
+        if row["asset"] == "nurse/picture":
+            approve(env, d / f"{row['scene']}.lock", row["asset"], row["blob"])
+    failed = run()
+    for scene in ("intro", "outro"):
+        page = f"lesson.out/{scene}/looks/unfit/nurse/picture.png"
+        assert page in failed.stderr and (d / page).is_file(), failed.stderr
