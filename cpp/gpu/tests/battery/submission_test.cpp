@@ -833,6 +833,9 @@ TEST(PipelineCache, WhatProcessesKeptTheNextTakes) {
         std::vector<std::string> env{"PALLADION_GPU_CACHE_DIR=" + (in.empty() ? dir : in), "PALLADION_GPU_MANY_FROM=" + std::to_string(from),
                                      "PALLADION_GPU_MANY_TO=" + std::to_string(to)};
         if (!other.empty()) env.push_back("PALLADION_GPU_OTHER_DIR=" + other);
+        // The driver keeps a store of its own on the disk, and a process begins with the dictionary that it finds there: then no two
+        // have different ones. Without it each draws its own.
+        env.push_back("__GL_SHADER_DISK_CACHE=0");
         const int status = runChild("Child.MakeManyPipelines", "many", log, std::chrono::seconds(300), env);
         const std::string out = slurp(log);
         EXPECT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
@@ -918,10 +921,12 @@ TEST(PipelineCache, KeptByAnOpenDeviceAndMadeAnewWhereAFileIsDamaged) {
     made(*first);
     if (!testkit::pipelineCacheStats(*first).initialReported)
         GTEST_SKIP() << testkit::executor() << ": its cache is written only at the close";
+    // The pipelines'. Beside them lies the driver's dictionary where it has one by now: from this process's earlier cases, or from its own
+    // store on the disk.
     const auto files = [&] {
         std::map<fs::path, std::string> out;
         for (const auto& e : fs::recursive_directory_iterator(dir))
-            if (e.is_regular_file()) out[e.path()] = slurp(e.path().string());
+            if (e.is_regular_file() && e.path().extension() != ".seed") out[e.path()] = slurp(e.path().string());
         return out;
     };
     const auto whole = files();

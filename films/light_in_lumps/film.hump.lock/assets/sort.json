@@ -1,0 +1,55 @@
+{
+  "approval": {"at": "2026-12-26T05:33:57Z", "blob": "sha256:e9be537a5b56c074f166a4970f59690b105305f863810f1e32700c3ca74fa108", "by": "policy:speech-auto"},
+  "blob": "sha256:e9be537a5b56c074f166a4970f59690b105305f863810f1e32700c3ca74fa108",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4227073200, "sample_rate": 24000, "samples": 143778},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e526afaea99b58f2f513e945590f6baf",
+    "cost": {"amount": "41", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:33:57Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:92c0554ab704d309ca245f6c48f79adc235068b3d761888d41838aa8391c28dc",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "Xy3IdgFPzVzFjw1EDRSo", "request-id": "0k6KrZcxndKL2TldqHLu"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Sort the iron's light that way, from slow to fast, see how much there is of each, and it makes a hump.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:92c0554ab704d309ca245f6c48f79adc235068b3d761888d41838aa8391c28dc",
+  "size": 287600,
+  "speech": {
+    "alignment_blob": "sha256:cf2586a24e52033c9141eba0df519919c00aaaeb1415d96bdd1cce542928fcb7",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 229320000, "w": "Sort"},
+      {"c0": 5, "c1": 8, "t0": 254016000, "t1": 311169600, "w": "the"},
+      {"c0": 9, "c1": 15, "t0": 360561600, "t1": 598348800, "w": "iron's"},
+      {"c0": 16, "c1": 21, "t0": 647035200, "t1": 794505600, "w": "light"},
+      {"c0": 22, "c1": 26, "t0": 827668800, "t1": 941976000, "w": "that"},
+      {"c0": 27, "c1": 31, "t0": 982900800, "t1": 1163534400, "w": "way,"},
+      {"c0": 32, "c1": 36, "t0": 1294070400, "t1": 1409083200, "w": "from"},
+      {"c0": 37, "c1": 41, "t0": 1450008000, "t1": 1622174400, "w": "slow"},
+      {"c0": 42, "c1": 44, "t0": 1663099200, "t1": 1704024000, "w": "to"},
+      {"c0": 45, "c1": 50, "t0": 1753416000, "t1": 2064585600, "w": "fast,"},
+      {"c0": 51, "c1": 54, "t0": 2187360000, "t1": 2326363200, "w": "see"},
+      {"c0": 55, "c1": 58, "t0": 2359526400, "t1": 2425147200, "w": "how"},
+      {"c0": 59, "c1": 63, "t0": 2466072000, "t1": 2588846400, "w": "much"},
+      {"c0": 64, "c1": 69, "t0": 2621304000, "t1": 2736316800, "w": "there"},
+      {"c0": 70, "c1": 72, "t0": 2768774400, "t1": 2834395200, "w": "is"},
+      {"c0": 73, "c1": 75, "t0": 2866852800, "t1": 2908483200, "w": "of"},
+      {"c0": 76, "c1": 81, "t0": 2949408000, "t1": 3120868800, "w": "each,"},
+      {"c0": 82, "c1": 85, "t0": 3326198400, "t1": 3424276800, "w": "and"},
+      {"c0": 86, "c1": 88, "t0": 3465201600, "t1": 3506126400, "w": "it"},
+      {"c0": 89, "c1": 94, "t0": 3530822400, "t1": 3669825600, "w": "makes"},
+      {"c0": 95, "c1": 96, "t0": 3702988800, "t1": 3727684800, "w": "a"},
+      {"c0": 97, "c1": 102, "t0": 3768609600, "t1": 3964766400, "w": "hump."}
+    ]
+  },
+  "tier": "final"
+}

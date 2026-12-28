@@ -1,0 +1,43 @@
+{
+  "approval": {"at": "2026-12-26T05:35:10Z", "blob": "sha256:f73724580b327a9af5bcc9ead45f6f18b402f6d56fbeb75eef2d679377bd711f", "by": "policy:speech-auto"},
+  "blob": "sha256:f73724580b327a9af5bcc9ead45f6f18b402f6d56fbeb75eef2d679377bd711f",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2555918400, "sample_rate": 24000, "samples": 86936},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-91e385442c5ef1579b08dc7be5b625e3",
+    "cost": {"amount": "21", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:09Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:daa6e3b4d770362e065c40dccdb5e840d7340227e9b1595721bf1e0cfbbb33a6",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "guJjrFnOtNarOsk0r9xR", "request-id": "L5aunaBmDshrnv5NnCdu"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Ultraviolet costs forty. It is as good as never paid.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:daa6e3b4d770362e065c40dccdb5e840d7340227e9b1595721bf1e0cfbbb33a6",
+  "size": 173916,
+  "speech": {
+    "alignment_blob": "sha256:136cff025ff0cfc4bedd5ba7bf5b7c678048ea8f3639384289609857c22c9a07",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 11, "t0": 0, "t1": 508032000, "w": "Ultraviolet"},
+      {"c0": 12, "c1": 17, "t0": 556718400, "t1": 802972800, "w": "costs"},
+      {"c0": 18, "c1": 24, "t0": 843897600, "t1": 1146600000, "w": "forty."},
+      {"c0": 25, "c1": 27, "t0": 1286308800, "t1": 1375920000, "w": "It"},
+      {"c0": 28, "c1": 30, "t0": 1409083200, "t1": 1466236800, "w": "is"},
+      {"c0": 31, "c1": 33, "t0": 1507161600, "t1": 1565020800, "w": "as"},
+      {"c0": 34, "c1": 38, "t0": 1605945600, "t1": 1753416000, "w": "good"},
+      {"c0": 39, "c1": 41, "t0": 1785873600, "t1": 1843027200, "w": "as"},
+      {"c0": 42, "c1": 47, "t0": 1892419200, "t1": 2039889600, "w": "never"},
+      {"c0": 48, "c1": 53, "t0": 2072347200, "t1": 2342592000, "w": "paid."}
+    ]
+  },
+  "tier": "final"
+}

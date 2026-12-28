@@ -10,6 +10,7 @@ foreach(name opaque opaque_lamps build_metal card_build_metal resolve
              tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion moved told told_tiles under open shape shape_copies
              glass_see glass_cards glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
+             given_lists_air given_tail_32_air given_tail_128_air given_tail_512_air given_tail_4096_air
              see cards ids ids_under ids_over shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
              lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see lit_cards shade_cards card_ids tile_draw tile_draw_lamps tile_fold lit_see_metal lit_cards_metal see_metal cards_metal shade_cards_metal
@@ -86,9 +87,10 @@ list(JOIN _shared "\n" _more)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/written.txt" CONTENT "${_lines}\n${_more}\n${_gen}/tile_draw.metal\n${_gen}/tile_fold.metal\n" @ONLY)
 add_custom_command(OUTPUT ${_written}
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
-  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}" "${CMAKE_CURRENT_BINARY_DIR}/written.txt"
+  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}" "${CMAKE_CURRENT_BINARY_DIR}/written.txt" "${_gen}/bind.d"
+  DEPFILE "${_gen}/bind.d"  # all that it reads; what is named here is some of that
   DEPENDS ${_sources} bind.py bends.slang copy_finish.slang copy_values.slang crowd_tiles.h.slang row_stands.h.slang tile_copies.slang tile_draws.slang places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang clear.slang clear_exact.slang clear_solids.slang thrown.slang hidden.slang traced_sums.slang traced_show.slang traced_state.slang traced_learned.slang traced_learn.slang asked.slang asked_groups.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang sent_light.slang around_light.slang along.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang told.slang told_tiles.slang told_bits.slang draw_code.slang whole_lamps.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang clear.slang clear_exact.slang clear_solids.slang thrown.slang hidden.slang traced_sums.slang traced_show.slang traced_state.slang traced_learned.slang traced_learn.slang asked.slang asked_groups.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang sent_light.slang around_light.slang along.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang told.slang told_tiles.slang told_bits.slang draw_code.slang whole_lamps.slang air_meets.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/layer_cell.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
@@ -98,7 +100,7 @@ add_custom_command(OUTPUT ${_written}
           shares.slang surface_place.slang formula_table.slang formula_tiles.slang formula_hits.slang formula_hits_tape.slang formula_place.slang place_check.slang place_check_tape.slang moved_place.slang way_of.slang VERBATIM)
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang copied_materials.slang lines.slang lines_draw.slang lines_tiles.slang lines_lay.slang lines_lay_veils.slang lines_lay_cards.slang lines_lay_veils_cards.slang
-  bodies.slang bodies_lie.slang cloud_shape.slang cloud_noise.slang cloud_light.slang cloud_shade.slang addresses.slang sent_grid.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")
+  air_before.slang bodies.slang bodies_lie.slang cloud_shape.slang cloud_noise.slang cloud_light.slang cloud_shade.slang addresses.slang sent_grid.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")
 pld_gpu_shader_library(pld_view3d_formula_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_formula}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_layers_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_layered}
@@ -130,6 +132,6 @@ add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 pld_gpu_shader_library(pld_view3d_place_check_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT SOURCES ${_place_check}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
-  SOURCES control.slang way_of_check.slang arrived_check.slang "${_poison}" INCLUDES "${_old}" "${CMAKE_SOURCE_DIR}/shaders/common")
+  SOURCES control.slang way_of_check.slang arrived_check.slang air_line_check.slang "${_poison}" INCLUDES "${_old}" "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_exact_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
   SOURCES "${_poison_shade}" INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")

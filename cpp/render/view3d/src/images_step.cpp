@@ -64,6 +64,8 @@ Module in_air(const Module& plain) {
       {view_shaded_tail_32(), view_shaded_tail_32_air()}, {view_shaded_tail_128(), view_shaded_tail_128_air()},
       {view_shaded_tail_512(), view_shaded_tail_512_air()}, {view_shaded_tail_4096(), view_shaded_tail_4096_air()},
       {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_air()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_air()},
+      {view_given_lists(), view_given_lists_air()}, {view_given_tail_32(), view_given_tail_32_air()}, {view_given_tail_128(), view_given_tail_128_air()},
+      {view_given_tail_512(), view_given_tail_512_air()}, {view_given_tail_4096(), view_given_tail_4096_air()},
       // The air is asked by one kernel for any lamps, which leaves no pixel to another.
       {view_lit_suns(), view_lit_air()}, {view_opaque_lit_suns(), view_opaque_lit_air()}, {view_lit_around_suns(), view_lit_around_air()},
       {view_opaque_lit_around_suns(), view_opaque_lit_around_air()},
@@ -144,7 +146,7 @@ raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cu
 raster_step::Pipelines of_draws(Pipelines all, bool lamps, std::size_t whole, std::size_t cut, std::size_t facing) {
   const std::size_t own = all.size() / 2, from = lamps ? own / 2 : 0;
   auto out = of_draws(all, from + whole, from + cut);
-  out.facing = all[from + facing], out.facing_images = all[own + from + facing];
+  out.facing = all[from + facing], out.facing_images = all[own + from + facing], out.leaves_out = true;
   return out;
 }
 

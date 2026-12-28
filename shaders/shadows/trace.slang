@@ -61,7 +61,7 @@ struct ShadowFrame {
                     // every ray that nothing opaque ends does
     float3 glassHi;
     uint moves;     // bytes from here to what moves
-    uint sheer;     // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
+    uint sheer;     // whether anything translucent casts: 1; 2: it moves; 4: one cut record for each moment
     uint reach;     // bytes from here to view3d::chunk_draws' words with, in the place of a draw's number, which of the node's
                     // lamps light it, a bit each; 0: all of them everything. In MANY to the ManyLamps, which has the lamps then
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
@@ -417,7 +417,7 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
             uint takes = ((uint*)(f + 1))[draw];
             if (inside != 0u && standsIn(f, inside, draw)) continue;
-            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
+            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t, (f->sheer & 4u) != 0u ? firstbitlow(mask) : 0u);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
                 q.CommitNonOpaqueTriangleHit();

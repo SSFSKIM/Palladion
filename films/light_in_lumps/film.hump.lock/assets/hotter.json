@@ -1,0 +1,48 @@
+{
+  "approval": {"at": "2026-12-27T19:33:53Z", "blob": "sha256:9a0ecaafa30197363bcc2909bdd87b97074582e16df6f08a88da7f2bf1e5eaef", "by": "policy:speech-auto"},
+  "blob": "sha256:9a0ecaafa30197363bcc2909bdd87b97074582e16df6f08a88da7f2bf1e5eaef",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3833848200, "sample_rate": 24000, "samples": 130403},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 2,
+    "client_request_id": "pldn-3340a0210fb9437b6203c4d7ecffdfdf",
+    "cost": {"amount": "32", "unit": "credits"},
+    "delivered_at": "2026-12-27T19:33:52Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:d52ab19afe6dc86aea93ad8fbdf8552d988669c6e68f41b120be5b156f5c2979",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "fZ7tOk3kMXHyOwuRaVeu", "request-id": "QcCBIfUc6fovXpmhYBft"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "When it is hotter, the hump grows, and slides towards the blue. Red, then orange.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:d52ab19afe6dc86aea93ad8fbdf8552d988669c6e68f41b120be5b156f5c2979",
+  "size": 260850,
+  "speech": {
+    "alignment_blob": "sha256:bfdcdd33117c082a6b932c338e40737cd30c9d258d58429dbb154e96b2d96b27",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 155937600, "w": "When"},
+      {"c0": 5, "c1": 7, "t0": 196862400, "t1": 245548800, "w": "it"},
+      {"c0": 8, "c1": 10, "t0": 286473600, "t1": 344332800, "w": "is"},
+      {"c0": 11, "c1": 18, "t0": 385257600, "t1": 622339200, "w": "hotter,"},
+      {"c0": 19, "c1": 22, "t0": 680198400, "t1": 753580800, "w": "the"},
+      {"c0": 23, "c1": 27, "t0": 794505600, "t1": 941976000, "w": "hump"},
+      {"c0": 28, "c1": 34, "t0": 999129600, "t1": 1294070400, "w": "grows,"},
+      {"c0": 35, "c1": 38, "t0": 1327233600, "t1": 1400616000, "w": "and"},
+      {"c0": 39, "c1": 45, "t0": 1441540800, "t1": 1728720000, "w": "slides"},
+      {"c0": 46, "c1": 53, "t0": 1761177600, "t1": 1998964800, "w": "towards"},
+      {"c0": 54, "c1": 57, "t0": 2039889600, "t1": 2089281600, "w": "the"},
+      {"c0": 58, "c1": 63, "t0": 2121739200, "t1": 2416680000, "w": "blue."},
+      {"c0": 64, "c1": 68, "t0": 2768774400, "t1": 2981865600, "w": "Red,"},
+      {"c0": 69, "c1": 73, "t0": 3088411200, "t1": 3219652800, "w": "then"},
+      {"c0": 74, "c1": 81, "t0": 3268339200, "t1": 3621139200, "w": "orange."}
+    ]
+  },
+  "tier": "final"
+}

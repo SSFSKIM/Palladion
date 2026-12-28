@@ -232,6 +232,34 @@ TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsThroughTheShutter) {
   }
 }
 
+// Sliding the origin of a half-space over its plane moves no material. Translating the body
+// along that same plane does, even when the cutter is still and a different mesh caps each step.
+TEST(Shutter, APlanarSectionsPaintMovesWithTheBodyAlongThePlane) {
+  const Meshes meshes;
+  for (const bool body_moves : {false, true}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {10, 10};
+    v.steps = {{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, schema::Projection::Orthographic, 0, 10, .1f, 100.f}};
+    b.view(v);
+    scene::Draw3 body, cap;
+    body.mesh = cap.mesh = meshes.cube;
+    body.body = true, body.cut_by = {0}, cap.cap_on = scene::Draw3::Cap{0, 0};
+    scene::Cutter cutter;
+    for (float x : {0.f, .5f, 1.f, 1.5f}) {
+      const scene::Mat4 moved{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1};
+      if (body_moves || x == 0) body.model.emplace_back(moved);
+      if (!body_moves || x == 0) cutter.place.emplace_back(moved);
+      cap.model.emplace_back(x == .5f ? moved : scene::Mat4{});
+    }
+    b.cutters({std::move(cutter)});
+    b.draw3(body), b.draw3(cap);
+    const auto motion = prepare_motions(*b.finish(), 100, 100, std::array{ViewPart{1, 0, 2}}).front();
+    ASSERT_EQ(motion.size(), 2u);
+    EXPECT_NEAR(motion[1].end[1][0][3] - motion[1].end[0][0][3], body_moves ? 10 : 0, 1e-4);
+  }
+}
+
 TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   const Meshes meshes;
   // A cube pressed flat along a direction that is not an axis of its own, moving by one unit in x.
@@ -315,6 +343,39 @@ TEST(Shutter, WhatHasNoSizeAtAnEndGoesOnAsItWentWhereItHasOne) {
         EXPECT_NEAR(corner, there, 2e-3) << "its corners', " << e << ' ' << row;
       }
     }
+  }
+}
+
+TEST(Shutter, TheSecondHalfOfATurnIsAdmittedPastTheFirstTangent) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {12, 12};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 12, .1f, 100.f});
+  b.view(v);
+  scene::Draw3 blade;
+  blade.mesh = meshes.cube;
+  blade.material = {{1, 1, 1, 1}, 0, 1, {}};
+  for (float angle : {-.262f, .262f}) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    blade.model.push_back(scene::Mat4{4 * c, 4 * s, 0, 0, -.1f * s, .1f * c, 0, 0, 0, 0, .1f, 0, 0, 0, 0, 1});
+  }
+  b.draw3(blade);
+  schema::PresetSettingsT s;
+  s.output_width = 1200, s.output_height = 1200, s.shutter_steps = 8, s.samples_3d = 4;
+  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+  const auto frame = std::make_shared<const FrameData>(b.finish(), s, resources, store);
+  for (bool wide : {false, true}) {
+    const ShutterData data(frame, wide);
+    const auto covered = [&](U x, U y) {
+      const U tile = ((y + data.margin) / 16) * ((1200 + 2 * data.margin + 15) / 16) + (x + data.margin) / 16;
+      return tile / 32 < data.swept.size() && (data.swept[tile / 32] & (1u << (tile % 32))) != 0;
+    };
+    EXPECT_TRUE(covered(960, 400));
+    EXPECT_TRUE(covered(960, 800));
+    EXPECT_FALSE(covered(600, 40)) << "a small turn does not open a whole view";
   }
 }
 

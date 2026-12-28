@@ -26,6 +26,33 @@ namespace {
 
 using V = S::PathVerb;
 
+/// Varies::changes_of against the steps that vary, on every fixture: wherever a node's transform, paint or geometry varies
+/// from one frame to the next, one of the node's changes lies between the two. Not where the node's own time goes back
+/// between them (a loop): a step is then asked over all that lies between, the loop's end too, which no frame shows.
+void expect_changes_told(const std::string& name, const OpenedScene& o) {
+  using Kind = scene::detail::EvalStep::Kind;
+  const scene::detail::EvalImpl& e = *o.impl().e;
+  const scene::detail::Varies& v = *o.impl().varies;
+  std::vector<std::uint32_t> nodes(e.nodes.size()), steps;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) nodes[i] = i;
+  const auto changes = v.changes_of(nodes);
+  auto scratch = v.scratch();
+  for (std::int64_t f = 0; f < e.duration; ++f) {
+    const auto span = scene::detail::Span::between(e.grid.frame_start(f), e.grid.frame_start(f + 1));
+    v.steps(span, scratch, steps);
+    const auto from = e.domain_spans(span.t0, span.t0), to = e.domain_spans(span.t1, span.t1);
+    for (const std::uint32_t s : steps) {
+      const auto& step = e.order[s];
+      if (step.kind != Kind::Transform && step.kind != Kind::Paint && step.kind != Kind::Geometry) continue;
+      if (const std::uint32_t d = from.empty() ? 0 : e.domain_of[step.node]; d != 0 && to[d].first < from[d].first) continue;
+      const auto& its = changes[step.node];
+      EXPECT_TRUE(its.always || std::ranges::any_of(its.at, [&](const auto& c) { return c.first <= span.t1 && span.t0 < c.last; }))
+          << name << ": node " << step.node << ", kind of step " << int(step.kind) << ", frame " << f;
+    }
+  }
+}
+[[maybe_unused]] const bool told = (also_expected = expect_changes_told, true);
+
 TEST(SceneCorpus, FillAndStroke) {
   Package s;
   Spans span{s, {}};
@@ -1058,6 +1085,9 @@ TEST(SceneCorpus, AGlyphThatChooses) {
   const auto dot = s.path(0, unit_square());
   styled(s, dot);
   s.base(dot, P::Translation, expr({read(s, glyph, C::PointsBox, 3).id, s.b.constant(1).id, s.b.constant(0).id}));
+  const auto stands = s.path(0, unit_square());  // where the chosen one is placed: by the glyph's transform alone
+  styled(s, stands);
+  s.base(stands, P::Translation, expr({read(s, glyph, C::World, 12).id, s.b.constant(-1).id, s.b.constant(0).id}));
   s.t().root = s.frames(24);
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
   ASSERT_TRUE(built);

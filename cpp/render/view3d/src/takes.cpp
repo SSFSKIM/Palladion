@@ -72,9 +72,10 @@ bool Takes::at_most(U most) const {
   return std::ranges::all_of(words, [&](U w) { return w <= most; });
 }
 
-std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts); }
+std::size_t Takes::bytes(std::size_t moments) const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + moments * cuts.size() * sizeof(abi::RayCuts); }
 
-void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) const {
+void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at, std::span<const U> moments) const {
+  if (moments.empty()) moments = {&step, 1};
   if ((images || !cuts.empty()) && !f) throw std::invalid_argument("view3d: surfaces that let light through in part, of no frame's data");
   const std::size_t records = at + aligned(words.size() * 4), opened = records + images * sizeof(abi::RayImage);
   static_assert(sizeof(abi::RayImage) % 16 == 0 && sizeof(abi::RayCuts) % 16 == 0);
@@ -89,21 +90,24 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
     U w = words[i];
     if ((w & (kImaged | kOpened)) == (kImaged | kOpened)) {
       const U n = w & ~(kImaged | kOpened);
-      const std::size_t to = opened + n * sizeof(abi::RayCuts);
+      const std::size_t to = opened + n * moments.size() * sizeof(abi::RayCuts);
       const scene::Scene3& s = *f->source->scene3;
       const scene::Draw3& d = s.draw(U(i));
-      abi::RayCuts r{};
-      for (const U c : d.cut_by) {
-        const scene::Cutter& cutter = s.cutters.at(c);
-        const auto into = scene::into_cutter(cutter, d, step);
-        if (!into || r.count == 4) continue;
-        r.shape[r.count] = U(cutter.shape);
-        for (std::size_t col = 0; col < 4; ++col)
-          for (std::size_t row = 0; row < 3; ++row) r.places[r.count].rows[row][col] = float((*into)[3 * col + row]);
-        ++r.count;
+      const U next = told(cuts[n].next, U(i));
+      for (std::size_t m = 0; m < moments.size(); ++m) {
+        abi::RayCuts r{};
+        for (const U c : d.cut_by) {
+          const scene::Cutter& cutter = s.cutters.at(c);
+          const auto into = scene::into_cutter(cutter, d, moments[m]);
+          if (!into || r.count == 4) continue;
+          r.shape[r.count] = U(cutter.shape);
+          for (std::size_t col = 0; col < 4; ++col)
+            for (std::size_t row = 0; row < 3; ++row) r.places[r.count].rows[row][col] = float((*into)[3 * col + row]);
+          ++r.count;
+        }
+        r.next = next;
+        std::memcpy(base + to + m * sizeof r, &r, sizeof r);
       }
-      r.next = told(cuts[n].next, U(i));
-      std::memcpy(base + to, &r, sizeof r);
       w = kImaged | kOpened | U(to / 16);
     } else {
       w = told(w, U(i));

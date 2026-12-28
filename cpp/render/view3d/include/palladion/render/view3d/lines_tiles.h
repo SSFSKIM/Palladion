@@ -34,6 +34,10 @@ enum LineTilesComponent : std::uint32_t { LineAsked, LineListsOf, LineRecords, L
 inline constexpr char kLinesDrawnForm[] = "lines_drawn.v1";
 inline constexpr std::uint32_t kLineParts = 4, kLinePictures = kLineParts + 1;
 
+/// Where the lines are to be seen through the air: the drawn form plus one RGBA32Uint picture. Only where "more" has
+/// area: a pair of halves per quarter, its distance and how much of the cover comes through what lies before it.
+inline constexpr char kLinesToAir[] = "engine.lines.drawn.air", kLinesToAirForm[] = "lines_to_air.v1";
+
 /// Whose picture a frame has: a bit for the lines that are light, one for those that are shown as they are, one for strands. Who lays them over the shutter's
 /// light or begins a glow from them has a port with a product for each, in this order.
 inline constexpr std::uint32_t kLinedPictures = 3;

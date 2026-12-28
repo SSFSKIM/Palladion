@@ -6,6 +6,7 @@
 #include <slang-com-ptr.h>
 
 #include "palladion/shaderc/wire/shaderc_generated.h"
+#include "shells.h"
 
 namespace palladion::shaderc {
 
@@ -21,8 +22,12 @@ class Compiler {
  private:
   class Files;
   std::unique_ptr<Files> files_;
+  std::unique_ptr<Shells> shells_;
   Slang::ComPtr<slang::IGlobalSession> global_;
   Slang::ComPtr<slang::ISession> session_;
 };
+
+/// What this process, made for one request, writes its answer to: those that it makes in turn let go of it.
+void answer_goes_to(int fd);
 
 }  // namespace palladion::shaderc

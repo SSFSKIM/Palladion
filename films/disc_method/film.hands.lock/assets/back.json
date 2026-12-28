@@ -1,0 +1,45 @@
+{
+  "approval": {"at": "2026-12-26T19:19:10Z", "blob": "sha256:9f098d288285cf0db4a60227d5fe0465f5ae179a00dba11255351349d379f613", "by": "policy:speech-auto"},
+  "blob": "sha256:9f098d288285cf0db4a60227d5fe0465f5ae179a00dba11255351349d379f613",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2424823800, "sample_rate": 24000, "samples": 82477},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e304e60cd7388a7bf39b53bbeef0e5e7",
+    "cost": {"amount": "23", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:10Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:fca9ed99024e9025e32668b40ab838857c31d27f99eedbf9cfaa65375ae8c0ae",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "DtoaATI2kI4SyGekx620", "request-id": "A9ERbUnPHzK8eRshnjU3"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Turn that curve once about the axis, and the pot is back.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:fca9ed99024e9025e32668b40ab838857c31d27f99eedbf9cfaa65375ae8c0ae",
+  "size": 164998,
+  "speech": {
+    "alignment_blob": "sha256:fb4afa32560937bbd8d3fd934244b5b89b17e4c0125a5d544c239fdddaa58b56",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 213091200, "w": "Turn"},
+      {"c0": 5, "c1": 9, "t0": 254016000, "t1": 344332800, "w": "that"},
+      {"c0": 10, "c1": 15, "t0": 393019200, "t1": 622339200, "w": "curve"},
+      {"c0": 16, "c1": 20, "t0": 663264000, "t1": 827668800, "w": "once"},
+      {"c0": 21, "c1": 26, "t0": 843897600, "t1": 999129600, "w": "about"},
+      {"c0": 27, "c1": 30, "t0": 1023825600, "t1": 1081684800, "w": "the"},
+      {"c0": 31, "c1": 36, "t0": 1130371200, "t1": 1425312000, "w": "axis,"},
+      {"c0": 37, "c1": 40, "t0": 1466236800, "t1": 1548086400, "w": "and"},
+      {"c0": 41, "c1": 44, "t0": 1581249600, "t1": 1629936000, "w": "the"},
+      {"c0": 45, "c1": 48, "t0": 1654632000, "t1": 1785873600, "w": "pot"},
+      {"c0": 49, "c1": 51, "t0": 1826798400, "t1": 1883952000, "w": "is"},
+      {"c0": 52, "c1": 57, "t0": 1924876800, "t1": 2171131200, "w": "back."}
+    ]
+  },
+  "tier": "final"
+}

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import warnings
 from collections.abc import Mapping
 from dataclasses import replace
 from decimal import Decimal
@@ -17,6 +19,10 @@ from . import chains
 _SIDES = {"width": 0, "depth": 1, "height": 2}
 LIBRARIES = ("polyhaven",)
 ORIGINS = ("ground", "middle", "top")  # where one is by a word, whatever a thing or a part is called
+
+
+#: Words for which a four-legged one is asked whether it goes on hooves, which its stand-in and its mesh don't say.
+_HOOFED = re.compile(r"\b(horse|pony|foal|mare|stallion|donkey|mule|zebra|cow|bull|ox|calf|cattle|bison|buffalo|yak|sheep|lamb|ram|goat|deer|stag|fawn|moose|elk|reindeer|antelope|gazelle|giraffe|pig|boar|unicorn|hoof|hoofed|hooves)s?\b", re.I)
 
 
 class Step(_Generated):
@@ -46,7 +52,7 @@ class Asset(Step):
     `bound`: whether it is there. `size`: the width, depth and height that it takes, in metres."""
 
     def __init__(self, owner, kind: str, asset_id: str, words: str | None, *, height=None, width=None, depth=None, size=None,
-                 body=None, wings=None, lands=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
+                 body=None, wings=None, lands=None, hooves=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
                  mesh=None, library=None, turned=None, style=None, near=None, limits=None, takes=None, seed=None, tier="draft", attempt_cap=None, made_by=None, unlit=False):
         site = call_site()
         self._called, self._site = asset_id, site
@@ -64,14 +70,14 @@ class Asset(Step):
                 height, width, depth, size = (was[k] for k in ("height", "width", "depth", "size"))
             if near is limits is None:
                 near, limits = was["near"], was["limits"]
-            body, wings, origin, front, parts, places, made_of, style = (was[k] if v is None else v for k, v in (
-                ("body", body), ("wings", wings), ("origin", origin), ("front", front), ("parts", parts), ("places", places), ("made_of", made_of), ("style", style)))
+            body, wings, hooves, origin, front, parts, places, made_of, style = (was[k] if v is None else v for k, v in (
+                ("body", body), ("wings", wings), ("hooves", hooves), ("origin", origin), ("front", front), ("parts", parts), ("places", places), ("made_of", made_of), ("style", style)))
             if made_by is None and mesh is library is None:
                 made_by, unlit = was["made_by"], unlit or was["unlit"]
             if isinstance(made_of, Mapping):  # the whole goes by the thing's own name
                 theirs, mine = (n.rsplit("/", 1)[-1] for n in (based_on.asset_id, asset_id))
                 made_of = {mine if k == theirs else k: v for k, v in made_of.items()}
-        self._told = dict(height=height, width=width, depth=depth, size=size, near=near, limits=limits, body=body, wings=wings, lands=lands, origin=origin, front=front,
+        self._told = dict(height=height, width=width, depth=depth, size=size, near=near, limits=limits, body=body, wings=wings, lands=lands, hooves=hooves, origin=origin, front=front,
                           parts=parts, places=places, made_of=made_of, style=style, made_by=made_by, unlit=unlit)
         self.kind = kind
         brought = None if mesh is library is None else "mesh=" if mesh is not None else "library="
@@ -85,6 +91,14 @@ class Asset(Step):
                              + ", ".join(map(repr, chains.BODIES)))
             if wings and (wings not in (2, True) or body not in chains.WINGED):
                 self._refuse(f"wings={wings!r}: a creature with body=" + " or ".join(map(repr, chains.WINGED)) + " may have wings=2, a pair that opens")
+            if hooves is not None and not isinstance(hooves, bool):
+                self._refuse(f"hooves={hooves!r}: True or False for a creature with body='four-legged'")
+            if hooves and body != "four-legged":
+                self._refuse(f"hooves={hooves!r}: a creature with body='four-legged' has them; this one is {body!r}")
+            if hooves is None and body == "four-legged" and (its := _HOOFED.search(words or "")):  # asked and not taken for granted: a cow may be a toy on wheels
+                warnings.warn_explicit(f"{asset_id}: {its[0]!r}, and nobody says whether it goes on hooves: it sits and lies down as one on paws does. Say hooves=True, or hooves=False where that is right", UserWarning, *site)
+        elif hooves:
+            self._refuse(f"hooves= is a creature's; this is a {kind}")
         elif wings:
             self._refuse(f"wings= is a creature's; this is a {kind}")
         elif body is not None:
@@ -115,6 +129,8 @@ class Asset(Step):
             form["wings"] = wings
             if lands is False:
                 form["lands"] = False
+        if hooves:
+            form["hooves"] = True
         references = [self._given(owner, s, "references") for s in
                       ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
         given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
@@ -127,7 +143,7 @@ class Asset(Step):
         flight = {"lands": False} if lands is False else {}
         if mesh is picture is None:
             said.update(flight)
-        whole = {**said, **flight, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
+        whole = {**said, **flight, **({"hooves": True} if hooves else {}), "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],
                  "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands, **by}
 

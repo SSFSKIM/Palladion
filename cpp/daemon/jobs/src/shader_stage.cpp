@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 
 #include "palladion/curve/shape_key.h"
@@ -46,8 +47,10 @@ std::atomic<std::uint64_t> g_asked{0};
 /// build of a frame and that of its scene do, is answered once.
 Reply ask(const W::RequestT& q) {
   using Key = std::array<std::uint8_t, 32>;
-  static std::mutex m;
-  static std::list<std::pair<Key, std::shared_future<Reply>>> kept;  // the latest first
+  // Neither ever goes: what nobody waits for may still be asked as the process ends.
+  static std::mutex& m = *new std::mutex;
+  static auto& kept = *new std::list<std::pair<Key, std::shared_future<Reply>>>;  // the latest first
+  const bool counts = !q.compile || q.compile->spirv;
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::Request::Pack(b, &q));
   const Key key = curve::sha256(std::span(b.GetBufferPointer(), b.GetSize()));
@@ -61,7 +64,7 @@ Reply ask(const W::RequestT& q) {
       theirs = kept.front().second;
     } else {
       kept.emplace_front(key, mine.get_future().share());
-      if (kept.size() > 256) kept.pop_back();
+      if (kept.size() > 512) kept.pop_back();
     }
   }
   if (theirs.valid()) {
@@ -70,7 +73,7 @@ Reply ask(const W::RequestT& q) {
     } catch (const std::exception&) {
     }
     // What failed the other one may have been its moment's fault: this one's failure is to be its own.
-    g_asked.fetch_add(1, std::memory_order_relaxed);
+    g_asked.fetch_add(counts, std::memory_order_relaxed);
     return shaderc::Client::shared().ask(q);
   }
   const auto forget = [&] {
@@ -79,7 +82,7 @@ Reply ask(const W::RequestT& q) {
   };
   try {
     Reply r = shaderc::Client::shared().ask(q);
-    g_asked.fetch_add(1, std::memory_order_relaxed);
+    g_asked.fetch_add(counts, std::memory_order_relaxed);
     if (r->ended != W::Ended::Well) forget();  // a busy machine's fault, it may be
     mine.set_value(r);
     return r;
@@ -246,7 +249,13 @@ std::vector<Unread> unread_fields(const S::ShaderSource& source, std::string_vie
 
 std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relaxed); }
 
-ShaderStage::ShaderStage(ir::PackageBuild& build) {
+#ifdef __APPLE__
+constexpr bool kDrawsByMetal = true;
+#else
+constexpr bool kDrawsByMetal = false;
+#endif
+
+ShaderStage::ShaderStage(ir::PackageBuild& build, bool drawn_here) : waits_for_metal_(kDrawsByMetal || !drawn_here) {
   const S::Composition& comp = *build.view().composition();
   std::set<std::tuple<ir::Hash, std::string, ir::Hash, bool, bool, bool, bool, bool, bool>> had;
   std::optional<eval::Graph> whole;
@@ -286,7 +295,6 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     q->compile->matter = x.matter;
     if (matter) q->compile->seed = scene::shader_seed(x.type);
     q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
-    q->compile->metal = true;
     std::uint32_t given = 0;
     for (const eval::FieldFormula& f : formulas) {
       auto& to = *q->compile->formulas.emplace_back(std::make_unique<W::FormulaT>());
@@ -297,6 +305,18 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
       given += f.given;
     }
     x.reply = std::async(std::launch::async, [q] { return ask(*q); });
+    // On a thread that nothing joins: a build that met a fault, or needs no Metal, is not held up by it.
+    std::promise<Reply> promised;
+    x.metal = promised.get_future().share();
+    auto of_metal = std::make_shared<W::RequestT>(*q);
+    of_metal->compile->metal = true, of_metal->compile->spirv = false;
+    std::thread([of_metal, promised = std::move(promised)]() mutable {
+      try {
+        promised.set_value(ask(*of_metal));
+      } catch (...) {
+        promised.set_exception(std::current_exception());
+      }
+    }).detach();
   }
 }
 
@@ -334,6 +354,21 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       const std::string text = "\"" + x.type + "\" is given `" + u.field + "` and never reads it: whatever the scene gives, the picture is the same";
       if (told.emplace(x.hash, u.file, u.line, text).second) say(d, ir::code("SHADER_FIELD_UNREAD"), node, text, u.file, u.line);
     }
+  }
+  if (!ok) return false;
+  for (Source& x : sources_) {
+    if (!waits_for_metal_) break;
+    const S::Node& node = *build.view().composition()->nodes()->Get(x.node);
+    try {
+      x.metal_got = x.metal.get();
+    } catch (const std::runtime_error& e) {
+      say(d, ir::code("SHADER_COMPILER"), node, e.what());
+      return false;
+    }
+    if (const std::string t = trouble(x.metal_got, x.type, "compiled"); !t.empty()) say(d, ir::code("SHADER_COMPILER"), node, t), ok = false;
+    else
+      for (const auto& m : x.metal_got->compiled->messages)
+        if (m->error && told.emplace(x.hash, m->file, m->line, m->text).second) say(d, ir::code("SHADER_SOURCE"), node, m->text, m->file, m->line), ok = false;
   }
   if (!ok) return false;
 
@@ -380,17 +415,16 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
         if (f->ranged) o.range = std::make_unique<S::Vec2>(f->low, f->high);
       }
     }
-    for (const auto& code : c.codes) {
-      auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
-      o.kernel = code->kernel.empty() ? c.kernel : code->kernel;
-      o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
-      o.code = std::make_unique<S::ResourceRef>(binary(*code));
-    }
-    for (const auto& code : c.places) {
-      auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
-      o.kernel = eval::kPlaceKernel;
-      o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
-      o.code = std::make_unique<S::ResourceRef>(binary(*code));
+    for (const W::CompiledT* of : std::array<const W::CompiledT*, 2>{&c, x.metal_got ? x.metal_got->compiled.get() : nullptr}) {
+      if (!of) continue;
+      const auto add = [&](const W::CodeT& code, const std::string& kernel) {
+        auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
+        o.kernel = kernel;
+        o.target = code.metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
+        o.code = std::make_unique<S::ResourceRef>(binary(code));
+      };
+      for (const auto& code : of->codes) add(*code, code->kernel.empty() ? of->kernel : code->kernel);
+      for (const auto& code : of->places) add(*code, eval::kPlaceKernel);
     }
   }
   for (auto& r : rows)

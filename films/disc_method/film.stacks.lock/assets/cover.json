@@ -1,0 +1,61 @@
+{
+  "approval": {"at": "2026-12-26T19:19:33Z", "blob": "sha256:4bcdf5f3c94ce34ab4e4c1e52ec3b7095ef73475cde805ec3767557656c4812b", "by": "policy:speech-auto"},
+  "blob": "sha256:4bcdf5f3c94ce34ab4e4c1e52ec3b7095ef73475cde805ec3767557656c4812b",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6979589400, "sample_rate": 24000, "samples": 237401},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-b2eb7c797e57f1f996577cede5222a0f",
+    "cost": {"amount": "64", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:33Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:511bd8461b8b060696fd3dd4652424f59c539a56e5dfaf42550b548c2c329f84",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "LikpKialbEwZjzpkwO0t", "request-id": "ZCZzXXi7fXm5utF80EkN"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Then with the smallest discs that cover the wall. One thousand and seventy-four. It holds less than that. The answer lies between the two, somewhere in this gap.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:511bd8461b8b060696fd3dd4652424f59c539a56e5dfaf42550b548c2c329f84",
+  "size": 474846,
+  "speech": {
+    "alignment_blob": "sha256:36879d4efa8b9d8606e1f267fb8d9712b1dee4bdd3e40a66460d07a33be3a82e",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 179928000, "w": "Then"},
+      {"c0": 5, "c1": 9, "t0": 220852800, "t1": 311169600, "w": "with"},
+      {"c0": 10, "c1": 13, "t0": 335865600, "t1": 385257600, "w": "the"},
+      {"c0": 14, "c1": 22, "t0": 409248000, "t1": 696427200, "w": "smallest"},
+      {"c0": 23, "c1": 28, "t0": 728884800, "t1": 1016064000, "w": "discs"},
+      {"c0": 29, "c1": 33, "t0": 1048521600, "t1": 1146600000, "w": "that"},
+      {"c0": 34, "c1": 39, "t0": 1179763200, "t1": 1334995200, "w": "cover"},
+      {"c0": 40, "c1": 43, "t0": 1375920000, "t1": 1425312000, "w": "the"},
+      {"c0": 44, "c1": 49, "t0": 1458475200, "t1": 1704024000, "w": "wall."},
+      {"c0": 50, "c1": 53, "t0": 2121739200, "t1": 2277676800, "w": "One"},
+      {"c0": 54, "c1": 62, "t0": 2301667200, "t1": 2555683200, "w": "thousand"},
+      {"c0": 63, "c1": 66, "t0": 2588846400, "t1": 2646000000, "w": "and"},
+      {"c0": 67, "c1": 80, "t0": 2686924800, "t1": 3227414400, "w": "seventy-four."},
+      {"c0": 81, "c1": 83, "t0": 3432744000, "t1": 3530822400, "w": "It"},
+      {"c0": 84, "c1": 89, "t0": 3563280000, "t1": 3719217600, "w": "holds"},
+      {"c0": 90, "c1": 94, "t0": 3760142400, "t1": 3907612800, "w": "less"},
+      {"c0": 95, "c1": 99, "t0": 3932308800, "t1": 4021920000, "w": "than"},
+      {"c0": 100, "c1": 105, "t0": 4055083200, "t1": 4235011200, "w": "that."},
+      {"c0": 106, "c1": 109, "t0": 4677422400, "t1": 4767739200, "w": "The"},
+      {"c0": 110, "c1": 116, "t0": 4824892800, "t1": 5046451200, "w": "answer"},
+      {"c0": 117, "c1": 121, "t0": 5087376000, "t1": 5259542400, "w": "lies"},
+      {"c0": 122, "c1": 129, "t0": 5292000000, "t1": 5488862400, "w": "between"},
+      {"c0": 130, "c1": 133, "t0": 5513558400, "t1": 5562244800, "w": "the"},
+      {"c0": 134, "c1": 138, "t0": 5586940800, "t1": 5766868800, "w": "two,"},
+      {"c0": 139, "c1": 148, "t0": 5963731200, "t1": 6250204800, "w": "somewhere"},
+      {"c0": 149, "c1": 151, "t0": 6283368000, "t1": 6324292800, "w": "in"},
+      {"c0": 152, "c1": 156, "t0": 6348988800, "t1": 6447067200, "w": "this"},
+      {"c0": 157, "c1": 161, "t0": 6496459200, "t1": 6725779200, "w": "gap."}
+    ]
+  },
+  "tier": "final"
+}
