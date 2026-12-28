@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <thread>
 
@@ -22,11 +24,11 @@ constexpr uint64_t KiB = 1024;
 
 struct Fixture {
     std::unique_ptr<TraceDevice> t;
-    explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, bool open = true, bool supported = true) {
+    explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, bool open = true, bool supported = true, uint64_t budget = 256 * KiB) {
         DeviceOptions o;
         o.rays = open;
         o.reclaimThread = false;
-        o.budgets.frame = o.budgets.resident = o.budgets.derived = 256 * KiB;
+        o.budgets.frame = o.budgets.resident = o.budgets.derived = budget;
         DeviceFacts f = trace::factsFor(c);
         f.rays.supported = supported;
         t = TraceDevice::create(c, f, o);
@@ -473,6 +475,73 @@ TEST(Rays, AProductsStructureNamesProductsOnly) {
     each(*r, w.g.build(), [&](PassEncoder* e, uint32_t p) { p ? w.top(e) : w.bottom(e); });
     EXPECT_EQ(r->state(), RecordingState::Refused);
     EXPECT_NE(r->refusal().find("which is the frame's own and goes with it"), std::string::npos) << r->refusal();
+}
+
+// ---- Time -----------------------------------------------------------------------------------------------------------------
+
+// What submit costs the processor grows with the graph's uses and by no product of its numbers. It works under the device's
+// lock, for which every thread that records waits, and a frame that shares light with the frames beside it brings all that
+// they show: its passes, its slots and what its structures name each grow with them. The time is taken, not a count of steps:
+// a count sees the walks that count themselves, and what made submit dear was one that nobody had thought of.
+TEST(Rays, SubmitCostsByTheUsesOfAGraph) {
+    struct Cost {
+        double uses = 0, ns = 1e18;
+    };
+    // `n` structures, each a product made here, one above that names them all, and `n` passes that ask rays of it.
+    const auto submit = [](uint32_t n, Cost& out) {
+        for (int again = 0; again < 5; ++again) {
+            Fixture f(DeviceClass::VulkanCore, true, true, 64 * 1024 * KiB);
+            const StructureDesc over{.instances = n, .top = true};
+            const StructureSizes size = f.d().structureSizes(over);
+            Work w(f.d());
+            std::vector<std::shared_ptr<Product>> made;
+            Bindings bind;
+            std::vector<U> build, ask;
+            const uint32_t top = w.g.structure(size.structure);
+            bind.slots.emplace_back();
+            build.push_back({top, W, kStageStructure}), ask.push_back({top, R, kStageCompute});
+            for (uint32_t k = 0; k < n; ++k) {
+                made.push_back(f.structureProduct("limb " + std::to_string(k), w.b.structure));
+                const uint32_t s = w.g.structureProduct(true, w.b.structure);
+                bind.slots.push_back({made.back(), 0, nullptr, 0});
+                w.bottomPass(s), bind.slots.emplace_back();  // and its scratch
+                build.push_back({s, R, kStageStructure}), ask.push_back({s, R, kStageCompute});
+            }
+            build.push_back({w.g.scratch(size.build), W, kStageStructure});
+            build.push_back({w.g.recorded(n * f.d().facts().rays.instanceBytes), R, kStageStructure});
+            ask.push_back({w.g.scratch(), W, kStageCompute});
+            w.g.pass(PassKind::BuildStructures, build);
+            for (uint32_t k = 0; k < n; ++k) w.g.pass(PassKind::Compute, ask);
+            const PassGraph g = w.g.build();
+            Reservation r;
+            r.scratch = 16 * 1024 * KiB, r.stream = 1024 * KiB;
+            Admission a = f.d().admit(f.d().frameBudget(), r);
+            ASSERT_TRUE(a.frame) << a.what;
+            auto rec = w.record(a.frame, bind);
+            each(*rec, g, [&](PassEncoder* e, uint32_t p) {
+                if (p < n) return w.bottom(e);
+                if (p > n) return;
+                std::vector<Instance> in(n);
+                for (uint32_t k = 0; k < n; ++k) in[k].structure = {1 + k, 0, w.b.structure};
+                e->buildTop({&over, 0, n + 1, 0, n + 2, 0, in});
+            });
+            for (uint32_t l = 0; l < rec->lists(); ++l) rec->list(l)->end();
+            const SegmentRef ref{rec, 0};
+            timespec from{}, to{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &from);
+            const Serial serial = f.d().submit({&ref, 1});
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &to);
+            ASSERT_TRUE(serial) << rec->refusal();
+            out.uses = double(g.uses.size()), out.ns = std::min(out.ns, double(to.tv_sec - from.tv_sec) * 1e9 + double(to.tv_nsec - from.tv_nsec));
+        }
+    };
+    Cost few, many;
+    ASSERT_NO_FATAL_FAILURE(submit(32, few));
+    ASSERT_NO_FATAL_FAILURE(submit(96, many));
+    const double uses = many.uses / few.uses, ns = many.ns / few.ns;
+    std::printf("[gpu] submit: %.0f uses in %.0f us, %.0f in %.0f us: %.1f times the uses in %.1f times the time\n", few.uses, few.ns / 1000, many.uses,
+                many.ns / 1000, uses, ns);
+    EXPECT_LT(ns, 2 * uses);
 }
 
 // ---- Memory ---------------------------------------------------------------------------------------------------------------

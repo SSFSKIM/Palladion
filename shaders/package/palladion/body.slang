@@ -236,10 +236,11 @@ struct BodyWalk<let N : int> {
         float last = place[0].at;
         [ForceUnroll] for (int k = 0; k < N; ++k)
             if (uint(k) + 1u == count) all = place[k].grown, last = place[k].at;
-        [loop] for (int k = 8; k < N && count > 8u; ++k) {
-            const uint which = least(all, count - 1u);
-            take(which), --count, ask(which);
-        }
+        [ForceUnroll] for (int k = 8; k < N; ++k)
+            if (count > 8u) {
+                const uint which = least(all, count - 1u);
+                take(which), --count, ask(which);
+            }
         const uint first16 = range.code(place[0].at), last16 = range.code(last);
         const float from = range.at(first16), way = max(range.at(last16) - from, 1e-20);
         uint w[8];

@@ -7,7 +7,7 @@
 //   csAirOver    the knots of their pixels
 #include "../view3d/air.slang"
 #include "../view3d/air_knots.slang"
-BodyAt* viewBodies() { return g.bodies; }
+BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)g.bodies + air->bodies); }
 static const uint kAirQueue = 8u;  // words before the tiles: a dispatch's three, for how many records there is room, how many were asked for (each by 256)
 
 // Where a line of sight comes nearest to a layer's middle, in its own radii.
@@ -203,6 +203,7 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
         bool asks;
         uint from = ~0u;  // the first of the nodes that this pixel's answer lies between
         if (far == 0u) {
+            if (smooth) GroupMemoryBarrierWithGroupSync();  // the nodes of the part before are read until here
             const uint i = thread % kNodes;
             asks = smooth && thread < two * kNodes;
             if (smooth && thread == 0u) gRough = 0u;

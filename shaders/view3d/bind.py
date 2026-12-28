@@ -37,15 +37,28 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+written: set[Path] = set()
+taken: set[Path] = set()
+
+
+class Source(type(Path())):
+    """A file of the repository. What is read of them, the build learns from a depfile: a list of them beside it falls behind."""
+
+    def read_text(self, *args, **more):
+        taken.add(self.resolve())
+        return super().read_text(*args, **more)
+
+
 def put(path: Path, text: str) -> None:
     """Only what changed, or a build would compile every module again for a change to one."""
+    written.add(path)
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 
 
 def generate(old, out):
     out.mkdir(parents=True, exist_ok=True)
-    here = Path(__file__).parent
+    here = Source(__file__).parent
 
     def read(name):
         return (old / f"tier1_{name}.slang").read_text()
@@ -353,7 +366,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
 #include "place_build.slang"
 #ifdef VIEW_AIR
 #include "air.slang"
-BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)gScene.meshes + ((AirHead*)(gScene.step + 1))->bodies); }
+BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)gScene.meshes + air->bodies); }
 #endif
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     uint alpha = f2h(c.a);
@@ -514,4 +527,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 
 
 if __name__ == "__main__":
-    generate(*map(Path, sys.argv[1:]))
+    old, out, named, depfile = map(Path, sys.argv[1:])
+    generate(Source(old), out)
+    if more := written - set(map(Path, named.read_text().splitlines())):  # the build doesn't know that these change
+        sys.exit("shaders/view3d/CMakeLists.txt names no " + ", ".join(sorted(str(p.relative_to(out)) for p in more)))
+    depfile.write_text(f"{min(written)}: " + " ".join(str(p).replace(" ", "\\ ") for p in sorted(taken)) + "\n")

@@ -21,7 +21,7 @@ using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute;
 constexpr U kPerRow = 64;  // kept_walks.slang's
 constexpr float kThrown = .84087f;  // cloud.slang's
-enum Param : U { View, Clouds, Step, Set, Divide, From, Margin, Shared = Margin, Wide };  // bodies.cpp's; From, Shared and Wide of a frame's alone
+enum Param : U { View, Clouds, Step, Set, Divide, From, Reads, Margin };  // bodies.cpp's; From of a frame's alone
 
 struct FarPush {
   Bytes places;
@@ -101,7 +101,7 @@ Sizes read_sizes(const SizeContext& c) {
     return s;
   }
   const Area a = read_area(f, n);
-  if (n.params[Shared].u != U(a->shared) || n.params[Wide].u != widened_by(*a)) {
+  if (n.params[Reads].u != a->reads()) {
     s.error = "other steps read the clouds than the frame's";
     return s;
   }
@@ -237,7 +237,7 @@ void register_kept_walks(Registry& r) {
   NodeKind far = k;
   far.id = kBodiesFar, far.inputs = {walk};
   far.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32),
-                param("light", ParamType::Hash), param("margin", ParamType::U32), param("width", ParamType::U32, true), param("height", ParamType::U32, true)};
+                param("light", ParamType::Hash), param("reads", ParamType::U32), param("margin", ParamType::U32), param("width", ParamType::U32, true), param("height", ParamType::U32, true)};
   far.output = [data](const TypeArgs& a) { return data(Grid::extent(a.params[Margin + 1].u, a.params[Margin + 2].u)); };
   Implementation i;
   i.id = "clouds.far";
@@ -258,7 +258,7 @@ void register_kept_walks(Registry& r) {
   PortDecl walks = walk, fars;
   walks.name = "walks", walks.list = true, fars.name = "fars", fars.list = true;
   read.inputs = {walks, fars};
-  read.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("from", ParamType::Hash), param("shared", ParamType::U32), param("wide", ParamType::U32)};
+  read.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("from", ParamType::Hash), param("reads", ParamType::U32)};
   read.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[Divide].u)); };
   Implementation w;
   w.id = "clouds.read";

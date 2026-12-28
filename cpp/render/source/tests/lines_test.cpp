@@ -1619,6 +1619,39 @@ TEST_F(LinesOnTheGpu, BehindATintedPane) {
   EXPECT_LT(against(s, "tinted").mean, 5);
 }
 
+/// A line of light behind lit glass looks the same where one that is shown as it is goes by behind it.
+TEST_F(LinesOnTheGpu, OfLightBehindLitGlassBeforeOneThatIsShown) {
+  const auto shot = [](bool another) {
+    Shot s;
+    s.steps = 8;
+    const auto stands = [&](double x0, double y0, double x1, double y1, double z, D3 c, double alpha) {
+      const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+      s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = c, .alpha = alpha, .lit = true});
+    };
+    stands(-20, -20, 180, 110, 12, {.5, .55, .6}, 1), stands(20, 5, 130, 85, 7, {.35, .45, .55}, .3);
+    s.strands.push_back({.from = {seen_at(s.shape, 4, 43, 9), seen_at(s.shape, 156, 47, 9)}, .px = 8, .colour = {.6, .25, .08}, .light = true});
+    for (const double x : another ? std::vector{150., 60., 95.} : std::vector{150.}) {
+      Strand l{.from = {seen_at(s.shape, x, 5, 10), seen_at(s.shape, x - 8, 85, 10)}, .px = 3, .colour = {1, .65, .07}};
+      l.to = moved(l.from, [](D3 p) { return p + D3{.4, 0, 0}; });
+      s.strands.push_back(l);
+    }
+    return s;
+  };
+  std::vector<std::uint8_t> alone, over;
+  ASSERT_NO_FATAL_FAILURE(draw(shot(false), alone, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true), over, nullptr, true));
+  const Shape size;
+  int most = 0;
+  for (U x = 30; x < 120; ++x)
+    for (int y = int(43 + x / 38.) - 1; y <= int(43 + x / 38.) + 1; ++y)
+      for (U c = 0; c < 3; ++c) {
+        const std::size_t i = (std::size_t(y) * size.width + x) * (alone.size() / (std::size_t(size.width) * size.height)) + c;
+        most = std::max(most, std::abs(int(alone[i]) - int(over[i])));
+      }
+  std::printf("behind-lit-glass             most %d\n", most);
+  EXPECT_LE(most, 2);
+}
+
 /// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.
 TEST_F(LinesOnTheGpu, UnderWhatIsThereForAPartOfTheShutter) {
   Shot s;
@@ -1820,15 +1853,16 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   EXPECT_LT(most, 12);
 }
 
-Shot in_mist() {
-  Shot s = crossing(true, 1);
+Shot in_mist(U steps) {
+  Shot s = crossing(true, steps);
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
   s.mist = .09;
   for (U k = 0; k < s.strands.size(); k += 2) s.strands[k].light = false, s.strands[k].colour = {.9, .7, .2};
   return s;
 }
-TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(), "mist").mean, 6); }
+TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(1), "mist").mean, 6); }
+TEST_F(LinesOnTheGpu, InMistInMotion) { EXPECT_LT(against(in_mist(8), "mist-motion").mean, 6); }
 
 /// Nothing of a frame is what lay in memory that nobody wrote: among cards and with a glow, blurred both ways, and in mist.
 TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
@@ -1836,7 +1870,7 @@ TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
   PLD_GPU_OPEN(filled, fills.on(gpu::testkit::options()));
   Shot glows = among_cards(true, 8);
   glows.bloom = .3;
-  const Shot mist = in_mist();
+  const Shot mist = in_mist(1);
   for (const auto& [name, shot, views] : {std::tuple<const char*, const Shot*, bool>{"two views", &glows, true}, {"eight steps", &glows, false}, {"in mist", &mist, false}}) {
     const gpu::FillsJudged j = fills.judge([&] {
       std::vector<std::uint8_t> out;

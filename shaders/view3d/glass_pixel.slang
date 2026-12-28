@@ -20,7 +20,7 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 #include "air_knots.slang"
 #include "its_own.slang"
 AirHead* viewAir() { return (AirHead*)(gRes.step + 1); }
-BodyAt* viewBodies() { return gRes.layer->bodies; }
+BodyAt* viewBodies(AirHead* air) { return gRes.layer->bodies; }
 // The view has its solid things' light as it leaves them, and how near they are (AirHead::bare): here is the air before them at the view's instant, for which what is
 // see-through is drawn as well.
 struct SolidInAir : AirSamples {
@@ -60,7 +60,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
     if (air->layers != 0u) {
         SolidInAir those = {solidOW, solidS};
         float4 away;
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) away[s] = solidS[s].w > 0.0 ? 1.0 / solidS[s].w : airDistance(air, 0.0);
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) away[s] = solidS[s].w != 0.0 ? 1.0 / abs(solidS[s].w) : airDistance(air, 0.0);
         samplesInAir(air, float2(p) + 0.5, away, those);
         solidOW = those.ow, solidS = those.s;
     }

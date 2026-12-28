@@ -614,6 +614,20 @@ void csEither() { uint* p = g.p; %s = g.n; }
         gpu_compile(tmp_path, kernel % target)
 
 
+@pytest.mark.parametrize("address", ["uint64_t(p) - 8ul * uint64_t(g.n)", "uint64_t(p) - 8ul * uint64_t(g.n + 1u)", "uint64_t(p) - 16ull - uint64_t(g.n)",
+                                     "uint64_t(p + 4) + 8ul * uint64_t(p[0]) - uint64_t(g.n) * sizeof(uint)", "uint64_t(p) + uint64_t(-int64_t(g.n)) * 4ul"])
+def test_an_address_worked_out_back_from_a_pointer_by_a_value_is_refused(tmp_path, address):
+    kernel = """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csBack() { uint* p = g.p; *(uint*)(%s) = g.n; }
+"""
+    with pytest.raises(shaderc.ShaderError, match=r"mod: csBack works out an address back from a pointer by a value.*\[kMost - n\]"):
+        gpu_compile(tmp_path, kernel % address)
+
+
 def test_steps_forward_and_by_a_64_bit_address_are_kept(tmp_path):
     gpu_compile(tmp_path, """
 struct Push { uint* p; uint n; };
@@ -626,6 +640,8 @@ void csFine() {
     p[g.n] = g.n;
     p[g.n - 2u * (g.n - p[1])] = g.n;
     *(uint*)(uint64_t(p) - 16ull) = g.n;
+    ((uint*)(uint64_t(p) - uint64_t(1u << 20) * sizeof(uint)))[(1u << 20) - g.n] = g.n;  // back by a constant, forward by an index
+    p[uint(uint64_t(p + g.n) - uint64_t(p))] = g.n;                                      // how far one pointer is from another
     *(uint*)(uint64_t(p) + uint64_t(int64_t(int(g.n)) * 256)) = g.n;
     p[int(g.n)] = g.n;
     p[uint64_t(g.n)] = g.n;

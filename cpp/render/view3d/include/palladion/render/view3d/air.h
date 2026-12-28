@@ -50,7 +50,7 @@ struct AirPicture {
 };
 /// By which look scene light in the air is developed where it meets what is shown as it is, a bare background or a card:
 /// developed.slang's number, 0 where the air holds none. By the preset's view transform. One that has no formula there
-/// (ACES) is taken for the default look. In the upper half is the exposure by which that sees its light, as graph::look_param has it.
+/// (ACES) is taken for the default look. Above its bit 15 the exposure that the look sees the light by, as a half, but where that is 1.
 std::uint32_t air_look(const scene::FrameDescription&, const schema::PresetSettingsT&);
 /// Whether a view of the frame asks what lies before a thing: light and mist, or lines (lines.h).
 inline bool asks_air(const scene::FrameDescription& d) { return d.scene3 && !(d.scene3->densities.empty() && d.scene3->lines.empty()); }
@@ -83,6 +83,7 @@ struct BodyArea {
   double wide = 1, middle = 0, way[3][4] = {}, from = 0, to = 0;
   std::uint32_t slabs = 1;
   bool shared = false;                 // more than one step reads it
+  std::uint32_t reads() const;         // these two, which the other steps have a say in, as a part of its key
   std::uint64_t places() const { return (std::uint64_t(tiles) + 7) / 8 * 32; }  // bytes, before the first record
   std::uint64_t bytes() const { return places() + walked * kBodyTileBytes + (std::uint64_t(tiles) + 7) / 8 * 32; }  // in all, with where in each tile it lies
   float octaves() const;               // of each of the 65535 steps from near to far

@@ -640,4 +640,24 @@ std::optional<SolvedTiming> solve_timing(const schema::ScenePackage& package, ir
   return Solver(package, diagnostics).run();
 }
 
+std::vector<schema::SolvedInterval> timeline_items(const schema::ScenePackage& package) {
+  std::vector<schema::SolvedInterval> out;
+  const auto* timing = package.composition() ? package.composition()->timing() : nullptr;
+  const auto* all = timing ? timing->intervals() : nullptr;
+  const auto* at = package.baked() ? package.baked()->solved() : nullptr;
+  if (!all || !at || all->size() != at->size()) return out;
+  std::vector<std::uint32_t> open{timing->root()};
+  while (!open.empty()) {
+    const std::uint32_t i = open.back();
+    open.pop_back();
+    if (i >= all->size()) continue;
+    const auto* children = all->Get(i)->children();
+    if (all->Get(i)->group() == S::IntervalGroup::Sequential && children && children->size())
+      open.insert(open.end(), std::make_reverse_iterator(children->end()), std::make_reverse_iterator(children->begin()));
+    else if (at->Get(i)->end() > at->Get(i)->start())
+      out.push_back(*at->Get(i));
+  }
+  return out;
+}
+
 }  // namespace palladion::eval

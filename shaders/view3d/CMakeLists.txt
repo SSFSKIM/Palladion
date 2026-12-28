@@ -73,9 +73,14 @@ endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
 set(_formula "${_gen}/formula_tiles.slang" "${_gen}/formula_hits.slang" "${_gen}/formula_hits_tape.slang")
 set(_place_check "${_gen}/place_check.slang" "${_gen}/place_check_tape.slang")
-add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang"  # the last for cpp/shaderc
+set(_written ${_modules} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang")  # the last for cpp/shaderc
+list(JOIN _written "\n" _lines)
+list(JOIN _shared "\n" _more)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/written.txt" CONTENT "${_lines}\n${_more}\n${_gen}/tile_draw.metal\n${_gen}/tile_fold.metal\n" @ONLY)
+add_custom_command(OUTPUT ${_written}
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
-  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
+  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}" "${CMAKE_CURRENT_BINARY_DIR}/written.txt" "${_gen}/bind.d"
+  DEPFILE "${_gen}/bind.d"  # all that it reads; what is named here is some of that
   DEPENDS ${_sources} bind.py bends.slang copy_finish.slang copy_values.slang crowd_tiles.h.slang row_stands.h.slang tile_copies.slang tile_draws.slang places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang traced_sums.slang traced_show.slang traced_state.slang traced_learned.slang traced_learn.slang asked.slang asked_groups.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang whole_lamps.slang air_meets.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/layer_cell.slang ../coverage2d/coverage2d_layer.slang
