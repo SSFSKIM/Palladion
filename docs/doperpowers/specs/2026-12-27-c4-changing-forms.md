@@ -84,13 +84,15 @@ Every look is a whole picture, but what the looks don't bracket stands still bet
 
 ## In front of 3D
 
-**The 3D comes first in those tiles.** Its 8 steps are resolved to what shows at the pixel's four places, and each look lays the drawing over the step it falls in. The result is a finished picture of the tile: nothing has to be handed on, and drawing and 3D are correlated as finely as the 3D has steps. For this (`light-transport`):
+**Not built.** Such a frame has today's even steps. Worked out so far, with the engine's node there (2026-12-28):
 
-- One more constant and one entry in `shaders/regions/shutter.slang`'s `shadeOver`/`shadeListed`, which write the four places' light for the tiles of a list, with its `csHidden*` pass for pixels that both views leave open; and the same in `compose_step.slang`.
-- The composed picture takes the tile's mean, and the finish sees an empty record there. The meter, the ids and the alpha read the middle step's own record, which is drawn as today.
-- To be tested: a white title that moves over a dark 3D scene, since the finish then takes the title's light for the picture's (glare).
+- **The node takes the picture behind it as an input** (its `ground`) and gives an overlay as before. A pixel that shows one value all the while keeps that value's record with its four places, so a still title has today's bytes over an edge of the 3D. A pixel with several looks lays each over the ground's light and leaves the mean as an opaque record, which every composite passes on untouched. So `engine.composite`, `engine.shutter.lookup` and `engine.over2d` stay as they are.
+- **3D of one view** (nothing in it moves, or only its lamps): the ground is `engine.composite` of the view without an overlay, and the view is then composed once more with the node's result. In the looks' kernel that is `light_of(colour, pixel)` by `overlayOver`; a tile of one value that isn't opaque leaves its colour by part, since what is behind it differs from pixel to pixel. For flat layers in the world the ground is `engine.world2d`'s picture.
+- **3D that moves:** the ground is the 3D's light at each of the shutter's 8 steps, in the tiles that the sweep names, a word each (11, 11 and 10 bits, encoded): 8 KB a tile, 67 MB where all of a 1080p frame moves. `shadeOver` in `shaders/regions/shutter.slang` works those 8 out already, run by run; a kernel beside it leaves them instead of adding them up. A look takes the mean of the steps that its share of the shutter covers, as that function does for a run of equal records.
+- **The finish** (glare, the meter, an alpha) reads the middle step's own overlay, drawn as today: an opaque record would hide the 3D's light behind the whole of what a title sweeps. To be tested: a white title that moves over a dark 3D scene.
+- The bound for it: a title that flies over `hub_gear` or `classroom`, timed; nothing where nothing moves.
 
-**Not yet:** what `fix_in_frame` lays over the finished picture is drawn at one moment of the shutter today, and stays so.
+**Not yet either:** what `fix_in_frame` lays over the finished picture is drawn at one moment of the shutter today, and stays so.
 
 ## In the engine
 
@@ -115,7 +117,7 @@ After `render-research`'s read (2026-12-28), whose points are taken in here.
 
 **Aim: a page of 2,300 letters that zooms or pans within 6 ms at 1080p on an L4 at 1200 MHz** (today 4.6 with 27 codes of error, by pixel 17 with .2), and within four times that at 2160p.
 
-A page of text that moves as a whole costs 10 ms more than today, since every letter is an edge. But such a page is one picture that slides, turns or grows, and the kept layers have it on a grid of its own already. Read along its way as a photograph is above, 8 looks would do, at a cost near today's reading of a layer (.5 ms) times how long the way is in cells. Where the page is opaque or lies on what moves with it, the mean is exact. Over something that moves otherwise, a layer's colour and alpha averaged apart are wrong, and three sums a channel (the mean light over a ground of 0, .2 and 1) say it to within half a code; that was worked out for the second form of this page. This is the next page, not a condition for this one.
+A page of text that moves as a whole costs 10 ms more than today, since every letter is an edge. But such a page is one picture that slides, turns or grows, and the kept layers have it on a grid of its own already. Read along its way as a photograph is above, 8 looks would do, at a cost near today's reading of a layer (.5 ms) times how long the way is in cells. For letters that a kept layer doesn't hold: where all that moves in the frame shares one motion, its middle picture is drawn at four places half a pixel apart (2.3 ms) and gathered along each pixel's way (2 to 3 ms, estimated); a pan along an axis takes fewer. Where the page is opaque or lies on what moves with it, the mean is exact. Over something that moves otherwise, a layer's colour and alpha averaged apart are wrong, and three sums a channel (the mean light over a ground of 0, .2 and 1) say it to within half a code; that was worked out for the second form of this page. This is the next page, not a condition for this one.
 
 ## Order
 
