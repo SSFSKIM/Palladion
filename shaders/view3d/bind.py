@@ -13,9 +13,9 @@ LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "opaque_lamps", "coded", "under", "see", "glass_see", "tile_draw", "tile_draw_lamps", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          *LIT, "lit_see", "lit_materials_see", "lit_see_metal", "see_metal", "shade_cards_metal",
+          *LIT, "lit_see", "lit_materials_see", "lit_see_metal", "lit_materials_see_metal", "see_metal", "shade_cards_metal",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "shade_cards_metal_air", "opaque_shade_air",
-          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air", "lit_see_metal_air",
+          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air", "lit_see_metal_air", "lit_materials_see_metal_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
@@ -222,6 +222,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("merge_through", "#define VIEW_THROUGH\n" + (here / "merge_places.slang").read_text())
     emit("gather_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "gather_painted.slang").read_text())
     emit("worn_through", (here / "worn_through.slang").read_text())
+    emit("worn_through_metal", "#define VIEW_GATED\n" + (here / "worn_through.slang").read_text())
     emit("through", (here / "through.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -315,6 +316,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     emit("view_see_metal", ids + whole + "#define VIEW_GATED\n" + see)
     emit("view_cards_metal", ids + whole + gated)
     emit("view_lit_see_metal", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_GATED\n" + see)
+    emit("view_lit_materials_see_metal", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_MATERIALS\n#define VIEW_GATED\n" + see)
     emit("view_lit_cards_metal", ids + "#define VIEW_LIT_THROUGH\n" + gated)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
@@ -427,7 +429,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n" + airy + shallow)
     emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
-    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards", "lit_see_metal", "lit_cards_metal"):
+    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards", "lit_see_metal", "lit_materials_see_metal", "lit_cards_metal"):
         emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
     turning = "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
     emit("turning", (here / turning).read_text())

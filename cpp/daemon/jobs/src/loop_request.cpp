@@ -140,7 +140,8 @@ bool loop_traces_rays() {
 
 bool loop_draws_materials() {
   try {
-    return loop_gpu().device->deviceClass() != gpu::DeviceClass::AppleTile;
+    const gpu::Device& device = *loop_gpu().device;
+    return device.deviceClass() != gpu::DeviceClass::AppleTile || device.facts().rays.enabled;  // make_registry's, of engine.lit3d
   } catch (const JobError&) {
     return false;
   }

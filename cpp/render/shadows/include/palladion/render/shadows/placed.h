@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
+#include "palladion/render/rays/parts.h"
 #include "palladion/render/shadows/shadows.h"
 
 namespace palladion::render::shadows::placed {
@@ -38,11 +39,15 @@ void put(const void* frame, const How&, std::uint32_t group, bool opaque, bool s
 struct Push {
   std::uint64_t frame, places, shares, list, copies = 0;  // addresses; `copies`: engine.copies' product, where copies move
   std::uint32_t room, group = 0;  // places; 1 + lamp group when the caller gives each place a mask in pad[0], else 0
+  std::uint32_t from = 0, pad = 0;                        // the first group of a part of a pass, for a device that `parts` is for
   std::uint64_t scene, glass;                             // handles, the one there is for both where there is one, and zero where there is none
 };
 /// The modules, and of each its two entries: pipeline and the next are `few` and `many`.
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 std::vector<gpu::ComputePipelineDesc> pipelines();
+/// Of a device that holds a dispatch to some milliseconds (rays/parts.h) a pass is cut into parts of its groups, each dispatched in one row and told
+/// its first; what a group of either pass may take there, in picoseconds: 64 places, and one place and lamp.
+inline constexpr std::uint64_t kFewPs = 64 * kNodeLamps * 128 * rays::parts::kRay, kManyPs = 512 * rays::parts::kRay;
 constexpr std::uint32_t pipeline(const How& h, bool sheer) { return 2 * (std::uint32_t(sheer) + 2 * std::uint32_t(h.moves)); }
 
 }  // namespace palladion::render::shadows::placed

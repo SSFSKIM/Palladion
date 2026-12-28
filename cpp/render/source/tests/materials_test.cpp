@@ -588,7 +588,7 @@ class Materials : public ::testing::Test {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
+    if (device->deviceClass() == gpu::DeviceClass::AppleTile && !device->facts().rays.enabled) GTEST_SKIP() << "a Mac's lit view needs rays";
   }
 
   /// The frames that `ask` says, 8 bits a channel, or why there are none.
@@ -598,7 +598,7 @@ class Materials : public ::testing::Test {
   static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
     draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = ask.steps, .frames = ask.frames, .dispatch_ns = ask.dispatch_ns,
-                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs, .often = ask.often, .sums = ask.sums}, out, refused);
+                                 .rays = ask.rays, .two_views = ask.two_views && device->deviceClass() == gpu::DeviceClass::VulkanCore, .blobs = ask.blobs, .often = ask.often, .sums = ask.sums}, out, refused);
   }
 
   static inline gpu::Device* device = nullptr;
@@ -630,6 +630,7 @@ std::pair<double, double> off(const std::vector<std::uint8_t>& a, const std::vec
 // With all the light a shader is asked where paths meet its surface too, and what it says there goes on as an engine's own surface does. The two pictures
 // are made of the same samples: they differ by a record's rounding, which now and then ends another path.
 TEST_F(Materials, AllTheLightAsksWhereARayLands) {
+  if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "all the light is traced on Vulkan alone";
   if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
   constexpr U kSums = 7;  // 512 samples a pixel
   const auto plain = [](const char* type, Values values, std::function<void(eval::test::Package&, U)> own, bool shadows = true) {
@@ -936,6 +937,7 @@ struct Steps : IPaintedSurface {
 }
 
 TEST_F(Materials, ChangingPaintSharesItsTimeWithWhatItCoversAndWhatCoversIt) {
+  if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "a Mac draws no lines in space";
   enum Case { Overlay, Enters, Between };
   for (const Case which : {Overlay, Enters, Between}) {
     SCOPED_TRACE(int(which));
@@ -1440,6 +1442,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
 
 // With all the light each ray knows the block where its own moment has it, and a place in the cut is told as one of the body whichever that is.
 TEST_F(Materials, AllTheLightAsksInTheCutOfWhatMoves) {
+  if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "all the light is traced on Vulkan alone";
   if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
   Pictures still, own, told;
   ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Inside, false), .sums = 7}, still));

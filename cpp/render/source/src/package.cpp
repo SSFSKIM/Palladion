@@ -736,8 +736,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     cuts::Faced::Frame faced = cuts_->of(std::move(d), resources, preset_->table.settings->output_height,
                                          [&](const scene::Kernel& k, std::size_t step) { return points_of(*brought.formulas, k, step); });
     if (roots_.ids_alone) faced.description = scene::without_light(scene::laid_flat(std::move(faced.description)));
-    // Metal's lit view runs no shader of a package yet: such a surface has its plain look there, and the job says so (the
-    // daemon's tell_looks). The day it does, its preset has the group and this line goes.
+    // A Mac that traces no rays has no lit view, which alone reads what a package's shaders make of surfaces: such a surface has its
+    // plain look there, and the job says so (the daemon's tell_looks).
     if (preset_->table.device_class == schema::DeviceClass::apple_tile && preset_->group(view3d::kMaterialLit).empty())
       faced.description = scene::without_materials(std::move(faced.description));
     return faced;
@@ -897,8 +897,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool painted = !scene::paint_calls(*description).empty();
   if (worn) {
     if (preset.group(view3d::kMaterialLit).empty())
-      return refuse("a surface wears a shader of the package (ShaderMaterial), which is drawn on Vulkan alone so far, and there by a registry that has "
-                    "the package's shaders (add_shaders)");
+      return refuse("a surface wears a shader of the package (ShaderMaterial), which a registry draws that has the package's shaders (add_shaders)");
     // A body that a Cutter misses wears its inside's shader nowhere.
     if (!scene::material_calls(*description->scene3).empty()) roots.lit = true;
   }
@@ -942,7 +941,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return out;
     };
   if (description->scene3 && !scene::space_calls(*description->scene3).empty() && preset.group(view3d::kSpace).empty())
-    return refuse("a shader of the package draws in space (ShaderVolume), which this engine draws on Vulkan alone so far");
+    return refuse("a shader of the package draws in space (ShaderVolume), which a registry draws that has the package's shaders (add_shaders)");
   if (painted && !outlines_) return refuse("a shape is painted by a shader of the package (ShaderPaint), which this preset does not draw");
   if (painted && !brought.shaders) return refuse("a shape is painted by a shader, and the package brought none");
   // What its shapes are read from: its own, and those of the views from other times that light it. For rays the first sample of

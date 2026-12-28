@@ -1,4 +1,3 @@
-//! targets spirv
 // How much of up to three lamps arrives at places that are no pixel's: the light of a brush mark as a whole, at the mark's own
 // place (shadows.h, engine.placed_light). Every place asks the same points of a lamp at the same moments. So two marks beside each
 // other tell no grain apart, a mark at rest keeps its light from frame to frame, and one that a shadow's edge passes goes over in
@@ -19,7 +18,7 @@ struct LightPlace {
     uint pad0, pad1;
 };
 // `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many.
-struct LightPlaces { uint3 groups; uint count; uint pad[4]; LightPlace first; };
+struct LightPlaces { uint3 groups; uint count; uint pad[4]; };  // and then each LightPlace
 static const uint kPlaceRow = 1024u;  // merge_places.slang writes by it
 
 struct Push {
@@ -31,6 +30,7 @@ struct Push {
     [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
     uint room;      // places
     uint group;     // 1 + group of three lamps; zero for the independent node, which asks all
+    uint from, pad; // of a part of a pass, where a device holds a dispatch to some milliseconds: its first group
     CastScene scene, glass;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPlaced;
@@ -38,6 +38,14 @@ struct Push {
 uint* copies() { return gPlaced.copies; }
 #endif
 static const uint kListHead = 8u, kAcross = 1024u;  // groups of csMany in a row
+// The first group of this dispatch: a Mac's are parts of a pass (rays/parts.h), in one row; all others are the whole of it.
+uint firstGroup() {
+    __target_switch {
+    case metal: return gPlaced.from;
+    default: return 0u;
+    }
+}
+LightPlace placeAt(uint i) { return ((LightPlace*)(gPlaced.places + 1))[i]; }
 static const uint kFew = 128u, kMany = 512u;  // the widest thing that the first may all miss hides a twentieth of a sun, of half as many a twelfth
 
 float3 normalOf(uint w) { return fromOctahedral(w, 16); }
@@ -96,12 +104,12 @@ uint shareOf(float2 v) { return v.x > 0.0 ? uint(saturate(v.y / v.x) * 65535.0 +
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPlaced(uint3 id : SV_DispatchThreadID) {
-    const uint i = id.x + 64u * kPlaceRow * id.y;
+    const uint i = 64u * firstGroup() + id.x + 64u * kPlaceRow * id.y;
     if (i == 0u) gPlaced.list[4] = gPlaced.room, gPlaced.list[5] = gPlaced.places->count;
     if (i >= min(gPlaced.places->count, gPlaced.room)) return;
     ShadowFrame* f = gPlaced.frame;
-    const Spot s = spotAt(f, (&gPlaced.places->first)[i]);
-    const uint skip = gPlaced.group == 0u ? 0u : (&gPlaced.places->first)[i].pad0 >> (3u * (gPlaced.group - 1u));
+    const Spot s = spotAt(f, placeAt(i));
+    const uint skip = gPlaced.group == 0u ? 0u : placeAt(i).pad0 >> (3u * (gPlaced.group - 1u));
     uint2 words = 0u;
     for (uint j = 0; j < f->lamps; ++j) {
         if ((skip & (1u << j)) != 0u) continue;
@@ -130,13 +138,13 @@ groupshared float2 groupPart[64];
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
-    const uint n = group.x + kAcross * group.y;
+    const uint n = firstGroup() + group.x + kAcross * group.y;
     const bool on = n < gPlaced.list[3];
     const uint word = on ? gPlaced.list[kListHead + n] : 0u, i = word >> 2, j = word & 3u;
     float2 part = 0.0;
     if (on) {
         ShadowFrame* f = gPlaced.frame;
-        const Spot s = spotAt(f, (&gPlaced.places->first)[i]);
+        const Spot s = spotAt(f, placeAt(i));
         for (uint k = 0; k < kMany / 64u; ++k) part += asked(f, j, s, thread + 64u * k, kMany);
     }
     groupPart[thread] = part;

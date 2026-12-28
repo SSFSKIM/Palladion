@@ -2676,7 +2676,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   // VulkanCore's fragments are counted before any is refused, in either form.
   if (pictures_only) x.modules[1] = shaders::view_see_metal(), x.modules[2] = shaders::view_cards_metal();
   else if (requested && metal) x.modules[1] = shaders::view_requested_build_metal(), x.modules[2] = shaders::view_requested_card_build_metal();
-  if (lit) x.modules[1] = metal ? shaders::view_lit_see_metal() : materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), x.modules[2] = metal ? shaders::view_lit_cards_metal() : shaders::view_lit_cards();
+  if (lit) x.modules[1] = materials ? metal ? shaders::view_lit_materials_see_metal() : shaders::view_lit_materials_see() : metal ? shaders::view_lit_see_metal() : shaders::view_lit_see(), x.modules[2] = metal ? shaders::view_lit_cards_metal() : shaders::view_lit_cards();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -2836,7 +2836,7 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
   if (r.kind(kLitClean))
     for (const float contrast : kEdgeContrasts)
       register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, TileResolve::Never, Layers::Lists, {.lit = true, .cards = cards, .materials = materials, .edges = contrast});
-  if (!materials) register_variant(r, gpu::DeviceClass::AppleTile, storage, CountLinks::Granted, tiles, Layers::Lists, {.lit = true, .cards = cards});
+  register_variant(r, gpu::DeviceClass::AppleTile, storage, CountLinks::Granted, tiles, Layers::Lists, {.lit = true, .cards = cards, .materials = materials});
   // What draws a picture without transparent things draws the opaque part of any.
   const char* kind = materials ? kWideMaterialLit : kWideLit;
   std::string error;

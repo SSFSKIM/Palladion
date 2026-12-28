@@ -32,6 +32,7 @@ constexpr U cs = gpu::kStageCompute;
 
 enum Param : U { Of = 1, CallHash, Step, Set, Divide };
 constexpr U kPerRow = 64;  // space_rays.slang's
+constexpr char kTiles[] = "tiles";
 
 struct Head {  // SpaceHead
   float eye[3];
@@ -108,6 +109,9 @@ Sizes sizes(const SizeContext& c) {
     const Bytes rows = (a.list.size() + kPerRow - 1) / kPerRow, rays = 64 * kPerRow;
     s.counts = {{"rows", rows, 1}, {"operations", operations_of(*shader.row) * rays * rows, operations_of(*shader.row) * rays},
                 {"reads", shader.row->texture_reads() * rays * rows, shader.row->texture_reads() * rays}};
+    const Bytes tiles = a.list.size();  // what a Mac cuts it by
+    s.counts.insert(s.counts.end(), {{kTiles, std::max<Bytes>(tiles, 1), 1}, {"tiles' operations", operations_of(*shader.row) * 64 * tiles, operations_of(*shader.row) * 64},
+                                     {"tiles' reads", shader.row->texture_reads() * 64 * tiles, shader.row->texture_reads() * 64}});
   } catch (const std::invalid_argument& e) {
     s.error = e.what();
   }
@@ -176,8 +180,9 @@ void record(RecordContext& c, const Impl& im) {
   if (!e) return;
   const view3d::BodyArea a = area_of(c);
   const Bytes stream = e->address(c.uses[0][0]);
+  const bool tiles = c.tmpl.cut->extent == kTiles;  // and else rows of them
   std::array<std::byte, gpu::kPushBytes> push{};
-  const Push fixed{stream, e->address(c.uses[1][view3d::BodiesPlaces]), stream + aligned(sizeof(Head) + listed(a.list.size())), U(c.chunk.begin) * kPerRow, 0};
+  const Push fixed{stream, e->address(c.uses[1][view3d::BodiesPlaces]), stream + aligned(sizeof(Head) + listed(a.list.size())), U(c.chunk.begin) * (tiles ? 1 : kPerRow), 0};
   std::memcpy(push.data(), &fixed, sizeof fixed);
   std::size_t at = sizeof fixed, texture = 0, made = 0;
   const auto put = [&](Bytes handle) {
@@ -193,7 +198,8 @@ void record(RecordContext& c, const Impl& im) {
       }
     }
   put(e->handle(c.uses[1][view3d::BodiesWhole]));
-  e->dispatch(c.pipelines[std::size_t(im.pipeline[std::size_t(place)])], push.data(), at, kPerRow, U(c.chunk.end - c.chunk.begin));
+  const U many = U(c.chunk.end - c.chunk.begin);
+  e->dispatch(c.pipelines[std::size_t(im.pipeline[std::size_t(place)])], push.data(), at, tiles ? many : kPerRow, tiles ? 1 : many);
   e->end();
 }
 
@@ -201,10 +207,9 @@ void record(RecordContext& c, const Impl& im) {
 
 void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
   if (!package || !r.kind(view3d::kSpace) || std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == S::ShaderPoint::AlongRay; })) return;
-  constexpr gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1)};
   Implementation i;
-  i.kind = view3d::kSpace, i.id = "space.rays", i.classes = {cls};
+  i.kind = view3d::kSpace, i.id = "space.rays", i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   std::vector<std::string> texels{pictures::kMapForm};
   for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
   i.forms = {view3d::kBodiesForm, "", {texels}};
@@ -221,8 +226,10 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
     f.slots = {{"space", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
     PassTemplate walk{"what a shader draws in space", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(0), Read, cs}, {SlotRef::output(), Write, cs}}, {}, {}};
     for (std::size_t k = 0; k < nodes.front().inputs[0].size(); ++k) walk.uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
-    walk.cut = CutAxis{"rows", 1, std::nullopt};
-    walk.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"operations", package::operation_price(pc.device_class)}, {"reads", package::read_price()}}};
+    // A row of tiles whose rays all go their longest way outlasts what a Mac gives a dispatch.
+    const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+    walk.cut = CutAxis{apple ? kTiles : "rows", 1, std::nullopt};
+    walk.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{apple ? "tiles' operations" : "operations", package::operation_price(pc.device_class)}, {apple ? "tiles' reads" : "reads", package::read_price()}}};
     f.passes = {std::move(walk)};
     return f;
   };
@@ -233,7 +240,9 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
     return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * view3d::kBodyTileBytes}};
   };
   std::string error;
-  if (!r.add_implementation(std::move(i), &error) || !r.prefer(view3d::kSpace, cls, {"space.rays"}, &error)) throw std::logic_error("add_space: " + error);
+  bool added = r.add_implementation(std::move(i), &error);
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) added = added && r.prefer(view3d::kSpace, cls, {"space.rays"}, &error);
+  if (!added) throw std::logic_error("add_space: " + error);
 }
 
 }  // namespace palladion::render::materials

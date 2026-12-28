@@ -24,7 +24,7 @@ enum : U { Clear, Few, Many, Say };               // passes
 enum : U { UValues, UPlaces, UShares, UList, UMore };  // a dispatch's uses; then the scenes and the copies
 
 using placed::How, placed::Push, placed::kListHead;
-static_assert(sizeof(Push) == sizeof(A) * 8 && sizeof(Push) == shaders::push::placed::gPlaced::size && sizeof(Push) <= gpu::kPushBytes);
+static_assert(sizeof(Push) == sizeof(A) * 9 && sizeof(Push) == shaders::push::placed::gPlaced::size && sizeof(Push) <= gpu::kPushBytes);
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   const auto& in = nodes[0].inputs;

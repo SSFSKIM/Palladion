@@ -409,7 +409,7 @@ void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, 
 
 void tell_looks(const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
   if (f.wears.empty() || !by_the_loop || loop_draws_materials()) return;
-  d.add(ir::code("SHADER_LOOKS_NOT_DRAWN"), f.wears + ", which this device does not run on a surface yet: it has one plain colour here");
+  d.add(ir::code("SHADER_LOOKS_NOT_DRAWN"), f.wears + ", which this device does not run on a surface, since it traces no rays: it has one plain colour here");
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).

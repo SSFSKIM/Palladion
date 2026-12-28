@@ -33,8 +33,7 @@ bool hidden(int2 p, DepthPlane dp, uint coverage) {
     return coverage == 0u;
 }
 
-[shader("fragment")]
-void fsWorn(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
+void worn(VSOut i, bool front, uint coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step->size.xy));
     if (culled(i.faces, front) || !wearsShader(lookAt(i))) return;
     const uint2 p = uint2(i.pos.xy);
@@ -45,3 +44,13 @@ void fsWorn(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
     e.next = gScene.heads[p.y * gScene.step->size.x + p.x].exchange(at + 1u);
     ((ThroughEntry*)gScene.nodes)[at] = e;
 }
+// Metal: once for each covered sample from its first atomic on (see_through.slang).
+#ifdef VIEW_GATED
+[shader("fragment")]
+void fsWornGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
+    if (sid == firstCoveredSample(coverage)) worn(i, front, coverage);
+}
+#else
+[shader("fragment")]
+void fsWorn(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) { worn(i, front, coverage); }
+#endif

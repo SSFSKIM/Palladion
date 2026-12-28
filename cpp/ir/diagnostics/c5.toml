@@ -52,8 +52,8 @@ fix = "Nothing, where what stands round it needs no colour of it. Else give the 
 
 [SHADER_LOOKS_NOT_DRAWN]
 severity = "warning"
-summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there yet, as a Mac can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the surface's own color=, or the mean of the material's colours. A film of the scene made on a render host shows the shader."
-fix = "Judge the material on a picture from a render host with an NVIDIA GPU. For a preview nearer to it, give the surface a color= beside its material."
+summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there: a Mac that traces no rays can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the surface's own color=, or the mean of the material's colours. A film of the scene made on a render host shows the shader."
+fix = "Judge the material on a picture from a render host with an NVIDIA GPU, or from a Mac whose GPU traces rays. For a preview nearer to it, give the surface a color= beside its material."
 
 [COPIES_INVALID]
 severity = "error"

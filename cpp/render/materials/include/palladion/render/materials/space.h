@@ -2,8 +2,6 @@
 // palladion.space's IAlongRay), one node for each such thing and step of the shutter. Its kernel walks along the lines of sight
 // of the tiles of 8 x 8 texels that may meet the thing, and leaves how light and cover grow on the way, whatever stands in it:
 // solids, panes, cards and the air's layers read what lies before them.
-//
-// For Vulkan alone, as the views that read it are.
 #pragma once
 #include <memory>
 
