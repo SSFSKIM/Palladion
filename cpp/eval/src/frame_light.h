@@ -140,11 +140,14 @@ struct FrameReach {
 class LightSteps {
  public:
   /// `lights`: the scene's Light nodes in node order. `all`: for what follows all the light from thing to thing: a sky gives
-  /// all of its own, and there is no fill.
+  /// all of its own, and there is no fill. The daylight that an automatic one has beside suns alone is then a sky, even all round.
   LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false) : e_(e), sent_on_(e.sent && !all) {
     for (const std::uint32_t i : lights) {
       if (never_shown(e, i)) continue;  // a light that a view leaves out: it is there for whoever reads it, and lights nothing
-      else if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
+      else if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) {
+        if (e.nodes[i].automatic) day_ = i, automatic_ = true;
+        else alone_ = false;
+      }
       else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
@@ -257,6 +260,10 @@ class LightSteps {
         else add(&Round::horizon, P::LightColor), add(&Round::ground, P::LightColor);
       }
     }
+    if (day_ && alone_ && node(*day_).visible)
+      for (std::size_t k = 0; k < 3; ++k)
+        matte.even[k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k] * node(*day_)[P::Illuminance][0], matte.horizon[k] = matte.ground[k] = matte.even[k];
+    if (day_ && alone_) glints = matte;
     given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
@@ -358,6 +365,7 @@ class LightSteps {
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all automatic fills
   bool automatic_ = false;  // one of them is
+  std::optional<std::uint32_t> day_;  // of all the light: the automatic fill, of which nothing counts but its daylight
   bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
   std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine
   std::vector<std::array<double, 3>> shining_;    // and how each does in the frame

@@ -226,6 +226,13 @@ def longer(c: np.ndarray, length: float, than: float) -> np.ndarray:
     return (c * np.exp(-((kx**2 + ky**2) * (than / (2 * math.pi)) ** 2))).astype(np.complex64)
 
 
+def breaking(c: np.ndarray, length: float, turn: float, way: float) -> np.ndarray:
+    """The waves of a tile as they draw the water together along `way`, each by the square of how far it runs along it, as `Before` in
+    water.slang has them."""
+    _, (wx, wy) = lattice(len(c), length, turn)
+    return (c * np.cos(np.arctan2(wy, wx) - way) ** 2).astype(np.complex64)
+
+
 def slope_lost(c: np.ndarray, length: float, levels: int = 10) -> np.ndarray:
     """The mean square slope that a copy halved 0, 1, 2, ... times has lost."""
     n = len(c)
@@ -260,26 +267,21 @@ def largest(c: np.ndarray, length: float, chop: float, in_step: bool = False) ->
             np.array([most(kx), most(ky), most(chop * kx * kx / k), most(chop * ky * ky / k)]))
 
 
-def figures(cs: list, lengths, chop: float, foamed: list, in_step: bool = False) -> dict:
-    """What a sea's shaders are told of its tiles, `foamed` being the waves of those that foam is found from: numbers of each tile, and
-    of each that foam is found from its longer waves."""
-    few = [small(c) for c in foamed]
+def figures(cs: list, lengths, chop: float, foamed: list, broken: list, in_step: bool = False) -> dict:
+    """What a sea's shaders are told of its tiles, `foamed` being the waves that foam is found from and `broken` the same as they
+    break (`breaking`): numbers of each tile, and of those the longer waves."""
     return dict(most=[largest(c, l, chop, in_step) for c, l in zip(cs, lengths)], lost=[slope_lost(c, l) for c, l in zip(cs, lengths)],
                 slopes=sum(slope_all(c, l) for c, l in zip(cs, lengths)), variance=sum(float((np.abs(c) ** 2).sum()) / 2 for c in cs),
-                small=few, small_lost=[slope_lost(c, l, 8) for c, l in zip(few, lengths)])
+                small=[small(c) for c in foamed], small_lost=[slope_lost(small(c), l, 8) for c, l in zip(broken, lengths)])
 
 
-def squeezed(cs: list, lengths, turns, chop: float) -> np.ndarray:
-    """How narrow the water is drawn together at some tens of thousands of places of a sea, its narrowest way: 1 at rest, 0 where
-    it folds."""
+def squeezed(cs: list, lengths, chop: float) -> np.ndarray:
+    """How much room the water takes along the way that its waves break (`breaking`) at some tens of thousands of places: 1 at rest,
+    0 where it folds."""
     rng = np.random.default_rng(1)
-    q = np.zeros((3, 60000))
-    for c, length, a in zip(cs, lengths, turns):
+    room = np.ones(60000)
+    for c, length in zip(cs, lengths):
         n = len(c)
         (kx, ky), _ = lattice(n, length)
-        k = np.maximum(np.hypot(kx, ky), 1e-9)
-        at = rng.integers(0, n * n, q.shape[1])
-        xx, yy, xy = ((-chop * np.real(np.fft.ifft2(c * m / k)) * n * n).ravel()[at] for m in (kx * kx, ky * ky, kx * ky))
-        u, v = math.cos(a), math.sin(a)
-        q += np.array([u * u * xx + v * v * yy - 2 * u * v * xy, v * v * xx + u * u * yy + 2 * u * v * xy, u * v * (xx - yy) + (u * u - v * v) * xy])
-    return 1 + .5 * (q[0] + q[1]) - np.sqrt(.25 * (q[0] - q[1]) ** 2 + q[2] ** 2)
+        room -= (chop * np.real(np.fft.ifft2(c * np.hypot(kx, ky))) * n * n).ravel()[rng.integers(0, n * n, len(room))]
+    return room
