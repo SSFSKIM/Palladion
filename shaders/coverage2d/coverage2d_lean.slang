@@ -57,7 +57,8 @@ uint4 leanAt(Row row, uint2 p) {
     return gradientAt<false, false>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, row.what() & 15u, p, false));
 }
 // Whether its points, four pixels apart, show all it has: of a gradient a place at which it bends always is seen by the third
-// differences where it is the only one in the tile; of more, up to one between two points, each has to be too slight to be seen.
+// differences, each over 12 pixels, where it is the only one in those; of more, up to one between two points, each has to be too
+// slight to be seen. (`reach`: what it changes by over half a pixel.)
 bool mayBeSoft(Row row, uint2 corner) {
     if ((g.base & COMPOSE_EXACT) != 0u) return false;
     const uint what = row.what();
@@ -80,7 +81,7 @@ bool mayBeSoft(Row row, uint2 corner) {
     const float reach = asfloat((what & 15u) == PAINT_RADIAL ? g.paints[row.more() + PLACE_REACH] : row.more());
     uint* list = g.paints + row.at();
     const float narrow = asfloat(list[LIST_NARROW]);
-    return 32.0f * reach <= narrow || (8.0f * reach <= narrow && 2.0f * reach * asfloat(list[LIST_BEND]) <= 0.00048828125f);
+    return 24.0f * reach <= narrow || (8.0f * reach <= narrow && 2.0f * reach * asfloat(list[LIST_BEND]) <= 0.00048828125f);
 }
 
 // The texel rows of an image that a tile sees: two stretches of the copy where a border of what repeats lies in the tile.
