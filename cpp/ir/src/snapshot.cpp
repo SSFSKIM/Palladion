@@ -498,7 +498,7 @@ struct Checker {
         for (const S::Vec3f* p : *s->places())
           if (!std::isfinite(p->x()) || !std::isfinite(p->y()) || !std::isfinite(p->z())) return fail(sent(".places"), "a place that is not finite");
         Within<SentValue> w;
-        w.values.assign(all / each, {});
+        w.values.assign(all / each, SentValue{std::vector<SentValue::Place>(places)});
         for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / (3 * SentValue::kNumbers)][i / SentValue::kNumbers % 3][i % SentValue::kNumbers] = s->values()->Get(flatbuffers::uoffset_t(i));
         within(sent, w, s->steps());
       }

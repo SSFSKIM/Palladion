@@ -677,6 +677,34 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
   EXPECT_EQ(kept.counts().watches, 5u);
 }
 
+// How far a camera goes counts against how far away the things are that it sees: over a wide scene one that flies half a metre a frame goes
+// evenly, and one that is suddenly ten metres on is a cut.
+TEST(SceneWatch, ACameraThatFliesFastOverAWideSceneStillCuts) {
+  using Jumps = std::vector<std::int64_t>;
+  const auto made = [](double leaps) {
+    Package s;
+    const auto eye = s.camera();
+    const auto cut = select(lt(s.b.time() * 60.0, s.b.constant(32 - .5)), s.b.constant(0), s.b.constant(leaps));
+    s.base(eye, P::Translation, expr({(s.b.time() * 30.0 + cut).id, s.b.constant(0).id, s.b.constant(60).id}));
+    for (const double x : {-20., 0., 20., 40.}) {
+      const auto n = s.mesh(0);
+      s.base(n, P::Translation, constant({x, 0, 1})), s.base(n, P::Scale, constant({8, 8, 8}));
+    }
+    s.t().root = s.frames(80);
+    s.light();
+    return build(s);
+  };
+  for (const double leaps : {0., 10.}) {
+    const auto b = made(leaps);
+    ASSERT_TRUE(b);
+    const Jumps cuts = leaps > 0 ? Jumps{32} : Jumps{};
+    const auto held = jumps(*b->container->package());
+    EXPECT_EQ(Jumps(held.begin(), held.end()), cuts);
+    EXPECT_EQ(watch_scene(*b->container, 2).jumps, cuts);                             // with the bodies
+    EXPECT_EQ(watch_scene(*b->container, 2, {}, nullptr, nullptr, true).jumps, cuts);  // and by the camera and the lights alone
+  }
+}
+
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.
 TEST(SceneWatch, AViewHasTheJumpsOfItsOwnCamera) {
   using Jumps = std::vector<std::int64_t>;
@@ -1262,7 +1290,8 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
     const auto b = build(s);
     ir::Diagnostics d;
     const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
-    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    // So few points that the same are drawn for all: one more or less, by a rounding, draws the others anew.
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1, .still = 18432}) : std::nullopt;
     EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
     return out ? out->numbers : std::vector<SentLight::Place>{};
   };
@@ -1280,6 +1309,56 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
   EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
+}
+
+// A floor under a ceiling, both grey and as good as without an end. What casts no shadow keeps no light off and still sends on what falls on it:
+// the floor under such a ceiling gets all of an even sky and what the ceiling sends back of that, c f / (1 - c f). Where the sky casts none, the ceiling
+// gets all of it from below, too: c (1 + f) / (1 - c f). A sun is as the first of the two, whichever casts none. With shadows it is dark in there.
+// What the scene doesn't light is not among it at all.
+TEST(SentLight, WhatCastsNothingIsInNoLightsWayAndSendsItsOwnOn) {
+  enum class Ceiling { Casts, Not, Unlit };
+  const auto sent = [](K kind, Ceiling ceiling, bool light) {
+    Package s;
+    const auto eye = s.camera();
+    s.base(eye, P::Translation, constant({0, 0, 9}));
+    const auto slab = [&](double low, double high) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (int a = 0; a < 3; ++a) p.push_back(a == 2 ? ((k >> a & 1) ? high : low) : (k >> a & 1) ? 5000 : -5000);
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant({.5, .5, .5})), s.base(n, P::Specular, constant({0}));
+      return n;
+    };
+    slab(-1, 0);
+    const auto above = slab(50, 51);
+    s.pkg->composition->nodes[above]->kind.AsSurface()->casts_shadows = ceiling == Ceiling::Casts;
+    if (ceiling == Ceiling::Unlit) s.pkg->composition->nodes[above]->domain = S::RadiometricDomain::DisplayReferred;
+    const auto n = s.light(0, kind);
+    light_of(s, n).casts_shadows = light;
+    s.base(n, P::Illuminance, constant({1}));
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    double all = 0;  // where nothing near is in the way: the first number and the one along the normal
+    for (std::size_t l = 0; out && l < out->lights.size(); ++l)
+      if (const auto of = out->lights[l].of; kind == K::Directional ? of == SentLight::Of::Lamp : of == SentLight::Of::Overhead || of == SentLight::Of::Horizon || of == SentLight::Of::Ground)
+        all += double(out->numbers[l][1][0] + out->numbers[l][1][3]);
+    return all;
+  };
+  const double c = .5, round = 1 / (1 - c * c);
+  EXPECT_LT(sent(K::Environment, Ceiling::Casts, true), .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Not, true), c * c * round, .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Casts, false), c * (1 + c) * round, .02);
+  EXPECT_NEAR(sent(K::Environment, Ceiling::Not, false), c * (1 + c) * round, .02);
+  EXPECT_LT(sent(K::Environment, Ceiling::Unlit, true), .02);
+  EXPECT_LT(sent(K::Directional, Ceiling::Casts, true), .01);
+  EXPECT_NEAR(sent(K::Directional, Ceiling::Not, true), c * c * round * std::numbers::inv_pi, .01);
+  EXPECT_NEAR(sent(K::Directional, Ceiling::Casts, false), c * c * round * std::numbers::inv_pi, .01);
 }
 
 // Copies that shine by their rows send that light on, each its own, as so many things that shine alike do; and as open as its row has it, so
@@ -1425,11 +1504,12 @@ TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {
   for (std::size_t c = 0; c < 3; ++c) {
     const double both = stands->numbers.at(glow)[c][0], inside = changes->numbers.at(glow)[c][0];
     skin[c] = changes->numbers.back()[c][0];
-    EXPECT_NEAR(inside + skin[c], both, .02 * both) << c;
+    EXPECT_NEAR(inside + skin[c], both, .05 * both) << c;  // each light by itself sends nowhere less than nothing
     EXPECT_GT(inside, 0) << c;
   }
   EXPECT_GT(changes->numbers.at(glow)[1][0], 2 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
-  EXPECT_NEAR(skin[0], skin[1], .05 * skin[1]) << "and the skin's is none of it";
+  // Each colour is told best where the picture shows it, so white isn't the same three numbers.
+  EXPECT_NEAR(skin[0], skin[1], .01 * changes->numbers.at(glow)[1][0]) << "and the skin's is none of it";
 }
 
 // The light inside a body is asked for as a glow of its skin is, whatever the skin wears: where something cuts the body, or what it stands

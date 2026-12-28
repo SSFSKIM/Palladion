@@ -606,7 +606,7 @@ scene::Scene3 sending(const std::array<double, 3>& origin) {
   std::uniform_real_distribution<float> one(0, 1);
   scene::Scene3 s;
   std::ranges::copy(origin, s.origin.begin());
-  auto v = std::make_unique<ir::SentValue>();
+  ir::SentValue v{std::vector<ir::SentValue::Place>(ir::kMostSentPlaces)};
   const float near = 2 * std::sqrt(64.f / ir::kMostSentPlaces);
   for (U k = 0; k < ir::kMostSentPlaces; ++k) s.sent.reaches.push_back(k + 3 >= ir::kMostSentPlaces ? 4 : near * (.8f + .4f * one(dice)));
   const double step = ir::sent_step(s.sent.reaches);
@@ -619,10 +619,10 @@ scene::Scene3 sending(const std::array<double, 3>& origin) {
     s.sent.places.push_back({float(at[0] - origin[0]), float(at[1] - origin[1]), float(at[2] - origin[2])});
     for (U c = 0; c < 3; ++c) {
       const float level = 30 * one(dice) * one(dice);
-      v->at[k][c] = {level, level * (one(dice) - .5f), level * (one(dice) - .5f), level * (one(dice) - .5f), .2f * level * one(dice)};
+      v.at[k][c] = {level, level * (one(dice) - .5f), level * (one(dice) - .5f), level * (one(dice) - .5f), .2f * level * one(dice)};
     }
   }
-  s.sent.light.values = {*v};
+  s.sent.light.values = {v};
   return s;
 }
 std::vector<std::array<float, 4>> sent_points() {  // in the world: most in the room, some about it
