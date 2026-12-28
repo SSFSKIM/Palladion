@@ -54,6 +54,22 @@ def test_a_mirror_turns_the_face_over_and_the_normal_stays_perpendicular():
     assert len(inner.node.children[0].mesh[0]) == 9
 
 
+def test_the_normal_between_corners_is_transformed_as_one_and_a_flat_sheet_is_kept():
+    sheet = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)],
+                   normals=[(0, 0, 1), (.6, 0, .8), (0, .8, .6)], uvs=UV, anisotropy=.2)
+    a, = meshes(wood(P.Copies(sheet, P.Rows(size=[(4, 1, 1), (1, 1, 0)]))))
+    assert a.IndicesLength() == 6
+    n, flat = a.NormalsAsNumpy().reshape(2, 3, 3).sum(1)
+    np.testing.assert_allclose(n / n[2], np.array([.15, .8, 2.4]) / 2.4)
+    np.testing.assert_allclose(flat / flat[2], [0, 0, 1])
+
+
+def test_a_row_turn_is_a_direction_even_when_it_is_not_unit_length():
+    rows = P.Rows(2, turn=[(0, 0, 1, 1), (0, 0, 1, -1)])
+    a, = meshes(wood(P.Copies(leaf(), rows)))
+    np.testing.assert_allclose(a.PositionsAsNumpy().reshape(-1, 3)[1::3], [(0, 1, 0), (0, -1, 0)], atol=1e-6)
+
+
 def test_a_group_and_a_choice_inside_another_set():
     sprigs = P.Copies([P.Group(leaf(), leaf()), P.Cube()], P.Rows(3, which=[0, 1, 0], place=lambda r: (r.row * 4, 0, 0)))
     s = wood(P.Copies(sprigs, P.Rows(place=[(0, 0, 0), (0, 5, 0)])))
@@ -153,6 +169,30 @@ def test_failing_to_merge_a_large_set_names_the_reason_and_the_way_out():
 def test_a_row_that_is_never_present_is_not_asked_for_its_place():
     rows = P.Rows.from_samples(1, {"place": np.zeros((2, 3, 3))}, there=[[True, False, False], [True, True, False]])
     assert len(meshes(wood(P.Copies(leaf(), rows)))) == 2
+
+
+def test_a_thousand_distinct_materials_count_towards_the_limit():
+    rows = P.Rows(1000, size=1, grain=lambda r: .1 + r.row / 1000)
+    s = wood(P.Copies(lambda r: leaf(material=marble(grain=r.grain)), rows))
+    with pytest.raises(DiagnosticError, match="material.*limit"):
+        s.to_wire()
+
+
+def test_a_leaf_on_a_surface_stretches_with_the_whole_even_when_written_out(pld_ir, tmp_path):  # noqa: F811
+    from palladion.animation.tests.golden import Evaluated
+
+    ball = P.Cube(2)
+    rows = P.Rows.on(ball, at=[(.25, 0, 1)], up=P.OUT, along=P.RIGHT, dull=[.2])
+    leafs = P.Copies(lambda r: leaf(roughness=r.dull, key="blade"), rows)
+    trees = P.Copies(P.Group(ball, leafs), P.Rows(size=[1, 2])).stretch(8, 0, about_point=P.ORIGIN)
+    s = P.Scene(fps=4)
+    s.add(trees)
+    s.play(trees.animate.shift(2 * P.UP), run_time=1, rate_func=P.linear)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for i in range(4):
+        m = np.array([float.fromhex(x) for x in ev.node("blade", i)["world"]]).reshape(4, 4).T
+        np.testing.assert_allclose(m[:3, :3], np.diag([8, 1, 1]), atol=1e-6)
+        np.testing.assert_allclose(m[:3, 3], [2, .5 * i, 1], atol=1e-6)
 
 
 def test_the_engine_builds_both_kinds(pld_ir, tmp_path):  # noqa: F811

@@ -6,16 +6,16 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import LINEAR, PLACING, Copies, Group, ImagePaint, Surface, Tracker
+from palladion.core import LINEAR, PLACING, Copies, Group, ImagePaint, Surface, Tracker, meshes
 from palladion.core.lighting import preorder
-from palladion.core.nodes import SurfaceMark
+from palladion.core.nodes import LEANING, SurfaceMark
 from palladion.core.properties import linear_part
 from palladion.core.tables import NUMBER, ROW
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout.ink import _Over
 from palladion.rows import _told
 
-from .copies import _both, _is, _there
+from .copies import _both, _is, _linear, _there
 
 _MOST_NODES = 4096  # written out, not counting the outer copies
 _MOST_BYTES = 256 << 20  # of new meshes, before the wire and package are made
@@ -81,7 +81,7 @@ class _Rows(_Over):
         return super().value(e, frame)
 
     def array(self, values):
-        return np.stack([np.broadcast_to(self.value(X.lift(v), None), self.table.rows) for v in values], axis=1)
+        return np.stack([np.broadcast_to(self.value(v, None) if isinstance(v, X.Expr) else v, self.table.rows) for v in values], axis=1)
 
     def of(self, name, default):
         if (key := self.by[name]) is None:
@@ -96,20 +96,16 @@ class _Rows(_Over):
     def matrices(self, n):
         """The frame's rowsPlace, including its choice and what is absent (rows.slang)."""
         place = self.of("place", (0., 0., 0.))
-        x, y, z, w = self.of("turn", (0., 0., 0., 1.)).T
+        turn = self.of("turn", (0., 0., 0., 1.))
         size = self.of("size", (1.,))
         shown = self.of("shown", (1.,))[:, 0]
         which = np.floor(self.of("which", (0.,))[:, 0] + .5)
         m = np.zeros((self.table.rows, 4, 4))
-        m[:, :3, :3] = np.array([
-            [1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w)],
-            [2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w)],
-            [2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y)],
-        ]).transpose(2, 0, 1) * size[:, None, :]
+        m[:, :3, :3] = _linear(turn, size)
         m[:, :3, 3], m[:, 3, 3] = place, 1.
         if n.lies_on:  # its rows already include what holds it, up to the next Copies
             m = np.linalg.inv(_in(n.parent, self.outer)) @ m
-        there = np.isfinite(m).all((1, 2)) & np.isfinite(shown) & (shown != 0) & (size != 0).all(1)
+        there = np.isfinite(m).all((1, 2)) & np.isfinite(shown) & (shown != 0) & (size != 0).any(1)
         return m, np.where(there, which, -1)
 
 
@@ -118,7 +114,7 @@ def _own(n, table):
     return [name for name, es in n.authored_exprs() if any(e.op == X.Op.Column and e.owner.table is table for e in X.leaves(*es))]
 
 
-def _plan(n, outer, parts):
+def _plan(n, outer, parts, room):
     rows = _Rows(n, outer)
     m, which = rows.matrices(n)
     out = []
@@ -134,20 +130,43 @@ def _plan(n, outer, parts):
                 raise _Apart(f"the material on {node.type_name} has its own space")
             if node.color_by is not None and node.color_by.value != "vertex":
                 raise _Apart(f"{node.type_name} is coloured by where it is")
-            tint = None
+            _tangents(node)
+            room -= _bytes(node, len(at), own)
+            if room < 0:
+                _refuse(n, f"the inner meshes together would take more than {_MOST_BYTES >> 20} MiB",
+                        "Use fewer rows, give round things fewer sides with resolution=, or split the work into separate scenes.")
+            out_at, tint = at, None
             if own:
                 if own != ["base_color"] or node.clips("base_color") or node.color_by is not None:
                     raise _Apart(f"each row gives {node.type_name} its own {own[-1]}")
                 tint = rows.array(node.base("base_color"))[at]
+                known = np.isfinite(tint).all(1)
+                if not known.all():
+                    out_at, tint = at[known], tint[known]
             # Leave every transform in place, including what another object reads of it. Put the row into the surface's space.
             local = _in(node, n)
-            out.append((node, np.linalg.inv(local) @ m[at] @ local, tint))
-    return out
+            out.append((node, out_at, local, np.linalg.inv(local), tint))
+    return room, m, out
 
 
-def _unit(a):
-    lengths = np.linalg.norm(a, axis=2, keepdims=True)
-    return a / np.where(lengths > 0, lengths, 1.)
+def _tangents(node):
+    """As in the wire writer, before a stretch changes the angles at the corners."""
+    if node.tangents is not None:
+        return
+    by = next((m.uv_set for m in node.maps if m.kind in LEANING), None)
+    if by is None and (node.stored("anisotropy") is not None or node.clips("anisotropy")):
+        by = 0
+    skin = (node.uvs, node.uvs2, None, node.values, node.colors)
+    if by is not None and skin[by] is not None:
+        made = meshes.with_tangents(node.mesh, skin, by)
+        node.mesh = made[:3]
+        node.uvs, node.uvs2, node.tangents, node.values, node.colors = made[3:]
+
+
+def _directions(a):
+    # One factor per copy, not per corner: the frame mixes directions *before* it makes them unit length.
+    longest = np.linalg.norm(a, axis=2, keepdims=True).max(axis=1, keepdims=True)
+    return a / np.where(longest > 0, longest, 1.)
 
 
 def _join(node, m, tint):
@@ -168,7 +187,11 @@ def _join(node, m, tint):
     indices = faces.reshape(1, -1, 3) + np.arange(count, dtype=np.uint32)[:, None, None] * len(p)
     indices[turned] = indices[turned, :, ::-1]
     if normals.size:
-        normals = _unit(normals.reshape(-1, 3) @ np.linalg.inv(a)).reshape(-1)
+        # The inverse transpose up to scale. As in places.slang, a flattened sheet still has a normal.
+        x, y, z = a.transpose(2, 0, 1)
+        back = np.stack([np.cross(y, z), np.cross(z, x), np.cross(x, y)], axis=1)
+        back[turned] *= -1
+        normals = _directions(normals.reshape(-1, 3) @ back).reshape(-1)
     node.mesh = q.reshape(-1), indices.reshape(-1), normals
     node.rounder, node.closed_box = None, ()
     for name in ("uvs", "uvs2", "values"):
@@ -177,7 +200,7 @@ def _join(node, m, tint):
     if node.tangents is not None:
         way = node.tangents.reshape(-1, 4)
         t = np.empty((count, len(p), 4))
-        t[:, :, :3] = _unit(way[:, :3] @ a.transpose(0, 2, 1))
+        t[:, :, :3] = _directions(way[:, :3] @ a.transpose(0, 2, 1))
         t[:, :, 3] = np.where(turned, -1., 1.)[:, None] * way[:, 3]
         node.tangents = t.reshape(-1)
     if node.colors is not None:
@@ -192,16 +215,16 @@ def _join(node, m, tint):
             data.flags.writeable = False  # also shared by an enclosing set that must be written out
 
 
-def _bytes(node, m, tint):
+def _bytes(node, count, tint):
     arrays = (*node.mesh, node.uvs, node.uvs2, node.values, node.tangents, node.colors)
-    return len(m) * (sum(a.nbytes for a in arrays if a is not None) + (node.mesh[0].nbytes if tint is not None and node.colors is None else 0))
+    return count * (sum(a.nbytes for a in arrays if a is not None) + (node.mesh[0].nbytes if tint and node.colors is None else 0))
 
 
-def _bind(node, table, row, shaders):
+def _bind(node, table, read, shaders):
     """Name the row on every read of this table. A read of an enclosing row stays as it is."""
     def stated(e):
         if e.op == X.Op.Column and (r := e.owner).table is table:
-            return _told(table, r.column, r.component, row)
+            return read(r.column, r.component)
 
     for name in _own(node, table):
         if node.clips(name):
@@ -214,17 +237,23 @@ def _bind(node, table, row, shaders):
             if any(_own(v, table) for v in shader.children):
                 bound = shader.copy(keep_clip=lambda _: True)
                 for v in bound.children:
-                    _bind(v, table, row, shaders)
+                    _bind(v, table, read, shaders)
             shaders[shader] = bound
         node.shader = shaders[shader]
 
 
-def _separate(n, parts, why):
+def _separate(n, outer, parts, why):
     """The inner rows as ordinary groups. They all share the outer table, and like surfaces share one mesh."""
     t = n.table
-    cost = sum(len(family) + 1 for family in parts) * t.rows
+    shaders = {s.shader for family in parts for s in family if isinstance(s, Surface) and s.shader is not None}
+    bound = sum(len(preorder(shader)) for shader in shaders if any(_own(v, t) for v in shader.children))
+    per_row = sum(len(family) + 1 for family in parts) + bound
+    present = range(t.rows)
+    if t.samples and all(s.rows is not None for s in t.samples):
+        present = np.unique(np.concatenate([s.rows for s in t.samples]))
+    cost = per_row * len(present)
     if cost > _MOST_NODES:
-        _refuse(n, f"{why}, so {t.rows} rows would need {cost} separate nodes (limit {_MOST_NODES})",
+        _refuse(n, f"{why}, so {len(present)} rows would need {cost} separate nodes (limit {_MOST_NODES})",
                 "Use fixed rows with color= rather than a material or finish per row, or put all places in one table.")
     for c in t.columns:
         if c.formula and any(e.op == X.Op.Column and e.owner.table is not t for e in X.leaves(*c.formula)):
@@ -233,20 +262,32 @@ def _separate(n, parts, why):
     for thing in things:
         thing.parent = None
     columns = {c.name: (i, c.width) for i, c in enumerate(t.columns)}
-    present = [(k, there) for k in range(t.rows) if (there := _there(t, k)) is not None]
-    for row, shown in present:
-        def read(word, row=row):
-            column, width = columns[n.by[word]]
-            return tuple(_told(t, column, j, row) for j in range(width))
 
-        shaders = {}
+    def relative(e):
+        if e.op == X.Op.Read and (r := e.owner).channel == "world" and not r.captured and r.frame is None:
+            up = r.node
+            while up is not None and up is not outer:
+                up = up.parent
+            if up is outer:
+                return r.node.read_world(r.component, frame=outer)
+
+    for row in present:
+        def cell(column, j, row=int(row)):
+            value = _told(t, column, j, row)
+            return X.replace_leaves([value], relative)[0] if isinstance(value, X.Expr) else value
+
+        def read(word, cell=cell):
+            column, width = columns[n.by[word]]
+            return tuple(cell(column, j) for j in range(width))
+
+        shown, shaders = _there(t, row), {}
         if n.by["shown"]:
             shown = _both(shown, _is(read("shown")[0], 0, False))
         for k, thing in enumerate(things):
             here = _both(shown, _is(read("which")[0], k)) if n.by["which"] else shown
-            child = thing if row == present[-1][0] else thing.copy(keep_clip=lambda _: True)
+            child = thing if row == present[-1] else thing.copy(keep_clip=lambda _: True)
             for node, _ in preorder(child):
-                _bind(node, t, row, shaders)
+                _bind(node, t, cell, shaders)
             group = Group(child, type_name="Copy")
             group.site = n.site
             if n.by["place"]:
@@ -283,16 +324,12 @@ def assemble(root):
                     _refuse(node, f"{node.type_name} is not a fixed mesh")
         try:
             with np.errstate(all="ignore"):
-                plan = _plan(n, outer, parts)
+                room, matrices, plan = _plan(n, outer, parts, room)
         except (_Apart, np.linalg.LinAlgError, RecursionError, NotImplementedError) as why:
-            _separate(n, parts, str(why))
+            _separate(n, outer, parts, str(why))
         else:
-            room -= sum(_bytes(*p) for p in plan)
-            if room < 0:
-                _refuse(n, f"the inner meshes together would take more than {_MOST_BYTES >> 20} MiB",
-                        "Use fewer rows, give round things fewer sides with resolution=, or split the work into separate scenes.")
             if n.lies_on:
                 n.replace_stated_properties({k: v for k, v in n.stated_properties().items() if k not in PLACING})
-            for p in plan:
-                _join(*p)
+            for node, at, local, back, tint in plan:
+                _join(node, back @ matrices[at] @ local, tint)
         n.table = None

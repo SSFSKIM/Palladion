@@ -1464,17 +1464,19 @@ def _undo(node) -> None:
         if c.prop.name in PLACING:
             node.drop_clip(c)
     node.replace_stated_properties({k: v for k, v in node.stated_properties().items() if k not in PLACING})
-    up = node.parent
-    while up is not None and not any(up.clips(p) or p in up.stated_properties() for p in PLACING):
+    frame = up = node.parent
+    while frame is not None and not isinstance(frame, Copies):
+        frame = frame.parent
+    while up is not frame and not any(up.clips(p) or p in up.stated_properties() for p in PLACING):
         up = up.parent
-    if up is None:
+    if up is frame:
         return
-    A = world_linear(up)
+    A = world_linear(up, frame=frame)
     there = abs(_dot(_cross(A[:, 0], A[:, 1]), A[:, 2])) > 0  # what is pressed flat is not undone: the copies are then as small as nothing
     back = inverse(np.array([[X.where(there, A[i, j], float(i == j)) for j in range(3)] for i in range(3)], dtype=object))
     node.rotation, node.angle, node.skew, size = standing(back)
     node.scale = tuple(X.where(there, v, 0.0) for v in size)
-    node.translation = tuple(mul(-1.0, _dot(r, [up.read_world(12 + k) for k in range(3)])) for r in back)
+    node.translation = tuple(mul(-1.0, _dot(r, [up.read_world(12 + k, frame=frame) for k in range(3)])) for r in back)
 
 
 def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:

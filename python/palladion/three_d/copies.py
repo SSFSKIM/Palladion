@@ -123,6 +123,14 @@ def _both(a, b):
     return b if a is True else a if b is True else False if a is False or b is False else a * b
 
 
+def _linear(turn, size):
+    """The linear map of each row. A turn's length makes no difference."""
+    x, y, z, w = (turn / np.linalg.norm(turn, axis=1, keepdims=True)).T
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]).transpose(2, 0, 1) * size[:, None, :]
+
+
 def _there(table, k: int):
     """Whether row `k` is there: always, at times, by the last sample before each moment (package.fbs, TableSamples), or, None, never."""
     seen = [there for s in table.samples for there in [s.rows is None or bool(np.isin(k, s.rows))] * s.count] or [True]
@@ -301,10 +309,7 @@ class Copies(Owner):
         if len(self._submobjects) > 1:
             shown = shown & (np.floor(of("which", (0.0,))[:, 0] + 0.5) == [m is member for m in self._submobjects].index(True))
         place, turn, size = place[shown], turn[shown], np.broadcast_to(size[shown], (int(shown.sum()), 3))
-        x, y, z, w = (turn / np.linalg.norm(turn, axis=1, keepdims=True)).T
-        M = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]).transpose(2, 0, 1) * size[:, None, :]
+        M = _linear(turn, size)
         out = []
         for a, off in groups:
             if any(o is not None for o in off) or np.asarray(a).dtype == object:
