@@ -378,6 +378,7 @@ TEST(Lights, WhatComesStraightOfAGlowIsApartFromWhatIsSentOn) {
     s.base(floor, P::Scale, constant({4, 4, 1}));
     s.base(panel, P::Translation, constant({0, 0, 1})), s.base(panel, P::Scale, constant({3, 3, 1}));
     for (const auto n : {floor, panel}) s.base(n, P::BaseColor, constant({.8, .8, .8})), s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    s.pkg->composition->nodes[panel]->domain = S::RadiometricDomain::SceneReferred;
     s.base(panel, P::Emission, constant({1, 1, 1}));
     const auto time = s.frames(4);
     s.t().root = time;

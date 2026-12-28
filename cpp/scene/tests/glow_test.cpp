@@ -155,7 +155,7 @@ TEST(GlowBodies, MoreCopiesThanCellsShareThem) {
 
 TEST(GlowBodies, WhatFlashesBetweenTheMomentsThatAreLookedAtIsOne) {
   Stage s;
-  const U n = s.shining(0), still = s.shining(0, {30, 0, 0});
+  const U n = s.mesh(0), still = s.shining(0, {30, 0, 0});
   const auto now = s.b.time(), on = select(lt(now, s.b.constant(1.9 / 60)), s.b.constant(0), select(lt(now, s.b.constant(2.9 / 60)), s.b.constant(5), s.b.constant(0)));
   s.base(n, P::Emission, expr({on.id, on.id, on.id}));
   const Made m(s);
