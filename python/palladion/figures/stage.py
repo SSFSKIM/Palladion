@@ -163,6 +163,7 @@ class _Looking:
 
 
 _LIDS = ("gaze", "down")
+LOOKS_OFF = .25  # how long after a hand sets out for its own ear with what is looked at the eyes are ahead again
 LOOKS_AT_OTHERS = 8  # how many times a second it is looked where others are who act in the same play
 _OTHERS: list = [None]  # the second of a play that all but one figure are asked about (`Figure._others_as_at`): that one, when its act is played, and the second of the play
 _TEARS = ("face", ("number", "tearsLeft")), ("face", ("number", "tearsRight"))
@@ -769,6 +770,7 @@ class Figure(Hands, Posable, SpaceHandle):
         starts = [(float(t), much) for t, says in plain.items() if (much := says.pop(("gaze", "startled"), 0.0))]
         greets = self._greets(plain, seen, starts, start, when)
         blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in starts if much > .1))
+        seen = self._looks_off(seen, plain, takes, start, begins or {}, when)
         felt = F.feels(plain, begins or {}, start, within=within, overlap=overlap, push=push)
         seen = [(t, (g, head, b and not any(0 <= t - at < .8 for at, _ in starts), body)) for t, (g, head, b, body) in seen]  # its lids have just been down
         stops, has = [t for t, _, _ in takes], self._in_hands(start, when)
@@ -846,6 +848,29 @@ class Figure(Hands, Posable, SpaceHandle):
             now_.add(one)
             if t > 0 and self._can_greet() and not any(abs(t - at) < 1.2 for at, much in starts if much > .1) and not any(-.3 < u - t < 1.0 for u in said) and not dark(t):
                 out.append((float(t), MEETS))
+        return out
+
+    def _looks_off(self, seen, plain, takes, start, begins, when) -> list:
+        """The looks of an act, `[(second, (goal, ...))]`, and one ahead as a hand sets out to bring what is looked at to a place where its own eyes don't see it, an ear, the nape: nobody turns after that, and one's head is still before it comes."""
+        F, has, out = self.plain, self._in_hands(start, when), list(seen)
+        if not F.sees or "mouth" not in F.own_places:
+            return out
+        with at_one_line():
+            S = F._at_rest
+            unseen = lambda place: float(F._in_sight(Goal(place), S, {})[0]) < .5  # noqa: E731
+            of = lambda g: holding.held(g.at.of) if g is not None and isinstance(g.at, Follows) and hasattr(g.at.of, "get_center") else None  # noqa: E731
+            now_at = next((w[1][1] for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] == "eyes" and v > .5), None)
+            for t, says in sorted(plain.items()):
+                for (hand, w), v in says.items():
+                    if not (t > 0 and v and hand in self._controls.hands and isinstance(w, tuple) and w[0] == "on" and isinstance(w[1], Goal) and isinstance(w[1].at, str) and w[1].at in F.own_places and unseen(w[1].at)):
+                        continue
+                    thing = next((None if what is None else holding.holding(what.of) for u, h, what in sorted(takes, key=lambda e: -e[0]) if h == hand and u <= t), has.get(hand))
+                    leaves = min((begins[k] for k in begins if (k[0] if isinstance(k, tuple) else k) == t and (not isinstance(k, tuple) or k[1] in (hand, (hand, w)))), default=t - .7)
+                    before = max((s for s, _ in out if s <= t), default=None)
+                    at = now_at if before is None else next(g for s, (g, *_) in out if s == before)
+                    if thing is None or of(at) is not thing or before is not None and before > leaves:
+                        continue
+                    out = sorted([*out, (max(leaves + LOOKS_OFF, (before or 0.0) + .1), (None, .45, True, .45))], key=lambda e: e[0])
         return out
 
     def _can_greet(self) -> bool:
@@ -3301,10 +3326,12 @@ class _Clears:
         """And the arms behind them."""
         figure, plain, moved = self.figure, self.plain, False
         for hand in self.hands_:
-            those, tried = [box for m, box in self._elsewhere(hand) if id(m) not in self._rests_on(hand)], set()
-            for _ in range(6 if those else 0):
-                shoulder, elbow, wrist, _, over = self._looks(hand)
-                deep = clear.arm_in(shoulder, elbow, wrist, those, self.thick)
+            rests, tried = self._rests_on(hand), set()
+            about = [(m, box) for m, box in self._elsewhere(hand) if id(m) not in rests]
+            for _ in range(6 if about else 0):
+                shoulder, elbow, wrist, tip, over = self._looks(hand)
+                bars = self._held_bars(about, wrist, tip)
+                deep = np.max([clear.arm_in(shoulder, elbow, wrist, [box], self.thick) * ~bars.get(id(box), np.zeros(1, bool)) for _, box in about], 0)
                 runs = [k for i, j in clear.stretches(deep > clear.GIVES * self.hand) if (k := i + int(deep[i:j + 1].argmax())) not in tried]
                 if not runs:
                     break
@@ -3313,7 +3340,7 @@ class _Clears:
                 u = min((u for u in plain if u > 0 and abs(self.late(hand, u) - at) < .2), key=lambda u: abs(self.late(hand, u) - at), default=round(max(at, .01), 4))
                 if figure._elbow_told(hand, u, plain, self.start):
                     continue
-                by, goes, _ = clear.goes_round(shoulder[k], elbow[k], wrist[k], [clear.still(box, k) for box in those], self.thick, self.hand, np.array((0.0, 0.0, 1.0)), over[k])
+                by, goes, _ = clear.goes_round(shoulder[k], elbow[k], wrist[k], [clear.still(box, k) for _, box in about if id(box) not in bars or not bars[id(box)][k]], self.thick, self.hand, np.array((0.0, 0.0, 1.0)), over[k])
                 if abs(by) < .05:
                     continue
                 plain[u] = {**plain.get(u, {}), **figure._elbow_out(hand, self.foreseen.then(self.late(hand, u), self.lies)[1], goes - shoulder[k])}
@@ -3321,6 +3348,13 @@ class _Clears:
                 self.seen, moved = {}, True
         if moved:
             figure._elbows_home(plain, self.start)
+
+    def _held_bars(self, about, wrist, tip) -> dict:
+        """When a hand is at a bar, a handle, a rail, a rope, by the boxes that are of it: the arm behind it is near that too, as it has to be, and doesn't go out for it."""
+        thin, at = [(id(m), box) for m, box in about if np.sort(np.atleast_2d(box[2])[0])[1] < .5 * self.hand], {}
+        for m, box in thin:
+            at[m] = at.get(m, False) | (np.max([clear.depth(wrist + s * (tip - wrist), box, self.thick)[0] for s in (0.0, .5, 1.0, 1.5)], 0) > 0)
+        return {id(box): at[m] for m, box in thin}
 
     def _rests_on(self, hand: str) -> set:
         """The members of what the elbow of a hand rests on at some time of the act, which finds its own way over that (`leaning`)."""

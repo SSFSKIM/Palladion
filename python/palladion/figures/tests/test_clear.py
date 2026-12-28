@@ -178,3 +178,22 @@ def test_a_hand_that_its_body_brings_into_something_hangs_again_after_that(file,
         last.append(spots(rows, girl, R))
     assert np.linalg.norm(last[0][-1] - last[1][-1]) < .02 and np.linalg.norm(last[0] - last[1], axis=1).max() > .02
     assert _through(rows, girl, "right", np.array(board.get_center()), (1.0, .5, .04)) < .012
+
+
+def test_an_arm_doesnt_go_out_for_the_bar_that_its_hand_is_on(file):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    rail, board = P.Cylinder(radius=.02, height=.5, direction=(1, 0, 0)).move_to((-.2, -.35, 1.0)), P.Box(.6, .3, .03).move_to((-.2, -.35, .9))
+    s.add(girl, rail, board)
+    clears = []
+    was = stage._Clears.elbows
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(stage._Clears, "elbows", lambda self: clears.append(self) or was(self))
+        s.play(P.Act(girl, {1.0: {R: {"at": (-.2, -.33, 1.0)}}, 2.0: {R: {"at": "right side"}}}))
+    c = clears[-1]
+    _, _, wrist, tip, _ = c._looks(R)
+    held = c._held_bars(c.about, wrist, tip)
+    thin = lambda box: np.sort(box[2])[1] < .03  # noqa: E731
+    bar, = [box for _, box in c.about if thin(box)]
+    at = lambda t: held[id(bar)][c._row(t)]  # noqa: E731
+    assert at(1.1) and not at(0.0) and not at(2.4)
+    assert len(c.about) > 1 and all(id(box) not in held for _, box in c.about if not thin(box))
