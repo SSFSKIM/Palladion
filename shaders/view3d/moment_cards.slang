@@ -91,7 +91,7 @@ struct Cards {
     LightPlaces* pixelPlaces;
     uint4* pixelLight;
     // Whether what a card shows at a place of its picture may change within the shutter, as the light on it does.
-    bool turns(uint k) { return sheets != 0u && ((SweptSheet*)sheets)[k].lit(); }
+    bool turns(uint k) { return sheets != 0u && ((SweptSheet*)sheets)[k].turns(); }
     uint stride() { return words > 1u ? words + 1u : words; }
 };
 static const uint kRankBits = 11u, kRankMask = (1u << kRankBits) - 1u;
@@ -319,15 +319,16 @@ struct CardsLit {
     }
 };
 #ifdef LIT_CARDS
-// The light on a sheet at a pixel and a moment of the shutter: between two moments, each as the pixel asked for itself, or between the
-// corners of its tile. A pixel that shows the sheet between two moments and at neither of them has the corners' too.
-PaperLight sheetLight(Cards* cards, SweptSheet s, uint2 pixel, float t) {
+// The light on a card's sheet at a pixel and a moment of the shutter: between two moments, or the one that it was asked at, each as the
+// pixel asked for itself, or between the corners of its tile. A pixel that shows the sheet between two moments and at neither of them has the corners' too.
+PaperLight sheetLight(Cards* cards, SweptSheet s, MomentCard* card, uint2 of, float t) {
+    const uint2 pixel = s.turns() ? of : s.once(MomentPlace(card, t).at(float2(of)));
     const uint2 tile = pixel / kSheetTile;
     PaperLight sum = PaperLight();
     if (!s.within(tile)) return sum;
     const float at = clamp(t * float(kSheetMoments) - 0.5, 0.0, float(kSheetMoments - 1u));
-    const uint before = min(uint(at), kSheetMoments - 2u);
-    const float f = at - float(before);
+    const uint before = s.turns() ? min(uint(at), kSheetMoments - 2u) : 0u;
+    const float f = s.turns() ? at - float(before) : 0.0;
     const float2 u = (float2(pixel % kSheetTile) + 0.5) / float(kSheetTile);
     [loop] for (uint k = 0; k < 2u; ++k) {
         const float share = k == 0u ? 1.0 - f : f;
@@ -386,7 +387,7 @@ struct CardReader {
     // What that shows in the light of the moment: a card that isn't in the scene's shows itself.
     CardShown shows(Cards* cards, uint2 pixel, float t, float4 paper) {
 #ifdef LIT_CARDS
-        if (sheet.lit() && any(paper > 0.0)) return sheetShown(sheetLight(cards, sheet, pixel, t), paper);
+        if (sheet.lit() && any(paper > 0.0)) return sheetShown(sheetLight(cards, sheet, card, pixel, t), paper);
 #endif
         return CardShown(paper);
     }

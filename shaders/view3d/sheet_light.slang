@@ -55,7 +55,7 @@ void csPaper(uint3 id : SV_DispatchThreadID) {
         g.to[i] = 0u;
         return;
     }
-    const uint moment = min(sheetMoment(p.whose), kSheetMoments - 1u);
+    const uint of = sheetMoment(p.whose), moment = of < kSheetMoments ? of : kSheetMoments / 2u;
     const float4 eye = g.frame->eye[moment];
     const float3 normal = fromOctahedral(p.normal, 16), toEye = eye.w != 0.0 ? normalize(eye.xyz - p.at) : -eye.xyz;
     PlaceArrives arriving;

@@ -1174,7 +1174,7 @@ TEST_F(LinesOnTheGpu, BehindACardInTheLight) {
     std::printf("lit cards before lines of the ground's colour, %u steps: %.0f codes at most, %.3f in the mean; the cards are %.2f of the picture\n", steps, most, sum / double(with.size()), cards / double(with.size()));
     EXPECT_GT(cards / double(with.size()), .2);
     EXPECT_LE(sum / double(with.size()), .2);
-    EXPECT_LE(most, 6);
+    EXPECT_LE(most, 10);  // at the edge of a card that goes by: a line's light is one for each quarter of the shutter
   }
 }
 /// A card in the light is read as a picture in a frame with lines too, sharp or blurred: it has the shadow that falls on it.

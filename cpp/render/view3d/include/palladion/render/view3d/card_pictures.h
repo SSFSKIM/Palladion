@@ -85,7 +85,8 @@ struct CardPictures {
   // have the same numbers.
   struct Swept {
     std::uint32_t places = 0, tiles = 0, corner = 0, size = 0;
-    std::uint32_t first = 0, table = 0, pad[2]{};
+    std::uint32_t first = 0, table = 0, moments = 0, pad = 0;  // kMoments, or 1 where the light on it is the same all along
+    float back[3][4]{};
     std::uint32_t across() const { return size & 0xffff; }
     std::uint32_t down() const { return size >> 16; }
   };
@@ -94,6 +95,7 @@ struct CardPictures {
   };
   std::vector<Swept> swept;                 // one for each of `cards`, in the place of `sheets`
   std::vector<Then> thens;
+  std::array<std::array<float, 4>, kMoments> eyes{};  // as Then has them
   bool lit() const { return !sheets.empty() || !swept.empty(); }
   std::uint32_t sheet_places = 0, sheet_tiles = 0;  // of them all
   std::vector<Card> cards;
