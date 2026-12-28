@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <functional>
+#include <limits>
 #include <optional>
 #include <random>
 
@@ -9,6 +11,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/fields.h"
 #include "palladion/eval/time.h"
+#include "palladion/reference/picture.h"
 #include "sparing.h"
 
 namespace palladion::reference::scene {
@@ -24,11 +27,16 @@ struct Grid1or2 {
   flatbuffers::DetachedBuffer data, field;
   std::shared_ptr<const eval::GridField> grid;
 
-  Grid1or2(std::vector<eval::GridField::Axis> a, std::uint32_t w, S::ColumnKind k, std::mt19937& random) : axes(std::move(a)), width(w), kind(k) {
+  static std::vector<double> some(const std::vector<eval::GridField::Axis>& axes, std::uint32_t width, S::ColumnKind kind, std::mt19937& random) {
     std::size_t many = width;
     for (const auto& x : axes) many *= x.count;
     std::uniform_real_distribution<double> any(kind == S::ColumnKind::Light ? .1 : -2, 3);
-    for (std::size_t i = 0; i < many; ++i) numbers.push_back(any(random));
+    std::vector<double> out;
+    for (std::size_t i = 0; i < many; ++i) out.push_back(any(random));
+    return out;
+  }
+  Grid1or2(std::vector<eval::GridField::Axis> a, std::uint32_t w, S::ColumnKind k, std::mt19937& random) : Grid1or2(a, some(a, w, k, random), w, k) {}
+  Grid1or2(std::vector<eval::GridField::Axis> a, std::vector<double> n, std::uint32_t w = 1, S::ColumnKind k = S::ColumnKind::Number) : axes(std::move(a)), width(w), kind(k), numbers(std::move(n)) {
     S::ColumnDataT d;
     d.doubles = numbers;
     S::SampledFieldT f;
@@ -274,24 +282,141 @@ TEST(ExactFormulas, SlopesGoAlongTimeAsTheValuesDo) {
   }
 }
 
-/// The curve through samples at whole places, by the page's own words: a cubic with the samples' values and slopes at both ends. `v`
-/// gives the sample at a whole place, `count` samples are held at their ends, 0: they go on.
+/// A sample's slope by the page's own words: `v` gives a sample at a whole place, or nothing where there is none.
+double slope_by_the_page(double k, const std::function<std::optional<double>(double)>& v) {
+  const auto step = [&](double from) -> std::optional<double> {
+    const auto a = v(from), b = v(from + 1);
+    return a && b ? std::optional(*b - *a) : std::nullopt;
+  };
+  const auto b1 = step(k - 1), b2 = step(k - 2), a1 = step(k), a2 = step(k + 1);
+  if (!b1 && !a1) return 0;
+  if (!b1 || !a1) return b1 ? *b1 : *a1;
+  double left = std::fabs(*b1), right = std::fabs(*a1);
+  if (b2 && *b2 * *a1 < 0) left = std::max(left, std::fabs(*b2));
+  if (a2 && *a2 * *b1 < 0) right = std::max(right, std::fabs(*a2));
+  const double most = 3 * std::min(left, right), mean = (*b1 + *a1) / 2;
+  return mean > most ? most : mean < -most ? -most : mean;
+}
+/// The cubic between two samples with these values and slopes.
+double cubic(double t, double a, double m, double b, double n) { return (1 + 2 * t) * (1 - t) * (1 - t) * a + t * (1 - t) * (1 - t) * m + t * t * (3 - 2 * t) * b + t * t * (t - 1) * n; }
+/// The curve through samples at whole places. `v` gives the sample at a whole place, `count` samples are held at their ends, 0: they go on.
 template <class V>
 double by_the_page(double q, int count, V&& v) {
   if (count == 1) return v(0);
   if (count) q = std::clamp(q, 0., count - 1.);
   double i = std::floor(q);
   if (count) i = std::min(i, count - 2.);
-  const auto slope = [&](double k) {
-    if (count && k == 0) return v(1) - v(0);
-    if (count && k == count - 1) return v(k) - v(k - 1);
-    return (v(k + 1) - v(k - 1)) / 2;
+  const auto there = [&](double k) { return count && (k < 0 || k >= count) ? std::nullopt : std::optional<double>(v(k)); };
+  return cubic(q - i, v(i), slope_by_the_page(i, there), v(i + 1), slope_by_the_page(i + 1, there));
+}
+/// The patches through samples on two axes: each sample's slopes along both, and the mean of the slope's slope by both orders.
+template <class V>
+double by_the_page(std::array<double, 2> q, std::array<int, 2> count, V&& v) {
+  std::array<double, 2> i{}, t{};
+  for (std::size_t a = 0; a < 2; ++a) {
+    if (count[a]) q[a] = std::clamp(q[a], 0., count[a] - 1.);
+    i[a] = std::floor(q[a]);
+    if (count[a]) i[a] = std::clamp(i[a], 0., std::max(count[a] - 2., 0.));
+    t[a] = q[a] - i[a];
+  }
+  const auto there = [&](std::size_t a, double k) { return !count[a] || (k >= 0 && k < count[a]); };
+  const std::function<std::optional<double>(double, double)> at = [&](double x, double y) { return there(0, x) && there(1, y) ? std::optional<double>(v(x, y)) : std::nullopt; };
+  const auto u = [&](double x, double y) { return slope_by_the_page(x, [&](double k) { return at(k, y); }); };
+  const auto w = [&](double x, double y) { return slope_by_the_page(y, [&](double k) { return at(x, k); }); };
+  const auto both = [&](double x, double y) {
+    return (slope_by_the_page(y, [&](double k) { return there(1, k) ? std::optional(u(x, k)) : std::nullopt; }) + slope_by_the_page(x, [&](double k) { return there(0, k) ? std::optional(w(k, y)) : std::nullopt; })) / 2;
   };
-  const double t = q - i;
-  return (1 + 2 * t) * (1 - t) * (1 - t) * v(i) + t * (1 - t) * (1 - t) * slope(i) + t * t * (3 - 2 * t) * v(i + 1) + t * t * (t - 1) * slope(i + 1);
+  const auto across = [&](auto&& f, double y) { return std::array{there(0, i[0]) ? f(i[0], y) : 0., there(0, i[0] + 1) ? f(i[0] + 1, y) : 0.}; };
+  std::array<double, 2> value{}, slope{};
+  for (int s = 0; s < 2; ++s) {
+    const double y = i[1] + s;
+    if (!there(1, y)) continue;
+    const auto a = across(v, y), m = across(u, y), n = across(w, y), k = across(both, y);
+    value[s] = cubic(t[0], a[0], m[0], a[1], m[1]), slope[s] = cubic(t[0], n[0], k[0], n[1], k[1]);
+  }
+  return cubic(t[1], value[0], slope[0], value[1], slope[1]);
 }
 SaysBetween all_say(S::SamplesBetween b) {
   return {.of_field = [b](std::uint32_t, std::uint32_t) { return b; }, .of_table = [b](std::uint32_t) { return b; }};
+}
+
+// Whole numbers, which hold and turn: the bound on the slopes is met in all its cases.
+TEST(ExactFormulas, ACurveHoldsWhatStandsStill) {
+  const auto made = [](std::vector<double> samples) {
+    const double last = double(samples.size()) - 1;
+    const auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = last, .dims = 1, .values = std::move(samples)});
+    eval::Builder b;
+    const std::array outputs{b.sampled(table, 0, b.param(0), 0).id};
+    const WrittenOut w(b.graph, outputs, all_say(S::SamplesBetween::Curve));
+    std::string error;
+    auto program = eval::Program::compile(w.graph, w.outputs, 2, error);
+    if (!program) throw std::runtime_error(error);
+    return [program = std::make_shared<eval::Program>(std::move(*program))](double x) {
+      double got;
+      program->evaluate({.time = 0, .params = std::array{x, 0.}}, std::span(&got, 1));
+      return got;
+    };
+  };
+  std::mt19937 random(3);
+  for (int n = 0; n < 200; ++n) {
+    std::vector<double> samples(1 + random() % 9);
+    for (double& x : samples) x = double(random() % 4);
+    if (samples.size() < 2) samples.push_back(1);
+    const auto curve = made(samples);
+    for (double x = -.4; x < double(samples.size()); x += .137) ASSERT_NEAR(curve(x), by_the_page(x, int(samples.size()), [&](double k) { return samples[std::size_t(k)]; }), 1e-12) << n << " " << x;
+  }
+  // On twos, and beside a cut, each stretch stands still; a ramp is straight to its ends; a round top of two goes past by an eighth.
+  const auto twos = made({0, 0, 1, 1, 2, 2, 7, 7});
+  for (double t = 0; t <= 1; t += .1) {
+    EXPECT_EQ(twos(2 + t), 1);
+    EXPECT_EQ(twos(4 + t), 2);
+  }
+  const auto ramp = made({3, 5, 7, 9});
+  for (double x = 0; x <= 3; x += .1) EXPECT_NEAR(ramp(x), 3 + 2 * x, 1e-12);
+  EXPECT_NEAR(made({0, 0, 1, 1, 0, 0})(2.5), 1.125, 1e-12);
+}
+
+// A grid along three axes that is the product of what lies along each has the product of their curves where none of its slopes is held; and one
+// whose axes are exchanged has the same numbers.
+TEST(ExactFormulas, ACurveAlongThreeAxes) {
+  std::mt19937 random(9);
+  const auto any = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(random); };
+  const std::array<std::array<double, 4>, 3> along{{{1, 1.5, 2.25, 3}, {2, 2.5, 3, 4}, {1, 1.25, 1.75, 2}}};
+  const auto read = [&](const std::vector<double>& numbers, std::array<double, 3> at, std::array<std::uint32_t, 3> count) {
+    std::vector<eval::GridField::Axis> axes;
+    for (const std::uint32_t n : count) axes.push_back({n, S::Spread::Pad, 0, 1});
+    const Grid1or2 g(axes, numbers);
+    eval::Builder b;
+    const eval::E place[] = {b.param(0), b.param(1), b.constant(at[2]), b.constant(0)};
+    const std::array outputs{b.field(std::make_shared<const eval::FieldReading>(eval::FieldReading{g.grid, 0, 0}), 0, place).id};
+    const WrittenOut w(b.graph, outputs, all_say(S::SamplesBetween::Curve));
+    std::string error;
+    const auto program = eval::Program::compile(w.graph, w.outputs, 2, error);
+    if (!program) throw std::runtime_error(error);
+    double got;
+    program->evaluate({.time = 0, .params = std::array{at[0], at[1]}}, std::span(&got, 1));
+    return got;
+  };
+  std::vector<double> product, wild(60), turned(60);
+  for (int k = 0; k < 64; ++k) product.push_back(along[0][k % 4] * along[1][k / 4 % 4] * along[2][k / 16]);
+  for (double& x : wild) x = double(random() % 4);
+  for (int k = 0; k < 60; ++k) turned[k / 3 % 4 * 5 + k / 12 + k % 3 * 20] = wild[k];  // 3 by 4 by 5 places as 5 by 4 by 3
+  for (int n = 0; n < 40; ++n) {
+    const std::array<double, 3> at{any(0, 3), any(0, 3), any(0, 3)};
+    double want = 1;
+    for (std::size_t a = 0; a < 3; ++a) want *= by_the_page(at[a], 4, [&](double k) { return along[a][std::size_t(k)]; });
+    EXPECT_NEAR(read(product, at, {4, 4, 4}), want, 1e-9);
+    const std::array<double, 3> other{any(0, 2), any(0, 3), any(0, 4)};
+    EXPECT_NEAR(read(wild, other, {3, 4, 5}), read(turned, {other[2], other[1], other[0]}, {5, 4, 3}), 1e-9);
+  }
+}
+
+TEST(ExactFormulas, NumbersThatAreMissingAreRefused) {
+  const Grid1or2 g({{3, S::Spread::Pad, 0, 1}}, {0, std::numeric_limits<double>::quiet_NaN(), 2});
+  eval::Builder b;
+  const eval::E place[] = {b.param(0), b.constant(0)};
+  const std::array outputs{b.field(std::make_shared<const eval::FieldReading>(eval::FieldReading{g.grid, 0, 0}), 0, place).id};
+  for (const auto between : {S::SamplesBetween::Curve, S::SamplesBetween::Straight}) EXPECT_THROW(WrittenOut(b.graph, outputs, all_say(between)), reference::Refused);
 }
 
 TEST(ExactFormulas, SamplesOnAGridThatAreACurveGoByThePage) {
@@ -315,7 +440,7 @@ TEST(ExactFormulas, SamplesOnAGridThatAreACurveGoByThePage) {
     const auto want = [&](double x, double y) {
       const std::array<double, 2> q{(x - axes[0].first) / axes[0].step, (y - axes[1].first) / axes[1].step};
       const auto held = [&](std::size_t a) { return axes[a].past == S::Spread::Pad ? int(axes[a].count) : 0; };
-      return by_the_page(q[1], held(1), [&](double k) { return by_the_page(q[0], held(0), [&](double i) { return g.at(0, false, i, k); }); });
+      return by_the_page(q, {held(0), held(1)}, [&](double i, double k) { return g.at(0, false, i, k); });
     };
     for (int k = 0; k < 40; ++k) {
       const std::array<double, 2> uv{axes[0].first + axes[0].step * any(-3, axes[0].count + 2.), axes[1].first + axes[1].step * any(-3, axes[1].count + 2.)};
@@ -386,7 +511,7 @@ TEST(ExactFormulas, WhatIsNotGivenOrIsLightIsNotWrittenOut) {
 }
 
 TEST(ExactFormulas, ATableIsACurveOrStepsWhereItSaysSo) {
-  const auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = -1, .domain_max = 2, .dims = 2, .values = {0, 5, 1, 5, 1, 5, 2, 7}});
+  const auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = -1, .domain_max = 2, .dims = 2, .values = {0, 5, 1, 5, 1, 5, 0, 7}});
   eval::Builder b;
   const std::array outputs{b.sampled(table, 0, b.param(0) * 2.0, 0).id, b.sampled(table, 0, b.param(0) * 2.0, 1).id};
   const auto at = [&](S::SamplesBetween between, double x) {
@@ -398,30 +523,27 @@ TEST(ExactFormulas, ATableIsACurveOrStepsWhereItSaysSo) {
     program->evaluate({.time = 0, .params = std::array{x / 2, 0.}}, got);
     return got;
   };
-  // Between 1 and 1 with the slopes 1/2 and 1/2: up by .0481 at t = .2113, and as far down at the other side.
-  const double t = .5 - std::sqrt(3.) / 6;
-  EXPECT_NEAR(at(S::SamplesBetween::Curve, t)[0].v, 1 + std::sqrt(3.) / 36, 1e-12);
-  EXPECT_NEAR(at(S::SamplesBetween::Curve, t)[0].d[0], 0, 1e-12);
-  EXPECT_NEAR(at(S::SamplesBetween::Curve, .5)[0].v, 1, 1e-12);
-  EXPECT_NEAR(at(S::SamplesBetween::Curve, .5)[0].d[0], 2 * -.25, 1e-12);
+  // Between 1 and 1 with the slopes 1/2 and -1/2, a round top.
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, .5)[0].v, 1.125, 1e-12);
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, .5)[0].d[0], 0, 1e-12);
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, 1e-9)[0].d[0], 2 * .5, 1e-6);
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, 1 - 1e-9)[0].d[0], 2 * -.5, 1e-6);
   // At its first end the slope is that of the first step, and past it nothing changes.
   EXPECT_NEAR(at(S::SamplesBetween::Curve, -1 + 1e-9)[0].d[0], 2 * 1, 1e-6);
   EXPECT_NEAR(at(S::SamplesBetween::Curve, -1)[0].d[0], 2 * 1, 1e-9);  // at the ends themselves too
-  EXPECT_NEAR(at(S::SamplesBetween::Curve, 2)[0].d[0], 2 * 1, 1e-9);
+  EXPECT_NEAR(at(S::SamplesBetween::Curve, 2)[0].d[0], 2 * -1, 1e-9);
   EXPECT_NEAR(at(S::SamplesBetween::Curve, 2)[1].d[0], 2 * 2, 1e-9);
   EXPECT_EQ(at(S::SamplesBetween::Curve, -4)[0].v, 0);
   EXPECT_EQ(at(S::SamplesBetween::Curve, -4)[0].d[0], 0);
   EXPECT_EQ(at(S::SamplesBetween::Curve, 9)[1].v, 7);
   // Straight: folded at its samples, and lit so. Past its ends nothing changes.
-  for (const auto& [x, value, slope] : {std::array{-.75, .25, 1.}, std::array{.5, 1., 0.}, std::array{1.75, 1.75, 1.}, std::array{2.5, 2., 0.}, std::array{-3., 0., 0.}}) {
+  for (const auto& [x, value, slope] : {std::array{-.75, .25, 1.}, std::array{.5, 1., 0.}, std::array{1.75, .25, -1.}, std::array{2.5, 0., 0.}, std::array{-3., 0., 0.}}) {
     EXPECT_NEAR(at(S::SamplesBetween::Straight, x)[0].v, value, 1e-12) << x;
     EXPECT_NEAR(at(S::SamplesBetween::Straight, x)[0].d[0], 2 * slope, 1e-12) << x;
   }
-  // One step between two levels, by at most .074 past them.
-  double most = 0;
-  for (double x = 0; x < 1; x += .001) most = std::max(most, 5 - at(S::SamplesBetween::Curve, x)[1].v);
-  EXPECT_NEAR(most / 2, 2. / 27, 1e-5);
-  for (const auto& [x, value] : {std::array{-.51, 0.}, std::array{-.5, 1.}, std::array{1.49, 1.}, std::array{1.5, 2.}, std::array{7., 2.}, std::array{-7., 0.}}) {
+  // What stands still before a step does so.
+  for (double x = 0; x < 1; x += .01) EXPECT_EQ(at(S::SamplesBetween::Curve, x)[1].v, 5);
+  for (const auto& [x, value] : {std::array{-.51, 0.}, std::array{-.5, 1.}, std::array{1.49, 1.}, std::array{1.5, 0.}, std::array{7., 0.}, std::array{-7., 0.}}) {
     EXPECT_EQ(at(S::SamplesBetween::Nearest, x)[0].v, value) << x;
     EXPECT_EQ(at(S::SamplesBetween::Nearest, x)[0].d[0], 0) << x;
   }
