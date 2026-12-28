@@ -46,14 +46,14 @@ TEST(MakeWay, WhatIsMissingAndNoMore) {
 
 TEST(MakeWay, ShortPausesAreBridgedAndLongOnesAreNot) {
     Row speech = row(400, -60);  // a room
-    put(speech, 50, 80, -20), put(speech, 105, 140, -20), put(speech, 200, 240, -20);
+    put(speech, 50, 80, -20), put(speech, 130, 140, -20), put(speech, 191, 240, -20);  // five seconds, and a tenth more
     speech[300] = energy(-15);  // a click
     const MakingWay way = makeWay(speech, row(400, -14), 12);
     ASSERT_EQ(way.passages.size(), 2u);
     EXPECT_EQ(way.passages[0].first, 50u);
     EXPECT_EQ(way.passages[0].end, 140u);
     for (size_t h = 49; h <= 143; ++h) EXPECT_NEAR(way.decibels[h], way.decibels[60], 1e-6) << h;
-    for (size_t h = 160; h <= 190; ++h) EXPECT_EQ(way.decibels[h], 0) << h;
+    for (size_t h = 158; h <= 185; ++h) EXPECT_EQ(way.decibels[h], 0) << h;
     for (size_t h = 260; h <= 400; ++h) EXPECT_EQ(way.decibels[h], 0) << h;
 }
 

@@ -15,9 +15,10 @@ namespace {
 constexpr size_t kHop = kMixRate / 10;
 
 // Down over half a second, there a tenth before the first of what it makes way for, and back over a second and a half from
-// three tenths after the last. In a pause of under three seconds it stays down: it would hardly be back before it left again.
-constexpr size_t kDown = 5, kBefore = 1, kAfter = 3, kBack = 15, kPause = 30;
-static_assert(kPause > kAfter + kBack + kBefore + kDown);
+// three tenths after the last. In a pause of up to five seconds it stays down: to come back is worth hearing only if it then
+// stays for as long as its coming and going take.
+constexpr size_t kDown = 5, kBefore = 1, kAfter = 3, kBack = 15, kPause = 50;
+static_assert(kPause >= 2 * (kAfter + kBack + kBefore + kDown));
 constexpr size_t kMoment = 30;     // over which the two are held apart inside a passage, too
 constexpr double kWord = 5;        // tenths of it that have to hold something of the group in front
 constexpr size_t kAround = 15;     // each side of a tenth, over which the way is evened out
@@ -32,7 +33,7 @@ std::vector<std::pair<size_t, size_t>> passagesOf(std::span<const double> front,
     size_t heard = 0;  // tenths of the last one that hold something
     for (size_t h = 0; h < front.size(); ++h) {
         if (lufs(front[h]) <= from) continue;
-        if (out.empty() || h - out.back().second >= kPause) {
+        if (out.empty() || h - out.back().second > kPause) {
             if (!out.empty() && heard < 2) out.pop_back();  // a click is nobody speaking
             out.emplace_back(h, h), heard = 0;
         }
