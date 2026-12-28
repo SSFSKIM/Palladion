@@ -65,6 +65,7 @@ struct SentLight {
 };
 
 class KeptSentLight;  // sent_light_kept.h
+class OpensShaderSays;  // shader_says.h
 
 struct SentLightOptions {
   KeptSentLight* kept = nullptr;  // asked first, and told: the result is the same one
@@ -73,6 +74,7 @@ struct SentLightOptions {
   OpenSurfaceAnswers answers = {};
   const SceneWatch* watch = nullptr;  // of the package, where it is there already
   const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
+  const OpensShaderSays* says = nullptr;  // without it what a shader draws sends light back as its stand-in does, without its colour
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;
   std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
@@ -100,6 +102,8 @@ bool wants_sent_light(const schema::ScenePackage& package);
 bool may_want_sent_light(const schema::ScenePackage& package);
 /// Of one with a surface that shines, whether that lights others at all, by the same rule (glows.h).
 bool lets_glows_light(const schema::ScenePackage& package);
+/// Of one that was wanted because a shader might say a light: whether none did, so that the scene is as one that wants none.
+bool sends_nothing(const schema::ScenePackage& package, const SentLight& light);
 /// The first surface that shines and would light others, in a package that isn't measured for its lights throw no shadows.
 std::optional<std::uint32_t> glow_that_lights_nothing(const schema::ScenePackage& package);
 /// Of a package with its other bakes. No places where the camera sees nothing that is lit.

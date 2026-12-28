@@ -196,13 +196,13 @@ class Films {
       for (U attempts = 1;; ++attempts) {
         ASSERT_LE(attempts, 4u) << "drawn again with what it asked for, and that was too small";
         Frame f;
-        f.capacities = known.capacities;
+        f.capacities = known.capacities, f.demands = known.demands;
         ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, frame.description, meshes, store_, ask, f));
         std::vector<std::pair<std::string, A>> demands;
         out.clear();
         ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out, nullptr, &demands));
         if (demands.empty()) return;
-        known.capacities = f.capacities;
+        known.capacities = f.capacities, known.demands = f.demands;
       }
     }();
     EXPECT_EQ(out.size(), width * height * 4u);

@@ -18,6 +18,8 @@ from palladion.rate import *  # noqa: F401,F403
 from palladion.rate import __all__ as _rate
 from palladion.mobject import *  # noqa: F401,F403
 from palladion.mobject import __all__ as _mobject
+from palladion.ground import *  # noqa: F401,F403
+from palladion.ground import __all__ as _ground
 from palladion.paint import *  # noqa: F401,F403
 from palladion.paint import __all__ as _paint
 from palladion.geometry import *  # noqa: F401,F403
@@ -68,6 +70,8 @@ from palladion.film import *  # noqa: F401,F403
 from palladion.film import __all__ as _film
 from palladion.results import *  # noqa: F401,F403
 from palladion.results import __all__ as _results
+from palladion.assets import *  # noqa: F401,F403
+from palladion.assets import __all__ as _assets
 from palladion.maps import *  # noqa: F401,F403
 from palladion.maps import __all__ as _maps
 from palladion.compat import *  # noqa: F401,F403,E402 (last: the idioms)

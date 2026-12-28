@@ -262,7 +262,8 @@ struct ImageStore::Impl {
   static void read(Entry& e, const ir::Hash& image, const CpuResources& resources) {  // under its lock
     if (e.extent.width) return;
     if (const auto made = resources.made(image)) {
-      e.extent = {made->width, made->height, copies_of(made->width, made->height), made->opaque};
+      e.extent = {made->width, made->height, copies_of(made->width, made->height), made->opaque, {}};
+      if (!made->opaque) e.extent.alphas = alphas(*made, resources.pixels(image)->data());
       return;
     }
     const auto* data = open(image, resources);
@@ -270,8 +271,10 @@ struct ImageStore::Impl {
     uint8_t all = 255;
     for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
     e.extent = {data->width(), data->height(), copies_of(data->width(), data->height()), all == 255, {}};
-    const size_t width = e.extent.width;
-    if (all != 255) e.extent.alphas = std::make_shared<const AlphaMap>(e.extent.width, e.extent.height, [&](uint32_t x, uint32_t y) { return p[4 * (y * width + x) + 3]; }, 255);
+    if (all != 255) e.extent.alphas = alphas(e.extent, p);
+  }
+  static std::shared_ptr<const AlphaMap> alphas(const auto& of, const uint8_t* p) {
+    return std::make_shared<const AlphaMap>(of.width, of.height, [&, width = size_t(of.width)](uint32_t x, uint32_t y) { return p[4 * (y * width + x) + 3]; }, 255);
   }
 };
 
@@ -471,6 +474,18 @@ Paint paint_shader(const scene::Draw2& d, const scene::ShaderUse& use, const Aff
   return p;
 }
 
+namespace {
+bool by_rows(const auto& w) {  // IMAGE_ROWS
+  const uint32_t flags = w[IMAGE_FLAGS];
+  if (w[IMAGE_TURN + 1] || w[IMAGE_TURN + 2] || w[IMAGE_READS] != 1 || w[IMAGE_SHARE]) return false;
+  const auto apart = [&](size_t i, uint32_t wrap) {
+    const int64_t by = std::abs(int64_t(int32_t(w[IMAGE_TURN + 3 * i]))), end = int64_t(uint64_t(w[IMAGE_END + 2 * i + 1]) << 32 | w[IMAGE_END + 2 * i]);
+    return by <= int64_t(1) << IMAGE_BITS(flags) && (!wrap || 16 * by <= end);
+  };
+  return apart(0, IMAGE_WRAP_U(flags)) && apart(1, IMAGE_WRAP_V(flags));
+}
+}  // namespace
+
 Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
   const scene::PictureUse& use = *d.picture;
@@ -496,7 +511,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
   for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
   at.reach = {0, 0, width, height};
   if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
-  p.what |= PAINT_RARE;
+  p.what |= PAINT_RARE | (!net && by_rows(at.place) ? IMAGE_ROWS : 0);
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;

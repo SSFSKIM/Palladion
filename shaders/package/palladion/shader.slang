@@ -1165,6 +1165,12 @@ public struct Matter {
     }
     public property bool saysWay { get { return waySaid; } }
     public property bool saysLight { get { return lightSaid; } }
+    // For the build, which asks what a body sends: its colour in thirty bits, one that says whether it says any and one of its light, and
+    // that light.
+    public uint4 told() {
+        const uint3 c = uint3(sqrt(saturate(toLight(ofColor))) * 1023.0 + 0.5);
+        return uint4(c.r | c.g << 10 | c.b << 20 | (colorSaid ? 1u << 30 : 0u) | (lightSaid ? 1u << 31 : 0u), asuint(max(toLight(ofLight), 0.0)));
+    }
 }
 static const float kNoEnd = 1e30;
 

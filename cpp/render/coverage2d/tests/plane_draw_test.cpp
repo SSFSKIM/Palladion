@@ -305,9 +305,11 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       const std::string is = std::to_string(k) + "." + std::to_string(&d - scene.frame->overlay[0]->draws.data()) + ", paint " + std::to_string(int(d->paint));
       // Where a form's lights cut hard, a place that is off by a thousandth of a pixel shows. One through a net has its strokes
       // or its image as fine as the net squeezes them here, and the flat one as the net does on the whole.
+      // So it does where grain breaks a hard stop beside a field's pictures.
+      const bool grained = d->field && !d->field->grain.is_zero();
       if (d->form && d->rest) EXPECT_LT(rms, 25) << is;
-      else EXPECT_LT(rms, d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
-      if (!d->form) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
+      else EXPECT_LT(rms, grained ? 1.2 : d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
+      if (!d->form && !grained) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
     }
   }
   EXPECT_GT(shown, 200);
@@ -398,6 +400,78 @@ TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
   }
 }
 
+// Beside its pictures a field's distance is held: a pixel there meets one colour, however wide it is, flat and leaning, and so do
+// the finer ones in it.
+TEST(PlaneDraw, AFieldBesideItsPictureHasItsEdgesColour) {
+  auto d = fill({0, 1, 1, 1}, {{-230, -230}, {230, -230}, {230, 230}, {-230, 230}});
+  scene::FieldUse f;
+  f.stops = scene::make_stop_list({{.8f, {.9f, .2f, .1f, 1}}, {.81f, {.1f, .3f, .8f, 1}}}, schema::Interpolation::Encoded, false);
+  f.width = f.height = 40, f.place = {1, 0, 0, 1, -20, -20}, f.offset = -22.5, f.softness = 4;
+  scene::FieldSet set;
+  set.picture = testing::scene_numbers(5), set.weight = 1, set.low = 0, set.high = 40;
+  f.sets = {set};
+  d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
+  Leaning is(std::span(&d, 1));
+  for (const double pitch : {0., .8, 1.15}) {
+    double far = 0;
+    EXPECT_LT(is.off(pitch, "field", far), 1) << pitch << ": " << 100 * far << " % are off by more than 6 of 255";
+  }
+  constexpr uint32_t N = Leaning::kFlat, k = Leaning::kFine;
+  const Cells flat = draw_cells({is.content, {1, 0, 0, -1, .5 * N, .5 * N}, N, N, {true, false, 0}, {}, {}}, Leaning::images, is.soft);
+  double square = 0;
+  for (uint32_t i = 0; i < 3 * N * N; ++i) {
+    const uint32_t q = i % 3, x = i / 3 % N, y = i / 3 / N;
+    double mean = 0;
+    for (uint32_t j = 0; j < k * k; ++j) mean += is.flat.at(k * x + j % k, k * y + j / k, q);
+    square += std::pow((flat.at(x, y, q) - mean / (k * k)) / 257, 2);
+  }
+  EXPECT_LT(std::sqrt(square / (3 * N * N)), 1);
+}
+
+// A pixel across the edge of a field's pictures has a part where the distance is held and one where it changes: a hard stop close inside
+// the edge takes as much of it as lies past that stop, wherever the pixels begin.
+TEST(PlaneDraw, AFieldAtItsPicturesEdgeHasTheMeanOfItsPixels) {
+  constexpr uint32_t kCells = 12, kEach = 32, N = 24;
+  const auto ramp = [] {
+    std::vector<uint16_t> v;
+    for (uint32_t i = 0; i < 3 * kCells; ++i) v.push_back(uint16_t(std::lround(65535. * (i % kCells) / (kCells - 1))));
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(schema::CreateImageData(b, kCells, 3, 0, b.CreateVector(v), 1));
+    return std::vector<uint8_t>(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+  }();
+  const CpuResources numbers = [&](const ir::Hash&) { return std::span<const uint8_t>(ramp); };
+  double most = 0, fair = 0;
+  for (const double inside : {.05, .25, .45, .8, 9.6})  // of a cell, and near the other edge
+    for (const double from : {5., 5.2, 5.45, 5.7, 5.9})
+      for (const bool upright : {false, true}) {
+        scene::FieldUse f;
+        f.stops = scene::make_stop_list({{.5f, {1, 1, 1, 1}}, {.5f, {0, 0, 0, 1}}}, schema::Interpolation::Encoded, false);
+        f.width = kCells, f.height = 3, f.offset = -.5 - inside, f.softness = 0;
+        f.place = upright ? scene::Affine2d{0, .9, -.9, 0, 3, from} : scene::Affine2d{.9, 0, 0, .9, from, 3};
+        scene::FieldSet set;
+        set.picture = testing::scene_numbers(0), set.weight = 1, set.low = 0, set.high = kCells - 1;
+        f.sets = {set};
+        auto d = fill({0, 1, 1, 1}, {{-9, -9}, {99, -9}, {99, 99}, {-9, 99}});
+        d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
+        auto made = std::make_shared<scene::PictureContent>();
+        made->draws.push_back(d), made->hash = scene::card_content_hash(made->draws, {});
+        SoftStore soft;
+        const auto draw = [&](uint32_t k) { return draw_cells({made, {double(k), 0, 0, double(k), 0, 0}, N * k, N * k, {true, false, 0}, {}, {}}, numbers, soft); };
+        const Cells got = draw(1), fine = draw(kEach);
+        double low = 255, high = 0;
+        for (uint32_t i = 0; i < N * N; ++i) {
+          double mean = 0;
+          for (uint32_t j = 0; j < kEach * kEach; ++j) mean += fine.at(kEach * (i % N) + j % kEach, kEach * (i / N) + j / kEach, 0) / 257. / (kEach * kEach);
+          const double off = std::fabs(got.at(i % N, i / N, 0) / 257. - mean);
+          most = std::max(most, off), low = std::min(low, mean), high = std::max(high, mean);
+          EXPECT_LT(off, 4) << inside << " from " << from << (upright ? ", upright" : "") << ", pixel " << i % N << " " << i / N << ": " << got.at(i % N, i / N, 0) / 257. << " for " << mean;
+        }
+        fair = std::max(fair, 255 - (high - low));
+      }
+  EXPECT_LT(fair, 1);  // both colours are seen in every one
+  std::printf("a field at its picture's edge: %.2f of 255 at most\n", most);
+}
+
 // A shadow's edge is as wide as the root of what a pixel covers of the drawing, however much that is, and whole.
 TEST(PlaneDraw, AShadowsEdgeIsAsWideAsItsPixelCoversFarOff) {
   using Shape = scene::FormPiece::Shape;
@@ -450,6 +524,42 @@ TEST(PlaneDraw, LitStrokesAreThoseOfThePlaceThatIsSeen) {
       if (pitch == 0) level = rms;
       std::printf("[strokes] %2u at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", variant, pitch, rms, 100 * far);
       EXPECT_LT(rms, 1.3 * level + 3.5) << variant << " at " << pitch;
+    }
+  }
+}
+
+// The shadow of what lies flat over a drawing, finer than a pixel spans of the plane, is averaged over that: a fence of thin bars under a
+// lamp far away, under one near by, and with an end to its shadow, over what is itself in relief.
+TEST(PlaneDraw, AFinePicturesShadowIsAveragedOverAPixel) {
+  using Shape = scene::FormPiece::Shape;
+  scene::PictureContent bars;
+  for (int k = -30; k < 30; ++k) {
+    auto d = fill({0, 1, 1, 1}, {{3.f * k, -90}, {3.f * k + 1.3f, -90}, {3.f * k + 1.3f, 90}, {3.f * k, 90}});
+    d.color = {0, 0, 0, 1}, bars.draws.push_back(d);
+  }
+  const auto soft = scene::make_soft_picture(scene::make_picture_content(std::move(bars.draws)), {.05, .05}, schema::Interpolation::Encoded, true).picture;
+  for (uint32_t variant = 0; variant < 4; ++variant) {
+    scene::FormUse f;
+    f.form = scene::make_form(0, {{.shape = Shape::Swell, .from = {10, 5, 3, 60}, .to = {10, 5, 3, 60}}}), f.base = {0, 0, 0, 1};
+    scene::FormLight sun;
+    sun.stops = scene::make_stop_list({{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false);
+    sun.far = variant != 1, sun.lamp = sun.far ? std::array{.3, .2, .93} : std::array{20., 30., 160.}, sun.softness = 1, sun.shadowed = 1;
+    f.lights = {sun};
+    auto by = std::make_shared<scene::PictureUse>();
+    by->soft = soft, by->tinted = true, by->place = {.96, .28, -.28, .96, 0, 0};
+    scene::FormCaster fence;
+    fence.picture = std::move(by), fence.rise = 5, fence.lies = variant == 3, fence.far = variant >= 2 ? 4 : 0;
+    f.casters = {fence};
+    auto d = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
+    d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+    Leaning is(std::array{d});
+    double level = 0;
+    for (const double pitch : {0., .8, 1.15}) {
+      double far = 0;
+      const double rms = is.off(pitch, "fence-" + std::to_string(variant), far);
+      if (pitch == 0) level = rms;
+      std::printf("[fence] %u at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", variant, pitch, rms, 100 * far);
+      EXPECT_LT(rms, 1.3 * level + 2) << variant << " at " << pitch;
     }
   }
 }

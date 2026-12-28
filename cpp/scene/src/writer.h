@@ -497,6 +497,8 @@ class Writer {
   std::shared_ptr<const Scene3> tier1();
   /// Which of its draws give off light that reaches others, once they are all in it and lights show.
   void glows(Scene3& t);
+  /// Hands the light of small solids that shine to soft balls in the air, by how small each is seen in the middle of the frame.
+  void small_lamps();
   std::optional<Draw3> draw3d(const Scene& sc, std::uint32_t i, bool shared = false);
   std::shared_ptr<const ShaderCall> worn(std::uint32_t user, std::uint32_t shader, const PropertyAt& given, const Stated& stated, bool shared);
   /// Whether frames share part x of the 3D objects: nothing of it changes from this one's opening to its last step (D21).
@@ -618,6 +620,8 @@ class Writer {
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // draws of an incomplete path, or of a picture with one
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
+  bool covers_ = false;  // and it shades a form: a form in it is what it covers,
+  bool black_ = false;   // and whatever covers is black, but where a lamp's light takes its colours
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
@@ -688,6 +692,7 @@ class Writer {
   std::vector<Lines3> lines3_;  // parallel to scene3_'s lines
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
+  std::vector<eval::Mat4> eyes_;  // the camera's own transforms, as many
   std::vector<Cutter> cutters3_;
   bool shows3_ = false;  // a 3D draw, a card, a density or lines
   float exposure_ = 0;
@@ -753,15 +758,16 @@ class Writer {
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);
-  /// What the picture of node `source` shows in `sc` (package.fbs SoftPicture), kept by the worker.
-  std::shared_ptr<const PictureContent> content_of(std::uint32_t source, const Scene& sc, KeptPicture* kept);
-  KeptPicture* kept_picture(std::uint32_t source) const;  // null: none is kept
+  /// What the picture `g` is of, shows in `sc` (package.fbs SoftPicture, FormCaster), kept by the worker.
+  std::shared_ptr<const PictureContent> content_of(const eval::EvaluatedPaint& g, const Scene& sc, KeptPicture* kept);
+  KeptPicture* kept_picture(const eval::EvaluatedPaint& g) const;  // null: none is kept
+  KeptPicture* kept_picture(std::uint32_t node) const;             // by the node whose Content step it goes by
   /// What the draws of unresolved_ from `from` on read that is not complete, of `sc`: each one's own path, or the curves
   /// of the pictures that paint it.
   void gather(std::size_t from, const Scene& sc);
-  std::shared_ptr<const PictureContent> make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept);
-  /// The last advance that changed something the picture of `source` follows (Clock::content_at).
-  std::uint64_t content_ran(std::uint32_t source) const;
+  std::shared_ptr<const PictureContent> make_content(const eval::EvaluatedPaint& g, const Scene& sc, KeptPicture* kept);
+  /// The last advance that changed something a picture follows (Clock::content_at), by the node whose Content step says so.
+  std::uint64_t content_ran(std::uint32_t node) const;
   /// All that `source` holds, drawn in its own space into `out`; its groups.
   /// What goes down the tree to a node of a content: its place in the content's space, and what multiplies its alphas, its
   /// light and its stroke's width. `light_of`: where a light above 1 goes.
