@@ -132,6 +132,11 @@ TEST(CopiedForms, WhatIsNotDrawnYetIsRefusedByName) {
          auto& to = s.pkg->composition->nodes[alone]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
          to->outputs = {lean.id, s.b.param(1).id, s.b.param(2).id};
        }, "TABLE_INVALID"},
+      {"is a formula's surface or posed by a rig", [](Reeds& s) {
+         S::ParametricSurfaceT p;
+         p.x = s.b.param(0).id, p.y = s.b.param(1).id, p.z = s.b.constant(0).id, p.u_max = p.v_max = 1, p.u_samples = p.v_samples = 4;
+         s.surface().source.Set(std::move(p));
+       }},
       {"something reads the box round all of the copies", [](Reeds& s) {
          s.formula(s.table, "sway", {s.b.time() + s.b.param(0)});
          s.bend(s.b.column(s.reads(s.table, 2)));

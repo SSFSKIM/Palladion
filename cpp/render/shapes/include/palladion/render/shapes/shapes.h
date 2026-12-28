@@ -19,6 +19,7 @@
 #pragma once
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -82,6 +83,7 @@ class FrameData {
     std::uint64_t floats = 0;  // of the entries' points
   };
   static std::shared_ptr<const FrameData> make(const scene::Scene3&, std::shared_ptr<const Residents>);
+  /// A group's, or a shape's at rest: that is prepared by who first asks for it, since what rays keep of one is made once.
   const Prepared* find(const ir::Hash& hash) const;
   const Residents& residents() const { return *residents_; }
   /// What a node of boxes reads: the members of a group that are worked out.
@@ -101,10 +103,16 @@ class FrameData {
   std::span<const FormWords> table(const ir::Hash& hash) const;
 
  private:
+  struct AtRest {
+    scene::Shape shape;
+    std::once_flag once;
+    Prepared prepared;
+  };
   std::vector<Prepared> prepared_;
   std::vector<Boxed> boxed_;
   std::vector<FormWords> table_;
   ir::Hash table_hash_;
+  std::map<ir::Hash, std::unique_ptr<AtRest>> at_rest_;
   std::shared_ptr<const Residents> residents_;
 };
 

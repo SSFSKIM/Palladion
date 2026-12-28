@@ -66,9 +66,10 @@ def test_path_arc_centers_is_refused_and_path_arc_builds(built) -> None:
     built(ReplacementTransform(a, Square(), path_arc=1.0), adds=[a])
 
 
-def test_a_part_of_a_replaced_object_painted_meanwhile_is_refused_and_a_transform_paints_it(built) -> None:
-    """The square is off the screen while its group is replaced. In a `Transform` it is what changes,
-    and the fill it is given keeps it; the copy it is repeated as is the group's, which Manim's fill does not reach."""
+def test_a_part_of_a_replaced_object_painted_meanwhile_paints_what_takes_its_place(built) -> None:
+    """All that the group held is the square, so its name means what takes the group's place: both circles go to the fill.
+    In a `Transform` the square is what changes, and the fill it is given keeps it; the copy it is repeated as is the
+    group's, which the square's fill does not reach."""
     from palladion import Circle, ReplacementTransform, Square, Transform, VGroup
     from palladion.rate import smooth
     from palladion.timeline import Parallel
@@ -79,10 +80,9 @@ def test_a_part_of_a_replaced_object_painted_meanwhile_is_refused_and_a_transfor
         morph = cls(a, b)
         return a, morph, Parallel(s.animate.set_fill(opacity=0.5), morph)
 
-    a, _, both = play(ReplacementTransform)
-    with pytest.raises(DiagnosticError, match=r"changes the fill_opacity of Square, and while it runs ReplacementTransform "
-                                                  r"at .* puts .* in its place.*Write `Transform\(x, y\)` there"):
-        _wire(both, adds=[a])
+    a, morph, both = play(ReplacementTransform)
+    ev = built(both, adds=[a])
+    assert [ev.style(n, 29)[3] for n in golden.drawers(morph)] == pytest.approx([0.5, 0.5], abs=.01)
     a, morph, both = play(Transform)
     ev = built(both, adds=[a])
     for k in range(30):

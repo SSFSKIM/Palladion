@@ -129,6 +129,9 @@ class Copies(Owner):
     Columns of these names say where each copy stands: `place`, `turn` (about the thing's own origin), `size`, `shown`, and,
     where a list of things is copied, `which` of them a row is, from 0. A function that makes the thing gives each copy a
     colour, a roughness, a metalness or a light of its own: `Copies(lambda r: P.Sphere(radius=.1, color=r.tint), rows)`.
+    So may the thing bend by the row, each copy its own way, and in time:
+    `Copies(lambda r: blade.copy().bent_by(lambda x, y, z: (x + r.lean*z*z, y, z)), field)`. Copies whose rows say the same in
+    the columns that the bending reads are worked out once together.
     A point of light can be copied by hundreds, a sky of stars, sparks, on a drawing too:
     `Copies(lambda r: P.PointSource(strength=r.light, color=r.tint), stars)`.
 

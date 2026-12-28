@@ -44,6 +44,7 @@ _SELF = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0))
 _FLAT = frozenset((fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph))
 _FAR = frozenset((fb.LightKind.Directional, fb.LightKind.Environment, fb.LightKind.Sky, fb.LightKind.Fill))  # they have no place
 _FINE = 64  # how many edges of a mesh's triangles reach across all that is bent, at least
+_FEW = 256  # so many copies may each have a form as fine; of more, each is seen the smaller and has the fewer, to a sixteenth
 
 
 class Bend(NamedTuple):
@@ -212,7 +213,9 @@ class BendMixin:
         A second line bends what the first has bent. `town.bent_by(None)` makes it straight again. `town.animate.bent_by(f)`
         goes there straight from how it stands, and `town.animate.bent_by(None)` back. For a bending that grows, let `f` read a
         tracker. Its size and place as the script reads them, `town.get_center()`, are the unbent thing's; what follows it in
-        the film, `view.label(words, at=ball)`, follows the bent one."""
+        the film, `view.label(words, at=ball)`, follows the bent one.
+
+        What is copied may bend by its row, each copy its own way (`P.Copies`)."""
         return bent_by(self, f, stiff)
 
 
@@ -759,7 +762,10 @@ class _Placing:
                 pass
             n = n.parent
         across = min((a for k in acts if (a := self._across.get(k, 0.0)) > 0), default=0.0)
-        return across / _FINE / size if size > 0 and across > 0 else math.inf
+        # The copies that each bend by their own row: the tables that a bend reads the row's column of.
+        many = max((e.owner.table.rows for k in acts for e in _reads(self.acts[k].map) if e.op == Op.Column and not e.args), default=1)
+        fine = max(_FINE / 16, _FINE * min(1.0, math.sqrt(_FEW / max(many, 1))))
+        return across / fine / size if size > 0 and across > 0 else math.inf
 
     def _extents(self, surfaces: list) -> dict[int, float]:
         """By an act, how far what it bends reaches when the film starts, across all of it."""

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -237,7 +238,7 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
             continue;
           }
           samples.insert(samples.end(), d.shape->samples.begin(), d.shape->samples.end());
-          if (rest && d.shape->triangles >= kRestFrom && rests(*d.shape)) samples.push_back(d.shape->rest);
+          if (rest && rests(*d.shape)) samples.push_back(d.shape->rest);
         }
   }
   if (meshes.empty()) return nullptr;
@@ -262,9 +263,10 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
   return out;
 }
 
-std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::shared_ptr<const Residents> residents) {
-  auto out = std::make_shared<FrameData>();
-  if (!residents) throw std::invalid_argument("shapes: a frame's shapes without what they are read from");
+namespace {
+/// Works out what the nodes' entries hold.
+struct Preparing {
+  const Residents& residents;
   // What several draws of one skin have at a moment is worked out once.
   struct Pose {
     ir::Hash skin;
@@ -272,20 +274,20 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     std::shared_ptr<const std::vector<float>> points;
   };
   std::vector<Pose> poses;
-  const auto points_at = [&](const scene::Shape& s, const scene::Shape::At& at) {
+  std::shared_ptr<const std::vector<float>> points_at(const scene::Shape& s, const scene::Shape::At& at) {
     std::vector<float> bent = *s.bent.at(at.from);
     if (at.share > 0)
       for (std::size_t k = 0; k < bent.size(); ++k) bent[k] += ((*s.bent.at(at.to))[k] - bent[k]) * at.share;
     for (const Pose& p : poses)
       if (p.skin == s.skin && p.bent.size() == bent.size() && std::memcmp(p.bent.data(), bent.data(), bent.size() * sizeof(float)) == 0) return p.points;
-    const schema::SkinData& skin = residents->skin(s.skin);
+    const schema::SkinData& skin = residents.skin(s.skin);
     auto points = std::make_shared<std::vector<float>>();
-    eval::pose_skin(skin, bent, *points, residents->shares(s.skin) ? skin.stages()->size() - 1 : ~std::size_t(0));
+    eval::pose_skin(skin, bent, *points, residents.shares(s.skin) ? skin.stages()->size() - 1 : ~std::size_t(0));
     poses.push_back({s.skin, std::move(bent), points});
-    return std::shared_ptr<const std::vector<float>>(std::move(points));
-  };
-  const auto add = [&](Prepared& p, const scene::Shape& shape, std::uint32_t value, const PosedLayout& layout, std::uint64_t offset) {
-    const Faces f = faces_of(residents->set()->layout(residents->faces(shape.mesh)));
+    return points;
+  }
+  void add(FrameData::Prepared& p, const scene::Shape& shape, std::uint32_t value, const PosedLayout& layout, std::uint64_t offset) {
+    const Faces f = faces_of(residents.set()->layout(residents.faces(shape.mesh)));
     if (f.vertices != shape.vertices || f.index_count != 3ull * shape.triangles || f.points != shape.points)
       throw std::invalid_argument("shapes: mesh " + shape.mesh.hex() + " has other counts than the frame says");
     std::vector<std::shared_ptr<const std::vector<float>>> points;
@@ -293,9 +295,9 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
       for (const auto& at : shape.at) points.push_back(points_at(shape, at)), p.floats += points.back()->size();
     for (const auto& at : shape.at) {
       if (shape.skinned()) break;
-      const bool normals = block_of(residents->set()->layout(residents->block(shape.samples.at(at.from)))).normals;
+      const bool normals = block_of(residents.set()->layout(residents.block(shape.samples.at(at.from)))).normals;
       for (const std::uint32_t i : {at.from, at.to}) {
-        const Block b = block_of(residents->set()->layout(residents->block(shape.samples.at(i))));
+        const Block b = block_of(residents.set()->layout(residents.block(shape.samples.at(i))));
         const std::string name = "SHAPE_INVALID: the sample sha256:" + shape.samples[i].hex();
         if (b.points != shape.points) throw std::runtime_error(name + " has " + std::to_string(b.points) + " points, and its mesh " + std::to_string(shape.points));
         if (value != kNoValue && value >= b.values) throw std::runtime_error(name + " has no value " + std::to_string(value) + ", which the colour follows");
@@ -304,17 +306,25 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     }
     p.entries.push_back({shape, layout, offset, value, std::move(points)});
     p.units += std::uint64_t(layout.steps) * ((layout.vertices + kThreads - 1) / kThreads);
-  };
+  }
+};
+}  // namespace
+
+std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::shared_ptr<const Residents> residents) {
+  auto out = std::make_shared<FrameData>();
+  if (!residents) throw std::invalid_argument("shapes: a frame's shapes without what they are read from");
+  Preparing by{*residents};
+  RestNames names;
   out->table_ = forms_table(s), out->table_hash_ = table_hash(out->table_);
   for (const Group& g : groups_of(s)) {
     Prepared p;
     if (g.bent()) {
       p.hash = rest_hash(s, g), p.bytes = g.rest_bytes;
-      for (const Member& m : g.rest) add(p, *s.draw(m.draw).shape, m.layout.valued ? value_of(s.draw(m.draw)) : kNoValue, m.layout, m.offset);
+      for (const Member& m : g.rest) by.add(p, *s.draw(m.draw).shape, m.layout.valued ? value_of(s.draw(m.draw)) : kNoValue, m.layout, m.offset);
     } else {
       p.hash = group_hash(s, g), p.bytes = g.bytes;
       for (const Member& m : g.members)
-        if (!m.again) add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
+        if (!m.again) by.add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
     }
     if (!out->find(p.hash)) out->prepared_.push_back(std::move(p));
     if (g.copied) {
@@ -326,15 +336,8 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     for (const Member& m : g.members) {
       const scene::Shape& shape = *s.draw(m.draw).shape;
       // One that is the same as an earlier now may have another rest, being told other things: who draws it takes either's.
-      if (shape.triangles < kRestFrom || !rests(shape) || (!shape.skinned() && !residents->has(shape.rest))) continue;
-      const scene::Shape still = at_rest(shape);
-      Prepared rest;
-      rest.hash = shape_hash(still);
-      if (out->find(rest.hash)) continue;
-      const PosedLayout l = layout_of(still, kNoValue);
-      rest.bytes = l.bytes();
-      add(rest, still, kNoValue, l, 0);
-      out->prepared_.push_back(std::move(rest));
+      if (!rests(shape) || (!shape.skinned() && !residents->has(shape.rest))) continue;
+      if (const auto [at, fresh] = out->at_rest_.try_emplace(names.of(shape)); fresh) at->second = std::make_unique<AtRest>(), at->second->shape = at_rest(shape);
     }
   }
   out->residents_ = std::move(residents);
@@ -342,8 +345,18 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
 }
 
 const FrameData::Prepared* FrameData::find(const ir::Hash& hash) const {
-  const auto it = std::ranges::find(prepared_, hash, &Prepared::hash);
-  return it == prepared_.end() ? nullptr : &*it;
+  if (const auto it = std::ranges::find(prepared_, hash, &Prepared::hash); it != prepared_.end()) return &*it;
+  const auto at = at_rest_.find(hash);
+  if (at == at_rest_.end()) return nullptr;
+  AtRest& rest = *at->second;
+  std::call_once(rest.once, [&] {
+    Prepared p;
+    const PosedLayout l = layout_of(rest.shape, kNoValue);
+    p.hash = hash, p.bytes = l.bytes();
+    Preparing{*residents_}.add(p, rest.shape, kNoValue, l, 0);
+    rest.prepared = std::move(p);
+  });
+  return &rest.prepared;
 }
 
 const FrameData::Boxed* FrameData::boxed(const ir::Hash& hash) const {
@@ -434,59 +447,42 @@ void record_boxes(RecordContext& c) {
 
 // ---- engine.copy_forms ------------------------------------------------------------------------------------------------
 
-struct TablePush {
-  Bytes from, to;
-  U rows, pad;
-};
-static_assert(sizeof(TablePush) == palladion::render::shapes::shaders::push::copy_forms::gPass::size);
-
 std::span<const FormWords> table_of(const void* frame, const Node& node) { return frame_data(frame).table(node.params[0].hash); }
-Bytes told(const FormWords& f) { return f.forms->of_row.size() * sizeof(U); }  // 0 of rows that have their own
-
+Bytes table_bytes(std::span<const FormWords> table) {
+  Bytes rows = 0;
+  for (const FormWords& f : table) rows += f.rows;
+  return std::max<Bytes>(rows, 1) * sizeof(U);
+}
 Fragment plan_table() {
   Fragment f;
   f.cpu = true;
   f.slots = {{"forms", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   PassTemplate p;
-  p.name = "shapes.copy_forms";
-  p.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), gpu::Access::Write, gpu::kStageCompute}};
-  p.cost = Cost{Cost::Fs::fs(25'000'000'000), {}, {{"rows", Cost::Fs::fs(100'000)}}};  // provisional
+  p.name = "shapes.copy_forms", p.kind = gpu::PassKind::Copy;
+  p.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main), gpu::Access::Write, gpu::kStageCopy}};
   f.passes.push_back(std::move(p));
   return f;
 }
 Sizes size_table(const SizeContext& c) {
   Sizes s;
   try {
-    Bytes bytes = 0, rows = 0;
-    for (const FormWords& f : table_of(c.frame, *c.nodes.front())) {
-      bytes += told(f), rows += f.rows;
+    const auto table = table_of(c.frame, *c.nodes.front());
+    for (const FormWords& f : table)
       if (f.forms->count > kFormMask) s.error = "engine.copy_forms: a thing has " + std::to_string(f.forms->count) + " forms, over the " + std::to_string(kFormMask) + " that are told apart";
-    }
-    if (rows > UINT32_MAX) s.error = "engine.copy_forms: the copies that have several forms are over 4,294,967,295 together";
-    s.counts = {{"rows", rows, std::nullopt}};
-    s.slots = {std::max<Bytes>(bytes, 4)};
+    s.slots = {table_bytes(table)};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
   return s;
 }
-void upload_table(const CpuContext& c) {
+void fill_table(const CpuContext& c) {
   std::byte* to = c.stream[0].data();
-  for (const FormWords& f : table_of(c.frame, *c.nodes.front()))
-    if (told(f)) std::memcpy(to, f.forms->of_row.data(), told(f)), to += told(f);
-}
-void record_table(RecordContext& c) {
-  auto* e = c.open();
-  if (!e) return;
-  Bytes from = e->address(c.uses[0][0]);
-  const Bytes to = e->address(c.uses[1][0]);
+  std::vector<U> own;  // of rows that each have their own
   for (const FormWords& f : table_of(c.frame, *c.nodes.front())) {
-    const TablePush push{told(f) ? from : 0, to + f.first * sizeof(U), f.rows, 0};
-    const U n = U((Bytes(f.rows) + 63) / 64);
-    e->dispatch(c.pipelines[0], &push, sizeof push, std::min(n, kFold), (n + kFold - 1) / kFold);
-    from += told(f);
+    const std::vector<U>* of = &f.forms->of_row;
+    if (of->empty()) own.resize(f.rows), std::iota(own.begin(), own.end(), 0u), of = &own;
+    std::memcpy(to, of->data(), f.rows * sizeof(U)), to += f.rows * sizeof(U);
   }
-  e->end();
 }
 }  // namespace
 
@@ -530,9 +526,12 @@ void register_shapes(Registry& r) {
   i.exec.sizes = sizes;
   i.exec.outputs = [](const SizeContext& c) {
     // What `sizes` refuses is laid out at one record, so that its refusal is the one it names.
-    const auto& data = regions::FrameContext::from(c.frame).producers.shapes;
-    const auto* p = data ? data->find(c.nodes.front()->params[0].hash) : nullptr;
-    return std::vector<std::vector<Bytes>>{{p ? p->bytes : 4}};
+    Bytes bytes = 4;
+    try {
+      bytes = prepared(c.frame, *c.nodes.front()).bytes;
+    } catch (const std::exception&) {
+    }
+    return std::vector<std::vector<Bytes>>{{bytes}};
   };
   i.exec.record = record;
   std::string error;
@@ -553,25 +552,21 @@ void register_shapes(Registry& r) {
   };
   b.exec.record = record_boxes;
   if (!r.add_implementation(std::move(b), &error)) throw std::logic_error("shapes: " + error);
-  const auto of_table = palladion::render::shapes::shaders::copy_forms();
   Implementation t;
   t.kind = kTableKind, t.id = kTableImplementation, t.group = kGroup;
   t.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   t.forms = {kTableForm, "", {}};
-  t.exec.modules = {of_table};
-  t.exec.pipelines = {gpu::ComputePipelineDesc{of_table, "copyForms", "shapes.copy_forms"}};
   t.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return plan_table(); };
   t.exec.sizes = size_table;
   t.exec.outputs = [](const SizeContext& c) {
-    Bytes rows = 0;
     try {
-      for (const FormWords& f : table_of(c.frame, *c.nodes.front())) rows += f.rows;
+      return std::vector<std::vector<Bytes>>{{table_bytes(table_of(c.frame, *c.nodes.front()))}};
     } catch (const std::exception&) {  // `size_table`'s to say
+      return std::vector<std::vector<Bytes>>{{sizeof(U)}};
     }
-    return std::vector<std::vector<Bytes>>{{std::max<Bytes>(rows, 1) * sizeof(U)}};
   };
-  t.exec.cpu = upload_table;
-  t.exec.record = record_table;
+  t.exec.cpu = fill_table;
+  t.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, c.sizes.slots.at(0)); };
   if (!r.add_implementation(std::move(t), &error)) throw std::logic_error("shapes: " + error);
   for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     for (const char* kind : {kKind, kBoxesKind, kTableKind})

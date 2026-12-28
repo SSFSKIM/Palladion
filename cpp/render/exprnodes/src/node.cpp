@@ -32,7 +32,7 @@ constexpr const char* kPassNames[] = {"expr.evaluate", "expr.fixup", "expr.flags
 
 // Pipelines, in the order Executable::pipelines declares them: the evaluate pass's are last (the interpreter, or the
 // package's kernels by structure).
-enum Pipe : std::uint32_t { kFixup, kFlags, kEvaluate };
+enum Pipe : std::uint32_t { kFixup, kFlags, kFolds, kEvaluate };
 
 /// What an implementation's functions share.
 struct Impl {
@@ -63,8 +63,8 @@ Fragment plan(const NodeShape& s, const Impl& im) {
       p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute}), p.table = 1;
       for (std::size_t e = 0; e < s.inputs[0].size(); ++e) p.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, gpu::kStageCompute});
     }
-    // A chunk of the evaluate pass has a dispatch for each kernel at most.
-    p.cost = cost_of(Pass(k), row, k ? 1 : std::max<std::uint32_t>(1, std::uint32_t(im.kernel_of.size())));
+    // A chunk of the evaluate pass has a dispatch for each kernel at most, and one of the flags pass another for the folds.
+    p.cost = cost_of(Pass(k), row, k ? std::uint32_t(k) : std::max<std::uint32_t>(1, std::uint32_t(im.kernel_of.size())));
     p.cut = axis_of(Pass(k));
     f.passes.push_back(std::move(p));
   }
@@ -81,11 +81,13 @@ const FrameData::Prepared* prepared(const void* frame, const Node& node) {
   return frame_data(regions::FrameContext::from(frame)).find(node.params[0].hash);
 }
 
-/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads. Of forms,
-/// whose leaves the kernel has beside its constants, then for each entry the uses of rows and those leaves, and which row each form is.
+/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads, then the
+/// folds. Of forms, whose leaves the kernel has beside its constants, then for each entry the uses of rows and those leaves, and which
+/// row each form is.
 struct Places {
   std::uint64_t leaves = 0;
   Auxiliary aux;  // per entry
+  std::uint64_t folds() const { return aux.words; }
   std::uint64_t uses = 0, rows = 0, words = 0;
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
@@ -93,7 +95,7 @@ Places places(const Impl& im, const FrameData::Prepared& g) {
   std::vector<const Surface*> surfaces;
   for (const FrameData::Entry& e : g.entries) surfaces.push_back(e.surface);
   Places p{leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
-  p.uses = p.rows = p.words = p.aux.words;
+  p.uses = p.rows = p.words = p.aux.words + g.folds.size();
   if (!im.forms) return p;
   for (const FrameData::Entry& e : g.entries) p.rows += expr::kUseWords * e.formed->uses.size() + e.kernel->params.size();
   p.words = p.rows + (g.entries.empty() ? 0 : g.entries[0].formed->forms->rows.size());
@@ -159,7 +161,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     for (const FrameData::Entry& e : g->entries) {
       s.error = refusal(im, fd, e, std::max<std::uint32_t>(1, ctx.settings.shutter_steps));
       if (!s.error.empty()) return s;
-      work.push_back({e.layout, im.evaluator == Evaluator::Tape ? e.surface->tape_operations : e.surface->operations});
+      work.push_back({e.layout, im.evaluator == Evaluator::Tape ? e.surface->tape_operations : e.surface->operations, e.side});
     }
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     // Word offsets fit the records' 32 bits (prepass.cpp's output_limit).
@@ -197,12 +199,14 @@ void cpu(const CpuContext& c, const Impl& im) {
     const std::vector<float>& own = g->entries[i].kernel->params;
     Record r = g->records[i];  // `uv` is there already, or read by none
     r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i];
+    if (fold_extent(g->entries[i].layout, g->entries[i].side)) r.folds = std::uint32_t(at.folds() + g->entries[i].folds_at) - r.aux;
     std::memcpy(in + i * sizeof r, &r, sizeof r);
     if (im.forms) continue;
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
   at.aux.write(in);
+  if (!g->folds.empty()) std::memcpy(in + 4 * at.folds(), g->folds.data(), 4 * g->folds.size());
   std::uint64_t uses = at.uses;
   for (std::size_t i = 0; im.forms && i < g->records.size(); ++i) {
     const FrameData::Entry& e = g->entries[i];
@@ -232,7 +236,7 @@ void record(RecordContext& c, const Impl& im) {
   const std::size_t to = im.forms ? 3 : im.bends ? 2 : 1;
   if (c.uses[to].size() != 1) throw std::logic_error("engine.expr_surface: its product is one slot");
   // The chunk N3's lowering handed this pass (every pass declares a cut axis; uncut, the whole extent).
-  const std::uint64_t whole = g->units[axis];
+  const std::uint64_t folds_from = g->units[axis], whole = folds_from + (pass == Pass::Flags ? g->fold_units : 0);
   const std::uint64_t begin = c.chunk.end ? c.chunk.begin : 0, end = c.chunk.end ? c.chunk.end : whole;
   if (whole > UINT32_MAX || end > whole || begin >= end)
     throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
@@ -259,15 +263,23 @@ void record(RecordContext& c, const Impl& im) {
     }
   }
   const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[to][0]), points = im.bends ? e->address(c.uses[1][0]) : in, rows = im.forms ? e->address(c.uses[2][0]) : in;
-  const auto first = [&](std::uint32_t i) { return i < g->records.size() ? g->records[i].first[axis] : whole; };
+  const auto first = [&](std::uint32_t i) { return i < g->records.size() ? g->records[i].first[axis] : folds_from; };
   // The last record that starts at or before a unit.
   const auto holds = [&](std::uint64_t unit) {
     return std::uint32_t(std::ranges::upper_bound(g->records, unit, {}, [&](const Record& r) { return std::uint64_t(r.first[axis]); }) - g->records.begin()) - 1;
   };
-  for (std::uint64_t at = begin; at < end;) {
+  const auto dispatch = [&](gpu::Pipeline* pipe, std::uint64_t at, std::uint64_t last, std::uint32_t from, std::uint32_t count) {
+    const std::uint64_t units = last - at;
+    const ExprPush q{.job = in, .leaves = rows, .aux = in, .uv = points, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = count};
+    const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
+    if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
+    e->dispatch(pipe, &q, sizeof q, x, y);
+  };
+  const std::uint64_t until = std::min(end, folds_from);
+  for (std::uint64_t at = begin; at < until;) {
     // From `at` on, the chunk's units that one pipeline evaluates: all of them, or those of the surfaces of one kernel.
     const std::uint32_t from = holds(at);
-    std::uint32_t to = holds(end - 1) + 1;
+    std::uint32_t to = holds(until - 1) + 1;
     const std::uint32_t evaluate = im.bends ? 0 : kEvaluate;
     gpu::Pipeline* pipe = c.pipelines[pass == Pass::Fixup ? kFixup : pass == Pass::Flags ? kFlags : evaluate];
     if (pass == Pass::Evaluate && im.evaluator == Evaluator::Kernel) {
@@ -276,13 +288,12 @@ void record(RecordContext& c, const Impl& im) {
                                                   [](const FrameData::Entry& x) { return x.surface->kernel; }) - g->entries.begin());
       pipe = c.pipelines[evaluate + im.kernel_of.at(g->entries[from].surface->structure)];
     }
-    const std::uint64_t last = std::min(end, first(to)), units = last - at;
-    const ExprPush q{.job = in, .leaves = rows, .aux = in, .uv = points, .out = out, .textures = textures, .unit_base = std::uint32_t(at), .unit_end = std::uint32_t(last), .first = from, .count = to - from};
-    const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
-    if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
-    e->dispatch(pipe, &q, sizeof q, x, y);
+    const std::uint64_t last = std::min<std::uint64_t>(until, first(to));
+    dispatch(pipe, at, last, from, to - from);
     at = last;
   }
+  // The folds' units come after every surface's, and are counted from their own first.
+  if (end > folds_from) dispatch(c.pipelines[kFolds], std::max(begin, folds_from) - folds_from, end - folds_from, 0, std::uint32_t(g->records.size()));
   e->end();
 }
 
@@ -299,7 +310,8 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
   i.exec.modules = {fused};
   if (!im.bends)
     i.exec.pipelines = {gpu::ComputePipelineDesc{fused, "exprFixupFused", "expr.fixup_fused"},
-                        gpu::ComputePipelineDesc{fused, "exprFlagsFused", "expr.flags_fused"}};
+                        gpu::ComputePipelineDesc{fused, "exprFlagsFused", "expr.flags_fused"},
+                        gpu::ComputePipelineDesc{fused, "exprFoldsFused", "expr.folds_fused"}};
   if (im.evaluator == Evaluator::Tape)
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{fused, "exprInterpretFused", "expr.interpret_fused"});
   for (const auto& m : kernels) {

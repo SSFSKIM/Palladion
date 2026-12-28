@@ -25,12 +25,11 @@ uint3 beside(uint id, Numbered n) {
     }
     // Both triangles of a cell begin at its lower left corner (expr_interp.slang). The first has the lower and the right side, the second
     // the upper and the left one, and between them is the way to the upper right corner: a triangle's first side where the domain runs
-    // that way round, and else its last.
-    const uint cell = n.own >> 1u, x = cell % ring.across;
-    uint* corner = ((Mesh*)(g.shaded + 1))[n.chunk.mesh].indices + 3u * n.own;
-    const bool first = (n.own & 1u) == 0u, slanting = corner[1] - corner[0] == ring.across + 2u;
+    // that way round, and else its last. (Not by the corners' numbers: beside a fold a cell has other ones, abi.h.)
+    const uint cell = n.own >> 1u, x = cell % ring.across, cells = ring.cells >> 1u;
+    const bool first = (n.own & 1u) == 0u, slanting = first == ((ring.cells & 1u) != 0u);
     const uint across = first ? id + 1u : id - 1u;
-    const uint row = first ? (cell >= ring.across ? id + 1u - 2u * ring.across : id) : (cell + ring.across < ring.cells ? id - 1u + 2u * ring.across : id);
+    const uint row = first ? (cell >= ring.across ? id + 1u - 2u * ring.across : id) : (cell + ring.across < cells ? id - 1u + 2u * ring.across : id);
     const uint column = first ? (x + 1u < ring.across ? id + 3u : id) : (x > 0u ? id - 3u : id);
     // Of the two that aren't slanting the middle one is the right side or the upper one.
     const uint middle = first ? column : row, other = first ? row : column;

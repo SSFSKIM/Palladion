@@ -241,6 +241,7 @@ class WalkPlan {
       if ((t.name == "Property" && field == "value") || (t.name == "Rig" && field == "values")) out.of_property = true;
       if (t.name == "Surface" && field == "bend") out.params = 3, out.of_bend = true;  // the place that its source gives
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
+      if (t.name == "ShaderFormula" && field == "formula") out.params = 4 + 1024;  // what it takes, then what it is given (shaders.cpp)
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
     }

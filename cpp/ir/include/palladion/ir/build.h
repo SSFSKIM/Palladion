@@ -30,6 +30,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/surface_answers.h"
 #include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
@@ -181,11 +182,15 @@ struct LightOptions {
   /// Where the bytes of the package's blobs are, for what is measured of a mesh whose points are in them (sent_light.h).
   const Blobs* blobs = nullptr;
   eval::KeptSentLight* kept = nullptr;  // what was measured before (sent_light_kept.h)
-  /// What the package's shaders say (shader_says.h). Without it a surface with one sends light back as bright as its stand-in, and grey.
+  /// What the package's shaders say (shader_says.h) of what bodies are made of. Without it such a surface sends light back as bright as
+  /// its stand-in, and grey.
   const eval::OpensShaderSays* says = nullptr;
+  /// And those that surfaces wear (surface_answers.h). Without it each is its one BaseColor.
+  eval::OpenSurfaceAnswers answers = {};
 };
-/// And what stands on all of that and on the package's compiled shaders, which a build that has any writes before it: the light that
-/// surfaces send on, and what the bakes are for each view that shows the scene otherwise.
+/// And what stands on all of that and on the package's compiled shaders, which a build that has any writes before it: how a 3D scene goes
+/// from frame to frame (cpp/eval's watch.h), the light that surfaces send on, and what the bakes are for each view that shows the scene
+/// otherwise. The bytes depend on neither `threads` nor `kept`.
 bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options = {});
 
 /// Both, for a build of a scene without shaders of its own.
@@ -202,7 +207,7 @@ struct BuildOptions {
   unsigned threads = 0;
   eval::StepCallout* step_callout = nullptr;      // bake_stage's
   eval::ExternalOutcome* step_outcome = nullptr;  // bake_stage's
-  const Blobs* blobs = nullptr;                   // bake_stage's
+  const Blobs* blobs = nullptr;                   // light_stage's
 };
 
 /// K1's stages in order, from the wire to the package.

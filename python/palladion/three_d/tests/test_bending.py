@@ -251,6 +251,17 @@ def test_what_is_copied_may_be_a_bent_group(monkeypatch) -> None:
     assert sum(bool(getattr(m, "bend", ())) for m in bending._below(n)) == 2
 
 
+@pytest.mark.parametrize("many, edges", [(5, 64), (4096, 16), (100000, 4)])
+def test_copies_that_bend_by_their_rows_are_cut_the_coarser_the_more_there_are(monkeypatch, many, edges) -> None:
+    scene = P.Scene()
+    at, faces = np.array([(0, 0, 0), (.3, 0, 0), (0, 0, .4)]), np.array([(0, 1, 2)])
+    blade = P.Mesh(at, faces)
+    rows = P.Rows(place=np.zeros((many, 3)), lean=np.linspace(0, 1, many))
+    scene.add(P.Copies(lambda r: blade.copy().bent_by(lambda x, y, z: (x + r.lean * z * z, y, z)), rows))
+    n = next(n for n in written(scene, monkeypatch) if isinstance(n, Surface))
+    assert len(n.shape.constant.numbers) == len(divided(at, faces, [], .5 / edges)[0])
+
+
 def test_each_thing_is_cut_as_fine_as_its_own_bend_asks(monkeypatch) -> None:
     scene = P.Scene()
     near, far = P.Group(P.Box(1, 1, 1)), P.Group(P.Box(1, 1, 1).shift(100 * P.RIGHT))

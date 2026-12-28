@@ -353,6 +353,8 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       refuse(ir::code("NOT_DRAWN_YET"), i, "has a bend that reads " + std::to_string(values.size()) + " numbers of each copy's row, and " + std::to_string(kMostFormValues) + " are the most yet");
     if (f->body() || f->body_with() != kNone)
       refuse(ir::code("NOT_DRAWN_YET"), i, "holds a body of matter and has a bend of each copy's own; only skins can have one yet");
+    if (f->source_type() != S::SurfaceSource::SampledMesh)
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is a formula's surface or posed by a rig, and has a bend of each copy's own; only a mesh by itself can have one yet");
   }
   // The node has no value of what each copy has its own of, and nothing asks it for one.
   for (std::uint32_t r = 0; r < size_of(comp->reads()); ++r) {
