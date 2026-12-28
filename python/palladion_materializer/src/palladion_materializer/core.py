@@ -932,7 +932,7 @@ class Materializer:
     def _validate(self, manifest: Mapping[str, Any]) -> dict:
         return validate_manifest(dict(manifest), self.capabilities)
 
-    def status(self, request: Mapping[str, Any], lock: LockDirectory, *, hydrate_missing: bool = True, remember: bool = True) -> BindingStatus:
+    def status(self, request: Mapping[str, Any], lock: LockDirectory, *, hydrate_missing: bool = True, remember: bool = True, here: bool = True) -> BindingStatus:
         """The binding status, computed from one read of the entry; ``base`` is that read's digest.
 
         A write that follows from this status names ``base`` as its expected
@@ -947,9 +947,9 @@ class Materializer:
             if not needs_frames or self.conditioner.frame_source is not None:
                 fresh = self.conditioner.input_fresh(request, lock, remember=remember)
         try:
-            return replace(binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh), base=base)
+            return replace(binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh, here=here), base=base)
         except ConditioningUnavailable as e:
-            st = binding_status(request, entry, self.store, self.capabilities)
+            st = binding_status(request, entry, self.store, self.capabilities, here=here)
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
     def _unready(self, request: Mapping[str, Any], lock: LockDirectory, *, fetch: bool) -> str | None:
@@ -979,6 +979,11 @@ class Materializer:
         anew = regenerate  # nothing that is paid for already answers
         if refused:  # another take in place of these: only while one of them is what is bound, by the very read that the write will name
             regenerate = self._replaceable(st) and st.entry["blob"] in refused
+        if st.status == LOCK_BLOB_MISSING and (regenerate or renew):  # what is replaced needn't be here
+            st = self.status(request, lock, hydrate_missing=False, remember=persist, here=False)
+            anew = regenerate = regenerate or (st.status == S_LOCKED and kind == made.KIND)  # its recipe makes it once more, which costs nothing
+            if st.status == S_LOCKED and not regenerate:  # nothing about it has changed: only its file is lost, and another costs
+                return Outcome(rid, "rejected", LOCK_BLOB_MISSING, f"{st.entry['blob']} is neither here nor in the remote, and it is what was asked for: --regenerate {rid} has another made")
         if st.status in S_REJECTED:
             return Outcome(rid, "rejected", st.status, st.reason)
         if st.entry is not None and st.status == S_PLACEHOLDER and not regenerate:  # bound as a step; it is here, and paid for
