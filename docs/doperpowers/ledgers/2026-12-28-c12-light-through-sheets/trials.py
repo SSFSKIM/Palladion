@@ -10,8 +10,8 @@ def rgb(h): h = h.lstrip("#"); return np.array([int(h[i:i+2], 16) for i in (0, 2
 
 def rose(n=768, tall=1.5):
     import os
-    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"rose-{n}.npy")
-    if os.path.exists(f): return np.load(f)
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "roses.npz")  # as the lines below drew them, for a Python without Pillow
+    if os.path.exists(f): return np.load(f)[f"rose{n}"]
     """A painted window: a rose over three lancets, lead between the panes."""
     from PIL import Image, ImageDraw
     k = 2; w, h = n*k, int(n*tall)*k
