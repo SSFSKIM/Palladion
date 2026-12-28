@@ -4904,9 +4904,10 @@ WorldConfig othersHoldAhead(bool maker, bool returns) {
 TEST(DeviceRoom, WhatIsMadeAheadIsLeftToTheFrameThatWaitsForOthers) {
   for (const bool maker : {false, true})
     for (const bool returns : {false, true}) {
-      const Result r = run(othersHoldAhead(maker, returns));
+      WorldConfig w = othersHoldAhead(maker, returns);
+      const Result r = run(returns ? longWorld(w) : w);
       ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
-      expectClosed(r, false);
+      expectClosed(r, returns);
       std::set<std::string> ends{"others-hold;"};
       if (returns) ends.insert("none;");
       EXPECT_EQ(r.witness.ends, ends) << maker << returns;
