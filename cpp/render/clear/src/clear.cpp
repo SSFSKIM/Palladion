@@ -12,6 +12,7 @@
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/sent_grid.h"
