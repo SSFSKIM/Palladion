@@ -304,14 +304,31 @@ def test_a_mouth_that_is_put_where_food_is_goes_there_as_the_word_does(scene):  
 
 def test_from_sitting_to_lying_it_goes_down_and_not_twice_as_far(scene):  # noqa: F811
     F = P.Figure(asked(scene, "four-legged")).plain
-    for act in ({0: {"sits": 1}, 2: {"sits": 0, "lies": 1}}, {0: {"lies": 1}, 2: {"lies": 0, "sits": 1}}, {0: {"eats": 1}, 2: {"eats": 0, "lies": 1}}):
+    for act in ({0: {"sits": 1}, 2: {"sits": 0, "lies": 1}}, {0: {"lies": 1}, 2: {"lies": 0, "sits": 1}}):
         S = F.act(act, alive=0).state(np.linspace(0, 2.4, 25))
         for n in F.file.skins.meshes:
             z = F.file.skins.points(n, S, "skin")[..., 2]
-            assert z.min() > (-.09 if "eats" in act[0] else -.05) and (z < -.03).mean() < .005, act  # between two ways to fold a leg its elbow is a little lower than in either
+            assert z.min() > -.05 and (z < -.03).mean() < .005, act  # between two ways to fold a leg its elbow is a little lower than in either
     ends = [F.state(p).matrix("hips")[0, 2, 3] for p in ({"sits": 1}, {"lies": 1})]
     between = F.act({0: {"sits": 1}, 2: {"sits": 0, "lies": 1}}, alive=0).state(np.linspace(0, 2.4, 25)).matrix("hips")[:, 2, 3]
     assert min(ends) - .02 < between.min() and between.max() < max(ends) + .1
+
+
+def test_one_who_eats_and_goes_down_has_its_feet_where_going_down_alone_has_them(scene):  # noqa: F811
+    """Its head comes up as it begins to go down, so that no frame between is a body that neither word means: feet in the air, its belly folded into itself."""
+    F = P.Figure(asked(scene, "four-legged")).plain
+    meshes, feet = F.file.skins.meshes, [limb.bones[-1] for limb in F.card.limbs.values()]
+
+    def goes(act, till=3):
+        S = F.act(act, alive=0).state(np.linspace(0, till, 12 * till + 1))
+        lowest = np.min([F.file.skins.points(m, S, "skin")[..., 2].min(1) for m in meshes], 0)
+        return lowest, max(S.matrix(b)[:, 2, 3].max() for b in feet)
+
+    for word in ("sits", "lies"):
+        _, high = goes({0: {}, 2: {word: 1}})
+        for act, till in (({0: {"eats": 1}, 2: {"eats": 0, word: 1}}, 3), ({0: {word: 1}, 2: {word: 0, "eats": 1}}, 3), ({0: {"eats": 1}, 2: {word: 1}}, 3), ({0: {"eats": 1}, 1: {"eats": 0}, 2: {word: 1}, 4: {word: 0}}, 5)):
+            lowest, top = goes(act, till)
+            assert -.05 < lowest.min() and lowest.max() < .003 and top < high + .01, (act, lowest.min(), lowest.max(), top, high)
 
 
 def test_one_who_will_sit_and_lie_stands_on_its_feet_before(scene):  # noqa: F811

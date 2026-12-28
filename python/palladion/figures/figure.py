@@ -145,6 +145,8 @@ GOES_UP = .25, .5
 BENDS, KEEPS, MOVES, OVER_HIPS = (.25, .6, .15, .2), .6, (.05, .10), .35
 #: How high a foot comes that steps from where one word has it to where another does, against how far that is.
 STEPS_OVER = .3
+#: One with its mouth on the ground that sits or lies down: how far down it is as its head has come up, and from where on it goes to its food again.
+FEEDS = .4, .8
 #: How much of all that is between the hips and that place is used readily, stretched out, and at most.
 STRAINS = .94, .99
 #: How long a hand takes at most to what it hits, in seconds.
@@ -1696,8 +1698,9 @@ class Figure:
         down = [np.clip(full(sits), 0.0, 1.0)] if sits is not None else []
         down += [np.clip(full(v), 0.0, 1.0) for name, course in self.card.courses.items() if course.settles and name != "eats" and np.ndim(v := said(name)) + (np.ndim(v) == 0 and v != 0)]
         stands, goals = full(1.0), [(w[1], w[2], v) for (name, w), v in values.items() if name == "head" and isinstance(w, tuple) and w[0] == "on"]
-        if down:  # from the one to the other it doesn't stand between
-            stands = 1.0 - np.minimum(sum(down), 1.0)
+        if down:  # from the one to the other it doesn't stand between: its head comes up as it begins to go down, and goes to its food again once it is there
+            gone, here = [np.clip(np.minimum(sum(down), 1.0) * a - b, 0.0, 1.0) for a, b in ((1 / FEEDS[0], 0.0), (1 / (1 - FEEDS[1]), FEEDS[1] / (1 - FEEDS[1])))]
+            stands, there = 1.0 - gone * gone * (3 - 2 * gone), here * here * (3 - 2 * here)
         word = np.clip(full(said("eats")), 0.0, 1.0)
         much = word * stands
         with plainly():  # what it is at rest is kept, and worked out as it is asked for
@@ -1711,7 +1714,7 @@ class Figure:
             much = np.maximum(much, np.clip(full(v), 0.0, 1.0) * low * low * (3 - 2 * low) * near * near * (3 - 2 * near) * stands * (1.0 - full(steps.get(("held", ""), 0.0))))
         if down and np.ndim(said("eats")) + (np.ndim(said("eats")) == 0 and said("eats") != 0):
             to = "head", ("on", self._food, "mouth")
-            values[to] = np.maximum(full(values.get(to, 0.0)), word * (1.0 - stands))  # beside what a pose says of the same place
+            values[to] = np.maximum(full(values.get(to, 0.0)), word * there)  # beside what a pose says of the same place
         return {"eats": much}
 
     @functools.cached_property
@@ -1728,7 +1731,7 @@ class Figure:
             much = instead[name] if name in instead else values.get(("face", ("number", name)), 0.0) + steps.get(("word", name), 0.0)
             if np.ndim(much) or much != 0:
                 said[name] = np.clip(np.broadcast_to(np.asarray(much, float), (n,)), 0.0, 1.0)
-        others = [name for name in said if name == "eats" or self.card.courses[name].settles and self.card.courses[name].moves(whole)]
+        others = [name for name in said if name != "eats" and self.card.courses[name].settles and self.card.courses[name].moves(whole)]  # eating is over by then (`_feeds`)
         both, puts = sum(said[name] for name in others) if len(others) > 1 else None, {}
         for name, much in said.items():
             course, share = self.card.courses[name], 1.0
