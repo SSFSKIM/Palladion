@@ -21,6 +21,7 @@ import warnings
 from palladion import expr as X
 from palladion.core import Footage
 from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.membership import everything
 
@@ -351,7 +352,8 @@ class _Sound:
             if all(v < 1e-4 for _, v in own):
                 continue
             core.sound(p.file.digest, core.timeline, size=p.file.size, offset_flicks=start, gain_db=self.gain, name=p.file.name,
-                       from_flicks=passed, duration_flicks=lasts, levels=() if all(v > 1 - 1e-4 for _, v in own) else own, with_picture=True, **self.clock.handle._beside)
+                       from_flicks=passed, duration_flicks=lasts, levels=() if all(v > 1 - 1e-4 for _, v in own) else own, with_picture=True,
+                       **self.clock.handle._mixed)
 
     def _pieces(self, end: int) -> list:
         """The stretches at its own speed until the scene's end, those that go on from one another as one."""
@@ -385,12 +387,14 @@ class _Sound:
         moving, still, times = [], 1.0, {0, end, *(t for t, _ in shown)}
         n = self.clock.wearer
         while n is not self.c.core.root:
-            for name in ("opacity", "layer_opacity", *(("fill_opacity",) if n is self.clock.wearer else ())):
+            if getattr(n, "group_part", None) in (fb.Part.Clip, fb.Part.Mask):  # what it is there for is its outline or its light, and no picture of it is seen
+                return [(0, 0.0), (end + 2 * _RAMP, 0.0)]
+            for name in ("visible", "opacity", "layer_opacity", *(("fill_opacity",) if n is self.clock.wearer else ())):
                 if name not in n.property_names().values():
                     continue
                 clips, base = n.clips(name), n.base(name)
                 if not clips and _Clock._is_number(base):
-                    still *= float(base)
+                    still *= float(base) if name != "visible" else float(float(base) > .5)
                     continue
                 spans = [self.moments._span(c) for c in clips]
                 if not _Clock._is_number(base):
@@ -426,7 +430,8 @@ class _Sound:
 
     def _value(self, node, name: str, t: int) -> float:
         got = self.moments.property(node, name, 0, _When(_seconds(t), t))
-        return float(got) if _Clock._is_number(got) else 1.0
+        got = float(got) if _Clock._is_number(got) else 1.0
+        return got if name != "visible" else float(got > .5)
 
 
 def _between(levels: list, start: int, end: int) -> list[tuple[int, float]]:

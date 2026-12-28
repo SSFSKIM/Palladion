@@ -304,6 +304,45 @@ def test_who_speaks_in_it_is_speech_and_a_street_goes_under_it(files):
         P.VideoMobject("lake.mp4", under_speech=90)
 
 
+def test_what_is_not_seen_of_it_is_not_heard(files):
+    def of(place):
+        s = P.Scene(fps=60)
+        place(s, P.VideoMobject("lake.mp4", speech=True))
+        s.wait(2)
+        return heard(s)
+
+    def hidden(s, lake):
+        lake.visible = False
+        s.add(lake)
+
+    def within(s, lake):
+        group = P.Group(lake)
+        group.visible = False
+        s.add(group)
+
+    def till_one(s, lake):
+        s.add(lake)
+        s.wait(1)
+        lake.visible = False
+
+    assert of(hidden) == [] and of(within) == []
+    [(start, _, _, levels, _)] = of(till_one)
+    assert start == 0 and levels[0] == (0, 1) and levels[-1][1] == 0 and all(v == (at <= 1) for at, v in levels)
+    assert len(of(lambda s, lake: s.add(P.Layer(lake, clip=P.Circle())))) == 1
+    assert of(lambda s, lake: s.add(P.Layer(P.Square(), clip=lake))) == []
+
+
+def test_a_group_is_put_back_beside_a_video_with_a_voice(files):
+    s = P.Scene(fps=60)
+    lake, dot = P.VideoMobject("lake.mp4", width=2, speech=True), P.Square(1)
+    group = P.Group(lake, dot)
+    group.save_state()
+    s.add(group)
+    s.play(P.Transform(dot, P.Circle(1)))
+    s.play(P.Restore(group))
+    assert len(heard(s)) == 1
+
+
 def test_a_loop_is_heard_in_each_round_and_a_group_fades_it(files):
     s = P.Scene(fps=60)
     lake = P.VideoMobject("lake.mp4", trim=(1, 3), loop=True, delay=.5)

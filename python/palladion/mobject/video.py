@@ -99,8 +99,8 @@ class VideoMobject(_Plays):
     `trim=(2, 5.5)` plays those seconds of the file, `(2, None)` from there to its end. `speed=.5` is half as fast, -1 backwards.
     `loop=True` plays it over and over, `loop=8` with 8 seconds a round. `delay=1` holds its first frame for a second.
     `sound=False` leaves its sound out, `gain=-6` makes it quieter, in dB. `speech=True` says that somebody speaks in it, an interview:
-    music goes under it then as it does under a narration. `under_speech=True` has its own sound go under who speaks, by 12 dB or by the
-    number given: a street that is shown while someone tells of it.
+    music goes under it then as it does under a narration. `under_speech=True` keeps its own sound at least 12 dB quieter than
+    who speaks, or by as many as the number says: a street that is shown while someone tells of it.
 
         scene.play(P.FadeIn(lake)); scene.wait(lake.duration - 1)
         scene.play(lake.animate.set(speed=0))         # it comes to a stop; speed=1 goes on from there, speed=-1 runs back
@@ -132,7 +132,7 @@ class VideoMobject(_Plays):
         if not isinstance(speech, bool) or speech and under is not None:
             raise ValueError(f"{what}: speech is True or False, and what is speech doesn't stay under it: speech={speech!r}, under_speech={under_speech!r}")
         self._heard = gain if sound and self.playing.file.media.sound else None
-        self._beside = {"speech": speech, "under_speech": under}
+        self._mixed = {"speech": speech, "under_speech": under}
 
     def _begin(self, file: VideoFile, what: str, width, height, opacity, kwargs, **plays) -> None:
         super().__init__(fill_opacity=opacity, stroke_width=0, stroke_opacity=0, **kwargs)
