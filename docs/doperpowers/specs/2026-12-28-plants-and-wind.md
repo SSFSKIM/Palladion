@@ -1,6 +1,6 @@
 # Plants, and one wind for the whole scene
 
-Design page of `C5-cinematic-3d`, 2026-12-28. Status: proposed; the grower exists as a trial beside a stress-test shot (a wood in the morning after rain), nothing of it is in the SDK. It follows [modelling by script](2026-12-28-modelling-by-script.md), which leaves plants to libraries and generators, [rows on a surface](2026-12-26-rows-on-a-surface.md), [copies with forms of their own](2026-12-28-copies-with-forms-of-their-own.md) and [bending](2026-12-25-bending.md).
+Design page of `C5-cinematic-3d`, 2026-12-28. Status: proposed; the grower exists as a trial beside [a stress-test shot](../ledgers/2026-12-28-c5-stress-shots.md) of a wood after rain ([plants.py](../ledgers/2026-12-28-stress-shots/plants.py)), nothing of it is in the SDK. It follows [modelling by script](2026-12-28-modelling-by-script.md), which leaves plants to libraries and generators, [rows on a surface](2026-12-26-rows-on-a-surface.md), [copies with forms of their own](2026-12-28-copies-with-forms-of-their-own.md) and [bending](2026-12-25-bending.md).
 
 ## What it is for
 
@@ -21,7 +21,7 @@ One rule makes all of them. An axis has a length and a way that it takes: up, to
 | `width`, `tip`, `sides` | its stem |
 | `blade`, `fold`, `wave` | its leaf: an outline, how far the halves are folded up, how the edge waves |
 
-`FERN`, `BIRCH`, `CORN` and `GRASS` are four settings of two to four orders each, and no code. `seed` is another one of its kind, `age` from 0 to 1 how far it has grown: fewer nodes and shorter axes. The numbers of a tree follow Weber and Penn, "Creation and Rendering of Realistic Trees" (1995); how leaves stand, Prusinkiewicz and Lindenmayer, *The Algorithmic Beauty of Plants* (1990).
+`FERN`, `BIRCH`, `CORN` and `GRASS` are four settings of two to four orders each, and no code. When the wood wanted a herb for its shade and broken twigs for its path, `SORREL` (three heart-shaped leaves on a stalk) and `TWIG` were three lines each. `seed` is another one of its kind, `age` from 0 to 1 how far it has grown: fewer nodes and shorter axes. The numbers of a tree follow Weber and Penn, "Creation and Rendering of Realistic Trees" (1995); how leaves stand, Prusinkiewicz and Lindenmayer, *The Algorithmic Beauty of Plants* (1990).
 
 **What it opens:** crops, garden plants, palms, reeds, house plants, seaweed; hedges and ivy with a surface to follow; feathers, corals and frost, which branch by the same rule; a plant that grows before the camera, since `age` is a number.
 
@@ -57,7 +57,9 @@ And it needs a **gust as a thing that is directed**: one that begins at the lens
 
 ## Costs
 
-To be filled in from the first pictures: ms a frame at 1080p with blur, memory of the card and the three largest passes, on the 54th's line and on each of the 55th's heads.
+The wood has 44 birches within 44 m and 110 beyond, each a copy of one of four trees of about 500,000 triangles; 620 ferns of 33,000; 2,600 tufts, 2,400 herbs, 34 saplings; some 25,000 fallen leaves, pebbles and twigs; and 4 ferns of 400,000 near the lens that bend. Its package takes 34 to 50 s to build and is 280 MB.
+
+One frame of 1920x1080 by itself, everything made from nothing, took 6.7 to 18.6 s on an L4 that others used too. What a frame of a film costs, with blur, by pass and in memory, is being measured by the film-speed work on the 54th's line and the 55th, with haze, without it, and with the wind stopped; the numbers go here.
 
 ## Questions to others
 
