@@ -1077,6 +1077,11 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
       in.rows(at, l.places), in.rows(at, l.looks);
       if (l.copied) in.rows(at, l.copied->places);
+      for (const float v : l.glow_color)
+        if (!(v >= 0) || !std::isfinite(v) || (v > 0 && l.glow != schema::LineGlow::Stated)) in.fail(at + ".glow_color", "is no light, or of a glow that states none");
+      if (l.glow == schema::LineGlow::None ? l.glow_size != 0 || l.glow_strength != 0
+                                           : !(l.glow_size > 0 && l.glow_strength > 0) || !std::isfinite(l.glow_size + l.glow_strength))
+        in.fail(at + ".glow", "is of no size or strength, or there is none and it says of one");
       if (l.copied && (!l.copied->places || !l.copied->places->ask->placing || l.copied->below.empty())) in.fail(at + ".copied", "copies without places");
     }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
@@ -1250,7 +1255,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const auto stand = [&](const auto& a) {
         Card& c = scene->cards.emplace_back();
         for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));
-        c.domain = a.domain, c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
+        // As light where the view develops light because of them, which gives it its look: a line that is drawn may have a glow.
+        c.domain = d.scene3->develops() ? schema::RadiometricDomain::SceneReferred : a.domain;
+        c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
         if (!scene->lamps_of.empty()) scene->lamps_of.push_back(0);
       };
       std::ranges::for_each(d.scene3->densities, stand);

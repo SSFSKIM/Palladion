@@ -189,6 +189,12 @@ enum PropertyId : ushort {
   Slack = 98,         // 1: of a Pin, metres that a point may be from its place before the pin pulls. Below 0 counts as 0. Base 0
   Heat = 99,          // 1: of a Vent, how much hotter than the air what comes out of it is, kelvin. Base 0
   Outward = 100,      // 1: of a Vent, metres a second at which it comes out on all sides, away from the skin. Base 0
+  // Of a Lines that glows.
+  GlowColor = 107,    // 3: where its glow is Stated, the colour of that: as StrokeColor is where it is DisplayReferred, else a light, as
+                      // Emission is. Base 1
+  GlowSize = 108,     // 1: how far the glow reaches, in the units of StrokeWidth, but no StrokeScale changes it: most of it as a Gaussian
+                      // whose deviation is a quarter of this, and a faint one of all of it. Below 0 counts as 0. Base 0.148
+  GlowStrength = 109, // 1: how bright it is, 1 as every glow is unless its author says otherwise; below 0 counts as 0. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -2041,6 +2047,15 @@ table Copies {
   thins:bool (id: 6);
 }
 
+/// Light round a line, spread over the picture: what a glow is in 2D (two blurred pictures of the line, added to it), and as light, so
+/// that glows add up, what stands before one hides it place by place, and it goes with its line in the shutter. It lights nothing.
+enum LineGlow : ubyte {
+  None = 0,
+  Own = 1,     // in the line's own colour, each row's, with its light and its opacity
+  Stated = 2,  // in GlowColor, as bright all along
+  Alone = 3,   // as Own, and of the line itself nothing is drawn
+}
+
 enum LineWidth : ubyte {
   Frame = 0,  // units of the frame, as every stroke's: as wide on the screen wherever the line stands
   Space = 1,  // units of the node's own space, across: a round thread of that thickness
@@ -2088,6 +2103,8 @@ table Lines {
   end:uint = 4294967295 (id: 15);
   along:uint = 4294967295 (id: 16); // a Number 1 wide, 0 at a line's first row to 1 at its last, never falling: how the two are
                                     // counted. None: by the rows, evenly
+  glow:LineGlow (id: 17);           // with GlowSize and GlowStrength. It fades with the line's own opacity, and a thin line has less
+                                    // of it than a thick one, as in 2D
 }
 
 /// Air that moves, everywhere: how fast is its Velocity, and its Gusts. It draws nothing; what gives way to it is what names it.

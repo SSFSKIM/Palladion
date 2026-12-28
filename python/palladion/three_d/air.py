@@ -513,11 +513,11 @@ def refuse_glow(h) -> None:
     from .curve import Curve3D
 
     if h._is_line():
-        raise NotImplementedError(f"{h!r} has no glow of its own: give it light, emission=P.YELLOW with emission_strength=4, and what is "
-                                  "above 1 blooms, where the frame has a bloom; or lay a P.Halo(center, radius) where it should shine")
+        return
     if isinstance(h, Curve3D):
-        raise NotImplementedError(f"{h!r} has no glow yet, which would follow it along its length: lay a P.Halo(center, radius) where "
-                                  "it should shine")
+        raise NotImplementedError(f"{h!r} is a round tube, which has no glow of its own along its length: lay the same curve drawn as a "
+                                  "line along it, P.Curve3D(f, stroke_width=4, glow=True); or give it light, emission=P.YELLOW with "
+                                  "emission_strength=4, and what is above 1 blooms, where the frame has a bloom")
     h._points()  # what changes shape says so
 
 

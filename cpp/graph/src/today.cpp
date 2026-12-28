@@ -425,9 +425,21 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return out;
   };
   // What is walked through, as a step sees it: for the last port of its view.
+  // And behind all that the light round its lines, which every step has of the whole shutter.
+  std::optional<std::vector<Input>> glows;
   const auto bodies = [&](std::uint32_t step) {
     std::vector<Input> out;
-    if (!s3.bodies()) return out;
+    const auto halos = [&] {
+      if (!glows) {
+        glows.emplace();
+        if (roots.halo && !pair)
+          for (const bool shown : {false, true})
+            if (const auto n = roots.halo(b, shown)) glows->push_back(Input::of(*n));
+      }
+      out.insert(out.end(), glows->begin(), glows->end());
+      return out;
+    };
+    if (!s3.bodies()) return halos();
     const bool drawn = std::ranges::any_of(s3.densities, [](const scene::Density& a) { return a.shader != nullptr; });
     if (drawn && !roots.walk_of) throw std::invalid_argument("what shaders draw in space: who made this frame's graph doesn't say which step's walk a step reads");
     if (s3.clouds()) {
@@ -439,7 +451,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (a.shader)
         out.push_back(Input::of(b.add("engine.space", {Value::of(view.hash), Value::of(scene::density_hash(s3, a)), Value::of(a.shader->hash), Value::u32(roots.walk_of(std::uint32_t(out.size()), step)), Value::u32(std::uint32_t(out.size())), Value::u32(std::uint32_t(a.shape[0]))},
                                       {made(*a.shader)})));
-    return out;
+    return halos();
   };
   // What a view's clear solids hide; the front surfaces are the node that `fronts` adds.
   const auto hidden = [&](const char* kind, NodeRef drawn, Params what, const Opened& opened) {
@@ -497,6 +509,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), and_sent(std::move(around), what[2].u), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2]), std::move(front[3]), std::move(throws)};
       if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(worn_through));
       of.push_back(cards), of.push_back(bodies(what[2].u));
+      of.push_back(roots.sheets && !cards.empty() ? roots.sheets(b, cards, seen, step, lamps_alone) : std::vector<Input>{});
       v3[k] = b.add(kind, drawn_by, std::move(of));
     }
 
@@ -631,25 +644,32 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const Input below = lit(under, first);
     // The first view, which is drawn whole, about a quarter into the shutter.
     seen = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4), need, {}, {}, cards};
+    if (roots.swept && !cards.empty()) seen->sheets = roots.swept(b, cards, steps / 2);
     // The lines are in no view: they are laid by the picture's tiles, against what the views say stands there at each moment (view3d's lines_tiles.h, solids.h).
     std::vector<Input> drawn;
     if (!s3.lines.empty()) {
       const Params whole{Value::of(view.hash), Value::of(s3.hash), Value::u32(steps), Value::u32(roots.margin)};
       const Input stands = Input::of(b.add("engine.solids.tiles", whole, {{need, motion}, {Input::of(one), Input::of(two)}}));
-      std::vector<Input> asked;
+      std::vector<Input> asked, round;
       std::vector<Params> kinds;
+      std::vector<std::optional<NodeRef>> halos;
       for (const bool shown : {false, true})
         if (std::ranges::any_of(s3.lines, [&](const scene::Lines& l) { return (l.domain == schema::RadiometricDomain::DisplayReferred) == shown; })) {
           kinds.push_back({Value::of(view.hash), Value::of(s3.hash), Value::u32(shown)});
           asked.push_back(Input::of(b.add("engine.lines.tiles", kinds.back(), {{lines}, {stands}})));
+          halos.push_back(roots.halo ? roots.halo(b, shown) : std::nullopt);
+          if (halos.back()) round.push_back(Input::of(roots.halo_asks(b, shown, *halos.back(), stands)));
         }
-      const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, asked}));
-      for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
+      std::vector<Input> asks = asked;
+      asks.insert(asks.end(), round.begin(), round.end());
+      const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, std::move(asks)}));
+      for (std::size_t k = 0; k < kinds.size(); ++k)
+        drawn.push_back(Input::of(halos[k] ? b.add("engine.lines.drawn.glow", kinds[k], {{lines}, {asked[k]}, {solids}, cards, {Input::of(*halos[k])}}) : b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
     }
     seen->lined = drawn;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass),
-                  cards.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(one), Input::of(two)}, cards, std::move(drawn)});
+                  cards.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(one), Input::of(two)}, cards, std::move(drawn), seen->sheets});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

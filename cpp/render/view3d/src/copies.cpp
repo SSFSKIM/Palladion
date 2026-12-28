@@ -14,6 +14,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/lines.h"
+#include "palladion/render/view3d/lines_halo.h"
 #include "palladion/render/shapes/form.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -304,7 +305,7 @@ void register_copies_kind(Registry& r) {
 
 std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, kLinesForm, pictures::kMapForm, kCopiesForm}; }
 void ensure_surface_forms(Registry& r) {
-  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), shapes::ensure_boxes_form(r), shapes::ensure_table_form(r), ensure_lines_form(r), ensure_bodies_form(r), pictures::ensure_map_form(r);
+  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), shapes::ensure_boxes_form(r), shapes::ensure_table_form(r), ensure_lines_form(r), ensure_bodies_form(r), ensure_halo_form(r), pictures::ensure_map_form(r);
   if (r.form(kCopiesForm)) return;
   Component bytes;
   bytes.name = "copies";

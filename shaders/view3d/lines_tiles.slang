@@ -195,7 +195,7 @@ void csSet(uint3 id : SV_DispatchThreadID) {
     if (k >= h->points) return;
     Piece i;
     Stand s;
-    if (!pieceOf(h, 0u, g.shown, k, i, s)) {
+    if (!pieceOf(h, 0u, g.shown, k, i, s) || (i.flags & LINE_DARK) != 0u) {
         g.rooms[k].x0 = 1.0, g.rooms[k].x1 = -1.0;
         return;
     }

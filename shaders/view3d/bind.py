@@ -376,7 +376,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 #ifdef VIEW_AIR
     // As see_through.slang's keepSeen.
     AirHead* air = (AirHead*)(gScene.step + 1);
-    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z));
+    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z), true, float4(airLean(air, z, dp.slope), 0.0, 0.0));
     if (displayReferred(key >> 16)) straight = airOnShown(air, before).over(straight);
     else {
         const AirFragment a = throughFragment(airOver(before), straight, h2f(alpha));
@@ -425,11 +425,16 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_shade_cards_metal", ids + whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n#define VIEW_RESOLVE\n" + shallow)
+    # What joins cards that stand in light to a view that engine.lit3d draws, and where their light is asked.
+    for name in ("sheet", "sheet_lit", "sheet_places", "sheet_moments", "sheet_light"):
+        emit(name, (here / f"{name}.slang").read_text())
+    emit("sheet_table", replace((here / "sheet_table.slang").read_text(), '"../shadows/light_place.slang"', '"shadows/light_place.slang"'))
+    emit("view_lit_sheets", ids + "#define VIEW_CARDS\n#define VIEW_SHEETS\n#define VIEW_LIT_THROUGH\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
-    for name in ("its_own", "lines_laid", "lines_over"):
+    for name in ("its_own", "lines_laid", "lines_over", "lines_halo.h"):
         emit(name, (here / f"{name}.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)
@@ -440,7 +445,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n" + airy + shallow)
     emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
-    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards", "lit_see_metal", "lit_cards_metal"):
+    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards", "lit_sheets", "lit_see_metal", "lit_cards_metal"):
         emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
     turning = "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
     emit("turning", (here / turning).read_text())
@@ -450,7 +455,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("layer_cell", (here / "../coverage2d/layer_cell.slang").read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
                                      '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
-    for name in ("card_cells", "card_picture", "moment_cards", "card_moments"):
+    for name in ("card_cells", "card_picture", "moment_cards", "cards_over", "card_moments"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("flat_walk", (here / "flat_walk.slang").read_text())
     emit("sort_cards", (here / "sort_cards.slang").read_text())

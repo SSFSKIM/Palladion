@@ -4193,16 +4193,19 @@ void Writer::tier1_first() {
   exposure_ = f32(node(s0, camera)[P::ExposureEv100][0]);
 }
 
-namespace {
-
-/// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws, cards, densities and lines alone.
 bool shows_light(const Scene3& s) {
   return std::any_of(s.runs.begin(), s.runs.end(), [](const Scene3::Placed& p) { return p.run->lit; }) ||
          std::any_of(s.cards.begin(), s.cards.end(), [](const Card& c) { return c.domain == S::RadiometricDomain::SceneReferred; }) ||
          s.lights_air();
 }
 
-}  // namespace
+Lamp lamp_of(const OpenedScene::Impl& o, eval::FrameLight::Lamp&& from) {
+  const eval::NodePrep& p = o.e->nodes[from.node];
+  Lamp out{p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(from.value)};
+  if (o.shaders)
+    if (const auto named = o.shaders->lamps.find(from.node); named != o.shaders->lamps.end()) out.named = named->second;
+  return out;
+}
 
 // A solid of one to four pixels is found by some of the raster's samples and not by others, so its light changes from frame to
 // frame as it moves, by a quarter to a twentieth, and its glow and its veil with it. A soft ball in the air holds still at any
@@ -4446,12 +4449,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
-      t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      t.lamps.push_back(lamp_of(o_, std::move(l)));
       if (p.stands_in >= 0 && p.casts_shadows)
         for (std::uint32_t k = 0; k < drawn_.size(); ++k)
           if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
-      if (o_.shaders)
-        if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
@@ -4674,7 +4675,17 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   l.opacity = f32(clamp01(n.opacity) * (drawn ? clamp01(n[P::StrokeOpacity][0]) : 1));
   l.width = f32(stroke_width(at(s0, i), Reader::W9));
   l.covers = said.covers;
-  if (!(l.opacity > 0) || !(l.width > 0) || (!l.covers && l.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
+  if (!(l.opacity > 0) || !(l.width > 0)) return std::nullopt;  // a NaN shows nothing
+  if (said.glow != S::LineGlow::None) {
+    const auto& glow = n[P::GlowColor];
+    const bool stated = said.glow == S::LineGlow::Stated;
+    for (std::size_t c = 0; stated && c < 3; ++c) l.glow_color[c] = drawn ? decoded(glow[c]) : std::max(f32(glow[c]), 0.f);
+    l.glow = said.glow, l.glow_size = f32(n[P::GlowSize][0]), l.glow_strength = f32(n[P::GlowStrength][0]);
+    if ((stated && no_colour(glow)) || !(l.glow_size > 0) || !(l.glow_strength > 0) || (stated ? l.glow_color : l.color) == Vec3{})
+      l.glow = S::LineGlow::None, l.glow_color = {}, l.glow_size = l.glow_strength = 0;
+    if (said.glow == S::LineGlow::Alone) l.covers = false;
+  }
+  if (!l.covers && (l.color == Vec3{} || said.glow == S::LineGlow::Alone) && l.glow == S::LineGlow::None) return std::nullopt;
   l.values = said.values, l.origin = said.origin, l.rows = said.rows;
   l.color_width = said.color_width, l.color_encoded = said.color_encoded;
   l.dots = said.dots, l.closed = said.closed, l.in_space = said.in_space, l.cap = said.cap;
@@ -4734,7 +4745,7 @@ std::shared_ptr<const CardContent> Writer::card_content(const Scene& s0, std::ui
 std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
   const bool tier1_empty = !scene3.shows();
   auto v = std::make_shared<View>();
-  if (shows_light(scene3)) v->look = e_.look;
+  if (shows_light(scene3) || scene3.develops()) v->look = e_.look;
   v->background = background_;
   v->frame_size = {f32(e_.frame_size[0]), f32(e_.frame_size[1])};
   if (tier1_empty) {
