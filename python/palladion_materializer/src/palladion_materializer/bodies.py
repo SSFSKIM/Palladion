@@ -148,7 +148,7 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
         else:
             # The word cancels the fold in always. Start at 1 so that 0 still shuts them, and 1 never opens them twice.
             out["stands"] = {"wings open": 1}
-            out["goes"] = {"flies": True, **flight}
+            out["goes"] = {"flies": True, "lands": False, **flight}
         for s in _SIDES:
             if f"{s} wing's tip" in spots:
                 places[f"{s} wing's tip"] = put(f"{s} wing 5", spots[f"{s} wing's tip"])

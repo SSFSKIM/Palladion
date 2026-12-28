@@ -550,7 +550,7 @@ def _on_legs(tree: Tree, body: str, wings: int = 0) -> tuple[Tree, dict[int, str
 
 
 def _named_trunk(tree: Tree, body: str, said: dict[int, str], trunk: list[int], neck: list[int], legs: set[int], inner: set[int], tips: Sequence[int]) -> tuple[Tree, dict[int, str]]:
-    P, tall, hips = tree.places, tree.tall, tree.parents.index(-1)
+    P, tall, hips, aloft = tree.places, tree.tall, tree.parents.index(-1), not legs
     if not neck:
         raise NotFound("nothing goes on from its back to a head")
     # The head is where ears hang; without ears, where the neck has come to its top and turns forward.
@@ -591,10 +591,34 @@ def _named_trunk(tree: Tree, body: str, said: dict[int, str], trunk: list[int], 
         if len(ears) == 2:
             for k, b in enumerate(max(some, key=lambda i: P[i[-1], 2]), 1):
                 said[b] = f"{side} ear {k}"
+    if aloft:  # its legs weren't looked for, and where they trail behind it they reach further back than its tail
+        tails = _unpaired(tree, tails)
     if tails:
         for k, b in enumerate(max(tails, key=lambda i: P[i[-1], 1]), 1):
             said[b] = f"tail {k}"
     return tree, said
+
+
+def _unpaired(tree: Tree, ways: list[list[int]]) -> list[list[int]]:
+    """Of the branches behind its hips those that aren't one of a pair of legs: two that leave the trunk each by itself and lie as mirror images. The feathers of a tail
+    part from one another further out, on a bone that they share. ``ways``: from where each leaves the trunk to its end."""
+    P, middle = tree.places, (tree.low[0] + tree.high[0]) / 2
+    by: dict[int, list[int]] = {}
+    for way in ways:  # a foot has several ends, and one leg
+        by[way[0]] = max(by.get(way[0], way), way, key=lambda w: P[w[-1], 1])
+    found = []
+    for a in by:
+        for b in by:
+            one, other = P[by[a][-1]], P[by[b][-1]]
+            long = (np.linalg.norm(one - P[tree.parents[a]]) + np.linalg.norm(other - P[tree.parents[b]])) / 2
+            off = float(np.linalg.norm([one[0] + other[0] - 2 * middle, one[1] - other[1], one[2] - other[2]]))
+            if one[0] > middle > other[0] and one[0] - other[0] > 0.02 * tree.size and off < 0.5 * long:
+                found.append((off, a, b))
+    pairs: set[int] = set()
+    for _, a, b in sorted(found):  # the likest first: a tail between two legs is nobody's other one
+        if not {a, b} & pairs:
+            pairs |= {a, b}
+    return [way for way in ways if way[0] not in pairs]
 
 
 def _tips(tree: Tree, among: list[int], foot: int) -> list[int]:

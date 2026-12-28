@@ -251,6 +251,8 @@ def folded(its: Named, points: np.ndarray) -> dict[str, float]:
     for side, sign in SIDES:
         mine = [names.index(f"{side} wing {k}") for k in range(1, 6)]
         on = np.flatnonzero(its.weights[:, mine].sum(1) > 0.95)
+        if not len(on):
+            raise NotFound(f"its {side} wing hardly moves with its own bones")
         on = on[:: max(len(on) // 1500, 1)]
         root, wrist, fingers = at[f"{side} wing 2"], at[f"{side} wing 4"], at[f"{side} wing 5"]
         p, share = points[on] - root, its.weights[on][:, mine]

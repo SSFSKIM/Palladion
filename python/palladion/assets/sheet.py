@@ -13,6 +13,7 @@ from pathlib import Path
 
 import palladion as P
 from palladion.assets import Asset
+from palladion.figures import going
 
 D = P.DEGREES
 EVERY = 2  # seconds from picture to picture: a pose is there long before its own
@@ -94,7 +95,7 @@ def _figure(scene, it, body: str) -> None:
     x, y, _ = middle = tuple(float(a + b) / 2 for a, b in zip(low, high))
     size, ground = max(float(b - a) for a, b in zip(low, high)), float(low[2])
     _lamps(scene, 1.4 * size, middle)
-    aloft = it.plain.card.data.get("goes", {}).get("flies") is True
+    aloft = going.never_lands(it.plain)
     if not aloft:  # the floor would cut off the downstroke
         scene.add(P.Box(12 * size, 12 * size, .02 * size, color="#7a7d82", roughness=.9).move_to((x, y, ground - .01 * size)))
     scene.add(it)

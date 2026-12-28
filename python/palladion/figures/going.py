@@ -7,6 +7,7 @@
     hops = { each = .3, high = .1, with = "crouches" }     # what it is before a leap and after it, a word of [own]
     flies = true                                # its way goes through the air, and it leans into its bends
     flies = { opens = "wings open", with = "in flight", beats = { flaps = .4 }, pace = 4 }    # one that walks as well: it readies itself, takes off, lands and shuts its wings
+    lands = false                               # one that `flies = true` and has nothing to stand on: it neither lands nor sits (`never_lands`)
     with = "in flight"                          # a word it holds while it moves
     beats = { flaps = .4 }                      # a word of [own] that goes to and fro, once in so many seconds; { metres = .2 } by the way; { seconds = .4, after = .25, much = .5 } by half and a quarter of a beat sooner
     waves = { tail = { bones = ["t1", "t2"], turn = "z", much = .4, each = .8, long = 1.0 } }    # goes along a chain
@@ -36,7 +37,7 @@ EASES, CROUCHES, LANDS = .7, .22, .16
 #: How far a word of a hop goes beyond none as it leaves the ground, and how much of it is there as it lands.
 STRETCH, GIVES = .45, .8
 FLIES = ("opens", "with", "beats", "pace", "bend")
-KINDS = ("rolls", "steers", "follows", "weaves", "hops", "flies", "with", "beats", "waves", "pace", "bend")
+KINDS = ("rolls", "steers", "follows", "weaves", "hops", "flies", "lands", "with", "beats", "waves", "pace", "bend")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -85,6 +86,8 @@ def says(F, air: bool = False) -> dict:
         goes = {"flies": dict(flies), **{k: v for k, v in flies.items() if k in ("beats", "pace", "bend")}} if air else {k: v for k, v in goes.items() if k != "flies"}
     if odd := sorted(set(goes) - set(KINDS)):
         raise KeyError(f"the card's [goes] says {odd[0]!r}: it has {', '.join(KINDS)}")
+    if "lands" in goes and (goes["lands"] is not False or goes.get("flies") is not True):
+        raise ValueError("the card's [goes] says `lands = false`, or nothing of it, and of one that `flies = true`")
     rolls = goes.get("rolls", ())
     goes["rolls"] = dict(rolls) if isinstance(rolls, Mapping) else dict.fromkeys([rolls] if isinstance(rolls, str) else rolls)
     goes["steers"] = [s] if isinstance(s := goes.get("steers", []), str) else list(s)
@@ -122,6 +125,16 @@ def of_its_own(F) -> bool:
 def takes_off(F) -> bool:
     """Whether it walks, and flies as well."""
     return isinstance(F.card.data.get("goes", {}).get("flies"), Mapping)
+
+
+def never_lands(F) -> bool:
+    """Whether its card says that it is on the wing for good. One that merely goes along a way through the air, `flies = true`, may stop anywhere and be set down."""
+    return F.card.data.get("goes", {}).get("lands") is False
+
+
+def aloft_for_good(name: str) -> str:
+    """What one says to whoever would have it stand, walk or sit."""
+    return f"{name} flies only and cannot land, walk or sit. For a landing, ask for wings=2 without lands=False and show separate legs and feet."
 
 
 def _legs(F) -> dict:

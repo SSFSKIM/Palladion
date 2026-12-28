@@ -611,9 +611,9 @@ class Walk(Animation):
         through = tuple(through)  # what is read more than once
         waits = [w for w in f._walks if not w._known]
         stands = waits[-1].after if waits else f._stands_at()
-        only = f.plain.card.data.get("goes", {}).get("flies") is True
+        only = going.never_lands(f.plain)
         if only and (lands or flies is False):
-            raise ValueError(f"{f.plain.name} flies only and cannot land or walk. For a landing, ask for wings=2 without lands=False and show separate legs and feet.")
+            raise ValueError(going.aloft_for_good(f.plain.name))
         self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), True if lands is None else lands
         if not self._lands and not (self._air or only):
             raise ValueError("lands: only one that walks and flies goes on in the air at the end of its way, and this walk is on the ground")

@@ -719,7 +719,7 @@ def test_only_one_that_never_lands_can_have_its_feet_drawn_in(tmp_path, body, ro
     names = places(path)
     assert {"head", "neck 1", "tail 1", "left wing 5", "right wing 5"} <= names.keys()
     assert not any(" leg " in n or " toes " in n for n in names)
-    assert "limbs" not in card and "sits" not in card["own"] and card["goes"]["flies"] is True
+    assert "limbs" not in card and "sits" not in card["own"] and card["goes"]["flies"] is True and card["goes"]["lands"] is False
     rest, wing = posed(path, card, {})
     assert np.ptp(rest[:, 0]) > .8 * float(WINGED[body][0])
     assert np.allclose(rest, posed(path, card, {"wings open": 1})[0])
@@ -777,6 +777,44 @@ def test_a_fork_at_the_bill_does_not_turn_the_beak_instead_of_the_head(tmp_path)
     assert done["ok"], done
     at = places(tmp_path / "out" / done["main"])
     assert at["head"][1] > at["snout 1"][1]
+
+
+@pytest.mark.parametrize("tail", [False, True])
+def test_legs_that_trail_behind_a_flyer_are_no_tail(tmp_path, tail):
+    """Drawn back in flight they reach further behind it than anything else, and the rigger gave them bones."""
+    b = standin_figures.standing(form("bird", extent=list(WINGED["bird"]), wings=2))
+    top = np.array(b.bones["left leg 1"][1]) * (0, 1, 1)
+    back = lambda p, much=1.0: tuple(np.array(p) + much * (np.array([p[0], top[1] - (p[2] - top[2]), top[2] + .3 * (p[1] - top[1])]) - p))  # noqa: E731
+    leg = lambda n: " leg " in n or " toes " in n  # noqa: E731
+    for n in filter(leg, list(b.bones)):
+        b.bones[n] = b.bones[n][0], back(b.bones[n][1])
+    for s in b.skins.values():
+        for i, w in enumerate(s.weights):
+            s.points[i] = back(s.points[i], sum(v for n, v in w.items() if leg(n)))
+
+    def docked(names, parents, at, swap):
+        for n in [n for n in names if n.startswith("tail")]:
+            swap[n] = parents[n]
+            names.remove(n)
+    mesh = rig("bird", of=b, stray=False, spoil=None if tail else docked)
+    done = run(tmp_path, mesh, "bird", wings=2, lands=False, extent=list(WINGED["bird"]), parameters={"wings": 2})
+    assert done["ok"], done
+    path, card = tmp_path / "out" / done["main"], tomllib.loads((tmp_path / "out" / "card.toml").read_text())
+    at = places(path)
+    assert any(n.startswith("tail") for n in at) == tail == bool(card["own"]["wag"]) and not any(" leg " in n for n in at)
+    if tail:
+        assert abs(at["tail 1"][0]) < .01
+
+
+def test_a_wing_that_the_rigger_hardly_holds_is_named(tmp_path):
+    b = held_out("bird")
+    for s in b.skins.values():
+        for w in s.weights:
+            for n in [n for n in w if n.startswith("left wing")]:  # nowhere is it a wing for more than six parts in ten
+                w["spine 1"] = w.get("spine 1", 0) + .42 * w[n]
+                w[n] *= .58
+    done = run(tmp_path, rig("bird", of=b, stray=False), "bird", wings=2, extent=list(WINGED["bird"]), parameters={"wings": 2})
+    assert not done["ok"] and "left wing hardly moves" in done["reason"], done
 
 
 def test_wings_on_a_body_that_has_none_are_refused(tmp_path):
