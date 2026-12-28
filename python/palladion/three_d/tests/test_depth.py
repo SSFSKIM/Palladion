@@ -7,11 +7,14 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.ir import builder
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import depth
 from palladion.three_d.coloring import NotClosedWarning
 
 from .test_model import robot  # noqa: F401
+
+compiled_depth = pytest.mark.skipif(builder.compiled("body_depth") is None, reason="no compiled depth queries built")
 
 
 def places(size=2.0, n=400, seed=3) -> np.ndarray:
@@ -27,8 +30,9 @@ def by_triangles(solid) -> np.ndarray:
 
 
 @pytest.mark.parametrize("solid", [
-    P.Box(3, 2, 1), P.Box(3, 2, 1, bevel=.3), P.Cube(2), P.Sphere(radius=1.4), P.Cylinder(1.2, 2.5), P.Cylinder(.3, 3, direction=P.RIGHT),
+    P.Box(3, 2, 1), P.Box(3, 2, 1, bevel=.3), P.Cube(2), P.Sphere(radius=1.4), P.Cylinder(1.2, 2.5), P.Cylinder(1.2, 2.5, bevel=.4), P.Cylinder(.3, 3, direction=P.RIGHT),
     P.Cone(1.3, 2.2), P.Cone(.5, 3), P.Torus(1.3, .5), P.Line3D(P.ORIGIN, 1.7 * P.OUT, thickness=.4)], ids=lambda s: repr(s)[:24])
+@compiled_depth
 def test_the_formula_of_a_solid_is_what_its_triangles_say(solid):
     p = places()
     said, of = solid.depth_at(*p.T), by_triangles(solid)(p)
@@ -61,6 +65,7 @@ def test_it_follows_values_and_stands_in_formulas():
             assert float(X.substitute([said], dict(enumerate(map(X.const, p))))[0]) == pytest.approx(solid.depth_at(*p), abs=1e-12)
 
 
+@compiled_depth
 def test_shapes_of_several_surfaces_and_of_formulas():
     eight = P.Octahedron(edge_length=math.sqrt(2))  # its corners are 1 from the middle
     assert eight.depth_at(0, 0, 0) == pytest.approx(1 / math.sqrt(3))
@@ -81,6 +86,7 @@ def test_shapes_of_several_surfaces_and_of_formulas():
     assert (wide.depth_at(*p.T) == by_triangles(wide)(p)).all() and wide.depth_at(0, 0, 1.2) < 0 < wide.depth_at(.9, 0, 0)
 
 
+@compiled_depth
 def test_a_model_is_one_space_with_its_height_counted(robot):
     own, large = robot(), robot(height=6)  # which is 3 high in its file
     middle = np.array(own["head"].get_center(), float)
@@ -93,6 +99,7 @@ def test_a_model_is_one_space_with_its_height_counted(robot):
     assert own.depth_at(*at.T) == pytest.approx(said) and own.copy()["head"].depth_at(*middle) == pytest.approx(.25)
 
 
+@compiled_depth
 def test_a_part_that_bounds_nothing_is_named(robot):
     r = robot(lambda m: m.doc["nodes"][0]["children"].append(m.add("nodes", name="leaf", mesh=m.triangle())))
     with pytest.warns(NotClosedWarning, match="'leaf' bound no solid"):
@@ -111,4 +118,8 @@ def test_what_has_no_depth_says_what_to_write():
         P.HalfSpace(P.RIGHT).depth_at(0, 0, 0)
     with pytest.raises(DiagnosticError, match="one size only"):
         P.Arrow3D(P.LEFT, P.RIGHT * P.ValueTracker(1).value).depth_at(0, 0, 0)
+
+
+@compiled_depth
+def test_depth_at_an_unknown_place_is_unknown():
     assert math.isnan(P.Octahedron().depth_at(float("nan"), 0, 0))

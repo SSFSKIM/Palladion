@@ -16,7 +16,7 @@ namespace loop = palladion::render::loop;
 static_assert(std::is_abstract_v<loop::ResidentStore>);
 static_assert(std::is_abstract_v<loop::ResidentSet>);
 static_assert(std::is_abstract_v<loop::ResidentLoader>);
-static_assert(sizeof(loop::ResidentLayout{}.metadata) == 64);
+static_assert(sizeof(loop::ResidentLayout{}.metadata) == 128);
 static_assert(std::is_aggregate_v<loop::ResidentKey>);
 
 namespace {

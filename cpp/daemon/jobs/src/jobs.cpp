@@ -172,6 +172,7 @@ std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
+bool blurred_unasked(const W::RenderSettings* s) { return finished(s) && !all_light(s) && !(s && (s->shutter_steps() || s->shutter_angle())); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render::traced::Enough{s->light_grain(), s->light_samples()} : render::traced::Enough{}; }
@@ -732,7 +733,7 @@ JobReply painted(const JobRequest& q) {
       if (e.of_mixed) throw;
       if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
       refused = e.what();
-      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "; " + what);
+      if (const std::string what = only_the_loops(q, r); !what.empty()) throw JobError(refused + "  The fallback renderer cannot take over because " + what);
       std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
     }
   try {

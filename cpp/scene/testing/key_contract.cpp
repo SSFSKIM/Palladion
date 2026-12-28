@@ -171,7 +171,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     s.tier1->sent = std::make_unique<S::SentAroundT>();
     s.tier1->sent->places = {S::Vec3f(0.25f, -0.125f, 0.5f), S::Vec3f(0.5f, 1.0f, 0.75f)}, s.tier1->sent->reaches = {0.5f, 1.5f};
     for (int k = 0; k < 60; ++k) s.tier1->sent->values.push_back(0.0625f * float(k % 7) + 0.5f);
-    s.tier1->sent->steps = {0, 1}, s.tier1->sent->near = 0.75f;
+    s.tier1->sent->steps = {0, 1}, s.tier1->sent->near = 0.75f, s.tier1->sent->beyond = 1;
   }
 
   auto mesh = std::make_unique<S::Tier1DrawT>();
@@ -396,7 +396,7 @@ bool names_a_light(const std::string& field) {
   static const std::set<std::string> fields = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
                                                "palladion.schema.LampValue.radius", "palladion.schema.LampValue.angle",
                                                "palladion.schema.LampValue.softness",
-                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps", "palladion.schema.SentAround.steps",
+                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps", "palladion.schema.SentAround.steps", "palladion.schema.SentAround.beyond",
                                                "palladion.schema.Tier1Draw.lamps", "palladion.schema.InWorldCard.lamps"};
   return fields.count(field) != 0;
 }
@@ -440,7 +440,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
       if (!at.path.starts_with(under)) continue;
       std::vector<std::uint8_t> changed = bytes;
       changed[at.offset] ^= 0x01;
-      // A light of another kind has other fields (a sun no radius), and a step names a value that is there: such a change is refused.
+      // A light of another kind has other fields (a sun no radius), a step names a value that is there, and fewer places than all are for sheets' other sides: such a change is refused.
       if (ir::Diagnostics why; names_a_light(at.field) && !describe_snapshot(changed, why)) continue;
       const auto d = describe(changed);
       ASSERT_TRUE(d) << at.path;

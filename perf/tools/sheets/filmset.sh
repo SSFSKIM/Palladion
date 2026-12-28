@@ -1,0 +1,1 @@
+bash perf/tools/sheets/films.sh run fl curtain petals tree shade linen desk plain; for d in fl/*/; do n=$(basename $d); tools/env ffmpeg -loglevel error -y -framerate 24 -pattern_type glob -i "$d/*.png" -crf 16 -pix_fmt yuv420p fl/$n.mp4; done; ls -la fl fl/curtain | head -30

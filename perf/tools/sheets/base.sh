@@ -1,0 +1,3 @@
+# base.sh: the programs alone and the older scenes, into base/
+tools/env cmake --preset release > /dev/null; tools/env ninja -C build/release -j ${DEVCLOUD_CORES:-8} palladion palladiond pld-sky-times pld-ir pld-shaderc palladion_expr palladion_wire palladion_solve pld_typeset_shared > a.log 2>&1 || { grep -A12 FAILED: a.log | cut -c1-400 | head -40; exit 1; }
+O=base; rm -rf $O; mkdir -p $O/b; cp build/release/bin/{palladion,palladiond,pld-sky-times,pld-shaderc} build/release/cpp/ir/pld-ir $O/; bash perf/tools/sheets/pack.sh build/release/cpp/ir/pld-ir | tail -3; mkdir -p w/wall; tools/env python3 perf/tools/sheets/plain.py wall w/wall && tools/env $O/pld-ir build w/wall/wall.pldn -o b/wall.pldn > /dev/null; cp b/* $O/b/; ls -la $O/b

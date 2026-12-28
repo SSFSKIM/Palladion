@@ -114,8 +114,10 @@ struct MirrorTable {
     uint materialRoom;
     uint roundSize;      // LitRound's size and knots
     uint4* knots;
+    SentGrid sent;       // what the scene's surfaces send on, where the AroundLight says that there is some
     uint* moved;         // where the view's hits were moved to (moved_place.slang), or null
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
+    uint* hidden;        // a bit a pixel, view3d::kHidden's: nobody sees its surfaces, and they ask nothing; 0: all are seen
 };
 struct Mirror {
     MirrorFrame* frame;
@@ -204,7 +206,7 @@ uint rayAt(uint2 p) { return (p.y * places().x + p.x) * g.frame->first; }
 // What a matte surface of `s`'s colour gets from all round, where `round` says what arrives.
 float3 evenAt(Round round, Scattering s) {
     const GlintLight c = *(GlintLight*)sky();
-    return max(c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z, 0.0) + filled(sky(), round, s.position, s.normal, s.diffuse);
+    return max(c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z, 0.0) + filled(sky(), table()->sent, round, s.position, s.normal, s.diffuse);
 }
 
 // ---- who asks -----------------------------------------------------------------------------------------------------
@@ -231,6 +233,7 @@ struct Asking {
 Asking askingOfOne(uint2 p, Surface f) {
     Asking o = (Asking)0;
     if (!f.lit) return o;
+    if (uint64_t(table()->hidden) != 0u && (table()->hidden[p.y * ((size().x + 31u) / 32u) + p.x / 32u] >> (p.x & 31u) & 1u) != 0u) return o;
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     if (!hasImages(chunk.looks)) {
         const Look as = lookOf(chunk);
@@ -496,7 +499,7 @@ float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, i
         q.TraceRayInline(nonuniform(table()->veils[part]), RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.CandidateInstanceID() + q.CandidateGeometryIndex()))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), .01), kTakesAll);
+                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), 0.0, q.CandidateObjectToWorld3x4(), .01), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif
@@ -528,10 +531,10 @@ bool shownAt(Met m, out Surface found, out int2 p) {
 }
 float3 skyAlong(GlintLight c, float3 way) { return skyRadiance(way.z, c.overhead.rgb, c.horizon.rgb, c.ground.rgb); }
 // What surfaces send on, as the build has measured it, at a place about which nothing is known: `facing` on a surface of that
-// normal, `from` what comes along a way.
-void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
+// normal, `from` what comes along a way. `beyond`: at a thin sheet's other side.
+void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from, bool beyond = false) {
     facing = 0.0, from = 0.0;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), table()->sent, at, normal, normal, way, 1.0, 1.0, facing, from, beyond);
 }
 
 // How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as
@@ -566,14 +569,14 @@ float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, 
     return open / float(n);
 }
 
-// What comes to a matte place along one of its ways, by its numbers `a`, which `step` others came before.
-float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
+// What comes to a matte place along one of its ways, by its numbers `a`, which `step` others came before. `beyond`: as sentOn's.
+float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, bool beyond = false) {
     const GlintLight c = *(GlintLight*)sky();
     const float r = sqrt(a.x), turn = 6.28318531 * a.y;
     const float3 to = above(normalize(mul(float3(r * cos(turn), r * sin(turn), sqrt(max(1.0 - a.x, 1e-6))), openFrame(m.s.normal))), m.flat);
     Hit met = hitOf(m.from, to, moment, .3);
     float3 facing, unused;
-    sentOn(m.s.position, m.s.normal, to, facing, unused);
+    sentOn(m.s.position, m.s.normal, to, facing, unused, beyond);
     facing += c.fill.rgb;
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
@@ -593,6 +596,12 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
         comes += sends * (skyAlong(c, along) * met.through + facing * past);
     }
     return comes;
+}
+
+// The same place of a thin sheet, from its other side.
+Met otherSide(Met m) {
+    m.from = 2.0 * m.s.position - m.from, m.flat = -m.flat, m.s.normal = -m.s.normal;
+    return m;
 }
 
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
@@ -639,6 +648,9 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 float3 kept = 0.0;
                 float sum = 0.0;
                 uint which = ~0u;
+                const float3 through = matteShare(m.s.through, wider.reflected);
+                const bool sheet = kSheets && any(through > 0.0);
+                bool past = false;  // the lamp that is kept stands behind a sheet
                 ManyKnown known = {};
                 const bool many = g.frame->sets != 0u;
                 if (many && inView && shown.lit) known = manyAt(table()->many, *camera(), p, shown, m.s.position);
@@ -648,20 +660,23 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 for (uint k = 0; k <= count; ++k) {
                     uint asked = k;
                     float3 gives;
+                    bool behind = past;
                     if (k == count) {
                         if (which == ~0u) break;
                         asked = which, gives = kept * sum;
                     } else {
                         if (!hasLamp(mine, k)) continue;
                         const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
-                        if (one.cosine <= 0.0) continue;
-                        const float3 all = one.total();
+                        const float3 other = sheet ? lampBehind<kLitLamps>(dull, through, lamps()[k], pointOn()) : 0.0;
+                        behind = one.cosine <= 0.0;
+                        if (behind && !any(other > 0.0)) continue;
+                        const float3 all = behind ? other : one.total() + other;
                         const float weighs = dot(all, float3(1));
                         if (weighs <= 0.0) continue;
                         const uint cast = castsBy(k);
                         if (cast != 0u && inView && many) {
                             const float2 share = !shown.lit ? float2(1.0) : hasLamp(known.lamps, k) ? known.share(k) : float2(0.0);
-                            light += part * (one.diffusePart() * share.x + one.mirroredPart() * share.y);
+                            light += part * (behind ? other * share.x : (one.diffusePart() + other) * share.x + one.mirroredPart() * share.y);
                             continue;
                         }
                         if (cast == 0u || inView) {
@@ -670,14 +685,28 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                         }
                         if (!sharp) {
                             sum += weighs;
-                            if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
+                            if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs, past = behind;
                             continue;
                         }
                         gives = all;
                     }
-                    light += part * gives * lampOpens(sharp ? max(probes * 8u / max(count, 8u), 1u) : 1u, lamps()[asked], asked, castsBy(asked) - 1u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
+                    Met asks = m;
+                    Scattering asking = dull;
+                    if (sheet && behind) asks = otherSide(m), asking.normal = -dull.normal;
+                    light += part * gives * lampOpens(sharp ? max(probes * 8u / max(count, 8u), 1u) : 1u, lamps()[asked], asked, castsBy(asked) - 1u, asks, asking, dot(sheet && behind ? through : wider.matte, float3(1.0 / 3.14159265)), u, moment);
                 }
                 const float3 round = part * (1.0 - m.shut);
+                if (sheet) {  // what comes to its other side
+                    const uint ways = sharp ? (probes + 1u) / 2u : 1u;
+                    float3 comes = 0.0;
+                    for (uint i = 0u; i < ways; ++i) {
+                        Numbers one = probe(u, i);
+                        const float2 b = one.next();
+                        comes += lightsAbout(otherSide(m), b, 4u, moment, one, true);
+                    }
+                    u.pair += 1u;
+                    light += round * through * comes / float(ways);
+                }
                 const float2 a = u.next();
                 const float shines = polished(m.s, lobe);
                 // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
@@ -687,7 +716,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                     Round about = roundIn(at, p, shown, false, 0.0);
                     about.part = leantSky(about.part, shown.normal.z, m.s.normal.z);
                     if (shines <= 0.0) {
-                        light += round * allRound(sky(), true, glints(), m.s, lobe, about, 0.0);
+                        light += round * allRound(sky(), table()->sent, true, glints(), m.s, lobe, about, 0.0);
                         break;
                     }
                     light += round * lobe.matte * evenAt(about, m.s);

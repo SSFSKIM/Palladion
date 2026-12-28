@@ -17,14 +17,16 @@ from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
 from palladion.paint.node import shaded
-from palladion.theme.colors import srgb_to_linear
+from palladion.theme.colors import linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.scale import ColorScale
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from .clear import ROUGHNESS, Clear, clear_of, make_clear, make_plain, refuse_look, said_clear
+from .clear import refuse_beside as refuse_beside_clear
 from .depth import Deep
 from .emission import renew
-from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
+from .images import ImagePaint, finish, lay, lean, shine, shone, through_color, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -36,6 +38,7 @@ _AXES = {"height": "z", "x": "x", "y": "y", "z": "z"}
 class SpaceHandle(Mobject):
     """What has a place and a size in the scene's space. `_points` are its own points, n x 3, before its node's transform."""
 
+    _Z_UP = True
     _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
     # Something that cuts it goes along with it (`mobject/cuts.py`), drawn in its coordinates as an owner's members are.
     RIGID, KEEPS_MEMBERS_PLACED, LAYS_OUT = True, False, False
@@ -167,8 +170,16 @@ class SurfaceHandle(Deep, SpaceHandle):
 
     def _free(self, name: str) -> None:
         super()._free(name)
+        if name == "clear":
+            return
+        if getattr(self.node, "clear", None) is not None:
+            refuse_beside_clear(self._called(), name, self.node._clear_said)
         if self.node.shader is not None and name != "material" and not (self.node.shader.matter and name in ("metalness", "roughness")):
             refuse_beside(type(self).__name__, name, self.node.shader)
+
+    def _called(self) -> str:
+        """What a refusal calls it."""
+        return type(self).__name__
 
     def _set_shine(self, name: str, value) -> None:
         self._free(name)
@@ -192,6 +203,8 @@ class SurfaceHandle(Deep, SpaceHandle):
                                       "of u and v that reads a `ValueTracker`, and animate that")
         self._of_a_surface("color_by")
         _guard_edit(self)
+        if self.node.clear is not None:
+            refuse_beside_clear(self._called(), "color_by", self.node._clear_said)
         if self.node.shader is not None:
             refuse_beside(type(self).__name__, "color_by", self.node.shader)
         if self.node.color_by is None:
@@ -308,6 +321,34 @@ class SurfaceHandle(Deep, SpaceHandle):
         self._set_shine("sheen_roughness", value)
 
     @property
+    def translucent(self):
+        """How much of the light that it scatters goes on through it, a thin sheet, to its other side, from 0 to 1: a number,
+        or an `ImagePaint` that says it at each place."""
+        return self._shine("translucency")
+
+    @translucent.setter
+    def translucent(self, value) -> None:
+        self._set_shine("translucency", value)
+
+    @property
+    def translucent_color(self):
+        """The colour of the light that goes through it, or an `ImagePaint` of it; None is the surface's own colour."""
+        return self._through_color()
+
+    @translucent_color.setter
+    def translucent_color(self, value) -> None:
+        self._set_through_color(value)
+
+    def _through_color(self):
+        node = self.node
+        return None if node.own_through else worn(node, "translucent_color") or linear_to_srgb(node.base("translucent_color"))
+
+    def _set_through_color(self, value) -> None:
+        self._free("translucent_color")
+        through_color(self.node, type(self).__name__, value if value is None or isinstance(value, ImagePaint) else srgb_to_linear(_color(value)),
+                      getattr(self, "_closes", (False, False)))
+
+    @property
     def normal(self):
         """The `ImagePaint` that says which way it faces at each place, or None."""
         return worn(self.node, "normal")
@@ -355,6 +396,31 @@ class SurfaceHandle(Deep, SpaceHandle):
     def material(self, value) -> None:
         self._free("material")
         wear_material(self.node, type(self).__name__, value)
+
+    @property
+    def clear(self) -> Clear | None:
+        """What it is as a clear solid (`P.Clear`), glass, water or a gem, or None. Setting one puts it in the place of the colours, the
+        images and the shine that it had; None gives it back its colour. Its tint and its roughness are animated,
+        `gem.animate.set(clear="sapphire")`."""
+        return self._said_clear()
+
+    @clear.setter
+    def clear(self, value) -> None:
+        self._set_clear(value)
+
+    def _said_clear(self) -> Clear | None:
+        return said_clear(self.node)
+
+    def _set_clear(self, value) -> None:
+        self._free("clear")
+        if value is None:
+            make_plain(self.node, type(self).__name__)
+        else:
+            make_clear(self.node, self._called(), clear_of(value), own=self._own_thickness())
+
+    def _own_thickness(self) -> float | None:
+        """The mean way through it, where it is a formula's surface whose maker knows that."""
+        return None
 
     @property
     def casts_shadows(self) -> bool:
@@ -543,10 +609,20 @@ def _sampled_range(node, value: str) -> tuple[float, float]:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
-                 closes=(False, False), **over) -> None:
-    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image, and what lies over
-    it (`images.OVER`); or a `ShaderMatter`, which says no more than its colour, how it shines and a light of its own."""
+                 roughness=ROUGHNESS, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
+                 clear=None, lines=None, own_thickness=None, closes=(False, False), **over) -> None:
+    """What `node` is made of: a `ShaderMaterial`, or a clear solid, or its colour and how it shines, each a number or an image, and
+    what lies over it (`images.OVER`); or a `ShaderMatter`, which says no more than its colour, how it shines and a light of its own."""
+    if clear is not None:
+        some = lambda value, none: isinstance(value, ImagePaint) or frame.is_live(value) or value != none  # noqa: E731
+        refuse_look(what, clear, {
+            "material": material is not None, "color": color is not None, "color_by": color_by is not None, "palette": palette is not None,
+            "color_range": color_range is not None, "lines": bool(lines), "roughness": roughness is not ROUGHNESS,
+            "metalness": some(metalness, 0.0), "specular": some(specular, 1.0), "normal": normal is not None,
+            "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit, **dict.fromkeys(over, True)})
+        make_clear(node, what, clear_of(clear), own=own_thickness,
+                   plain=("height" if default == "height" else srgb_to_linear(_color(default)), 0.0, float(ROUGHNESS)))
+        return
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
         finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion, emission=emission,

@@ -245,6 +245,9 @@ class Tracked:
     def __int__(self): self._raise("int()")
 
 
+SAID_PLACES = [False]  # whether this process has made a live read of a place in the scene (`mobject.inside`)
+
+
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
@@ -1011,6 +1014,7 @@ class Node:
         the local transforms below `frame` down to this node (package.fbs Read.frame)."""
         if not 0 <= element < 16:
             raise ValueError("a world transform has 16 elements")
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
     def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None,
@@ -1021,6 +1025,7 @@ class Node:
         value of its `choice` shows, and of the node alone."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame, drawing))
 
     def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
@@ -1241,7 +1246,8 @@ SURFACE_MAPS = {"color": fb.SurfaceMapKind.Color, "metal_rough": fb.SurfaceMapKi
                 "normal": fb.SurfaceMapKind.Normal, "occlusion": fb.SurfaceMapKind.Occlusion,
                 "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular,
                 "coat": fb.SurfaceMapKind.Coat, "coat_normal": fb.SurfaceMapKind.CoatNormal,
-                "anisotropy": fb.SurfaceMapKind.Anisotropy, "sheen": fb.SurfaceMapKind.Sheen}
+                "anisotropy": fb.SurfaceMapKind.Anisotropy, "sheen": fb.SurfaceMapKind.Sheen,
+                "translucency": fb.SurfaceMapKind.Translucency, "translucent_color": fb.SurfaceMapKind.TranslucentColor}
 LEANING = ("normal", "coat_normal", "anisotropy")  # those that lie by the tangents of a mesh
 
 
@@ -2505,13 +2511,26 @@ class SurfaceLines:
     width: float = 0.01  # frame units, as a stroke's
 
 
+@dataclass(frozen=True)
+class ClearBody:
+    """The inside of a clear solid, which light goes through, bent (package.fbs `ClearBody`): its surface's `base_color` is what white
+    light has become after `depth`, and `roughness` that of its faces."""
+
+    ior: float = 1.5     # glass; air is 1, a bubble in another
+    depth: float = 0.0   # in the scene's units; 0: a mesh's own mean thickness
+    thin: bool = False   # one sheet stands for a wall with two faces
+    own: bool = False    # `depth` is a function's own mean thickness, by its own numbers: the package has it as large as its node makes it
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
     what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
     count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
-    everywhere else.
+    everywhere else. `samples="auto"`: triangles by the picture, as many in each frame as it shows of the surface, none of
+    whose edges is over a quarter of a pixel off it as far as triangles of 4 pixels go, or with "fast" of 8. A mesh keeps the
+    triangles it has.
 
     A function's surface is shaded by the derivatives of its function, `fn(u, v) -> (x, y, z)`, which returns a fourth number
     where a `color_by` of "formula" colours it by that. A mesh is shaded flat, a
@@ -2544,6 +2563,8 @@ class Surface(Node):
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
 
+    `clear`: it is a clear solid, seen through its bending faces (ClearBody); it then has one colour and nothing on it.
+
     `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
@@ -2553,8 +2574,13 @@ class Surface(Node):
     shader: Node | None = None
     color_scale: Node | None = None
     cut = 0.0
+    by_picture = ""  # "auto" or "fast": a function's surface has its triangles by the picture, and `samples` is for who can't draw such
     closed_box: tuple = ()
     sides_stated = False  # the author said how many sides it has: no look of it changes that
+    # Where what its source puts at x, y, z goes, in its own space (package.fbs Surface.bend): three expressions of param(0) to
+    # param(2). A mesh has it where its points are a `shape`'s.
+    bend: tuple = ()
+    rounder = None  # of a round thing: how it is cut finer where the camera comes near it (three_d/roundness.py)
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     mathematics = None  # "formula", drawn from a function, or "body", one of the SDK's plain ones: a ball, an axis, an arrow (`lighting.clean_mathematics`)
@@ -2567,6 +2593,9 @@ class Surface(Node):
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
+    translucency = Prop(P.Translucency, 1)  # the share of what it scatters that goes on through it, a thin sheet
+    translucent_color = Prop(P.TranslucentColor, 3)  # and its colour: times the surface's own, or `own_through` False alone
+    own_through = True
     cut_color = Prop(P.CutColor, 3)  # linear, of its cut faces where it is a `body`
     body = False  # it bounds a body, whose cut faces are filled (package.fbs Surface.body)
     # Whether it does, for one of which the package says so only where something cuts it (`says_body`): True, False, or what
@@ -2595,7 +2624,7 @@ class Surface(Node):
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, values=None, colors=None, holes: bool = False, **kw):
+                 tangents=None, values=None, colors=None, holes: bool = False, clear: ClearBody | None = None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2608,6 +2637,7 @@ class Surface(Node):
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
         self.lights_others = thrown(lights_others)
+        self.clear = clear
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:
@@ -2623,7 +2653,8 @@ class Surface(Node):
                 raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
-            self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
+            self.by_picture = _by_picture(samples)
+            self.samples = BY_PICTURE if self.by_picture else surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
             if positions is None or indices is None:
@@ -2664,6 +2695,12 @@ class Surface(Node):
 
         return bodies.of(self) is not None
 
+    def no_sheet(self) -> None:
+        """States nothing of the light that goes through it any more, as for a shader's surface, which is no sheet."""
+        self.own_through = True
+        for gone in (P.Translucency, P.TranslucentColor):
+            self._props.pop(gone, None)
+
     def made_inside(self, of) -> None:
         """Says what its body is made of inside, an `Inside`, in the place of a colour stated for its cut faces."""
         self.inside = of
@@ -2690,7 +2727,16 @@ class Surface(Node):
     def resolution(self, value) -> None:
         written = f"surface.resolution = {value!r}"
         _warn_resolution_keyword(written)
-        self.samples = surface_counts(value, 2, "samples", written=written)
+        self.by_picture = _by_picture(value)
+        self.samples = BY_PICTURE if self.by_picture else surface_counts(value, 2, "samples", written=written)
+
+
+# The grid of a surface with triangles by the picture where a picture is drawn without them.
+BY_PICTURE = (129, 129)
+
+
+def _by_picture(samples) -> str:
+    return samples if isinstance(samples, str) and samples in ("auto", "fast") else ""
 
 
 class SurfaceKeywordWarning(UserWarning):
@@ -2732,7 +2778,7 @@ def surface_counts(value, least: int, keyword: str, *, written: str | None = Non
         if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
             file, line = call_site()
             raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
-                                  f"or a pair of them along u and v, not {value!r}.", file, line)
+                                  f"a pair of them along u and v, or \"auto\" or \"fast\", not {value!r}.", file, line)
     short = [(name, int(n)) for name, n in (("u", nu), ("v", nv)) if n < least]
     if short:  # the count it names raises every short one, so it builds as written
         file, line = call_site()
@@ -2790,6 +2836,68 @@ class Camera(Node):
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 
+@dataclass(frozen=True, eq=False)
+class LaidOn:
+    """How `on`, a surface, stood as a mark was laid on it, in the space of what holds both: `way` has the columns of its map, three
+    numbers each, the last its place (package.fbs LaidOn)."""
+
+    on: Node
+    way: tuple[float, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class TakenAlong:
+    """From `start` to `end`, points of the timing, a mark goes with the surfaces `on`, by what moves them all: as it moves itself, or as
+    `by` does, a mark, or by `way` where that is at one moment (package.fbs TakenAlong)."""
+
+    start: object
+    end: object
+    on: tuple[Node, ...]
+    way: object = None  # a 4 x 4 matrix
+    by: Node | None = None
+
+
+class SurfaceMark(Node):
+    """Something painted onto surfaces, which draws nothing itself (package.fbs SurfaceMark). Its picture lies in x and y of its node,
+    `size` wide and high about the origin, and what it is painted on faces +z; without a size it has no edge and no picture. It counts
+    where z lies from `near` to `far`, whole on what leans by up to `full` radians from +z and not at all from `none` on.
+
+    `on`: the nodes whose surfaces it lies on, with what is below them; None: every surface. `laid_at`: the moment (`timing.TimePoint`)
+    from which on it goes along with them; None: the scene's start. `maps` has the image of its colour. What of its look isn't stated
+    is plain paint's, or, of one that is `sheer`, that of what is below. `goes_along`: it sticks, and what places it, the rows of a
+    Copies, goes along with what it lies on by itself, so nothing is remembered of when it was laid."""
+
+    KIND = fb.NodeKind.SurfaceMark
+    NAMES = ("maps", "on")
+    SIDES = {"front": fb.MarkSides.Front, "back": fb.MarkSides.Back, "both": fb.MarkSides.Both}
+    in_space = True
+    base_color = Prop(P.BaseColor, 3)
+    metalness = Prop(P.Metalness, 1)
+    roughness = Prop(P.Roughness, 1)
+    emission = Prop(P.Emission, 3)
+    coat = Prop(P.Coat, 1)
+    coat_roughness = Prop(P.CoatRoughness, 1)
+    maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
+    goes_along: bool = False
+    by_row: tuple | None = None  # of one that says no place of its own: the line that made it (three_d/marks.py)
+    laid_at: object = None
+    laid_on: tuple[LaidOn, ...] = ()  # of those that the moment doesn't say
+    taken: tuple[TakenAlong, ...] = ()
+    # What the words on images and qualities (three_d/images.py) ask of a surface: its picture's places are the mark's own.
+    mesh, uvs, sides_stated, color_by = None, (), True, None
+
+    def __init__(self, *children: Node, on=None, size=None, near: float = -math.inf, far: float = math.inf, full: float = math.pi / 3,
+                 none: float = 4 * math.pi / 9, soft: float = 0.0, sticks: bool = True, sheer: bool = False, sides: str = "front", **kw):
+        if sides not in self.SIDES:
+            raise ValueError(f"SurfaceMark(sides={sides!r}): one of {', '.join(map(repr, self.SIDES))}")
+        super().__init__(*children, **kw)
+        self.on = _things("on", on, "SurfaceMark")
+        self.size = None if size is None else (float(size[0]), float(size[1]))
+        self.near, self.far, self.full, self.none, self.soft = map(float, (near, far, full, none, soft))
+        self.sticks, self.sheer, self.sides = bool(sticks), bool(sheer), sides
+
+
 class Cutter(Node):
     """Takes away what lies inside it from the solids whose nodes name it in `cut_by` (package.fbs Cutter), and draws nothing:
     all with z over 0, or a cube, a ball or a cylinder one unit across about its middle, wherever its node stands."""
@@ -2842,8 +2950,8 @@ def thrown(value) -> float:
     return out
 
 
-def _things(what: str, things) -> tuple[Node, ...] | None:
-    """The nodes that a lamp's `what` lists: one, or several."""
+def _things(what: str, things, of: str = "Light") -> tuple[Node, ...] | None:
+    """The nodes that `what` of an `of`, a lamp or a mark, lists: one, or several."""
     if things is None:
         return None
     try:
@@ -2851,10 +2959,10 @@ def _things(what: str, things) -> tuple[Node, ...] | None:
     except TypeError:
         nodes = (things,)
     if not nodes:
-        raise ValueError(f"Light({what}=[]) lists nothing: leave it out where it is every thing")
+        raise ValueError(f"{of}({what}=[]) lists nothing: leave it out where it is every thing")
     for n in nodes:
         if not isinstance(n, Node):
-            raise TypeError(f"Light({what}=…) lists nodes, not {type(n).__name__}")
+            raise TypeError(f"{of}({what}=…) lists nodes, not {type(n).__name__}")
     return tuple(dict.fromkeys(nodes))
 
 
@@ -3113,7 +3221,7 @@ class Density(Node):
     NAMES = ("table",)
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
-    maps, color_by, color_scale, shader = (), None, None, None  # what else a surface's colour may come from
+    maps, color_by, color_scale, shader, clear = (), None, None, None, None  # what else a surface's colour may come from
     sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,

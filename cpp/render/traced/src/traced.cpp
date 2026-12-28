@@ -20,6 +20,7 @@
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
@@ -493,6 +494,8 @@ std::string refusal(const scene::FrameDescription& d) {
   if (const char* why = materials::Asked::refusal(s)) what.push_back(why);
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
+  has(some([](const scene::Draw3& w) { return !w.marks.empty(); }), "something painted onto a surface (Mark)");
+  has(some([](const scene::Draw3& w) { return w.clear.has_value(); }), "a clear solid");
   has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
   has(some([](const scene::Draw3& w) { return w.copied && w.copied->own[4] != eval::kNone; }), "copies that have an opacity of their own");
   has(some([](const scene::Draw3& w) { return w.vertex_colors && w.translucent; }), "a see-through surface with a colour at each corner");  // whose opacity no ray asks
@@ -528,7 +531,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const U steps = U(scene::scene3_steps(d));
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
-  const std::vector<Input> rows = rays::met::add_looks(b, *d.scene3);
+  const std::vector<Input> rows = rays::met::add_looks(b, d);
   schema::Look look = schema::Look::Film;
   for (const ir::Look& l : ir::kLooks)
     if (l.view_transform == ir::shown_by(view_transform, d.view->look)) look = l.id;
@@ -596,7 +599,7 @@ void register_traced(Registry& r) {
     i.kind = kLightSum, i.id = "traced.paths";
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm}, {kSumForm}}};
+    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm, shapes::kTableForm}, {kSumForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::traced(), shaders::traced_glass(), shaders::traced_sums(), shaders::traced_learn()};
     x.pipelines = {addresses};

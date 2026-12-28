@@ -1171,7 +1171,8 @@ class Realizer {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     for (std::size_t k = 0; k < steps_.size(); ++k) {
       const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
-      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+      const auto [time, reads] = e_.taken_by(i, steps_.scenes[k]);
+      if (holds_eye(prep(i).closed_in(n, time, reads), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
     }
     return false;
   }
@@ -1845,9 +1846,19 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
+  if (impl_->bends) {
+    diagnostics.add(ir::code("PACKAGE_INVALID"),
+                    "a FrameSnapshot holds no surface that is bent; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
   if (impl_->effects || impl_->materials) {
     diagnostics.add(ir::code("SHADER_INVALID"),
                     "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->clears) {
+    diagnostics.add(ir::code("SURFACE_CLEAR_INVALID"),
+                    "a FrameSnapshot holds no clear solid; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   // A spring without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).

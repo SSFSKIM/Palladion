@@ -38,11 +38,19 @@ struct Frame {
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, or of many lamps to many.cpp's Many, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
   std::uint32_t starts;   // to view3d::chunk_starts', or 0
-  std::uint32_t pad[3];
+  std::uint32_t owns;     // to view3d::chunk_draws', where some surface is a sheet, or 0;
+  std::uint32_t every;    // the number of draws
+  std::uint32_t pad;
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
 static_assert(sizeof(Frame) == 64 + 96 + 64 * 24 + 32 * 512);
+
+/// A second set of an implementation's pipelines after the first, for frames with a thin sheet that light goes through (view3d::has_sheet):
+/// the first leaves out what asks from a sheet's other side (trace.slang, kSheets). What sends no rays is the same one in both.
+void by_sheets(graph::Executable&);
+/// The `k`-th of the set that the frame needs.
+gpu::Pipeline* of_sheets(const graph::RecordContext&, std::size_t k);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);

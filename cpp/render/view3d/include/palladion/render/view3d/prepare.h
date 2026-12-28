@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "palladion/ir/light.h"
+#include "palladion/render/view3d/sent_places.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/render/regions/regions.h"
@@ -24,11 +25,11 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;  // of the lamps in a step's own record, which engine.view3d draws by; engine.lit3d has all
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;  // kFlagGlass alone: a clear solid
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 // Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
-// follows, a scale that its colour comes from, or an image of a further kind (ImageHead).
+// follows, a scale that its colour comes from, an image of a further kind (ImageHead), or that it is a sheet (kSheet).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Whether cutters take part of it away, which its entries tell too.
 inline constexpr std::uint32_t kFlagOpened = 1u << 12;
@@ -38,8 +39,14 @@ inline constexpr std::uint32_t kWearsShader = 1u << 13;
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
+// And light goes on through it (scene::is_sheet).
+inline constexpr std::uint32_t kSheet = 4;
+/// Of a draw's entries, whose first is its head: how many come before what is painted onto it (abi::MarkList).
+inline std::uint32_t before_marks(const scene::Draw3& d) {
+  return 1 + std::uint32_t(d.maps.size()) + (d.lines ? 1 : 0) + (d.layers ? 1 : 0) + (scene::is_sheet(d) ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + std::uint32_t(d.cut_by.size()));
+}
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.layers || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z)) ||
+  return d.lines || d.layers || (!d.marks.empty() && !d.shader) || d.vertex_colors || scene::is_sheet(d) || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z)) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
@@ -93,21 +100,18 @@ std::array<float, 2> raster_depth(const scene::CameraStep&);
 /// How long one of the camera's own units, which its near and far are in, is along its axis in the scene's.
 double unit_ahead(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
+// The light from all round at a step, pre-exposed, and what the surfaces send on (sent_places.h): sent_light.slang's. All floats: add_mean_light.
 // The fourth of `overhead`: how many places there are; and of `fill` how far off, in metres, things take from it (scene::Around::reach).
 struct AroundLight {
   float overhead[4], horizon[4], ground[4], fill[4];
-  float middle[4], finer[4], first[4], slabs[4];      // lamps_of.slang has the slab of a point
-  std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
-  float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
-  float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
+  float middle[4], finer[4], first[4], knots[4];  // the grid's (SentPlaces); the fourth of `middle`: what 1 in it stands for, pre-exposed
 };
 // What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
 // what the surfaces send on, for who darkens nothing (ir::OpenLight).
 struct GlintLight {
   float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
 };
-static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
+static_assert(sizeof(AroundLight) == 128);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {
@@ -143,10 +147,10 @@ struct DrawList {
   std::vector<std::uint32_t> entities;  // the draws'
   // The draws with triangles, by their original indices, each part ascending: the opaque ones, then the transparent ones.
   // Of these, those whose nearest surfaces engine.surfaces.front finds, which are visible and lit, come first: the ones
-  // that fade, then those of glass (scene::Draw3::glass). Films (see_through.slang), which may be drawn by themselves, end
-  // the first of these parts and the last, and begin that of glass.
+  // that fade, then those of glass (scene::Draw3::glass), then the clear solids (scene::Clear). Films (see_through.slang), which may be
+  // drawn by themselves, end the first of these parts and the last, and begin that of glass.
   std::vector<std::uint32_t> order;
-  std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  std::uint32_t fading = 0, glass = 0, clear = 0, others = 0;  // where in it each part after the opaque ones begins
   std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
   // Whether a draw has images, and whether one, or a cutter, cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
@@ -159,7 +163,7 @@ struct DrawList {
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
   // The draws whose vertices a node of the graph writes for this frame: surfaces given as a formula, but not those with an
   // empty grid, and meshes whose points are data over time. Element `group` of the view's list of products, those of
-  // engine.expr_surface and then of engine.shapes, holds its streams from `offset` on. Ascending by draw.
+  // engine.expr_surface and then of engine.shapes and engine.bend, holds its streams from `offset` on. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
     exprnodes::StreamsLayout layout;  // a formula's
@@ -201,7 +205,7 @@ struct DrawList {
   static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
-  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
+  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Clear, Others, OtherFilm };
   Part part(const scene::Draw3&) const;
   std::vector<Part> parts_;  // per draw
   std::vector<std::uint32_t> rows_;  // likewise: rows_of; empty where nothing is copied
@@ -210,6 +214,9 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Of what is painted onto a draw: the way to it at a step from the draw's own space, or from where the view's places are counted.
+abi::CutterPlace mark_place(const scene::DrawMark&, const scene::Vec3d& origin, std::size_t step);
+abi::MarkShape mark_shape(const scene::Mark&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
 /// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
@@ -225,6 +232,7 @@ struct PreparedView {
   std::vector<std::array<float, 3>> lamp_light;  // of each lamp at each of them: its colour times its strength, pre-exposed
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
+  std::vector<SentPlaces> sent;  // what engine.sent_grid makes for them: one, or one for each of those, where it changes in the shutter
   std::vector<GlintLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
   // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
   // times so many, or once where nothing moves.

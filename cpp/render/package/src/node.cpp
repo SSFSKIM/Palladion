@@ -546,12 +546,12 @@ void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
 
 namespace {
 
-/// What the formula surfaces of a frame read of fields, those of its views from other times too.
+/// What the formula surfaces and rows of a frame read of fields, those of its views from other times too.
 std::vector<scene::FrameTexture> fields_of(const scene::FrameDescription& d) {
-  auto all = scene::surface_fields(*d.scene3);
+  auto all = scene::kernel_fields(*d.scene3);
   if (d.around)
     for (const scene::KeyView& k : d.around->keys)
-      for (auto& t : scene::surface_fields(*k.seen->scene3)) all.push_back(std::move(t));
+      for (auto& t : scene::kernel_fields(*k.seen->scene3)) all.push_back(std::move(t));
   return all;
 }
 

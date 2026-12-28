@@ -59,7 +59,7 @@ def _seen_point(of):
                                       "move_to(...)`; to go towards it, `camera.animate.travel(...)`; to have it sharp, focus=it")
         of = of._seen_middle() if hasattr(type(of), "_seen_middle") and not is_view(of) else of.get_center() if is_view(of) else of.live.get_center()
     elif isinstance(of, Copy):
-        of = of.get_center()
+        of = of._place()
     return as_point(of, "point")
 
 
@@ -138,7 +138,7 @@ def _drawn(of) -> bool:
     from palladion.core import Node
     from palladion.mobject.style import drawn, is_solid
 
-    if not isinstance(of, Mobject):
+    if not isinstance(of, Mobject) or getattr(vars(of).get("_real", of), "in_world", False):
         return False
     planar, curve = Node.EMBEDDINGS["planar_in_world"], Node.EMBEDDINGS["curve_3d"]
     parts = drawn(vars(of).get("_real", of))

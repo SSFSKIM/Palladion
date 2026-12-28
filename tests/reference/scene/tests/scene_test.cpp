@@ -298,6 +298,34 @@ TEST(ExactScene, ATiltedPlaneUnderTheSky) {
   }
 }
 
+TEST(ExactScene, ASheetSendsOnWhatFallsOnItsOtherSide) {
+  const Sky sky{{0.2, 0.4, 0.8}, {0.7, 0.6, 0.5}, {0.1, 0.08, 0.05}};
+  const Vec past{0.9, 0.7, 0.4};
+  for (const bool own : {false, true}) {
+    const Paper& p = own ? kMixed : kGloss;
+    const Vec n = slanted(50, 1.0);
+    const Frame f(n);
+    const Vec v = unit(Vec{0.3, -0.5, 0.6}), sun = unit(Vec{0.2, 0.4, -0.7});
+    World w;
+    Body plane = quad("plane", {}, f.x * 50, f.y * 50);
+    plane.color = p.color, plane.metalness = p.metalness, plane.roughness = p.roughness;
+    plane.sheet = {0.4, past, own};
+    w.bodies = {plane};
+    w.sky = sky;
+    w.lamps = {{.color = {1, 0.9, 0.7}, .to = f.out(sun), .lux = 0.5}};
+    w.camera = looking(f.out(v), 1e-6);
+    const auto a = p.answer(v);
+    const auto in = [&](const Vec& l) { return sky.from(f.out(l)); };
+    Vec before, behind = w.lamps[0].color * (0.5 * -sun.z);
+    p.around([&](const Vec& l, double solid) { before += in(l) * (l.z * solid), behind += in(-l) * (l.z * solid); });
+    const Vec leaves{a.matte.x / p.color.x, a.matte.y / p.color.y, a.matte.z / p.color.z};
+    const Vec want = p.under(v, in) - a.matte * before * (0.4 / kPi) + leaves * (own ? past * p.color : past) * behind * (0.4 / kPi);
+    expect_everywhere(w, want, "metalness " + std::to_string(p.metalness) + (own ? ", its own colour" : ""), 0.02);
+    w.all_light = true;
+    expect_everywhere(w, want, "all the light, metalness " + std::to_string(p.metalness), 0.05);
+  }
+}
+
 TEST(ExactScene, ASunWithAWidth) {
   for (const double across : {0.0, 0.0093, 0.4})
     for (const Paper& p : {kGloss, kMetal, Paper{{0.7, 0.7, 0.7}, 1, 0.12}}) {
@@ -1342,6 +1370,14 @@ TEST(ExactScene, AllTheLight) {
   };
   const Vec all = code(Vec{0.1 / 0.2, 0.1 / 0.5, 0.1});
   stated(draw(Stage(w), none, ask), [&](std::size_t i) { return all[int(i % 3)]; }, "a glowing room");
+  // With so much of what surfaces send on: the glow comes whole all the same, and what was sent on is counted once however often it was.
+  for (const double k : {0.0, 0.5, 2.0}) {
+    w.surfaces_send = k;
+    const auto one = [&](double c) { return 0.1 + c * (0.1 + k * (0.1 / (1 - c) - 0.1)); };
+    const Vec some = code(Vec{one(0.8), one(0.5), 0.1});
+    stated(draw(Stage(w), none, ask), [&](std::size_t i) { return some[int(i % 3)]; }, "a glowing room, sent on " + std::to_string(k));
+  }
+  w.surfaces_send = 1;
   // A white metal under an even sky sends all of it on, in whatever stands about it; a sheet that is not lit shows its colour.
   w.surfaces = Surfaces::Defined, w.sky = {{0.4, 0.4, 0.4}, {0.4, 0.4, 0.4}, {0.4, 0.4, 0.4}};
   w.bodies = {quad("floor", {0, 0, -1}, {3, 0, 0}, {0, 3, 0}), quad("wall", {0, 1, 0}, {3, 0, 0}, {0, 0, 1})};
@@ -1371,6 +1407,60 @@ TEST(ExactScene, AllTheLight) {
     EXPECT_NEAR(double(whole.value[i]) * 255, double(chain.value[i]) * 255, 4.5 * error) << i;
   }
   EXPECT_LT(std::sqrt(squares / double(whole.value.size())), 1.4);
+  // Where nothing is sent on and nothing glows, that chain is all there is of things that are matte as well: a mirror shows them as they are lit.
+  for (Body& b : room.bodies) b.metalness = 0.5, b.emission = {};
+  room.lamps[0].lumens = 8;
+  const Picture alone = draw(Stage(room), none, loose);
+  room.all_light = true, room.surfaces_send = 0;
+  const Picture unsent = draw(Stage(room), none, loose);
+  room.surfaces_send = 1;
+  const Picture sent = draw(Stage(room), none, loose);
+  double brighter = 0;
+  squares = 0;
+  for (std::size_t i = 0; i < alone.value.size(); ++i) {
+    const double error = std::hypot(double(alone.error[i]), double(unsent.error[i])) + 0.1;
+    squares += std::pow(double(alone.value[i] - unsent.value[i]) * 255 / error, 2), brighter += double(sent.value[i] - unsent.value[i]) * 255 / double(alone.value.size());
+    EXPECT_NEAR(double(alone.value[i]) * 255, double(unsent.value[i]) * 255, 4.5 * error) << i;
+  }
+  EXPECT_LT(std::sqrt(squares / double(alone.value.size())), 1.4);
+  EXPECT_GT(brighter, 5);
+}
+
+TEST(ExactScene, WhatKeepsNoLightOff) {
+  // Under a sheet without an end that casts nothing a matte floor gets the whole sky and what that sheet sends, a mirror sees the sheet
+  // alone, and of two such sheets the lower one sends. Under one that casts there is no sky. One that the scene doesn't light is for the eye
+  // and for mirrors alone.
+  const Vec sky{0.4, 0.3, 0.2}, one{1, 1, 1};
+  enum class Way { Casts, Uncast, OwnColour };
+  const auto over = [&](std::vector<Way> ways, double opacity, bool mirror) {
+    World w;
+    w.all_light = true, w.sky = {sky, sky, sky}, w.look = "none", w.background = {};
+    w.camera = looking(slanted(20), 1e-6), w.camera.ev100 = std::log2(1 / 1.2);
+    w.bodies = {quad("floor", {}, {900, 0, 0}, {0, 900, 0})};
+    w.bodies[0].color = mirror ? one : one * 0.5, w.bodies[0].metalness = mirror, w.bodies[0].roughness = mirror ? 0 : 1;
+    if (!mirror) w.surfaces = Surfaces::Matte;
+    double at = 2;  // above the camera
+    for (const Way way : ways) {
+      Body lid = quad("lid", {0, 0, at}, {9000, 0, 0}, {0, 9000, 0});
+      lid.color = {}, lid.metalness = 1, lid.opacity = opacity, lid.double_sided = true, at += 1;  // it mirrors nothing
+      if (way == Way::OwnColour) lid.color = one * 0.1, lid.display_referred = true;
+      else lid.emission = one * 0.1, lid.casts_shadows = way == Way::Casts;
+      w.bodies.push_back(lid);
+    }
+    return one_code(w);
+  };
+  const Vec lid = one * 0.1;
+  expect_code(over({Way::Uncast}, 1, false), (sky + lid) * 0.5, "a sheet that casts nothing", 0.6);
+  expect_code(over({Way::Uncast}, 0.5, false), (sky + lid * 0.5) * 0.5, "half of one", 0.6);
+  expect_code(over({Way::OwnColour}, 1, false), sky * 0.5, "one that isn't lit", 0.6);
+  expect_code(over({Way::OwnColour}, 1, true), lid, "one that isn't lit, in a mirror", 0.6);
+  expect_code(over({Way::OwnColour, Way::Casts}, 1, false), lid * 0.5, "one that casts above one that isn't lit", 0.6);
+  expect_code(over({Way::OwnColour, Way::Uncast, Way::Uncast}, 1, false), (sky + lid) * 0.5, "three", 0.6);
+  expect_code(over({Way::Casts}, 1, false), lid * 0.5, "one that casts", 0.6);
+  expect_code(over({Way::Casts}, 0.5, false), (sky + lid) * 0.25, "half of one that casts", 0.6);
+  expect_code(over({Way::Uncast, Way::Casts}, 1, false), lid * 0.5, "one that casts above one that doesn't", 0.6);
+  expect_code(over({Way::Uncast, Way::Casts}, 0.5, false), (sky * 0.5 + lid * 0.75) * 0.5, "half of both", 0.6);
+  expect_code(over({Way::Uncast}, 1, true), lid, "in a mirror", 0.6);
 }
 
 TEST(ExactScene, SmallThingsThatGlow) {
@@ -2332,13 +2422,58 @@ TEST(ExactScene, APaintByAShader) {
                            "{ return float4(at.step, at.pixel, 0.0, 1.0); } };";
   EXPECT_EQ(Code(module, {{"p.slang", wide}}, "Wide", {{Type::Float, "a", 1, 1}}, Code::Kind::Paint).painter({{0}, {}, {}, {}}, 0)->at({.at = {1, 2}, .at_x = {0x1p-12, 0}, .at_y = {0, -0x1p-12}}),
             (std::array{0x1p-12, 0.25, 0.0, 1.0}));
-  // Whether a field's colours find the ground flat goes by the whole pixel's change, not by the 1024th that they are told of.
+  // Whether the field colours of an older package find the ground flat goes by the whole pixel's change, not by the 1024th that they are told of.
   const std::string field = "import palladion.shader;\nstruct NumberColours { static float line(float change, float lines) { return smoothstep(1e-5, 1e-4, change / lines); } };\n"
                             "struct Lined : IPaint { struct Params { float lines; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) { return float4(NumberColours.line(at.step, p.lines), 0.0, 0.0, 1.0); } };";
   const auto lined = Code(shader_module(), {{"p.slang", field}}, "Lined", {{Type::Float, "lines", 1, 1}}, Code::Kind::Paint).painter({{1}, {}, {}, {}}, 0);
   const auto line = [&](double pixel) { return lined->at({.at = {1, 2}, .at_x = {pixel / 1024, 0}, .at_y = {0, -pixel / 1024}})[0]; };
   EXPECT_EQ((std::array{line(0x1p-7), line(0x1p-20)}), (std::array{1.0, 0.0}));
   EXPECT_NEAR(line(5.5e-5), 0.5, 1e-5);
+}
+
+TEST(ExactScene, TheLinesOfAFieldInColours) {
+  // Whether the ground is flat goes by the change from one sample to the next, so a line is as strong however large the picture is.
+  using Type = Code::Field::Type;
+  std::ifstream in(PALLADION_FIELD_COLOURS);
+  const std::string colours((std::istreambuf_iterator<char>(in)), {});
+  ASSERT_FALSE(colours.empty());
+  const std::string text = R"(import palladion.shader;
+import numbers;
+struct Ground : INumbers {
+    float level, rise, step;  // so high, so much higher from one column to the next, and a step up at every other place or so
+    float2 sample(int2 at, bool holes) { return float2(level + rise * float(at.x) + (random(1u, 2u, int3(at, 3)) < 0.5 ? step : 0.0), 1.0); }
+    bool inside(int2 at) { return true; }
+    bool one() { return false; }
+    float2 size() { return 1e4; }
+    bool summed() { return false; }
+};
+struct Lined : IPaint {
+    struct Params { Tex2D palette; Sampler s; float lines, level, rise, step, grain; };
+    static const uint reads = kAskedOnce;
+    static float4 eval(Params p, PaintPoint at, uint seed) {
+        const NumberColours c = { p.palette, p.s, float2(0.0, 1.0), 0.0, p.lines, float4(1.0), 1.0, 1.0, 0.0, float4(0.0), 0.0, p.grain };
+        const Ground g = { p.level, p.rise, p.step };
+        return c.at(g, g, g, at.position, at.positionX, at.positionY, 1.0, at.step);
+    }
+};)";
+  const Code code(shader_module(), {{"p.slang", text}, {"numbers.slang", colours}}, "Lined",
+                  {{Type::Texture, "palette", 4, 1}, {Type::Sampler, "s", 1, 1}, {Type::Float, "lines", 1, 1}, {Type::Float, "level", 1, 1}, {Type::Float, "rise", 1, 1}, {Type::Float, "step", 1, 1}, {Type::Float, "grain", 1, 1}},
+                  Code::Kind::Paint);
+  const auto black = std::make_shared<Image>(Image{1, 1, {0, 0, 0, 255}});
+  const auto most = [&](double lines, double level, double rise, double step, double grain, double pixel, int places = 1) {
+    const auto paint = code.painter({{lines, level, rise, step, grain}, {{black, true}}, {{}}, {}}, 0);
+    double out = 0;
+    for (int k = 0; k < places; ++k) out = std::max(out, paint->at({.at = {k * 0.37, k * 0.23}, .at_x = {pixel / 1024, 0}, .at_y = {0, -pixel / 1024}})[0]);
+    return out;
+  };
+  for (const double pixel : {0.5, 0.05, 0.005}) {
+    EXPECT_NEAR(most(10, 0.01, 5e-4, 0, 0, pixel), 0.4170, 1e-3) << pixel;  // 4/9 of the way from a 100000th to a 10000th of the way between two lines
+    EXPECT_NEAR(most(10, 0.01, 2e-2, 0, 0, pixel), 1, 1e-6) << pixel;
+    EXPECT_EQ(most(10, 0.01, 5e-5, 0, 0, pixel), 0) << pixel;
+    // Air at sea level in Pa, whose numbers go in steps of a 128th: what their rounding does is no slope, and told nothing of it a line would be drawn.
+    EXPECT_EQ(most(100, 101300.1, 0, 0x1p-7, 0x1p-7, pixel, 200), 0) << pixel;
+    EXPECT_GT(most(100, 101300.1, 0, 0x1p-7, 0, pixel, 200), 0.3) << pixel;
+  }
 }
 
 TEST(ExactScene, ATextureThatAShaderMakes) {

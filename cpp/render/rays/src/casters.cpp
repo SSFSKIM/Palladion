@@ -43,6 +43,12 @@ void rows_of(const scene::Mat4& m, float (&out)[12]) {
     for (int k = 0; k < 4; ++k) out[4 * r + k] = m[4 * k + r];
 }
 
+// The matrix's rows with what comes before it.
+void draw_in(const Casters::Drawn& d, float (&m)[12]) {
+  for (int r = 0; r < 3; ++r)
+    for (int k = 0; k < 3; ++k) m[4 * r + 3] += m[4 * r + k] * (d.middle[k] * (1 - d.by[k])), m[4 * r + k] *= d.by[k];
+}
+
 // The matrix as an instance takes it, which has to have an inverse. One that flattens a thing still casts: it keeps a
 // millionth of a thickness. One that leaves a line or a point does not: false.
 bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
@@ -81,8 +87,12 @@ bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   return true;
 }
 
-// Whether a ray that meets it ends there, so that the device alone can cross it.
-bool solid(const scene::Draw3& d) { return !d.translucent && !scene::has_holes(d); }
+// Whether a ray that meets it ends there, so that the device alone can cross it. A clear solid does as `veils` says (Casters::Choice), and
+// while it fades it lets a lamp's light by.
+struct Solid {
+  bool veils, seen;
+  bool operator()(const scene::Draw3& d) const { return (!d.translucent || (scene::bends(d) && !veils && (seen || d.material.base_color[3] >= 1))) && !scene::has_holes(d); }
+};
 
 struct HashOfHash {
   std::size_t operator()(const ir::Hash& h) const {
@@ -99,10 +109,6 @@ struct Streams {
   bool alone = true;  // in that node
 };
 
-std::uint32_t leaf_steps(const scene::Kernel& k) {
-  return k.steps();
-}
-
 // How often in the shutter a draw changes its shape, and whether it has a triangle: of one that is no plain mesh.
 std::uint32_t shape_steps(const scene::Draw3& d) {
   return d.kind == scene::Draw3::Kind::Shape ? shapes::steps_of(*d.shape) : d.kind == scene::Draw3::Kind::Kernel ? leaf_steps(d.kernel) : 1;
@@ -112,7 +118,8 @@ bool has_triangles(const scene::Draw3& d) {
 }
 
 // Of each opaque mesh that blocks, the next that has the same transform through the shutter, or none; and whether one
-// before it has. And of each formula surface the next of the same node that can be in one structure with it.
+// before it has. And of each formula surface the next of the same node that can be in one structure with it. Those that a ray offers
+// one by one, and thin sheets, which a ray from one's other side knows again (nearest.slang, pastOwn), only with the draw before them.
 struct Alike {
   static constexpr std::uint32_t kNone = ~0u;
   std::vector<std::uint32_t> next;
@@ -120,7 +127,7 @@ struct Alike {
 };
 template <class F>
 Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map<std::uint32_t, Streams>& streams,
-            const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
+            const std::function<std::size_t(const ir::Hash&)>& bytes, const Solid solid, F&& takes) {
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -140,12 +147,13 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
     if ((mesh && !solid(draw)) || draw.copied || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = mesh && bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
-    std::uint64_t sort = 0;  // of a surface: which can lie together
+    const bool sheet = scene::is_sheet(draw);
+    std::uint64_t sort = sheet ? 1u << 31 : 0;  // which can lie together
     if (!mesh) {
       if (!has_triangles(draw)) continue;
       const Streams& at = streams.at(i);
       if (at.alone) continue;
-      sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
+      sort |= (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
     }
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size() ^ sort << 8;
     std::memcpy(words, draw.model.data(), sizeof words);
@@ -157,7 +165,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
         if (s.sort != sort) continue;
         const auto& other = draws[s.last]->model;
         if (other.size() != draw.model.size() || std::memcmp(other.data(), draw.model.data(), other.size() * sizeof(scene::Pose)) != 0) continue;
-        if (!s.full && (solid(draw) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
+        if (!s.full && ((solid(draw) && !sheet) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
       }
       s = {hash, sort, i, mesh && ends(draw.mesh, size)};
       break;
@@ -167,7 +175,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
 }
 
 // One that a flat grid's structure is worth keeping for.
-bool large(std::span<const Sheet> s) { return s.size() == 1 && std::uint64_t(s[0].u - 1) * (s[0].v - 1) >= kSheetFrom; }
+bool large(std::span<const Sheet> s) { return s.size() == 1 && (s[0].patches ? 256ull * s[0].patches : std::uint64_t(s[0].u - 1) * (s[0].v - 1)) >= kSheetFrom; }
 // Or so large that it is a node by itself, its shape at rest too.
 bool large(std::span<const Posed> p) { return p.size() == 1 && p[0].corners / 3 >= shapes::kRestFrom; }
 bool large(const Casters::Part& p) { return large(p.sheets) || large(p.posed); }
@@ -201,10 +209,13 @@ scene::Pose Places::at(std::uint32_t moment) const {
   return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
 }
 
-bool Casters::blocks(const scene::Draw3& d) {
-  if (d.translucent && d.material.base_color[3] < kFaint) return false;
-  return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
+namespace {
+bool in_way(const scene::Draw3& d, float takes) {
+  return !(d.translucent && takes < Casters::kFaint && std::ranges::none_of(d.marks, [&](const scene::DrawMark& m) { return scene::stops_light(d, m); })) && d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
 }
+}  // namespace
+bool Casters::blocks(const scene::Draw3& d) { return in_way(d, d.material.base_color[3]); }
+bool Casters::veils(const scene::Draw3& d) { return in_way(d, d.clear ? scene::clear_takes(d) : d.material.base_color[3]); }
 
 std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps,
                                            std::uint32_t moments, const Choice& choice) {
@@ -216,11 +227,13 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) { draws.push_back(&draw); });
   const scene::Vec3d& origin = d->scene3->origin;
   if (!choice.only.empty() && choice.only.size() != draws.size()) throw std::invalid_argument("rays: a choice of other draws than the frame's");
+  if (!choice.drawn.empty() && choice.drawn.size() != draws.size()) throw std::invalid_argument("rays: draws drawn in, but of another frame");
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
-  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
+  const Solid solid{choice.veils, choice.seen};
+  const auto asked = [&](const scene::Draw3& w) { return choice.seen || (choice.veils ? veils(w) : blocks(w)); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));
@@ -246,7 +259,10 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<std::uint8_t> apart(draws.size());
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
-  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  const Alike same = alike(draws, streams, choice.bytes, solid, [&](std::uint32_t i) { return takes(i) && !apart[i] && (choice.drawn.empty() || choice.drawn[i].plain()); });
+  const std::vector<shapes::FormWords> table = shapes::copy_words(*d);
+  const bool coarser = scene::has_coarser(*d);
+  std::unordered_map<ir::Hash, std::uint32_t, HashOfHash> rungs;  // of a mesh, the structure of its first coarser list
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -271,9 +287,10 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         scene::Encoder e("palladion.rays.posed.v1");
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
-          const Posed& p = part.posed.emplace_back(shapes::layout_of(*draws[k]->shape, shapes::value_of(*draws[k])), streams.at(k).offset, draws[k]->shape->mesh, 3 * draws[k]->shape->triangles);
+          const Posed& p = part.posed.emplace_back(shapes::layout_of(*draws[k]), streams.at(k).offset, draws[k]->shape->mesh, 3 * draws[k]->shape->triangles, scene::forms_of(*draws[k]->shape));
           if (k != i) part.more.push_back(k);
-          e.hash(p.faces).u32(p.layout.steps).u32(p.layout.vertices).u32(p.layout.valued).u64(p.offset).u32(p.corners);
+          if (p.forms > 1) e.u32(p.forms);
+          e.hash(p.faces).u32(p.layout.steps).u32(p.layout.vertices).u32(p.layout.valued | p.layout.rested << 1).u64(p.offset).u32(p.corners);
           if (shapes::rests(*draws[k]->shape)) part.rests.push_back(at_rest.of(*draws[k]->shape));
         }
         if (part.rests.size() < part.posed.size()) part.rests.clear();
@@ -283,9 +300,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         scene::Encoder e("palladion.rays.sheets.v1");
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
-          const Sheet& s = part.sheets.emplace_back(draws[k]->kernel.u_samples, draws[k]->kernel.v_samples, streams.at(k).offset, draws[k]->kernel.folds);
+          const scene::Kernel& of = draws[k]->kernel;
+          const Sheet& s = part.sheets.emplace_back(of.u_samples, of.v_samples, of.patches ? of.patches->count : 0, of.patches ? of.patches->edges : 0, streams.at(k).offset, of.folds);
           if (k != i) part.more.push_back(k);
           e.u32(s.u).u32(s.v).u64(s.offset);
+          if (s.patches) e.u32(s.patches).u32(s.edges);
           if (s.folds) e.u32(~0u).u32(s.folds);
         }
         part.meshes = e.done();
@@ -302,32 +321,68 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       } else {
         first = std::uint32_t(out->structures.size());
       }
-      const std::uint32_t count = mesh ? 1 : std::uint32_t(at.size());
+      const std::uint64_t count = mesh ? 1 : at.size() * std::uint64_t(part.posed.empty() ? 1 : part.posed[0].forms);
+      if (out->structures.size() + count > (1u << 24)) throw std::length_error("rays: more structures than an instance's 24 bits name");
       for (std::uint32_t k = 0; k < count; ++k) out->structures.push_back({std::uint32_t(out->parts.size()), k});
-      part.structures = count;
+      part.structures = std::uint32_t(count);
       out->parts.push_back(std::move(part));
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
     if (draw.copied) {
       const scene::Copied& c = *draw.copied;
       const rows::Layout l = rows::layout_of(*c.places);
-      if (!l.rows || !mesh) continue;
+      if (!l.rows) continue;
+      if (draw.kind == scene::Draw3::Kind::Kernel) throw std::invalid_argument("rays: a surface given as a formula is not met as copies yet (entity " + std::to_string(draw.entity) + ")");
       name();
+      const shapes::FormWords* const forms = shapes::words_of(table, i);
+      out->formed = out->formed || forms;
+      std::uint32_t first_rung = 0;
+      if (coarser && scene::coarsens(draw)) {
+        const auto [it, fresh] = rungs.emplace(draw.mesh, std::uint32_t(out->structures.size()));
+        first_rung = it->second;
+        for (std::uint32_t k = 1; fresh && k <= shapes::kRungs; ++k) {
+          scene::Encoder e("palladion.rays.rung.v1");
+          e.hash(draw.mesh).u32(k);
+          out->structures.push_back({std::uint32_t(out->parts.size()), 0});
+          out->parts.push_back({.draw = i, .meshes = e.done(), .mesh = true, .opaque = true, .rung = std::uint8_t(k)});
+        }
+      }
       const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
       if (work == out->works.size()) out->works.push_back(c.places);
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
-      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
+      // Of a frame of two moments, where a copy is follows from where it is at both: with all that it stands in, as that of a thing alone.
+      // What changes its shape stands at the nearer one, in the shape that it has there (Places), where the light on it is asked for.
+      const bool between = choice.between && of_leaves < 2 && std::max({std::size_t(l.steps), draw.model.size(), c.below.size()}) == 2;
+      const auto part = [&](std::uint32_t m) { return m * moments / kMoments; };
+      const auto shows = [&](std::uint32_t m) {
+        return between ? std::array{part(m), 0u, 0u, 0u} : std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size()), moment_step(m, of_leaves, moments)};
+      };
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
         std::uint32_t mask = 0;
         for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
         CopiesOf p{};
-        rows_of(seen_from(draw.model.at(now[1]), origin), p.space);
-        rows_of(c.below.at(now[2]), p.below);
-        if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
-        p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
+        if (l.matrices_of(l.steps - 1) + l.rows * rows::kMatrixWords > ~0u || l.which_of(l.steps - 1) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
+        const auto put = [&](const std::array<std::uint32_t, 3>& at, float (&space)[12], std::uint32_t& matrices, std::uint32_t& which, float (&below)[12]) {
+          rows_of(seen_from(draw.model.at(at[1]), origin), space), rows_of(c.below.at(at[2]), below);
+          matrices = std::uint32_t(l.matrices_of(at[0])), which = std::uint32_t(l.which_of(at[0]));
+        };
+        p.alone = !between;
+        if (between) {
+          const auto all = [&](std::uint32_t step) {
+            return std::array{std::min<std::uint32_t>(step, l.steps - 1), std::min<std::uint32_t>(step, std::uint32_t(draw.model.size()) - 1), std::min<std::uint32_t>(step, std::uint32_t(c.below.size()) - 1)};
+          };
+          const double at = (2 * now[0] + 1) * 8. / moments;  // sixteenths of the shutter, of which the two steps are the 4th and the 12th
+          const std::uint32_t nearer = at >= 8;
+          put(all(nearer), p.space, p.matrices, p.which, p.below), put(all(1 - nearer), p.other_space, p.other, p.other_which, p.other_below);
+          p.gone = float((at - 4) / 8);
+        } else {
+          put({now[0], now[1], now[2]}, p.space, p.matrices, p.which, p.below);
+        }
+        if (!choice.drawn.empty()) draw_in(choice.drawn[i], p.below), draw_in(choice.drawn[i], p.other_below);
         p.rows = l.rows, p.child = c.child, p.work = work;
-        p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
+        p.index = i | mask << 24, p.forms = forms ? std::uint32_t(forms->first) : 0, p.apart = forms && forms->forms ? std::uint32_t(at.size()) : 0, p.coarser = first_rung;
+        p.what = (first + (mesh ? 0 : std::uint32_t(std::ranges::find(at, now[3]) - at.begin()))) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
       }
       continue;
@@ -346,6 +401,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
       if (!instance_transform(seen_from(places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
+      if (!choice.drawn.empty()) draw_in(choice.drawn[i], p.transform);
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
@@ -457,6 +513,7 @@ void register_kinds(Registry& r) {
   add(std::move(surface));
   NodeKind sheet;
   sheet.id = kSheetRays;
+  // Of so many points each way; or v = 0, and u says how many patches.
   sheet.params = {param("u", ParamType::U32), param("v", ParamType::U32), param("opaque", ParamType::Bool)};
   add(std::move(sheet));
   NodeKind posed;
@@ -476,8 +533,8 @@ void register_kinds(Registry& r) {
   scene.id = kSceneRays;
   data.name = "parts";
   data.list = true;
-  scene.inputs = {data, data};
-  scene.inputs[1].name = "rows";
+  scene.inputs = {data, data, data};
+  scene.inputs[1].name = "rows", scene.inputs[2].name = "forms";  // the last: one or none
   scene.params = {param("placed", ParamType::Hash), param("instances", ParamType::U32)};
   add(std::move(scene));
 }
@@ -503,7 +560,10 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());
       std::vector<Input> sheet;
-      if (large(p.sheets)) sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(p.sheets[0].u), Value::u32(p.sheets[0].v), Value::boolean(p.opaque)})));
+      if (large(p.sheets)) {
+        const Sheet& s = p.sheets[0];
+        sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(s.patches ? s.room() : s.u), Value::u32(s.patches ? 0 : s.v), Value::boolean(p.opaque)})));
+      }
       parts.push_back(Input::of(b.add(kSurfaceRays,
                                       {Value::of(n.hash), Value::u32(std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel))), Value::u32(c.moments), Value::boolean(p.opaque),
                                        Value::u32(count)},
@@ -511,8 +571,8 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
     }
   }
   std::vector<Input> rows;
-  for (const auto& w : c.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows)});
+  for (const auto& w : c.works) rows.push_back(Input::of(rows::add(b, *w)));
+  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows), c.formed ? copy_words(b, *c.description) : std::vector<Input>{}});
 }
 
 Scenes Scenes::of(const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t steps, Casters::Choice choice) {
@@ -548,6 +608,11 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
       if (!p.mesh) continue;
       auto& of = meshes_[p.meshes];
       for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
+      if (p.rung) {
+        const shapes::Rung& r = of[0].rungs[p.rung - 1u];
+        if (r.count) of[0].first = r.first, of[0].index_count = r.count;
+        else of[0].index_count = 3;  // no copy is drawn so, but it has a place among the structures
+      }
     }
   }
   for (std::uint32_t p = 0; !posed_.empty() && residents && p < residents->size(); ++p)

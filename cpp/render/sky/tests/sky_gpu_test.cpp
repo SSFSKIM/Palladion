@@ -3,6 +3,7 @@
 #include <random>
 
 #include "surfaces_here.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "world.h"
 
 namespace palladion::render::sky::test {
@@ -45,14 +46,17 @@ struct Box {
   bool lit = true;       // else it is a picture's, which no light falls on
   bool endless = false;  // the frame knows no box about it
   bool casts = true;
+  bool sheet = false;    // some light goes through it
+  bool arch = false;     // no box, but an arch over it
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
   scene::Draw3 w;
-  w.mesh = meshes().cube;
+  w.mesh = b.arch ? meshes().arch : meshes().cube;
   w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   w.material.base_color = {.5f, .5f, .5f, b.opacity};
+  if (b.sheet) w.material.through = .5f;
   w.translucent = b.opacity < 1, w.casts_shadows = b.casts;
   return w;
 }
@@ -284,6 +288,92 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
       }
       EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The light at the other side of a sheet, on which one looks from above: what of the ground's comes past the things under it.
+TEST(SkyGpu, WhatArrivesAtASheetsOtherSide) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.behind = true;
+  const std::vector<Box> wall{{{-1.5f, 0, 1}, {.5f, 50, 1}}}, block{{{0, 0, .2f}, {.4f, .4f, .2f}}}, none;
+  for (const auto* things : {&none, &wall, &block})
+    for (const int moves : {0, 1, 2}) {  // nothing, the things, all
+      std::vector<Box> boxes{{{0, 0, 0}, {60, 60, 0}, moves == 2, 1, true, false, true, true}};
+      for (Box b : *things) b.at[2] *= -1, b.moves = moves > 0, boxes.push_back(b);
+      const float tall = things == &block ? 2.5f : 3;
+      const auto eye = from(10, tall);
+      std::vector<Arrives> got;
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, moves == 2 ? std::vector<scene::View>{} : std::vector<scene::View>{eye}), resources(), got));
+      double mean[2]{}, bias[2]{}, worst[2]{}, other = 0;
+      U pixels = 0;
+      for (U y = 3; y < w.height; y += 7)
+        for (U x = 3; x < w.width; x += 7) {
+          const double pixel = tall / w.height;
+          const V at{(x + .5 - w.width / 2.) * pixel, (w.height / 2. - y - .5) * pixel, 0};
+          if (std::ranges::any_of(*things, [&](const Box& b) { return std::abs(at[0] - b.at[0]) < b.half[0] + 2 * pixel && std::abs(at[1] - b.at[1]) < b.half[1] + 2 * pixel; })) continue;
+          const Arrives e = summed(at, [&](V p, V way) { return nearest(*things, p, way); });  // as over the floor
+          const Arrives& g = got[std::size_t(y) * w.width + x];
+          const double off[]{g[2] - (e[0] + e[1]), g[3] - e[3]};
+          for (int k = 0; k < 2; ++k) mean[k] += std::abs(off[k]), bias[k] += off[k], worst[k] = std::max(worst[k], std::abs(off[k]));
+          other = std::max({other, std::abs(double(g[0])), std::abs(double(g[1]))}), ++pixels;
+        }
+      std::printf("[sky] behind a sheet, %zu, %d: ground %.4f (%+.4f) at most %.3f, fill %.4f (%+.4f) at most %.3f, of %u\n", things->size(), moves, mean[0] / pixels, bias[0] / pixels, worst[0],
+                  mean[1] / pixels, bias[1] / pixels, worst[1], pixels);
+      EXPECT_GT(pixels, 300u);
+      EXPECT_LT(other, 1e-6) << "the sky's own light comes from above";
+      for (int k = 0; k < 2; ++k) {
+        EXPECT_LT(mean[k] / pixels, .012) << moves << ", part " << k;
+        EXPECT_LT(std::abs(bias[k]) / pixels, .006) << moves << ", part " << k;
+        EXPECT_LT(worst[k], .12) << moves << ", part " << k;
+      }
+    }
+  // Of what is no sheet nothing is asked.
+  std::vector<Arrives> got;
+  ASSERT_NO_FATAL_FAILURE(w(frame({kFloor}, from(10, 4), {from(10, 4)}), resources(), got));
+  for (const Arrives& a : got) ASSERT_EQ(a[0] + a[1] + a[2], 0);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A sheet of many flat strips that is hollow on its other side: a strip's rays there begin on its plane, and are past the strips
+// beside it, which stand up over that. Else some of them end there, and dark dots run along the strips.
+TEST(SkyGpu, TheOtherSideOfABentSheetIsClean) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.behind = true;
+  const double radius = .6;
+  std::vector<Arrives> got;
+  for (const bool glass : {false, true}) {  // the kernels that ask of what is translucent ask otherwise
+    Box arch{{0, 0, 0}, {float(radius), 50, float(radius)}, false, 1, true, false, true, true, true};
+    std::vector<Box> boxes{arch};
+    if (glass) boxes.push_back({{40, 0, -30}, {1, 1, 1}, false, .5f});
+    ASSERT_NO_FATAL_FAILURE(w(frame(boxes, from(10, 1.5f), {from(10, 1.5f)}), resources(), got));
+    const double pixel = 1.5 / w.height;
+    double mean = 0, worst = 0, uneven = 0;
+    U columns = 0;
+    for (U x = 0; x < w.width; ++x) {
+      const double angle = std::asin(std::clamp((x + .5 - w.width / 2.) * pixel / radius, -1., 1.));
+      if (std::abs(angle) > 1.1) continue;
+      const Arrives e = summed({}, [&](V, V way) {
+        const double a = std::atan2(way[0], way[2]), end = std::remainder(angle + M_PI - 2 * a, 2 * M_PI);
+        return std::abs(end) < 1.2 ? 2 * radius * std::cos(a) / std::hypot(way[0], way[2]) : INFINITY;
+      });
+      Arrives low, high;
+      low.fill(9), high.fill(0);
+      for (U y = 2; y < w.height; ++y) {
+        const Arrives& g = got[std::size_t(y) * w.width + x];
+        for (int k = 0; k < 4; ++k) low[k] = std::min(low[k], g[k]), high[k] = std::max(high[k], g[k]);
+        mean += (g[3] - e[3]) / w.height, worst = std::max<double>(worst, std::abs(g[3] - e[3]));
+      }
+      for (int k = 0; k < 4; ++k) uneven = std::max<double>(uneven, high[k] - low[k]);
+      ++columns;
+    }
+    std::printf("[sky] behind a bent sheet%s: fill %+.4f off in the middle, at most %.3f; along a strip at most %.3f apart, of %u columns\n", glass ? ", glass about" : "", mean / columns, worst, uneven, columns);
+    EXPECT_GT(columns, 100u);
+    EXPECT_LT(std::abs(mean) / columns, .01);
+    EXPECT_LT(worst, .08);
+    EXPECT_LT(uneven, .08);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -592,6 +682,211 @@ TEST(SkyGpu, ASmallSceneIsShadedAsALargeOne) {
   }
   std::printf("[sky] a scene of 5 cm beside one of 2.5 m: %.5f apart, at most %.3f\n", mean, most);
   EXPECT_LT(mean, 3e-4);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// ---- what surfaces send on (view3d/sent_grid.h) ----
+
+constexpr U kSentPoints = 4096;
+/// As many places as a scene may have about a room of 8 x 6 x 3 m, the last three far outside of it, each with light of its own; seen from `origin`. They
+/// reach as far as a build's do, a few places apart, and lie on whole steps as a frame's do.
+scene::Scene3 sending(const std::array<double, 3>& origin) {
+  std::mt19937 dice(7);
+  std::uniform_real_distribution<float> one(0, 1);
+  scene::Scene3 s;
+  std::ranges::copy(origin, s.origin.begin());
+  auto v = std::make_unique<ir::SentValue>();
+  const float near = 2 * std::sqrt(64.f / ir::kMostSentPlaces);
+  for (U k = 0; k < ir::kMostSentPlaces; ++k) s.sent.reaches.push_back(k + 3 >= ir::kMostSentPlaces ? 4 : near * (.8f + .4f * one(dice)));
+  const double step = ir::sent_step(s.sent.reaches);
+  for (U k = 0; k < ir::kMostSentPlaces; ++k) {
+    std::array<double, 3> at{8. * one(dice) - 4, 6. * one(dice) - 3, 3. * one(dice)};
+    at[k % 3] = k % 2 ? (k % 3 == 2 ? 3 : 4 - k % 3) : k % 3 == 2 ? 0 : -(4. - k % 3);  // on its walls
+    const bool far = k + 3 >= ir::kMostSentPlaces;
+    if (far) at[k + 3 - ir::kMostSentPlaces] += 60;
+    for (double& x : at) x = std::nearbyint(x / step) * step;
+    s.sent.places.push_back({float(at[0] - origin[0]), float(at[1] - origin[1]), float(at[2] - origin[2])});
+    for (U c = 0; c < 3; ++c) {
+      const float level = 30 * one(dice) * one(dice);
+      v->at[k][c] = {level, level * (one(dice) - .5f), level * (one(dice) - .5f), level * (one(dice) - .5f), .2f * level * one(dice)};
+    }
+  }
+  s.sent.light.values = {*v};
+  return s;
+}
+std::vector<std::array<float, 4>> sent_points() {  // in the world: most in the room, some about it
+  std::mt19937 dice(11);
+  std::uniform_real_distribution<float> one(0, 1);
+  std::vector<std::array<float, 4>> out(kSentPoints);
+  for (U k = 0; k < kSentPoints; ++k) {
+    const float wide = k % 8 ? 1 : 8;
+    out[k] = {wide * (8 * one(dice) - 4), wide * (6 * one(dice) - 3), wide * 3 * one(dice), 0};
+  }
+  return out;
+}
+/// The places' mean at a point, or there at a sheet's other side, as the build that measured them takes it: sixteen numbers, the last of them 0.
+std::array<double, 16> sent_mean(const ir::SentAround& s, const std::array<double, 3>& at, bool other) {
+  std::array<double, 16> out{};
+  double all = 0;
+  for (const bool beyond : {false, true}) {
+    if (beyond && all > 0) break;
+    for (std::size_t k = other ? s.before() : 0; k < (other ? s.places.size() : s.before()); ++k) {
+      double d2 = 0;
+      for (int x = 0; x < 3; ++x) d2 += (s.places[k][x] - at[x]) * (s.places[k][x] - at[x]);
+      const double by = 1 / std::pow(double(ir::kSentFar) * s.reaches[k], 2), t = beyond ? 1 / (1 + d2 * by) : 1 - d2 * by;
+      if (t <= 0) continue;
+      const double w = by * (beyond ? t * t * t * t : t * t * t);
+      all += w;
+      for (int c = 0; c < 3; ++c) {
+        for (int x = 0; x < 4; ++x) out[4 * c + x] += w * s.light.at(0).at[k][c][x];
+        out[12 + c] += w * s.light.at(0).at[k][c][4];
+      }
+    }
+  }
+  for (double& v : out) v /= all;
+  return out;
+}
+
+struct ReadSentPush {  // shaders/sky/read_sent.slang
+  A light, out;
+  U points, pad;
+  A sums, linear;
+};
+static_assert(sizeof(ReadSentPush) == check::push::read_sent::g::size);
+void register_sent_reader(Registry& r) {
+  std::string why;
+  NodeKind k;
+  k.id = "check.read_sent";
+  k.stage = Stage::Frame, k.conversion = Conversion::Ingest;
+  PortDecl in;
+  in.name = "grid";
+  k.inputs = {in};
+  Raster raster;
+  raster.grid = Grid::frame();
+  k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
+  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  Component words;
+  words.name = "sums", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4, words.memory = gpu::Memory::Readback;
+  ASSERT_TRUE(r.add_form({"check.sent", {words}, ""}, &why)) << why;
+  Implementation i;
+  i.kind = "check.read_sent", i.id = "read";
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
+  i.forms = {"check.sent", "", {{view3d::kSentGridForm}}};
+  i.exec.modules = {check::read_sent()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csReadSent", "check.read_sent"}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"points", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+    PassTemplate p;
+    p.name = "read sent";
+    p.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::input(0, 0, 0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(Port::Main, 0), gpu::Access::Write, gpu::kStageCompute}};
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{A(kSentPoints) * 64}}; };
+  i.exec.sizes = [](const SizeContext&) {
+    Sizes s;
+    s.slots = {sizeof(view3d::AroundLight) + kSentPoints * 16};
+    return s;
+  };
+  i.exec.cpu = [](const CpuContext& c) {
+    const auto& view = *regions::FrameContext::from(c.frame).producers.view;
+    const view3d::SentPlaces& s = view.view3d.sent.at(0);
+    view3d::AroundLight a{};
+    std::ranges::copy(s.middle, a.middle), std::ranges::copy(s.finer, a.finer), std::ranges::copy(s.first, a.first), std::ranges::copy(s.knots, a.knots);
+    a.middle[3] = s.most, a.first[3] = 1.f / float(view3d::kSentSide * (s.beyond ? 2 : 1)), a.knots[3] = s.beyond ? float(view3d::kSentSide) : 0;
+    auto points = sent_points();
+    for (std::size_t k = 0; k < points.size(); ++k) {
+      for (int x = 0; x < 3; ++x) points[k][x] = float(double(points[k][x]) - view.source->scene3->origin[x]);
+      points[k][3] = s.beyond ? float(k / 8 % 2) : 0;
+    }
+    std::memcpy(c.stream[0].data(), &a, sizeof a), std::memcpy(c.stream[0].data() + sizeof a, points.data(), points.size() * 16);
+  };
+  i.exec.record = [](RecordContext& c) {
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    const ReadSentPush p{e->address(c.uses[0].at(0)), e->address(c.uses[2].at(0)), kSentPoints, 0, e->handle(c.uses[1].at(0)), regions::FrameContext::from(c.frame).producers.view->smooth()};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (kSentPoints + 63) / 64);
+    e->end();
+  };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer("check.read_sent", cls, {"read"}, &why)) << why;
+}
+
+// Between the grid's knots a point is told what the places' own mean there is, and from wherever the camera counts the same grid. Where
+// some of them are for sheets' other sides alone those say it there, and the others everywhere else.
+TEST(SkyGpu, WhatSurfacesSendOnIsReadBetweenTheKnotsOfOneGrid) {
+  PLD_SKY_OPEN(dev);
+  view3d::TestStore store(*dev);
+  Registry r;
+  register_today_kinds(r), exprnodes::register_kind(r), exprnodes::register_tape(r), register_engine_forms(r), register_graph_tuning(r);
+  view3d::register_surfaces_kind(r), view3d::register_surfaces(r), view3d::register_lit_kind(r);
+  ASSERT_NO_FATAL_FAILURE(register_sent_reader(r));
+  std::string why;
+  const auto registry = r.freeze(&why);
+  ASSERT_TRUE(registry) << why;
+  const auto pipelines = Pipelines::begin(*registry, *dev, nullptr, &why, 0);
+  ASSERT_TRUE(pipelines) << why;
+  auto p = builtin_preset("preview", *registry);
+  ASSERT_TRUE(p);
+  p->settings->output_width = 320, p->settings->output_height = 180, p->settings->shutter_steps = 1, p->settings->samples_3d = 4;
+  const auto preset = resolve_preset(*p, *registry, dev->deviceClass(), dev->facts(), &why);
+  ASSERT_TRUE(preset) << why;
+  std::vector<ir::Hash> hashes;
+  for (const auto& [origin, beyond] : {std::pair{std::array{0., 0., 0.}, 0u}, {std::array{1.37, -20.44, 5.123}, 0u}, {std::array{0., 0., 0.}, 24u}}) {
+    scene::DescriptionBuilder b;
+    b.view(from(10, 2.5f)), b.draw3(draw_of(kFloor));
+    auto desc = std::make_shared<scene::FrameDescription>(*b.finish());
+    auto s = std::make_shared<scene::Scene3>(*desc->scene3);
+    const scene::Scene3 of = sending(origin);
+    s->sent = of.sent, s->sent.beyond = beyond, s->origin = of.origin;
+    desc->scene3 = s;
+    GraphBuilder g(*registry);
+    const NodeRef grid = view3d::add_sent_grid(g, *s, 0);
+    g.picture(g.add("check.read_sent", {}, {{Input::of(grid)}}));
+    const auto built = g.build();
+    ASSERT_TRUE(built.graph) << built.errors.at(0).message;
+    hashes.push_back(view3d::SentPlaces::of(*s, 0).hash);
+    const Canonical canon = canonical(*built.graph);
+    const Lowered lowered = lower(canon.shape, *preset, *registry);
+    ASSERT_TRUE(lowered.plan) << lowered.error;
+    regions::Producers producers;
+    producers.view = std::make_shared<const view3d::FrameData>(desc, *p->settings, resources(), store);
+    const regions::FrameContext data(desc, *p->settings, resources(), producers);
+    LocalCapacityTable capacities;
+    InstanceContext ctx;
+    ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get(), ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;
+    ctx.pipelines = pipelines, ctx.device = dev.get(), ctx.frame = data.context();
+    ctx.time_each_pass = true;
+    LocalResolver resolver(*dev, dev->derivedBudget());
+    ctx.resolver = &resolver;
+    const Instantiated made = instantiate(ctx);
+    ASSERT_TRUE(made.instance) << made.error;
+    std::vector<std::uint8_t> bytes;
+    std::vector<std::pair<std::string, A>> times;
+    bool again = false;
+    ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times));
+    ASSERT_FALSE(again);
+    ASSERT_EQ(bytes.size(), kSentPoints * 64u);
+    for (const auto& [name, ns] : times) std::printf("[sent] %u places: %s %.3f ms\n", ir::kMostSentPlaces, name.c_str(), double(ns) / 1e6);
+    const auto* got = reinterpret_cast<const float*>(bytes.data());
+    const auto points = sent_points();
+    double off[2]{}, all[2]{}, worst = 0;
+    for (U k = 0; k < kSentPoints; ++k) {
+      const auto want = sent_mean(s->sent, {points[k][0] - origin[0], points[k][1] - origin[1], points[k][2] - origin[2]}, beyond && k / 8 % 2);
+      double by = 0, is = 0;
+      for (U x = 0; x < 15; ++x) by += std::pow(got[16 * k + x] - want[x], 2), is += want[x] * want[x];
+      off[k % 8 == 0] += by, all[k % 8 == 0] += is;
+      if (k % 8) worst = std::max(worst, std::sqrt(by / is));
+    }
+    std::printf("[sent] off by %.4f of it in the room, at most %.3f; %.4f about it\n", std::sqrt(off[0] / all[0]), worst, std::sqrt(off[1] / all[1]));
+    EXPECT_LT(std::sqrt(off[0] / all[0]), .01);
+    EXPECT_LT(worst, .1);
+    EXPECT_LT(std::sqrt(off[1] / all[1]), .15);  // where few places reach or none, and each says something else
+  }
+  EXPECT_EQ(hashes[0], hashes[1]);
+  EXPECT_NE(hashes[0], hashes[2]);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

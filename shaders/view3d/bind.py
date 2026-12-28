@@ -37,8 +37,12 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+written: set[Path] = set()
+
+
 def put(path: Path, text: str) -> None:
     """Only what changed, or a build would compile every module again for a change to one."""
+    written.add(path)
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 
@@ -151,7 +155,7 @@ PER_PIXEL Corners cornersIn(uint triangle, Chunk chunk, Placed place, out uint o
     const Mesh mesh = gScene.meshes[chunk.mesh];
     const uint first = chunk.indices + 3u * (triangle & ((1u << gScene.bits) - 1u));
     own = first / 3u;
-    return cornersAt(mesh.vertices, uint3(mesh.indices[first], mesh.indices[first + 1], mesh.indices[first + 2]), place, gScene.step);
+    return cornersAt(mesh.vertices + chunk.points, uint3(mesh.indices[first], mesh.indices[first + 1], mesh.indices[first + 2]), place, gScene.step);
 }
 PER_PIXEL Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene.bits]; }
 PER_PIXEL Look lookAt(VSOut i) {
@@ -167,8 +171,8 @@ PER_PIXEL Look lookAt(VSOut i) {
 PER_PIXEL bool culled(uint faces, bool front) { return (faces & (front ? 1u : 2u)) != 0u; }
 // What the images on the draw make of its look and of the normal at a fragment.
 PER_PIXEL void wearAt(inout Look d, inout VSOut i) {
-    if (!hasImages(d.meta.x)) return;
     const Chunk chunk = chunkAt(i.triangle);
+    if (!hasImages(chunk.looks)) return;
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(i.triangle, chunk, place, own);
@@ -194,6 +198,8 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     geom = replace(geom, "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     worn = ("    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
     geom = replace(geom, *worn)
+    geom = replace(geom, "return float4(d.base.rgb * alpha, alpha);", "return float4(underShade(d.base.rgb, true) * alpha, alpha);")
+    geom = replace(geom, "sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha", "underShade(sceneRadiance<NL>(d, i.world, i.nrm, front)) * alpha")
     # A view of engine.lit3d lights what is transparent as it lights the rest.
     emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
 #include "lit_through.slang"
@@ -208,7 +214,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
+    for name in ("edge_types", "edges", "edges_plane", "edges_patches", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "sent_light", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "marks", "mark_cover", "mark_tree", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "clear", "clear_exact", "clear_solids", "thrown", "hidden", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     for name in ("tile_copies", "tile_draws", "crowd_tiles.h", "copy_values", "copy_finish", "row_stands.h"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -225,6 +231,8 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("through", (here / "through.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
+    opaque = replace(opaque, "roundHalf3(d.base.rgb)", "roundHalf3(underShade(d.base.rgb, true))")
+    opaque = replace(opaque, "roundHalf3(sceneRadiance<NL>(d, i.world, i.nrm, front))", "roundHalf3(underShade(sceneRadiance<NL>(d, i.world, i.nrm, front)))")
     opaque += """
 struct CutOut {
     float4 color : SV_Target0;
@@ -274,6 +282,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     for name in ("tile_draw", "tile_fold"):
         put(out / f"{name}.metal", (here / f"{name}.metal").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
+    emit("one_plane", (here / "one_plane.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("moves", (here / "moves.slang").read_text())
@@ -330,10 +339,12 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
 #endif""")
-    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, """    uint od = loadMS(gBuild.opaqueDraw, p, s);
+    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n#include "one_plane.slang"\n' + replace(abuf, """bool inFrontOfOpaque(float zs, uint draw, int2 p, int s) {
+    uint od = loadMS(gBuild.opaqueDraw, p, s);
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
-    return zs > zo || (zs == zo && draw + 1u > od);""", """#ifdef VIEW_GLASS
+    return zs > zo || (zs == zo && draw + 1u > od);""", """bool inFrontOfOpaque(float zs, float2 slope, uint draw, int2 p, int s) {
+#ifdef VIEW_GLASS
     const float code = loadMS(gBuild.opaqueDraw, p, s).w;
     uint od = code == 0.0 ? 0u : drawOf(code) + 1u;
 #else
@@ -341,11 +352,13 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
 #endif
     float zo = loadMS(gBuild.opaqueDepth, p, s);
     if (od == 0u) return zo == 0.0;  // elsewhere the view is not drawn: engine.surfaces.wide's `open`
+    if (!onePlane(zs, zo, slope)) return zs > zo;
 #ifdef VIEW_IDS
-    return zs > zo || (zs == zo && draw > drawn(od));
+    return draw > drawn(od);
 #else
-    return zs > zo || (zs == zo && draw + 1u > od);
+    return draw + 1u > od;
 #endif""")
+    abuf = replace(abuf, "inFrontOfOpaque(zs, draw, p, s)", "inFrontOfOpaque(zs, dp.slope, draw, p, s)")
     abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
     # VulkanCore keeps a fragment in four words, a card's with its element and opacity where a surface's has slopes.
     at = abuf.index("// Appends the node of a fragment")
@@ -429,6 +442,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards", "lit_see_metal", "lit_cards_metal"):
         emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
+    head_bits = "../../cpp/render/view3d/include/palladion/render/view3d/head_bits.h"
+    emit("head_bits", (here / head_bits).read_text())
+    emit("corner_values", replace((here / "corner_values.slang").read_text(), f'"{head_bits}"', '"head_bits.slang"'))
     turning = "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
     emit("turning", (here / turning).read_text())
     emit("surface_image", replace((here / "surface_image.slang").read_text(), f'"{turning}"', '"turning.slang"'))
@@ -502,6 +518,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n"),
                         ("traced_asks", "#define GLASS\n#define ASKS\n"), ("traced_asks_images", "#define GLASS\n#define ASKS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
+    # What is seen in clear solids (clear.slang): where all have polished faces, and where some don't.
+    for name, first in (("clear_images", "#define VIEW_IMAGES\n"), ("clear_dull", "#define VIEW_DULL\n"), ("clear_dull_images", "#define VIEW_DULL\n#define VIEW_IMAGES\n")):
+        emit(name, "//! targets spirv\n" + first + '#include "clear.slang"\n')
+        emit(name.replace("clear", "clear_exact"), "//! targets spirv\n" + first + '#include "clear_exact.slang"\n')
+    emit("thrown_images", "//! targets spirv\n#define VIEW_IMAGES\n#include \"thrown.slang\"\n")
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         put(out / f"view_{name}_images.slang", "#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
@@ -510,4 +531,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
 
 
 if __name__ == "__main__":
-    generate(*map(Path, sys.argv[1:]))
+    old, out, named = map(Path, sys.argv[1:])
+    generate(old, out)
+    if more := written - set(map(Path, named.read_text().splitlines())):  # the build doesn't know that these change
+        sys.exit("shaders/view3d/CMakeLists.txt names no " + ", ".join(sorted(str(p.relative_to(out)) for p in more)))

@@ -346,7 +346,10 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 #else
                     const uint mask = f->mask;
 #endif
-                    past += weight * letByClear(g.glass, f, at.inside, from + then.lift * side, above(way, then.flat * side), max(far - then.off, 0.0), mask, hit);
+                    const float3 leaves = then.leaves(from, side);
+                    const float3 dir = above(way, then.flat * side);
+                    const float begins = kSheets && side < 0.0 && then.own != 0u ? pastOwn(g.glass, then.own, rowOf(g.glass, 1u, then, mask), leaves, dir, min(ownNear(from - then.at, then.off), far), mask) : 0.0;
+                    past += weight * letByClear(g.glass, f, at.inside, leaves, dir, max(far - then.off, 0.0), mask, hit, begins);
                     sent += weight;
                 }
                 if (sent <= 0.0) continue;

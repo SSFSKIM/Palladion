@@ -310,8 +310,12 @@ class LightSteps {
     if (!e_.sent || sent_.empty()) return out;
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
-    out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
-    for (const auto& p : e_.sent->places) out.sent.places.push_back({float(p[0] - origin_[0]), float(p[1] - origin_[1]), float(p[2] - origin_[2])});
+    out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near), out.sent.beyond = e_.sent->beyond;
+    const double step = ir::sent_step(out.sent.reaches);
+    for (const auto& p : e_.sent->places) {
+      auto& at = out.sent.places.emplace_back();
+      for (std::size_t k = 0; k < 3; ++k) at[k] = float(std::nearbyint(p[k] / step) * step - origin_[k]);
+    }
     return out;
   }
 

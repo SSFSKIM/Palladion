@@ -100,14 +100,15 @@ class Lit {
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
   /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one. `copies`: of a
-  /// frame with copies, the view's engine.copies.
+  /// frame with copies, the view's engine.copies. `behind`: what arrives at the other side of these surfaces, where they are
+  /// thin sheets that light goes through (scene::is_sheet); asked with `nearest`, since no key view tells of it.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
-                                    const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});
+                                    const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {}, bool behind = false);
   /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
   /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record
   /// that the first one asked for makes, those of another step one of their own before it, and where the preset has a group for graph::kRecord those of the frames beside it.
-  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
+  std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& sent, const std::vector<graph::Input>& materials, const std::vector<graph::Input>& hidden,
                                        std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {});
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
@@ -135,7 +136,7 @@ class Lit {
   std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
   bool moved_ = false;
   std::vector<Key> keys_;
-  std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
+  std::map<std::pair<std::uint32_t, bool>, Moving> now_;  // by the surfaces' node, and whether at their other side
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
   bool beside_ = false;

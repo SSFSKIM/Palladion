@@ -70,6 +70,22 @@ TEST(Casters, AreTheLitDrawsThatCastByTheirIndex) {
   EXPECT_FALSE(Casters::of(frame({ink, none}), 1));
 }
 
+// A key view keeps of a clear solid what its faces send back, as an opacity, and what holds it as it is finds the same in the way.
+TEST(Casters, AClearSolidIsInTheWayOfLightFromAllRoundByWhatItsFacesSendBack) {
+  auto glass = draw(1, {at(0)});
+  glass.translucent = true, glass.clear = scene::Clear{.ior = 1.5f}, glass.material.base_color = {1, 1, 1, 1};
+  auto faint = glass, air = glass;
+  faint.material.base_color[3] = .05f, air.clear->ior = 1;
+  for (const auto& [w, veil] : {std::pair{glass, true}, {faint, false}, {air, false}}) {
+    EXPECT_TRUE(Casters::blocks(w));
+    EXPECT_EQ(Casters::veils(w), veil);
+    EXPECT_EQ(bool(Casters::of(frame({w}), 1, kMoments, {.veils = true})), veil);
+    auto kept = w;
+    kept.material.base_color[3] = scene::clear_takes(w), kept.clear.reset();
+    EXPECT_EQ(Casters::blocks(kept), veil);
+  }
+}
+
 TEST(Casters, WhatMovesIsThereOncePerPlaceItTakes) {
   std::vector<scene::Mat4> moving, stepping;
   for (U s = 0; s < 8; ++s) moving.push_back(at(float(s))), stepping.push_back(at(s < 5 ? 0.f : 1.f));
@@ -103,6 +119,22 @@ TEST(Casters, WhatLiesAlikeIsOneStructure) {
   EXPECT_EQ(there->parts[1].meshes, c->parts[0].meshes);
   const auto turned = Casters::of(frame({draw(2, {at(7)}), draw(1, {at(7)}), draw(1, {at(7)})}), 1);
   EXPECT_NE(turned->parts[0].meshes, c->parts[0].meshes);
+}
+
+// Of a thin sheet that light goes through an instance and a geometry are its draw, by which a ray that leaves it knows it again: it lies
+// with sheets that follow one another in the draws, whatever other things stand as it does.
+TEST(Casters, ASheetIsKnownByItsNumber) {
+  const auto leaf = [](scene::Draw3 d) {
+    d.material.through = .5f;
+    return d;
+  };
+  const auto c = Casters::of(frame({draw(1, {at(0)}), leaf(draw(2, {at(0)})), leaf(draw(3, {at(0)})), draw(4, {at(0)}), leaf(draw(2, {at(0)})), leaf(surface({0})), surface({1}), leaf(surface({2})), leaf(surface({3}))}), 1);
+  std::vector<std::vector<U>> of;
+  for (const auto& p : c->parts) {
+    of.push_back({p.draw});
+    of.back().insert(of.back().end(), p.more.begin(), p.more.end());
+  }
+  EXPECT_EQ(of, (std::vector<std::vector<U>>{{0, 3}, {1, 2}, {4}, {5}, {6}, {7, 8}}));
 }
 
 // A group is about as large as it should be, a large mesh is none's, and what comes or goes changes its own group alone.

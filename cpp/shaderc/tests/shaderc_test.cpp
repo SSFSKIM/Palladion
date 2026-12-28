@@ -983,6 +983,18 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   EXPECT_NE(metal.find("csPackage"), metal.npos);
 }
 
+TEST(Shaderc, AMaterialThatLooksAtItsOwnWaysIsToldThem) {
+  const auto of = [](const std::string& body) { return surface(material("return metalRough(" + body + ", 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.ownX); }\n"), true); };
+  const auto looks = of("resolved(0.1, wide(at))"), names = of("p.x");
+  ASSERT_EQ(said(looks->compiled->messages) + said(names->compiled->messages), "");
+  EXPECT_EQ(looks->compiled->reads & ~(1u << 28), 64u);  // without kDrawsByPlace
+  EXPECT_EQ(names->compiled->reads, 0u);  // the text has it, and the code does not run it
+  EXPECT_EQ(names->compiled->codes.size(), 4u);  // for all places and for the first answers alone, each for both backends
+  // What is shipped is then what a text without the name gives.
+  const auto plain = surface(material("return metalRough(p.x, 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.positionX); }\n"), true);
+  EXPECT_EQ(names->compiled->codes[0]->code, plain->compiled->codes[0]->code);
+}
+
 TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(material("return metalRough(at.uv.xyx, 0.0, p.x);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
@@ -1041,12 +1053,46 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.kernel, painted_kernel());
   EXPECT_EQ(c.codes.size(), 4u);
   EXPECT_EQ(surface(painted("return shown(1.0);", "0", "float x;", "kAskedOnce"))->compiled->codes.size(), 1u) << "asked once, it has the first alone";
-  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
+  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether | (1u << 29));
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
   EXPECT_EQ(why(painted("return shown(1.0);", "5")), "look.slang:2: has `lamps` of 5; a surface names 0 to 4, and the light of the others is in light.together and light.rest\n");
   EXPECT_EQ(why(painted("return shown(at.uv.xyx);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+}
+
+TEST(Shaderc, OnlyAnAffineAnswerCanUseUnfittedShares) {
+  const auto raw = [](const std::string& body) {
+    const auto r = surface(painted(body, "3"));
+    EXPECT_EQ(said(r->compiled->messages), "") << body;
+    return (r->compiled->reads & (1u << 29)) != 0;
+  };
+  EXPECT_TRUE(raw(R"(
+        float3 sum = light.around + light.rest;
+        [ForceUnroll] for (int i = 0; i < 3; ++i) {
+            const ArrivingLamp l = light.lamps[i];
+            sum += l.light * l.arrives.value * saturate(dot(at.normal, l.toLamp)) * p.x;
+        }
+        return asLight(sum * p.x + light.open.value * at.base);)"));
+  EXPECT_FALSE(raw("return shown(step(0.4, light.lamps[0].arrives.value));"));
+  EXPECT_FALSE(raw("return shown(step(0.4, at.own.x) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(floor(2.0 * frac(at.own.x)) * light.lamps[0].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(float(int(at.position.y) & 1) * light.lamps[0].arrives.value);"));
+  const auto filtered = surface(painted(R"(
+        MaterialPoint w = at;
+        w.uv = 1.0 - abs(1.0 - 2.0 * frac(at.position.xy));
+        w.uvX = at.positionX.xy;
+        w.uvY = at.positionY.xy;
+        return asLight(w.sample(p.t, p.s).rgb * light.lamps[0].arrives.value);)", "1", "Tex2D t; Sampler s;"));
+  ASSERT_EQ(said(filtered->compiled->messages), "");
+  EXPECT_NE(filtered->compiled->reads & (1u << 29), 0u);
+  EXPECT_FALSE(raw("return shown(at.own.x > 0.4 ? light.open.value : 0.0);"));
+  EXPECT_FALSE(raw("return shown(step(light.open, 0.4, 0.01));"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value * light.lamps[1].arrives.value);"));
+  EXPECT_FALSE(raw("return shown(p.x / (1.0 + light.open.value));"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.slope.x);"));
+  EXPECT_FALSE(raw("return shown(light.lamps[0].arrives.value > 0.5 ? p.x : 0.0);"));
+  EXPECT_FALSE(raw("return shown(saturate(light.together.value));"));
 }
 
 TEST(Shaderc, APlanetsNormalIsNoFault) {  // a surface has a point at its middle as good as never

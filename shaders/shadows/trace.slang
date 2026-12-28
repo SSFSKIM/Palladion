@@ -41,7 +41,7 @@ static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16
 // take a point of it from where this view shows it to where it is then, and by view3d::chunk_draws' chunks which of them a
 // surface is of, from 1, or 0. With the upper bit it is of a thing that changes its shape: which way its places go is not
 // here, so it is asked about as it stands where the view shows it, at the one moment that the uint4's y names. Where copies
-// move, theirs is kCopied, and CopiedPlaces lies as many bytes past the uint4 as its z says; the includer has `copies()`,
+// move or change their shape, theirs is kCopied, and CopiedPlaces lies as many bytes past the uint4 as its z says; the includer has `copies()`,
 // the product of engine.copies.
 //
 // MOVES: things move in the shutter, and what is asked for is the mean over it. A ray then is of its point's moment: it
@@ -68,7 +68,10 @@ struct ShadowFrame {
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does. In MANY its ManyThing says so
     uint starts;    // bytes from here to view3d::chunk_starts' words, or 0: a pixel says it everywhere
-    uint pad0, pad1, pad2;
+    uint owns;      // to view3d::chunk_draws' words, where some surface is a sheet that light goes through; 0: none is. In MANY
+                    // the ManyLamps has them
+    uint every;     // what those say of a copy: the number of draws
+    uint pad0;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -92,6 +95,9 @@ CopiedPlaces* placesOf(ShadowFrame* f) {
     return (CopiedPlaces*)(uint64_t(moves) + uint64_t(moves->z));
 }
 #endif
+// Whether the frame has a thin sheet that light goes through (Surface.sheet): false leaves out of a pipeline all that asks from its
+// other side (frame.h, by_sheets).
+[SpecializationConstant] const bool kSheets = true;
 // A surface's point, as rays leave it.
 struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
@@ -100,13 +106,15 @@ struct Spot {
     float past;           // and how far on its other side
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
-    bool both;            // it is asked about a lamp behind it, too, as seen from there: a leaf that light falls through
+    bool both;            // it is asked about a lamp behind it, too, as seen from there: a sheet, or what a shader may light so
+    uint own;             // of a thin sheet that light goes through 1 + its draw, or kOfCopies; else 0
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
     }
     // Where the ray from there, `from`, begins, on that side of the surface.
-    float3 leaves(float3 from, float side) { return leaving(from, side, at, flat, normal, lift, past); }
+    // What a shader lights so may be a leaf with two sides, which are gone through.
+    float3 leaves(float3 from, float side) { return side > 0.0 ? from + lift : own != 0u ? from - flat * past : from - lift; }
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still; from kCopied on: a copy
     uint only;            // the one moment that all of its rays are of, or kMoments
@@ -122,6 +130,14 @@ bool answersLight(ShadowFrame* f, Surface s) { return (thingOf(f, s.triangle).ti
 #else
 bool answersLight(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->answers)), s) != 0u; }
 #endif
+uint ownOf(ShadowFrame* f, Surface s) {
+#ifdef MANY
+    const uint draw = drawIn((uint*)(uint64_t(f) + uint64_t(manyOf(f)->chunks)), s.triangle);
+#else
+    const uint draw = surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->owns)), s);
+#endif
+    return draw == f->every ? kOfCopies : 1u + draw;
+}
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
@@ -129,14 +145,15 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     Spot o;
     o.at = from.at, o.flat = from.flat, o.normal = from.normal, o.off = from.off, o.lift = from.lift, o.past = from.past;
     o.across = from.across, o.down = from.down, o.within = from.within;
-    o.both = f->answers != 0u && answersLight(f, s);
+    o.own = kSheets && s.sheet ? ownOf(f, s) : 0u, o.both = kSheets && s.sheet || f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
     if (whose == kCopied) {
         CopiedPlaces* places = placesOf(f);
         const uint copy = copyOf(copies(), places, s.triangle);
-        whose = (copyAt(copies(), places->now, copy)->word & kCopyMoves) != 0u ? kCopied | copy : 0u;
+        const uint word = copyAt(copies(), places->now, copy)->word;
+        whose = (word & kCopyBends) != 0u ? 1u << 31 : (word & kCopyMoves) != 0u ? kCopied | copy : 0u;
     }
     const bool shapes = (whose >> 31) != 0u;
     o.mover = shapes ? 0u : whose, o.only = shapes ? moves->y : kMoments;
@@ -151,7 +168,7 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         float4 rows[3];
         if (s.mover >= kCopied) {
             CopiedPlaces* places = placesOf(f);
-            if (!copyCarried(copies(), places, s.mover & ~kCopied, places->then[moment], rows)) return s;
+            if (!copyCarried(copies(), places, s.mover & ~kCopied, moment, rows)) return s;
         } else {
             float4* at = (float4*)(uint64_t(f) + uint64_t(f->moves)) + 1u + 3u * (kMoments * (s.mover - 1u) + moment);
             rows[0] = at[0], rows[1] = at[1], rows[2] = at[2];
@@ -293,11 +310,11 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
     return d;
 }
 
-RayDesc rayOf(float3 from, float3 way, float far) {
+RayDesc rayOf(float3 from, float3 way, float far, float begin = 0.0) {
     RayDesc r;
     r.Origin = from;
     r.Direction = way;
-    r.TMin = 0.0;
+    r.TMin = begin;
     r.TMax = far;
     return r;
 }
@@ -311,14 +328,14 @@ bool standsIn(ShadowFrame* f, uint inside, uint draw) {
 }
 // Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
 // width does not hang on how the structure is laid out. Where no width is asked for, not `near`, any is enough.
-// `inside`: what the lamp stands in is gone through.
-bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit) {
+// `inside`: what the lamp stands in is gone through. `begin`: from where on in its way it looks, here and below.
+bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit, float begin = 0.0) {
     const float end = max(far, 0.0);
-    float begin = 0.0;
+    if (!(begin <= end)) return false;
     __target_switch {
     case metal:
         if (inside == 0u) {
-            const float at = nearest<!near>(scene, rayOf(from, way, end), mask);
+            const float at = nearest<!near>(scene, rayOf(from, way, end, begin), mask);
             if (at < 0.0) return false;
             hit = at;
             return true;
@@ -336,7 +353,7 @@ bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, floa
         return false;
     default:
     {
-        RayDesc r = rayOf(from, way, end);
+        RayDesc r = rayOf(from, way, end, begin);
         for (uint through = 0; through < 64; ++through) {
             RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
             q.TraceRayInline(scene, near || inside != 0u ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, r);
@@ -363,9 +380,10 @@ bool nearGlass(ShadowFrame* f, float3 from, float3 way, float far) {
     return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, far));
 }
 // Whether it meets any of that: the query stops at the first triangle that is not opaque, and all of that scene are not.
-bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) {
+bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask, float begin) {
+    if (!(begin <= far)) return false;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far, begin));
     return q.Proceed();
 }
 
@@ -373,13 +391,13 @@ bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) 
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
 // `wide`: how far the rays that share an answer are apart where they begin, and how much more at each metre.
-float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit) {
+float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, float2 wide, inout float hit, float begin = 0.0) {
 #ifdef GLASS
     uint took = 0u;
-    if (!nearGlass(f, from, way, far)) return 1.0;
+    if (!nearGlass(f, from, way, far) || !(begin <= far)) return 1.0;
     float last = 0.0;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far, begin));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
@@ -408,11 +426,11 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
 
 #ifdef GLASS
 // The same of clear glass alone, whose draws' words all say what they take.
-float letByClear(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit) {
-    if (!nearGlass(f, from, way, far)) return 1.0;
+float letByClear(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, inout float hit, float begin = 0.0) {
+    if (!nearGlass(f, from, way, far) || !(begin <= far)) return 1.0;
     uint took = 0u;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far, begin));
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
@@ -465,6 +483,17 @@ struct Asked {
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return castLamp(f, momentOf(a), lamp); }
+// Of a copy that is a thin sheet: its row in a structure, that of what is opaque (`which` 0) or that of what is not, as standsAt has
+// it. Kept for the rays of one place, since most ask from where it stands still.
+static uint2 sRows = 0u;
+static uint sRowsFound = 0u;
+static float3 sRowsAt = 0.0;
+uint rowOf(CastScene cast, uint which, Spot s, uint mask) {
+    if (s.own != kOfCopies) return 0u;
+    if (any(sRowsAt != s.at)) sRowsAt = s.at, sRowsFound = 0u;
+    if ((sRowsFound >> which & 1u) == 0u) sRows[which] = standsAt(cast, s.at, s.flat, s.past, s.off, mask), sRowsFound |= 1u << which;
+    return sRows[which];
+}
 // Which of the two scenes a ray asks. `near`: its width counts, and not only the light.
 enum Asks { Both, Opaque, Glass };
 // `open`: false where what is opaque is known to end the way.
@@ -493,17 +522,26 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #else
     const bool solid = f->solid != 0u, sheer = true;
 #endif
-    const float3 from = s.leaves(at, side), dir = above(way, s.flat * side);
+    const float3 from = s.leaves(at, side);
+    const float3 dir = above(way, s.flat * side);
+    float begins = 0.0;
+    if (kSheets && side < 0.0 && s.own != 0u) {
+        const float upTo = min(ownNear(at - s.at, s.off), far);
+        if (what != Asks::Glass && solid) begins = pastOwn(scene, s.own, rowOf(scene, 0u, s, mask), from, dir, upTo, mask);
+#ifdef GLASS
+        if (what != Asks::Opaque && sheer) begins = max(begins, pastOwn(glass, s.own, rowOf(glass, 1u, s, mask), from, dir, upTo, mask));
+#endif
+    }
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
-    else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;
+    else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit, begins)) v = 0.0;
     else if (what != Asks::Opaque && sheer) {
         // Of the 64 points of a lamp neighbours are an eighth of its width apart.
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
-        v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit);
+        v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit, begins);
     }
 #ifndef GLASS
-    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask);
+    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask, begins);
 #endif
     if (o.sent == 0.0) o.first = v;
     else if (abs(v - o.first) > 1e-3) o.mixed = true;

@@ -16,7 +16,7 @@ const auto& schema() { return palladion::ir::schema(); }
 Names fields(const char* table) {
   Names out;
   for (const reflection::Field* f : *palladion::ir::object(std::string("palladion.schema.") + table).fields())
-    if (!f->name()->str().ends_with("_type")) out.insert(f->name()->str());
+    if (!f->deprecated() && !f->name()->str().ends_with("_type")) out.insert(f->name()->str());
   return out;
 }
 Names values(const std::string& name) {
@@ -43,7 +43,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Group", {"space"}},  // of a place beside the scene, which its group hides
       {kSurface, {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
                    "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves
-                   "closed", "closed_box", "clear"}},
+                   "closed", "closed_box", "clear",
+                   "bend", "own_through"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
                    "scale", "of"}},
       {"ColorScale", {"stops", "interpolation", "spacing"}},
@@ -58,7 +59,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
-      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
+      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples",
+                             "u_patches", "v_patches", "wide_cells"}},  // how an engine cuts what is here cut as finely as its picture needs
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
@@ -72,6 +74,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                   "maker", "least", "greatest"}},  // refused
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
+  // A schema whose samples may have faces of their own.
+  if (fields("ShapeSample").contains("count")) known["ShapeSample"].insert({"mesh", "count", "triangles"}), known["ShapeMesh"].insert("bare");
   // A schema that has clear bodies, and one from before them.
   if (palladion::ir::schema().objects()->LookupByKey("palladion.schema.ClearBody")) known["ClearBody"] = {"ior", "depth", "thin"};
   else known.at(kSurface).erase("clear");
@@ -87,7 +91,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"ShapeBetween", {"Carried", "Mixed"}},
       {"ScaleSpacing", {"Even", "Ratio"}},
-      {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen", "Inside"}},
+      {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen", "Translucency", "TranslucentColor", "Inside"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
       {"Projection", {"Perspective", "Orthographic"}},
@@ -100,13 +104,14 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
         "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines", "Wind", "Pin", "Bake", "Vent",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
-        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode",  // refused
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "SurfaceMark",  // refused
         "Rig"}},
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "InsideShare", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "LampRadius", "ConeAngle", "ConeSoftness", "HorizonColor",
         "MotionBlur", "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
+        "Translucency", "TranslucentColor",
         // of 2D and of definitions
         "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",
         "DashOffset", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",

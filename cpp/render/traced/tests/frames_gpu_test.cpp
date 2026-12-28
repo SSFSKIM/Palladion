@@ -5,6 +5,7 @@
 #include <set>
 #include <thread>
 
+#include "blades.h"
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
 #include "table_build.h"
@@ -79,7 +80,8 @@ struct Film : eval::test::Rows {
   }
   /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
   /// lets that light in by a twentieth of what bounds it.
-  enum class Even { One, Many, Room };
+  /// Sheets: many, and light goes through them, by half and by all of it.
+  enum class Even { One, Many, Sheets, Room };
   std::shared_ptr<const scene::OpenedScene> even(Even what) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, 0, what == Even::Room ? 2.9 : 9.}));
@@ -92,9 +94,11 @@ struct Film : eval::test::Rows {
       for (const double side : {-1., 1.})
         for (const auto& [at, half] : {std::pair<std::array<double, 3>, std::array<double, 3>>{{2.1 * side, 0, 1.5}, {.1, 2.2, 1.6}}, {{0, 2.1 * side, 1.5}, {2.2, .1, 1.6}}, {{1.35 * side, 0, 3.1}, {.85, 2.2, .1}}})
           things.push_back(block(at, half, {1, 1, 1}));
-    if (what == Even::Many)
+    if (what == Even::Many || what == Even::Sheets)
       for (int k = 0; k < 6; ++k) things.push_back(block({-3.5 + 1.4 * k, .4 * (k % 3) - .4, .5 + .1 * k}, {.45, .6, .5 + .1 * k}, {1, 1, 1}));
     for (const U n : things) base(n, P::Roughness, constant({1}));
+    if (what == Even::Sheets)
+      for (std::size_t k = 0; k < things.size(); ++k) base(things[k], P::Translucency, constant({k % 2 ? 1. : .5}));
     if (what == Even::Room)  // gloss gives back a thousandth more than all, and twenty times that here
       for (const U n : things) base(n, P::Specular, constant({0}));
     t().root = par({frames(2)});
@@ -379,7 +383,7 @@ TEST(TracedFrames, APictureIsOffByWhatItSays) {
 }
 
 // A white thing gives back all that comes to it, what it doesn't mirror it scatters, and that is the same from every side however
-// often it goes from one to another, and by whichever ways it is looked for: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
+// often it goes from one to another, and by whichever ways it is looked for, or through its walls where they are sheets: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
 TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
@@ -387,7 +391,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Room}) {
+  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Sheets, Film::Even::Room}) {
     const auto scene = Film().even(what);
     ASSERT_TRUE(scene);
     FramesAsk ask;
@@ -406,7 +410,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
         sum[c] += v, least[c] = std::min(least[c], v), most[c] = std::max(most[c], v);
       }
     const double pixels = ask.width * ask.height;
-    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
+    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : what == Film::Even::Sheets ? "seven of paper" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
@@ -527,6 +531,24 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+/// Two pictures of one scene, made of things and of copies. The numbers of a path are its pixel's, so it goes the same way in both but
+/// where a rounding turns it: noise, and a small one.
+void nearly_same(const FramesAsk& ask, const std::array<std::vector<std::uint8_t>, 2>& pictures, double by, double mean, std::size_t one_in) {
+  ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
+  ASSERT_EQ(pictures[1].size(), pictures[0].size());
+  std::size_t off = 0;
+  double apart = 0, more = 0;
+  for (std::size_t at = 0; at < pictures[0].size(); ++at) {
+    const int is = int(pictures[1][at]) - int(pictures[0][at]);
+    apart += std::abs(is), more += is, off += std::abs(is) > 8;
+  }
+  const double codes = double(pictures[0].size());
+  std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
+  EXPECT_LT(apart / codes, by);
+  EXPECT_LT(std::abs(more / codes), mean);
+  EXPECT_LT(off, pictures[0].size() / one_in);
+}
+
 // The copies of a thing that have a look of their own are met with it, as so many things would be.
 TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   const std::array scenes{Film().three(false), Film().three(true)};
@@ -546,20 +568,34 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
     ASSERT_EQ(made.failure, "");
     pictures[copies] = seen.bytes;
   }
-  ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
-  ASSERT_EQ(pictures[1].size(), pictures[0].size());
-  // The numbers of a path are its pixel's, so it goes the same way in both but where a rounding turns it: noise, and a small one.
-  std::size_t off = 0;
-  double apart = 0, more = 0;
-  for (std::size_t at = 0; at < pictures[0].size(); ++at) {
-    const int by = int(pictures[1][at]) - int(pictures[0][at]);
-    apart += std::abs(by), more += by, off += std::abs(by) > 8;
+  nearly_same(ask, pictures, .4, .05, 300);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Copies that are each bent by their row are met where the row bends them, and send light on from there.
+TEST(TracedFrames, EachCopyIsMetInItsOwnForm) {
+  namespace blades = shapes::testing::blades;
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 240, ask.height = 135, ask.enough = {0, 256};
+  Pixels seen;
+  seen.keep(ask);
+  std::array<std::vector<std::uint8_t>, 2> pictures;
+  for (const bool copies : {false, true}) {
+    blades::Film film;
+    const auto scene = film.open({.copies = copies, .fill = false});
+    ASSERT_TRUE(scene);
+    source::Brought brought = source::brought_by(scene);
+    brought.blobs = film.blobs;
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene, brought), {1}, ask);
+    ASSERT_EQ(made.failure, "");
+    pictures[copies] = seen.bytes;
   }
-  const double codes = double(pictures[0].size());
-  std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
-  EXPECT_LT(apart / codes, .4);
-  EXPECT_LT(std::abs(more / codes), .05);
-  EXPECT_LT(off, pictures[0].size() / 300);
+  nearly_same(ask, pictures, .4, .05, 300);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

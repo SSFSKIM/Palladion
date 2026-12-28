@@ -141,12 +141,8 @@ Interval neg(const Interval& a) { return rule(ExprOp::Neg, a); }
 double below(double v) { return std::isfinite(v) ? std::nextafter(v, -kInf) : v; }
 double above(double v) { return std::isfinite(v) ? std::nextafter(v, kInf) : v; }
 
-/// std::cos or std::sin of the angle as local_transform takes them: the table's rule
-/// over an interval; at a point, the value playback computes, from the one function
-/// local_transform calls (turn_of, properties.h: separate calls here could round
-/// differently from a fused sincos there), so that a constant turn is the evaluator's
-/// matrix itself (range.h: a point where everything is constant). The test
-/// ConstantTurnsAreTheEvaluatorsMatrix holds the two equal.
+/// The angle as local_transform takes it: the expression rule over an interval;
+/// at a point the very matrix of playback (ConstantTurnsAreTheEvaluatorsMatrix).
 Interval trig(const Interval& angle, bool is_sin) {
   if (angle.is_point() && !angle.may_be_nan) {
     const Turn turn = turn_of(angle.lo);
@@ -1113,6 +1109,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
     case S::NodeKind::Cutter:
+    case S::NodeKind::SurfaceMark:
     case S::NodeKind::Density:
     case S::NodeKind::Lines:
       p.geo = Geo::None;
@@ -1823,6 +1820,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::Heat:
     case S::PropertyId::Outward:
     case S::PropertyId::Age:
+    case S::PropertyId::Translucency:
+    case S::PropertyId::TranslucentColor:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2209,6 +2208,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::Heat:
     case S::PropertyId::Outward:
     case S::PropertyId::Age:
+    case S::PropertyId::Translucency:
+    case S::PropertyId::TranslucentColor:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:

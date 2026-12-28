@@ -213,10 +213,21 @@ Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   std::array<double, 3> base = {m.base_color[0], m.base_color[1], m.base_color[2]};
   ir::turn_to_light(base);
   const auto byte = [](float v) { return U(std::clamp(v, 0.f, 1.f) * 255 + .5f); };
+  // Of a sheet, its brighter side's: a lamp counts by one of the two.
+  const float whole = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness;
+  float grey = whole;
+  if (told && scene::is_sheet(w)) {
+    std::array<double, 3> past = {m.through_color[0], m.through_color[1], m.through_color[2]};
+    for (std::size_t k = 0; m.through_own && k < 3; ++k) past[k] *= m.base_color[k];
+    ir::turn_to_light(past);
+    const float on = m.through * float(ir::light_luminance(past));
+    grey *= 1 - m.through;
+    if (on > grey) grey = on, base = past;
+  }
   const auto [least, most] = std::ranges::minmax(base);
-  const float grey = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness, tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
+  const float tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
   const float straight = std::min(.04f * m.specular, 1.f), edge = std::min(m.specular, 1.f);  // light/lamps.slang's metalRough
-  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(straight + (grey - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | byte(edge + (1 - edge) * metal) << 16};
+  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(straight + (whole - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | (scene::is_sheet(w) ? 512 : 0) | byte(edge + (1 - edge) * metal) << 16};
 }
 
 void upload(const CpuContext& c, const Rays& rays) {
@@ -284,16 +295,17 @@ void upload(const CpuContext& c, const Rays& rays) {
     else g.light = 0;
   std::memcpy(base + at.gives, gives.data(), sizeof(Gives) * lamps);
   std::vector<Thing> things(std::size_t(scene.draw_count) + 1);
-  scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i); });
+  U copied = 0;  // of what kinds some of the copies are, which one thing stands for
+  scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i), copied |= w.copied ? things[i].tint & (256 | 512) : 0; });
   f.answers = std::ranges::any_of(things, [](const Thing& t) { return (t.tint & 256) != 0; });
-  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 255 << 16};
+  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 255 << 16 | copied};
   std::memcpy(base + at.things, things.data(), sizeof(Thing) * things.size());
   std::memcpy(base + at.chunks, chunks.data(), 4 * chunks.size());
   std::vector<std::uint64_t> in(scene.draw_count);
   for (U l = 0; l < lamps; ++l)
     for (const U draw : scene.lamps[l].stands_in) in[draw] |= std::uint64_t(1) << l;
   std::memcpy(base + at.insides, in.data(), 8 * in.size());
-  f.insides = U(at.insides), f.reach = U(at.many);
+  f.every = scene.draw_count, f.insides = U(at.insides), f.reach = U(at.many);
   if (const std::vector<U> starts = view3d::chunk_starts(view, f.camera, step); !starts.empty()) f.starts = U(at.starts), std::memcpy(base + at.starts, starts.data(), 4 * starts.size());
 
   // The capacities as this instance has them, by what its slots came to.
@@ -358,7 +370,7 @@ void record(RecordContext& c) {
     if (row.bytes.size() >= sizeof of) std::memcpy(row.bytes.data(), of, sizeof of);
     p.scenes = row.address;
   }
-  gpu::Pipeline* pipeline = c.pipelines[(some_glass(n) + 2 * some_moves(n)) * steps().size() + at];
+  gpu::Pipeline* pipeline = of_sheets(c, (some_glass(n) + 2 * some_moves(n)) * steps().size() + at);
   if (s.over >= kList) e->dispatchIndirect(pipeline, &p, sizeof p, sizes, 4 * (s.over - kList));
   else e->dispatch(pipeline, &p, sizeof p, (c.width + s.over - 1) / s.over, (c.height + s.over - 1) / s.over);
   e->end();
@@ -425,6 +437,7 @@ void register_many(Registry& r) {
     x.modules = variants();
     for (const auto& m : x.modules)
       for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{m, s.entry, std::string("many_lamps.") + s.name});
+    by_sheets(x);
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 8, ManyPlaces::of(c.width, c.height).alone + view3d::kManyAloneBytes * alone_room(c)}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked); };

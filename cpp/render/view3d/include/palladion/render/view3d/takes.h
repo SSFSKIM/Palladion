@@ -21,7 +21,9 @@ struct Takes {
   struct Cut {
     std::uint32_t draw, next;  // `next`: the draw's word without its cutters
   };
-  std::vector<Cut> cuts;  // the draws that cutters take part of away, ascending
+  std::vector<Cut> cuts;  // the draws that cutters take part of away or that something is painted onto, ascending
+  std::uint32_t marks = 0;   // the records of what is painted onto them
+  std::size_t tree_bytes = 0;  // and which of them are where (mark_tree.h)
   ir::Hash hash{};           // of it all, wherever the device has the images; zero where `words` is empty
 
   /// Whether every word is at most `most`, and there is no image and no cutter.
@@ -33,7 +35,8 @@ struct Takes {
   void put(const FrameData*, std::uint32_t step, std::byte* base, std::size_t at) const;
 };
 /// `asks`: whether rays may meet the draw. Only what is translucent or has holes takes less than all.
-Takes takes_of(const scene::Scene3&, const std::function<bool(const scene::Draw3&)>& asks);
+/// `lamps`: they are a lamp's. A clear solid that fades takes its opacity from them, by its two sides together.
+Takes takes_of(const scene::Scene3&, const std::function<bool(const scene::Draw3&)>& asks, bool lamps = false);
 std::uint32_t takes(float opacity);
 
 }  // namespace palladion::render::view3d

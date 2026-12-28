@@ -7,8 +7,12 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <variant>
 
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::shadows {
@@ -51,6 +55,20 @@ bool casts(const scene::FrameDescription& d) {
 }
 
 std::string group_of(const Rays& r) { return "shared_rays." + std::to_string(r.shared) + "." + std::to_string(r.own); }
+
+void by_sheets(graph::Executable& x) {
+  constexpr std::array kAsk{"csFirst", "csThrough", "csClear", "csRest", "csRestBehind", "csOwn", "csOwnBehind", "csSort", "csPlain"};
+  const std::size_t n = x.pipelines.size();
+  for (std::size_t k = 0; k < n; ++k) {
+    x.pipelines.push_back(x.pipelines[k]);
+    if (auto& p = std::get<gpu::ComputePipelineDesc>(x.pipelines[k]); std::ranges::find(kAsk, std::string_view(p.entry)) != kAsk.end()) p.constants = {{"kSheets", 0}};
+    else continue;
+    std::get<gpu::ComputePipelineDesc>(x.pipelines.back()).label += ".sheets";
+  }
+}
+gpu::Pipeline* of_sheets(const graph::RecordContext& c, std::size_t k) {
+  return c.pipelines[k + (view3d::has_sheet(*regions::FrameContext::from(c.frame).description->scene3) ? c.pipelines.size() / 2 : 0)];
+}
 
 CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   // One that is out at a step is nowhere then: where it is at the first that it shines at.
@@ -143,7 +161,7 @@ void put_glass(const rays::FrameData* data, Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, rays::Casters::blocks);
+  return view3d::takes_of(s, rays::Casters::blocks, true);
 }
 
 namespace {
@@ -191,7 +209,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
       const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
       if (w.copied) {
-        if (scene::rows_move(w) || by_place) out.any = out.copies = true;
+        if (scene::rows_move(w) || scene::shape_changes(w) || by_place) out.any = out.copies = true;
         continue;
       }
       const bool by_shape = scene::shape_changes(w);
@@ -239,7 +257,7 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   if (m.copies) {
     std::uint32_t then[kMoments];
     for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
-    const auto places = copies->seen_at(step, then);
+    const auto places = copies->seen_at(step, then, steps == 2);
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());

@@ -82,9 +82,10 @@ std::shared_ptr<scene::Copied> copied() {
 
 TEST(AllLight, SaysOfEveryPartOfAFrame) {
   FrameDescription none;
-  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps] = none;
+  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps, picture_height] = none;
   // The camera, whose lens solids don't have yet, and the picture after its 3D: whatever makes that.
   (void)view, (void)around, (void)effects, (void)finish, (void)above_white, (void)overlay_above, (void)digest, (void)keeps_none, (void)pins, (void)loose;
+  (void)picture_height;  // 0 where all the light is followed: every copy is all of its triangles
   (void)scene3, (void)world, (void)overlay, (void)maps;
   refused("layers in the world", [](Frame& f) { f.d->world.emplace_back(); });
   drawn("drawings over it", [](Frame&) {});
@@ -126,12 +127,12 @@ TEST(AllLight, SaysOfEveryPartOfTheScene) {
 TEST(AllLight, SaysOfEveryPartOfAThing) {
   Draw3 none;
   auto& [kind, mesh, kernel, shape, model, material, color_by, maps, cut, shader, copied_, lines, layers, vertex_colors, translucent, domain, double_sided, casts_shadows, glass, cut_by, body, joint,
-         cut_color, cut_shader, cut_light, in_body, exact, inside_of, skin, fleeting, entity] = none;
-  auto& [base_color, metalness, roughness, emission, specular, throws, in_air] = none.material;
+         cut_color, cut_shader, cut_light, in_body, exact, marks, marks_room, sheet, shared_fade, inside_of, skin, fleeting, clear, entity] = none;
+  auto& [base_color, metalness, roughness, emission, specular, throws, through, through_color, through_own, in_air] = none.material;
   // The kinds, the places and the plain look: below, or as every thing has them. Of a cut thing's faces each is a thing by itself.
   (void)kind, (void)mesh, (void)kernel, (void)shape, (void)model, (void)material, (void)color_by, (void)maps, (void)cut, (void)shader, (void)copied_, (void)lines, (void)layers, (void)vertex_colors,
-      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)cut_shader, (void)cut_light, (void)in_body, (void)exact, (void)inside_of, (void)skin, (void)fleeting, (void)entity;
-  (void)base_color, (void)metalness, (void)roughness, (void)emission, (void)specular, (void)throws, (void)in_air;  // the last is 0 with all light
+      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)cut_shader, (void)cut_light, (void)in_body, (void)exact, (void)marks, (void)marks_room, (void)sheet, (void)shared_fade, (void)inside_of, (void)skin, (void)fleeting, (void)clear, (void)entity;
+  (void)base_color, (void)metalness, (void)roughness, (void)emission, (void)specular, (void)throws, (void)through, (void)through_color, (void)through_own, (void)in_air;  // the last is 0 with all light
 
   EXPECT_EQ(refusal(*made([](Frame& f) { f.draw.model = {at(0), at(3)}; })), "") << "one that moves";
   drawn("one that is shown as it is", [](Frame& f) { f.draw.domain = schema::RadiometricDomain::DisplayReferred, f.draw.casts_shadows = false; });
@@ -143,7 +144,10 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   refused("a glow that lights other things more or less than it shines", [](Frame& f) { f.draw.material.emission = {1, 1, 1}, f.draw.material.throws = 0; });
   for (int k = 0; k <= int(schema::SurfaceMapKind::Specular); ++k)
     drawn("an image", [&](Frame& f) { f.draw.maps.emplace_back().kind = schema::SurfaceMapKind(k); });
+  for (const auto k : {schema::SurfaceMapKind::Translucency, schema::SurfaceMapKind::TranslucentColor})
+    drawn("a thin sheet that light goes through", [&](Frame& f) { f.draw.material.through = .5f, f.draw.maps.emplace_back().kind = k; });
   refused("a coat, a sheen or a gloss", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });  // of which the later images are
+  refused("a clear solid", [](Frame& f) { f.draw.clear.emplace(); });
   const auto wears = [](Frame& f, schema::ShaderPoint point) {
     auto call = std::make_shared<scene::ShaderCall>();
     call->point = point, f.draw.shader = std::move(call);
@@ -155,6 +159,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   const auto formula = [](Frame& f, std::vector<float> leaves) { f.draw.kind = Draw3::Kind::Kernel, f.draw.kernel = {named(9), {1, 2, 3}, 1, std::move(leaves), 5, 4, {0, 1, 0, 1}, 0, {}}; };
   drawn("a formula's surface", [&](Frame& f) { formula(f, {1}); });
   refused("a surface that changes its shape while the shutter is open", [&](Frame& f) { formula(f, {1, 2}); });
+  refused("something painted onto a surface", [](Frame& f) { f.draw.marks.push_back({std::make_shared<const scene::Mark>(), {{}}, false}); });
   refused("lines on a surface", [&](Frame& f) { formula(f, {1}), f.draw.lines.emplace(); });
   const auto posed = [](Frame& f, std::size_t steps) {
     auto s = std::make_shared<scene::Shape>();
@@ -167,8 +172,9 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
 
 TEST(AllLight, SaysOfEveryPartOfACopy) {
   scene::Copied none;
-  auto& [places, child, below, looks, own, params] = none;
-  (void)places, (void)child, (void)below, (void)looks, (void)params;  // the last with a shader alone
+  auto& [places, child, below, looks, own, params, triangles, thins] = none;
+  (void)places, (void)child, (void)below, (void)looks, (void)triangles, (void)params;  // the last with a shader alone
+  (void)thins;  // all are drawn here: fewer and larger ones stand for them where a picture is made fast
   static_assert(std::tuple_size_v<std::remove_reference_t<decltype(own)>> == 5, "a copy has more of its own than its colour, metalness, roughness, glow and opacity: met.slang's OwnLook, or refusal()");
   for (U k = 0; k < 4; ++k) {
     const auto d = made([&](Frame& f) { const auto c = copied(); c->own[k] = 0, f.draw.copied = c; });

@@ -9,6 +9,21 @@ import palladion.shader;
 [shader("vertex")]
 VSOut vsSee(uint vid : SV_VertexID) { return vsMesh(vid); }
 
+// A thin sheet of a clear stuff, a pane or a soap bubble (scene::Clear): its two faces stand at one place, what is between them has the look's
+// colour straight on, and the light that goes to and fro between them is counted (light's page, `thin`). What lies behind is held by one
+// opacity for the three channels, by that which gets through least; of the others' more the sheet shows what a grey thing behind it would send.
+// It becomes the look of a surface that mirrors and scatters just so much, over the share that it takes, which is given back.
+bool thinSheet(Look d) { return (d.meta.x & (kFlagTranslucent | kFlagGlass | kFlagDisplay)) == (kFlagTranslucent | kFlagGlass) && d.meta.w == 0u && d.params.y >= 1.0; }
+float film(inout Look d, float3 world, float3 normal) {
+    const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
+    const float ior = d.params.y, c = max(abs(dot(normalize(normal), toEye)), 1e-3), within = sqrt(max(1.0 - (1.0 - c * c) / (ior * ior), 1e-4));
+    const float p = (c - ior * within) / (c + ior * within), q = (ior * c - within) / (ior * c + within), back = 0.5 * (p * p + q * q), once = (ior - 1.0) / (ior + 1.0);
+    const float3 keeps = pow(clamp(d.base.rgb, 1e-4, 1.0), 1.0 / within), by = back * keeps, through = (1.0 - back) * (1.0 - back) * keeps / (1.0 - by * by);
+    const float least = min(min(through.r, through.g), through.b), takes = max(1.0 - least, 1e-3);
+    d.params = float4(0.0, 0.0, d.params.z, once * once / 0.04 * (1.0 + dot(keeps * through, float3(1.0 / 3.0))) - 1.0);
+    d.base = float4(0.5 * (through - least), d.base.a * takes);
+    return takes;
+}
 // What a fragment shows at the samples m: its straight colour, and its opacity.
 // Each colour is held by itself: one that is below none, or no number, which a mesh whose normals have no length makes and one
 // blend after another would carry on, is none. `shown`: it is the colour of a painted surface, display-linear.
@@ -18,9 +33,10 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
     d.base.rgb = surfaceColour(d, i.value);
     wearAt(d, i);
     holdMaterial(d);
-    if ((d.meta.x & kFlagDisplay) != 0u) return d.base;
+    if ((d.meta.x & kFlagDisplay) != 0u) return float4(underShade(d.base.rgb, true), d.base.a);
 #ifdef VIEW_LIT_THROUGH
     shadingAt(int2(i.pos.xy), i.draw, m);
+    if (clearSolid(d.meta.x)) return clearLight(d, i.world, i.nrm, front);
 #endif
 #ifdef VIEW_MATERIALS
     if (wearsShader(d)) {
@@ -30,12 +46,30 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
         const MaterialRecord r = unpackMaterial(lit->throughLooks[worn - 1u], i.nrm);
         d.base.a *= r.opacity;
         shown = r.shown;
-        if (r.alone) return float4(select(r.emitted >= 0.0, min(r.emitted, 65024.0), float3(0.0)), d.base.a);
+        if (r.alone) {
+            float3 e = r.emitted;
+#ifdef VIEW_IMAGES
+            if (sMarked.any) {  // as scatteringOf has it (lit.slang)
+                e = r.shown ? painted(sMarked, e, false) : toLight(fromLight(e) * sMarked.times) + sMarked.glow;
+                const MarkedPaint on = paintOf(sMarked);
+                if (!r.shown && on.covers > 0.0) {
+                    d.base.rgb = toLight(on.base), d.params = float4(on.metal, d.params.yz, 0.0), d.emission = float4(0.0, 0.0, 0.0, on.rough);
+                    e += on.covers * sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
+                }
+                e = underShade(e, r.shown);
+            }
+#endif
+            return float4(select(e >= 0.0, min(e, 65024.0), float3(0.0)), d.base.a);
+        }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness), d.params.z = 1.0 - r.open;
+#ifdef VIEW_IMAGES
+        if (sMarked.any) wearMarks(d, sMarked, true);
+#endif
         sNormal = r.normal, sBent = r.bent, sSpread = r.spread;
     }
 #endif
-    const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
+    const float takes = thinSheet(d) ? film(d, i.world, i.nrm) : 1.0;  // no paint lies on one
+    const float3 c = underShade(sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front)) / takes;
     return float4(select(c >= 0.0, min(c, 65024.0), float3(0.0)), d.base.a);
 }
 #ifdef VIEW_AIR
@@ -113,13 +147,14 @@ FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
     const int2 p = int2(i.pos.xy);
 #ifdef VIEW_GLASS
     // They are blended into the coded colours of what is opaque. A pixel that shows the background, whose light is of the
-    // other kind, has its films in its list.
+    // other kind, has its films in its list. Whose draw is opaque there cannot be read while it is blended into: of two in one
+    // plane the film is always in front, by the 64th part that it covers at the most.
     const float z = depthAt(dp, float2(p) + 0.5);
     uint m = 0u;
     bool listed = false;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float behind = loadMS(gScene.opaqueDepth, p, int(s));
-        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= behind) m |= 1u << s;
+        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= behind - planeRoom(behind, dp.slope)) m |= 1u << s;
         if (behind == 0.0) listed = true;
     }
 #else

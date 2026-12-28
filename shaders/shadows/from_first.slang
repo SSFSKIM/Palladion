@@ -76,7 +76,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                     if (draw < was->draws) rows[0] = carry[3u * draw], rows[1] = carry[3u * draw + 1u], rows[2] = carry[3u * draw + 2u];
                     else if (gFrom.copies != nullptr) {
                         float4 back[3];
-                        if (copyCarried(gFrom.copies, &was->copies, copyOf(gFrom.copies, &was->copies, s.triangle), was->copies.then[0], back)) rows = back;
+                        if (copyCarried(gFrom.copies, &was->copies, copyOf(gFrom.copies, &was->copies, s.triangle), 0u, back)) rows = back;
                     }
                     spot.at = turned(rows, spot.at) + float3(rows[0].w, rows[1].w, rows[2].w);
                     // Its plane by two ways along it, which any matrix takes with it.

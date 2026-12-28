@@ -9,7 +9,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import PaintUse
-from palladion.core.nodes import SURFACE_MAPS, SurfaceMap
+from palladion.core.nodes import SPREADS, SURFACE_MAPS, SurfaceMap
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import is_live
@@ -84,8 +84,8 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         node.double_sided = True
 
 
-# What lies over a surface, and how its gloss is drawn out: the words that every surface takes beside its other ones.
-OVER = ("coat", "coat_roughness", "coat_normal", "anisotropy", "anisotropy_turn", "sheen", "sheen_roughness")
+# What lies over a surface, how its gloss is drawn out and what light goes through it: the words that every surface takes beside its other ones.
+OVER = ("coat", "coat_roughness", "coat_normal", "anisotropy", "anisotropy_turn", "sheen", "sheen_roughness", "translucent", "translucent_color")
 
 
 def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1.0,
@@ -106,6 +106,10 @@ def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, 
     for kind, image in (("normal", normal), ("occlusion", occlusion), ("coat_normal", over.pop("coat_normal", None))):
         if image is not None:
             lean(node, what, kind, image, closes)
+    if "translucent" in over:
+        over["translucency"] = over.pop("translucent")
+    if (through := over.pop("translucent_color", None)) is not None:
+        through_color(node, what, through if isinstance(through, ImagePaint) else srgb_to_linear(color(through)), closes)
     if over:
         shine(node, what, closes, **over)
 
@@ -129,6 +133,10 @@ _PART = {"roughness": ("metal_rough", 1, 1), "metalness": ("metal_rough", 2, 2),
          "sheen": ("sheen", slice(3), slice(3)), "sheen_roughness": ("sheen", 3, 1)}
 
 
+# What a thin sheet lets through is a map of its own, in its alpha, as glTF has it: the author's image is grey, white for 1.
+SAID = {"translucency": "translucent"}
+
+
 def _map(node, kind: str):
     return next((m for m in getattr(node, "maps", ()) if m.kind == kind), None)  # a line has none
 
@@ -145,7 +153,10 @@ def shines_by_image(node) -> bool:
 
 
 def shone(node, name: str):
-    """The image that says `node`'s roughness, metalness, specular or a word of OVER, or None where a number does."""
+    """The image that says `node`'s roughness, metalness, specular, translucency or a word of OVER, or None where a number does."""
+    if name in SAID:
+        on = _map(node, name)
+        return None if on is None else on.paint.node.__dict__.get("_said", on)
     if name not in _PART:
         return worn(node, name) or _map(node, name)
     kind, part, _ = _PART[name]
@@ -156,10 +167,12 @@ def shone(node, name: str):
 
 
 def shine(node, what: str, closes=(False, False), **given) -> None:
-    """Gives `node` its roughness, its metalness, its specular and what lies over it, each a number (a sheen a colour) or an
+    """Gives `node` its roughness, its metalness, its specular, its translucency and what lies over it, each a number (a sheen a colour) or an
     image; what isn't given stays as it is."""
     if "specular" in given:
         _gloss(node, what, given.pop("specular"), closes)
+    if "translucency" in given:
+        _let_through(node, what, closes, given.pop("translucency"))
     if "anisotropy_turn" in given:
         node.anisotropy_turn = given.pop("anisotropy_turn")
     if "anisotropy" in given:
@@ -255,6 +268,30 @@ def _gloss(node, what: str, value, closes) -> None:
     tidy(node)
 
 
+def _let_through(node, what: str, closes, value) -> None:
+    said = SAID["translucency"]
+    if not isinstance(value, ImagePaint):
+        if isinstance(value, (int, float)) and not 0 <= value <= 1:
+            _refuse(f"{what}({said}={value!r}): how much of the light goes on through it", "Write a number from 0, none, to 1, all of it.")
+        node.translucency, node.maps = value, tuple(m for m in node.maps if m.kind != "translucency")
+        return tidy(node)
+    node.translucency = 1.0
+    pixels = np.full(value.pixels.shape, 255, np.uint8)
+    pixels[..., 3] = value.pixels[..., 1]
+    lay(node, what, value, "translucency", closes=closes, pixels=pixels)
+    _map(node, "translucency").paint.node._said = value
+    tidy(node)
+
+
+def through_color(node, what: str, value, closes=(False, False)) -> None:
+    """Gives `node` the colour of the light that goes through it: a linear one, an image, or None, the surface's own."""
+    node.maps, node.own_through = tuple(m for m in node.maps if m.kind != "translucent_color"), value is None
+    node.translucent_color = value if value is not None and not isinstance(value, ImagePaint) else (1.0, 1.0, 1.0)
+    if isinstance(value, ImagePaint):
+        lay(node, what, value, "translucent_color", closes=closes)
+    tidy(node)
+
+
 def tidy(node) -> None:
     """Takes away the images that lie on `node` no more."""
     used = {id(m.paint.node) for m in node.maps}
@@ -279,3 +316,58 @@ def wear(handle, image: ImagePaint) -> None:
     handle._style.pop("material_color", None)
     lay(handle.node, type(handle).__name__, image, "color", closes=getattr(handle, "_closes", (False, False)))
     tidy(handle.node)
+
+
+def seen_at(use: PaintUse, uv: np.ndarray) -> np.ndarray | None:
+    """The picture of a map at places of a surface's own square of u and v, n x 2, as the film starts: red, green and blue in
+    linear light and how opaque it is, n x 4. None of a video, or where it lies follows what only the film knows."""
+    from palladion.core.lighting import _Start, _Unknown
+
+    if use.node.pixels is None:
+        return None
+    try:
+        M = _Start().placed(use.node)
+    except _Unknown:
+        return None
+    a, b, c, d, e, f = (1, 0, 0, 1, 0, 0) if use.place is None else use.place
+    lies = np.array([(a, c, e), (b, d, f), (0, 0, 1)]) @ M[np.ix_((0, 1, 3), (0, 1, 3))]
+    if not abs(np.linalg.det(lies)) > 1e-300:
+        return None
+    pixels = use.node.pixels
+    size = np.array(pixels.shape[1::-1])
+    at = np.column_stack([uv, np.ones(len(uv))]) @ np.linalg.inv(lies)[:2].T
+    at = np.column_stack([at[:, 0], 1 - at[:, 1]]) * size
+    at = np.floor(at) if use.node.pixelated else at - .5
+    low, out = np.floor(at), np.zeros((len(uv), 4))
+    part = at - low
+    for dx, dy in ((0, 0),) if use.node.pixelated else np.ndindex(2, 2):
+        cell = [_past(low[:, k].astype(np.int64) + by, int(size[k]), use.node.wrap[k]) for k, by in enumerate((dx, dy))]
+        seen = pixels[cell[1], cell[0]] / 255.0
+        rgb = np.where(seen[:, :3] <= .04045, seen[:, :3] / 12.92, ((seen[:, :3] + .055) / 1.055) ** 2.4)
+        share = 1 if use.node.pixelated else (np.where(dx, part[:, 0], 1 - part[:, 0]) * np.where(dy, part[:, 1], 1 - part[:, 1]))[:, None]
+        out += share * np.column_stack([rgb, seen[:, 3]])
+    return out
+
+
+def _past(i: np.ndarray, n: int, spread: int) -> np.ndarray:
+    """Whole numbers brought to 0 ... n - 1 as `spread` has what lies past an edge."""
+    if spread == SPREADS["repeat"]:
+        return i % n
+    if spread == SPREADS["reflect"]:
+        i = i % (2 * n)
+        return np.where(i < n, i, 2 * n - 1 - i)
+    return np.clip(i, 0, n - 1)
+
+
+def picture_at(image, uv: np.ndarray, who: str, closes: tuple = (False, False)) -> np.ndarray:
+    """`image`, a picture or an `ImagePaint` of one, at places of the square of u and v of a thing that `closes` so: n x 4, linear."""
+    image = image if isinstance(image, ImagePaint) else ImagePaint(image)
+    got = None if isinstance(image, VideoPaint) else seen_at(PaintUse(_node(image, who, image.pixels, closes)), uv)
+    if got is None:
+        _refuse(f"{who}({image!r}): a picture that stands still is read, and this one moves, or is a video", "Give a still picture.")
+    return got
+
+
+def encoded(linear: np.ndarray) -> np.ndarray:
+    c = np.maximum(linear, 0)
+    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)

@@ -26,6 +26,7 @@ struct Surface {
     bool lit;       // not one that has its light already (display-referred), which asks for none
     float lift;     // how far off its plane its rays begin, in pixels' sides
     bool back;      // the triangle is seen from behind
+    bool sheet;     // light goes on through it: a lamp behind it, or anything there, lights it too
     uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
     uint index;     // in `rest`; kFirstSurface for a pixel's first
 };
@@ -66,13 +67,23 @@ float liftOf(uint step) { return step == 0u ? .1 : .7; }
 uint liftFor(float off) { return off <= 2.0 ? 0u : 1u; }
 
 // x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
-// x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
-// else 1 + a sample's; and in the next three whether it is lit, seen from behind, and liftOf's step. y: the triangle.
+// x of s: the shading normal in 22 bits, in 6 the samples and whose place the point is: 0 the mean of the samples', else 1 + a
+// sample's, which is one of them; and in the next four whether it is a sheet, lit, seen from behind, and liftOf's step. y: the triangle.
+uint packSamples(uint samples, uint at) {  // the mean's: the samples; a sample's: 32, its number and which of the other three
+    const uint i = (at - 1u) & 3u, below = (1u << i) - 1u;
+    return at == 0u ? samples : 32u | i << 3 | samples & below | samples >> 1 & 7u & ~below;
+}
+uint samplesCode(uint x) { return x >> 22 & 63u; }  // of s.x; 15: the mean of all four
+uint2 unpackSamples(uint x) {  // the samples, and `at`
+    const uint code = samplesCode(x), i = code >> 3 & 3u, below = (1u << i) - 1u;
+    return code < 32u ? uint2(code, 0u) : uint2(code & below | 1u << i | (code & 7u & ~below) << 1, 1u + i);
+}
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
-uint2 packS(float3 normal, uint samples, uint at, bool lit, bool back, uint triangle) {
-    return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u) | (back ? 1u << 30 : 0u), triangle);
+uint2 packS(float3 normal, uint samples, uint at, bool lit, bool back, bool sheet, uint triangle) {
+    return uint2(octahedral(normal, 11) | packSamples(samples, at) << 22 | (sheet ? 1u << 28 : 0u) | (lit ? 1u << 29 : 0u) | (back ? 1u << 30 : 0u), triangle);
 }
 bool isLit(uint2 s) { return (s.x >> 29 & 1u) != 0u; }
+bool isThrough(uint2 s) { return (s.x >> 28 & 1u) != 0u; }
 // Of a surface's x of s: the same with another normal and lift.
 uint withNormal(uint x, float3 normal, uint lift) { return x & 0x7fc00000u | octahedral(normal, 11) | lift << 31; }
 Surface unpackSurface(uint2 k, uint2 s, uint index) {
@@ -80,10 +91,11 @@ Surface unpackSurface(uint2 k, uint2 s, uint index) {
     o.depth = asfloat(k.x);
     o.flat = fromOctahedral(k.y, 14);
     o.normal = fromOctahedral(s.x, 11);
-    o.samples = s.x >> 22 & 15u;
-    o.lit = isLit(s), o.back = (s.x >> 30 & 1u) != 0u;
+    const uint2 of = unpackSamples(s.x);
+    const uint at = of.y;
+    o.samples = of.x;
+    o.lit = isLit(s), o.back = (s.x >> 30 & 1u) != 0u, o.sheet = isThrough(s);
     o.lift = liftOf(s.x >> 31);
-    const uint at = s.x >> 26 & 7u;
     float2 sum = 0.0;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
         if (at != 0u ? i == at - 1u : (o.samples >> i & 1u) != 0u) sum += kSurfaceSamples[i];
@@ -162,15 +174,14 @@ float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 d
 }
 // One rule for all rays that a pixel's surface sends, to lamps, to the sky and into what it mirrors: they begin between the
 // places where the pixel's samples see it, and on the side that is seen `lifted` towards the eye, by rayBegins.
-//   On the other side, where a thin sheet or a leaf is lit through, nothing is known to be free: a tenth of a pixel towards
-// the light may be past a second sheet that touches this one, and draw a bright seam there. So these begin a fiftieth of a
-// pixel past the plane along its normal, and more by what a bent mesh's next triangle may stand up at that place: twice as far
-// as the smooth normal, `turns` off the flat one, has turned from the surface's point on.
-static const float kPastPixel = .02;  // past what touches: more than tier1_depth.slang's 1/256 of a pixel, and so is the least of Surface::lift, a tenth
-float bentUp(float3 aside, float3 turns) { return clamp(2.0 * dot(turns, aside), 0.0, .2 * length(aside)); }
-float3 leaving(float3 from, float side, float3 at, float3 flat, float3 normal, float3 lift, float past) {
-    return side > 0.0 ? from + lift : from - flat * (past + bentUp(from - at, normal - flat));
-}
+//   On the other side of a thin sheet, where light goes through, nothing is known to be free: a tenth of a pixel towards the
+// light may be past a second sheet that passes through this one, and draw a bright seam there. So these begin where the sheet is, as
+// near as floats have it, and go on past what of its own stands there: this triangle and those beside it, `ownNear` (rays/nearest.slang,
+// pastOwn).
+// `aside`: how far from the surface's own place a ray begins; `off`: rayBegins', a tenth of a pixel or more. Its own is told from
+// what else stands there by its draw; and a copy, whose draw is kOfCopies, by its row in the structure (standsAt).
+static const uint kOfCopies = ~0u;
+float ownNear(float3 aside, float off) { return 2.0 * length(aside) + 10.0 * off; }
 struct Start {
     float3 at, flat, normal;  // the surface's point; its triangle's side and the smooth one, both to where the eye is
     float3 across, down;      // the pixel's two sides on its plane,
@@ -181,8 +192,8 @@ struct Start {
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
     }
-    float3 start(float2 pixel) { return leaving(place(pixel), 1.0, at, flat, normal, lift, past); }
-    float3 startPast(float2 pixel) { return leaving(place(pixel), -1.0, at, flat, normal, lift, past); }
+    float3 start(float2 pixel) { return place(pixel) + lift; }
+    float3 startPast(float2 pixel) { return place(pixel) - flat * past; }
 };
 // `px`: where the surface's point is in the picture. `least`: of view3d::chunk_starts or draw_starts, or 0.
 Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, float least) {
@@ -193,7 +204,7 @@ Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, float least)
     o.flat = s.flat, o.normal = normal, o.within = within(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
     o.off = rayBegins(c, o.at, s.depth, o.across, o.down, s.lift, least), o.lift = lifted(way, s.flat, o.off);
-    o.past = rayBegins(c, o.at, s.depth, o.across, o.down, kPastPixel, least);
+    o.past = rayBegins(c, o.at, s.depth, 0.0, 0.0, 0.0, least);
     return o;
 }
 // A pixel's side at the surface's distance.

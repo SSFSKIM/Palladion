@@ -47,6 +47,12 @@ def test_characters_are_arranged_as_manim_arranges_ink(fake) -> None:
     assert lefts[0] == pytest.approx(-rights[-1], abs=1e-12)  # centred across
 
 
+def test_a_solid_member_does_not_turn_a_numbers_font_size_along_z(fake) -> None:
+    number = DecimalNumber(1, font_size=48)
+    number.add(palladion.Box(.01, .01, 8).move_to(number))
+    assert number.font_size == pytest.approx(48)
+
+
 def test_set_value_keeps_the_edge_and_the_frame(fake) -> None:
     for edge in (LEFT, RIGHT, UL, DOWN):
         d = DecimalNumber(7.5, edge_to_fix=edge).scale(1.5).shift(2 * UP + LEFT)

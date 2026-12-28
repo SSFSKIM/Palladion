@@ -102,6 +102,86 @@ TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A label painted on a pane of glass takes the light that falls on it, and the glass beside it what it did.
+TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  // So much of the glass, and what fades that and the label: glass that nobody sees has the label's shadow too.
+  // Once the label is 25 of its pieces, which lie over one another at their edges: so many are found by their places.
+  struct Case {
+    float own, fade;
+    bool pieces;
+  };
+  for (const auto& [own, fade, pieces] : {Case{.4f, 1, false}, {.01f, 1, false}, {.4f, .5f, false}, {.4f, 1, true}}) {
+  // The label is on the upper of the pane's two faces alone, and a Box here stands for both.
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, own * fade}, label{pane.at, {.2f, .15f, 1e-4f}, 1 - std::sqrt((1 - fade) / (1 - own * fade))};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true, glass.shared_fade = fade;
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  if (pieces) {
+    glass.marks.clear();
+    const auto side = [](int k) { return std::pair{std::max(-.5 + .2 * k - .03, -.5), std::min(-.3 + .2 * k + .03, .5)}; };
+    for (int k = 0; k < 25; ++k) {
+      const auto [left, right] = side(k % 5);
+      const auto [low, high] = side(k / 5);
+      m.size = {float(right - left), float(high - low)};
+      glass.marks.push_back({std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, -(left + right) / 2, -(low + high) / 2, 0}}, false});
+    }
+  }
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left({pane, label}, at, v); }, 64); }, j);
+    std::printf("[shadows] a label on glass, %.2f and %.1f, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", own, fade, j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);  // the pane is flat: what of its paint fades by how far rays are apart is asked along it
+    EXPECT_GT(o.half, 30u);
+  }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// So does one that keeps its form on a pane that is sheared far: how far rays that share an answer are apart is asked of the mark as
+// the scene has it.
+TEST(ShadowsGpu, WhatIsPaintedOnShearedGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  constexpr float kShear = 4;
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, .4f};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true;
+  glass.model[0].turn[4] = kShear * pane.half[1];
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, kShear * pane.half[1] / pane.half[0], 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const auto passes = [&](std::array<double, 2> at, const double (&v)[3]) {
+      const double t = pane.at[2] / v[2], x = at[0] + v[0] * t - pane.at[0], y = at[1] + v[1] * t - pane.at[1];
+      const auto one = [](bool in, double alpha) { return in ? (1 - alpha) * (1 - alpha) : 1.; };
+      return one(std::abs(x - kShear * y) < pane.half[0] && std::abs(y) < pane.half[1], pane.alpha) *
+             one(std::abs(x) < .5 * pane.half[0] && std::abs(y) < .5 * pane.half[1] && std::abs(x - kShear * y) < pane.half[0], 1);
+    };
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return passes(at, v); }, 64); }, j);
+    std::printf("[shadows] a label on sheared glass, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 30u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Balls: one far enough to be a disc, one so near and large that it fills a quarter of the floor's sky, one of no size, one
 // under a cone; behind a plate, and behind glass.
 TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
@@ -220,7 +300,8 @@ TEST(ShadowsGpu, AThingIsInTheWayOfTheLampsThatItIsToldToBe) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A leaf before the sun: its near side is asked how much light reaches it from behind, where its colour answers to that. The
+// A leaf before a sun or a ball: its near side is asked how much light reaches it from behind, where its colour answers to that or
+// where it is a thin sheet that lets it through. The
 // near side of a slab finds the slab in the way. No other surface asks what it can't be lit by: all of it arrives, as far as
 // such a surface is told.
 TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
@@ -233,22 +314,26 @@ TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
   const scene::Vec3 below{.3f, -.2f, -1}, above_{.3f, -.2f, 1};
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
-  for (const bool asks : {true, false})
+  const auto lamp = [](bool round, float side) { return round ? ball({.3f, -.2f, 2 * side}, .2f) : sun({.3f, -.2f, side}, .2f); };
+  enum class Asks { Nothing, Answers, LetsThrough };
+  for (const auto& [asks, round] : {std::pair{Asks::Answers, false}, {Asks::Nothing, false}, {Asks::LetsThrough, false}, {Asks::LetsThrough, true}})
     for (const Box& seen : {sheet, kFloor}) {
+      const bool asked = asks != Asks::Nothing;
       std::vector<scene::Draw3> draws{box(seen), box(under)};
-      if (asks) draws[0].shader = answers;
-      const auto d = above(draws, {sun(below, .2f)});
+      if (asks == Asks::Answers) draws[0].shader = answers;
+      if (asks == Asks::LetsThrough) draws[0].material.through = .5f;
+      const auto d = above(draws, {lamp(round, -1)});
       ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-      const CastLamp mirrored = cast_lamp(sun(above_, .2f), 0);
+      const CastLamp mirrored = cast_lamp(lamp(round, 1), 0);
       const Off o = off(w, [&](std::array<double, 2> at) {
-        if (!asks) return 1.;
+        if (!asked) return 1.;
         return seen.half[2] > .1f ? 0. : summed(mirrored, at, [&](const double (&v)[3]) { return left({over}, at, v); }, 64);
       });
-      std::printf("[shadows] a %s that %s: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", seen.half[2] > .1f ? "slab" : "sheet", asks ? "answers" : "does not", o.mean,
+      std::printf("[shadows] a %s that %s: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", seen.half[2] > .1f ? "slab" : "sheet", !asked ? "does not" : asks == Asks::Answers ? "answers" : round ? "lets a ball's light through" : "lets light through", o.mean,
                   o.worst, o.pixels, o.half);
       EXPECT_LT(o.mean, .01);
       EXPECT_LT(o.worst, .25);
-      if (asks && seen.half[2] < .1f) EXPECT_GT(o.half, 100u);
+      if (asked && seen.half[2] < .1f) EXPECT_GT(o.half, 100u);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

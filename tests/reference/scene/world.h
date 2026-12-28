@@ -67,7 +67,7 @@ struct Image {
 
 /// An image's place on a surface and what it does there (package.fbs SurfaceMap).
 struct SurfaceImage {
-  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Specular, Coat, CoatNormal, Anisotropy, Sheen } kind = Kind::Color;
+  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Specular, Coat, CoatNormal, Anisotropy, Sheen, Through, ThroughColor } kind = Kind::Color;
   enum class Wrap : std::uint8_t { Pad, Reflect, Repeat } wrap_u = Wrap::Pad, wrap_v = Wrap::Pad;
   std::shared_ptr<const Image> image;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // from the image's unit square to (u, v)
@@ -176,8 +176,16 @@ struct Body {
     double index = 1.5;
     double depth = 0;   // metres of the body's own space; 0: its mean thickness
     bool thin = false;  // a sheet or a shell with nothing in it, and `color` is what is left of light that crosses it upright
+    bool flows = false;  // a liquid: where another that doesn't is as well, it isn't there
   };
   std::optional<Clear> clear;
+  /// Or as a package states it: of the matte part `share` goes on through it, in `color`, of the surface's own there where `own`.
+  struct Sheet {
+    double share = 0;
+    Vec color{1, 1, 1};
+    bool own = true;
+  };
+  std::optional<Sheet> sheet;
 };
 
 /// 2D at a point: sRGB-encoded, premultiplied.
@@ -378,6 +386,10 @@ struct World {
   /// The definition's "All the light": along every direction, of the matte part as of the mirrored one, comes the whole light
   /// of what stands there, and so on. The fill then counts for nothing, and `steps` neither.
   bool all_light = false;
+  /// With `all_light`, how many times as much of what surfaces send on comes to what they light (`fill_light` of a scene): once, however
+  /// often it was sent on, and not to what mirrors them, which shows them as they are lit themselves. What lamps, the sky and a glowing
+  /// thing give straight is left as it is, and so is what a mist spreads.
+  double surfaces_send = 1;
   Camera camera;
   Vec background;  // display-linear
   std::vector<Sky::Pictured> behind;  // what the camera sees in its place, as the scene's light: all of them together
@@ -525,11 +537,17 @@ class Stage {
   struct Asked {
     bool seen = false;   // it is the eye's own
     bool things = true;  // it meets what is shown and not lit, and cards
+    bool casting = false;  // it meets those things alone that keep light off
     bool lamps = true;   // it takes with it what lamps send on at its faces
     bool back = false;   // of the first face, a sheet, the mirrored part alone
     const Spot* from = nullptr;  // or it is a surface's, whose own share of the lamps' light comes straight to it
     int lamp = -1;  // of World::lamps: it is for this one alone, and what stands in none of its light's way isn't there
   };
+  /// Whether a thing keeps light off: with World::all_light too what lamps and the sky send to a matte place comes as if the others weren't
+  /// there. What the scene does not light is no part of its light: it gives matte places nothing. What is sent on comes from what a way meets first, whether it does or not: were it added to all from behind it, a place among
+  /// many of them would get more than any of them gives.
+  bool casts(const Met& met) const { return !met.card && casts(world_.bodies[met.of]); }
+  static bool casts(const Body& body) { return body.casts_shadows && !body.display_referred; }
   /// On from `first`, a face that `ray`, of unit length, meets; or from where it begins.
   /// What lamps, in whose light's way not every clear body stands, send along `ray` from a spot by the faces of those that do: each by a way
   /// of its own, to which the others are nothing. The spot's other ways leave that out.
@@ -697,10 +715,11 @@ class Stage {
     double opacity = 1;
     std::vector<Vec> keeps;  // the share of even light that goes in and never comes out, by store found anew: each by ways of its own
   };
-  std::vector<Glass> glasses_;  // the smaller the sooner: the first of those about a place rules it
+  std::vector<Glass> glasses_;  // those that flow last, and else the smaller the sooner: the first of those about a place rules it
   std::vector<std::vector<char>> in_way_;  // by lamp: which of these are in its light's way; or none for all
   std::vector<std::vector<char>> beside_;  // and which it doesn't stand in, for which alone it isn't there; or none for all
   bool uncast_ = false;                    // some of these cast no shadows
+  bool passed_ = false;                    // some things here keep no light off (casts)
   std::vector<Landed> landed_;
   std::vector<std::vector<std::uint32_t>> carved_;  // of movers: each body that is cut
   std::vector<Place> into_;      // by cutter: from the world to its own space

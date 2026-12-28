@@ -15,7 +15,7 @@ import numpy as np
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies, Lines
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import _EVAL, MOMENTS, STOPS, Expr, Op, _Eval
+from palladion.expr import _EVAL, MOMENTS, STOPS, Expr, Op, _Eval, _sampled_value
 from palladion.ir import schema_fb as fb
 
 KEY = "palladion.default_light."
@@ -352,7 +352,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
             place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
-        except (_Unknown, RecursionError, TypeError):
+        except (_Unknown, RecursionError, TypeError, ValueError):
             place = None
         places.append(place)
         copied.append(_rows_of(order, n, parent, copied, places))
@@ -437,30 +437,30 @@ class _Start(_Eval):
 
     def at_start(self, e: Expr) -> np.float64:
         """`e`, its operands before it, so that a long sum is not a deep recursion; of a choice only what is chosen."""
+        if (known := self.memo.get(id(e))) is not None:
+            return known
         done, stack = set(), [e]
-        while stack:
-            x = stack[-1]
-            if id(x) in self.memo:
+        with np.errstate(all="ignore"):  # as the engine has it: no number, or without end
+            while stack:
+                x = stack[-1]
+                left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done))
+                        if id(a) not in done and id(a) not in self.memo and id(a) not in self.unknown]
+                if left:
+                    stack.extend(left)
+                    continue
                 done.add(id(x))
                 stack.pop()
-                continue
-            left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done)) if id(a) not in done]
-            if left:
-                stack.extend(left)
-                continue
-            done.add(id(x))
-            stack.pop()
-            if x.has_loop or x.op == Op.Loop or id(x) in self.memo or id(x) in self.unknown:
-                continue
-            try:
-                self.value(x, None)
-            except _Unknown as why:  # which an arm not taken may be
-                self.unknown[id(x)] = str(why)
-        return self.value(e, None)
+                if x.has_loop or x.op == Op.Loop or id(x) in self.memo or id(x) in self.unknown:
+                    continue
+                try:
+                    self.value(x, None)
+                except _Unknown as why:  # which an arm not taken may be
+                    self.unknown[id(x)] = str(why)
+            return self.value(e, None)
 
     def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
         """What of the choice `x` is needed next: what it goes by, then the arm that this takes."""
-        if id(x.args[0]) not in done:
+        if id(x.args[0]) not in done and id(x.args[0]) not in self.memo and id(x.args[0]) not in self.unknown:
             return x.args[:1]
         try:
             return x.args[1:2] if self.value(x.args[0], None) != 0 else x.args[2:]
@@ -487,13 +487,34 @@ class _Start(_Eval):
         if e.op != Op.Read:
             return super().value(e, frame)
         r = e.owner
-        if r.channel != "property" or r in self.reading:
+        world = r.channel == "world" and not r.captured and self.tells(r.node)
+        if r.channel != "property" and not world or r in self.reading:
             raise _Unknown
         self.reading.add(r)
         try:
-            return self.component(r.node, r.property, r.component)
+            if not world:
+                return self.component(r.node, r.property, r.component)
+            at = self.stands(r.node)
+            return np.float64((at if r.frame is None else np.linalg.inv(self.stands(r.frame)) @ at)[r.component % 4, r.component // 4])
+        except np.linalg.LinAlgError:
+            raise _Unknown from None
         finally:
             self.reading.discard(r)
+
+    def tells(self, node: N.Node) -> bool:
+        """Whether it says where `node` stands to who reads that: here only where it holds the node whose property is read, which
+        then stands somewhere whatever holds it."""
+        up = None if self.node is None else self.node.parent
+        while up is not None and up is not node:
+            up = up.parent
+        return up is not None
+
+    def stands(self, node: N.Node) -> np.ndarray:
+        """The whole transform of `node` into the scene, 4 x 4."""
+        if ("stands", id(node)) not in self.memo:
+            at = self.placed(node)
+            self.memo["stands", id(node)] = at if node.parent is None else self.stands(node.parent) @ at
+        return self.memo["stands", id(node)]
 
     def loop(self, e: Expr, frame) -> list:
         """A long sum all at once, which NumPy takes a hundredth of the time for: to a rounding what the engine gets."""
@@ -677,6 +698,15 @@ class _OfRow(_Start):
     def __init__(self, table, row: int) -> None:
         super().__init__()
         self.table, self.row = table, row
+        self.others: dict[tuple[int, int], _OfRow] = {(id(table), row): self}
+        self.known: dict[tuple[int, int], np.float64] = {}  # of its columns, by component, where they were worked out for all rows
+
+    def beside(self, table, row: int) -> _OfRow:
+        """Another row, or that of another table, which keeps what it has worked out as this one does."""
+        if (one := self.others.get((id(table), row))) is None:
+            one = self.others[id(table), row] = _OfRow(table, row)
+            one.others = self.others
+        return one
 
     def value(self, e: Expr, frame) -> np.float64:
         if e.op == Op.Param and id(e) not in self.unknown:
@@ -685,8 +715,11 @@ class _OfRow(_Start):
             return super().value(e, frame)
         if e.args:
             at = self.value(e.args[0], frame)
-            return _OfRow(e.owner.table, int(np.clip(np.floor(at + 0.5), 0, e.owner.table.rows - 1))).read(e.owner.column, e.owner.component)
-        return (self if e.owner.table is self.table else _OfRow(e.owner.table, self.row)).read(e.owner.column, e.owner.component)
+            return self.beside(e.owner.table, int(np.clip(np.floor(at + 0.5), 0, e.owner.table.rows - 1))).read(e.owner.column, e.owner.component)
+        return self.beside(e.owner.table, self.row).read(e.owner.column, e.owner.component)
+
+    def tells(self, node: N.Node) -> bool:
+        return True
 
     def number(self) -> int:
         return self.row if self.table.numbers is None else int(self.table.numbers[self.row])
@@ -694,13 +727,15 @@ class _OfRow(_Start):
     def read(self, column: int, component: int) -> np.float64:
         if component in (ROW, NUMBER):
             return np.float64(self.row if component == ROW else self.number())
+        if (known := self.known.get((column, component))) is not None:
+            return known
         c = self.table.columns[column]
         if c.values is not None:
             return np.float64(c.values[self.row, component])
         if (begins := self.table.begins) is not None and (known := begins.of(column, component)) is not None:
             return np.float64(known[self.row])
         if c.formula is not None:
-            return _OfRow(self.table, self.row).at_start(c.formula[component])
+            return self.at_start(c.formula[component])
         return np.float64(self.sampled(c)[component])
 
     def there(self) -> bool:
@@ -727,6 +762,106 @@ class _OfRow(_Start):
         return s.values[c.name][at * there + k]
 
 
+# What NumPy works out for many numbers at once to the same bits as for one.
+_AT_ONCE = {
+    Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.true_divide, Op.Neg: np.negative, Op.Sqrt: np.sqrt, Op.Abs: np.fabs,
+    Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Lt: lambda a, b: (a < b) * 1.0, Op.Le: lambda a, b: (a <= b) * 1.0, Op.Eq: lambda a, b: (a == b) * 1.0,
+    Op.Not: lambda a: (a == 0) * 1.0, Op.And: lambda a, b: ((a != 0) & (b != 0)) * 1.0, Op.Or: lambda a, b: ((a != 0) | (b != 0)) * 1.0,
+    Op.Select: lambda c, a, b: np.where(c != 0, a, b),
+}
+
+
+class _OfRows(_Start):
+    """`_OfRow` of many rows of a table at once: each value is an array of theirs, or one number that is the same for all. It raises
+    `_Unknown` where one of them alone would have to be asked."""
+
+    def __init__(self, rows: list[_OfRow]) -> None:
+        super().__init__()
+        self.rows, self.table = rows, rows[0].table
+
+    def value(self, e: Expr, frame) -> np.ndarray:
+        if id(e) in self.unknown:
+            raise _Unknown
+        if e.op == Op.Param:
+            return np.array([r.row if e.index == 0 else r.number() for r in self.rows], float)
+        if e.op == Op.Column:
+            if e.args or e.owner.table is not self.table:
+                raise _Unknown
+            return self.read(e.owner.column, e.owner.component)
+        if e.has_loop or e.op in (Op.LoopResult, Op.Field) or e.op in MOMENTS and WRITTEN.get() is None:
+            raise _Unknown
+        if e.op in (Op.Const, Op.Time, Op.Read, *MOMENTS):
+            return super().value(e, frame)
+        if (v := self.memo.get(id(e))) is None:
+            if e.op == Op.Select and len(arms := self._chosen(e, {id(e.args[0])})) == 1:  # all rows take the same arm
+                v = self.memo[id(e)] = self.value(arms[0], None)
+                return v
+            given = [self.value(a, None) for a in e.args]
+            if (rule := _AT_ONCE.get(e.op)) is not None:
+                v = rule(*given)
+            else:
+                one = (lambda x, e=e: _sampled_value(e.owner, e.index, x)) if e.op == Op.Sampled else _EVAL[e.op]
+                v = np.array([one(*row) for row in zip(*np.broadcast_arrays(*map(np.atleast_1d, given)))], float)
+                v = v if any(np.ndim(a) for a in given) else v[0]
+            self.memo[id(e)] = v
+        return v
+
+    def tells(self, node: N.Node) -> bool:
+        return True
+
+    def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
+        """As of one row; both arms where some rows take the one and some the other."""
+        if id(x.args[0]) not in done:
+            return x.args[:1]
+        try:
+            by = np.asarray(self.value(x.args[0], None)) != 0
+        except _Unknown:
+            return ()
+        return x.args[1:2] if by.all() else x.args[1:] if by.any() else x.args[2:]
+
+    def read(self, column: int, component: int) -> np.ndarray:
+        if component in (ROW, NUMBER) or self.table.columns[column].formula is None:
+            return np.array([r.read(column, component) if r.there() else np.nan for r in self.rows], float)
+        return self.at_start(self.table.columns[column].formula[component])
+
+    def tell(self, column: int, component: int) -> None:
+        """Has each row know its value of a formula's column, where they can be worked out at once."""
+        try:
+            values = np.broadcast_to(self.read(column, component), len(self.rows))
+        except (_Unknown, RecursionError):
+            return
+        for r, v in zip(self.rows, values):
+            r.known[column, component] = np.float64(v)
+
+
+def rows_as_it_starts(table, names, most: int = 1024) -> list[np.ndarray | None]:
+    """Of some rows of a table, evenly taken, what columns of these names hold as the scene starts, a row each; None of a column whose
+    values the script alone does not say. Rows that are not there are left out."""
+    some = np.unique(np.linspace(0, table.rows - 1, min(table.rows, most)).astype(int)) if table.rows else np.zeros(0, int)
+    every, columns, out = [_OfRow(table, int(r)) for r in some], [c.name for c in table.columns], []
+    many = _OfRows(every) if every else None
+    try:
+        there = np.array([bool(r.there()) for r in every], bool)
+    except (_Unknown, RecursionError):
+        there = np.ones(len(every), bool)
+    for name in names:
+        at = columns.index(name)
+        if table.columns[at].values is not None:
+            out.append(np.asarray(table.columns[at].values)[some[there]].astype(float))
+            continue
+        known = [table.begins.of(at, k) for k in range(table.columns[at].width)] if table.begins is not None else [None]
+        if all(k is not None for k in known):
+            out.append(np.stack(known, 1)[some[there]])
+            continue
+        try:
+            for k in range(table.columns[at].width if table.columns[at].formula is not None else 0):
+                many.tell(at, k)
+            out.append(np.array([[float(r.read(at, k)) for k in range(table.columns[at].width)] for r, t in zip(every, there, strict=True) if t]))
+        except (_Unknown, RecursionError):
+            out.append(None)
+    return out
+
+
 class _Rows:
     """The rows that a child of a Copies is drawn for as the scene starts, some of many: of each its values, how much larger a
     surface is there, and the way it stands, or None where the authored values do not say. `over`: where the Copies does."""
@@ -739,8 +874,14 @@ class _Rows:
         self.rows: list[tuple[_OfRow, float]] = []
         self.stand: list[np.ndarray | None] = []
         self.over = over
-        for r in some:
-            of = _OfRow(table, int(r))
+        every = [_OfRow(table, int(r)) for r in some]
+        if len(every) > 1:
+            many = _OfRows(every)
+            for at in sorted({names.index(by[word]) for word in ("shown", "which", "size", "turn", "place") if by[word] is not None}):
+                if table.columns[at].formula is not None:
+                    for k in range(table.columns[at].width):
+                        many.tell(at, k)
+        for of in every:
 
             def value(word: str, otherwise: tuple) -> list[float]:
                 if by[word] is None:
@@ -788,7 +929,7 @@ class _Rows:
 
 def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: list, places: list) -> _Rows | None:
     """The rows that `n` is drawn for, those of its parent or where its parent is a Copies its own; None of what is drawn once."""
-    if parent >= 0 and isinstance(over := order[parent][0], Copies):
+    if parent >= 0 and isinstance(over := order[parent][0], Copies) and over.table is not None:
         return _Rows(over, next(k for k, c in enumerate(over.children) if c is n), places[parent])
     return copied[parent] if parent >= 0 else None
 
@@ -845,7 +986,7 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
                 place = np.eye(4)
                 place[:3, :3] = start.linear(n)
             place = place if parent < 0 else _in(places[parent], place)
-        except (_Unknown, RecursionError, TypeError):
+        except (_Unknown, RecursionError, TypeError, ValueError):
             place = None
         places.append(place)
         copied.append(rows := _rows_of(order, n, parent, copied, places))
@@ -904,7 +1045,9 @@ def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
 
 
 def _metal(start: _Start, n: N.Surface) -> float:
-    """How much of `n` is metal, from 0 to 1."""
+    """How much of `n` is metal, from 0 to 1; a clear solid is as one, since it sends no light back evenly."""
+    if n.clear is not None:
+        return 1.0
     metal = min(max(float(start.component(n, N.P.Metalness, 0)), 0.0), 1.0)
     for m in n.maps:
         if m.kind == "metal_rough" and m.paint.node.pixels is not None:  # in its blue, a plain number; a video's isn't known
@@ -931,7 +1074,17 @@ def _mean_color(start: _Start, n: N.Surface, pictures: dict) -> np.ndarray:
     if share > 0:
         stops = np.array([c for c, _ in n.color_by.stops])
         mean = mean + share * np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)
-    return np.clip(mean, 0.0, 1.0)
+    mean = np.clip(mean, 0.0, 1.0)
+    if (through := min(max(float(start.component(n, N.P.Translucency, 0)), 0.0), 1.0)) > 0:  # and on its other side
+        sent = np.array([float(start.component(n, N.P.TranslucentColor, k)) for k in range(3)])
+        for m in n.maps:
+            pixels = m.paint.node.pixels
+            if m.kind == "translucency":
+                through *= A_VIDEO if pixels is None else float(pixels[..., 3].mean()) / 255
+            elif m.kind == "translucent_color":
+                sent = sent * (A_VIDEO if pixels is None else mean_light(pixels, False))
+        mean = (1 - through) * mean + through * np.clip(sent * mean if n.own_through else sent, 0.0, 1.0)
+    return mean
 
 
 class _AtPoint(_Start):
@@ -1041,6 +1194,17 @@ def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
     return points, np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
+
+
+def coarsest_patches(n: N.Surface) -> tuple[int, int]:
+    """Of a function's surface with triangles by the picture, how many of the coarsest patches it has along u and along v: a
+    patch is about square as the scene starts, and stays that part of the range whatever becomes of the surface."""
+    try:
+        along_u, along_v, _ = curve_lengths(n)
+        longer = round(math.log2(along_u / along_v))
+    except (ValueError, ZeroDivisionError, OverflowError):  # of no size, or one that nobody can tell
+        longer = 0
+    return 2 ** min(max(longer, 0), 6), 2 ** min(max(-longer, 0), 6)
 
 
 def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:

@@ -12,8 +12,8 @@ struct Ends {
 };
 #ifdef SHAPE_COPIES
 struct Place { float turn[9], high[3], low[3]; uint word; };  // places.slang's
-struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
-struct Mesh { uint* vertices; uint* indices; };
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles, points; };  // shade.slang's
+struct Mesh { uint* now; uint* from; uint* to; uint* indices; };  // its points at the three steps, which are one for what keeps its shape
 static const uint kFlagDoubleSided = 512u;
 struct ShapePush {
     Ends* ends;
@@ -71,6 +71,7 @@ float4 ended(float3 p, float4 rows[4]) {
     const float4 q = float4(p, 1.0);
     return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
 }
+bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 #ifdef SHAPE_COPIES
 // The axes of the same two sides, without their lengths. A child can be flat, or reflected.
 // Its stretch is not lost: we only use the basis to find the turn between the two placements.
@@ -123,12 +124,12 @@ float3 turn(float3 p, float3 axis, float w) {
     return p + 2.0 * cross(axis, cross(axis, p) + w * p);
 }
 // Only for views a half-shutter apart. Centre each span on its own view. First undo the
-// relative rotation to measure growth, then rotate by half the angle either way. The
+// relative rotation to measure growth, with it how the thing itself changes its shape, then rotate by half the angle either way. The
 // origin moves in a straight line, as in scene::Between for an ordinary draw.
-void quarter(Place a, Place b, float3 p, out float3 from, out float3 to) {
+void quarter(Place a, Place b, float3 atFirst, float3 atLast, out float3 from, out float3 to) {
     const Axes l = axesOf(a), r = axesOf(b);
     const float4 q = turnOf(l, r);
-    const float3 x = corner(l, p), y = corner(r, p);
+    const float3 x = corner(l, atFirst), y = corner(r, atLast);
     const bool first = g.ahead > 0.0;
     const float3 own = first ? x : y;
     const float3 growth = .5 * (first ? turn(y, -q.xyz, q.w) - x : y - turn(x, q.xyz, q.w));
@@ -138,13 +139,18 @@ void quarter(Place a, Place b, float3 p, out float3 from, out float3 to) {
     to = here + shift + turn(own + growth, h.xyz, h.w);
 }
 
+bool isThere(Place at) {
+    const Axes a = axesOf(at);
+    return any(a.x != 0.0) || any(a.y != 0.0) || any(a.z != 0.0);
+}
+// Where a place puts a point, from the origin; false where the copy is not there at that step.
 bool placed(Place* places, uint place, float3 p, inout float3 to) {
     const Place at = places[place];
-    const Axes a = axesOf(at);
-    if (all(a.x == 0.0) && all(a.y == 0.0) && all(a.z == 0.0)) return false;
-    to = corner(a, p) + centre(at);
+    if (!isThere(at)) return false;
+    to = corner(axesOf(at), p) + centre(at);
     return true;
 }
+float3 pointIn(uint* points, uint i) { return float3(asfloat(points[i]), asfloat(points[i + 1u]), asfloat(points[i + 2u])); }
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
@@ -153,15 +159,20 @@ Corner vsShape(uint v : SV_VertexID) {
     const Chunk chunk = g.chunks[triangle >> g.bits];
     if (k >= chunk.triangles) return o;
     const Mesh mesh = g.meshes[chunk.mesh];
-    float* at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u]);
-    const float3 p = float3(at[0], at[1], at[2]);
+    const uint i = chunk.points + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u];
+    const float3 p = pointIn(mesh.now, i);
     float3 now;
     if (!placed(g.now, chunk.place, p, now)) return o;
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    if (g.ahead != 0.0) quarter(g.from[chunk.place], g.to[chunk.place], p, from, to);
-    else placed(g.from, chunk.place, p, from), placed(g.to, chunk.place, p, to);
+    const float3 a = pointIn(mesh.from, i), b = pointIn(mesh.to, i);
+    if (g.ahead == 0.0) {
+        placed(g.from, chunk.place, has(a) ? a : p, from), placed(g.to, chunk.place, has(b) ? b : p, to);
+    } else if (isThere(g.from[chunk.place]) && isThere(g.to[chunk.place])) {
+        const bool both = has(a) && has(b);  // without its place at an end a corner goes as the copy does
+        quarter(g.from[chunk.place], g.to[chunk.place], both ? a : p, both ? b : p, from, to);
+    }
     o.from = ended(from, g.ends->from), o.to = ended(to, g.ends->to);
     const bool mirrored = (g.now[chunk.place].word & 1u) != g.ends->mirrored;
     o.faces = chunk.draw << 2 | ((chunk.places & kFlagDoubleSided) != 0u ? 0u : mirrored ? 1u : 2u);
@@ -173,7 +184,6 @@ float codeOf(Corner i) { return drawCode(i.faces >> 2, false); }
 uint thingIn(Corner i, float code) { return i.thing; }
 #else
 float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
-bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 // A corner that the surface doesn't have at that end stays where the view has it.
 float4 there(float* points, uint i, float3 now, float side, float4 rows[4]) {
     float3 p = at(points, i);
