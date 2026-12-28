@@ -264,6 +264,9 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
     if (run->chunks != chunks || run->units != extent)
       return refuse(at + ": its run holds " + std::to_string(run->chunks) + " dispatches over " + std::to_string(run->units) +
                     " units, not " + std::to_string(chunks) + " over " + std::to_string(extent));
+    // A growing shape's chunks are one content K times: chunks cut by running totals (Count::prefix) needn't be alike.
+    if (shape.growing && std::ranges::any_of(run->chunk_units, [&](std::uint64_t n) { return n != p.chunk_units; }))
+      return refuse(at + ": its chunks are not " + std::to_string(p.chunk_units) + " units each, and a growing shape's are alike");
     if (!run->recorded)
       return refuse(at + ": a chunk whose recorded dispatch count is unknown (instantiate with InstanceContext::"
                          "count_dispatches and hand run_times the counts)");

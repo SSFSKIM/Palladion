@@ -67,7 +67,8 @@ public:
     SlotDecl& slot(uint32_t i) { return g.slots[i]; }
 
     // Passes, in execution order. Each returns the pass's index.
-    uint32_t pass(PassKind k, std::initializer_list<U> uses, uint32_t flags = 0) {
+    uint32_t pass(PassKind k, std::initializer_list<U> uses, uint32_t flags = 0) { return pass(k, std::vector<U>(uses), flags); }
+    uint32_t pass(PassKind k, const std::vector<U>& uses, uint32_t flags = 0) {
         PassDecl p;
         p.kind = k, p.firstUse = uint32_t(g.uses.size()), p.useCount = uint32_t(uses.size()), p.flags = flags;
         for (const U& u : uses) g.uses.push_back({u.slot, u.access, u.stages});
