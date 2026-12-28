@@ -266,8 +266,8 @@ CASES = {  # width, height, light, what is asked, output
     "less": (512, 64, None, dict(contrast=0.8, saturation=0.9), "sRGB"),
     "tints": (512, 64, None, dict(shadows=(-0.02, 0, 0.03), lights=(0.04, 0.01, -0.05)), "sRGB"),
     "exposure": (512, 64, None, dict(exposure=0.25), "PQ"),
-    "film sRGB": (960, 1080, (FAINT, LAMPS), {"bloom": 0.14, "from": 0.6, "vignette": 0.4, **GRADE}, "sRGB"),
-    "film PQ": (960, 1080, (FAINT, LAMPS), {"bloom": 0.14, "from": 0.6, "vignette": 0.4, **GRADE}, "PQ"),
+    "film sRGB": (960, 1080, (FAINT, LAMPS), {"bloom": 0.14, "from": 0.6, "vignette": 0.4, **GRADE, "contrast_color": 0.35}, "sRGB"),
+    "film PQ": (960, 1080, (FAINT, LAMPS), {"bloom": 0.14, "from": 0.6, "vignette": 0.4, **GRADE, "contrast_color": 0.35}, "PQ"),
     **{f"grain{h}": (h, h, ((float(decode(np.array(0.5))),) * 3, []), {"grain": 0.0075}, "sRGB") for h in (540, 1080, 2160)},
 }
 
