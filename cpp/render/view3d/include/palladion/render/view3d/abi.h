@@ -92,6 +92,9 @@ struct CopyParam {
 };
 inline constexpr std::uint32_t kBareParam = 1u << 31;
 inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
+// The words that the arguments of a kind's draw begin at, four a kind: all its copies; and the same in one of two places, by whether no
+// copy of the kind mirrors or some do, with nothing to draw in the other.
+inline constexpr std::uint32_t kCopiesFacing = 20, kCopiesAsking = 36, kCopiesChunks = 52;  // and then the chunks
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
