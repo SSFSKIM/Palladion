@@ -1549,12 +1549,14 @@ bool next(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float stop,
 }
 // The level at which a place begins that has this far to go over the view, px.
 uint startOf(float way) { return way < 1.0 ? 0u : way < 2.5 ? 1u : way < 6.0 ? 2u : 3u; }
+// The cells that are as wide as what a place stands for.
+uint levelFor<let step : uint>(float c, float spread, float moves) { return uint(clamp(int(0.5 + log2(max(widthOf(spread, sweepsOf(spread, moves), lensOf<step>(c)), 1.0))), 0, int(kLevels) - 2)); }
 // The light of what was met, between the four nearest cells where they all hold it, else its own cell's; w: how much of it is there at all.
 float4 lightOf<let step : uint, let shown : bool>(bool near, float c, float2 at, int2 cell, uint its, float spread, float moves, out float4 drawn) {
     Refs* r = refs();
     const bool draws_ = draws<shown>();
     drawn = 0.0;
-    const uint l = uint(clamp(int(0.5 + log2(max(widthOf(spread, sweepsOf(spread, moves), lensOf<step>(c)), 1.0))), 0, int(kLevels) - 2));
+    const uint l = levelFor<step>(c, spread, moves);
     const float size = float(1u << l), slack = kSlack * size + 0.3;
     if (near) {
         const uint2 all = whole();
@@ -1568,7 +1570,8 @@ float4 lightOf<let step : uint, let shown : bool>(bool near, float c, float2 at,
         }
     }
     // Where they don't, of those of the four that do, each by how near it lies: a place that took its own cell alone would see a bright thin line
-    // whole or not at all, and the few places of a pixel make a grain of that.
+    // whole or not at all, and the few places of a pixel make a grain of that. In cells so wide it may be the other part than in its own: water beside a
+    // rope is near by itself, and far where the rope is in the cell too.
     {
         const float2 on = clamp(at / size, float2(0.5), float2(whole() >> l) - 0.5) - 0.5;
         const int2 low = int2(floor(on)), most = int2(whole() >> l) - 1;
@@ -1579,14 +1582,17 @@ float4 lightOf<let step : uint, let shown : bool>(bool near, float c, float2 at,
             const uint2 e = uint2(k & 1u, k >> 1u);
             const int3 q = int3(levelAt(l) + min(low + int2(e), most), 0);
             const float4 d = r->discs.Load(q);
-            if (near ? d.z < kLeastShare || abs(d.x - c) > slack : d.z > 0.996 && d.y == d.x || abs(d.y - c) > slack) continue;
+            const bool first = d.z >= kLeastShare && abs(d.x - c) <= slack, second = !(d.z > 0.996 && (near || d.y == d.x)) && abs(d.y - c) <= slack;
+            if (!first && !second) continue;
             const float w = (e.x == 0u ? 1.0 - f.x : f.x) * (e.y == 0u ? 1.0 - f.y : f.y);
-            if (near) {
-                sum += r->near.Load(q) * w; has += d.z * w;
-                if (draws_) sumDrawn += r->near.Load(q + below()) * w;
+            if (near ? first : !second) {  // by how much of the cell it has, or, of what is far, as if it had all of it
+                const float by = near ? w : w / d.z;
+                sum += r->near.Load(q) * by; has += d.z * by;
+                if (draws_) sumDrawn += r->near.Load(q + below()) * by;
             } else {
-                sum += r->far.Load(q) * w; has += w;
-                if (draws_) sumDrawn += r->far.Load(q + below()) * w;
+                const float by = near ? w * (1.0 - d.z) : w;
+                sum += r->far.Load(q) * by; has += by;
+                if (draws_) sumDrawn += r->far.Load(q + below()) * by;
             }
             all += w;
         }
@@ -1981,9 +1987,12 @@ void asks<let step : uint, let under : bool, let shown : bool>(uint kind, uint g
                     const int3 q = int3(levelAt(x.l) + x.cell, 0);
                     const float4 d = r->discs.Load(q);
                     if (d.z < 0.996 && (x.c - d.y) * x.steep < 1.5 * float(1u << x.l) && r->sets.Load(q).y == x.set && !(panes && before > d.y)) {
-                        const float4 other = r->far.Load(q);
-                        float4 its = 0.0;
-                        if (draws<shown>()) its = r->far.Load(q + below());
+                        float4 its = 0.0, other;
+                        if (x.l < levelFor<step>(d.y, spread, x.moves)) other = lightOf<step, shown>(false, d.y, x.at, x.cell, x.l, spread, x.moves, its);
+                        else {
+                            other = r->far.Load(q);
+                            if (draws<shown>()) its = r->far.Load(q + below());
+                        }
                         if (kAir) { beside = true; besideAt = d.y; besideLight = other; besideDrawn = its; continue; }
                         sum.add<step>(d.y, float4(other.rgb, 1.0) * left, (1.0 - other.a) * left, its * left);
                         covers_ += (other.a - its.a) * left;
