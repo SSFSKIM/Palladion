@@ -88,7 +88,7 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage) {
 }
 
 Hash picture_content_hash(const PictureContent& c, Bytes* preimage) {
-  Encoder e(kPictureContentDomain, preimage);
+  Encoder e(c.direct ? "palladion.picture.direct.v1" : kPictureContentDomain, preimage);
   groups_parts(e, c.groups);
   e.hash(draw2_list_hash(kDraw2ListDomain, c.draws.size(),
                          [&](std::size_t r, std::uint8_t* out) { return encode_draw2(c.draws[r], out); }));
@@ -98,6 +98,7 @@ Hash picture_content_hash(const PictureContent& c, Bytes* preimage) {
 Hash soft_picture_hash(const SoftPicture& p, Bytes* preimage) {
   Encoder e(kSoftPictureDomain, preimage);
   e.hash(p.content ? p.content->hash : Hash{}).raw(p.sigma.data(), sizeof p.sigma).u8(std::uint8_t(p.light)).present(p.alpha);
+  if (!p.growth.even()) e.raw(p.growth.by.data(), sizeof p.growth.by).raw(p.growth.horizon.data(), sizeof p.growth.horizon);
   return e.done();
 }
 
@@ -164,7 +165,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   } else if (d.kind == Draw3::Kind::Shape) {
     static_assert(sizeof(Shape::At) == 12);
     const Shape& s = *d.shape;
-    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u) | (s.forms ? 4u : 0u)), put(s.uv_area);
+    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u) | (s.forms ? 4u : 0u) | (s.slides ? 8u : 0u)), put(s.uv_area);
     if (s.skinned()) {
       put(s.skin), put(std::uint64_t(s.bent.size()));
       for (const auto& b : s.bent) vec(*b);
@@ -285,7 +286,7 @@ bool usual_light(const Scene3& s) {
            l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty() && l.value.at(0).specular == 1 && l.value.at(0).diffuse == 1;
   };
   const SkyValue& sky = s.sky.at(0);
-  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() && s.sent.places.empty() && !s.picture &&
+  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() && s.sent.places.empty() && s.sends == 1 && !s.picture &&
          ir::same_light(sky, SkyValue{sky.overhead, sky.overhead, sky.overhead});
 }
 
@@ -321,11 +322,18 @@ Hash clouds_hash(const Scene3& s) {
 Hash clouds_light_hash(const Scene3& s, std::size_t step) {
   Encoder e(kCloudsLightDomain, nullptr);
   std::uint64_t asked = 0;
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud && d.lit) asked |= d.lamps;
+  // Light from suns alone is the same wherever a cloud stands: what others take of it is asked where it is shown (bodies.h, CloudLights).
+  std::size_t suns = 0, lamps = 0;
+  for (std::size_t k = 0; k < s.lamps.size(); ++k)
+    if (asked >> k & 1) ++(s.lamps[k].kind == schema::LightKind::Directional ? suns : lamps);
+  const bool placed = lamps || suns > 2;
   for (const Density& d : s.densities) {
-    if (d.kind != Density::Kind::Cloud || !d.lit) continue;
-    asked |= d.lamps;
+    if (d.kind != Density::Kind::Cloud) continue;
     const Pose& p = d.pose.size() == 1 ? d.pose[0] : d.pose.at(step);
-    e.hash(d.cloud->hash).u64(d.lamps).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
+    e.hash(d.cloud->hash).u64(d.lamps).u8(d.lit).f32s(d.color).f32(d.amount).f32s(p.turn);
+    if (placed) e.raw(p.at.data(), sizeof p.at);
   }
   // The lamps that some cloud asks for, by where they stand in the scene: a camera that goes about changes none of it.
   for (std::size_t k = 0; k < s.lamps.size(); ++k) {
@@ -372,7 +380,9 @@ Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) 
     for (const std::uint32_t v : l.values) e.u32(v);
     e.raw(l.origin.data(), sizeof l.origin).u8(l.color_width).u8(l.color_encoded).u32(l.rows);
     e.u8(l.dots).u8(l.closed).u8(l.covers).u8(l.in_space).u8(std::uint8_t(l.cap)).u8(std::uint8_t(l.domain));
-    e.f32s(l.color).f32(l.opacity).f32(l.width).f32(l.most_smear).f32(l.blur).count(l.pose);
+    e.f32s(l.color).f32(l.opacity).f32(l.width).f32(l.most_smear).f32(l.blur).u8(std::uint8_t(l.glow));
+    if (l.glow != schema::LineGlow::None) e.f32s(l.glow_color).f32(l.glow_size).f32(l.glow_strength);
+    e.count(l.pose);
     for (const Pose& p : l.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
     e.count(l.part).raw(l.part.data(), sizeof(Vec2) * l.part.size()).present(bool(l.copied));
     if (const auto& c = l.copied) e.hash(c->places ? c->places->hash : Hash{}).u32(c->child).count(c->below).raw(c->below.data(), sizeof(Mat4) * c->below.size());
@@ -439,6 +449,7 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
   if (sky.apart != 0) e.raw("sky apart", 9).f32s(sky.mirrored[0]).f32s(sky.mirrored[1]).f32s(sky.mirrored[2]);
   if (s.fill.at(step).apart != 0) e.raw("fill apart", 10).f32s(s.fill.at(step).mirrored);
+  if (s.sends != 1) e.raw("sends", 5).f32(s.sends);
   if (!s.sent.places.empty()) {
     e.count(s.sent.places).f32(s.sent.near);
     const ir::SentValue& v = s.sent.light.at(step);

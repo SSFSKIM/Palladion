@@ -1,0 +1,42 @@
+{
+  "approval": {"at": "2026-12-27T19:08:47Z", "blob": "sha256:377cadf95fd2ae22c9375aa8b96b2b8960bdc41bc5847a72911ff03ed1b4c208", "by": "policy:speech-auto"},
+  "blob": "sha256:377cadf95fd2ae22c9375aa8b96b2b8960bdc41bc5847a72911ff03ed1b4c208",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1736716800, "sample_rate": 24000, "samples": 59072},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-d7eb714eed46bd5cdb4846f3ab92bcd9",
+    "cost": {"amount": "17", "unit": "credits"},
+    "delivered_at": "2026-12-27T19:08:46Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:13fcda62a8aa990e4f24d63f0c244ecfb386fca3003cd2029b978dbc7b0f395f",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "gA95676O5tC91yjBIHKK", "request-id": "kpHX0nI7OwhYMePcNdgB"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "And what is one third of base times height?", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:13fcda62a8aa990e4f24d63f0c244ecfb386fca3003cd2029b978dbc7b0f395f",
+  "size": 118188,
+  "speech": {
+    "alignment_blob": "sha256:d5728f9c3b4e2b509ad0dc1c3d9d07857ad944b5cc36dd02514eb1e32aecee97",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "And"},
+      {"c0": 4, "c1": 8, "t0": 155937600, "t1": 262483200, "w": "what"},
+      {"c0": 9, "c1": 11, "t0": 303408000, "t1": 360561600, "w": "is"},
+      {"c0": 12, "c1": 15, "t0": 417715200, "t1": 556718400, "w": "one"},
+      {"c0": 16, "c1": 21, "t0": 589881600, "t1": 769809600, "w": "third"},
+      {"c0": 22, "c1": 24, "t0": 794505600, "t1": 835430400, "w": "of"},
+      {"c0": 25, "c1": 29, "t0": 876355200, "t1": 1040054400, "w": "base"},
+      {"c0": 30, "c1": 35, "t0": 1056988800, "t1": 1253145600, "w": "times"},
+      {"c0": 36, "c1": 43, "t0": 1302537600, "t1": 1515628800, "w": "height?"}
+    ]
+  },
+  "tier": "final"
+}

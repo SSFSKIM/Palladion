@@ -53,7 +53,7 @@ inline constexpr std::string_view kDrawLampsDomain = "palladion.scene.draw-lamps
 inline constexpr std::string_view kDensitiesDomain = "palladion.scene.densities.v1";
 inline constexpr std::string_view kCloudDomain = "palladion.scene.cloud.v1";
 inline constexpr std::string_view kCloudsDomain = "palladion.scene.clouds.v1";
-inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-light.v1";
+inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-light.v2";
 inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
 inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kLinesDomain = "palladion.scene.lines.v1";
@@ -211,7 +211,8 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash cloud_hash(const Cloud&, Bytes* preimage = nullptr);
 /// Of the frame's clouds: all that a walk through them reads but the camera.
 Hash clouds_hash(const Scene3&);
-/// Of the light in those that are lit, at a step of the shutter: from the same clouds under the same lamps, wherever the camera is.
+/// Of the light in those that are lit, at a step of the shutter: from the same clouds under the same lamps, wherever the camera
+/// is; and where suns alone light them, wherever they are.
 Hash clouds_light_hash(const Scene3&, std::size_t step);
 /// Of one of the frame's densities, as a view sees it.
 Hash density_hash(const Scene3&, const Density&);
@@ -221,7 +222,8 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
 
 /// H("palladion.scene.lines.v1", u8 Scene3::air_look, vec(hash32 places, u8 whether it has looks, if so their hash32, u32x9 values,
 ///   f64x3 origin, u8 color_width, u8 color_encoded, u32 rows, u8 dots, u8 closed, u8 covers, u8 in_space, u8 cap, u8 domain, f32x3 color,
-///   f32 opacity, f32 width, f32 most_smear, f32 blur, vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
+///   f32 opacity, f32 width, f32 most_smear, f32 blur, u8 glow, unless that is None f32x3 glow_color, f32 glow_size, f32 glow_strength,
+///   vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
 ///   hash32 its places, u32 child, vec(f32x16 below))): lines in space, in the scene's order.
 Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage = nullptr);
 

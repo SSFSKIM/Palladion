@@ -1,0 +1,30 @@
+{
+ "kind": "thing",
+ "words": "a ripe strawberry with its leaves, lying on its side; the patch it lies on is black",
+ "size": [
+  0.041,
+  0.033,
+  0.031
+ ],
+ "triangles": 195194,
+ "acts": false,
+ "can": [],
+ "licence": "CC0-1.0",
+ "source": "generated for Palladion from words alone; no picture of a real person or thing went in",
+ "credit": null,
+ "made": "picture by FLUX.2-klein-4B (Apache-2.0); mesh by Pixal3D (MIT); painted anew by FLUX.2-klein-4B; light taken out by PRISM-Flux (Apache-2.0)",
+ "files": {
+  "model.glb": {
+   "sha256": "b57aaf09318b733098bb0b94709c13d9f6d6e8aa5a0341d82ed88fd39d187cad",
+   "bytes": 12161496
+  }
+ },
+ "page": {
+  "sha256": "e26c576fce21f7ac75745f0def0ca83f84d1ef0b9b5ad964dc2ed0692588d3ed",
+  "bytes": 656490
+ },
+ "small": {
+  "sha256": "20dee002c48d6ef603d70cb2b1537df3abf5cf8f59a9c0deeb7ab1b36aea12a3",
+  "bytes": 71231
+ }
+}

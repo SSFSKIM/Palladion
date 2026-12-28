@@ -434,8 +434,11 @@ class Reached:
             self.need(n.children[0], t, inside=True)  # its colours
         if isinstance(n, Table):  # which is written whole, a column that nothing reads too
             self._read(n, n.expressions(), t, t)
-            for c in n.makers() if isinstance(n, SampledField) else ():
-                self._need_seen(n, c, t)
+            if isinstance(n, SampledField):
+                for c in n.makers():
+                    self._need_seen(n, c, t)
+                for x in n.follows:  # the build finds how they go over the film
+                    self.need(x, ALL)
         elif isinstance(n, (Copies, Lines)) and n.table is not None:  # worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
         if isinstance(n, Rig):
@@ -445,9 +448,9 @@ class Reached:
         if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
             for x in n.upright.nodes()[:-1]:
                 self.need(x, ALL)
-        if n.NAMES:  # what paints it; of a picture, all that its source draws
+        if n.NAMES or isinstance(n, N.WideLight):  # what paints it; of a picture, all that its source draws, and of a room's light all that it is of
             for c in n.named():
-                self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
+                self._need_seen(n, c, t, inside=isinstance(n, (N.SoftPicture, N.WideLight)))
         if isinstance(n, N._Path2D):
             self._lights(n, t)
         tracks = self._track(n)

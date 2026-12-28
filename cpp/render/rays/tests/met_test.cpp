@@ -99,6 +99,20 @@ std::array<U, 13> own_of(std::array<U, 5> own) {
   EXPECT_LE(words.size() * sizeof(U), met::bytes(*data.view));
   EXPECT_EQ(words.at(3), 0u) << "a copied one has no triangles of its own in the scene's list";
   EXPECT_EQ(words.at(4) + sizeof(view3d::abi::Chunk) / sizeof(U) + out.size(), words.size());
+  // Copies of a thing that goes on between two steps: each moment has its own, or the nearer step's.
+  const std::array<scene::Mat4, 2> way{here, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1}};
+  d.model.assign(way.begin(), way.end());
+  auto goes = std::make_shared<scene::FrameDescription>();
+  auto things = std::make_shared<scene::Scene3>();
+  things->add(scene::make_run3({d}));
+  goes->scene3 = things;
+  for (const bool each : {true, false}) {
+    const auto stand = Casters::of(goes, 2, kMoments, {.between = true, .copies = each, .seen = true});
+    EXPECT_TRUE(stand);
+    if (!stand) return out;
+    EXPECT_EQ(stand->copies.size(), each ? 8u : 2u);
+    for (const CopiesOf& c : stand->copies) EXPECT_EQ(c.alone, each ? 0u : 1u);
+  }
   if (words.size() >= out.size()) std::copy(words.end() - out.size(), words.end(), out.begin());
   return out;
 }

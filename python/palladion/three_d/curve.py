@@ -166,7 +166,8 @@ class Curve3D(LineHandle):
     `blend="plus"` or `"screen"` has it add to what is behind it, `motion_blur=` is the share of the shutter it is seen for (1 as
     filmed, 0 sharp; it sends as much light either way), and `cap_style=` how it ends: "round", "butt" or "square". Motion smears a
     drawing over three times its width at most, so that it can be followed, and a light as far as it goes; `smears=False` holds a
-    light to that too, a field line, an axis of light, and `smears=True` frees a drawing.
+    light to that too, a field line, an axis of light, and `smears=True` frees a drawing. `glow=True`, or a `P.Glow(...)`, has it glow
+    as a stroke does in 2D: light round it in the picture, which what stands before the line hides and which lights nothing beside it.
 
     A function may follow a value: `Curve3D(lambda t: (t, k.value * t, 0))`. One that needs numbers (`math.sin`, an
     `if`) is drawn as it stands when it is made. `samples` is how many pieces it is drawn in, along its range, and by
@@ -185,7 +186,7 @@ class Curve3D(LineHandle):
     def __init__(self, curve, t_range=(0, 1), thickness=None, color=None, *, stroke_width=None, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness=None, roughness=None, specular=None, emission=None, emission_strength=1, unlit: bool | None = None,
                  blend: str | None = None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows: bool | None = None,
-                 lights_others: float | None = None, material=None, inside=None, clear=None, key: str | None = None, **over):
+                 lights_others: float | None = None, material=None, inside=None, glow=None, clear=None, key: str | None = None, **over):
         what = type(self).__name__
         if wrong := [k for k in over if k not in OVER]:
             raise TypeError(f"{what}() got an unexpected keyword argument {wrong[0]!r}")
@@ -198,7 +199,7 @@ class Curve3D(LineHandle):
         self._formula = self._line = None
         if thickness is None and (material is not None or over or isinstance(color, ImagePaint)):
             thickness = _TUBE  # a line has one colour
-        of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style
+        of_a_line = stroke_width, emission, blend, motion_blur, smears, cap_style, None if glow is False else glow
         if thickness is None and not lines.DRAWN and all(word is None for word in of_a_line):
             thickness = _TUBE
         if clear is not None and thickness is None and stroke_width is None:
@@ -210,7 +211,7 @@ class Curve3D(LineHandle):
             self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,
                        emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style,
                        casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness, specular=specular, lights_others=lights_others,
-                       inside=inside)
+                       inside=inside, glow=glow)
             return
         if stroke_width is not None:
             refuse_two_widths(what)
@@ -229,6 +230,7 @@ class Curve3D(LineHandle):
         self._closes = closes
         if inside is not None:
             self.inside = inside
+        self._first_effects(None, glow)
 
     # What goes along it (`flow/ways.py`) reads one of these: its formula and what that goes from and to, or its points in the
     # scene's numbers and whether it is closed.

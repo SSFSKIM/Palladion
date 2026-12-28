@@ -779,7 +779,7 @@ JobReply build_job(const JobRequest& q) {
   o.threads = r.threads();
   o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
   std::vector<std::pair<std::string, double>> stage_seconds;
-  o.stage_seconds = &stage_seconds;
+  o.stage_seconds = &stage_seconds, o.drawn_here = r.drawn_here();
   std::vector<BakeState> bakes;
   o.bakes = &bakes;
   const detail::HangReport hang(q.hung);
@@ -1709,7 +1709,10 @@ JobReply blobs_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
-void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
+void register_k9_jobs(JobRegistry& registry) {
+  register_jobs(registry);
+  detail::keep_answers();  // the daemon's alone: a test's builds ask the compiler
+}
 
 }  // namespace
 

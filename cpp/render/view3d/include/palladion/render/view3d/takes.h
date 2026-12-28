@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 #include "palladion/ir/hash.h"
@@ -28,11 +29,12 @@ struct Takes {
 
   /// Whether every word is at most `most`, and there is no image and no cutter.
   bool at_most(std::uint32_t most) const;
-  std::size_t bytes() const;  // the words and then the records, a multiple of 16
+  std::size_t bytes(std::size_t moments = 1) const;  // the words and then the records, a multiple of 16
   /// Writes them at `at` from `base`, a multiple of 16, which the kernel names the records from, for a view of shutter step
   /// `step`. Of a frame's attempt alone, as FrameData::put_images: they hold the addresses of what it has loaded.
-  /// Null serves where there is no record.
-  void put(const FrameData*, std::uint32_t step, std::byte* base, std::size_t at) const;
+  /// Null serves where there is no record. For lamp rays over a moving cut, one cutter record for each ray
+  /// moment instead, at the steps in `moments`.
+  void put(const FrameData*, std::uint32_t step, std::byte* base, std::size_t at, std::span<const std::uint32_t> moments = {}) const;
 };
 /// `asks`: whether rays may meet the draw. Only what is translucent or has holes takes less than all.
 /// `lamps`: they are a lamp's. A clear solid that fades takes its opacity from them, by its two sides together.

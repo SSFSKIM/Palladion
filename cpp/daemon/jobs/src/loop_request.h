@@ -140,6 +140,9 @@ class Computing {
   const std::string name;  // the backend, the adapter and its driver
 };
 
+/// Solvers that a `bake` left on the device for the next one, where nobody asks now (bake.cpp).
+bool let_go_of_bakes();  // whether there was one
+
 class LoopRequest {
  public:
   enum class For : std::uint8_t { Pictures, Video, Openings };  // the last: pictures without the settings' blur

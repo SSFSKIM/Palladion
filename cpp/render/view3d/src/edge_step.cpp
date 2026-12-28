@@ -59,7 +59,7 @@ class HalfPlanes final : public loop::ResidentLoader {
 };
 }  // namespace
 
-std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const ResourceFn& resources, std::uint32_t picture_height) {
+std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const ResourceFn& resources, std::uint32_t picture_height, std::shared_ptr<const ir::Blobs> blobs) {
   std::vector<ir::Hash> meshes;
   for (const auto& placed : s.runs) meshes.insert(meshes.end(), placed.run->meshes.begin(), placed.run->meshes.end());
   std::ranges::sort(meshes);
@@ -71,7 +71,7 @@ std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const R
                  std::make_shared<HalfPlanes>()});
   if (!meshes.empty()) out.push_back(mesh_rings(std::move(meshes), resources));
   if (!coarser.empty()) out.push_back(mesh_rings(std::move(coarser), resources, true));
-  if (auto posed = shapes::faces_named(s); !posed.empty()) out.push_back(shape_rings(std::move(posed), resources));
+  if (auto posed = shapes::faces_named(s); !posed.empty()) out.push_back(shape_rings(std::move(posed), resources, std::move(blobs)));
   return out;
 }
 

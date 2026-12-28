@@ -669,7 +669,7 @@ class Placement:
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
         edits = None
         if call is None and not _handle.is_view(self):
-            along = Followers(carriers, L=np.identity(3) if L is None else L)
+            along = Followers(carriers, L=np.identity(3) if L is None else L, about=about)
             edits = []
             for m in carriers:
                 func_, L_, about_, v = along.edit(m, func, about)
@@ -726,16 +726,17 @@ class Placement:
         finally:
             call.turning.pop()
 
-    def float_on(self, water, *, draught=None, drifts: bool = True) -> Placement:
+    def float_on(self, water, *, draught=None, drifts: bool = True, wake: float = 1.0) -> Placement:
         """Has it go with the waves of `water`, a `P.Sea`: placed as it would lie on still water at z = 0, it rises, leans and is
         carried to and fro from there, a large thing by the long waves alone, a deep one slowly. Whatever else a script does
         with it, before or after, is done as on still water: `ship.animate.shift((40, 0, 0))` sails it over the waves.
         `draught` is how deep it lies, what of it is below 0 unless stated. `drifts=False` holds it at its place, as an anchor
-        does. `water` is also any function f(x, y) that gives how high it is there, or (dx, dy, dz): a cart on hilly ground,
+        does. As it goes through a `P.Sea` it leaves a wake, by its length, its breadth, its draught and its speed: `wake=2` twice
+        as high, `wake=0` none. `water` is also any function f(x, y) that gives how high it is there, or (dx, dy, dz): a cart on hilly ground,
         a leaf on a trembling skin."""
         from palladion.water.riding import ride
 
-        ride(self, water, draught, drifts)
+        ride(self, water, draught, drifts, wake)
         return self
 
     def turn_to(self, turn, *, about_point=None, about_edge=None) -> Placement:

@@ -142,6 +142,8 @@ struct FrameData final {
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const CardFrames pictures;
+  /// The pictures of cards that stand in light, null without one. A frame drawn step by step draws such a card by its paths.
+  const CardPictures* sheets() const { return pictures.at(0) && !pictures.at(0)->sheets.empty() ? pictures.at(0) : nullptr; }
   const std::uint32_t picture_chunks;  // reserve the same numbers for the copies at every step
   const std::shared_ptr<const Residence> residence;
   const std::shared_ptr<const DrawSet> set;
@@ -249,7 +251,7 @@ std::string edge_group(float contrast);  // "areas.16", and "samples" for 0
 float edge_contrast(const graph::ResolvedPreset&, bool lit);  // 0 too where the class has no such kind
 /// What such a view reads beside the scene's own: a table, and which triangles lie beside each in its mesh. For FrameData's
 /// `also`, after all else in it.
-std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3&, const ResourceFn&, std::uint32_t picture_height = 0);
+std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3&, const ResourceFn&, std::uint32_t picture_height = 0, std::shared_ptr<const ir::Blobs> blobs = nullptr);
 /// The meshes some copies of which may be drawn by coarser lists of their triangles, in a picture so high (0: none), in the
 /// names' order. Those are asked for by rung_request.
 std::vector<ir::Hash> coarser_meshes(const scene::Scene3&, std::uint32_t picture_height);

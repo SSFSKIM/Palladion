@@ -217,6 +217,8 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Whether a sky's horizon or ground differs from its top.
+bool sky_by_side(const scene::Scene3&);
 /// Of what is painted onto a draw: the way to it at a step from the draw's own space, or from where the view's places are counted.
 abi::CutterPlace mark_place(const scene::DrawMark&, const scene::Vec3d& origin, std::size_t step);
 abi::MarkShape mark_shape(const scene::Mark&);
@@ -309,6 +311,9 @@ struct ViewPart {
 std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                      std::span<const ViewPart> views);
 
+// Of a cut moving through a surface: where its edge runs on the surface (moved.slang).
+std::vector<std::uint32_t> prepare_rims(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, ViewPart);
+
 // The poses of a frame described at two instants (scene/moments.h), for one view in the middle of its shutter: where a draw
 // has what that view shows of it, at instants evenly spaced over the shutter from its opening to its close, the middle among
 // them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step
@@ -368,6 +373,7 @@ using Pictured = std::function<CardRead(std::uint32_t card, std::uint32_t step)>
 // Whether a card's drawing has anything that its paths don't: a gradient, an image or another paint, a soft edge, a blend
 // mode, or a group that shows as one.
 bool only_as_picture(std::span<const scene::Draw2>, std::span<const scene::DrawGroup>);
+bool card_as_picture(const scene::Card&);
 // `kept`: for each of the scene's runs, kKeptPlaces and kKeptLooks; none: neither of any.
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
                           std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});

@@ -335,6 +335,8 @@ Pre picture_content_pre(const PictureContent& c) {
 Pre soft_picture_pre(const SoftPicture& s) {
   Pre p("palladion.scene.soft-picture.v1");
   p.hash(ir::blake3(picture_content_pre(*s.content).bytes())).f64(s.sigma[0]).f64(s.sigma[1]).u8(std::uint8_t(s.light)).u8(s.alpha);
+  if (!s.growth.even())
+    for (const double v : {s.growth.by[0], s.growth.by[1], s.growth.by[2], s.growth.horizon[0], s.growth.horizon[1]}) p.f64(v);
   return p;
 }
 
@@ -809,6 +811,17 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
     return sections_digest(w.v.hash, w.s.hash, steps, b, S::Look::Film, {}, std::span(&layer, 1));
   });
   return out;
+}
+
+// One that does not grow has the name it had before any did.
+TEST(SceneHashes, ABlurThatGrowsSaysHow) {
+  const Draw2 d = picture_draw();
+  SoftPicture p = *d.picture->soft;
+  const Hash even = soft_picture_hash(p);
+  EXPECT_EQ(even, ir::blake3(soft_picture_pre(p).bytes()));
+  p.growth = {{0.5, 1.0 / 3, -0.25}, {0.125, 1e-3}};
+  EXPECT_EQ(soft_picture_hash(p), ir::blake3(soft_picture_pre(p).bytes()));
+  EXPECT_NE(soft_picture_hash(p), even);
 }
 
 TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {

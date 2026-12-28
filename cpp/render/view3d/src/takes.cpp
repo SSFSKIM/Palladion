@@ -89,12 +89,13 @@ bool Takes::at_most(U most) const {
   return std::ranges::all_of(words, [&](U w) { return w <= most; });
 }
 
-std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts) + marks * sizeof(abi::RayMark) + tree_bytes; }
+std::size_t Takes::bytes(std::size_t moments) const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + moments * cuts.size() * sizeof(abi::RayCuts) + marks * sizeof(abi::RayMark) + tree_bytes; }
 
-void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) const {
+void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at, std::span<const U> moments) const {
+  if (moments.empty()) moments = {&step, 1};
   if ((images || !cuts.empty()) && !f) throw std::invalid_argument("view3d: surfaces that let light through in part, of no frame's data");
   const std::size_t records = at + aligned(words.size() * 4), opened = records + images * sizeof(abi::RayImage);
-  std::size_t mark_at = opened + cuts.size() * sizeof(abi::RayCuts), tree_at = mark_at + marks * sizeof(abi::RayMark);
+  std::size_t mark_at = opened + moments.size() * cuts.size() * sizeof(abi::RayCuts), tree_at = mark_at + marks * sizeof(abi::RayMark);
   static_assert(sizeof(abi::RayImage) % 16 == 0 && sizeof(abi::RayCuts) % 16 == 0 && sizeof(abi::RayMark) % 16 == 0 && sizeof(abi::MarkTree) % 16 == 0 && sizeof(abi::MarkNode) % 16 == 0);
   // A word as the kernel has it, the images of its draw written.
   const auto told = [&](U w, U draw) {
@@ -107,28 +108,29 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
     U w = words[i];
     if ((w & (kImaged | kOpened)) == (kImaged | kOpened)) {
       const U n = w & ~(kImaged | kOpened);
-      const std::size_t to = opened + n * sizeof(abi::RayCuts);
+      const std::size_t to = opened + n * moments.size() * sizeof(abi::RayCuts);
       const scene::Scene3& s = *f->source->scene3;
       const scene::Draw3& d = s.draw(U(i));
-      abi::RayCuts r{};
-      for (const U c : d.cut_by) {
-        const scene::Cutter& cutter = s.cutters.at(c);
-        const auto into = scene::into_cutter(cutter, d, step);
-        if (!into || r.count == 4) continue;
-        r.shape[r.count] = U(cutter.shape);
-        for (std::size_t col = 0; col < 4; ++col)
-          for (std::size_t row = 0; row < 3; ++row) r.places[r.count].rows[row][col] = float((*into)[3 * col + row]);
-        ++r.count;
-      }
-      r.next = told(cuts[n].next, U(i));
-      r.first = U(mark_at - to), r.pane = pane_of(d);
+      const U next = told(cuts[n].next, U(i));
       const auto stopping = stops(d);
-      for (const scene::DrawMark* m : stopping) f->put_ray_mark(U(i), U(m - d.marks.data()), step, base + mark_at), mark_at += sizeof(abi::RayMark), ++r.marks;
-      if (const std::size_t tree = mark_tree_bytes(stopping)) {
-        put_mark_tree(stopping, d.marks_room ? d.marks_room->data() : nullptr, s.origin, step, base + tree_at);
-        r.tree = U(tree_at - to), tree_at += tree;
+      const std::size_t painted = mark_at, tree = mark_tree_bytes(stopping);
+      for (const scene::DrawMark* m : stopping) f->put_ray_mark(U(i), U(m - d.marks.data()), step, base + mark_at), mark_at += sizeof(abi::RayMark);
+      for (std::size_t m = 0; m < moments.size(); ++m) {
+        abi::RayCuts r{};
+        for (const U c : d.cut_by) {
+          const scene::Cutter& cutter = s.cutters.at(c);
+          const auto into = scene::into_cutter(cutter, d, moments[m]);
+          if (!into || r.count == 4) continue;
+          r.shape[r.count] = U(cutter.shape);
+          for (std::size_t col = 0; col < 4; ++col)
+            for (std::size_t row = 0; row < 3; ++row) r.places[r.count].rows[row][col] = float((*into)[3 * col + row]);
+          ++r.count;
+        }
+        r.next = next, r.marks = U(stopping.size()), r.pane = pane_of(d);  // what is painted there lies as at `step` for all of them
+        r.first = U(painted - to - m * sizeof r), r.tree = tree ? U(tree_at - to - m * sizeof r) : 0;
+        std::memcpy(base + to + m * sizeof r, &r, sizeof r);
       }
-      std::memcpy(base + to, &r, sizeof r);
+      if (tree) put_mark_tree(stopping, d.marks_room ? d.marks_room->data() : nullptr, s.origin, step, base + tree_at), tree_at += tree;
       w = kImaged | kOpened | U(to / 16);
     } else {
       w = told(w, U(i));

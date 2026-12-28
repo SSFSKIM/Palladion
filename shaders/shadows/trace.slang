@@ -61,7 +61,7 @@ struct ShadowFrame {
                     // every ray that nothing opaque ends does
     float3 glassHi;
     uint moves;     // bytes from here to what moves
-    uint sheer;     // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
+    uint sheer;     // whether anything translucent casts: 1; 2: it moves; 4: one cut record for each moment
     uint reach;     // bytes from here to view3d::chunk_draws' words with, in the place of a draw's number, which of the node's
                     // lamps light it, a bit each; 0: all of them everything. In MANY to the ManyLamps, which has the lamps then
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
@@ -418,7 +418,7 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex();
             uint takes = ((uint*)(f + 1))[draw];
             if (inside != 0u && standsIn(f, inside, draw)) continue;
-            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t);
+            if (imaged(takes)) takes = takenAt(uint64_t(f), takes, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), wide.x + wide.y * t, 0.0, (f->sheer & 4u) != 0u ? firstbitlow(mask) : 0u);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
                 q.CommitNonOpaqueTriangleHit();
@@ -565,12 +565,27 @@ CastPoint pointAt(ShadowFrame* f, uint table, uint k, Spot s) {
 #endif
     return a;
 }
+// Whether no point of a lamp is under the surface's horizon, nor turned from it.
+bool seesAll(CastLamp l, Spot s) {
+    const float3 normal = s.normal * sideTo(l, s), to = l.at - s.at;
+    if (l.kind == kCastBall) return dot(to, normal) > l.halfU * 1.0001;
+    const float2 rise = float2(dot(l.u, normal) * l.halfU, dot(l.v, normal) * l.halfV);
+    if (l.kind == kCastSun) return -dot(l.away, normal) > length(rise) + 1e-4;
+    const float leaves = dot(to, l.away);
+    return dot(to, normal) > (abs(rise.x) + abs(rise.y)) * 1.0001 && (l.kind == kCastTwoSided ? leaves != 0.0 : leaves < 0.0);
+}
 // Point k of the pattern, or the next of its run that the surface can see: a lamp half under a surface's horizon leaves
 // some pixels no point of their own, and "nothing asked" must not count as light.
 CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
     s = forLamp(s, lamp);
-    const uint table = pointsFor(castLamp(f, 0u, lamp));
+    const CastLamp still = castLamp(f, 0u, lamp);
+    const uint table = pointsFor(still);
     CastPoint a = pointAt(f, table, k, s);
+#ifdef MOVES
+    if (f->turning == 0u && s.mover == 0u && seesAll(still, s)) return a;
+#else
+    if (f->turning == 0u && seesAll(still, s)) return a;
+#endif
     for (uint q = 1; q < 16; ++q) {
         float far, weight;
         const Spot then = spotThen(f, s, momentOf(a));

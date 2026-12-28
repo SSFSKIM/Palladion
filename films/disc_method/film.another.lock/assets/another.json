@@ -1,0 +1,62 @@
+{
+  "approval": {"at": "2026-12-26T19:20:40Z", "blob": "sha256:eb89e3467d4f185434421c3eaf1cedb4edec545fe93e8c6b5e0fe0aaa926f57c", "by": "policy:speech-auto"},
+  "blob": "sha256:eb89e3467d4f185434421c3eaf1cedb4edec545fe93e8c6b5e0fe0aaa926f57c",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6094855200, "sample_rate": 24000, "samples": 207308},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-0e616a02fdfa52dc5c8ff83cf630eb73",
+    "cost": {"amount": "60", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:20:39Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:b7d5c70bcf77a6cd1ea90d44e3cfe693ecabc853123241517eaab47fab40ab87",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "9xPNxQm3R0TU7ryDIZJ0", "request-id": "NpoHT9sP0Tn8PgqfHutw"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Another curve would be another pot. You'd know what to do: find the line it turns about, measure the radius from there, and add up the slices along it.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:b7d5c70bcf77a6cd1ea90d44e3cfe693ecabc853123241517eaab47fab40ab87",
+  "size": 414660,
+  "speech": {
+    "alignment_blob": "sha256:950bf1417fed7b8e7a31bf085f8f347c8d66ed2ba51bc82676c51e6dc68d6233",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 7, "t0": 0, "t1": 254016000, "w": "Another"},
+      {"c0": 8, "c1": 13, "t0": 294940800, "t1": 524260800, "w": "curve"},
+      {"c0": 14, "c1": 19, "t0": 548956800, "t1": 647035200, "w": "would"},
+      {"c0": 20, "c1": 22, "t0": 671731200, "t1": 721123200, "w": "be"},
+      {"c0": 23, "c1": 30, "t0": 745819200, "t1": 917280000, "w": "another"},
+      {"c0": 31, "c1": 35, "t0": 958204800, "t1": 1204459200, "w": "pot."},
+      {"c0": 36, "c1": 41, "t0": 1597478400, "t1": 1736481600, "w": "You'd"},
+      {"c0": 42, "c1": 46, "t0": 1753416000, "t1": 1835265600, "w": "know"},
+      {"c0": 47, "c1": 51, "t0": 1859256000, "t1": 1949572800, "w": "what"},
+      {"c0": 52, "c1": 54, "t0": 1974268800, "t1": 2006726400, "w": "to"},
+      {"c0": 55, "c1": 58, "t0": 2056118400, "t1": 2212056000, "w": "do:"},
+      {"c0": 59, "c1": 63, "t0": 2457604800, "t1": 2621304000, "w": "find"},
+      {"c0": 64, "c1": 67, "t0": 2654467200, "t1": 2703153600, "w": "the"},
+      {"c0": 68, "c1": 72, "t0": 2744078400, "t1": 2924712000, "w": "line"},
+      {"c0": 73, "c1": 75, "t0": 2949408000, "t1": 2998094400, "w": "it"},
+      {"c0": 76, "c1": 81, "t0": 3022790400, "t1": 3194956800, "w": "turns"},
+      {"c0": 82, "c1": 88, "t0": 3227414400, "t1": 3465201600, "w": "about,"},
+      {"c0": 89, "c1": 96, "t0": 3694521600, "t1": 3899145600, "w": "measure"},
+      {"c0": 97, "c1": 100, "t0": 3923841600, "t1": 3973233600, "w": "the"},
+      {"c0": 101, "c1": 107, "t0": 4014158400, "t1": 4251945600, "w": "radius"},
+      {"c0": 108, "c1": 112, "t0": 4275936000, "t1": 4374720000, "w": "from"},
+      {"c0": 113, "c1": 119, "t0": 4407177600, "t1": 4661193600, "w": "there,"},
+      {"c0": 120, "c1": 123, "t0": 4751510400, "t1": 4858056000, "w": "and"},
+      {"c0": 124, "c1": 127, "t0": 4906742400, "t1": 5013288000, "w": "add"},
+      {"c0": 128, "c1": 130, "t0": 5046451200, "t1": 5112072000, "w": "up"},
+      {"c0": 131, "c1": 134, "t0": 5144529600, "t1": 5193921600, "w": "the"},
+      {"c0": 135, "c1": 141, "t0": 5226379200, "t1": 5513558400, "w": "slices"},
+      {"c0": 142, "c1": 147, "t0": 5554483200, "t1": 5718182400, "w": "along"},
+      {"c0": 148, "c1": 151, "t0": 5766868800, "t1": 5873414400, "w": "it."}
+    ]
+  },
+  "tier": "final"
+}

@@ -242,13 +242,20 @@ class Scene:
 
     def sound(self, sha256: str, interval: T.Interval, *, size: int = 0, at_end: bool = False, offset_flicks: int = 0,
               delay_flicks: int = 0, gain_db: float = 0., name: str = "", from_flicks: int = 0, duration_flicks: int = 0,
-              levels: tuple[tuple[int, float], ...] = (), with_picture: bool = False) -> None:
+              levels: tuple[tuple[int, float], ...] = (), with_picture: bool = False,
+              until: tuple[T.Interval, bool, int] | None = None, loop_flicks: int | None = None,
+              fade_flicks: tuple[int, int] = (0, 0), gain_of=None, under_speech: float | None = None, speech: bool = False) -> None:
         """A sound effect on the timeline (package.fbs `SoundClip`): its event is the solved start of
         `interval`, or its end with `at_end`, plus `offset_flicks`, and the blob plays from `delay_flicks` after
         that. It reads the timeline and is no part of it. A blob the scene names already keeps its role. Of the file
         `duration_flicks` are played from `from_flicks` on, as loud at each moment as `levels` say, `(flicks since it
-        started, 0 to 1)`; `with_picture` is a video's own, which is heard while the picture is."""
-        for flicks in (offset_flicks, delay_flicks, from_flicks, duration_flicks):
+        started, 0 to 1)`; `with_picture` is a video's own, which is heard while the picture is. `until`, an interval,
+        whether its end is meant, and Flicks from there, is where it is over. With `loop_flicks` the file goes round
+        till then, each round having so many in common with the next. `gain_of` is a `Tracker` of the scene whose value
+        is added to `gain_db` at each moment. `under_speech` is how many LU it stays quieter than speech while that is
+        heard; and `speech` says that it is speech itself."""
+        for flicks in (offset_flicks, delay_flicks, from_flicks, duration_flicks, *fade_flicks, loop_flicks or 0,
+                       0 if until is None else until[2]):
             if isinstance(flicks, bool) or not isinstance(flicks, int):
                 raise TypeError(f"a sound's times are whole numbers of Flicks, not {flicks!r}")
         if not -100 <= gain_db <= 40:
@@ -256,7 +263,8 @@ class Scene:
         held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
         self.blob(sha256, size=size, role="sound" if held is None else "")
         self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name,
-                             from_flicks, duration_flicks, tuple(levels), with_picture))
+                             from_flicks, duration_flicks, tuple(levels), with_picture, until, loop_flicks, fade_flicks, gain_of,
+                             under_speech, speech))
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
                        size: int = 0, media: ClipMedia | None = None,
@@ -1636,7 +1644,7 @@ class _Emitter:
                 if caps is not None:
                     fb.LightAddCaps(b, caps)
             return fb.NodeKind.Light, fb.LightEnd(b)
-        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.WideLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
         if isinstance(n, N.RestMesh):
             r = self.resource(self._flat_resource(fb.RestPlacesStart, [
@@ -2390,8 +2398,9 @@ class _Emitter:
             self.node_index[id(lamp)] = len(order)
             space = vars(lamp).get("_stands_on")
             order.append((lamp, 0 if space is None else self.node_index[id(space)]))
-        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
-                        for m in n.shape.samples}
+        moments = [m for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface) for m in n.shape.samples]
+        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for m in moments}
+        self._shapes |= {bytes.fromhex(m.faces[0]): (m.faces[1], "faces") for m in moments if m.faces is not None}
         if any(isinstance(n, N.Density) and n.smoke is not None for n, _ in order):
             digest, size = bakes.no_smoke()
             self._shapes[digest] = size, "field"
@@ -2497,8 +2506,8 @@ class _Emitter:
             generated.append(fb.GeneratedClipEnd(b))
 
         sounds = []
-        for digest, iv, at_end, offset, delay, gain_db, name, passed, lasts, levels, with_picture in s._sounds:
-            if id(iv) not in self.interval_index:
+        for digest, iv, at_end, offset, delay, gain_db, name, passed, lasts, levels, with_picture, until, loop, fades, gain_of, under, speech in s._sounds:
+            if any(id(x) not in self.interval_index for x in (iv, *(until or ())[:1])):
                 raise ValueError(f"sound {name!r}: its interval is not one of this scene's")
             n_off = self.string(name) if name else None
             levels_vec = None
@@ -2519,6 +2528,18 @@ class _Emitter:
             fb.SoundClipAddWithPicture(b, with_picture)
             if levels_vec is not None:
                 fb.SoundClipAddLevels(b, levels_vec)
+            if until is not None:
+                fb.SoundClipAddUntil(b, fb.CreateSoundEnd(b, self.interval_index[id(until[0])], until[1], until[2]))
+            if loop is not None:
+                fb.SoundClipAddLoops(b, True)
+                fb.SoundClipAddOverlap(b, loop)
+            fb.SoundClipAddFadeIn(b, fades[0])
+            fb.SoundClipAddFadeOut(b, fades[1])
+            if gain_of is not None:
+                fb.SoundClipAddGainOf(b, self.node_index[id(gain_of)])
+            if under is not None:
+                fb.SoundClipAddUnderSpeech(b, under)
+            fb.SoundClipAddSpeech(b, speech)
             if n_off is not None:
                 fb.SoundClipAddName(b, n_off)
             sounds.append(fb.SoundClipEnd(b))

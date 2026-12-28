@@ -1,0 +1,17 @@
+## ein0 | p_room h_room | style
+A NEW SHOT of the same film as the first picture, same painter, same warm lamp in the dark: Bern, 1905, the evening, a patent clerk's plain office. Wide shot. Behind a tall writing desk, seen from the front and a little from the left, stands ALBERT EINSTEIN AT TWENTY-SIX, a young man: thick dark-brown curly hair in disorder, dark moustache, NO beard, soft brown eyes, a checked worn jacket, soft collar and loose tie. He stands left of the middle, his face and chest fully seen, turned three quarters toward the lamp at his left (the right of the picture); he has forgotten his papers and looks straight into the lamp's flame, lips a little open, in quiet wonder. On the desk before him: patent drawings of little machines, a pen, an ink pot. THE LAMP stands on the desk at EXACTLY the place where the green lamp stands in the first picture (the same distance from the right edge and from the bottom, the same size), a brass oil lamp with a clear glass chimney and no shade, its small bright flame open to see. Behind him in deep brown darkness: pigeon-holes full of rolled papers, a tall narrow window with blue dusk and one arcade of old Bern. No text, no letters, no numbers.
+
+## ein1 | ein0 | keepn
+Edit this picture: ONLY his eyes change: both eyes shut in a blink. Nothing else changes.
+
+## ein2 | ein0 | keepn
+Edit this picture: ONLY his head and hand change: he has leaned a little closer to the flame, brows up, eyes wide, and lifted one hand, thumb and forefinger a little apart before his chest, as if holding a grain of something between them. The lamp and everything else stay exactly where they are.
+
+## hc_pane2 | hc0 hc_pane | keepn
+Edit the first picture: a man's hand with white cuff and dark sleeve comes from above and holds, by its upper edge, a large square PANE OF CLEAR WINDOW GLASS, as large as an open book, upright on the table between the distant blurred spark at the left and the two brass knobs in the middle. We see the pane at an angle, turned three quarters toward us, so that its whole square face is seen as a window: four clearly drawn edges that shine blue-white and green, one broad pale diagonal reflection across the face; through the glass the dark cloth and the far spark are seen a little dimmer. The knobs, stand, coil and table stay exactly as they are; no spark between the knobs.
+
+## hc_panein2 | hc0 hc_pane2 | mid
+Draw the in-between half way from the first drawing to the second: the hand with the square glass pane is coming down from above; the pane, turned three quarters toward us, still hangs a hand's breadth above the table.
+
+## n_wrag | n_wake n_cloth | keepn
+Edit the first picture: ONLY add one thing: the crumpled light-coloured rag of the second picture lies over the left end of the anvil, half under the man's hand, one corner hanging down the anvil's side. The man, his hands, hammer, bar, girl and everything else stay exactly as they are.

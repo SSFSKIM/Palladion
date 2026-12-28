@@ -39,9 +39,6 @@ class FrameSource(Protocol):
     def render_png(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> bytes: ...
 
 
-_WORD = {"film": "video", "picture": "image", "solid": "mesh", "speech": "speech"}
-
-
 def inputs_of(request: Mapping[str, Any]) -> list[dict]:
     """A request's inputs in order, each with what it takes (``want``) where its recipe says it, not its role."""
     items = made.sources(request)
@@ -145,7 +142,7 @@ class Conditioner:
         given = made.gives(entry["kind"], entry["media"])
         if want is not None and given != want:  # the id's request is rejected
             raise ConditioningUnavailable(f"conditioning asset {asset} is locked as {entry['kind']}, not "
-                                          f"{_WORD[want]}", waiting_on=asset)
+                                          f"{caps.WORD[want]}", waiting_on=asset)
         return entry
 
     def _bound_blob(self, asset: str, lock: LockDirectory, kind: str) -> str:

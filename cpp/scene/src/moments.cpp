@@ -689,7 +689,17 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
       return v;
     });
   });
-  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
+  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] {
+    ir::SentValue is{std::vector<ir::SentValue::Place>(from.sent.places.size())};
+    for (std::size_t p = 0; p < is.at.size(); ++p)
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t x = 0; x < ir::SentValue::kNumbers; ++x) {
+          double sum = 0;
+          for (std::size_t k = 0; k < *all; ++k) sum += from.sent.light.at(k).at[p][c][x];
+          is.at[p][c][x] = float(sum / double(*all));
+        }
+    return is;
+  });
   if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;

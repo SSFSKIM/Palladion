@@ -104,14 +104,23 @@ public SeenBy heldSeen(SeenBy by) {
 public void writeSeen(uint* to, SeenBy by) {
     to[0] = octahedral(by.way), to[1] = asuint(by.wide);
     to[2] = halves(by.x.x, by.x.y), to[3] = halves(by.x.z, by.y.x), to[4] = halves(by.y.y, by.y.z);
-    const float own = max(max(length(by.ownX), length(by.ownY)), 1e-30);  // a thing's own scale is any, and a half's reach is not
-    by.ownX /= own, by.ownY /= own;
-    to[5] = asuint(own), to[6] = halves(by.ownX.x, by.ownX.y), to[7] = halves(by.ownX.z, by.ownY.x), to[8] = halves(by.ownY.y, by.ownY.z);
+    writeWays(to + 5u, by.ownX, by.ownY);
+}
+// The changes in a thing's own space, whose scale is any, and a half's reach is not.
+void writeWays(uint* to, float3 x, float3 y) {
+    const float own = max(max(length(x), length(y)), 1e-30);
+    x /= own, y /= own;
+    to[0] = asuint(own), to[1] = halves(x.x, x.y), to[2] = halves(x.z, y.x), to[3] = halves(y.y, y.z);
+}
+void readWays(uint* from, out float3 x, out float3 y) {
+    const float2 d = fromHalves(from[1]), e = fromHalves(from[2]), f = fromHalves(from[3]);
+    const float own = asfloat(from[0]);
+    x = float3(d, e.x) * own, y = float3(e.y, f) * own;
 }
 public SeenBy readSeen(uint* from) {
-    const float2 a = fromHalves(from[2]), b = fromHalves(from[3]), c = fromHalves(from[4]), d = fromHalves(from[6]), e = fromHalves(from[7]), f = fromHalves(from[8]);
-    const float own = asfloat(from[5]);
-    const SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]), float3(a, b.x), float3(b.y, c), float3(d, e.x) * own, float3(e.y, f) * own };
+    const float2 a = fromHalves(from[2]), b = fromHalves(from[3]), c = fromHalves(from[4]);
+    SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]), float3(a, b.x), float3(b.y, c), 0.0, 0.0 };
+    readWays(from + 5u, by.ownX, by.ownY);
     return by;
 }
 // Two ways across one, as `right` and `down` are to a line of sight.

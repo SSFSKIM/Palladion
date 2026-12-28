@@ -46,6 +46,23 @@
           "required": ["speech"]
         },
         {
+          "properties": {
+            "go_ahead": {"type": "null"},
+            "kind": {"const": "sound"},
+            "media": {"$ref": "#/$defs/sound_media"},
+            "request": {
+              "properties": {
+                "conditioning": {"maxItems": 0}
+              }
+            },
+            "tier": {"const": "final"}
+          },
+          "propertyNames": {
+            "enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance", "conditioning", "accepted", "asked"]
+          },
+          "required": ["conditioning"]
+        },
+        {
           "if": {
             "properties": {
               "tier": {"const": "final"}
@@ -115,7 +132,7 @@
           ]
         },
         "kind": {
-          "enum": ["speech", "image", "video", "mesh", "skeleton", "texture"]
+          "enum": ["speech", "sound", "image", "video", "mesh", "skeleton", "texture"]
         },
         "media": {
           "additionalProperties": {"$ref": "#/$defs/json"},
@@ -154,6 +171,7 @@
           "type": "array"
         },
         "front": {"const": "-y"},
+        "hooves": {"description": "Whether a four-legged creature goes on hooves, as no mesh says: it lies down otherwise than one on paws.", "type": "boolean"},
         "lands": {"const": false, "description": "Only flies, with two wings; no legs to animate."},
         "limits": {
           "additionalProperties": false,
@@ -212,7 +230,7 @@
           "type": "array"
         },
         "kind": {
-          "enum": ["speech", "image", "video", "mesh", "skeleton", "texture"]
+          "enum": ["speech", "sound", "image", "video", "mesh", "skeleton", "texture"]
         },
         "spec": {
           "additionalProperties": {"$ref": "#/$defs/json"},
@@ -569,6 +587,20 @@
         }
       },
       "required": ["container", "gives", "extent", "triangles", "parts", "pictures", "joints", "shapes", "unread"],
+      "type": "object"
+    },
+    "sound_media": {
+      "additionalProperties": false,
+      "description": "The file as it came; samples are counted by decoding it.",
+      "properties": {
+        "channels": {"minimum": 1, "type": "integer"},
+        "codec": {"minLength": 1, "type": "string"},
+        "container": {"minLength": 1, "type": "string"},
+        "duration_flicks": {"minimum": 1, "type": "integer"},
+        "sample_rate": {"minimum": 1, "type": "integer"},
+        "samples": {"minimum": 1, "type": "integer"}
+      },
+      "required": ["container", "codec", "sample_rate", "channels", "samples", "duration_flicks"],
       "type": "object"
     },
     "source_kind": {

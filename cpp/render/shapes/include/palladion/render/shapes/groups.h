@@ -83,7 +83,7 @@ inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;
 
 /// From how many triangles on one is a node of its own for what rays meet of it, and its shape at rest too (at_rest, below).
 /// Smaller ones share both.
-inline constexpr std::uint32_t kRestFrom = 8192;
+inline constexpr std::uint32_t kRestFrom = scene::kKeyAlone;
 
 inline bool same_bend(const scene::Kernel& a, const scene::Kernel& b) {
   return a.kernel == b.kernel && a.outputs == b.outputs && a.params.size() == b.params.size() &&
@@ -99,7 +99,7 @@ inline bool same_shape(const scene::Shape& a, const scene::Shape& b) {
       if (!same(a.bent[a.at[k].from], b.bent[b.at[k].from]) || !same(a.bent[a.at[k].to], b.bent[b.at[k].to]) || a.at[k].share != b.at[k].share) return false;
     return true;
   }
-  if (a.mesh != b.mesh || a.at.size() != b.at.size() || a.step != b.step || a.carried != b.carried) return false;
+  if (a.mesh != b.mesh || a.at.size() != b.at.size() || a.step != b.step || a.carried != b.carried || a.slides != b.slides) return false;
   for (std::size_t k = 0; k < a.at.size(); ++k)
     if (a.samples[a.at[k].from] != b.samples[b.at[k].from] || a.samples[a.at[k].to] != b.samples[b.at[k].to] || a.at[k].share != b.at[k].share) return false;
   return true;
@@ -211,7 +211,7 @@ struct Words {
   void put(const void* from, std::size_t n) { bytes.insert(bytes.end(), static_cast<const std::uint8_t*>(from), static_cast<const std::uint8_t*>(from) + n); }
   void put(const scene::Shape& s, std::uint32_t value) {
     put(s.mesh.bytes.data(), 32);
-    const std::uint32_t counts[] = {s.points, s.vertices, s.triangles, std::uint32_t(s.at.size()), s.carried, value};
+    const std::uint32_t counts[] = {s.points, s.vertices, s.triangles, steps_of(s), std::uint32_t(s.carried) | std::uint32_t(s.slides) << 1, value};
     put(counts, sizeof counts), put(&s.step, sizeof s.step);
     if (s.skinned()) {
       put(s.skin.bytes.data(), 32);
@@ -331,8 +331,8 @@ inline std::vector<std::shared_ptr<const eval::RowWork>> coarser_works(const sce
   return out;
 }
 
-/// The shape at rest that rays' structure of one is refitted from: its record's first sample, or as its rig has it when it
-/// is told nothing. False where it says none.
+/// The shape at rest that rays' structure of one is refitted from: a sample of its record, or how its rig has it, near the
+/// frame's instant. False where it says none.
 inline bool rests(const scene::Shape& s) { return s.skinned() ? s.bent_rest != nullptr : s.rest != ir::Hash{}; }
 inline scene::Shape at_rest(const scene::Shape& s) {
   scene::Shape out;

@@ -7,6 +7,7 @@ import palladion.gpu.push;
 #include "draw_code.slang"
 #include "surfaces.slang"
 #include "moves.slang"
+#include "cutter.slang"
 #include "distinct.slang"
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles, points; };  // shade.slang's
 
@@ -19,7 +20,7 @@ struct MovedPush {
     float scale;     // of the way between the two ends, where the later one is short of the interval's
     float tolerance; // px between motions that count as one
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
-    uint flags;      // 1: in perspective; bits 1–2: layers; 8: changing paint bits follow chunk_draws
+    uint flags;      // 1: in perspective; bits 1–2: layers; 8: paint bits follow chunk_draws; 16: rims after those
     uint count;      // of `chunks`; the copies' come after them
     [MayBeNullIn("csMoved csMovedShapes")]
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
@@ -45,6 +46,54 @@ bool changesPaint(uint draw) {
     return (g.chunks[end + 1u + (draw >> 5u)] & (1u << (draw & 31u))) != 0u;
 }
 
+// Only a narrow band on the skin goes with a sliding edge. On its triangle the cutter's signed
+// distance is a function of pixel and time. The normal velocity is -d/dt divided by its spatial
+// gradient: a slice at a grazing angle can run far faster than the cutter itself.
+struct Rim {
+    uint next, shape, pad0, pad1;
+    CutterPlace now, from, to;
+};
+float outside(uint shape, float3 p) {
+    if (shape == 0u) return -p.z;
+    if (shape == 1u) return max(max(abs(p.x), abs(p.y)), abs(p.z)) - 0.5;
+    return (shape == 2u ? length(p) : max(length(p.xy), abs(p.z))) - 0.5;
+}
+float2 atRim(uint draw, int2 xy, Surface s) {
+    uint end = 1u + (g.chunks[0] >> 5u);
+    const uint draws = g.chunks[end];
+    if (draw >= draws) return float2(0);
+    end += 1u + ((g.flags & 8u) != 0u ? (draws + 31u) / 32u : 0u);
+    uint* base = g.chunks + ((end + 3u) & ~3u);
+    uint next = base[16u + draw];
+    if (next == 0u) return float2(0);
+    SurfaceCamera* c = (SurfaceCamera*)base;
+    const float3 p = surfacePoint(c, xy, s);
+    const float3 ray = c->perspective != 0.0 ? p - c->origin : c->ahead;
+    const float along = dot(ray, s.flat);
+    if (abs(along) < 1e-7) return float2(0);
+    const float scale = c->perspective != 0.0 ? s.depth : 1.0;
+    const float3 dx = scale * (c->across - ray * (dot(c->across, s.flat) / along));
+    const float3 dy = scale * (c->down - ray * (dot(c->down, s.flat) / along));
+    float2 change = float2(0);
+    float most = 0.0;
+    for (; next != 0u;) {
+        Rim* r = (Rim*)(base + next);
+        const float3 q = r->now.into(p);
+        const float here = outside(r->shape, q);
+        const float way = (outside(r->shape, r->from.into(p)) - outside(r->shape, r->to.into(p))) * g.scale;
+        const float2 grad = float2(outside(r->shape, q + r->now.way(dx)), outside(r->shape, q + r->now.way(dy))) - here;
+        const float single = length(grad);
+        // Carry the rim, not the interior's paint. Ease back onto the skin over the next pixel or two.
+        const float weight = 1.0 - smoothstep(abs(way) + single, 2.0 * abs(way) + 2.0 * single, abs(here));
+        if (single > 1e-10 && weight > most && abs(way) < single * 128.0) {
+            most = weight;
+            change = grad * (weight * way / (single * single));
+        }
+        next = r->next;
+    }
+    return change;
+}
+
 float2 moved<let shapes : bool>(int2 xy, out bool changing) {
     changing = false;
     const uint2 k = g.k.Load(int3(xy, 0));
@@ -53,7 +102,9 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing) {
     float2 motion = float2(0);
     if (count != 0u) {
         float away = asfloat(k.x);
-        uint triangle = g.s.Load(int3(xy, 0)).y;
+        uint2 seen = g.s.Load(int3(xy, 0));
+        uint2 surface = k;
+        uint triangle = seen.y;
         const bool paint = (g.flags & 8u) != 0u;
         if (count > 1u) {
             const uint first = g.more.Load(int3(xy, 0));
@@ -64,6 +115,8 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing) {
                 if (asfloat(r.x) < away) {
                     away = asfloat(r.x);
                     triangle = r.w;
+                    surface = r.xy;
+                    seen = r.zw;
                 }
             }
         }
@@ -75,6 +128,7 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing) {
         changing = changing || shape;
         if (shape) motion = shapeMotion(g.shapes, xy, drawCode(hit.x, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
+        if ((g.flags & 16u) != 0u) motion += atRim(hit.x, xy, unpackSurface(surface, seen, kFirstSurface));
         motion = resting(motion);
     }
     g.near.Store(xy, near);

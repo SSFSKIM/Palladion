@@ -1,0 +1,53 @@
+{
+  "approval": {"at": "2026-12-26T19:19:52Z", "blob": "sha256:1a45f1e8ee6fdb9a3bff9ceaddb3ecf98df3610d8b4a17d12485ab9d2a493050", "by": "policy:speech-auto"},
+  "blob": "sha256:1a45f1e8ee6fdb9a3bff9ceaddb3ecf98df3610d8b4a17d12485ab9d2a493050",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5210121000, "sample_rate": 24000, "samples": 177215},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-347e3909a6446f17ff184676c4d2b151",
+    "cost": {"amount": "46", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:52Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:0c103aaee52bbec49644b750c2703665bda25f3c1ce88363e54617b519d41990",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "UzZijfT76IblITG4FCV3", "request-id": "pgP1NUVDLb5EYu3aVODH"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "That is a thousand and five cubic centimetres. A cubic centimetre is a millilitre: so one litre, and one teaspoon.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:0c103aaee52bbec49644b750c2703665bda25f3c1ce88363e54617b519d41990",
+  "size": 354474,
+  "speech": {
+    "alignment_blob": "sha256:b6b138fa87f01c456df838ae27b33925cccd3c68fd31cd379f421eea980e2cc9",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 196862400, "w": "That"},
+      {"c0": 5, "c1": 7, "t0": 237787200, "t1": 294940800, "w": "is"},
+      {"c0": 8, "c1": 9, "t0": 327398400, "t1": 352094400, "w": "a"},
+      {"c0": 10, "c1": 18, "t0": 393019200, "t1": 655502400, "w": "thousand"},
+      {"c0": 19, "c1": 22, "t0": 687960000, "t1": 745819200, "w": "and"},
+      {"c0": 23, "c1": 27, "t0": 794505600, "t1": 1016064000, "w": "five"},
+      {"c0": 28, "c1": 33, "t0": 1048521600, "t1": 1261612800, "w": "cubic"},
+      {"c0": 34, "c1": 46, "t0": 1302537600, "t1": 1761177600, "w": "centimetres."},
+      {"c0": 47, "c1": 48, "t0": 2178892800, "t1": 2228284800, "w": "A"},
+      {"c0": 49, "c1": 54, "t0": 2285438400, "t1": 2506996800, "w": "cubic"},
+      {"c0": 55, "c1": 65, "t0": 2539454400, "t1": 2916244800, "w": "centimetre"},
+      {"c0": 66, "c1": 68, "t0": 2949408000, "t1": 3006561600, "w": "is"},
+      {"c0": 69, "c1": 70, "t0": 3031257600, "t1": 3047486400, "w": "a"},
+      {"c0": 71, "c1": 82, "t0": 3088411200, "t1": 3522355200, "w": "millilitre:"},
+      {"c0": 83, "c1": 85, "t0": 3669825600, "t1": 3801067200, "w": "so"},
+      {"c0": 86, "c1": 89, "t0": 3850459200, "t1": 3980995200, "w": "one"},
+      {"c0": 90, "c1": 96, "t0": 4014158400, "t1": 4251945600, "w": "litre,"},
+      {"c0": 97, "c1": 100, "t0": 4292870400, "t1": 4382481600, "w": "and"},
+      {"c0": 101, "c1": 104, "t0": 4440340800, "t1": 4563115200, "w": "one"},
+      {"c0": 105, "c1": 114, "t0": 4587811200, "t1": 4980830400, "w": "teaspoon."}
+    ]
+  },
+  "tier": "final"
+}

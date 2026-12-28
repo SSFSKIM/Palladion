@@ -469,7 +469,7 @@ void add_members(Registry& r, bool worn) {
 std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.times) + "." + std::to_string(q.steps) + "." + std::to_string(q.least) + "." + std::to_string(q.seen); }
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
-  if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
+  if (!all_) return std::nullopt;  // with nothing in the way the closed form is all
   bool some = false;
   // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
   U things = 0;
@@ -487,6 +487,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
            (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
   });
   if (!some) return std::nullopt;
+  if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   const auto of = [](const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; };
   // The scenes of the lamps' nodes, each once.
   std::array<std::vector<Input>, 2> scenes;

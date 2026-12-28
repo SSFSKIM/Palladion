@@ -34,9 +34,21 @@ struct Own {
   std::optional<std::uint32_t> pictures = {};  // of cards, a list of the view's own at this port (view.cpp), whose addresses and draws' arguments follow
 };
 graph::PassTemplate addresses_pass(const graph::NodeShape& view, const Own& = {});
+/// Of what is made for the frame, a formula's surfaces and meshes whose points are data over time, the addresses are those at the view's step. A kernel
+/// that needs them at other moments too has them as more meshes after the table: the first of these moments' from number `first` on, `each` of them.
+struct Later {
+  std::uint32_t still = 0, first = 0, each = 0;  // `still`: how many meshes the frame isn't made for, which come before those in the table
+};
+Later later(const FrameData&);
+std::uint64_t later_bytes(const FrameData&, std::size_t moments);  // that the addresses' slot and the table need beside `sizes`
 gpu::ComputePipelineDesc addresses_pipeline();
-/// `lit`: lit_step's head comes first, for a pass that has its uses and a step's lamps after its records.
-void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false, bool pictures = false);
+/// `lit`: lit_step's head comes first, for a pass that has its uses and a step's lamps after its records. `moments`: the steps of those above.
+void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false, bool pictures = false, std::span<const std::uint32_t> moments = {});
+
+/// Behind a step's abi::Shaded, in bytes of the same table: where its bodies' products stand (air.slang's BodyAt), in a frame with some in its air; and in words,
+/// as put_air wants it.
+std::uint64_t bodies_at(const FrameData&);
+std::uint32_t bodies_word(const FrameData&);
 
 /// The pass that draws, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);

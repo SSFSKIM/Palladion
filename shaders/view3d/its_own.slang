@@ -15,3 +15,14 @@ void overItsOwn(inout float3 s, inout float sent, float4 ow, float4 now) {
     const float then = lightLuminance(s);
     sent = saturate(o * then / y) * then;
 }
+// The C of a pixel's four samples together, each as a stored view has it (a, b, its light's C, 0 where it keeps none). Beside one that keeps one, one that
+// keeps none is sent at the cover that it has: a black wall behind a pane's light.
+float sentOfAll(uint4 words[4]) {
+    float sum = 0.0, others = 0.0;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float2 last = unpackHalf2(words[s].w);
+        if (last.y > 0.0) sum += 0.25 * last.y;
+        else others += 0.25 * unpackHalf2(words[s].y).y * lightLuminance(float3(unpackHalf2(words[s].z), last.x));
+    }
+    return sum > 0.0 ? sum + others : 0.0;
+}

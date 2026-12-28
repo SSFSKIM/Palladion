@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include "../src/halve_lanes.h"
 #include "palladion/ir/schema.h"
 #include "palladion/render/pictures/pictures.h"
 
@@ -110,6 +111,44 @@ TEST(Pictures, ATexelAcrossAnEdgeCountsByItsShare) {
     EXPECT_NEAR(of_light[of_light.size() - 4], encoded(sum / (w * h)), 0.6) << w << " x " << h;
     EXPECT_NEAR(of_numbers[of_numbers.size() - 4], straight / (w * h), 0.6) << w << " x " << h;
   }
+}
+
+TEST(Pictures, EveryProcessorHalvesAlike) {
+  namespace lanes = render::pictures::lanes;
+  std::uint32_t seed = 1;
+  const auto next = [&] { return std::uint8_t((seed = seed * 1664525u + 1013904223u) >> 24); };
+  for (const bool opaque : {true, false})
+    for (const bool of_light : {true, false})
+      for (std::size_t n = 1; n < 12; ++n) {
+        Bytes px(n * 2 * 4 * 2);
+        for (std::size_t i = 0; i < px.size(); ++i) px[i] = i % 4 < 3 ? next() : opaque ? 255 : i / 8 % 3 ? next() : 0;
+        const std::uint8_t *a = px.data(), *b = a + n * 8;
+        std::vector<float> made(n * 4), same(n * 4), once(n / 2 * 4 + 4), twice(once);
+        Bytes bytes(n * 4), others(n * 4), small(once.size()), smaller(small);
+        const lanes::Halve& base = *lanes::halve_named("base");
+        base.first(a, b, n, of_light, made.data(), bytes.data());
+        base.next(made.data(), made.data(), n / 2, of_light, once.data(), small.data());
+        for (std::size_t x = 0; x < n; ++x) {
+          const std::uint8_t* t[4] = {a + 8 * x, a + 8 * x + 4, b + 8 * x, b + 8 * x + 4};
+          double alpha = 0;
+          for (const auto* p : t) alpha += p[3] / 4.;
+          EXPECT_NEAR(bytes[4 * x + 3], alpha, .501);
+          for (std::size_t k = 0; k < 3; ++k) {
+            double sum = 0;
+            for (const auto* p : t) sum += of_light ? light(p[k]) * (alpha > 0 ? p[3] / alpha : 1) / 4 : p[k] / 4.;
+            EXPECT_NEAR(bytes[4 * x + k], of_light ? encoded(sum) : sum, .53) << n << " " << x;
+          }
+        }
+        for (const char* name : {"avx2", "avx512"})
+          if (const lanes::Halve* wide = lanes::halve_named(name)) {
+            wide->first(a, b, n, of_light, same.data(), others.data());
+            wide->next(made.data(), made.data(), n / 2, of_light, twice.data(), smaller.data());
+            EXPECT_EQ(others, bytes) << name << " " << n;
+            EXPECT_EQ(same, made) << name << " " << n;
+            EXPECT_EQ(smaller, small) << name << " " << n;
+            EXPECT_EQ(twice, once) << name << " " << n;
+          }
+      }
 }
 
 TEST(Pictures, TheStoreIsToldWhatItLoads) {
