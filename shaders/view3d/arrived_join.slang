@@ -32,10 +32,16 @@ struct ArrivedCells {
 };
 
 // At what sum of how far apart they are, against what is near, and how differently they face one says nothing of another; and how many
-// cells to each side are asked.
+// cells to each side are asked. The join goes on in passes that ask cells further and further apart (kJoinStrides), each what the pass before
+// has made: so an open wall, whose light hardly changes, has its rays from all over it, and a corner behind a chair its own. How far a
+// place reaches says `close` alone, and that is of this frame's rays: what comes near makes it less at once.
 static const float kArrivedApart = .4;
 static const int kArrivedAsks = 2;
-Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel) {
+static const uint kJoins = 3u;  // gather.cpp's
+static const int kJoinStrides[kJoins] = { 1, 3, 9 };
+static const float kFarApart = .25;  // kArrivedApart of the passes after the first: their places lie to one side at a wall's end
+static const float kStepsOut = 6.0;  // so many times more than along it a step out of the plane tells: a board before a wall, a seat over a floor
+Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel, uint pass = 0u) {
     const Arrived mine = of.one(at, pixel);
     if (pixel == 0u) return mine;
     const int2 wide = int2(of.wide()), p = of.pixelIn(at, pixel);
@@ -45,18 +51,19 @@ Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel) {
     const float4 lobe = float4(mul(mine.lobe.xyz, axes), mine.lobe.w);
     Arrived o = mine;
     float close = 0.0, some = 0.0, sum = 1.0, shines = mine.lobe.w >= 0.0 ? 1.0 : 0.0;
+    const int stride = kJoinStrides[pass];
     // How close things are is what a few rays know least: one that has met none near would take what it is told for its own.
-    for (int y = -kArrivedAsks; y <= kArrivedAsks; ++y)
+    if (pass == 0u) for (int y = -kArrivedAsks; y <= kArrivedAsks; ++y)
         for (int x = -kArrivedAsks; x <= kArrivedAsks; ++x) {
             const int2 q = int2(at) + int2(x, y);
             if (any(q < 0) || any(q >= wide)) continue;
             uint* w = of.wordsOf(uint2(q));
             if (arrivedPixel(w[3]) != 0u) close += unpackHalf2(w[2]).x, some += 1.0;
         }
-    o.close = close / some;
+    if (pass == 0u) o.close = max(close / some, mine.close);
     for (int y = -kArrivedAsks; y <= kArrivedAsks; ++y)
         for (int x = -kArrivedAsks; x <= kArrivedAsks; ++x) {
-            const int2 q = int2(at) + int2(x, y);
+            const int2 q = int2(at) + int2(x, y) * stride;
             if (all(int2(x, y) == 0) || any(q < 0) || any(q >= wide)) continue;
             uint which;
             Arrived a = of.one(uint2(q), which);
@@ -64,7 +71,8 @@ Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel) {
             const int2 there = of.pixelIn(uint2(q), which);
             const Surface other = of.surface(there);
             a.close = max(a.close, o.close);
-            const float by = standsFor(a, surfacePoint(of.camera, there, other) - here, f.normal, other.normal, kArrivedApart);
+            const float3 apart = surfacePoint(of.camera, there, other) - here;
+            const float far = standsFor(a, apart + f.normal * (dot(apart, f.normal) * kStepsOut), f.normal, other.normal, pass == 0u ? kArrivedApart : kFarApart), by = far * far;
             if (by <= 0.0) continue;
             sum += by, o.matte += by * matteAt(a, other.normal, f.normal);
             if (mine.lobe.w >= 0.0 && a.lobe.w >= 0.0) shines += by, o.gloss += by * glossAt(a, other.normal, lobe);

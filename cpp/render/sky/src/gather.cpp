@@ -34,6 +34,7 @@ constexpr U Places = sends::kOwnPorts;  // of kArrivedSeen
 constexpr U Known = sends::kOwnPorts;   // of kGather: engine.arrived_kept's, what is known already and which places are left. None: all are asked.
 enum Slot : U { StepRecord, Records, Addresses, Values, Table, Meshes, Found, Own, Report };
 constexpr U kBands = 4;  // gather.slang's
+constexpr U kJoins = 3;  // arrived_join.slang's; odd, so that the last one writes what the node gives
 constexpr U kEntries = 5;
 constexpr A kOwnBytes = 16;
 struct Push {  // mirror.slang's
@@ -97,9 +98,10 @@ Fragment plan(const NodeShape& n, bool joins) {
     p.uses.push_back({joins ? SlotRef::own(Found) : SlotRef::output(), name == kNames[0] ? Write : ReadWrite, cs});
     f.passes.push_back(std::move(p));
   }
-  if (joins) {
-    PassTemplate p = pass("arrived.join");
-    p.uses.push_back({SlotRef::own(Found), Read, cs}), p.uses.push_back({SlotRef::output(), Write, cs});
+  constexpr const char* kJoinNames[kJoins] = {"arrived.join", "arrived.join2", "arrived.join3"};
+  for (U k = 0; joins && k < kJoins; ++k) {
+    PassTemplate p = pass(kJoinNames[k]);
+    p.uses.push_back({SlotRef::own(Found), k & 1 ? ReadWrite : Read, cs}), p.uses.push_back({SlotRef::output(), k ? ReadWrite : Write, cs});
     f.passes.push_back(std::move(p));
   }
   return f;
@@ -149,10 +151,10 @@ void record(RecordContext& c, bool joins) {
   if (!e) return;
   const sends::Reads of{c, *e};
   const TableRow row = sends::put_table(of, sends::table(of));
-  const bool goes = goes_on(n), join = !seen && pass == (goes ? 2 : 1 + kBands);
+  const bool goes = goes_on(n), join = !seen && pass >= (goes ? 2 : 1 + kBands);
   const auto known = [&](U part) { return goes ? of.address(SlotRef::input(Known, 0, part)) : A(0); };
   const A found = of.address(seen ? SlotRef::input(Places) : joins || goes ? SlotRef::own(Found) : SlotRef::output());
-  const Push p{of.address(SlotRef::own(Values)), of.address(SlotRef::own(Addresses)), seen ? of.address(SlotRef::own(Own)) : 0, found, seen || join ? of.address(SlotRef::output()) : 0, row.address, known(kept::ArrivedKeptPlaces), 0, known(kept::ArrivedKeptAsked), seen ? 0 : join ? A(!joins) : pass - 1};
+  const Push p{of.address(SlotRef::own(Values)), of.address(SlotRef::own(Addresses)), seen ? of.address(SlotRef::own(Own)) : 0, found, seen || join ? of.address(SlotRef::output()) : 0, row.address, known(kept::ArrivedKeptPlaces), 0, known(kept::ArrivedKeptAsked), seen ? 0 : join ? goes ? A(!joins) : A(pass - 1 - kBands) : pass - 1};
   gpu::Pipeline* pipeline = pipelines[1 + (glass ? kEntries : 0) + (seen ? 2 : goes ? join ? 4 : 3 : join ? 1 : 0)];
   const U cell = seen ? 1 : gather_cell(c.height), across = cells(cells(c.width, cell), 8), down = cells(cells(c.height, cell), 8);
   if (goes && !join) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[of.find(SlotRef::input(Known, 0, kept::ArrivedKeptAsked))][0], 4 * kept::kArrivedOne);

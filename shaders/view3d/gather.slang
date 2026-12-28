@@ -43,10 +43,13 @@ Asker askerOf(uint2 p, Surface f) {
     return o;
 }
 
+// One leg of a chair hardly moves the mean of what is close, and its shade would be smeared: a place reaches no further than so much of
+// kArrivedApart times how far off the nearest thing is that it has met.
+static const float kNearestTells = .2;
 // What a place's rays have brought, in sums, so that they may be asked in several goes.
 struct Brought {
     float3 matte, gloss, way[kArrivedWays];
-    float ways, mirrors, close, all[kArrivedWays];  // what each of these is to be divided by; and `close` over `ways`: one over how far off things stand
+    float ways, mirrors, close, near, all[kArrivedWays];  // what each of these is to be divided by; and `close` over `ways`: one over how far off things stand
 };
 Brought noneBrought() { return (Brought)0; }
 // `count` more rays of the `total` that a place will have. `first`: the number of the first of these in a row in which 2^k of them from
@@ -79,6 +82,7 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
         const float part = sqrt(by / (3.14159265 * float(total)));
         const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * h.through;
         o.matte += light * (cosine * by), o.ways += cosine * by, o.close += cosine * by / clamp(h.far, 1e-4, 1e9);
+        o.near = max(o.near, 1.0 / clamp(h.far, 1e-4, 1e9));
         const uint k = arrivedCell(mul(v.axes, to));
         o.way[k] += light * by, o.all[k] += by;
         if (v.lobed <= 0.0) continue;
@@ -88,7 +92,7 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
 }
 Arrived arrivedOf(Brought b, Asker v) {
     Arrived o;
-    o.matte = b.matte / max(b.ways, 1e-9), o.close = b.close / max(b.ways, 1e-9);
+    o.matte = b.matte / max(b.ways, 1e-9), o.close = max(b.close / max(b.ways, 1e-9), kNearestTells * b.near);
     const Along lobe = alongLobe(float3(0, 0, 1), mul(v.axes, v.s.toEye), v.s.width);
     o.gloss = b.mirrors > 0.0 ? b.gloss / b.mirrors : o.matte, o.lobe = b.mirrors > 0.0 ? float4(lobe.way, lobe.sharp) : float4(0, 0, 1, -1);
     for (uint k = 0u; k < kArrivedWays; ++k) o.way[k] = b.all[k] > 0.0 ? b.way[k] / b.all[k] : o.matte;
@@ -155,9 +159,12 @@ void csGatherAsked(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 void csJoin(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= places())) return;
     uint pixel;
-    const Arrived a = joinedAt(found(false), id.xy, pixel);
-    if (pixel != 0u) keepAt((uint*)g.more, id.xy, a, pixel);
-    else wordsOf((uint*)g.more, id.xy)[3] = 0u;
+    ArrivedCells of = found(false);
+    if ((g.pass & 1u) != 0u) of.found = (uint*)g.more;  // each pass reads what the one before it wrote
+    uint* to = (g.pass & 1u) != 0u ? (uint*)g.rays : (uint*)g.more;
+    const Arrived a = joinedAt(of, id.xy, pixel, uint(g.pass));
+    if (pixel != 0u) keepAt(to, id.xy, a, pixel);
+    else wordsOf(to, id.xy)[3] = 0u;
 }
 // `pass`: 1: what was asked is left as it was found.
 [shader("compute")]
