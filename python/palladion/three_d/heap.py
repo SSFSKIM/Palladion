@@ -45,8 +45,8 @@ KINDS = {
     "snow": _stuff(300, "#f4f7fb", _Look(grain=.0008, speckled=.06, stained=.03, rough=.75, uneven=.2, glint=.1), friction=.5, cohesion=450, pull=220, cap=2200, hard=8, brittle=10, lump=.05, rough=.4, clings=.1),
     "packed snow": _stuff(450, "#eef3f9", _Look(grain=.0008, speckled=.06, stained=.04, rough=.7, uneven=.25, glint=.1), friction=.6, cohesion=15000, pull=8000, cap=80000, hard=8, brittle=12, lump=.04, rough=.4, clings=.05),
     "powder snow": _stuff(110, "#f6f9fd", _Look(grain=.0006, speckled=.05, stained=.03, rough=.8, uneven=.15, glint=.1), friction=.45, cohesion=40, pull=20, cap=350, hard=7, brittle=15, lump=.04, rough=.35),
-    "mud": _stuff(1700, "#4a3524", _Look(grain=.001, speckled=.25, stained=.3, rough=.3, uneven=.25), thick=4, friction=.03, cohesion=70, pull=30, rough=.3, clings=1),
-    "clay": _stuff(1800, "#a5684a", _Look(grain=.0005, speckled=.12, stained=.15, rough=.55, uneven=.2), thick=30, friction=.05, cohesion=2500, pull=1500, rough=.5, clings=.5),
+    "mud": _stuff(1700, "#4a3524", _Look(grain=.001, speckled=.25, stained=.3, rough=.3, uneven=.25), thick=4, friction=.03, cohesion=70, pull=30, rough=1, clings=30),
+    "clay": _stuff(1800, "#a5684a", _Look(grain=.0005, speckled=.12, stained=.15, rough=.55, uneven=.2), thick=30, friction=.05, cohesion=2500, pull=1500, rough=.9, clings=3),
 }
 
 
