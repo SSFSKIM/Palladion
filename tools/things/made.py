@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 import palladion as P
+from glbs import rests, seated
 
 
 GLOSS = {"polished": .09, "wet": .2, "satin": .42, "waxy": .3, "dull": .62}  # an author's word, a roughness
@@ -46,10 +47,9 @@ def pixels(path):
 def eye(points, at, out, broad, colour, height=1.0, pupil=.45, iris=.9, slit=1.0):
     """An eye set into a form: the form's own lump goes in behind it, and a ball of its own looks `out`, .28 of it before the lids. For a face of any kind.
     `broad`: how wide it is seen between the lids; `iris`: its share of the ball, .67 a person's; `pupil`: its share of the iris; `slit`: how wide it is over its height, .25 a cat's or a gecko's. The form's points anew, and the ball."""
-    at, out, r = np.array(at), np.array(out), .56 * broad
-    near = np.clip(1.6 - np.linalg.norm(points - at, axis=1) / (.5 * broad), 0, 1)
+    points, middle, r = seated(points, at, out, broad)
     look = P.ShaderMaterial("made.slang", "Eye", iris=tuple(float(v) ** 2.2 for v in colour), ahead=tuple(float(v) for v in out), pupil=pupil, broad=iris, slit=slit)
-    return points - near[:, None] * out * .75 * r, P.Sphere(radius=r * height, material=look).move_to((at - .62 * r * out) * height)
+    return points, P.Sphere(radius=r * height, material=look).move_to(middle * height)
 
 
 def steeper(n, much):
@@ -81,7 +81,6 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     form = dict(d if c is None else c)  # the form under a coat is calmer
     form["normals"] = np.where(np.linalg.norm(form["normals"], axis=1, keepdims=True) > .5, form["normals"], (0, 0, 1.0))
     if words.get("kind") != "animal" and c is None:  # it lies as it would come to rest
-        from glbs import rests
         turn = rests(form["points"][np.unique(d["faces"])])
         form["points"], form["normals"] = form["points"] @ turn.T, form["normals"] @ turn.T
     places, balls = form["points"], []

@@ -1,0 +1,83 @@
+# What the library takes from here (`library.py` writes each as its files). An animal stands with every leg and its tail to be seen, so that it can be given bones and walk.
+[rabbit]
+height = 0.24
+says = "a wild brown rabbit"
+is = "a wild brown rabbit standing on all four feet, seen in three-quarter view, its back low and long, its four feet apart and each to be seen, its head level, both ears upright on its head, a short tail, mouth closed"
+kind = "animal"
+mesh = "bought/rabbit.glb"
+picture = "bought/rabbit.png"
+iris = "#2a1a10"
+gloss = "satin"
+made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
+
+[brown-bear]
+height = 1.1
+says = "a brown bear"
+is = "an adult brown bear standing on all four legs, seen in three-quarter view so that its long body, its four legs apart and its small tail are all to be seen, its head level, mouth closed"
+kind = "animal"
+mesh = "bought/brown-bear.glb"
+picture = "bought/brown-bear.png"
+iris = "#5a3417"
+gloss = "satin"
+made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
+
+[horse]
+height = 2.1
+says = "a chestnut horse with a dark mane"
+is = "a chestnut horse with a dark mane and a long dark tail, standing still, seen in three-quarter view, its two front legs side by side and apart, its two hind legs apart, all four hooves to be seen, its head raised, ears forward, mouth closed, without saddle or bridle"
+kind = "animal"
+mesh = "bought/horse.glb"
+picture = "bought/horse.png"
+iris = "#3a2010"
+gloss = "satin"
+made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
+
+[dog]
+height = 0.75
+says = "a short-haired tan dog with a white chest"
+is = "a short-haired tan dog with a white chest and hanging ears, standing on all four legs, its legs a little apart and each to be seen, its tail raised behind it, its head raised, mouth closed, without a collar"
+kind = "animal"
+mesh = "bought/dog.glb"
+picture = "bought/dog.png"
+iris = "#6b4020"
+gloss = "satin"
+made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
+
+[dove]
+height = 0.45
+says = "a white dove in flight"
+is = "a white dove in flight, both wings spread wide and level to its sides, its tail fanned, its feet drawn in, its head looking ahead"
+kind = "animal"
+mesh = "bought/dove.glb"
+picture = "bought/dove.png"
+iris = "#8a3a18"
+gloss = "satin"
+made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
+
+[boulder]
+height = 0.9
+says = "a granite boulder with lichen"
+is = "a single weathered granite boulder with grey and rust-coloured lichen, broad and flat below"
+
+[strawberry]
+height = 0.032
+says = "a ripe strawberry with its leaves"
+is = "a ripe red strawberry with its green leaves, lying on its side"
+gloss = "wet"
+
+[kohlrabi]
+height = 0.11
+says = "a pale green kohlrabi with a purple collar, cut stalks and a waxy skin"
+
+[pyrite]
+from = "pyrite-built"
+height = 0.03
+turn = 45
+says = "a cube of pyrite, brass-coloured metal with fine lines and pits"
+made_by = "built as a cube with rounded edges; painted by FLUX.2-klein-4B (Apache-2.0)"
+
+[gecko]
+from = "gecko-bought"
+height = 0.07
+says = "a speckled orange and grey gecko with golden eyes, standing on four spread feet"
+made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-27, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"

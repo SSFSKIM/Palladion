@@ -134,6 +134,13 @@ def swept(P, F, most=.02, wide=.25):
     return Q + (P - Q) * stays[:, None]
 
 
+def seated(points, at, out, broad):
+    """Room for an eye: the form's own lump goes in behind it. The form's points anew, and the ball's middle and radius, .28 of which stands before the lids."""
+    at, out, r = np.array(at), np.array(out), .56 * broad
+    near = np.clip(1.6 - np.linalg.norm(points - at, axis=1) / (.5 * broad), 0, 1)
+    return points - near[:, None] * out * .75 * r, at - .62 * r * out, r
+
+
 def openness(P, F, views=96, size=1024):
     """How much of the sky each triangle sees, 0 to 1: from how many of the sides that it faces it is drawn."""
     from onto import shown
