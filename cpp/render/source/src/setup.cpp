@@ -99,6 +99,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   rows::register_kind(r);
   shapes::register_kind(r), shapes::register_shapes(r);
   view3d::register_copies_kind(r), view3d::register_copies(r);
+  view3d::register_rungs_kind(r), view3d::register_rungs(r);
   view3d::register_lines_kind(r), view3d::register_lines(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);

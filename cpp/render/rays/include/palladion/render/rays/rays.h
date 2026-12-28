@@ -127,8 +127,10 @@ struct CopiesOf {
   std::uint32_t work;             // of Casters::works
   std::uint32_t forms;            // of a mesh with several forms, where in the frame's table (shapes/form.h) its rows' begin
   std::uint32_t apart;            // the structures from one form's to the next one's; 0: it has one
+  std::uint32_t coarser;          // where its words may say that a copy is coarser than its mesh, the structure of the first such one; else 0
+  std::uint32_t pad;
 };
-static_assert(sizeof(CopiesOf) == 136);
+static_assert(sizeof(CopiesOf) == 144);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
@@ -158,6 +160,7 @@ struct Casters {
     std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has either
     bool mesh = true;             // else one of those two, by which list is not empty
     bool opaque = true;
+    std::uint8_t rung = 0;        // of a mesh: all of it, or which of its coarser lists (shapes/coarser.h), from 1 on
     std::uint32_t structures = 1;  // of a mesh with several forms, form after form
     std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
     std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
@@ -237,6 +240,7 @@ struct Scenes {
 struct FrameData final {
   struct Mesh : view3d::PackedMesh {
     std::uint32_t place = 0;  // in `residents`
+    std::uint32_t first = 0;  // of its indices, where a coarser list of them begins
   };
   /// `mesh` gives a mesh draw's by the draw's index (view3d::FrameData::mesh).
   FrameData(std::vector<std::shared_ptr<const Casters>>, std::shared_ptr<const loop::ResidentSet> residents,

@@ -492,6 +492,7 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
     }
   }
   std::ranges::sort(out->params, {}, &Copied::Param::word);
+  if (const auto& p = prep(i); p.geometry.kind == eval::NodeGeometry::Kind::Mesh && p.mesh && p.mesh->indices()) out->triangles = p.mesh->indices()->size() / 3;
   return out;
 }
 

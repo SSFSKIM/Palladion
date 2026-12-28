@@ -724,6 +724,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
+  // Copies that are small on its picture may be drawn coarser than their mesh; not where all the light is followed, for a picture to judge others by.
+  const auto for_picture = [&](std::shared_ptr<const scene::FrameDescription> d) {
+    static const char* const off = std::getenv("PALLADION_COARSER_COPIES");
+    if (roots_.samples || !d->scene3 || !registry_->kind(shapes::kRungKind) || (off && std::string_view(off) == "0")) return d;
+    auto out = std::make_shared<scene::FrameDescription>(*d);
+    out->picture_height = preset_->table.settings->output_height;
+    return scene::has_coarser(*out) ? std::shared_ptr<const scene::FrameDescription>(std::move(out)) : d;
+  };
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   const OnSurfaces on{resources, *spreads_, [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; }};
   std::vector<std::shared_ptr<loop::Described>> views;
@@ -731,7 +739,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   try {
     PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height, on);
     maps = placed.maps;
-    description = placed.frame;
+    description = for_picture(placed.frame);
     if (!placed.shown.empty() && roots_.ids) return refuse("a frame that shows views has no entity ids");
     beside *= std::uint32_t(1 + placed.shown.size());
     key_views_->beside(beside), draw_sets_->beside(beside);
@@ -994,6 +1002,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       auto again = describe(said, over);
       if (!again || said.has_errors()) break;
       again = place_views(drawn_as(std::move(again)).description, settings.output_width, settings.output_height, on).frame;
+      again = for_picture(std::move(again));
       if (again->digest == description->digest) break;
       description = std::move(again);
     }

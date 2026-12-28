@@ -37,6 +37,7 @@ struct CopiesOf {
     uint index, what;            // a placed one's last two words
     uint work;
     uint forms, apart;           // where in the push's its rows' begin; and the structures from form to form, 0: there is one
+    uint coarser, pad;           // the structure of the mesh's first coarser list, 0: every copy has all of its triangles
 };
 struct CopiesPush {
     CopiesOf* of;
@@ -90,8 +91,8 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     uint at = 0;
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
     const CopiesOf of = gCopies.of[at];
-    const uint form = of.apart == 0u ? 0u : gCopies.forms[of.forms + row] & 0x0FFFFFFFu;
-    const uint64_t structure = gCopies.structures[(of.what & 0xFFFFFFu) + form * of.apart];
+    const uint said = (of.apart | of.coarser) == 0u ? 0u : gCopies.forms[of.forms + row];
+    const uint64_t structure = gCopies.structures[said >> 28 != 0u && of.coarser != 0u ? of.coarser + (said >> 28) - 1u : (of.what & 0xFFFFFFu) + (said & 0x0FFFFFFFu) * of.apart];
     if (shown == of.child) {
         Matrix m;
         for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);

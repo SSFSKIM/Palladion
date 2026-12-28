@@ -8,6 +8,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/coarser.h"
 #include "palladion/render/view3d/copies.h"
 
 namespace palladion::render::rays::met {
@@ -19,6 +20,7 @@ using U = std::uint32_t;
 struct OwnLook {
   U first = 0, rows = 1, work = ~0u, own[4] = {~0u, ~0u, ~0u, ~0u};
   U form_words = 0, forms = 0, table = 0;
+  U lists[shapes::kRungs] = {};  // where among its mesh's indices each coarser list begins; 0: its copies all have all of its triangles
 };
 
 std::vector<std::shared_ptr<const eval::RowWork>> looks_of(const scene::Scene3& s) {
@@ -73,6 +75,7 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
       }
       own.form_words = copied.draw.form_words;
       own.forms = U(copied.forms_from), own.table = U(works.size());
+      for (std::size_t k = 0; copied.worded && k < shapes::kRungs; ++k) own.lists[k] = copied.draw.rungs[k][0];
       put(own);
     }
   }
@@ -80,10 +83,10 @@ std::vector<U> things(const void* frame, const view3d::FrameData& view, const Ca
   return out;
 }
 
-std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::Scene3& s) {
+std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::FrameDescription& d) {
   std::vector<graph::Input> out;
-  for (const auto& w : looks_of(s)) out.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
-  for (const graph::Input& i : graph::forms_table(b, s)) out.push_back(i);
+  for (const auto& w : looks_of(*d.scene3)) out.push_back(graph::Input::of(b.add(rows::kKind, {graph::Value::of(w->hash)})));
+  for (const graph::Input& i : graph::copy_words(b, d)) out.push_back(i);
   return out;
 }
 

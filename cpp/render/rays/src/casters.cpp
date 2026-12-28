@@ -243,7 +243,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
   const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
-  const std::vector<shapes::FormWords> table = shapes::forms_table(*d->scene3);
+  const std::vector<shapes::FormWords> table = shapes::copy_words(*d);
+  const bool coarser = scene::has_coarser(*d);
+  std::unordered_map<ir::Hash, std::uint32_t, HashOfHash> rungs;  // of a mesh, the structure of its first coarser list
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -315,6 +317,17 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       name();
       const shapes::FormWords* const forms = shapes::words_of(table, i);
       out->formed = out->formed || forms;
+      std::uint32_t first_rung = 0;
+      if (coarser && scene::coarsens(draw)) {
+        const auto [it, fresh] = rungs.emplace(draw.mesh, std::uint32_t(out->structures.size()));
+        first_rung = it->second;
+        for (std::uint32_t k = 1; fresh && k <= shapes::kRungs; ++k) {
+          scene::Encoder e("palladion.rays.rung.v1");
+          e.hash(draw.mesh).u32(k);
+          out->structures.push_back({std::uint32_t(out->parts.size()), 0});
+          out->parts.push_back({.draw = i, .meshes = e.done(), .mesh = true, .opaque = true, .rung = std::uint8_t(k)});
+        }
+      }
       const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
       if (work == out->works.size()) out->works.push_back(c.places);
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
@@ -329,7 +342,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
         p.rows = l.rows, p.child = c.child, p.work = work;
-        p.index = i | mask << 24, p.forms = forms ? std::uint32_t(forms->first) : 0, p.apart = forms ? std::uint32_t(at.size()) : 0;
+        p.index = i | mask << 24, p.forms = forms ? std::uint32_t(forms->first) : 0, p.apart = forms && forms->forms ? std::uint32_t(at.size()) : 0, p.coarser = first_rung;
         p.what = (first + (mesh ? 0 : std::uint32_t(std::ranges::find(at, now[3]) - at.begin()))) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
       }
@@ -515,7 +528,7 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
   }
   std::vector<Input> rows;
   for (const auto& w : c.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows), c.formed ? forms_table(b, *c.description->scene3) : std::vector<Input>{}});
+  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows), c.formed ? copy_words(b, *c.description) : std::vector<Input>{}});
 }
 
 Scenes Scenes::of(const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t steps, Casters::Choice choice) {
@@ -551,6 +564,11 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
       if (!p.mesh) continue;
       auto& of = meshes_[p.meshes];
       for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
+      if (p.rung) {
+        const shapes::Rung& r = of[0].rungs[p.rung - 1u];
+        if (r.count) of[0].first = r.first, of[0].index_count = r.count;
+        else of[0].index_count = 3;  // no copy is drawn so, but it has a place among the structures
+      }
     }
   }
   for (std::uint32_t p = 0; !posed_.empty() && residents && p < residents->size(); ++p)

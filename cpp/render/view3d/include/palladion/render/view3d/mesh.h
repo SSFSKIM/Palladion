@@ -1,15 +1,18 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/regions.h"
+#include "palladion/render/shapes/coarser.h"
 #include "palladion/render/view3d/resources.h"
 
 namespace palladion::render::view3d {
 
-// What the range of a packed mesh holds: its vertices, then its indices from `index_offset` on, then what images on it lie
+// What the range of a packed mesh holds: its vertices, then its indices from `index_offset` on, and after them those of its coarser
+// versions where it was asked for with them, then what images on it lie
 // by, its colours and its numbers, for each of its vertices.
 struct PackedMesh {
   struct Skin {
@@ -23,6 +26,7 @@ struct PackedMesh {
   std::uint32_t index_count;
   regions::Box bounds;
   Skin skin;
+  std::array<shapes::Rung, shapes::kRungs> rungs{};  // corners from the mesh's own first one on; none where it was asked for without
 };
 PackedMesh packed_mesh(const loop::ResidentLayout&);
 
@@ -30,6 +34,8 @@ PackedMesh packed_mesh(const loop::ResidentLayout&);
 // owns what it reads. A resource that is no mesh is refused by its name: here when it is first named, by
 // std::runtime_error.
 loop::ResidentRequest mesh_request(std::vector<ir::Hash>, const ResourceFn& resources);
+/// The same with their coarser versions (shapes/coarser.h).
+loop::ResidentRequest rung_request(std::vector<ir::Hash>, const ResourceFn& resources);
 /// The meshes, and after them what else the frame reads (`also`): a frame reads one set.
 std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, std::vector<ir::Hash>, const ResourceFn& resources,
                                                          std::vector<loop::ResidentRequest> also = {});

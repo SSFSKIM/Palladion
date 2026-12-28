@@ -29,11 +29,12 @@ struct Draw {
     uint firstUnit, units, kind;
     uint firstStep;   // its first Step
     Chunk chunk;      // the first one's, with all its triangles
-    uint chunks;      // each copy's
+    uint chunks;      // each copy's, at most
     uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
     uint params, paramCount;  // what its shader is called with by the row, among the Params
     uint formWords;   // from a form's points to the next one's; 0: there is one form
     uint bends;       // bit 2 of its places' words
+    uint2 rungs[3];   // of its mesh's coarser lists, which `forms` says in a row's upper four bits: where among its indices, and how many triangles
     Look look;
 };
 struct Step {
@@ -138,11 +139,19 @@ bool seen(Step s, float4 r[3], float2 size, float2 reach) {
     return false;
 }
 
-groupshared uint gRows[2];
+// How many triangles a row's copy is drawn with, and where among the mesh's indices they begin.
+uint2 listOf(Draw d, uint row) {
+    const uint rung = d.forms != nullptr ? d.forms[row] >> 28 : 0u;
+    return rung != 0u ? d.rungs[rung - 1u] : uint2(d.chunk.indices, d.chunk.triangles);
+}
+uint chunksOf(uint2 list, uint bits) { return (list.y + (1u << bits) - 1u) >> bits; }
+
+groupshared uint gRows[2], gChunks;
 [numthreads(64, 1, 1)]
 void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint unit = gPush.base + group.y * kFold + group.x;
     if (thread.x < 2) gRows[thread.x] = 0;
+    if (thread.x == 0) gChunks = 0;
     GroupMemoryBarrierWithGroupSync();
     if (unit < gPush.end) {
         const Head head = *gPush.head;
@@ -157,13 +166,16 @@ void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             if (d.boxes != nullptr) boxOf(d, row, at);
             shown = seen(at, r, float2(head.size), head.reach);
         }
-        if (shown && looked(d, row)) InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
+        if (shown && looked(d, row)) {
+            InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
+            InterlockedAdd(gChunks, chunksOf(listOf(d, row), head.bits));
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     if (thread.x != 0 || unit >= gPush.end) return;
     const uint copies = countbits(gRows[0]) + countbits(gRows[1]);
     gPush.scratch[2 * unit] = gRows[0], gPush.scratch[2 * unit + 1] = gRows[1];
-    sums()[2 * unit] = copies, sums()[2 * unit + 1] = copies * drawOfUnit(unit).chunks;
+    sums()[2 * unit] = copies, sums()[2 * unit + 1] = gChunks;
 }
 
 groupshared uint2 gCounts[kBlock];
@@ -203,13 +215,24 @@ void copiesBefore(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     before()[2 * unit] = all.x, before()[2 * unit + 1] = all.y;
 }
 
+groupshared uint gChunksOf[64];
 [numthreads(64, 1, 1)]
 void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint unit = gPush.base + group.y * kFold + group.x;
-    if (unit >= gPush.end) return;
-    const uint2 rows = uint2(gPush.scratch[2 * unit], gPush.scratch[2 * unit + 1]);
     const uint bit = thread.x % 32, word = thread.x / 32;
-    if ((rows[word] >> bit & 1u) == 0) return;
+    uint2 rows = 0;
+    if (unit < gPush.end) rows = uint2(gPush.scratch[2 * unit], gPush.scratch[2 * unit + 1]);
+    const bool shows = (rows[word] >> bit & 1u) != 0;
+    uint2 list = 0;
+    if (shows) {
+        const Draw d = drawOfUnit(unit);
+        list = listOf(d, (unit - d.firstUnit) * 64 + thread.x);
+    }
+    gChunksOf[thread.x] = chunksOf(list, gPush.head->bits);
+    GroupMemoryBarrierWithGroupSync();
+    if (!shows) return;
+    uint before64 = 0;
+    for (uint i = 0; i < thread.x; ++i) before64 += gChunksOf[i];
     const uint rank = countbits(rows[word] & ((1u << bit) - 1u)) + (word != 0 ? countbits(rows.x) : 0);
     const Head head = *gPush.head;
     const Draw d = drawOfUnit(unit);
@@ -256,13 +279,13 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);
-    const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + rank * d.chunks;
-    for (uint c = 0; c < d.chunks; ++c) {
+    const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + before64;
+    for (uint c = 0; c < gChunksOf[thread.x]; ++c) {
         Chunk k = d.chunk;
         k.place = place;
         k.points = formOf(d, row) * d.formWords;
-        k.indices += c * (3u << head.bits);
-        k.triangles = min(d.chunk.triangles - (c << head.bits), 1u << head.bits);
+        k.indices = list.x + c * (3u << head.bits);
+        k.triangles = min(list.y - (c << head.bits), 1u << head.bits);
         chunks[first + c] = k;
     }
 }

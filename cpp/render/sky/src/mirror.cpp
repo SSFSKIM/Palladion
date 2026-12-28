@@ -483,7 +483,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
       which[sheer] |= U(at + 1) << 4 * k;
     }
   const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
-  const std::vector<Input> rows = rays::met::add_looks(b, *d_->scene3);
+  const std::vector<Input> rows = rays::met::add_looks(b, *d_);
   std::vector<Input> told;
   const auto rays_of_it = [&](bool shared) {
     // Its rays are lit as the view has it where that says how much arrives. One for other frames to read is made of the scene alone:

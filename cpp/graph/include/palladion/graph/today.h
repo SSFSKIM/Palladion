@@ -183,6 +183,9 @@ NodeRef posed_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes
 NodeRef boxes_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
 /// And the one node that says which form each copy of the frame's has (engine.copy_forms); none where no thing has several.
 std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s);
+/// The one node that gives the words of all of the frame's copies that have some (render/shapes groups.h, copy_words): that one, or
+/// engine.copy_rungs, where some may be drawn coarser than their mesh.
+std::vector<Input> copy_words(GraphBuilder& b, const scene::FrameDescription& d);
 
 /// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
 /// each pixel alone and from those round it, the pixels it paints a shape with, and the texture one makes, a kind for each form it

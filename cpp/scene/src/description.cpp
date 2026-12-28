@@ -319,6 +319,13 @@ bool shape_changes(const Draw3& d) {
   return false;
 }
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
+bool coarsens(const Draw3& d) {
+  return d.kind == Draw3::Kind::Mesh && d.copied && d.copied->triangles >= kCoarserFrom && !d.translucent && !has_holes(d) && !d.inside_of;
+}
+bool has_coarser(const FrameDescription& d) {
+  return d.picture_height && d.view && d.scene3 &&
+         std::ranges::any_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->copied && std::ranges::any_of(p.run->draws, coarsens); });
+}
 bool paint_changes(const Draw3& d) {
   return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1) || std::ranges::any_of(d.marks, [](const DrawMark& m) { return m.into.size() > 1; });
 }

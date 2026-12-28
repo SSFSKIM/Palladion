@@ -188,6 +188,14 @@ std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s) {
   return {Input::of(b.add(render::shapes::kTableKind, {Value::of(render::shapes::table_hash(table))}))};
 }
 
+std::vector<Input> copy_words(GraphBuilder& b, const scene::FrameDescription& d) {
+  std::vector<Input> forms = forms_table(b, *d.scene3);
+  if (!scene::has_coarser(d)) return forms;
+  std::vector<Input> rows;
+  for (const auto& w : render::shapes::coarser_works(*d.scene3)) rows.push_back(Input::of(b.add("engine.rows", {Value::of(w->hash)})));
+  return {Input::of(b.add(render::shapes::kRungKind, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(d.picture_height)}, {std::move(rows), std::move(forms)}))};
+}
+
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   using namespace render::exprnodes;
   std::vector<Input> out;

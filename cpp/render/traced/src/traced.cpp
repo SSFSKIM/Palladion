@@ -370,7 +370,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const U all = std::max(samples, 4u) * kRows, each = units_each(width, height), steps = U(scene::scene3_steps(d));
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
-  const std::vector<Input> rows = rays::met::add_looks(b, *d.scene3);
+  const std::vector<Input> rows = rays::met::add_looks(b, d);
   std::vector<Input> before;
   for (U first = 0, k = 0; first < all && k < std::max(sums, 1u); first += each, ++k)
     before = {Input::of(b.add(kLightSum,

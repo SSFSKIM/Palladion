@@ -682,6 +682,7 @@ struct Copied {
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
+  std::uint32_t triangles = 0;  // of a mesh that keeps its points: how many it has. In no hash, which has the mesh's name
 };
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
@@ -1362,7 +1363,16 @@ struct FrameDescription {
   /// Of the views that its surfaces show, each once: set by who draws the frame, for one size of the output (render/source/views.h).
   /// Beside the sections, and in no hash.
   std::vector<ViewMap> maps;
+  /// How many pixels high its picture is, likewise set by who draws it, where copies that are small there may be drawn with fewer
+  /// triangles (has_coarser). 0: every copy has all of its mesh's. Beside the sections, and in no hash.
+  std::uint32_t picture_height = 0;
 };
+/// Whether copies of a draw may be coarser than its mesh, by lists over the mesh's own points (render/shapes/coarser.h): of a solid mesh that
+/// keeps its points, and has enough triangles for it to be worth while.
+inline constexpr std::uint32_t kCoarserFrom = 64;
+bool coarsens(const Draw3& d);
+/// Whether a frame has one, and a picture whose size says how coarse.
+bool has_coarser(const FrameDescription& d);
 /// Which of them a surface's image is. Throws std::invalid_argument where nobody has set it.
 std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);
 /// And a shader's texture (ShaderCall::Texture), by its name and whether it is taken as numbers.

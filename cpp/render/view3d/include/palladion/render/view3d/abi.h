@@ -70,9 +70,28 @@ struct CopyDraw {
   std::uint32_t params, param_count;  // among the CopyParams after the steps
   std::uint32_t form_words;  // from the points of a form to the next one's; 0: there is one
   std::uint32_t bends;       // kBends, where a form changes its shape in the shutter
+  std::uint32_t rungs[3][2];  // of its mesh's coarser lists, by a word's upper four bits: where among its indices, and how many triangles
   Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 208);
+static_assert(sizeof(CopyDraw) == 232);
+// copy_rungs.slang: a draw whose copies may be coarser than its mesh, or one whose words are only handed on (`which` null).
+struct RungDraw {
+  std::uint64_t which, matrices, forms;  // of the shutter's middle; `forms` null where its copies have one
+  std::uint32_t rows, child, first_unit, first;  // `first`: of its words
+  float space[9];     // from where its rows' matrices lead to the scene, by rows
+  float at[3];        // and that place's origin, from the eye
+  float below[9];     // from the mesh to where they begin, by rows
+  float middle[3];    // of the mesh's box there
+  float reach;        // from there to any corner of it, before the row's matrix
+  float far[3];       // of each list (shapes/coarser.h), in the mesh's units
+};
+static_assert(sizeof(RungDraw) == 152);
+struct RungPush {
+  std::uint64_t draws, out;
+  float per_metre, flat;  // how many pixels a metre is at the distance of one, at most; and at any, where the view is no perspective
+  float most;             // of a pixel that a copy may be off
+  std::uint32_t count, base, end;
+};
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];

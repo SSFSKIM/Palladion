@@ -19,8 +19,9 @@ inline constexpr char kBoxesForm[] = "form.boxes.v1";
 inline constexpr std::uint32_t kBoxBytes = 28;
 
 // And the form `copy.forms.v1`: the one place that says which form each row's copy has, one 32-bit word for each row of each copied draw
-// that has several forms (groups.h, forms_table). The form is in the lower 28 bits. The upper four are 0 and left to who says how fine
-// a copy is drawn: every reader masks them.
+// that has several forms (groups.h, forms_table). The form is in the lower 28 bits. The upper four say how coarse the copy is
+// drawn, in the picture and by rays: 0 with all of its mesh's triangles, or by which of the mesh's coarser lists (coarser.h), from 1 on. engine.copy_forms
+// leaves them 0; engine.copy_rungs (view3d rungs.h) gives the words of a frame whose picture is known, with both.
 inline constexpr char kTableForm[] = "copy.forms.v1";
 inline constexpr std::uint32_t kFormBits = 28, kFormMask = (1u << kFormBits) - 1;
 

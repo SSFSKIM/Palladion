@@ -129,7 +129,7 @@ void record(RecordContext& c) {
         for (U& own : to.own)
           if (own != UINT32_MAX) own = U(of.kept.at(own));
       }
-      if (to.form_words) to.forms = forms + sizeof(U) * d.forms_from;
+      if (d.worded) to.forms = forms + sizeof(U) * d.forms_from;
       if (pass == Test && d.boxes != UINT32_MAX) to.boxes = e->address(c.uses[3 + d.boxes][0]) + d.box * Bytes(shapes::kBoxBytes);
       to.which_stride = U(l.which_of(1) - l.which), to.matrix_stride = U(l.matrices_of(1) - l.matrices);
       std::memcpy(row.bytes.data() + i * sizeof to, &to, sizeof to);
@@ -179,7 +179,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
       for (const shapes::Member& m : g.members) posed.emplace(m.draw, std::pair(out->boxes, m));
       ++out->boxes;
     }
-  const std::vector<shapes::FormWords> table = shapes::forms_table(s);
+  const std::vector<shapes::FormWords> table = shapes::copy_words(*f.source);
   out->formed = !table.empty();
   Bytes units = 0, chunks = 0, places = 0;
   U kind = 0;
@@ -224,7 +224,15 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
       const shapes::Member& m = posed.at(c.draw).second;
       d.boxes = posed.at(c.draw).first, d.box = m.box;
       d.draw.chunk.mesh = U(f.set->meshes.size() + (list.surface(c.draw) - list.surfaces.data()));
-      if (const shapes::FormWords* words = shapes::words_of(table, c.draw)) d.draw.form_words = U(m.layout.bytes() / 4), d.forms_from = words->first;
+      if (shapes::words_of(table, c.draw)) d.draw.form_words = U(m.layout.bytes() / 4);
+    }
+    if (const shapes::FormWords* words = shapes::words_of(table, c.draw)) {
+      d.worded = true, d.forms_from = words->first;
+      if (draw.kind == scene::Draw3::Kind::Mesh)
+        for (std::size_t k = 0; k < shapes::kRungs; ++k) {
+          const shapes::Rung r = f.mesh(c.draw).rungs[k];
+          d.draw.rungs[k][0] = r.first, d.draw.rungs[k][1] = r.count / 3;
+        }
     }
     boxes.emplace_back(c.draw, draw.kind == scene::Draw3::Kind::Mesh ? f.mesh(c.draw).bounds : regions::Box{});
     out->draws.push_back(d);
@@ -253,7 +261,7 @@ NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U
   std::vector<U> runs;
   for (const auto& placed : d.scene3->runs) runs.push_back(U(placed.first));
   return b.add(kCopies, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(runs.data()), runs.size() * sizeof(U)})),
-                         Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows, boxes, graph::forms_table(b, *d.scene3)});
+                         Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows, boxes, graph::copy_words(b, d)});
 }
 
 void register_copies_kind(Registry& r) {

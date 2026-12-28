@@ -81,6 +81,7 @@ struct Residence {
   std::shared_ptr<const loop::ResidentSet> residents;
   std::size_t first_also = 0, also = 0;  // the meshes' number, where `also`'s contents begin, and how many those are
   std::vector<std::uint32_t> meshes;   // per DrawSet::meshes: its place in `residents`
+  std::vector<ir::Hash> coarser;       // of those the ones that lie there with their coarser versions, ascending
   // Where each texture of `residents` is, by how it is read (ResidentKey::layout) and its content.
   std::map<std::pair<std::string, ir::Hash>, std::uint32_t> textures;
   std::map<ir::Hash, std::uint32_t> faces;  // likewise of the meshes whose points are data over time (shapes/faces.h)
@@ -104,7 +105,7 @@ class DrawSets {
     most_ = std::max(most_, kKept * scenes);
   }
   std::shared_ptr<const Residence> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
-                                      std::vector<loop::ResidentRequest> also = {});
+                                      std::vector<loop::ResidentRequest> also = {}, std::uint32_t picture_height = 0);
   // What frames write anew though it holds still, in bytes, from which on it goes to the device. Less costs a frame less to
   // write, a few microseconds, than another set costs; and where many runs come to rest one after another, not each makes one.
   static constexpr std::uint64_t kWorthKeeping = 16 << 10;

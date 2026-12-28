@@ -5,6 +5,9 @@
 add_library(pld_shapes_layout INTERFACE)
 target_include_directories(pld_shapes_layout INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
+# Coarser versions of a mesh as lists over its own points, for copies of it: no more than geometry.
+pld_library(pld_shapes_coarser SOURCES src/coarser.cpp PUBLIC_DEPS pld_shapes_layout)
+
 pld_library(pld_shapes
   SOURCES src/faces.cpp src/node.cpp
   DEPS pld_shapes_shaders pld_eval

@@ -233,7 +233,7 @@ void record(RecordContext& c) {
         const gpu::Pin pin = data.residents->pin(c, m.place);
         gpu::TriangleData& t = triangles.emplace_back();
         t.vertices = gpu::BuildSource::pinned(pin);
-        t.indices = gpu::BuildSource::pinned(pin, m.index_offset);
+        t.indices = gpu::BuildSource::pinned(pin, m.index_offset + 4ull * m.first);
         ok = ok && pin.ok();
       }
       b.desc = &desc;

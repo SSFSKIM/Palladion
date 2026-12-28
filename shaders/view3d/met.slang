@@ -92,6 +92,7 @@ struct OwnLook {
     uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
     uint formWords;     // from one form of its mesh to the next, in words; 0: there is one
     uint forms, table;  // where in the frame's table of forms its rows' begin; and which of the products that is
+    uint lists[3];      // of its mesh's coarser lists, by a word's upper four bits, from 1 on: where among its indices; 0: there are none
 };
 #ifdef MET_ROWS
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
@@ -133,7 +134,11 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     if (id == 0u) {
         const OwnLook own = *(OwnLook*)(things + things[3u * h.draw + 1u] + 8u);
         const uint row = (h.instance - own.first) % own.rows;
-        if (own.formWords != 0u) chunk.points = own.formWords * (((uint*)MET_ROWS[own.table])[own.forms + row] & 0x0FFFFFFFu);
+        if ((own.formWords | own.lists[0]) != 0u) {
+            const uint said = ((uint*)MET_ROWS[own.table])[own.forms + row];
+            chunk.points = own.formWords * (said & 0x0FFFFFFFu);
+            if (said >> 28 != 0u) chunk.indices = own.lists[(said >> 28) - 1u];
+        }
     }
 #endif
     forgetMarks();
