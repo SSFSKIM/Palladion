@@ -360,7 +360,7 @@ public struct FieldGrid {
         const float q = 3.0 * d - 2.0 * m - n, r = m + n - 2.0 * d;
         return f == 0.0 ? a : f == 1.0 ? b : float2(a.x + f * (m + f * (q + f * r)), m + f * (2.0 * q + f * (3.0 * r)));
     }
-    static float4 across(float4 a, float4 b, float f) {
+    static float4 xCubic(float4 a, float4 b, float f) {
         return float4(hermite(a.xy, b.xy, f), hermite(a.zw, b.zw, f));
     }
     float3 patch<let D : int>(Tex2D t, float2 q, int around, bool curve, int part) {
@@ -379,10 +379,10 @@ public struct FieldGrid {
         if (curve) {
             const float x = px == 1u && b.x < a.x ? -1.0 : 1.0, y = py == 1u && b.y < a.y ? -1.0 : 1.0;
             const float4 signs = float4(1.0, x, y, x * y);
-            const float4 u = across(patchCorner(t, a, part, period, signs), patchCorner(t, int2(b.x, a.y), part, period, signs), f.x);
+            const float4 u = xCubic(patchCorner(t, a, part, period, signs), patchCorner(t, int2(b.x, a.y), part, period, signs), f.x);
             if (D == 1) r = float3(u.xy, 0.0);
             else {
-                const float4 v = across(patchCorner(t, int2(a.x, b.y), part, period, signs), patchCorner(t, b, part, period, signs), f.x);
+                const float4 v = xCubic(patchCorner(t, int2(a.x, b.y), part, period, signs), patchCorner(t, b, part, period, signs), f.x);
                 const float2 h = hermite(u.xz, v.xz, f.y);
                 r = float3(h.x, hermite(u.yw, v.yw, f.y).x, h.y);
             }

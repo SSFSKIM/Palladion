@@ -138,6 +138,8 @@ TEST(FieldLeaf, TheSamePatchAlongEveryAxis) {
       for (U x = 0; x < 6; ++x)
         a[x + y * 6 + z * 36] = b[z + x * 6 + y * 36] = double((x * y + z * z + x) % 13) + 4 * (x / 2);
   const U xyz = add({line, line, line}, a), zxy = add({line, line, line}, b);
+  const U orders = add({axis(3), axis(3), axis(2)}, {0, 0, 0, 0, 0, 0, 0, 1, 1,
+                                                     0, 0, 0, 0, 1, 2, 0, 2, 4});
   const auto built = build(s);
   ASSERT_TRUE(built);
   const auto& c = *built->container;
@@ -149,6 +151,9 @@ TEST(FieldLeaf, TheSamePatchAlongEveryAxis) {
     const Dual q[]{{x, {1, 0}}, {y, {0, 1}}, {z, {}}, {}};
     return f.value(q);
   };
+  // At (1,1,0) the six orders xyz, xzy, yxz, yzx, zxy, zyx give 1, 1, 1, 1, 3/4 and 0.
+  // Applying the last axis to the averaged pair instead fails: X of the averaged yz is 7/8, not 1/2.
+  EXPECT_DOUBLE_EQ(get(orders).field->curve(0, 0)->at(7, 4), 19. / 24);
   EXPECT_EQ(at(get(hold), 2.25).v, 1);
   EXPECT_EQ(at(get(hold), 2.25).d[0], 0);
   EXPECT_EQ(at(get(top), 2.5).v, 1.125);
