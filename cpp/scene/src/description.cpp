@@ -159,6 +159,27 @@ std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, st
   return groups.empty() ? step : with_groups(std::move(step), std::move(groups));
 }
 
+bool may_mirror(const Scene3& s, bool shaders, bool metals) {
+  // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
+  std::uint32_t things = 0;
+  s.each_draw([&](std::uint32_t, const Draw3& d) { things += d.copied ? 2 : 1; });
+  bool some = false;
+  s.each_draw([&](std::uint32_t, const Draw3& d) {
+    if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || answers_light(d)) return;
+    if (d.shader) {
+      some = shaders;
+      return;
+    }
+    const auto& m = d.material;
+    if (m.metalness == 0 && d.maps.empty() && (things == 1 || metals)) return;
+    // A map's own words, or a row's, are known on the GPU alone.
+    some = m.roughness * m.roughness < (m.metalness > 0 ? kWideMirror : kWideMirrorPlain) ||
+           std::ranges::any_of(d.maps, [](const SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
+           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
+  });
+  return some;
+}
+
 std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
                                                     const std::function<bool(std::uint32_t)>& fixed,
                                                     std::shared_ptr<const OverlayStep>* earlier) {

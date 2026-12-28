@@ -77,6 +77,29 @@ TEST(ShadowsGpu, ASunsEdgeIsAsWideAsTheSunIsSeen) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A window far away hides behind a plate's edge evenly from one of its sides to the other, by its width across the edge and by
+// its height along it.
+TEST(ShadowsGpu, AWindowsEdgeIsAsWideAsTheWindowIsSeen) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const auto& [wide, high] : {std::pair{.1f, .3f}, {.3f, .1f}}) {
+    const Box plate{{-8, 0, 1}, {8, 8, 1e-4f}};
+    const double r = std::tan(wide / 2);
+    const float tall = 24 * float(r);
+    const auto d = above({box(kFloor), box(plate)}, {window({0, 0, 1}, wide, high)}, tall);
+    w.capacities = {};
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    const Off o = off(w, [&](std::array<double, 2> at) { return .5 + std::clamp(at[0] / r, -1., 1.) / 2; }, 0, tall);
+    std::printf("[shadows] a window of %.1f by %.1f: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wide, high, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .003);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 150u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Plates of a known shape, one behind another, whole and translucent, before a slanting sun and before panels.
 TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
   PLD_SHADOWS_OPEN(dev);

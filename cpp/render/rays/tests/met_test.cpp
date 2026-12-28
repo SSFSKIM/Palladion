@@ -42,8 +42,8 @@ struct Field : table::Rows {
 };
 
 /// The words of a frame with a thing and copies of it whose own these are: the last of them, after the copies' chunk.
-std::array<U, 7> own_of(std::array<U, 5> own) {
-  std::array<U, 7> out{};
+std::array<U, 8> own_of(std::array<U, 5> own) {
+  std::array<U, 8> out{};
   Field field;
   const auto built = table::build(field);
   const ir::Container& container = *built->container;
@@ -108,12 +108,11 @@ TEST(Met, ACopyIsToldWithWhatItHasOfItsOwn) {
   const auto tinted = own_of({0, none, none, none, none});
   EXPECT_EQ(tinted[1], 3u);
   EXPECT_NE(tinted[3], none);
-  EXPECT_EQ((std::array{tinted[4], tinted[5], tinted[6]}), (std::array{none, none, none}));
-  // Its opacity is the fifth, which no ray asks for: it is written nowhere (an address sanitizer says where it would go).
-  EXPECT_EQ(own_of({0, none, none, none, 1}), tinted);
+  EXPECT_EQ((std::array{tinted[4], tinted[5], tinted[6], tinted[7]}), (std::array{none, none, none, none}));
   const auto rough = own_of({none, none, 1, none, 1});
   EXPECT_EQ((std::array{rough[3], rough[4], rough[6]}), (std::array{none, none, none}));
   EXPECT_NE(rough[5], none);
+  EXPECT_EQ(rough[7], rough[5]) << "its opacity";
 }
 
 }  // namespace

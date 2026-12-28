@@ -46,8 +46,8 @@ std::vector<std::uint8_t> moves_and_rests(int beats, std::int64_t length, double
 
 // A triangle in 3D at `x` of each frame.
 // `items`: the lengths of what its timeline plays beside that, one after another; the rest of it is one more. `camera`: the camera
-// goes there, and not the triangle.
-std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, const std::vector<std::int64_t>& items = {}, bool camera = false) {
+// goes there, and not the triangle. `lit`: under a sky that things keep off one another.
+std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, const std::vector<std::int64_t>& items = {}, bool camera = false, bool lit = false) {
   et::Package p;
   std::vector<std::uint32_t> each;
   for (std::size_t f = 0; f < x.size(); ++f) each.push_back(p.frames(1));
@@ -57,6 +57,7 @@ std::vector<std::uint8_t> placed_3d(const std::vector<double>& x, const std::vec
   if (!items.empty()) parts.push_back(p.par({p.seq({from, each.end()})}));
   p.t().root = p.seq(items.empty() ? each : parts);
   const std::uint32_t eye = p.camera(), mesh = p.mesh(0);
+  if (lit) p.light(0, S::LightKind::Sky);
   for (std::size_t f = 0; f < x.size(); ++f)
     p.tween(camera ? eye : mesh, S::PropertyId::Translation, each[f], et::constant({x[f], 0, 0}), et::constant({x[f], 0, 0}));
   ir::Diagnostics d;
@@ -291,6 +292,35 @@ TEST_F(Film, NoThreadIsLeftWithTheRest) {
     all_of(plan);
   }
   EXPECT_LT(of[slow], 24);  // a whole block, as it had at the start
+}
+
+// A frame whose light is read from key instants has them in its name, whoever makes it: one alone, a plan of all, or the plan ahead; and an
+// edit renames those whose keys it touches, and no others.
+TEST_F(Film, AFrameIsNamedByTheKeysOfItsLight) {
+  std::vector<double> x(96);
+  for (std::size_t f = 0; f < x.size(); ++f) x[f] = .01 * double(f * f);
+  const std::uint32_t a = add(placed_3d(x, {}, false, true));
+  const std::vector<ir::Hash> own = keys_of(a);
+  blur.arriving_keys = true;
+  const std::vector<ir::Hash> names = keys_of(a);
+  for (std::size_t f = 0; f < names.size(); ++f) EXPECT_NE(names[f], own[f]) << f;
+  ir::Diagnostics d;
+  eval::LooseCurves loose;
+  for (const std::int64_t f : {0, 17, 50, 95})
+    EXPECT_EQ(describe_frames(opened_scene(packages[a].file), std::span(&f, 1), blur, d, loose).value()[0].key, names[std::size_t(f)]) << f;
+
+  x[40] += 3;  // no key, and in nobody's way but between two of them
+  const std::uint32_t b = add(placed_3d(x, {}, false, true));
+  const std::vector<ir::Hash> edited = keys_of(b);
+  EXPECT_NE(names[40], edited[40]);
+  for (const std::size_t f : {0, 10, 20, 70, 95}) EXPECT_EQ(names[f], edited[f]) << f;
+
+  x[41] += 3;
+  const std::uint32_t c = add(placed_3d(x, {}, false, true));
+  PlanAhead plan(with({shot(c)}));
+  all_of(plan);
+  EXPECT_FALSE(plan.failed(d));
+  EXPECT_TRUE(std::ranges::equal(plan.keys(0), keys_of(c)));
 }
 
 // A frame that shares its light with those beside it is named by them too: by an edit of one, those that read it change their

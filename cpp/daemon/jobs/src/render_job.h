@@ -118,6 +118,9 @@ std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty wh
 render::traced::Enough all_light(const W::RenderSettings* s);
 inline constexpr std::uint32_t kMostLightSamples = 1 << 16;  // a pixel, in the mean, after which it is given out as it is
 bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
+/// Whether what near things send on is found by rays from each frame's places ("near"), and by which group of the kinds that find it
+/// ("near:GROUP", for who compares them: gather.h's qualities, or traced.h's paths). Empty: no.
+std::string near_light(const W::RenderSettings* s);
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {

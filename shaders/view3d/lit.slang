@@ -46,6 +46,7 @@ struct ArrivesAt : IArriving {
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
     float4 closed() { return whole; }
     uint stands(Lit* lit) { return uint64_t(lit->mirror.rest) != 0u && at.index == kFirstSurface ? lit->mirror.stands.Load(int3(p, 0)) : 0u; }
+    Come comes(Lit* lit) { return comeIn(lit->mirror, p, lit->camera->width, lit->camera->width * lit->camera->height, at); }
 #endif
 };
 

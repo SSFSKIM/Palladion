@@ -156,5 +156,38 @@ TEST(SceneOpening, FramesThatOpenDifferentlyAreNoRun) {
   }
 }
 
+TEST(SceneOpening, OneStepMayStandAtTheMiddle) {
+  // What an odd shutter's middle step shows, and what a frame has once as it is at the frame's start all the same.
+  Package s;
+  Spans span{s, {}};
+  const auto total = span(0, 12);
+  s.tween(s.camera(), P::Translation, total, constant({0, 0, 9}), constant({3, 1, 8}));
+  s.light();
+  const auto flying = s.mesh(0);
+  s.tween(flying, P::Translation, total, constant({0, 0, 0}), constant({3, 0, 0}));
+  s.tween(flying, P::BaseColor, total, constant({0, 0, 0}), constant({1, 1, 1}));
+  span.finish(12);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  EXPECT_EQ(eval::Shutter{}.at_middle(), eval::Shutter{}) << "a sharp frame shows its start";
+  EXPECT_FALSE((eval::Shutter{8, 180, true}.fault().empty()));
+  for (const eval::Shutter shutter : {eval::Shutter{3, 180}, eval::Shutter{3, 360}}) {
+    const auto three = described(w, 5, shutter), one = described(w, 5, shutter.at_middle()), start = described(w, 5, {});
+    ASSERT_TRUE(three && one && start);
+    const auto draw = [](const FrameDescription& d) -> const Draw3& { return d.scene3->runs.at(0).run->draws[0]; };
+    ASSERT_EQ(draw(*one).model.size(), 1u);
+    EXPECT_EQ(draw(*one).model[0], draw(*three).model[1]);
+    EXPECT_FALSE(draw(*one).model[0] == draw(*start).model[0]);
+    ASSERT_EQ(one->view->steps.size(), 1u);
+    const auto &at = one->view->steps[0].view_from_world, &middle = three->view->steps[1].view_from_world;  // each from its own origin
+    for (std::size_t k = 0; k < 12; ++k) EXPECT_EQ(at[k], middle[k]);
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(one->scene3->origin[k] - at[12 + k], three->scene3->origin[k] - middle[12 + k], 1e-6);
+    EXPECT_EQ(draw(*one).material.base_color, draw(*start).material.base_color);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

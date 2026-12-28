@@ -108,7 +108,8 @@ struct MirrorFrame {
     float widely;      // as `leans`, for what a thing sends that is no mirror itself
     float blends;      // csMix takes a neighbour that mirrors another way by so much of the lobe
     uint deep;         // how often what comes to a thing met is followed among what stands about it
-    uint open;         // what all of the sky and the fill reaches asks nothing: nothing stands in the way of any of its lobe
+    uint open;         // what all of the sky and the fill reaches asks nothing: nothing stands in the way of any of its lobe. In gather.slang: the sky
+                       // casts no shadow, and arrives whole at what is matte
     float slides;      // where what is mirrored slides from one pixel to the next by more than so many times the lobe's width, as
                        // about the foot of a ball, no place stands for the pixels about it: they have rays of their own
     uint cells;        // room of the light that is kept for what places' rays meet (cells.slang)
@@ -687,7 +688,7 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u, out
     Hit met = hitOf(m.from, to, moment, .3);
     float3 facing, unused;
     sentOn(m.s.position, m.s.normal, to, facing, unused);
-    facing += c.fill.rgb, open = met.through;
+    facing += c.fill.rgb, open = met.through;  // none of the fill where it is among what was measured; the fourth of it is how far off things take from it
     // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
     // by many, each time less and more of the things' own colour.
     float past = met.fill * pow(min(met.far / g.frame->reach, 1.0), g.frame->past);
@@ -794,6 +795,10 @@ Worn wornOf(inout Met m) {
 #endif
     return o;
 }
+#ifdef SENDS_ONLY
+#include "leaving.slang"
+#endif
+
 // What a neighbour needs to know of the light that a thing sends, to take it for its own.
 struct Lights {
     float3 tint;  // the thing's own colour
@@ -922,7 +927,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         const float3 left = round * share * next.before;
         const float on = step < most && next.far < 1e6 ? saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) * (inView ? shines : 1.0) : 0.0;
         if (kReads) {
-            light += round * share * (skyAlong(seen, to, seenBy, 1.0) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
+            light += round * share * (skyAlong(seen, to, seenBy, 1.0) * next.through + seen.fill.rgb * lerp(next.fill, next.through, max(on, seen.fill.w)));
             if (on < 1.0 && next.far < 1e6) {
                 float3 unused, comes;
                 sentOn(m.s.position, m.s.normal, to, unused, comes);
@@ -1107,6 +1112,7 @@ void keep(uint2 p, uint index, float4 v) {
     if (index == kFirstSurface) table()->light.Store(int2(p), v);
     else table()->rest[index] = packAround(v);
 }
+float greyOf(float3 v) { return dot(v, float3(1.0 / 3.0)); }
 float greyOf(Heard h) { return max(dot(h.whole, float3(1.0 / 3.0)), 1e-9); }
 float openOf(Heard h) { return saturate(dot(h.open, float3(1)) / max(dot(h.whole, float3(1)), 1e-9)); }
 float4 brightOf(Heard h) { return float4((h.other + (1.0 - openOf(h)) * h.sky) / max(h.whole, 1e-9), openOf(h)); }
@@ -1140,6 +1146,7 @@ Kept keptOf(Heard h, float times) {
     o.off = packHalf2(sqrt(differs / max(count, 1.0)) * by, count), o.near = packHalf2(h.close / max(h.weight, 1e-9), h.sendsClose / max(h.sends, 1e-9));
     return o;
 }
+#ifndef SENDS_ONLY  // gather.slang takes what stands above: how a way is taken, and what comes along it
 groupshared uint groupRest, groupAsked;
 void begin(uint2 p) {
     if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kCellsGiven] = g.frame->cells, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
@@ -1417,7 +1424,6 @@ float3 sideOf(Piece s) { return fromOctahedral(s.normal & 0xffffu, 8); }
 float nearOf(Piece s) { return unpackHalf2(s.normal).y; }
 float leansOf(Piece s) { return g.frame->widely * float((s.ray >> 8 & 255u) + 1u) / 256.0; }
 uint sayLeans(float leans) { return uint(clamp(leans / g.frame->widely * 256.0 - .5, 0.0, 255.0)) << 8; }
-float greyOf(float3 v) { return dot(v, float3(1.0 / 3.0)); }
 
 // Where in a pixel its rays begin, in 16ths of it: the same places in each, so that an edge that a mirror shows is as even as they are.
 static const int2 kPlaces[8] = { int2(1, -3), int2(-1, 3), int2(5, 1), int2(-3, -5), int2(-5, 5), int2(-7, -1), int2(3, 7), int2(7, -7) };
@@ -2083,3 +2089,4 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kRest], groupRest);
 }
+#endif  // SENDS_ONLY

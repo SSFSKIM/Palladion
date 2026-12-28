@@ -352,6 +352,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, and_sent({}, light), materials, hidden, step, light, whole)) out.push_back(Input::of(*n));
     return out;
   };
+  // And what comes to the view's own from the things beside them. What is seen in a clear solid does without.
+  const auto add_arrived = [&](std::vector<Input>& to, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+    if (!around.empty() && roots.arrived)
+      if (const auto n = roots.arrived(b, surfaces, seen, shares, around.front().node, materials, step, light, whole)) to.push_back(Input::of(*n));
+  };
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass; and of clear solids, what is seen in
   // them, by the view itself (`lit`: its shares, the light from all round, what is mirrored and what is thrown). The products for engine.lit3d's four ports of them.
   using Fronts = std::array<First, 2>;
@@ -455,6 +460,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto throws = thrown(seen, under, lit);  // by the light that the view is lit with, the shutter's mean where lamps alone change
       if (!shares.empty() || !around.empty() || roots.clear) front = fronts("engine.surfaces.front", seen, found, {shares, around, mirror, throws}, under, lit, lamps_alone);
       if (!worn.empty()) worn_through = through(false, what, seen, front, 0, lamps_alone);
+      add_arrived(mirror, seen, shares, around, made, step, what[2].u, lamps_alone);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), and_sent(std::move(around), what[2].u), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2]), std::move(front[3]), std::move(throws)};
       if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(worn_through));
       of.push_back(cards), of.push_back(bodies(what[2].u));
@@ -558,6 +564,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto mirror = mirrored(seen, shares, around, made, opened ? hidden("engine.surfaces.front.wide", seen, what(step), opened) : std::vector<Input>{}, step, steps / 2, false);
       auto throws = thrown(seen, step, steps / 2);
       if (keeps) *keeps = {shares, around, mirror, throws};
+      add_arrived(mirror, seen, shares, around, made, step, steps / 2, false);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), and_sent(std::move(around), steps / 2), std::move(mirror), {}, {}, {}, {}, std::move(throws)};
       if (!worn.empty()) of.push_back(std::move(made)), of.push_back({});
       return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));

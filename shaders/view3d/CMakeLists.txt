@@ -41,12 +41,13 @@ set(_mirror "")
 foreach(name mirror_layers mirror_glass_layers mirror_materials_layers mirror_materials_glass_layers)
   list(APPEND _layered_mirror "${_gen}/${name}.slang")
 endforeach()
-foreach(name mirror mirror_images mirror_glass mirror_glass_images mirror_materials mirror_materials_images mirror_materials_glass mirror_materials_glass_images)
+foreach(name mirror mirror_images mirror_glass mirror_glass_images mirror_materials mirror_materials_images mirror_materials_glass mirror_materials_glass_images
+             gather gather_images gather_glass gather_glass_images gather_materials gather_materials_images gather_materials_glass gather_materials_glass_images)
   list(APPEND _mirror "${_gen}/${name}.slang")
 endforeach()
 set(_layered_traced "${_gen}/traced_layers.slang" "${_gen}/traced_glass_layers.slang" "${_gen}/traced_asks_layers.slang")
 set(_traced "${_gen}/traced_show.slang" "${_gen}/traced_sums.slang" "${_gen}/traced_learn.slang")
-foreach(name traced traced_images traced_glass traced_glass_images traced_asks traced_asks_images)
+foreach(name traced traced_images traced_glass traced_glass_images traced_asks traced_asks_images traced_arrived traced_arrived_images traced_arrived_glass traced_arrived_glass_images)
   list(APPEND _traced "${_gen}/${name}.slang")
 endforeach()
 set(_clear "")
@@ -61,7 +62,7 @@ list(APPEND _modules "${_gen}/find_tiles.slang" "${_gen}/merge_tiles.slang" "${_
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
-list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang" "${_old}/../common/palladion/light_colour.slang" "${_old}/../common/palladion/looks.slang")
+list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang" "${_old}/../common/palladion/light_colour.slang" "${_old}/../common/palladion/looks.slang" "${_old}/../common/palladion/radiance_word.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
            "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang"
@@ -75,7 +76,7 @@ foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_typ
              air air_knots air_meets along around_light asked body card_cells card_picture copy_finish copy_values coverage2d_layer crowd_tiles.h developed distinct draw_code edge_types edges edges_plane
              finished flat_walk found_point fours_order fragments glass_pixel glass_samples its_own layer_cell layer_layout left_over lines_laid lines_over lists moment_cards moves overlay_record painted_asks
              palladion/msaa palladion/tile_list pixels place_build raster request_count resolve resolve_pixel resolve_store row_stands.h sample_layout samples seen tail_enqueue tail_order tail_route through_surface
-             tier1_abuf tier1_card tier1_card_map tier1_depth tier1_geometry tier1_list tier1_scene tile_draws way_of whole_lamps)
+             tier1_abuf tier1_card tier1_card_map tier1_depth tier1_geometry tier1_list tier1_scene tile_draws way_of whole_lamps palladion/radiance_word arrived arrived_join leaving traced_walk traced_place)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
@@ -89,7 +90,7 @@ add_custom_command(OUTPUT ${_written}
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}" "${CMAKE_CURRENT_BINARY_DIR}/written.txt"
   DEPENDS ${_sources} bind.py bends.slang copy_finish.slang copy_values.slang crowd_tiles.h.slang row_stands.h.slang tile_copies.slang tile_draws.slang places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang cells.slang traced.slang clear.slang clear_exact.slang clear_solids.slang thrown.slang hidden.slang traced_sums.slang traced_show.slang traced_state.slang traced_learned.slang traced_learn.slang asked.slang asked_groups.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang hides.slang sent_light.slang around_light.slang along.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang whole_lamps.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang cells.slang gather.slang leaving.slang traced.slang traced_walk.slang traced_arrived.slang traced_place.slang arrived.slang arrived_join.slang traced_sums.slang traced_show.slang traced_state.slang traced_learned.slang traced_learn.slang asked.slang asked_groups.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang hides.slang sent_light.slang around_light.slang along.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang lines_over.slang lines_laid.slang its_own.slang motion.slang moves.slang moved.slang draw_code.slang whole_lamps.slang clear.slang clear_exact.slang clear_solids.slang thrown.slang hidden.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/layer_cell.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
@@ -133,6 +134,6 @@ add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 pld_gpu_shader_library(pld_view3d_place_check_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT SOURCES ${_place_check}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
-  SOURCES control.slang way_of_check.slang arrived_check.slang "${_poison}" INCLUDES "${_old}" "${CMAKE_SOURCE_DIR}/shaders/common")
+  SOURCES control.slang way_of_check.slang arrived_check.slang "${_poison}" INCLUDES "${_old}" "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_exact_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
   SOURCES "${_poison_shade}" INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")

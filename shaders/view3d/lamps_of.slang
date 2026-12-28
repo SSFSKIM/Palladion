@@ -16,6 +16,7 @@
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #include "hides.slang"
+#include "palladion/radiance_word.slang"
 #endif
 #include "around_light.slang"
 #include "sent_light.slang"
@@ -36,7 +37,8 @@ struct LitRound {
 struct LitMirror {
     uint2* rest;   // 0: there is none
     DescriptorHandle<Texture2D<float4>> first;
-    uint room, pad;
+    uint room, arrivedRoom;
+    uint2* arrived;  // by the pixels' first surfaces and then the others: all that comes other than from lamps (gather.slang's csSeen); 0: there is none
     DescriptorHandle<Texture2D<uint>> stands;  // hides.slang's word of each pixel's first surface
 };
 
@@ -86,6 +88,23 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
         o.part = aroundOf(r.xy), o.opens = opensOf(r.zw);
     }
     if (leans) o.part = leantSky(o.part, s.normal.z, up);
+    return o;
+}
+// All that comes to a surface other than from its lamps, where the frame has asked rays for it: by its own normal and eye.
+static const uint2 kNotCome = uint2(31u << 27, 31u << 27);  // no place says it of the surface: an exponent of nothing, which packRadiance never writes
+struct Come {
+    float3 matte, gloss;
+    bool known;
+};
+Come comeIn(LitMirror at, int2 p, uint across, uint pixels, Surface s) {
+    Come o = (Come)0;
+    if (uint64_t(at.arrived) == 0u) return o;
+    o.known = true;
+    if (s.index != kFirstSurface && s.index >= at.arrivedRoom) return o;
+    const uint2 w = at.arrived[s.index == kFirstSurface ? uint(p.y) * across + uint(p.x) : pixels + s.index];
+    o.known = any(w != kNotCome);
+    if (!o.known) return o;
+    o.matte = radianceOf(w.x), o.gloss = radianceOf(w.y);
     return o;
 }
 float4 mirrorIn(LitMirror at, int2 p, Surface s) {
@@ -184,6 +203,7 @@ interface IArriving {
     float4 mirrored(Lit* lit);
     uint stands(Lit* lit);  // hides.slang's word
     float4 closed();  // allRound's
+    Come comes(Lit* lit);
 #endif
 }
 struct AllArrives : IArriving {
@@ -196,6 +216,7 @@ struct AllArrives : IArriving {
     float4 mirrored(Lit* lit) { return 0.0; }
     uint stands(Lit* lit) { return 0u; }
     float4 closed() { return 0.0; }
+    Come comes(Lit* lit) { return (Come)0; }
 #endif
 }
 
@@ -267,7 +288,7 @@ float3 skyMirrored(AroundLight* c, bool apart, GlintLight* glints, Scattering s,
 // `apart`: what of them is mirrored is another light, `glints`. `asked`: mirrorIn's, what rays along the lobe have found, which goes
 // before what the openness tells of the mirrored part. `closed`, with a w of 1: the sky that those left out of it what is shut of, where
 // `s` is but one place of the pixel that they went out from: by its own, of another colour, a tube would mirror less than nothing of one.
-float3 allRound(AroundLight* c, SentGrid sent, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round, float4 asked, float4 closed = 0.0) {
+float3 allRound(AroundLight* c, SentGrid sent, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round, float4 asked, float4 closed = 0.0, Come come = (Come)0) {
     const float4 part = round.part;
     const float3 even = max(c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z, 0.0);  // overhead can be below 0 (as_sky)
     const float3 mirrored = skyMirrored(c, apart, glints, s, lobe);
@@ -280,16 +301,16 @@ float3 allRound(AroundLight* c, SentGrid sent, bool apart, GlintLight* glints, S
     }
     const float3 keeps = openByBounces(part.w, s.diffuse);
     const float3 stated = apart ? glints->fill.rgb : c->fill.rgb;
-    float3 fill = c->fill.rgb * keeps, glossy = stated * glossily;
+    float3 fill = c->fill.rgb * keeps, glossy = apart ? stated * glossily * (1.0 - glints->fill.w) : stated * glossily;
     if (c->overhead.w > 0.0) {
         float3 facing, from;
         sentBack(c, sent, s.position, s.normal, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
         fill += facing, glossy += from * glossily;
     }
     const LampLight near = evenLight(s, lobe, 1.0);
-    float3 shines = mirrored * open + near.mirrored * glossy;
+    float3 shines = come.known ? near.mirrored * come.gloss : mirrored * open + near.mirrored * glossy;
     if (asked.w > 0.0) shines = lerp(shines, max(closed.w > 0.0 ? near.mirrored * (closed.rgb + stated + asked.rgb) : mirrored + near.mirrored * (stated + asked.rgb), 0.0), asked.w);
-    return lobe.matte * even + near.diffuse * fill + shines;
+    return (come.known ? near.diffuse * come.matte : lobe.matte * even + near.diffuse * fill) + shines;
 }
 #endif
 
@@ -303,7 +324,7 @@ float3 allRoundLayers(AroundLight* c, SentGrid sent, bool apart, GlintLight* gli
         const float open = saturate((part.x + part.y + part.z) / max(whole.x + whole.y + whole.z, 1e-4));
         light += skyMirrored(c, apart, glints, s, over.fibres, true) * open;
         float3 fill = filled(c, sent, round, s.position, s.normal, s.diffuse);  // as the matte surface under them gets it
-        if (apart) fill += (glints->fill.rgb - c->fill.rgb) * round.part.w;
+        if (apart) fill += (glints->fill.rgb * (1.0 - glints->fill.w) - c->fill.rgb) * round.part.w;
         light += over.fibres.reflected * fill;
     }
     return light;
@@ -354,7 +375,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         over = layersOver(s, layers);
         if (over.coated > 0.0) own = s.widthAlong > 0.0 ? 0.0 : saturate(2.0 - .5 * max(s.width / over.coat.width, over.coat.width / s.width)) * saturate(20.0 * dot(over.coat.normal, s.normal) - 19.0);
     }
-    light += allRound(around, lit->sent, (lit->kinds & kApart) != 0u, glints, s, lobe, from, float4(asked.rgb, asked.w * own), arriving.closed()) * open;
+    light += allRound(around, lit->sent, (lit->kinds & kApart) != 0u, glints, s, lobe, from, float4(asked.rgb, asked.w * own), arriving.closed(), arriving.comes(lit)) * open;
     if (lies) {
         if (over.coated > 0.0) {
             const LobeTableAt table = { shapes };
@@ -363,7 +384,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         light = light * over.under + allRoundLayers(around, lit->sent, (lit->kinds & kApart) != 0u, glints, over, s, from, asked, arriving.closed()) * open;
     }
 #elif defined(VIEW_ALL_ROUND)
-    if (round) light += allRound(around, lit->sent, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit), arriving.closed()) * open;
+    if (round) light += allRound(around, lit->sent, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit), arriving.closed(), arriving.comes(lit)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
 #ifdef VIEW_LAYERS

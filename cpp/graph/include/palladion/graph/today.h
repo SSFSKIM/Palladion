@@ -108,6 +108,8 @@ struct TodayRoots {
   /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is, and `sent` what
   /// `sent` below made of that.
   std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// And what comes to those from the things beside them, by rays (cpp/render/sky/gather.h) or by whole paths, which goes before `sent` and the light from all round: also of a view alone.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> arrived{};
   /// Of a scene that says what its surfaces send on: adds what those that light its surfaces read that by, of the light of a step or, past
   /// them, of their mean (view3d::kSentGrid). It is the last of every port `around` of theirs, whatever else is in that.
   std::function<NodeRef(GraphBuilder&, std::uint32_t light)> sent{};

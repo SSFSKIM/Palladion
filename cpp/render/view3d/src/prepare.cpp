@@ -420,7 +420,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       g.overhead[c] = a.overhead[c], g.horizon[c] = a.horizon[c], g.ground[c] = a.ground[c], g.fill[c] = a.fill[c];
       if (sky.apart != 0)
         for (auto [to, k] : {std::pair{g.overhead, 0}, {g.horizon, 1}, {g.ground, 2}}) to[c] = float(double(sky.mirrored[size_t(k)][c]) * exposure);
-      if (fill.apart != 0) g.fill[c] = float(double(fill.mirrored[c]) * exposure);
+      if (fill.apart != 0) g.fill[c] = float(double(fill.mirrored[c]) * exposure), g.fill[3] = fill.apart == 2 ? 1.F : 0.F;
       g.sent[c] = float(sent.level[c] * exposure);
       for (size_t x = 0; x < 3; ++x) g.along[x][c] = float(sent.slope[x][c] * exposure);
     }

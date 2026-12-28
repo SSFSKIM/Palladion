@@ -12,6 +12,7 @@ import palladion.expr as E
 from palladion.core import Camera, Group, Light, Path, Scene, Surface, Tracker
 from palladion.core.default_light import DEFAULT, SETS, _side, _views
 from palladion.core.lighting import KEY, preorder
+from palladion.core.rigs import Rig
 from palladion.core.tests.test_compiling import SQUARE
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -51,15 +52,32 @@ def test_a_surface_with_no_lamp_gets_the_default_ones_and_a_second_wire_the_same
 
 
 @pytest.mark.parametrize("lamp", [lambda: Light(key="mine"), lambda: Light(kind="environment", key="mine")])
-def test_any_lamp_stated_is_the_only_light(lamp):
-    assert keys(surface(), Group(lamp())) == ["mine"]
+def test_any_lamp_stated_is_the_only_light_beside_what_surfaces_send_on(lamp):
+    assert keys(surface(), Group(lamp())) == ["mine", KEY + "sent"]
+    assert keys(surface(), Group(lamp()), Light(kind="fill", key="round")) == ["mine", "round"]
+
+
+def test_a_scene_with_a_figure_has_the_light_for_a_face_from_its_first_frame():
+    def light_of(*things, light=None):
+        s = scene_of(*things)
+        s.light = light
+        return [(n.Key(), toward(n), held(n, fb.PropertyId.Illuminance)) for n in lamps(s)]
+
+    def figure(shown=1.0):
+        g = Group(Rig(b"program", {}, [("hand", 3, (0,))]))
+        g.visible = shown
+        return g
+
+    face = light_of(surface(), light="portrait")
+    assert light_of(surface(), figure()) == light_of(surface(), figure(0.0)) == face != light_of(surface())
+    assert light_of(surface(), figure(), light="day") == light_of(surface())
 
 
 def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
     assert keys(Camera()) == []
     assert keys(surface(domain="display"), Group(surface(), domain="display")) == []
     assert keys(surface(), default_lights=False) == []
-    assert keys(surface(), fill_light=0) == [KEY + far.name for far in SETS[DEFAULT].lamps]
+    assert keys(surface(), fill_light=0) == [*(KEY + far.name for far in SETS[DEFAULT].lamps), KEY + "sent"]  # of 0
 
 
 @pytest.mark.parametrize("name", sorted(SETS))
@@ -69,7 +87,8 @@ def test_a_light_by_its_name_stands_beside_lamps_of_one_s_own(name):
     assert alone[:len(lamp_keys)] == lamp_keys and len(alone) > len(lamp_keys)
     assert keys(surface(), Light(key="mine"), light=name) == ["mine", *alone]
     for kind in ("sky", "environment", "fill"):  # which says what comes from all round
-        assert keys(surface(), Light(kind=kind, key="mine"), light=name) == ["mine", *lamp_keys]
+        says = [KEY + "sent"] if kind != "fill" else []  # how much surfaces send on; a fill says all that comes from all round itself
+        assert keys(surface(), Light(kind=kind, key="mine"), light=name) == ["mine", *lamp_keys, *says]
     assert keys(Camera(), light=name) == [] == keys(surface(), light=name, default_lights=False)
 
 
@@ -232,7 +251,7 @@ def wired(wire: bytes) -> list:
     return [n for n in (c.Nodes(i) for i in range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light]
 
 
-@pytest.mark.parametrize("late, lamps", [("a lamp", 1), ("the surface", COUNT)])
+@pytest.mark.parametrize("late, lamps", [("a lamp", 2), ("the surface", COUNT)])
 def test_a_frame_alone_is_lit_as_the_whole_scene_is(late, lamps):
     def scene():
         s = Scene()
@@ -249,7 +268,7 @@ def test_a_frame_alone_is_lit_as_the_whole_scene_is(late, lamps):
     whole, one = wired(scene().to_wire()), wired(scene().to_wire(at=0))
     assert len(whole) == lamps
     ours = [[(n.Key(), toward(n)) for n in of if n.Key().decode().startswith(KEY)] for of in (whole, one)]
-    assert ours[0] == ours[1] and len(ours[0]) == (0 if late == "a lamp" else COUNT)
+    assert ours[0] == ours[1] and len(ours[0]) == (1 if late == "a lamp" else COUNT)
     assert len(scene().to_wire(at=0)) < len(scene().to_wire())
 
 
@@ -378,6 +397,6 @@ def test_which_lamps_cast_shadows_and_what_fills_them(each):
         t = light(n)
         kinds.append(t.Kind())
         if t.Kind() == fb.LightKind.Directional:
-            casts[n.Key().decode().removeprefix(KEY)] = t.CastsShadows(), t.AngularSize()
+            casts[n.Key().decode().removeprefix(KEY)] = t.CastsShadows(), (t.Width(), t.Height()) if t.Width() else t.AngularSize()
     assert casts == {far.name: (far.casts, pytest.approx(far.wide)) for far in each.lamps}
     assert each.lamps[0].casts and set(kinds) - {fb.LightKind.Directional} <= {fb.LightKind.Fill, fb.LightKind.Sky}
