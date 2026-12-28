@@ -189,8 +189,8 @@ void lookTimes(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   if (sBase.x == G2_NONE || looks == 0u) return;
   // The lists of a kind share its room, the one of few edges from the front and the other from the back.
   uint2* pools = gLooks+(drawn != 0u ? cU(C_PROMISE+B_LOOKS) : 0u);
-  int at_ = several ? int(room-1u-(sBase.y+mine.y)) : int(sBase.x+mine.x);
-  const int step = several ? -1 : 1;
+  uint at_ = several ? room-1u-(sBase.y+mine.y) : sBase.x+mine.x;
+  const uint step = several ? ~0u : 1u;
   const uint head = group.x|(lid<<16)|(start << 24), tail = start_layer << 25;
   if (evenly) {
     for (uint k=0u; k<looks; ++k, at_+=step)
@@ -209,13 +209,13 @@ void lookTimes(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const uint half_ = uint(len)>>1;
       pools[at_] = uint2(head,uint(from+int(length*0.2113249f+0.5f))|(half_<<12)|tail);
       pools[at_+step] = uint2(head,uint(from+int(length*0.7886751f+0.5f))|((uint(len)-half_)<<12)|tail);
-      at_ += 2*step;
+      at_ += 2u*step;
     } else {
       const uint side = uint(length*(5.0f/18.0f)+0.5f);
       pools[at_] = uint2(head,uint(from+int(length*0.1127017f+0.5f))|(side<<12)|tail);
       pools[at_+step] = uint2(head,uint(from+(len>>1))|((uint(len)-2u*side)<<12)|tail);
-      pools[at_+2*step] = uint2(head,uint(from+int(length*0.8872983f+0.5f))|(side<<12)|tail);
-      at_ += 3*step;
+      pools[at_+2u*step] = uint2(head,uint(from+int(length*0.8872983f+0.5f))|(side<<12)|tail);
+      at_ += 3u*step;
     }
     if (k < t.many) inside += (t.when[k]&255)-128;
     from = to;

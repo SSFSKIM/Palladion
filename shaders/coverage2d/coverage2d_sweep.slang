@@ -6,7 +6,7 @@
 // A draw's words at one of the three times, and its path's.
 uint* draw_at(uint d, uint k) {
   uint* own = gDraws+d*G2_DRAW_WORDS;
-  return k == 1u ? own : own+int64_t(cI(C_POSES+(k>>1)));
+  return k == 1u ? own : (uint*)(uint64_t(own)+uint64_t(4*int64_t(cI(C_POSES+(k>>1)))));
 }
 Curve points_at(uint* draw, uint* path, uint vb, uint np) {
   Curve c;
