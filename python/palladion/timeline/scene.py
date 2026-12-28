@@ -1208,10 +1208,12 @@ class Scene:
         whole.begin(self)
         layers = wanted(self)
         if layers:
+            from palladion.light import lamps_by
             from palladion.mobject.planes import grounds
 
             there = set(map(id, reachable(list(self._handles))))  # a move that names one has not put it there
-            self._handles[:0] = [g for g in grounds(reachable([*self._handles, *self._timeline_handles()]), self) if id(g) not in there]
+            every = reachable([*self._handles, *self._timeline_handles()])
+            self._handles[:0] = [g for g in grounds([*every, *lamps_by(every)], self) if id(g) not in there]
         camera = self.camera if layers else self.__dict__.get("_camera_handle")
         if camera is not None:
             camera._begin(layers)

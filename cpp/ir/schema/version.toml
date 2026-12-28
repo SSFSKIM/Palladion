@@ -129,5 +129,7 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-version = 86
-fingerprint = "a955c68e89f4f076536cb230b8768b604769210570ffda19d4035e7d455b9954"
+# 87: light that drawn things give: FormPaint.wide and WideLight.
+#     And lamps in a drawn world: Composition.world_light (WorldLight) and Node.lit (Lit).
+version = 87
+fingerprint = "c117adb90ff33110f20d5c744f556ae1f990e07b1ae8a5d7373737b88f6d6a6b"

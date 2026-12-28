@@ -115,6 +115,9 @@ def of_frame(core, at) -> Reached | None:
         reached.need(core._view_group, ALL)
     if core.background_of is not None:
         reached.need(core.background_of, ALL)
+    if core.world_light is not None:
+        for lamp in (*core.world_light[0], core.world_light[1]):
+            reached.need(lamp, ALL)
     reached.run()
     if any(id(t) in reached.nodes for n in core._names for t in n.trackers()):
         return None  # what hides a name's place, and where the others go, is planned over every frame that shows them
@@ -443,9 +446,9 @@ class Reached:
         if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
             for x in n.upright.nodes()[:-1]:
                 self.need(x, ALL)
-        if n.NAMES:  # what paints it; of a picture, all that its source draws
+        if n.NAMES or isinstance(n, N.WideLight):  # what paints it; of a picture, all that its source draws, and of a room's light all that it is of
             for c in n.named():
-                self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
+                self._need_seen(n, c, t, inside=isinstance(n, (N.SoftPicture, N.WideLight)))
         if isinstance(n, N._Path2D):
             self._lights(n, t)
         tracks = self._track(n)

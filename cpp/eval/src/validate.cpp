@@ -27,6 +27,8 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/paint_order.h"
+#include "palladion/eval/view_scene.h"
+#include "palladion/eval/wide_selection.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
@@ -513,9 +515,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
     case schema::PropertyId::FormMelt: return kind != schema::NodeKind::Form;
     case schema::PropertyId::LampReach: return kind != schema::NodeKind::FormLamp;
-    case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::LightGain:
+      return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight && !(n.kind_as_FormPaint() && n.kind_as_FormPaint()->wide() != 0xFFFFFFFFu);
+    case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight && kind != schema::NodeKind::FormLamp;
     case schema::PropertyId::LightAt:
-    case schema::PropertyId::LightSoftness:
     case schema::PropertyId::LightShadowed: return kind != schema::NodeKind::FormLight;
     case schema::PropertyId::Strength: return kind != schema::NodeKind::Density && kind != schema::NodeKind::Pin && kind != schema::NodeKind::Vent;
     case schema::PropertyId::Velocity: return kind != schema::NodeKind::Wind && kind != schema::NodeKind::Vent;
@@ -653,8 +656,9 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::FormMelt    ? " is a Form's"
              : id == P::LampReach ? " is a FormLamp's"
-             : id == P::LightGain ? " is a FormLamp's or a FormLight's"
+             : id == P::LightGain ? " is a FormLamp's or a FormLight's or a FormPaint's with wide light"
              : id == P::Shade     ? " is a FormPaint's"
+             : id == P::LightSoftness ? " is a FormLight's or a FormLamp's"
                                   : " is a FormLight's",
              "");
       continue;
@@ -762,7 +766,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int32_t up = nodes->Get(i)->parent();
     return up < std::int32_t(i) ? up : -1;
   };
-  std::vector<char> card(count, 0);
+  std::vector<char> card(count, 0), in_copies(count, 0);
   const std::vector<std::uint32_t> space = spaces_of(*comp);
   std::map<std::uint32_t, std::uint32_t> solid;  // by Space, or the scene itself: its first node with 3D content
   std::set<std::uint32_t> warped;
@@ -775,6 +779,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
     const std::int32_t up = parent(i);
+    in_copies[i] = up >= 0 && (kind(std::uint32_t(up)) == K::Copies || in_copies[std::size_t(up)]);
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
     if (shows_in_3d(kind(i)) || (card[i] && draws(i))) solid.emplace(space[i], i);
@@ -998,7 +1003,67 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           bad(piece + "whose picture has no area, or a number that is not finite");
       }
     }
+    if (const schema::WideLight* w = n.kind_as_WideLight()) {
+      const auto unsupported = [&](const char* what) { refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " " + what + " is not drawn yet"); };
+      const auto count_of = [](const auto* v) { return v ? v->size() : 0u; };
+      const auto values = w->values() ? count_of(w->values()->outputs()) : 0;
+      if (!(w->closed() >= 0 && w->closed() <= 1)) bad("has closed outside 0 to 1");
+      if (!count_of(w->gives())) bad("has no givers");
+      if (w->factor() >= values) bad("has a factor missing from its values");
+      const auto drawing = [&](const auto* list) {
+        if (!count_of(list)) bad("has a drawing with no nodes");
+        if (!list) return;
+        for (auto at : *list)
+          if (at >= count || !shows_in_2d(kind(at)) || nodes->Get(at)->part() == schema::Part::Clip)
+            bad("names " + named(at) + ", which draws nothing in 2D or is a clip");
+          else if (in_copies[at])
+            refuse(ir::code("PAINT_UNSUPPORTED"), at, name(at) + " is a child of Copies in a WideLight; name the Copies itself to use all rows with one share");
+        const WideSelection selected(*comp, *list);
+        for (std::uint32_t m = 0; m < count; ++m) {
+          if (selected.of[m] < WideSelection::mask) continue;
+          const auto* path = nodes->Get(m)->kind_as_Path2D();
+          if (path && path->source_type() == schema::PathSource::LatticeLines)
+            refuse(ir::code("PAINT_UNSUPPORTED"), m, name(i) + " holds LatticeLines, " + name(m) + ", drawn for the frame's view");
+          if (path) for (const auto* use : paint_uses_under(*comp, m)) {
+            const auto* image = use->node() < count ? nodes->Get(use->node())->kind_as_ImagePaint() : nullptr;
+            if (image && view_of(*comp, image->footage()))
+              refuse(ir::code("PAINT_UNSUPPORTED"), m, name(m) + " shows a View in a WideLight picture; use an image or a film");
+          }
+          if (path && !shaders_worn(*comp, m).empty())
+            refuse(ir::code("PAINT_UNSUPPORTED"), m, name(m) + " is painted by a shader, not drawn in a WideLight picture yet");
+        }
+      };
+      const auto sheet = [&](std::uint32_t at) {
+        const auto* p = plane(at);
+        if (!p) bad("stands in " + named(at) + ", which is no Plane");
+        else if (const auto marks = form_values(*nodes->Get(at)->kind_as_Form()) / 4; p->to() > marks || marks - p->to() < 4)
+          bad("stands in " + named(at) + ", which needs four marks starting at `to`");
+      };
+      if (w->gives()) for (const auto* g : *w->gives()) {
+        if (g->on_layer() != kNone) unsupported("WideGiver.on_layer");
+        if (const auto* sky = g->kind_as_WideSky()) {
+          if (sky->light() != kNone) unsupported("WideSky.light");
+          if (g->stands() != kNone) bad("has a sky standing in a sheet");
+          if (!count_of(sky->ways())) bad("has a sky without a way");
+          else for (auto first : *sky->ways())
+            if (first > values || values - first < 6) bad("has a sky way without six values");
+        } else if (const auto* p = g->kind_as_WidePicture()) {
+          sheet(g->stands()), drawing(p->nodes());
+          if (p->strength() >= values) bad("has a strength missing from its values");
+        } else if (const auto* s = g->kind_as_WideSurface()) {
+          sheet(g->stands()), drawing(s->nodes());
+          if (count_of(s->nodes()) != count_of(s->gives())) bad("needs one gives value per node");
+          if (s->gives()) for (auto value : *s->gives())
+            if (value >= values) bad("has a gives index missing from its values");
+        } else bad("has a giver without a kind");
+      }
+      if (w->stoppers()) for (const auto* s : *w->stoppers()) {
+        if (s->on_layer() != kNone) unsupported("WideStopper.on_layer");
+        sheet(s->stands()), drawing(s->nodes());
+      }
+    }
     if (const schema::FormPaint* p = n.kind_as_FormPaint()) {
+      if (p->wide() != kNone && (p->wide() >= count || kind(p->wide()) != K::WideLight)) bad("names " + named(p->wide()) + ", which is no WideLight");
       if (p->form() >= count || kind(p->form()) != K::Form) bad("lights " + named(p->form()) + ", which is no Form");
       if (p->stands() != kNone) {
         if (!plane(p->stands())) bad("stands in " + named(p->stands()) + ", which is no Plane");
@@ -1225,8 +1290,12 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
       if (shader && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which is told where a point lies in the shape and in its box; its unit is User");
-      if (soft && use->unit() != schema::PaintUnit::User)
-        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
+      if (soft && use->unit() == schema::PaintUnit::Box)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies in no box; its unit is User or Rest");
+      // Copies place one prepared paint in every row. A room's receiver
+      // needs a different room-to-drawing transform for each placement.
+      if (form && in_copies[i] && nodes->Get(of)->kind_as_FormPaint()->wide() != kNone)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " uses WideLight on a child of Copies; light the drawings as separate objects");
       if (form && use->unit() == schema::PaintUnit::Box)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", whose form has a place of its own, in no box; its unit is User or Rest");
       if (form && use->unit() != schema::PaintUnit::Rest)
@@ -1284,8 +1353,8 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     for (const schema::Track* tr : *tracks)
       if (tr->node() < count && tr->clips() && tr->clips()->size()) states(tr->node(), tr->property());
   bool any = false;
-  for (std::uint32_t i = 0; i < count && !any; ++i) any = has(i) || brightness[i];
-  if (!any) return true;
+  for (std::uint32_t i = 0; i < count && !any; ++i) any = has(i) || brightness[i] || nodes->Get(i)->lit();
+  if (!any && !comp->world_light()) return true;
 
   bool ok = true;
   const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t i, const std::string& what) {
@@ -1488,6 +1557,40 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (e.anchor() && !(std::isfinite(e.anchor()->x()) && std::isfinite(e.anchor()->y())))
         refuse(ir::code("LAYER_INVALID"), i, entry + " has an anchor that is not finite");
     }
+  }
+
+  // The lamps of the drawn world, and who is in their light (Composition.world_light, Node.lit).
+  const auto lamp = [&](std::uint32_t n) { return n < count && kind(n) == K::FormLamp; };
+  const auto called = [&](std::uint32_t n) { return n < count ? name(n) : "node " + std::to_string(n); };
+  const schema::WorldLight* light = comp->world_light();
+  const std::uint32_t lamps = light && light->lamps() ? light->lamps()->size() : 0;
+  if (light) {
+    const std::uint32_t at = light->fill() < count ? light->fill() : 0;
+    if (lamps > 32) refuse(ir::code("LAYER_UNSUPPORTED"), at, "Composition.world_light has " + std::to_string(lamps) + " lamps; a drawn world has 32 at most");
+    if (light->fill() != kWorldFrame && !lamp(light->fill())) refuse(ir::code("LAYER_INVALID"), at, "Composition.world_light.fill is " + called(light->fill()) + ", which is no FormLamp");
+    if (light->shadows() && light->shadows()->size() != 0 && light->shadows()->size() != lamps)
+      refuse(ir::code("LAYER_INVALID"), at, "Composition.world_light.shadows says it of " + std::to_string(light->shadows()->size()) + " lamps, and there are " + std::to_string(lamps));
+    for (std::uint32_t k = 0; k < lamps; ++k) {
+      const std::uint32_t n = light->lamps()->Get(k);
+      if (!lamp(n)) refuse(ir::code("LAYER_INVALID"), n < count ? n : 0, "Composition.world_light.lamps[" + std::to_string(k) + "] is " + called(n) + ", which is no FormLamp");
+      else if (!world[n]) refuse(ir::code("LAYER_INVALID"), n, name(n) + " shines on the drawn world and has no place there: it is no layer that stands in it, nor in one");
+    }
+  }
+  std::vector<char> inside(count, 0);  // what makes one picture of several, within a layer
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::int64_t up = parent(i);
+    if (up >= 0) inside[i] = layer[i] == std::int64_t(i) ? 0 : inside[std::size_t(up)] || one[std::size_t(up)] || nodes->Get(i)->part() != schema::Part::Content;
+    const schema::Lit* l = nodes->Get(i)->lit();
+    if (!l) continue;
+    if (!world[i]) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is in the light of the drawn world (Node.lit), and no layer that stands there, nor in one");
+    if (inside[i])
+      refuse(ir::code("LAYER_UNSUPPORTED"), i, name(i) + " has a light of its own (Node.lit) in what makes one picture of several (a clip, a mask, a blend, a layer_opacity, an isolate), which is "
+                                                         "lit as one. Say it of that, or take the node out of it");
+    const std::uint32_t many = l->lamps() ? l->lamps()->size() : 0;
+    if (l->unlit() && (many || l->body())) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is unlit, and lit too (Node.lit)");
+    if (!light && !l->unlit()) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is lit in a scene without Composition.world_light");
+    for (std::uint32_t k = 0; k < many; ++k)
+      if (l->lamps()->Get(k) >= lamps) refuse(ir::code("LAYER_INVALID"), i, name(i) + " is lit by lamp " + std::to_string(l->lamps()->Get(k)) + " of Composition.world_light, which has " + std::to_string(lamps));
   }
   return ok;
 }
@@ -2940,6 +3043,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Form:
       case schema::NodeKind::FormLamp:
       case schema::NodeKind::FormPaint:
+      case schema::NodeKind::WideLight:
       case schema::NodeKind::FormLight:
       case schema::NodeKind::RestMesh:
       case schema::NodeKind::Edge:

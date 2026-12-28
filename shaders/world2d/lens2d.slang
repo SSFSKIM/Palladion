@@ -27,7 +27,7 @@ struct Lens {
     // What world_read.slang asks for, and nothing here uses.
     uint reads;
     uint copies;
-    uint pad;
+    uint lit;  // of a picture that is lit: the word of the table where that is said, COPY_LIT_WORDS
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
 
@@ -82,6 +82,7 @@ struct Source {
     }
 };
 
+#ifndef LENS_COVER  // cover2d.slang takes how a picture is read, and nothing below
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void lensLight(uint3 t : SV_DispatchThreadID) {
@@ -112,7 +113,13 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
                     v += in.x * in.y * lightOf(source.cell(uint2(x, y) & 15u), g.adding != 0u, g.most), whole += in.x * in.y;
                 }
         }
-    g.light[t.y * g.size.x + t.x] = packed(v * (1.0f / whole));
+    v *= 1.0f / whole;
+#ifdef WORLD_LIT  // before the lens: the mean over its disc is of what is lit
+    uint4* lit = (uint4*)(g.table + g.lit);
+    const float4 turn = asfloat(lit[COPY_LIT_TURN / 4]);
+    v.xyz *= lightAt((uint*)g.products[lit[1].z], lit, asfloat(lit[COPY_LIT_FROM / 4]).xy + turn.xy * float(t.x) + turn.zw * float(t.y));
+#endif
+    g.light[t.y * g.size.x + t.x] = packed(v);
 }
 
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }
@@ -202,3 +209,4 @@ void lensTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const bool shows = any(high > 0.0f), fine = any(high - low > 0.02f * high);
     g.copy[group.y * across + group.x] = (shows ? SEEN_SHOWS : 0u) | (shows && fine ? SEEN_FINE : 0u) | (low.w == 1.0f ? SEEN_HIDES : 0u);
 }
+#endif

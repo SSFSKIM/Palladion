@@ -221,6 +221,7 @@ struct ShaderPaint {
   std::uint32_t width = 0, height = 0;
 };
 
+inline constexpr char kField2d[] = "engine.field2d";
 /// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, or the engine.parts2d that
 /// make all of them for this frame alone (coverage2d::StepLayers::makers), and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
@@ -233,8 +234,10 @@ struct LayeredStep {
     std::vector<Params> layers;
     std::vector<ShaderPaint> paints;
     bool views = false;  // shows_views
+    std::vector<ir::Hash> fields;
   };
   std::vector<Run> runs;
+  std::vector<ir::Hash> fields;  // after the package's paints on the same port
 };
 
 /// How many of a description's 3D steps the graph draws: one where nothing varies in the shutter, or only light, for
@@ -250,6 +253,15 @@ inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d"
 /// And as the lens blurs it. What lays such pictures among the layers does what engine.world2d does besides, and is a kind of
 /// its own, so that a scene without planes has nothing to compile for them.
 inline constexpr char kPlanes2d[] = "engine.planes2d", kLens2dPlane[] = "engine.lens2d.plane", kWorld2dPlanes[] = "engine.world2d.planes";
+/// The light of the frame's lamps on those of the layers that are lit, and what reads it: the kinds above, each with a port more
+/// for it, and kinds of their own, so that a scene without a lamp has nothing to compile or to read for them.
+inline constexpr char kWorldLight[] = "engine.world_light", kWorld2dLit[] = "engine.world2d.lit", kWorld2dPlanesLit[] = "engine.world2d.planes.lit",
+                      kLens2dLit[] = "engine.lens2d.lit", kLens2dDrawnLit[] = "engine.lens2d.drawn.lit", kPlanes2dLit[] = "engine.planes2d.lit";
+/// How much light a drawing of the world stops at each place of it, and by how much less where that is averaged: what throws shadows there. Of a picture that keeps, and
+/// of one that the frame's engine.layers2d draws.
+inline constexpr char kCover2d[] = "engine.cover2d", kCover2dDrawn[] = "engine.cover2d.drawn";
+/// The kind that lays a frame's layers down.
+constexpr const char* world_kind_of(bool planes, bool lit) { return planes ? lit ? kWorld2dPlanesLit : kWorld2dPlanes : lit ? kWorld2dLit : kWorld2d; }
 struct WorldInputs {
   ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
   std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
@@ -257,6 +269,7 @@ struct WorldInputs {
     Params params;
     std::vector<Params> layers;  // what it is made from,
     bool drawn = false;          // or it is a picture drawn for the frame
+    bool lit = false;            // by `light`
   };
   std::vector<Copy> copies;
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
@@ -266,9 +279,13 @@ struct WorldInputs {
   struct Plane {
     Params params;  // of its engine.planes2d, and of the lens's
     bool blurred = false;
+    bool lit = false;
   };
   std::vector<Plane> planes;    // each made of `cards`, the engine.cards2d of all of them
   std::optional<Params> cards;
+  std::optional<Params> light;  // of its engine.world_light; none: nothing is lit
+  std::vector<Copy> covers;     // that this reads
+  bool lit = false;             // a layer that the lens doesn't blur, or not alone, is
 };
 
 /// An engine.soft2d, and how many of those before it in their list it reads, from the first on.

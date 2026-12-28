@@ -209,6 +209,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistryS
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_world_light(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  if (r.kind(graph::kWorld2d)) world2d::register_world_light(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   const view3d::ShutterOptions with{.cards = reads_cards(base)};

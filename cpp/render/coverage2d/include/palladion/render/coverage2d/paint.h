@@ -243,7 +243,11 @@ struct Paint {
 };
 
 // A form under its lights (paint_layout.h), without the words of its net, its lists and the row of what lies under it.
+struct WideField;
 struct PlacedForm {
+  std::shared_ptr<const WideField> wide;
+  scene::FormUse::Return returning = scene::FormUse::Return::None;
+  float gives = 1;
   std::vector<uint32_t> words;
   std::vector<std::shared_ptr<const ColourList>> lists;  // by light
   uint32_t net = 0;                                      // 1 + its place among the nets
@@ -359,8 +363,18 @@ struct PaintTable {
   size_t own_words = 0;
   std::vector<ShaderPicture> shaders;  // those that shaders make, each once
   std::vector<uint32_t> made;          // by place: 1 + which of them it is; 0: none
+  struct WideDispatch {
+    std::shared_ptr<const WideField> field;
+    size_t room, input, output;  // word offsets in the uploaded pictures and writable places
+    uint32_t sites;
+  };
+  std::vector<WideDispatch> wide;
+  size_t probe_words = 0;
+  size_t wide_words = 0;  // of `own_words`, the first: those of `wide`
+  size_t place_count() const { return places.size() + 4 * wide.size(); }  // one dispatch per four ordinary places
   size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
   void reside(const ResidentPlaces& resident);  // which of the sources lie there, and so where the others are
+  void field_products(std::span<const ir::Hash> names);
   void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
   // The addresses of a picture's place, that of the words behind the places, the set's and those of what shaders make being given.
   std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident, std::span<const uint64_t> shaded = {}) const;

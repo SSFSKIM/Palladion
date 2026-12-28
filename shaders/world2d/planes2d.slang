@@ -10,6 +10,9 @@ float inverse(float v) { return 1.0f / v; }
 #include "../coverage2d/coverage2d_light.slang"
 #include "../tier1/half16.slang"
 #include "plane_levels.slang"
+#ifdef WORLD_LIT
+#include "light_read.slang"
+#endif
 
 struct Planes2d {
     uint* sheets;   // SHEET_WORDS each
@@ -24,6 +27,9 @@ struct Planes2d {
     float farY;
     float far0;
     uint levels;    // how often it is halved
+#ifdef WORLD_LIT
+    uint* light;    // engine.world_light's
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Planes2d> g;
 
@@ -71,7 +77,10 @@ void plane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         const float nearest = asfloat(more.w);
         // (z - nearest) / nearest, held between 0 and 1: 1 to the last digit from twice the nearest on.
         const float fades = near * nearest <= 0.5f ? 1.0f : saturate(1.0f / (near * nearest) - 1.0f);
-        const float4 v = lightOf(sheetCell(word, words + (word >> 4), in));
+        float4 v = lightOf(sheetCell(word, words + (word >> 4), in));
+#ifdef WORLD_LIT
+        if (last.y != 0u) v.xyz *= lightAt(g.light, (uint4*)(g.sheets + last.y), float2(pixel));
+#endif
         const float a = v.w * (asfloat(more.y) * fades);
         const float3 c = v.xyz * (asfloat(more.z) * fades);
         if ((last.x & WORLD_IS_MULTIPLY) != 0u) light *= 1.0f - a + c, through *= 1.0f - a + c;

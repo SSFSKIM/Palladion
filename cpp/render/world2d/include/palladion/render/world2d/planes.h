@@ -12,6 +12,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/world2d/light.h"
 #include "palladion/render/world2d/world_layout.h"
 #include "palladion/scene/description.h"
 
@@ -31,13 +32,15 @@ struct PlanePicture {
   std::array<std::array<double, 9>, 2> ways{};  // PLANE_BACK and PLANE_ON, by rows,
   std::array<double, 3> gains{};                // and what `far` gains
   bool coloured = false;               // PLANE_IS_COLOURED
+  bool lit = false;                    // some of its sheets are
   std::vector<std::uint32_t> sheets;   // world_layout.h
   std::uint32_t levels = 0;            // how often it is halved for the lens
   /// Where the lens blurs it, the picture that the frame reads is another (engine.lens2d.plane), of these of the frame's tiles.
   bool blurred = false;
   std::array<std::int32_t, 2> shown_first{};
   std::array<std::uint32_t, 2> shown_tiles{};
-  std::uint32_t count() const { return std::uint32_t(sheets.size() / SHEET_WORDS); }
+  std::uint32_t sheet_count = 0;       // and behind them the records of the light on those that are lit, LIGHT_WORDS each
+  std::uint32_t count() const { return sheet_count; }
   static std::uint64_t cells(const std::array<std::uint32_t, 2>& tiles, std::uint32_t levels) {
     std::uint64_t n = 0;
     for (std::uint32_t k = 0; k <= levels; ++k) n += (std::uint64_t(tiles[0]) * 16 >> k) * (std::uint64_t(tiles[1]) * 16 >> k);
@@ -55,7 +58,8 @@ struct FramePlanes {
 };
 /// Throws std::invalid_argument for a content that is not drawn on a plane yet.
 FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int height, const coverage2d::CpuResources& resources,
-                         coverage2d::bin::PathStore* paths = nullptr, coverage2d::SoftStore* soft = nullptr);
+                         coverage2d::bin::PathStore* paths = nullptr, coverage2d::SoftStore* soft = nullptr,
+                         LightMaker* lamps = nullptr);
 
 /// How many of the frame's world layers, counted from the back, are behind a plane that is `far` everywhere (order_along).
 std::uint32_t slot_of(const scene::FrameDescription& frame, double far, std::uint32_t number);

@@ -287,5 +287,8 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
 Hash around_hash(const Around& a, Bytes* preimage = nullptr);
 /// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
 Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);
+/// Of a frame whose layers in the world are lit: H("palladion.scene.sections-world-light.v1", what it was without, f32x3 fill,
+/// vec(u8 far, f64x3 at, f32x3 colour, f32 reach)).
+Hash digest_with(const Hash& sections, const WorldLight& l, Bytes* preimage = nullptr);
 
 }  // namespace palladion::scene

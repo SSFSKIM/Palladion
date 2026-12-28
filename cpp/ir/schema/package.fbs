@@ -111,8 +111,10 @@ enum PropertyId : ushort {
   FormMelt = 48,      // 1: of a Form, how far apart two pieces' heights may be and still melt into one. Below 0 counts as 0
   LampReach = 49,     // 1: of a FormLamp, how far from it, in its own units, its light is half as strong. 0: it doesn't fall off
   LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
+                      // With FormPaint.wide: the share of wide light it takes, not of its direct lamps, 0 to 1.
   LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
-  LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
+  LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0. Of a FormLamp of WorldLight how large it is, which says how soft
+                      // its shadows are: the radius of a Near one in its own units, of a Far one the tangent of half the angle that it is wide
   WorldChoice = 53,   // 1, for whole frames: which entry of Node.world holds: 0 none (plain flat), k the entry k - 1.
                       // Base 0
   Distance = 54,      // 1: how far the node stands, at its anchor, from the camera it was laid out for; above 0 where an
@@ -790,11 +792,12 @@ table RadialGradient {
 ///
 /// It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
 /// nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
-/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. A card in the world is a
-/// sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one another,
-/// wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that nearest node,
-/// multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode above the source
-/// does not act on it.
+/// Scale and then PaintUse.place act after that, in the user's coordinates (User). With Rest they take the source's own
+/// coordinates to the net at rest instead, and the source's place acts on nothing but the light in it. A card in the world
+/// is a sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one
+/// another, wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that
+/// nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode
+/// above the source does not act on it.
 ///
 /// On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 /// has no box and takes no part in a layout.
@@ -986,6 +989,65 @@ table FormPaint {
   /// For a form other than a Plane: a Form of one Plane facing us, n = (0, 0, 1), in the space that holds it, its
   /// parent's. With s = 1 + k r a place (q, height) stands at (e + s (q - e), -r + s height) in that space.
   stands:uint = 4294967295 (id: 13);
+  /// A WideLight, or none. Adds the surface's linear colour times the arriving light to the shade, before the
+  /// FormLights. Its normal follows the strokes, not a FormLight's borders. Refused: a node of any other kind.
+  wide:uint = 4294967295 (id: 14);
+}
+
+/// One drawing, in the film's paint order, not one emitter per path. A node includes its descendants. A clear
+/// part hides nothing; an opaque part with gives=0 still hides what is under it. One index in WideLight.values
+/// per node: the nonnegative share it returns, both of direct light and (held to 1) of light that came on.
+table WideSurface {
+  nodes:[uint] (id: 0);
+  gives:[uint] (id: 1);
+}
+
+/// A drawing that shines on either side, by its linear premultiplied colours times values[strength].
+table WidePicture {
+  nodes:[uint] (id: 0);
+  strength:uint (id: 1);
+}
+
+/// Each way starts six consecutive outputs: direction towards the light (x,y,z) and linear RGB radiance.
+/// A single way is uniform. Several interpolate by direction; include the lower hemisphere as well.
+/// light (a Light node, for a world sky or photograph) is reserved and refused by name.
+table WideSky {
+  ways:[uint] (id: 0);
+  light:uint = 4294967295 (id: 1);
+}
+
+union WideKind { WideSurface, WidePicture, WideSky }
+
+/// A plane in the room, with the map from its space to the drawing, as FormCaster.stands. The room and drawing
+/// coordinates are those of the WideLight's parent. The sky has no plane. on_layer is reserved for the plane of
+/// a world layer; naming one is refused until the map from the world to the room is defined.
+table WideGiver {
+  kind:WideKind (id: 1);
+  stands:uint = 4294967295 (id: 2);
+  on_layer:uint = 4294967295 (id: 3);
+}
+
+/// What takes the light on the way. With alpha a and straight colour g, takes much a (1 - clear g) by channel,
+/// much and clear of the sheet's fourth mark as for FormCaster. No self-shadow at the sheet.
+table WideStopper {
+  nodes:[uint] (id: 0);
+  stands:uint = 4294967295 (id: 1);
+  on_layer:uint = 4294967295 (id: 2);
+}
+
+/// Light from what is drawn (docs/doperpowers/specs/2026-12-27-c2-given-light.md). A definition with one program,
+/// indexed by scalar output. Make every drawing, including nested pictures and masks, without any WideLight:
+/// even a screen that shows its user has no circular read. A surface gives values[factor] (normally 4) times
+/// its share of max(lit - shade, 0) in linear light. Three exchanges; closed of the open directions returns the
+/// room's mean light, the remainder the sky. A normal n gets the integral of radiance times max(n.way,0) / pi.
+/// Refused: no givers, a missing kind or value, closed outside [0,1], a drawing without 2D nodes, a missing
+/// share, a sheet without the Plane and its four marks, a sky without ways or with a sheet, on_layer or sky.light.
+table WideLight {
+  gives:[WideGiver] (id: 0);
+  stoppers:[WideStopper] (id: 1);
+  values:ExprRef (id: 2);
+  factor:uint (id: 3);
+  closed:double (id: 4);
 }
 
 /// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
@@ -1169,8 +1231,8 @@ enum PaintUnit : ubyte {
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
              // instant, warped but not trimmed or dashed, without its stroke. For a gradient a side of
              // nothing, a level line's, is as long as the other, about the line
-  Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now. Not of a
-             // SoftPicture. Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
+  Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now.
+             // Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
              // `place`; its marks and lamps are where they are now
 }
 
@@ -2261,6 +2323,7 @@ union NodeKind {
   ColorScale,
   Lines,
   Wind, Pin, Bake, Vent,
+  WideLight,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -2444,6 +2507,38 @@ table Node {
   /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
   /// A Density below it is not cut: the glow of a solid stays that of the whole one.
   cut_by:[uint] (id: 22);
+  /// Of a node with entries in `world`, or below one: how what it and its subtree draw takes the lamps of the drawn world
+  /// (Composition.world_light), but what of it says so for itself. None on the way up to that layer: it shows its own colours. Refused by name
+  /// (LAYER_INVALID, LAYER_UNSUPPORTED) elsewhere, and inside what makes one picture of several, which is lit as one.
+  lit:Lit (id: 23);
+}
+
+/// A drawing in the light of a drawn world's lamps. At a place P of it, in linear sRGB, its colour is multiplied by
+///
+///   fill + sum over `lamps` of colour face share / (1 + (|lamp - P| / reach)^2),
+///
+/// `face` being max(n . l, 0) of the plane that its layer was laid down on, whose normal n is on the side that its layout's eye saw (of what is
+/// on a plane, WorldLayer.plane, on the side that is seen now), l the direction to the lamp. One far away falls off by nothing.
+table Lit {
+  /// Its place in WorldLight.lamps, of each lamp that lights it.
+  lamps:[uint] (id: 0);
+  /// It is a picture of something round, which the camera's side shows of a lamp (1 + n . l) / 2 on the average, and not a surface.
+  body:bool (id: 1);
+  /// It gives its light itself: it shows its own colours, whatever its layer has. Then nothing else is said.
+  unlit:bool (id: 2);
+}
+
+/// The lamps of the drawn world. FillColor of each is its colour, encoded as every colour, and multiplied by LightGain and by how far the
+/// lamp shows (Opacity).
+table WorldLight {
+  /// FormLamps, 32 at most, each a layer in the world or inside one: a Near one where that stands, its reach in its own units and none where that is 0; of a
+  /// Far one the direction as the picture of its layer's layout has it, x to the right, y up and z towards us.
+  lamps:[uint] (id: 0);
+  /// A FormLamp whose place says nothing: the light that is there without them. 0xFFFFFFFF: white.
+  fill:uint = 4294967295 (id: 1);
+  /// By lamp, whether what it lights throws shadows: every drawing that it lights, one that is half-transparent by half, but what lies in the plane that the
+  /// lamp itself stands in, which holds it. Empty: all do.
+  shadows:[bool] (id: 2);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -3036,6 +3131,8 @@ table Composition {
   /// Of a view's scene, as the engine makes it from the scene's (View), and in no package: the eye that layers were laid out
   /// for and that a Seen read asks for. Such a scene names no finish.
   laid_for:Eye (id: 21);
+  /// What lights those of its layers in the world that say so (Node.lit).
+  world_light:WorldLight (id: 22);
 }
 
 /// What a frame is seen by: a Camera, and the Group whose transform is that camera's in the frame. Absent: none.
@@ -3380,4 +3477,3 @@ table ScenePackage {
   baked:Baked (id: 6);
   build_info:BuildInfo (id: 7, non_semantic);
 }
-

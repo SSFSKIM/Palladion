@@ -62,6 +62,7 @@ struct Brought {
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
   std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
   bool planes = false;                                 // whether a layer of it may lie on a plane there (add_planes)
+  bool lamps = false;                                  // and be lit by lamps there (add_world_light)
 };
 // With what the scenes of its views bring.
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);

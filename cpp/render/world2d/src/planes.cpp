@@ -50,6 +50,7 @@ struct Seen {
   std::array<double, 3> far{}, disc{};  // PlanePicture
   std::array<Nine, 2> ways{};
   std::array<double, 3> gains{};
+  std::array<double, 12> place{};  // what a pixel, by the first one's middle, comes to in the world (RUN_PLACE)
 };
 /// One that turns past its edge while the shutter is open, or that the eye goes through, is seen from both of its sides, and in
 /// between it is a line: no map takes one of its pictures to the other. It is then what is seen of it from the side that is seen
@@ -84,16 +85,22 @@ std::optional<Seen> seen_in_the_middle(const scene::Card& card, const scene::Vie
   if (!many) return std::nullopt;
   Nine to{};
   std::array<double, 3> third{};
+  std::array<double, 12> own{};  // the drawing's x, y and 1 in the world
   Seen out;
   for (const std::size_t half : {first + (many - 1) / 2, first + many / 2}) {
     const Step& s = all[half];
     const auto& plane = card.plane[std::min(half, card.plane.size() - 1)];
     for (std::size_t k = 0; k < 9; ++k) to[k] += .5 * s.m[k];
+    for (std::size_t k = 0; k < 12; ++k) own[k] += .5 * double(plane[k < 8 ? k : k + 4]);
     for (std::size_t k = 0; k < 3; ++k) third[k] += .5 * double(plane[k == 2 ? 15 : 4 * k + 3]), out.far[k] += .5 * s.far[k], out.disc[k] += .5 * s.disc[k];
   }
   const double area = determinant(to);
   if (!(area != 0) || !std::isfinite(area)) return std::nullopt;
   for (std::size_t k = 0; k < 3; ++k) out.map.x[k] = to[k] + .5 * to[6 + k], out.map.y[k] = to[3 + k] + .5 * to[6 + k], out.map.w[k] = to[6 + k];
+  const Nine from = adjoint(to);  // above 0 in its third where the plane is before the eye, by the area's sign
+  for (std::size_t c = 0; c < 3; ++c)
+    for (std::size_t k = 0; k < 4; ++k)
+      for (std::size_t j = 0; j < 3; ++j) out.place[4 * c + k] += own[4 * j + k] * from[3 * j + c] / area;
   // Before the eye, as far as it may come at least, and on the side of the drawing that its layout's eye saw.
   std::array<double, 3> before;
   for (std::size_t k = 0; k < 3; ++k) before[k] = to[6 + k] - double(card.layer->nearest) * third[k];
@@ -120,6 +127,48 @@ std::optional<Seen> seen_in_the_middle(const scene::Card& card, const scene::Vie
   return out;
 }
 
+/// Seen::place in the world as the lamps have it, and not from the 3D section's origin.
+std::array<double, 12> in_the_world(const Seen& seen, const scene::Scene3& s) {
+  std::array<double, 12> p = seen.place;
+  for (std::size_t c = 0; c < 3; ++c)
+    for (std::size_t k = 0; k < 3; ++k) p[4 * c + k] += s.origin[k] * p[4 * c + 3];
+  return p;
+}
+/// The same of a card that has a plane of its own for light: by where a pixel's place is in the drawing.
+std::array<double, 12> on_its_plane(const scene::Lit::Plane& plane, const coverage2d::PlaneMap& map) {
+  Nine to;  // to the pixels by their middles
+  for (std::size_t k = 0; k < 3; ++k) to[k] = map.x[k] - .5 * map.w[k], to[3 + k] = map.y[k] - .5 * map.w[k], to[6 + k] = map.w[k];
+  const Nine from = adjoint(to);
+  const double area = determinant(to);
+  std::array<double, 12> out{};
+  for (std::size_t c = 0; c < 3; ++c) {
+    for (std::size_t k = 0; k < 3; ++k)
+      for (std::size_t j = 0; j < 3; ++j) out[4 * c + k] += plane.place[j][k] * from[3 * j + c] / area;
+    out[4 * c + 3] = from[6 + c] / area;
+  }
+  return out;
+}
+/// The normal of the card's plane in the middle of the shutter, on the side that the eye is on.
+std::array<double, 3> facing(const scene::Card& card, const scene::View& view) {
+  const auto& m = card.plane[card.plane.size() / 2];
+  const auto& v = view.steps[view.steps.size() / 2].view_from_world;
+  // Its two sides at a place that is there; a place's change along x is its column less the fourth number's part.
+  const auto col = [&](std::size_t c, std::size_t k) { return double(m[4 * c + k]); };
+  std::array<double, 3> x, y, at;
+  for (std::size_t k = 0; k < 3; ++k) at[k] = col(3, k) / col(3, 3), x[k] = col(0, k) - at[k] * col(0, 3), y[k] = col(1, k) - at[k] * col(1, 3);
+  std::array<double, 3> n{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+  const double size = std::hypot(n[0], n[1], n[2]);
+  if (!(size > 0)) return {0, 0, 1};
+  // Before the eye the plane's place less the eye, by the view's own axes.
+  double side = 0;
+  for (std::size_t r = 0; r < 3; ++r) {
+    double seen = double(v[12 + r]), turned = 0;
+    for (std::size_t k = 0; k < 3; ++k) seen += double(v[4 * k + r]) * at[k], turned += double(v[4 * k + r]) * n[k];
+    side += seen * turned;
+  }
+  for (double& c : n) c /= side > 0 ? -size : size;
+  return n;
+}
 /// Where a pixel looks in the middle's picture at an end of the shutter; nothing where the plane isn't seen there.
 std::optional<std::array<double, 2>> looks_at(const Nine& way, double x, double y) {
   const double w = way[6] * x + way[7] * y + way[8];
@@ -193,6 +242,7 @@ struct Making {
   std::array<std::int32_t, 2> last{INT32_MIN, INT32_MIN};
   std::vector<coverage2d::LayerPlace> places;  // of its sheets, from the frame's first tile
   std::vector<ir::Hash> names;
+  std::vector<LightMaker::Record> lights;
   /// Whether the frame sees any of it.
   bool finish(int width, int height);
 };
@@ -205,6 +255,14 @@ bool Making::finish(int width, int height) {
     U* const w = p.sheets.data() + SHEET_WORDS * k;
     const auto& at = places[k];
     w[SHEET_CORNER] = U(at.x - p.first[0]), w[SHEET_CORNER + 1] = U(at.y - p.first[1]), w[SHEET_ACROSS] = at.across, w[SHEET_ACROSS + 1] = at.down;
+  }
+  p.sheet_count = U(p.sheets.size() / SHEET_WORDS), p.lit = !lights.empty();
+  p.sheets.resize((p.sheets.size() + 3) & ~std::size_t(3));
+  for (U k = 0; k < p.sheet_count; ++k)
+    if (U& at = p.sheets[SHEET_WORDS * k + SHEET_LIGHT]) at = U(p.sheets.size()) + LIGHT_WORDS * (at - 1);
+  for (auto l : lights) {  // whose places count from the plane's first tile there
+    for (std::size_t i = 0; i < 2; ++i) l[LIGHT_FIRST + i] -= U(16 / 8 * p.first[i]);
+    p.sheets.insert(p.sheets.end(), l.begin(), l.end());
   }
   p.tiles = {U(last[0] - p.first[0]), U(last[1] - p.first[1])};
   p.shown_first = p.first, p.shown_tiles = p.tiles;
@@ -236,7 +294,7 @@ bool Making::finish(int width, int height) {
 }  // namespace
 
 FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int height, const coverage2d::CpuResources& resources,
-                         coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft) {
+                         coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft, LightMaker* lamps) {
   FramePlanes out;
   if (!frame.scene3) return out;
   std::map<std::pair<U, U>, std::vector<const scene::Card*>> by;  // plane; or 0, and the rank of an upright layer that is one
@@ -248,7 +306,7 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
   std::vector<coverage2d::DrawnCard> drawn;
   std::vector<coverage2d::DrawnCards::Input> laid;
   for (auto& [of, cards] : by) {
-    std::ranges::sort(cards, {}, [](const scene::Card* c) { return c->layer->rank; });
+    std::ranges::stable_sort(cards, {}, [](const scene::Card* c) { return c->layer->rank; });  // the runs of one that is lit in parts have one rank
     // Its distance and its disc are those of the first that is drawn, for all.
     std::optional<std::pair<std::array<double, 3>, std::array<double, 3>>> plane;
     std::array<double, 3> gains{};
@@ -283,9 +341,15 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
       e.hash(card->content->hash).u32(U(card->place.x)).u32(U(card->place.y)).u32(card->place.across).u32(card->place.down);
       for (const auto& row : card->rows) e.hash(row.content->hash).u32(U(row.place.x)).u32(U(row.place.y)).u32(row.place.drawn_across).u32(row.place.drawn_down);
       e.f32(l.opacity).f32(l.brightness).f32(l.nearest).u32(U(l.blend));
-      m.names.push_back(e.done());
       coverage2d::LayerPlace at = card->place;
       at.x -= past[0], at.y -= past[1];
+      std::optional<LightMaker::Record> light;
+      if (l.lit && lamps && *lamps) {
+        const std::array<double, 4> box{16. * at.x, 16. * at.y, 16. * (at.x + double(at.across)), 16. * (at.y + double(at.down))};
+        light = lamps->add(*l.lit, l.lit->plane ? on_its_plane(*l.lit->plane, seen->map) : in_the_world(*seen, *frame.scene3), l.lit->plane ? l.lit->plane->toward : facing(*c, *frame.view), box);
+        e.hash(lamps->name(*light));
+      }
+      m.names.push_back(e.done());
       p.first = {std::min(p.first[0], at.x), std::min(p.first[1], at.y)};
       m.last = {std::max(m.last[0], at.x + std::int32_t(at.across)), std::max(m.last[1], at.y + std::int32_t(at.down))};
       p.coloured = p.coloured || l.blend == schema::BlendMode::Multiply;
@@ -295,6 +359,7 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
       w[SHEET_FIRST] = U(drawn.size());  // the card, until all are laid out
       w[SHEET_ALPHA] = bits(l.opacity), w[SHEET_GAIN] = bits(double(l.opacity) * double(l.brightness)), w[SHEET_NEAREST] = bits(l.nearest);
       w[SHEET_FLAGS] = l.blend == schema::BlendMode::Plus ? WORLD_IS_PLUS : l.blend == schema::BlendMode::Multiply ? WORLD_IS_MULTIPLY : 0;
+      if (light) w[SHEET_LIGHT] = 1 + U(m.lights.size()), m.lights.push_back(*light);
       drawn.push_back(*card), laid.push_back(std::move(in));
     }
     for (Making& m : made)
@@ -304,7 +369,7 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
   out.cards = std::make_shared<const coverage2d::DrawnCards>(std::move(drawn), std::move(laid));
   if (out.cards->makers().front().bytes >> 34) throw std::invalid_argument("world2d: the layers on planes take more than sixteen gigabytes");
   for (PlanePicture& p : out.pictures)
-    for (std::size_t k = 0; k < p.sheets.size(); k += SHEET_WORDS) p.sheets[k + SHEET_FIRST] = U(out.cards->laid()[p.sheets[k + SHEET_FIRST]].first / 4);
+    for (std::size_t k = 0; k < SHEET_WORDS * std::size_t(p.count()); k += SHEET_WORDS) p.sheets[k + SHEET_FIRST] = U(out.cards->laid()[p.sheets[k + SHEET_FIRST]].first / 4);
   return out;
 }
 

@@ -138,6 +138,8 @@ class Scene:
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
         self.gravity = _gravity(gravity)  # metres a second squared: what pulls at all that is simulated
+        self.world_light = None  # what shines on a drawn world: the FormLamps, and that of what is there without them (`light/room.py`)
+        self.fill_color = None  # the colour of that, three numbers as every colour's; None: white
         self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"
@@ -542,8 +544,8 @@ class Scene:
     _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_names", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "lit_finish", "in_frame", "camera",
-                 "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
+                 "_default_lamps", "_fills", "world_light")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "fill_color", "default_camera", "_compiling", "_saved", "_broken",
               "shutter_angle", "gravity")  # what the last write found, for the run that asked for it
 
     @property
@@ -1612,7 +1614,7 @@ class _Emitter:
                 if caps is not None:
                     fb.LightAddCaps(b, caps)
             return fb.NodeKind.Light, fb.LightEnd(b)
-        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.WideLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
         if isinstance(n, N.RestMesh):
             r = self.resource(self._flat_resource(fb.RestPlacesStart, [
@@ -1978,6 +1980,7 @@ class _Emitter:
         world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
         cut_by = self.cut_by(n) if n.cut_by else None
+        lit = self.world_lit(n.world_lit) if n.world_lit is not None else None
         shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
@@ -2012,6 +2015,8 @@ class _Emitter:
             fb.NodeAddWorld(b, world)
         if cut_by is not None:
             fb.NodeAddCutBy(b, cut_by)
+        if lit is not None:
+            fb.NodeAddLit(b, lit)
         if shown is not None:
             fb.NodeAddShownFrame(b, shown)
         if n.at_opening and id(n) not in self.together:
@@ -2067,6 +2072,24 @@ class _Emitter:
         for o in reversed(n.cut_by):
             self.b.PrependUint32(self.node_index[id(o)])
         return self.b.EndVector()
+
+    def world_lit(self, lit: N.WorldLit) -> int:
+        """How a node takes the light of a drawn world (Node.world_lit)."""
+        def make() -> int:
+            b = self.b
+            lamps = b.CreateNumpyVector(np.asarray(lit.lamps, dtype=np.uint32)) if lit.lamps else None
+            fb.LitStart(b)
+            if lamps is not None:
+                fb.LitAddLamps(b, lamps)
+            if lit.body:
+                fb.LitAddBody(b, True)
+            if lit.unlit:
+                fb.LitAddUnlit(b, True)
+            return fb.LitEnd(b)
+
+        if (off := self._shared.get(("lit", lit))) is None:
+            off = self._shared[("lit", lit)] = make()
+        return off
 
     def world(self, n: N.Node) -> int:
         """Node `n`'s ways to stand before the camera (Node.world)."""
@@ -2475,6 +2498,17 @@ class _Emitter:
         names = [self.names(n) for n in s._names if any(id(x.words) in self.node_index for x in n.names)]
         names_vec = self.vector(fb.CompositionStartNamesVector, names) if names else None
         sounds_vec = self.vector(fb.CompositionStartSoundsVector, sounds) if sounds else None
+        world_light = None
+        if s.world_light is not None:
+            lamps, fill, shadows = s.world_light
+            of = b.CreateNumpyVector(np.asarray([self.node_index[id(n)] for n in lamps], dtype=np.uint32))
+            thrown = None if all(shadows) else b.CreateNumpyVector(np.asarray(shadows, dtype=np.bool_))
+            fb.WorldLightStart(b)
+            fb.WorldLightAddLamps(b, of)
+            if thrown is not None:
+                fb.WorldLightAddShadows(b, thrown)
+            fb.WorldLightAddFill(b, self.node_index[id(fill)])
+            world_light = fb.WorldLightEnd(b)
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
         fb.CompositionAddExpr(b, expr)
@@ -2504,6 +2538,8 @@ class _Emitter:
             fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
         if names_vec is not None:
             fb.CompositionAddNames(b, names_vec)
+        if world_light is not None:
+            fb.CompositionAddWorldLight(b, world_light)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if (camera := s.camera or self._own_camera()) is not None:

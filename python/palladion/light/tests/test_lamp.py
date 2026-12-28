@@ -119,8 +119,8 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
 
 
 @pytest.mark.parametrize("words, match", [
-    (dict(at=(0, 0, 3), direction=(1, 0, 0)), "say one of the two"),
-    (dict(), "say one of the two"),
+    (dict(at=(0, 0, 3), direction=(1, 0, 0)), "say one of the four"),
+    (dict(), "say one of the four"),
     (dict(size=(2, 1)), "place"),
     (dict(direction=(1, 0, 0), size=(2, 1)), "angular_size="),
     (dict(direction=(1, 0, 0), aim=(0, 0, 0)), "size="),
@@ -135,7 +135,6 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
     (dict(at=(0, 0, 3), aim=(0, 0, 0)), "size="),
     (dict(at=(0, 0, 3), angular_size=.1), "direction="),
     (dict(at=(0, 0, 3), power=100), "size="),
-    (dict(at=(0, 0, 3), casts_shadows=True), "size="),
     (dict(at=(0, 0, 3), size=(2, 1), illuminance=1, power=100), "one of"),
     (dict(at=(0, 0, 3), size=(2, 1), strength=-1), "from 0"),
     (dict(direction=(1, 0, 0), angular_size=30), "radians"),
@@ -150,12 +149,10 @@ def test_words_that_contradict_each_other_are_refused_at_the_line(words, match) 
 
 
 def test_the_words_of_later_lamps_are_refused_by_name() -> None:
-    for word in ("radius", "angle"):
-        with pytest.raises(NotImplementedError, match=f"{word}=.*local lamps"):
-            P.Lamp((0, 0, 3), **{word: .1})
-    for word in ("picture", "spread"):
-        with pytest.raises(TypeError, match=f"unexpected keyword argument '{word}'"):
-            P.Lamp((0, 0, 3), size=(2, 1), **{word: .1})
+    with pytest.raises(NotImplementedError, match="angle=.*local lamps"):
+        P.Lamp((0, 0, 3), angle=.1)
+    with pytest.raises(TypeError, match="unexpected keyword argument 'spread'"):
+        P.Lamp((0, 0, 3), size=(2, 1), spread=.1)
 
 
 def test_a_word_of_another_lamp_is_refused_where_it_is_set() -> None:

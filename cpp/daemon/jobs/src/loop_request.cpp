@@ -614,11 +614,12 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     all.push_back('k');
     out.epoch = ir::blake3(all);
   }
-  if (brought.finish || brought.shaders || brought.measured || brought.layers) {
+  if (brought.finish || brought.shaders || brought.measured || brought.layers || brought.lamps) {
     const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
       if (brought.finish) registry = source::add_finish(*registry);
       if (brought.measured) registry = source::add_meter(*registry);
       if (brought.layers) registry = source::add_layers(*registry);
+      if (brought.lamps) registry = source::add_world_light(*registry);
       return brought.shaders ? source::add_shaders(*registry, brought.shaders) : registry;
     };
     out.registry = with(out.registry);

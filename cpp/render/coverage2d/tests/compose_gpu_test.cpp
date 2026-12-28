@@ -31,6 +31,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
+#include "rest_scenes.h"
 #include "video_frames.h"
 #include "wire_file.h"
 
@@ -65,6 +66,16 @@ std::vector<Input> made() {
     b.overlay_step(std::move(draws));
     out.push_back({name, b.finish(), 1, size, std::cref(paths)});
   };
+  for (bool tinted : {false, true}) {
+    auto d = star(140, .2f, 0, 0, {1, 1, 1, 1}, 4);
+    auto content = scene::make_picture_content({star(18, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(10, .2f, -5, 2, {0, 0, 1, 1}, 2)});
+    scene::paint_with(d, scene::make_soft_picture(content, {}, schema::Interpolation::Encoded, tinted),
+                      {1, 0, 0, 1, 0, 0}, tinted ? std::optional(scene::Vec4{.2f, .9f, .6f, 1.f}) : std::nullopt, .9f, false);
+    d.rest = testing::grid(8, 30, [](const testing::Point& p) {
+      return testing::Point{p[0] * (1.7 + .035 * p[0]) + .2 * p[1], p[1] * (.9 + .01 * p[0])};
+    });
+    one(tinted ? "sharp sheet, tinted" : "sharp sheet, coloured", {d}, {106, 76});
+  }
   std::vector<scene::Draw2> crowd;
   for (uint32_t i = 0; i < 48; ++i) {
     const float t = float(i);
@@ -416,6 +427,7 @@ struct Bench {
     ASSERT_TRUE(pipelines) << error;
     NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, ids, LightSteps::Cpu, store ? &*store : nullptr, {}, alone, soft);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
+    if (f.data->fields()) f.share_fields();
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
     std::string why;
@@ -433,6 +445,15 @@ struct Bench {
       got = run(f, *made.instance, why);
     }
     ASSERT_TRUE(why.empty()) << in.name << ": " << why;
+    if (f.data->fields()) {
+      auto next=graph::instantiate(f.ic);
+      ASSERT_TRUE(next.instance) << next.error;
+      ASSERT_EQ(next.instance->units.size(),1u);
+      EXPECT_TRUE(node_passes(next.instance->units[0],"coverage2d.gather").empty());
+      const auto repeat=run(f,*next.instance,why);
+      ASSERT_TRUE(why.empty()) << why;
+      EXPECT_TRUE(repeat==got) << in.name << ": reading a kept field changed the frame";
+    }
     after(f, *made.instance, got);
   }
 };
@@ -645,6 +666,54 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// A window's hard light that fills a frame at 4K: a picture larger than a node takes of others.
+TEST(CoverageCompose, AHardLightAt4KIsTheCpus) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
+  const Size size{3840, 2160};
+  const auto shape = [](std::vector<std::array<float, 2>> p) {
+    scene::Draw2 one;
+    one.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, std::move(p)));
+    one.transform = {1, 0, 0, 1, 0, 0}, one.color = {.8f, .7f, .5f, 1}, one.opacity = 1, one.entity = 1;
+    return one;
+  };
+  std::vector<scene::Draw2> slats;
+  for (int i = -10; i < 10; ++i) slats.push_back(shape({{-1900, 100.f * i}, {1900, 100.f * i + 30}, {1900, 100.f * i + 91}, {-1900, 100.f * i + 61}}));
+  auto pic = std::make_shared<scene::PictureUse>();
+  pic->soft = scene::make_soft_picture(scene::make_picture_content(std::move(slats)), {0, 0}, schema::Interpolation::Encoded, true).picture, pic->tinted = true;
+  scene::FormUse f;
+  scene::FormPiece wall;
+  wall.shape = scene::FormPiece::Shape::Plane, wall.from = {0, 0, 1, 0};
+  f.form = scene::make_form(0, {wall}), f.base = {.1f, .1f, .2f, 1};
+  scene::FormCaster c;
+  c.picture = pic, c.rise = 20, c.lamp = 0, c.inverse = true;
+  f.casters = {c};
+  scene::FormLight l;
+  l.stops = scene::make_stop_list({{0, {1, .8f, .5f, 1}}, {1, {.4f, .2f, .1f, 1}}}, schema::Interpolation::Encoded, false);
+  l.far = true, l.lamp = {.3, .2, .93}, l.softness = 1;
+  f.lights = {l};
+  scene::Draw2 page = shape({{-1920, -1080}, {1920, -1080}, {1920, 1080}, {-1920, 1080}});
+  page.paint = scene::PaintKind::Form, page.form = scene::make_form_use(std::move(f));
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(float(size.width), float(size.height)));
+  b.overlay_step({page});
+  Arm arm;
+  arm.options = fronted();
+  arm.resident = arm.soft = true;
+  Bench bench(*d, arm);
+  Differences diff;
+  uint64_t cells = 0;
+  bench.frame({"hard light", b.finish(), 1, size, testing::scene_images}, [&](const NodeFrame& of, const graph::Instance&, const Pixels& got) {
+    compare("hard light", got, finished(of), diff);
+    if (const auto& soft = of.data->soft())
+      for (const auto& p : soft->pictures()) cells += uint64_t(p.of->width) * p.of->height;
+  });
+  EXPECT_GT(cells, 1u << 23);  // it was drawn there
+  EXPECT_EQ(diff.all(), 0u) << diff.first;
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 // Many pictures of many sizes by one node, each as the CPU draws it alone: by the front passes, where they take all of the
 // pictures, and by the CPU's records.
 TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
@@ -652,8 +721,8 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
-  // Lit ones have draws of every brightness up to 40 times white, and of every blend.
-  const auto lit = [](const Input& in) {
+  // Lit ones have draws of every brightness up to 40 times white, and of every blend; the first of those drawn together one over white.
+  const auto lit = [](const Input& in, bool first) {
     const scene::OverlayStep& s = *in.frame->overlay[0];
     auto draws = std::make_shared<std::vector<scene::Draw2>>();
     draws->reserve(s.draws.size());
@@ -663,6 +732,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       scene::Draw2& to = draws->emplace_back(*from);
       order.push_back(&to);
       if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
+      if (first && order.size() == 1) to.brightness = 4.f;
       if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 19);
     }
     auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
@@ -672,12 +742,12 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   for (const auto [front, bright] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
     test::PicturesWorld world(*d, front ? fronted() : records());
     std::map<std::string, size_t> by;
-    size_t pictures = 0, parts = 0, wrong = 0;
+    size_t pictures = 0, parts = 0, wrong = 0, above = 0;
     std::string first;
     for (size_t at = 0; at < all.size(); at += 7) {
       const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
       std::vector<LayerPicture> list;
-      for (const Input& in : some) list.push_back({bright ? lit(in) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
+      for (const Input& in : some) list.push_back({bright ? lit(in, &in == &some.front()) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
       const regions::ResourceFn any = [&](const ir::Hash& h) {
         for (const Input& in : some)
           try {
@@ -688,7 +758,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       };
       const auto store = std::make_shared<LayerStore>();
       const auto drawn = DrawnLayers::make(list, any, store->cells());
-      if (bright) EXPECT_TRUE(drawn->above());
+      above += drawn->above();
       const auto got = test::run_pictures(world, drawn, any, store);
       ASSERT_EQ(got.error, "") << some[0].name;
       ++by[got.member], parts += drawn->names().size();
@@ -713,6 +783,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
     std::printf("}\n");
     EXPECT_EQ(wrong, 0u) << first;
+    if (bright) EXPECT_GT(above, 30u);  // a run whose frames have one draw each may have none past white
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
     if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);

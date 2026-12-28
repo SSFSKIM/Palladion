@@ -618,11 +618,22 @@ class Writer {
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // draws of an incomplete path, or of a picture with one
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
+  bool direct_ = false;  // even a picture in a mask in a giver sees no WideLight
+  // A receiver can see the same room on a different clock than its neighbour.
+  std::map<std::pair<std::uint32_t, std::int64_t>, EvaluatedScene> room_views_;
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t>, std::shared_ptr<const WideRoom>> rooms_;
+  std::shared_ptr<const WideUse> wide_use(std::uint32_t id, std::uint32_t user, const Affine2d& place,
+                                         const std::array<double, 4>& standing, const Scene& sc);
   bool covers_ = false;  // and it shades a form: a form in it is what it covers,
   bool black_ = false;   // and whatever covers is black, but where a lamp's light takes its colours
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
+  std::shared_ptr<const WorldLight> world_light_;  // what shines there
+  std::uint32_t shadows_ = 0;                      // a bit for each lamp that is lit and throws shadows,
+  std::vector<WorldCaster> casters_;               // and what throws them,
+  std::vector<std::int32_t> caster_of_;            // of the layer in world_layers' list, or -1
+  void casts(std::shared_ptr<const OverlayStep> content, std::uint32_t lit, std::uint32_t node, const eval::Mat4* place, std::int32_t layer, float stroke);
   std::vector<Card> planes_;  // the layers on planes
   std::vector<std::shared_ptr<const OverlayStep>> world_kept_;  // the same of world_: by layer the kept content, or null
   std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
@@ -824,6 +835,9 @@ class Writer {
   /// The draws of `source`'s content and its groups; of a card's under `stretch`, with its strokes widened.
   std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
                                        const std::optional<Affine2d>& stretch = std::nullopt, double width = 1);
+  void world_lamps();
+  /// How a layer of `node`, or a part of one, is lit whose lit_of is `of`.
+  std::optional<Lit> lit_as(std::uint32_t of, bool upright, std::uint32_t node) const;
   std::vector<SeenLayer> world_layers(const Scene& sc);
   std::shared_ptr<const OverlayStep> layer_content(std::uint32_t node, const Scene& sc);
   /// The layers on planes, which are the frame's cards, and the eye that sees them (camera_steps_).

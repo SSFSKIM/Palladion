@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "palladion/ir/build.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/coverage2d/transfer.h"
@@ -29,7 +29,7 @@ void draw(const std::filesystem::path& file, int side, long frame_index, const s
   std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
   ir::Diagnostics d;
   if (file.extension() != ".pldn") {
-    auto built = ir::build_package(bytes, d);
+    auto built = daemon::jobs::build_package(bytes, d);
     if (!built) throw std::runtime_error(said(d));
     bytes = std::move(built->file);
   }

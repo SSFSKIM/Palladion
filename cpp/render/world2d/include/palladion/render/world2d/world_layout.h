@@ -28,6 +28,7 @@
 #define COPY_ACROSS 6     // whole: parts, across and down
 #define COPY_PARTS 8      // whole: the word where its parts begin
 #define COPY_SHARE 9
+#define WORLD_LIGHT 50    // whole, in what the first copy leaves: the word where the record of the light on the layer is, LIGHT_WORDS; 0: it shows its own colours
 
 #define WORLD_IS_OWN 1       // else a kept picture
 #define WORLD_IS_SMEARED 2   // it moves while the shutter is open
@@ -37,6 +38,7 @@
 #define WORLD_IS_SHARP 32    // it shows the picture itself
 #define WORLD_IS_COPY 64     // and the lens's first copy; twice that: the second
 #define WORLD_IS_WITH 256    // the layer behind it moves over the shutter just as it does; at most WORLD_TOGETHER in a row
+#define WORLD_IS_LIT 1024    // by WORLD_LIGHT
 #define WORLD_IS_LEANING 512 // it is seen in perspective: its picture is a plane's, which is no other thing's, and nothing else of the record holds for it but how it is laid down
 #define WORLD_TOGETHER 32
 
@@ -79,6 +81,58 @@
 #define SHEET_GAIN 6      // the opacity times the brightness
 #define SHEET_NEAREST 7   // nearer than this none of it shows, and all from twice that on
 #define SHEET_FLAGS 8     // WORLD_IS_PLUS, WORLD_IS_MULTIPLY
+#define SHEET_LIGHT 9     // whole: the word of this table where the light on it is, LIGHT_WORDS; 0: it shows its own colours
+
+// The lamps' light on what is lit, a run each: a layer that faces the camera, or a sheet of a plane (engine.world_light). A
+// run's light is a picture of three numbers, which multiply its colour, on the frame's pixels as the middle of the shutter
+// shows them, as far around the frame as somebody looks: at the corners of tiles of eight pixels each way, between which it
+// is even; and in a tile where that wouldn't do, by cells of its own.
+#define LIGHT_WORDS 8     // the first of a run's, which its readers have in tables of their own:
+#define LIGHT_FIRST 0     // int, two: its first tile, from the frame's
+#define LIGHT_ACROSS 2    // whole: tiles, across and down
+#define LIGHT_TILES 4     // whole: the word of the product where its tiles' begin: 0, or 1 and the number of the tile's cells
+#define LIGHT_CORNERS 5   // whole: the word where its corners begin, LIGHT_CELL_WORDS each, one more than its tiles both ways
+#define LIGHT_PRODUCT 6   // whole, of its readers alone: which of their products it is, where they have a list of those
+#define LIGHT_CELL_WORDS 2  // three halves
+#define LIGHT_HEAD 4      // the product's first words: LIGHT_FINE, where the cells begin, how many tiles asked for some
+#define LIGHT_FINE 0      // whole: a tile has 8 >> this cells each way, by how many tiles have some; 3: none
+#define LIGHT_CELLS 1
+#define LIGHT_ASKED 2
+// What the node reads: four words of what no lamp reaches, a colour, and how many lamps; LAMP_WORDS each; then the runs, RUN_WORDS each.
+#define LAMP_WORDS 12
+#define LAMP_AT 0         // the place in the world from `about`, or of one far away the direction
+#define LAMP_FAR 3        // whole
+#define LAMP_COLOUR 4
+#define LAMP_FALLS 7      // 1 over the square of its reach; 0: without one
+#define LAMP_RADIUS 8     // of one far away the tangent of half the angle that it is wide
+#define RUN_WORDS 28
+#define RUN_TILE 6        // whole: how many tiles, and how many corners, the runs before it have
+#define RUN_CORNER 7
+#define RUN_PLACE 8       // what (x, y, 1) of a pixel, (0, 0) the first one's middle, comes to in the world: x's four numbers, y's, 1's; a place is the first three over the fourth
+#define RUN_NORMAL 20     // of its plane, on the side that is lit
+#define RUN_BODY 23       // whole
+#define RUN_LAMPS 24      // whole: a bit each
+// Behind the runs, a record for each of the drawings that throw shadows. Its rows are the plane that it stands in, nought there and a length off it; then what a place of
+// that, and 1, comes to in cells of its cover across and down, both times the last row's.
+#define CASTER_WORDS 24
+#define CASTER_PLANE 0
+#define CASTER_ACROSS 4
+#define CASTER_DOWN 8
+#define CASTER_OVER 12
+#define CASTER_SIZE 16    // whole: the logarithms of its cells across, and down in the high half
+#define CASTER_PRODUCT 17 // whole: which of the node's products its cover is
+#define CASTER_LAMPS 18   // whole: a bit for each that it takes light of
+#define CASTER_ALPHA 19
+#define CASTER_LAST 20    // whole: the last cell across and down that may hold something, from the first one on
+// A cover (engine.cover2d): cells as many as a power of two each way, two halves of a word each, 0 to 65535, row after row; then those of half as many each way and one at
+// least, by the mean, down to one. Behind them the same of COVER_ENDS halvings and more, a word each: the least and the most that lies in one.
+#define COVER_ENDS 2
+#define COVER_MOST 10     // the logarithm of the most cells across or down
+
+// How a lens copy that is lit has the light: a run's LIGHT_WORDS, then these, by which its cells lie among the frame's pixels.
+#define COPY_LIT_WORDS 16
+#define COPY_LIT_TURN 8   // what x, then y, gain by a cell across, then down
+#define COPY_LIT_FROM 12  // and the first cell's middle
 
 // What a layer is under a tile of the frame, four bits each, eight to a word: whether it shows, whether anything finer
 // than a smooth change does, and whether it hides all behind it.

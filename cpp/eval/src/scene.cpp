@@ -41,6 +41,7 @@
 #include "frame_light.h"
 #include "own_time.h"
 #include "scene_impl.h"
+#include "palladion/eval/wide_selection.h"
 #include "time_changes.h"
 
 namespace palladion::eval {
@@ -646,6 +647,14 @@ bool Preparer::run() {
     if (!error.empty()) return invalid(error);
   }
   e_.nodes.resize(count);
+  for (const auto* n : *comp_->nodes())
+    if (const auto* room = n->kind_as_WideLight())
+      for (const auto* giver : *room->gives())
+        if (const auto* surface = giver->kind_as_WideSurface()) {
+          const WideSelection selected(*comp_, *surface->nodes());
+          for (std::uint32_t i = 0; i < count; ++i)
+            if (selected.of[i] >= 0) e_.nodes[i].gives_light = true;
+        }
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
       const S::Entity* en = entities->Get(k);
@@ -885,6 +894,7 @@ bool Preparer::run() {
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.sets.begin(), use.sets.end());
         if (use.form < count) e_.snapshot_nodes.push_back(use.form);
+        if (use.lit.wide < count) e_.snapshot_nodes.push_back(use.lit.wide);
         if (use.stands) e_.snapshot_nodes.push_back(use.stands->node);
         if (use.ground) e_.snapshot_nodes.push_back(use.ground->form);
         for (const auto& c : use.casters) {
@@ -1024,6 +1034,31 @@ void Preparer::layers(const S::ScenePackage& pkg) {
       take(below[k], K::Transform), take(below[k], K::Paint);
       if (e_.nodes[below[k]].flat_copies()) take(below[k], K::Geometry);
       below.insert(below.end(), e_.nodes[below[k]].children.begin(), e_.nodes[below[k]].children.end());
+    }
+  }
+  if (const auto* light = comp_->world_light(); light && light->lamps()) {
+    e_.world_lamps.assign(light->lamps()->begin(), light->lamps()->end());
+    if (light->fill() < comp_->nodes()->size()) e_.world_fill = std::int32_t(light->fill());
+    for (const std::uint32_t n : e_.world_lamps)
+      for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != e_.view_group; m = e_.nodes[std::size_t(m)].parent) take(std::uint32_t(m), K::Transform);
+    std::vector<std::uint32_t> givers = e_.world_lamps;
+    if (e_.world_fill >= 0) givers.push_back(std::uint32_t(e_.world_fill));
+    for (const std::uint32_t n : givers) take(n, K::Paint, {P::FillColor, P::LightGain, P::LampReach, P::LightSoftness});
+    e_.lit_of.assign(e_.nodes.size(), 0);
+    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
+      if (const std::int32_t up = e_.nodes[i].parent; up >= 0) e_.lit_of[i] = e_.lit_of[std::size_t(up)];
+      const S::Lit* l = comp_->nodes()->Get(i)->lit();
+      if (!l) continue;
+      SceneEvaluator::Impl::Lit is{0, l->body()};
+      if (l->lamps())
+        for (const std::uint32_t k : *l->lamps()) is.lamps |= std::uint32_t(1) << k;
+      if (l->unlit()) {
+        e_.lit_of[i] = 0;
+        continue;
+      }
+      const auto have = std::ranges::find(e_.lits, is);
+      e_.lit_of[i] = std::uint32_t(have - e_.lits.begin()) + 1;
+      if (have == e_.lits.end()) e_.lits.push_back(is);
     }
   }
   // Where each lies among the others (frame_layers.cpp): the keys of it, of those above it, and of what one of them may
@@ -1266,9 +1301,10 @@ bool Preparer::node(std::uint32_t i) {
       e_.space_lines = true;
       return true;
     }
-    case S::NodeKind::Form: {  // its marks, as an ExprPath's points
+    case S::NodeKind::WideLight:
+    case S::NodeKind::Form: {  // the numbers of a room or a form, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;
-      const auto* values = n.kind_as_Form()->values();
+      const auto* values = n.kind_as_Form() ? n.kind_as_Form()->values() : n.kind_as_WideLight()->values();
       if (const auto* o = values ? values->outputs() : nullptr) x.points.assign(o->begin(), o->end());
       x.program = compile(x.points, 0, [&] { return node_name(i) + "'s marks"; }, std::int32_t(i));
       if (!x.program) return false;
@@ -1497,6 +1533,8 @@ bool Preparer::paints(std::uint32_t i) {
       };
       if (g->stands() != kNone) out->stands = sheet(g->stands());
       out->form = g->form();
+      out->lit.wide = g->wide();
+      if (g->wide() != kNone) e_.nodes[g->wide()].pictured = true;
       std::vector<const S::ImageData*> heights;  // of the pieces that are pictures
       const auto pieces_of = [&](std::uint32_t form) -> std::shared_ptr<const std::vector<EvaluatedPaint::FormPiece>> {
         auto pieces = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>();
@@ -3760,6 +3798,8 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
     g.place[k] = a[0] * m[k] + a[2] * m[k + 1] + (k == 4 ? a[4] : 0);
     g.place[k + 1] = a[1] * m[k] + a[3] * m[k + 1] + (k == 4 ? a[5] : 0);
   }
+  // At rest the source's own axes are the net's. Its pose still matters to lights and shadows inside it.
+  if (use.rest != 0xFFFFFFFFu) g.place = a;
   if (g.place[0] * g.place[3] - g.place[1] * g.place[2] == 0) return g;
   const auto& sigma = definition.node(use.node)[S::PropertyId::BlurSigma];
   g.sigma = {sigma[0] < 0 ? 0 : sigma[0], sigma[1] < 0 ? 0 : sigma[1]};
@@ -3820,11 +3860,33 @@ struct SheetSpace {
   std::array<double, 6> m;
   double height, scale;
   const double *plane, *rows;
+  // Of one on a plane of its own, which `m` can't say: the form's space in the sheet's own (Impl::room_in).
+  std::optional<std::array<Vec3d, 4>> room = {};
 };
+/// Whether `sheet` stands on a plane of its own for `user`, both in layers of the world and not in one: then the way the two face counts.
+bool on_its_own(const SceneEvaluator::Impl& e, std::uint32_t user, const PaintPrep::Sheet& sheet) {
+  const S::Composition& comp = *e.pkg->composition();
+  return sheet.apart && e.nodes[user].card == e.nodes[sheet.node].card && layer_holding(comp, user) >= 0 && layer_holding(comp, sheet.node) >= 0;
+}
+
 std::optional<SheetSpace> sheet_space(const SceneEvaluator::Impl& e, const PaintPrep& use, const PaintPrep::Sheet& on,
                                       std::uint32_t user, const StepScene& scene) {
   const auto& marks = scene.node(on.node).geometry.path;
   if (!marks) return std::nullopt;
+  const double* const p = marks->points.data();
+  if (on_its_own(e, user, on)) {
+    const auto room = e.room_in(user, on.node, scene);
+    if (!room) return std::nullopt;
+    const auto& a = use.place;
+    const double high = std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
+    const auto& [x, y, z, zero] = *room;
+    std::array<Vec3d, 4> form;
+    for (std::size_t k = 0; k < 3; ++k) form[0][k] = a[0] * x[k] + a[1] * y[k], form[1][k] = a[2] * x[k] + a[3] * y[k], form[2][k] = high * z[k], form[3][k] = a[4] * x[k] + a[5] * y[k] + zero[k];
+    const Vec3d n{form[0][1] * form[1][2] - form[0][2] * form[1][1], form[0][2] * form[1][0] - form[0][0] * form[1][2], form[0][0] * form[1][1] - form[0][1] * form[1][0]};
+    const double scale = 1 / std::sqrt(std::hypot(n[0], n[1], n[2]));
+    if (!(scale > 0) || !std::isfinite(scale)) return std::nullopt;
+    return SheetSpace{{}, 0, scale, p + 4 * std::size_t(on.from), p + 4 * std::size_t(on.to), form};
+  }
   const auto in = e.caster_in(on.node, user, under_of(e, user, on.node, on.common, on.apart), scene);
   const auto& a = use.place;
   const double det = a[0] * a[3] - a[1] * a[2];
@@ -3835,7 +3897,6 @@ std::optional<SheetSpace> sheet_space(const SceneEvaluator::Impl& e, const Paint
   }
   const double scale = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
   if (!(scale > 0) || !std::isfinite(scale)) return std::nullopt;
-  const double* p = marks->points.data();
   return SheetSpace{m, in.height / std::sqrt(std::fabs(det)), scale, p + 4 * std::size_t(on.from), p + 4 * std::size_t(on.to)};
 }
 
@@ -3854,7 +3915,17 @@ std::optional<SheetMarks> in_room(const SheetSpace& s, const Standing& body) {
   const auto& m = s.m;
   const double det = m[0] * m[3] - m[1] * m[2];
   SheetMarks a;
-  for (std::size_t j = 0; j < 16; j += 4) {
+  if (s.room)
+    for (std::size_t j = 0; j < 16; j += 4) {
+      // What it is drawn at stays in the sheet's own lengths, of which one is `scale` here.
+      const double* row = j ? s.rows + j - 4 : s.plane;
+      const double by = j ? s.scale : 1;
+      std::array<double, 4> now;
+      for (std::size_t i = 0; i < 4; ++i) now[i] = by * (row[0] * (*s.room)[i][0] + row[1] * (*s.room)[i][1] + row[2] * (*s.room)[i][2] + (i == 3 ? row[3] : 0));
+      for (std::size_t i = 0; i < 3; ++i) a[j + i] = now[i], now[3] += now[i] * body.offset[i];
+      a[j + 3] = now[3] / body.scale;
+    }
+  else for (std::size_t j = 0; j < 16; j += 4) {
     const double* row = j ? s.rows + j - 4 : s.plane;
     const double x = (m[3] * row[0] - m[1] * row[1]) / det, y = (m[0] * row[1] - m[2] * row[0]) / det, z = row[2] / s.scale;
     a[j] = x, a[j + 1] = y, a[j + 2] = z;
@@ -3865,6 +3936,7 @@ std::optional<SheetMarks> in_room(const SheetSpace& s, const Standing& body) {
   if (!(length > 0)) return std::nullopt;
   for (std::size_t j = 0; j < 4; ++j) {
     a[j] /= length;
+    if (s.room) continue;
     const double x = a[j + 4], y = a[j + 8];
     for (std::size_t i = 0; i < 2; ++i) a[j + 4 + 4 * i] = m[i] * x + m[2 + i] * y + m[4 + i] * a[j + 12];
   }
@@ -3949,11 +4021,26 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
     out.marks = scene.node(form).geometry.path;
     if (!out.marks) return std::nullopt;
   }
-  const auto in = e.caster_in(c.node, user, under_of(e, user, c.node, c.common, c.apart), scene);
+  const bool apart = c.stands && on_its_own(e, user, *c.stands);
+  if (apart && lie_apart(*e.pkg->composition(), c.node, c.stands->node)) return std::nullopt;
+  const auto in = apart ? SceneEvaluator::Impl::CasterIn{} : e.caster_in(c.node, user, under_of(e, user, c.node, c.common, c.apart), scene);
+  if (apart) {  // drawn in the coordinates that the sheet's own numbers are in
+    const std::uint32_t space = layout_space(*e.pkg->composition(), c.node);
+    const auto its = affine2(e.relative(scene, c.node, space, {})), on = affine2(e.relative(scene, c.stands->node, space, {}));
+    const double area = on[0] * on[3] - on[1] * on[2];
+    if (!(area != 0)) return std::nullopt;
+    std::array<double, 6> on_its;
+    for (std::size_t k = 0; k < 6; k += 2) {
+      const double x = its[k] - (k == 4 ? on[4] : 0), y = its[k + 1] - (k == 4 ? on[5] : 0);
+      on_its[k] = (on[3] * x - on[2] * y) / area, on_its[k + 1] = (on[0] * y - on[1] * x) / area;
+    }
+    for (std::size_t k = 0; k < 6; k += 2)
+      for (std::size_t r = 0; r < 2; ++r) out.place[k + r] = on_its[r] * own[k] + on_its[2 + r] * own[k + 1] + (k == 4 ? on_its[4 + r] : 0);
+  }
   // Its form's space to its own, to the user's, and back through the paint's place to that of the form it shades.
   const auto &to = use.place, &m = in.place;
   const double det = to[0] * to[3] - to[1] * to[2], shrink = 1 / std::sqrt(std::fabs(det));
-  for (std::size_t k = 0; k < 6; k += 2) {
+  for (std::size_t k = 0; k < 6 && !apart; k += 2) {
     double x = m[0] * own[k] + m[2] * own[k + 1], y = m[1] * own[k] + m[3] * own[k + 1];
     if (k == 4) x += m[4] - to[4], y += m[5] - to[5];
     out.place[k] = (to[3] * x - to[2] * y) / det, out.place[k + 1] = (to[0] * y - to[1] * x) / det;
@@ -4117,7 +4204,14 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   const bool any = std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.on_base; });
-  if (!f.base && any && g.color[3] != 1) {  // such a light keeps to what the colour covers
+  if (f.wide != kNone) {
+    f.wide_gain = unit_value(def[P::LightGain][0]);
+    finite = finite && std::isfinite(f.wide_gain);
+    f.standing = {body.offset[0], body.offset[1], body.offset[2], body.scale};
+  }
+  // A giver needs its surface too, even when it does not take the
+  // room's light: without a lamp the shade is not emitted light.
+  if (!f.base && (f.wide != kNone || e.nodes[user].gives_light || (any && g.color[3] != 1))) {
     f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
   } else if (!f.base && (any || f.shade != std::array<double, 3>{1, 1, 1} || f.shade_sheen != 0)) {  // one colour: all of them now
     const auto b = lights(g.color);
@@ -4135,7 +4229,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   if (!finite) {
     if (!f.base) return g;
     f.marks = std::make_shared<const EvaluatedPath>(), f.pieces = std::make_shared<const std::vector<EvaluatedPaint::FormPiece>>();
-    f.melt = 0, f.lights.clear(), f.casters.clear();
+    f.melt = 0, f.lights.clear(), f.casters.clear(), f.wide = kNone;
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   g.kind = EvaluatedPaint::Kind::Form;
@@ -4672,7 +4766,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, EvaluatedNode& n
   n.domain = p.domain;
   n.geometry = p.geometry;
   Bounds local_bounds = p.local_bounds;
-  if (p.kind == S::NodeKind::Form) {  // its marks, which are no outline and have no box
+  if (p.kind == S::NodeKind::Form || p.kind == S::NodeKind::WideLight) {  // numbers, not an outline: no box
     if (p.expr_path.per_instant) n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
     n.bounds = n.local_bounds = Bounds{};
     return;

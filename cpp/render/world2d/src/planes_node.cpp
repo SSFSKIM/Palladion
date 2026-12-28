@@ -19,9 +19,11 @@ struct Push {
   U count = 0, across = 0, down = 0, coloured = 0, columns = 0;
   float far[3]{};
   U levels = 0, pad = 0;
+  std::uint64_t light = 0;  // engine.planes2d.lit's alone
 };
 using Layout = shaders::push::planes2d::g;
-static_assert(sizeof(Push) == Layout::size && offsetof(Push, columns) == Layout::offset::columns && offsetof(Push, far) == Layout::offset::farX);
+constexpr std::uint32_t kPlain = offsetof(Push, light);
+static_assert(kPlain == Layout::size && sizeof(Push) == shaders::push::planes2d_lit::g::size && offsetof(Push, light) == shaders::push::planes2d_lit::g::offset::light && offsetof(Push, columns) == Layout::offset::columns && offsetof(Push, far) == Layout::offset::farX);
 
 const PlanePicture& picture_of(const void* frame, std::span<const Node* const> nodes) {
   const auto& all = world_of(frame).planes.pictures;
@@ -33,7 +35,7 @@ const PlanePicture& picture_of(const void* frame, std::span<const Node* const> n
 /// Cells of the levels past the fourth.
 std::uint64_t halved(const PlanePicture& p) { return p.levels > 4 ? PlanePicture::cells(p.tiles, p.levels) - PlanePicture::cells(p.tiles, 4) : 0; }
 
-Fragment plan(std::span<const NodeShape>, const PlanContext&) {
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
@@ -45,6 +47,7 @@ Fragment plan(std::span<const NodeShape>, const PlanContext&) {
   c.counts = {{"plane_sheet_tiles", Cost::Fs::fs(10'000'000)}};
   p.cost = c;
   p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::input(0), Read, gpu::kStageCompute}, {SlotRef::output(), Write, gpu::kStageCompute}};
+  if (shapes.front().inputs.size() > 1) p.uses.push_back({SlotRef::input(1), Read, gpu::kStageCompute});
   f.passes.push_back(p);
   p.name = kHalvePass, p.cost->counts = {{"plane_halved", Cost::Fs::fs(3'000'000)}};
   p.uses = {{SlotRef::output(), ReadWrite, gpu::kStageCompute}};
@@ -74,8 +77,11 @@ void record(RecordContext& c) {
   p.count = of.count(), p.across = of.tiles[0], p.down = of.tiles[1], p.coloured = of.coloured, p.columns = (groups - 1) / rows + 1;
   p.far[0] = float(of.far[0]), p.far[1] = float(of.far[1]);
   p.far[2] = float(of.far[2] + 16. * (of.far[0] * of.first[0] + of.far[1] * of.first[1]));
-  if (!halves) e->dispatch(c.pipelines[0], &p, sizeof p, p.columns, rows);
-  else if (halved(of)) e->dispatch(c.pipelines[1], &p, sizeof p, U((halved(of) + 63) / 64), 1);
+  const bool lit = c.nodes.front()->inputs.size() > 1;
+  if (lit && !halves) p.light = e->address(c.uses[3][0]);
+  const U bytes = lit ? U(sizeof p) : kPlain;
+  if (!halves) e->dispatch(c.pipelines[0], &p, bytes, p.columns, rows);
+  else if (halved(of)) e->dispatch(c.pipelines[1], &p, bytes, U((halved(of) + 63) / 64), 1);
   e->end();
 }
 
@@ -128,35 +134,28 @@ void lens_record(RecordContext& c) {
 
 Params plane_params(const PlanePicture& p) { return {Value::of(p.name)}; }
 
-void add_planes(Registry& r) {
-  std::string error;
-  const auto require = [&](bool ok) {
-    if (!ok) throw std::logic_error("world2d: " + error);
-  };
-  Component words;
-  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
-  require(r.add_form({kPlaneForm, {words}, ""}, &error));
-
+namespace {
+NodeKind planes_kind(bool lit) {
   NodeKind k;
-  k.id = kPlanes2d, k.stage = Stage::Data;
+  k.id = lit ? kPlanes2dLit : kPlanes2d, k.stage = Stage::Data;
   PortDecl cards;
   cards.name = "cards", cards.domain = Domain::Data, cards.structure = Structure::Records, cards.coverage = graph::Coverage::None;
   k.inputs = {cards};
+  if (lit) k.inputs.push_back(light_port());
   ParamDecl name;
   name.name = "picture", name.type = ParamType::Hash;
   k.params = {name};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
-  NodeKind lens = k;
-  lens.id = kLens2dPlane, lens.inputs[0].name = "plane";
-  require(r.add_kind(std::move(k), &error));
-  require(r.add_kind(std::move(lens), &error));
-
+  return k;
+}
+Implementation planes_member(bool lit) {
   Implementation i;
-  i.kind = kPlanes2d, i.id = i.group = kGroup;
+  i.kind = lit ? kPlanes2dLit : kPlanes2d, i.id = i.group = kGroup;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kPlaneForm, "", {{coverage2d::kLayerForm}}};
-  const auto module = shaders::planes2d();
+  if (lit) i.forms.inputs.push_back({kLightForm});
+  const auto module = lit ? shaders::planes2d_lit() : shaders::planes2d();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "plane", "world2d.plane"}, gpu::ComputePipelineDesc{module, "planeHalve", "world2d.planeHalve"}};
   i.exec.plan = plan;
@@ -167,9 +166,27 @@ void add_planes(Registry& r) {
     std::memcpy(c.stream[0].data(), sheets.data(), 4 * sheets.size());
   };
   i.exec.record = record;
+  return i;
+}
+}  // namespace
+
+void add_planes(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error("world2d: " + error);
+  };
+  Component words;
+  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
+  require(r.add_form({kPlaneForm, {words}, ""}, &error));
+
+  NodeKind lens = planes_kind(false);
+  lens.id = kLens2dPlane, lens.inputs[0].name = "plane";
+  require(r.add_kind(planes_kind(false), &error));
+  require(r.add_kind(std::move(lens), &error));
+
   Implementation l;
   l.kind = kLens2dPlane, l.id = l.group = kGroup;
-  l.classes = i.classes, l.forms = {kPlaneForm, "", {{kPlaneForm}}};
+  l.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}, l.forms = {kPlaneForm, "", {{kPlaneForm}}};
   const auto lens_module = shaders::lens_plane();
   l.exec.modules = {lens_module};
   l.exec.pipelines = {gpu::ComputePipelineDesc{lens_module, "lensPlane", "world2d.lensPlane"}};
@@ -186,10 +203,17 @@ void add_planes(Registry& r) {
     return s;
   };
   l.exec.record = lens_record;
-  require(r.add_implementation(std::move(i), &error));
+  require(r.add_implementation(planes_member(false), &error));
   require(r.add_implementation(std::move(l), &error));
   for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     for (const char* kind : {kPlanes2d, kLens2dPlane}) require(r.prefer(kind, cls, {kGroup}, &error));
+}
+
+void add_lit_planes(Registry& r) {
+  std::string error;
+  bool ok = r.add_kind(planes_kind(true), &error) && r.add_implementation(planes_member(true), &error);
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) ok = ok && r.prefer(kPlanes2dLit, cls, {kGroup}, &error);
+  if (!ok) throw std::logic_error("world2d: " + error);
 }
 
 }  // namespace palladion::render::world2d

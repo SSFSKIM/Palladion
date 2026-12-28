@@ -429,6 +429,13 @@ class FormLampKind(object):
     Far = 1
 
 
+class WideKind(object):
+    NONE = 0
+    WideSurface = 1
+    WidePicture = 2
+    WideSky = 3
+
+
 # Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
 # shaders/package/). A point the reader does not know is refused by name.
 class ShaderPoint(object):
@@ -723,6 +730,7 @@ class NodeKind(object):
     Pin = 48
     Bake = 49
     Vent = 50
+    WideLight = 51
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -4002,11 +4010,12 @@ def RadialGradientEnd(builder):
 #
 # It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
 # nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
-# Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. A card in the world is a
-# sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one another,
-# wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that nearest node,
-# multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode above the source
-# does not act on it.
+# Scale and then PaintUse.place act after that, in the user's coordinates (User). With Rest they take the source's own
+# coordinates to the net at rest instead, and the source's place acts on nothing but the light in it. A card in the world
+# is a sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one
+# another, wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that
+# nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode
+# above the source does not act on it.
 #
 # On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 # has no box and takes no part in a layout.
@@ -4898,8 +4907,17 @@ class FormPaint(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # A WideLight, or none. Adds the surface's linear colour times the arriving light to the shade, before the
+    # FormLights. Its normal follows the strokes, not a FormLight's borders. Refused: a node of any other kind.
+    # FormPaint
+    def Wide(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def FormPaintStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def FormPaintAddForm(builder, form):
     builder.PrependUint32Slot(0, form, 4294967295)
@@ -4946,7 +4964,550 @@ def FormPaintAddGround(builder, ground):
 def FormPaintAddStands(builder, stands):
     builder.PrependUint32Slot(13, stands, 4294967295)
 
+def FormPaintAddWide(builder, wide):
+    builder.PrependUint32Slot(14, wide, 4294967295)
+
 def FormPaintEnd(builder):
+    return builder.EndObject()
+
+
+
+# One drawing, in the film's paint order, not one emitter per path. A node includes its descendants. A clear
+# part hides nothing; an opaque part with gives=0 still hides what is under it. One index in WideLight.values
+# per node: the nonnegative share it returns, both of direct light and (held to 1) of light that came on.
+class WideSurface(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WideSurface()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWideSurface(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WideSurfaceBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WideSurface
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WideSurface
+    def Nodes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WideSurface
+    def NodesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WideSurface
+    def NodesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideSurface
+    def NodesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # WideSurface
+    def Gives(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WideSurface
+    def GivesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WideSurface
+    def GivesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideSurface
+    def GivesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+def WideSurfaceStart(builder):
+    builder.StartObject(2)
+
+def WideSurfaceAddNodes(builder, nodes):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
+
+def WideSurfaceStartNodesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideSurfaceAddGives(builder, gives):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(gives), 0)
+
+def WideSurfaceStartGivesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideSurfaceEnd(builder):
+    return builder.EndObject()
+
+
+
+# A drawing that shines on either side, by its linear premultiplied colours times values[strength].
+class WidePicture(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WidePicture()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWidePicture(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WidePictureBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WidePicture
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WidePicture
+    def Nodes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WidePicture
+    def NodesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WidePicture
+    def NodesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WidePicture
+    def NodesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # WidePicture
+    def Strength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def WidePictureStart(builder):
+    builder.StartObject(2)
+
+def WidePictureAddNodes(builder, nodes):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
+
+def WidePictureStartNodesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WidePictureAddStrength(builder, strength):
+    builder.PrependUint32Slot(1, strength, 0)
+
+def WidePictureEnd(builder):
+    return builder.EndObject()
+
+
+
+# Each way starts six consecutive outputs: direction towards the light (x,y,z) and linear RGB radiance.
+# A single way is uniform. Several interpolate by direction; include the lower hemisphere as well.
+# light (a Light node, for a world sky or photograph) is reserved and refused by name.
+class WideSky(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WideSky()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWideSky(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WideSkyBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WideSky
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WideSky
+    def Ways(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WideSky
+    def WaysAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WideSky
+    def WaysLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideSky
+    def WaysIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # WideSky
+    def Light(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def WideSkyStart(builder):
+    builder.StartObject(2)
+
+def WideSkyAddWays(builder, ways):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(ways), 0)
+
+def WideSkyStartWaysVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideSkyAddLight(builder, light):
+    builder.PrependUint32Slot(1, light, 4294967295)
+
+def WideSkyEnd(builder):
+    return builder.EndObject()
+
+
+
+# A plane in the room, with the map from its space to the drawing, as FormCaster.stands. The room and drawing
+# coordinates are those of the WideLight's parent. The sky has no plane. on_layer is reserved for the plane of
+# a world layer; naming one is refused until the map from the world to the room is defined.
+class WideGiver(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WideGiver()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWideGiver(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WideGiverBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WideGiver
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WideGiver
+    def KindType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # WideGiver
+    def Kind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # WideGiver
+    def Stands(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # WideGiver
+    def OnLayer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def WideGiverStart(builder):
+    builder.StartObject(4)
+
+def WideGiverAddKindType(builder, kindType):
+    builder.PrependUint8Slot(0, kindType, 0)
+
+def WideGiverAddKind(builder, kind):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(kind), 0)
+
+def WideGiverAddStands(builder, stands):
+    builder.PrependUint32Slot(2, stands, 4294967295)
+
+def WideGiverAddOnLayer(builder, onLayer):
+    builder.PrependUint32Slot(3, onLayer, 4294967295)
+
+def WideGiverEnd(builder):
+    return builder.EndObject()
+
+
+
+# What takes the light on the way. With alpha a and straight colour g, takes much a (1 - clear g) by channel,
+# much and clear of the sheet's fourth mark as for FormCaster. No self-shadow at the sheet.
+class WideStopper(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WideStopper()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWideStopper(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WideStopperBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WideStopper
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WideStopper
+    def Nodes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WideStopper
+    def NodesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WideStopper
+    def NodesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideStopper
+    def NodesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # WideStopper
+    def Stands(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # WideStopper
+    def OnLayer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def WideStopperStart(builder):
+    builder.StartObject(3)
+
+def WideStopperAddNodes(builder, nodes):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
+
+def WideStopperStartNodesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideStopperAddStands(builder, stands):
+    builder.PrependUint32Slot(1, stands, 4294967295)
+
+def WideStopperAddOnLayer(builder, onLayer):
+    builder.PrependUint32Slot(2, onLayer, 4294967295)
+
+def WideStopperEnd(builder):
+    return builder.EndObject()
+
+
+
+# Light from what is drawn (docs/doperpowers/specs/2026-12-27-c2-given-light.md). A definition with one program,
+# indexed by scalar output. Make every drawing, including nested pictures and masks, without any WideLight:
+# even a screen that shows its user has no circular read. A surface gives values[factor] (normally 4) times
+# its share of max(lit - shade, 0) in linear light. Three exchanges; closed of the open directions returns the
+# room's mean light, the remainder the sky. A normal n gets the integral of radiance times max(n.way,0) / pi.
+# Refused: no givers, a missing kind or value, closed outside [0,1], a drawing without 2D nodes, a missing
+# share, a sheet without the Plane and its four marks, a sky without ways or with a sheet, on_layer or sky.light.
+class WideLight(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WideLight()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWideLight(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WideLightBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WideLight
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WideLight
+    def Gives(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = WideGiver()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # WideLight
+    def GivesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideLight
+    def GivesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # WideLight
+    def Stoppers(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = WideStopper()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # WideLight
+    def StoppersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideLight
+    def StoppersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # WideLight
+    def Values(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # WideLight
+    def Factor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # WideLight
+    def Closed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def WideLightStart(builder):
+    builder.StartObject(5)
+
+def WideLightAddGives(builder, gives):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(gives), 0)
+
+def WideLightStartGivesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideLightAddStoppers(builder, stoppers):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(stoppers), 0)
+
+def WideLightStartStoppersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideLightAddValues(builder, values):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
+
+def WideLightAddFactor(builder, factor):
+    builder.PrependUint32Slot(3, factor, 0)
+
+def WideLightAddClosed(builder, closed):
+    builder.PrependFloat64Slot(4, closed, 0.0)
+
+def WideLightEnd(builder):
     return builder.EndObject()
 
 
@@ -13993,8 +14554,21 @@ class Node(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(48))
         return o == 0
 
+    # Of a node with entries in `world`, or below one: how what it and its subtree draw takes the lamps of the drawn world
+    # (Composition.world_light), but what of it says so for itself. None on the way up to that layer: it shows its own colours. Refused by name
+    # (LAYER_INVALID, LAYER_UNSUPPORTED) elsewhere, and inside what makes one picture of several, which is lit as one.
+    # Node
+    def Lit(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(50))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Lit()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def NodeStart(builder):
-    builder.StartObject(23)
+    builder.StartObject(24)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -14077,7 +14651,215 @@ def NodeAddCutBy(builder, cutBy):
 def NodeStartCutByVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
+def NodeAddLit(builder, lit):
+    builder.PrependUOffsetTRelativeSlot(23, flatbuffers.number_types.UOffsetTFlags.py_type(lit), 0)
+
 def NodeEnd(builder):
+    return builder.EndObject()
+
+
+
+# A drawing in the light of a drawn world's lamps. At a place P of it, in linear sRGB, its colour is multiplied by
+#
+#   fill + sum over `lamps` of colour face share / (1 + (|lamp - P| / reach)^2),
+#
+# `face` being max(n . l, 0) of the plane that its layer was laid down on, whose normal n is on the side that its layout's eye saw (of what is
+# on a plane, WorldLayer.plane, on the side that is seen now), l the direction to the lamp. One far away falls off by nothing.
+class Lit(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Lit()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLit(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LitBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Lit
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Its place in WorldLight.lamps, of each lamp that lights it.
+    # Lit
+    def Lamps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Lit
+    def LampsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Lit
+    def LampsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Lit
+    def LampsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # It is a picture of something round, which the camera's side shows of a lamp (1 + n . l) / 2 on the average, and not a surface.
+    # Lit
+    def Body(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # It gives its light itself: it shows its own colours, whatever its layer has. Then nothing else is said.
+    # Lit
+    def Unlit(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def LitStart(builder):
+    builder.StartObject(3)
+
+def LitAddLamps(builder, lamps):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(lamps), 0)
+
+def LitStartLampsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LitAddBody(builder, body):
+    builder.PrependBoolSlot(1, body, 0)
+
+def LitAddUnlit(builder, unlit):
+    builder.PrependBoolSlot(2, unlit, 0)
+
+def LitEnd(builder):
+    return builder.EndObject()
+
+
+
+# The lamps of the drawn world. FillColor of each is its colour, encoded as every colour, and multiplied by LightGain and by how far the
+# lamp shows (Opacity).
+class WorldLight(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WorldLight()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWorldLight(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WorldLightBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WorldLight
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # FormLamps, 32 at most, each a layer in the world or inside one: a Near one where that stands, its reach in its own units and none where that is 0; of a
+    # Far one the direction as the picture of its layer's layout has it, x to the right, y up and z towards us.
+    # WorldLight
+    def Lamps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WorldLight
+    def LampsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WorldLight
+    def LampsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WorldLight
+    def LampsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # A FormLamp whose place says nothing: the light that is there without them. 0xFFFFFFFF: white.
+    # WorldLight
+    def Fill(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # By lamp, whether what it lights throws shadows: every drawing that it lights, one that is half-transparent by half, but what lies in the plane that the
+    # lamp itself stands in, which holds it. Empty: all do.
+    # WorldLight
+    def Shadows(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.BoolFlags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # WorldLight
+    def ShadowsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.BoolFlags, o)
+        return 0
+
+    # WorldLight
+    def ShadowsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WorldLight
+    def ShadowsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def WorldLightStart(builder):
+    builder.StartObject(3)
+
+def WorldLightAddLamps(builder, lamps):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(lamps), 0)
+
+def WorldLightStartLampsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WorldLightAddFill(builder, fill):
+    builder.PrependUint32Slot(1, fill, 4294967295)
+
+def WorldLightAddShadows(builder, shadows):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(shadows), 0)
+
+def WorldLightStartShadowsVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def WorldLightEnd(builder):
     return builder.EndObject()
 
 
@@ -17418,8 +18200,19 @@ class Composition(object):
             return obj
         return None
 
+    # What lights those of its layers in the world that say so (Node.lit).
+    # Composition
+    def WorldLight(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(48))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = WorldLight()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def CompositionStart(builder):
-    builder.StartObject(22)
+    builder.StartObject(23)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -17522,6 +18315,9 @@ def CompositionAddCamera(builder, camera):
 
 def CompositionAddLaidFor(builder, laidFor):
     builder.PrependUOffsetTRelativeSlot(21, flatbuffers.number_types.UOffsetTFlags.py_type(laidFor), 0)
+
+def CompositionAddWorldLight(builder, worldLight):
+    builder.PrependUOffsetTRelativeSlot(22, flatbuffers.number_types.UOffsetTFlags.py_type(worldLight), 0)
 
 def CompositionEnd(builder):
     return builder.EndObject()

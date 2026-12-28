@@ -96,6 +96,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kept_layers(const graph::Regi
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
 // That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes).
 std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
+// One of the two with what lights those layers by lamps, for a scene that has some there (Brought::lamps); one without them as it was.
+std::shared_ptr<const graph::RegistrySnapshot> add_world_light(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.

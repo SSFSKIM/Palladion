@@ -418,6 +418,84 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   return ordered;
 }
 
+std::optional<FrameLayers::Lamps> FrameLayers::lamps() {
+  if (!world_ || e_.lit_of.empty()) return std::nullopt;
+  const StepScene& sc = at(middle_);
+  const auto colour = [&](std::uint32_t node) {
+    const EvaluatedNode& n = sc.node(node);
+    const double gain = std::max(n[P::LightGain][0], 0.) * (n.visible ? held(n.opacity) : 0);
+    std::array<double, 3> c;
+    for (std::size_t k = 0; k < 3; ++k) {
+      const double v = std::clamp(n[P::FillColor][k], 0., 1.);
+      c[k] = gain * (v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
+    }
+    if (!std::ranges::all_of(c, [](double v) { return std::isfinite(v); })) fault(node, "how much it shines is not finite"), c = {};
+    return c;
+  };
+  Lamps out;
+  if (e_.world_fill >= 0) out.fill = colour(std::uint32_t(e_.world_fill));
+  for (const std::uint32_t node : e_.world_lamps) {
+    Lamps::One& l = out.lamps.emplace_back();
+    l.far = e_.pkg->composition()->nodes()->Get(node)->kind_as_FormLamp()->kind() == S::FormLampKind::Far;
+    if (l.far) l.at = {0, 0, 1};
+    l.colour = colour(node);
+    if (l.colour == std::array<double, 3>{}) continue;  // it is out, wherever it is
+    const auto stands = e_.lamp_stands(node, sc);
+    const double reach = stands ? sc.node(node)[P::LampReach][0] * stands->unit : 0;
+    if (!stands || !std::ranges::all_of(stands->at, [](double v) { return std::isfinite(v); }) || !std::isfinite(reach)) {
+      fault(node, "a lamp of the drawn world that stands nowhere in it");
+      continue;
+    }
+    l.at = stands->at;
+    const double wide = std::max(sc.node(node)[P::LightSoftness][0], 0.);
+    if (const auto* all = e_.pkg->composition()->world_light()->shadows(); all && all->size() > out.lamps.size() - 1) l.shadows = all->Get(std::uint32_t(out.lamps.size() - 1));
+    l.radius = l.far ? wide : wide * stands->unit;
+    if (!std::isfinite(l.radius)) fault(node, "how large it is is not finite"), l.radius = 0;
+    if (!l.far) {
+      l.reach = std::max(reach, 0.);
+      continue;
+    }
+    const double long_ = std::sqrt(l.at[0] * l.at[0] + l.at[1] * l.at[1] + l.at[2] * l.at[2]);
+    if (!(long_ > 0)) l.at = {0, 0, 1};
+    for (std::size_t k = 0; k < 3; ++k) l.at[k] = long_ > 0 ? l.at[k] / long_ : l.at[k], l.colour[k] *= long_;
+  }
+  return out;
+}
+
+std::vector<std::uint32_t> FrameLayers::passed(const std::vector<Picture>& pictures) {
+  std::vector<std::uint32_t> out;
+  if (!world_) return out;
+  for (const std::uint32_t l : shown())
+    if (const std::uint32_t node = e_.layers[l].node; stands_[l] == Way::World && !leans(l) && std::ranges::none_of(pictures, [&](const Picture& p) { return p.node == node; }) && stops(node) > 0) out.push_back(node);
+  return out;
+}
+
+float FrameLayers::stops(std::uint32_t node) {
+  const EvaluatedNode& n = at(middle_).node(node);
+  return float(held(n.opacity) * held(n[P::LayerOpacity][0]));
+}
+
+LaidPlane FrameLayers::laid(std::uint32_t node) {
+  const std::uint32_t l = layer(node);
+  const LaidPlane p = laid_plane(e_.layout_of(l, choice_[l] - 1).laid, at(middle_).node(node)[P::Distance][0]);
+  const std::array<double, 6> m = own(node, at(middle_)).map;
+  LaidPlane out = p;
+  for (std::size_t k = 0; k < 3; ++k) {
+    out.u[k] = p.u[k] * m[0] + p.v[k] * m[1], out.v[k] = p.u[k] * m[2] + p.v[k] * m[3];
+    out.origin[k] = p.origin[k] + p.u[k] * m[4] + p.v[k] * m[5];
+  }
+  return out;
+}
+
+float FrameLayers::laid_stroke(std::uint32_t node) {
+  const std::uint32_t l = layer(node);
+  const LayerMap& seen = e_.layout_of(l, choice_[l] - 1).laid.seen;
+  const Own stands = own(node, at(middle_));
+  const auto size = [](const std::array<double, 6>& m) { return std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])); };
+  const double by = size(seen.affine) * size(stands.map), wide = seen.stroke * stands.stroke;
+  return by > 0 && std::isfinite(wide / by) ? float(wide / by) : 1;
+}
+
 std::optional<FrameLayers::Drawing> FrameLayers::drawing(std::uint32_t l, double width) {
   // Stretched as it is in the middle, where it is unevenly: the outlines of its strokes stay as wide all round.
   const std::uint32_t node = e_.layers[l].node;

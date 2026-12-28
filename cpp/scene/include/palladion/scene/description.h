@@ -342,6 +342,30 @@ struct FormSurface {
   std::shared_ptr<const ShaderUse> shader;
   bool at_rest = false;  // never a shader's
 };
+/// One picture of a room, in its drawing space. For a surface, the share returned by each draw;
+/// the other two kinds have one strength. Plane and rows are FormCaster.stands.
+struct WideSheet {
+  enum class Kind { Surface, Picture, Stopper } kind;
+  std::array<double, 20> sheet{};
+  std::shared_ptr<const PictureContent> picture;
+  std::vector<double> gives;
+  double strength = 1;
+};
+
+struct WideRoom {
+  double factor = 4, closed = 0;
+  std::vector<WideSheet> sheets;
+  std::vector<std::vector<std::array<double, 6>>> skies;
+  Hash hash;
+};
+
+struct WideUse {
+  std::shared_ptr<const WideRoom> room;
+  Affine2d drawing;  // form coordinates to room drawing
+  std::array<double, 4> standing;  // in the form, before drawing, z by sqrt |area|
+  std::vector<std::uint32_t> omit;  // the giver or stopper holding this receiver, not its returned light
+};
+
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
 /// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
 /// the middle of the stroke that covers a place, along the geometry's axes, or those at rest where the draw has a net
@@ -363,6 +387,11 @@ struct FormUse {
   /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
   std::vector<FormCaster> casters;
   double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
+  std::shared_ptr<const WideUse> wide;
+  double wide_gain = 1;
+  // Drawing a room's material or emission picture: take the per-fragment difference before composition.
+  enum class Return { None, Material, Emission } returning = Return::None;
+  double gives = 1;
   Hash hash;
 };
 
@@ -812,6 +841,54 @@ struct CardContent {
   Hash hash;
 };
 
+/// The lamps of a drawn world (C4; docs/doperpowers/specs/2026-12-28-c4-light-in-drawn-worlds-design.md). What arrives at a
+/// place P of a drawing whose plane has the normal n, on the side that is lit, multiplies its colour, both in linear sRGB:
+///
+///   fill + sum over the lamps of colour face share / (1 + (|at - P| / reach)^2),    face = max(n . l, 0), of a `body` (1 + n . l) / 2
+///
+/// with l the direction to the lamp, and `share` how much of the lamp is seen from there: the mean over it of what the casters that it lights let through
+/// together. One far away doesn't fall off, nor does one without a reach.
+struct WorldLamp {
+  bool far = false;
+  std::array<double, 3> at{};  // its place in the world, or, of one far away, the unit direction in which it stands
+  Vec3 colour{};               // linear sRGB times its strength
+  float reach = 0;             // 0: none
+  float radius = 0;            // how large it is; of one far away the tangent of half the angle that it is wide
+  bool operator==(const WorldLamp&) const = default;
+};
+struct OverlayStep;
+/// A drawing that throws shadows, whether the camera sees it or not.
+struct WorldCaster {
+  std::shared_ptr<const OverlayStep> content;  // of which its cover counts,
+  float stroke = 1;                            // its strokes so many times as wide;
+  std::shared_ptr<const PictureContent> picture;  // or the same as a picture that keeps, with the widths in it
+  /// What (x, y, 0, 1) of the content comes to in the world, by columns, as Card::plane has it; the third a unit across its plane.
+  std::array<double, 16> place{};
+  float opacity = 1;
+  std::uint32_t lamps = 0;  // a bit for each of WorldLight::lamps, of which it takes light
+  bool stands = false;      // on a ground, or by itself: its lowest place goes a little into what is below it, so that no light comes in under its foot
+};
+struct WorldLight {
+  Vec3 fill{1, 1, 1};
+  std::vector<WorldLamp> lamps;  // kMost at most
+  std::vector<WorldCaster> casters;
+  static constexpr std::size_t kMost = 32;
+};
+/// By which of them a layer is lit, and as what.
+struct Lit {
+  /// The plane that it has for light, whichever way it is seen: what its space's x, y and 1 come to in the world, and a unit
+  /// towards the side that is lit. Absent of a card on a plane, which has that one and the side that the eye is on.
+  struct Plane {
+    std::array<std::array<double, 3>, 3> place{};
+    std::array<double, 3> toward{};
+    bool operator==(const Plane&) const = default;
+  };
+  std::uint32_t lamps = 0;  // a bit for each of WorldLight::lamps
+  bool body = false;        // a picture of something round; else the surface that it lies on
+  std::optional<Plane> plane;
+  bool operator==(const Lit&) const = default;
+};
+
 /// What a card has that is a layer on a plane (package.fbs WorldLayer.plane), beside what an in-world card has. It is laid
 /// down as light, as a SeenLayer is: its colour to linear, times `opacity` and `brightness`, by `blend`. planes.h says how it is
 /// seen, and how the frame's layers cover one another.
@@ -828,6 +905,7 @@ struct CardLayer {
   /// or another's, shown or not. 0: it lies on none, but is the picture of the upright layer of its rank (SeenLayer::leans),
   /// which lays it down: all but `nearest` is then as if left out.
   std::uint32_t ground = 0;
+  std::optional<Lit> lit;  // absent: it shows its own colours
   bool operator==(const CardLayer&) const = default;
 };
 
@@ -1032,7 +1110,7 @@ struct Scene3 {
   /// The view-relative world's origin in the world: next to the camera's place at the first shutter step, and the same from
   /// frame to frame while the camera is near it (eval/src/lens.h counted_from). The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
-  /// frame without a draw.
+  /// frame without a draw, unless its cards are lit from there (WorldLight).
   Vec3d origin{};
   struct Placed {
     std::shared_ptr<const Run3> run;
@@ -1122,6 +1200,7 @@ struct PictureContent {
   std::vector<DrawGroup> groups;
   Hash hash;
   std::vector<eval::IncompleteDraw> loose = {};
+  bool direct = false;  // made without any WideLight, including every picture within it
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a
@@ -1270,6 +1349,7 @@ struct SeenLayer {
   /// which faces the camera at `z`. Here are no content and no maps then; and `opacity` doesn't hold how it fades before the
   /// lens, which is by CardLayer::nearest.
   bool leans = false;
+  std::optional<Lit> lit;  // with a plane; absent: it shows its own colours, as one that `leans` does, whose card has it
   std::uint32_t entity = 0;  // the layer's node; in no hash
   Hash hash;
 };
@@ -1291,6 +1371,8 @@ struct FrameDescription {
   std::shared_ptr<const Scene3> scene3;
   /// The layers in the world, from back to front; the overlay is drawn over them.
   std::vector<SeenLayer> world;
+  /// The lamps that light them; null: none is lit.
+  std::shared_ptr<const WorldLight> world_light;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
   /// Null where nothing scene-referred is lit from all round, or by a sky or an environment alone that casts no shadows.
@@ -1404,6 +1486,7 @@ class DescriptionBuilder {
   void world_layer(SeenLayer l);
   /// The same with its content given: draws that are Direct, in paint order, and their groups.
   void world_layer(SeenLayer l, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
+  void world_light(WorldLight l) { world_light_ = std::make_shared<const WorldLight>(std::move(l)); }
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
@@ -1425,6 +1508,7 @@ class DescriptionBuilder {
   BlockArray<Draw3> run3_;  // the run being written
   Vec3d origin_{};
   std::vector<SeenLayer> world_;
+  std::shared_ptr<const WorldLight> world_light_;
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::shared_ptr<const Finish> finish_;

@@ -207,6 +207,8 @@ class OpenedScene {
   bool has_world() const;
   /// Whether one may lie on a plane there.
   bool has_planes() const;
+  /// Whether lamps may shine on them (package.fbs Composition.world_light).
+  bool has_world_lamps() const;
   bool shows_world(std::int64_t frame) const;
   /// Whether a frame may have a finish, or be marked as one whose picture may pass white (description.h).
   bool may_finish() const;
