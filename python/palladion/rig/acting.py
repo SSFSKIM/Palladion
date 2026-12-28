@@ -161,6 +161,7 @@ class Act(Animation):
     _known = False  # whether the script has come to where it starts
     _comes = False  # and to the play that it is in
     _off = {}  # what is elsewhere then than when it was made, by how much
+    _sides: Mapping = {}  # on which side of a thing a part comes to it, where that isn't the one its poses name (`against.Rests._sides_come_to`)
     #: The seconds of it that are played, where all of it has to come to rest in them (`_second`).
     _given: float | None = None
 
@@ -216,15 +217,18 @@ class Act(Animation):
             when.act = weakref.ref(self)
 
     def _moves(self) -> None:
-        from .misses import instead
+        for c in (c for c in self._ways if not _on_a_thing(c)):  # each has its value from here on, whichever play comes first
+            self._rig._value(c).__dict__["_moves"] = True
+        if any(_on_a_thing(c) for p in self._poses.values() for c in p):  # on the side of a thing that is towards the part where the act has that by then
+            from .misses import instead
 
-        rests = [c for c in self._ways if isinstance(c[1], tuple) and c[1][0] == "against" and c not in self._rig._all_said()]
-        for c in (c for c in self._ways if c not in rests):  # each has its value from here on, whichever play comes first
-            self._rig._value(c).__dict__["_moves"] = True
-        for c in rests:  # on the side of a thing that is towards the part where the act has that by then
-            when = next((t for t, p in self._says_now().items() if p.get(c)), 0.0)
-            self._rig._itself._face_to(c[0], c[1][1], lambda: instead(self._rig._itself, self._ways, when))
-            self._rig._value(c).__dict__["_moves"] = True
+            figure = self._rig._itself
+            sides = figure._sides_come_to(self._rig._bare(self._poses), self._start, lambda t: instead(figure, {**self._stay, **self._ways}, t), self)
+            if sides != self._sides:
+                self.__dict__["_sides"] = sides
+                self._work_out(self._start)
+            for c in filter(_on_a_thing, self._ways):
+                self._rig._value(c).__dict__["_moves"] = True
 
     def _after(self) -> float:
         """How long after its last word an act goes on that keeps to words: as long as a list that begins there is."""
@@ -285,7 +289,11 @@ class Act(Animation):
     def _says_now(self) -> dict[float, Pose]:
         """The poses by their seconds, but for what goes by who has what until the script has come to where the act is played: a line that makes an act
         decides nothing of that, and one that is never played has done nothing."""
-        return self._poses if self._comes else self._rig._bare(self._poses)
+        poses = self._poses if self._comes else self._rig._bare(self._poses)
+        if not self._sides:
+            return poses
+        return {t: Pose({(c[0], ("against", its[c[1][1]])) if _on_a_thing(c) and (its := self._sides.get((t, c[0]), {})).get(c[1][1]) else c: v for c, v in p.items()}, p.of, p.figure)
+                for t, p in poses.items()}
 
     def _by_hands(self) -> bool:
         """Whether it goes by who has what: its hands take or let go of something, or had it before."""
@@ -334,6 +342,11 @@ class Act(Animation):
         if stand is not None:
             self._work_out(stand)
             self._moves()
+        elif any(_on_a_thing(c) for p in self._poses.values() for c in p):
+            self._moves()  # it may have walked round what it rests on since the act was made
+        if (tried := getattr(self._rig._itself if isinstance(self._rig, Posable) else None, "_found_by", None)):
+            for side in [k for k, by in tried.items() if by is self]:
+                tried[side] = None
         said = self._rig._all_said()
         # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
         # that this one's poses don't name, and they come from those.
@@ -444,7 +457,7 @@ class Act(Animation):
 
     def _at_once(self, c) -> bool:
         """Whether a control is where the act has it from its first frame, wherever something else has left it."""
-        first = self._poses.get(0, {})
+        first = self._says_now().get(0, {})
         return self._new(c) or c in first or is_place(c[1]) and (c[0], "reach") in first
 
     def _handles(self) -> list:
@@ -522,6 +535,11 @@ class Act(Animation):
 def _rests(way) -> float:
     """The second by which a way has come to rest: its last moment, or one after that at which it does by itself, which the act isn't said to take."""
     return float(getattr(way, "rests", way.times[-1]))
+
+
+def _on_a_thing(c) -> bool:
+    """Whether a control is by how much a part rests on some thing."""
+    return isinstance(c[1], tuple) and c[1][0] == "against"
 
 
 def _figure(of):

@@ -17,6 +17,7 @@ import bisect
 import contextlib
 import heapq
 import math
+import sys
 import weakref
 
 from palladion.expr import Expr, call_site
@@ -1384,6 +1385,8 @@ class ScriptState:
         for leaf in acting:
             if (then := getattr(leaf.item, "_has_played", None)) is not None:
                 then()
+        if (shoved := sys.modules.get("palladion.rig.shoved")) is not None:
+            shoved.goes_by(self)
 
     def _have_gone(self, unit: list) -> None:
         """Has what goes by where the objects of `unit` stand go with what those leaves, which the script knows the ends of now, did."""

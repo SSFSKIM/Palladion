@@ -418,3 +418,104 @@ def test_nobody_rests_on_himself() -> None:
     P.Scene().add(g)
     with pytest.raises(NotImplementedError, match="same figure"):
         g.set_pose({"head": {"against": g["left shoulder"]}})
+
+
+def film_of(s, g, w, names, pld_ir, tmp_path) -> list:  # noqa: F811
+    """Where some joints of a figure and an edge of a thing are on every frame."""
+    ks = watched(s, *(g[n] for n in names))
+    s.add(P.Dot(key="edge").move_to(w.live.get_left()))
+    return lambda: [[place(f, k) for k in (*ks, "edge")] for f in values(s, tmp_path, pld_ir)]
+
+
+def test_an_act_leans_a_back_on_a_wall(pld_ir, tmp_path) -> None:  # noqa: F811
+    """What says how far it falls short is a deep sum, and no circle."""
+    g, w, s = side(), wall(-1.75), P.Scene(fps=12)
+    s.add(w, g)
+    rows = film_of(s, g, w, ("chest",), pld_ir, tmp_path)
+    s.play(P.Act(g, {.5: {"back": {"against": w}}}))
+    assert abs(drawn(g, "back")[:, 0].min() + .75) < PIXEL
+    there = g["chest"].get_center()[:2]
+    assert np.allclose(rows()[-1][0], there, atol=.02)
+
+
+@pytest.mark.parametrize("edit", (lambda w: w.shift((-.3, 0, 0)), lambda w: w.move_to((1.1, 2, 0)), lambda w: w.rotate(.05), lambda w: w.scale(1.3), lambda w: P.VGroup(w).shift((-.3, 0, 0)),
+                                  lambda w: w.stretch(1.5, 0)))
+def test_what_is_done_to_the_thing_before_the_first_play_counts(edit, pld_ir, tmp_path) -> None:  # noqa: F811
+    g, w, s, twin, there = girl(), wall(1.0), P.Scene(fps=12), girl(), wall(1.0)
+    s.add(w, g)
+    rows = film_of(s, g, w, ("chest", "left shoulder"), pld_ir, tmp_path)
+    g.set_pose({"left shoulder": {"against": w}})
+    edit(w)
+    edit(there)
+    P.Scene().add(there, twin)
+    twin.set_pose({"left shoulder": {"against": there}})
+    goal = [twin[n].get_center()[:2] for n in ("chest", "left shoulder")]
+    assert np.allclose([g[n].get_center()[:2] for n in ("chest", "left shoulder")], goal, atol=1e-6)
+    s.wait(.2)
+    assert np.allclose(rows()[0][:2], goal, atol=1e-5)
+
+
+@pytest.mark.parametrize("by_acts", (True, False))
+def test_who_comes_back_from_the_other_side_lies_on_that(by_acts, pld_ir, tmp_path) -> None:  # noqa: F811
+    g, w, s = girl(), wall(1.1), P.Scene(fps=12)
+    s.add(w, g)
+    rows = film_of(s, g, w, ("head",), pld_ir, tmp_path)
+
+    def says(pose):
+        s.play(P.Act(g, {.5: pose})) if by_acts else (g.set_pose(pose), s.wait(.25))
+
+    on, off = {"chest": {"against": w}}, {"chest": {"against": None}}
+    says(on)
+    assert abs(drawn(g, "body", "left arm")[:, 0].max() - 1.1) < PIXEL
+    says(off)
+    s.play(g.animate(run_time=.5).shift((3.2, 0, 0)))
+    says(on)
+    assert abs(drawn(g, "body", "right arm")[:, 0].min() - 2.1) < PIXEL and g["head"].get_center()[0] > 2.1
+    head = g["head"].get_center()[:2]
+    says(off)
+    s.play(g.animate(run_time=.5).shift((-3.2, 0, 0)))
+    says(on)  # on the first one again, and no third
+    assert abs(drawn(g, "body", "left arm")[:, 0].max() - 1.1) < PIXEL and len(g._leant) == 2
+    last = g["head"].get_center()[:2]
+    film = [r[0] for r in rows()]
+    assert np.allclose(film[-1], last, atol=.02) and min(np.linalg.norm(np.array(p) - head) for p in film) < .02
+
+
+def test_the_script_reads_a_thing_that_is_shoved_where_the_film_has_it(pld_ir, tmp_path) -> None:  # noqa: F811
+    """By a pose set at once, by plays that are no acts, and where the thing is moved besides."""
+    g, crate, s, read = girl(), wall(1.4), P.Scene(fps=12), []
+    s.add(crate, g)
+    rows = film_of(s, g, crate, ("chest",), pld_ir, tmp_path)
+    said = lambda: read.append((len(read), float(crate.get_left()[0])))  # noqa: E731
+    times = []
+
+    def play(*what, **how):
+        s.play(*what, **how) if what else s.wait(.25)
+        said(), times.append(s.time if hasattr(s, "time") else None)
+
+    g.set_pose({"left shoulder": {"against": crate, "moves": True}})
+    play()
+    play(g.animate(run_time=.5).shift((.5, 0, 0)))
+    play(g.animate(run_time=.5).shift((-.4, 0, 0)))  # it stays where he has brought it
+    play(g.animate(run_time=.5).shift((.6, 0, 0)))
+    play(crate.animate(run_time=.5).shift((.3, 0, 0)))  # somebody else moves it on
+    play(g.animate(run_time=.5).shift((.5, 0, 0)))
+    assert read[1][1] == pytest.approx(1.9, abs=1e-3) and read[2][1] == pytest.approx(1.9, abs=1e-3) and read[3][1] == pytest.approx(2.1, abs=1e-3)
+    assert read[4][1] == pytest.approx(2.4, abs=1e-3) and read[5][1] == pytest.approx(2.6, abs=1e-3)
+    film = [r[-1][0] for r in rows()]
+    ends = np.cumsum([3, 6, 6, 6, 6, 6]) - 1
+    assert np.allclose([film[min(k, len(film) - 1)] for k in ends], [v for _, v in read], atol=.03) and film[-1] == pytest.approx(read[-1][1], abs=2e-3)
+
+
+@pytest.mark.parametrize("who, on, x, arm, end", ((girl, "left shoulder", 1.0, "left arm", 2.6), (side, "back", -1.85, "right arm", -2.8)))
+def test_an_arm_that_is_raised_on_the_side_of_the_wall_passes_before_it(who, on, x, arm, end) -> None:
+    """It keeps out of the wall below and above, and goes from the one to the other in some frames and not in one."""
+    g, w, hand = who(), wall(x), arm.replace("arm", "hand")
+    P.Scene().add(w, g)
+    g.set_pose({on: {"against": w}})
+    went = []
+    for a in np.linspace(.3, 1, 36) * end:  # some .05 of a turn a frame
+        g.set_pose({arm: float(a)})
+        went.append(g[hand].get_center()[:2].copy())
+    step = np.linalg.norm(np.diff(went, axis=0), axis=1)
+    assert step.max() < 1 and all((p[0] < x if x > 0 else p[0] > x + 1) for p in (went[0], went[-1]))

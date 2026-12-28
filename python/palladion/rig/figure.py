@@ -923,6 +923,7 @@ class Rig(DrawnHands, Drapes, Breathes, Stages, Feels, Sees, Rests):
         super()._hand_over()
 
     def _settle(self) -> None:
+        self._itself._as_edited()
         super()._settle()
         self._settles_others()
 
