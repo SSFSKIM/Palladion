@@ -18,8 +18,10 @@ Encoding, building the package and compiling shaders are not in these figures.
    at 60 frames a second are 23 minutes of the card.
 3. **In two views the money is in the light:** mirrored light and the sky's openness in shiny or hairy scenes, soft shadows, and the
    edges of authors' shaders, asked again up to 37 ms a frame in medicine. No single pass is dear in every film.
-4. **A frame lights three views, not two** (`resolve`, the sky and the mirrors run 3 times, authors' materials 4 times): its own two and what it hands to or
-   takes from the frames beside it. In films that move little from frame to frame that is work done again.
+4. **"Runs a frame" of 3 is two views and a little.** The third run of the light's passes is for what comes out from behind moving things (`surfaces.under`): in 1-life
+   it costs .1 ms where each view's costs 1.4 (resolve) and 7 (the sky's openness). A frame lights two views and no more.
+5. **Astronomy's volume may have become dearer.** The same film was drawn whole in 184 s by the 52nd's state 8634724290 (.38 s a frame with
+   blur, building included) against 2.4 to 2.9 s a frame here. The benchmark session draws the same frames by both.
 
 ## The films
 
@@ -121,11 +123,12 @@ Music (two `Haze`, so eight pictures) and animals of the second round weren't me
 | the sky's openness | render-delivery `c12/n4-rays-lent` | 55th |
 | soft shadows | 3d-light, after the sky's openness by the same way | open |
 | mirrored light, records of the frames beside | 3d-light `c5/mirrors-53`; the order of the records incremental-animation `c12/record-behind` | 55th |
-| 40 lamps' choice, light handed on | nobody by name | open |
+| 40 lamps' choice | 3d-light | open |
+| light handed on (kept products; `c12/n4-kept-names` tells whose each is) | 3d-light | open |
 
 ## Every pass over 1 ms
 
-"Runs a frame" counts views and the neighbours that a frame draws or lights.
+"Runs a frame" counts how many times a pass did something.
 
 **1-before_play** (two views; sum 52.5 ms)
 
