@@ -837,6 +837,7 @@ struct Impl {
   std::shared_ptr<const package::Package> package;
   std::vector<std::int64_t> pipeline;  // by the shader's place in the package, or -1
   std::vector<std::int64_t> place;     // likewise of the kernel that states where its light is asked, or -1
+  std::vector<std::int64_t> first;     // and of the one for first answers alone, or -1
   U rays = 0;                          // the first of shadows/placed.h's
   gpu::DeviceClass cls;
   U asking = 0;  // Often's, as kLooksTwice and the rest say
@@ -1123,7 +1124,9 @@ void record(RecordContext& c, const Impl& im) {
       const Bytes runs = repeats ? work + l.again_runs + (l.twice[code].runs + ((slab - l.twice[code].slabs) << l.twice[code].shift)) * sizeof(Run) : work + l.runs + (of.runs + ((slab - of.slabs) << of.shift)) * sizeof(Run);
       const U asking = asking_of(im, of.reads, point_ps(d, code, gpu::DeviceClass::VulkanCore));
       const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count || asking == kOnce ? 0 : address_of(SlotRef::own(Asked));  // 0: nobody reads what it answers, nor asks it again
-      gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
+      // The kernel that can ask a second place only where one is asked.
+      const bool alone = !repeats && im.first[std::size_t(place)] >= 0 && (!asked || !(asking & kLooksTwice));
+      gpu::Pipeline* const pipeline = c.pipelines[std::size_t((alone ? im.first : im.pipeline)[std::size_t(place)])];
       if (of.reads & kPainted) {
         const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width | c.height << 16, asking, first};
         e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[2][0], record);
@@ -1302,7 +1305,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
     const bool tiles = std::string_view(kind) == kTiles;
     const bool listed = lit_step::makes_through(kind), lit = tiles || listed || kind == view3d::kLitMaterials || kind == view3d::kWideLitMaterials;
     if (lit && !listed && std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == S::ShaderPoint::PaintedSurface; })) continue;
-    Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1), std::vector<std::int64_t>(package->shaders().size(), -1), 0, cls};
+    Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1), std::vector<std::int64_t>(package->shaders().size(), -1), std::vector<std::int64_t>(package->shaders().size(), -1), 0, cls};
     Implementation i;
     i.kind = kind;
     i.classes = {cls};
@@ -1338,6 +1341,11 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
       im.pipeline[k] = std::int64_t(x.pipelines.size());
       x.modules.push_back(s.module);
       x.pipelines.push_back(gpu::ComputePipelineDesc{s.module, s.module->entries[0].name, "materials." + s.name});
+      if (s.first) {
+        im.first[k] = std::int64_t(x.pipelines.size());
+        x.modules.push_back(s.first);
+        x.pipelines.push_back(gpu::ComputePipelineDesc{s.first, s.first->entries[0].name, "materials.first." + s.name});
+      }
       if (!s.place) continue;
       im.place[k] = std::int64_t(x.pipelines.size());
       x.modules.push_back(s.place);
