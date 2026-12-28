@@ -20,7 +20,7 @@ FAINT, SURELY = 3.0, 8.0  # so far from the ground's colour (Lab) a hair, and a 
 LARGEST = 3072  # points a side: a larger one could be more than a service takes
 MOST_BYTES = 20_000_000  # and so could one of more bytes than any of them takes (``formats.capabilities.SERVICES``)
 KINDS = {"PNG": ("png", "image/png"), "JPEG": ("jpg", "image/jpeg")}  # that every one of them takes
-LONG = 10  # times half of ``thin`` a hair is long at least
+LONG = 8  # times half of ``thin`` a hair is long at least
 STRANDS = .3  # of what is hardly another colour than the ground has surely another, where it is hair and no shadow
 DENSE = .6  # of a place may be thin things: whiskers have ground between them, and more is a head of hair
 MOST = .04  # of a picture may be hairs: more is a ground with something in it
@@ -97,9 +97,15 @@ def without_hairs(whole: np.ndarray, thin: float = THIN) -> tuple[np.ndarray, fl
     if (mass := _large(dense * ~body > DENSE, 120 * r * r)).any():
         body |= distance_transform_edt(~mass) < 6 * r
     hair = (fine > FAINT) & ~body
-    parts, _ = label(hair, np.ones((3, 3)))
-    long = [max(i.stop - i.start for i in at) > LONG * r for at in find_objects(parts)]
-    hair = np.array([False, *long])[parts]  # the end of a claw or of a horn is as thin, and short
+    parts, n = label(hair, np.ones((3, 3)))
+    long = np.array([np.hypot(*(i.stop - i.start for i in at)) for at in find_objects(parts)]) / r
+    grows = np.bincount(parts[distance_transform_edt(~body) <= r + 1], minlength=n + 1)[1:] > 0
+    goes = long > LONG  # the end of a claw or of a horn is as thin, and short
+    if goes.any():  # with the crumbs that a faint hair ends in
+        goes |= ~grows & (np.bincount(parts[distance_transform_edt(~np.array([False, *goes])[parts]) < LONG * r], minlength=n + 1)[1:] > 0)
+    hair = np.array([False, *goes])[parts]
+    if (mass := _opened(~_opened(~hair, r), 5 * r)).any():  # so many beside one another are a head of hair that was missed till here
+        hair &= distance_transform_edt(~mass) > 6 * r
     if (share := float(hair.mean())) > MOST:
         raise likeness.Unsure("its ground isn't plain")
     if not share:
