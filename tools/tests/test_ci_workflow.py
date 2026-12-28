@@ -499,13 +499,13 @@ def test_the_hosted_jobs_run_for_a_landing_a_labelled_pull_request_main_and_by_h
     for job, text in lanes.items():  # at the job: skipped there, it takes no runner
         assert re.findall(r"^    if: (.*)$", text, re.M) == [HOSTED], job
     on = workflow(name).split("\nconcurrency:")[0].split("\non:\n")[1]
-    assert on == "  pull_request:\n  push:\n    branches: [main]\n    paths-ignore: ['docs/**', 'CLAUDE.md']\n  workflow_dispatch:"
+    assert on == "  pull_request:\n  push:\n    branches: [main]\n    paths-ignore: ['docs/**', '.doperpowers/**', 'CLAUDE.md']\n  workflow_dispatch:"
 
 
 def test_what_a_push_to_main_starts_nothing_for_is_what_a_landing_lets_main_move_by():
     areas = gate_module().areas
-    assert [p for p in ("docs/a/b.md", "CLAUDE.md", "cpp/CLAUDE.md", "docs.md", "CLAUDE.md.in", "tools/docs/x", "README.md")
-            if areas.is_document(p)] == ["docs/a/b.md", "CLAUDE.md"]
+    assert [p for p in ("docs/a/b.md", ".doperpowers/repo-facts.md", "CLAUDE.md", "cpp/CLAUDE.md", "docs.md", "CLAUDE.md.in", "tools/docs/x", "README.md")
+            if areas.is_document(p)] == ["docs/a/b.md", ".doperpowers/repo-facts.md", "CLAUDE.md"]
 
 
 @pytest.mark.parametrize("role, line, says", [

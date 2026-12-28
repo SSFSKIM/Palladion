@@ -155,8 +155,8 @@ class _OpenRouterHandler(_Handler):
             self.connection.shutdown(2)
             return
         if self.path == "/videos":
+            threading.Timer(0.05, s._deliver, args=(job,)).start()  # first: a client that was killed breaks the reply off
             self._send(202, {"id": job["id"], "polling_url": f"{s.url}/videos/{job['id']}", "status": "pending"})
-            threading.Timer(0.05, s._deliver, args=(job,)).start()
             return
         png = pattern(1536, 864, b"fake-image-" + str(n).encode())
         self._send(200, {"created": 1, "data": [{"b64_json": base64.b64encode(png).decode(), "media_type": "image/png"}],

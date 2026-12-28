@@ -176,16 +176,12 @@ class LightSteps {
     }
   }
 
-  /// Before the steps of a frame, whose instants lie from `from` to `to`: whether what surfaces send on is another at some of them than as
-  /// the frame opens. Where nothing of the scene varies among them it is not: it goes on to what is there from the next frame on.
+  /// Before the steps of a frame, whose instants lie from `from` to `to`: Impl::sent_goes_on.
   bool within(std::int64_t from, std::int64_t to) {
     held_.reset();
-    if (!sent_on_ || from == to) return false;
-    const std::int64_t opens = e_.grid.frame_start(e_.grid.frame_at(from));  // the first step is later
-    const auto a = e_.sent->between(e_.grid, opens), b = e_.sent->between(e_.grid, to);
-    if (a.one == b.one && a.next == b.next && a.share == b.share) return false;
-    if (!e_.varying_steps(from, to).empty()) return true;
-    held_ = opens;
+    if (!sent_on_ || !e_.sent_changes(from, to)) return false;
+    if (e_.sent_goes_on(from, to)) return true;
+    held_ = e_.grid.frame_start(e_.grid.frame_at(from));
     return false;
   }
 
@@ -311,7 +307,11 @@ class LightSteps {
     out.sent.light = ir::Within<ir::SentValue>::of(sent_);
     if (out.sent.light.dark()) return out;
     out.sent.reaches = e_.sent->reaches, out.sent.near = float(e_.sent->near);
-    for (const auto& p : e_.sent->places) out.sent.places.push_back({float(p[0] - origin_[0]), float(p[1] - origin_[1]), float(p[2] - origin_[2])});
+    const double step = ir::sent_step(out.sent.reaches);
+    for (const auto& p : e_.sent->places) {
+      auto& at = out.sent.places.emplace_back();
+      for (std::size_t k = 0; k < 3; ++k) at[k] = float(std::nearbyint(p[k] / step) * step - origin_[k]);
+    }
     return out;
   }
 
