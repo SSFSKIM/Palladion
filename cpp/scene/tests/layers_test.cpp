@@ -597,7 +597,7 @@ TEST(SceneLayers, SmallSoftShapesOverALayerAreKeptToo) {
     const auto shaft = s.path(0, unit_square());
     styled(s, shaft, 0);
     s.edge_with(shaft, s.edge(3));
-    s.base(shaft, P::Scale, constant({4, 4, 1}));
+    s.base(shaft, P::Scale, constant({2, 2, 1}));
     s.tween(shaft, P::Angle, span(0, 40), constant({0}), constant({.5 + k}));
   }
   const Told t = told(s, span, 40);
