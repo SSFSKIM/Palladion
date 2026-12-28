@@ -122,18 +122,53 @@ Deep deepened(const uint8_t* rgba, uint32_t width, uint32_t height, bool light =
   return d;
 }
 
-// The sum over eight neighbours, `step` apart, whose fourth and fifth are the pixel's own two.
-int32_t eight(const auto* v, size_t step) {
-  const auto pair = [&](size_t i) { return int32_t(v[i * step]) + int32_t(v[(7 - i) * step]); };
-  return (222 * pair(3) + 58 * pair(2) - 18 * pair(1) - 6 * pair(0) + 256) >> 9;
+// The sum over eight neighbours, whose fourth and fifth are the pixel's own two.
+[[gnu::always_inline]] inline int32_t eight(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f, int32_t g, int32_t h) {
+  return (222 * (d + e) + 58 * (c + f) - 18 * (b + g) - 6 * (a + h) + 256) >> 9;
 }
+// Along a row, the first of a pixel's eight being those at `wide` + 8 x.
+[[gnu::always_inline]] inline void halve_along(const int32_t* __restrict wide, size_t n, int32_t* __restrict out) {
+  for (size_t i = 0; i < n; i += 4)
+    for (size_t c = 0; c < 4; ++c) {
+      const int32_t* v = wide + 2 * i + c;
+      out[i + c] = eight(v[0], v[4], v[8], v[12], v[16], v[20], v[24], v[28]);
+    }
+}
+// Down eight rows. No colour is above its alpha.
+[[gnu::always_inline]] inline void halve_down(const std::array<const int32_t*, 8>& rows, size_t n, int32_t* __restrict sums, uint16_t* __restrict out) {
+  const auto [a, b, c, d, e, f, g, h] = rows;
+  for (size_t x = 0; x < n; ++x) sums[x] = eight(a[x], b[x], c[x], d[x], e[x], f[x], g[x], h[x]);
+  for (size_t x = 0; x < n; x += 4) {
+    const int32_t top = std::clamp(sums[x + 3], 0, 65535);
+    for (size_t k = 0; k < 4; ++k) out[x + k] = uint16_t(std::min(std::max(sums[x + k], 0), top));
+  }
+}
+struct Halving {
+  void (*along)(const int32_t* __restrict, size_t, int32_t* __restrict) = [](const int32_t* __restrict wide, size_t n, int32_t* __restrict out) { halve_along(wide, n, out); };
+  void (*down)(const std::array<const int32_t*, 8>&, size_t, int32_t* __restrict, uint16_t* __restrict) =
+      [](const std::array<const int32_t*, 8>& rows, size_t n, int32_t* __restrict sums, uint16_t* __restrict out) { halve_down(rows, n, sums, out); };
+};
+#if defined(__x86_64__)
+__attribute__((target("avx2"))) void along_avx2(const int32_t* __restrict wide, size_t n, int32_t* __restrict out) { halve_along(wide, n, out); }
+__attribute__((target("avx2"))) void down_avx2(const std::array<const int32_t*, 8>& rows, size_t n, int32_t* __restrict sums, uint16_t* __restrict out) { halve_down(rows, n, sums, out); }
+const Halving& halving() {
+  static const Halving how = __builtin_cpu_supports("avx2") ? Halving{along_avx2, down_avx2} : Halving{};
+  return how;
+}
+#else
+const Halving& halving() {
+  static const Halving how;
+  return how;
+}
+#endif
 
 // The copy after copy `k`, which is `from`.
 Deep halved(const Deep& from, const ImageSides& sides, std::array<uint32_t, 2> whole, size_t k) {
+  const Halving& how = halving();
   const uint32_t W = (from.width + 1) / 2, H = (from.height + 1) / 2;
   Deep to{W, H, std::vector<uint16_t>(size_t(W) * H * 4)};
-  const size_t n = size_t(W) * 4;
-  std::vector<int32_t> wide((size_t(from.width) + 9) * 4), rows(n * 8), column(n * 8);
+  const size_t n = size_t(W) * 4, own = size_t(from.width) * 4;
+  std::vector<int32_t> wide((size_t(from.width) + 9) * 4), rows(n * 8), mixed(n * 8), sums(n);
   const auto across = beyond(sides.u, from.width, std::ldexp(whole[0], -int(k)), 3, 6);
   const auto down = beyond(sides.v, from.height, std::ldexp(whole[1], -int(k)), 3, 6);
   std::array<int64_t, 8> held;
@@ -141,30 +176,34 @@ Deep halved(const Deep& from, const ImageSides& sides, std::array<uint32_t, 2> w
   const auto along = [&](int64_t at) {  // row `at` of it, halved
     int32_t* out = rows.data() + size_t(at & 7) * n;
     if (std::exchange(held[size_t(at & 7)], at) == at) return out;
-    const uint16_t* row = from.values.data() + size_t(at) * from.width * 4;
-    for (size_t x = 0; x < across.size(); ++x) {
+    const uint16_t* row = from.values.data() + size_t(at) * own;
+    const auto past = [&](size_t x) {
       const auto [a, b, share] = across[x];
       for (size_t c = 0; c < 4; ++c) wide[4 * x + c] = (row[4 * a + c] * (256 - share) + row[4 * b + c] * share + 128) >> 8;
-    }
-    for (size_t x = 0; x < W; ++x)
-      for (size_t c = 0; c < 4; ++c) out[4 * x + c] = eight(wide.data() + 8 * x + c, 4);
+    };
+    for (size_t x = 0; x < 3; ++x) past(x);
+    std::copy_n(row, own, wide.data() + 12);
+    for (size_t x = 3 + from.width; x < across.size(); ++x) past(x);
+    how.along(wide.data(), n, out);
     return out;
   };
   for (uint32_t y = 0; y < H; ++y) {
+    std::array<const int32_t*, 8> eight;
+    const Beyond* const at = down.data() + 2 * size_t(y);
+    uint32_t low = UINT32_MAX, high = 0;
+    for (size_t i = 0; i < 8; ++i) low = std::min({low, at[i].first, at[i].second}), high = std::max({high, at[i].first, at[i].second});
+    const bool near = high - low < 8;  // else one of them may take another's place among `rows`
     for (size_t i = 0; i < 8; ++i) {
-      const auto [a, b, share] = down[2 * size_t(y) + i];
-      int32_t* to_row = column.data() + i * n;
-      std::copy_n(along(a), n, to_row);
+      const auto [a, b, share] = at[i];
+      eight[i] = along(a);
+      if (!share && near) continue;
+      int32_t* const mix = mixed.data() + i * n;
+      std::copy_n(eight[i], n, mix), eight[i] = mix;
       if (!share) continue;
       const int32_t* second = along(b);
-      for (size_t x = 0; x < n; ++x) to_row[x] = (to_row[x] * (256 - share) + second[x] * share + 128) >> 8;
+      for (size_t x = 0; x < n; ++x) mix[x] = (mix[x] * (256 - share) + second[x] * share + 128) >> 8;
     }
-    uint16_t* out = to.values.data() + size_t(y) * n;
-    for (size_t x = 0; x < n; x += 4) {
-      const int32_t a = std::clamp(eight(column.data() + x + 3, n), 0, 65535);
-      for (size_t c = 0; c < 3; ++c) out[x + c] = uint16_t(std::clamp(eight(column.data() + x + c, n), 0, a));
-      out[x + 3] = uint16_t(a);
-    }
+    how.down(eight, n, sums.data(), to.values.data() + size_t(y) * n);
   }
   return to;
 }
