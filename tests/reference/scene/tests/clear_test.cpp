@@ -224,6 +224,13 @@ TEST(ExactClear, APane) {
     const double rest = std::pow(0.5, 0.75);
     expect(seen(Stage(w), 1 << 16), {lets(rest * 0.5), lets(0.25), lets(rest)}, "with another in it");
   }
+  // One that flows gives way to one that doesn't, however small it is, and is seen where it is alone. Of two that flow the smaller rules.
+  for (const bool both : {false, true}) {
+    w.bodies = {clear_of(box_of("large", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5, 0, {0.5, 1, 0.5}, 0.2), clear_of(box_of("small", {-5, -5, 0}, {5, 5, 0.15}), 1.5, 0, {0.5, 0.25, 1}, 0.05)};
+    w.bodies[1].clear->flows = true, w.bodies[0].clear->flows = both;
+    if (both) expect(seen(Stage(w), 1 << 16), {lets(std::pow(0.5, 0.5) * 0.125), lets(1.0 / 64), lets(std::pow(0.5, 0.5))}, "both flow");
+    else expect(seen(Stage(w), 1 << 16), {lets(0.25), lets(0.25), lets(0.5)}, "one that flows");
+  }
   // One that fades in.
   w.bodies = {clear_of(box_of("pane", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5)}, w.bodies[0].opacity = 0.25;
   expect(seen(Stage(w), 1 << 16), kOne * (0.75 + 0.25 * 0.92308), "that fades in");
@@ -491,6 +498,17 @@ TEST(ExactClear, WhatIsSaidOfItsShadow) {
     w.bodies = {black, matte(sheet_of("floor", {0, 0, -1}, 900), kOne * 0.5)};
     const std::string what = all_light ? "all light" : "the page's rules";
     expect(seen(Stage(w), 1 << 14), kOne * 0.5, "a floor, " + what, 2e-3);
+    if (all_light) {  // nor is one that isn't clear, past glass that bends the sky's light
+      Body sheet = matte(sheet_of("lid", {0, 0, 9}, 90000), {});
+      sheet.casts_shadows = false, sheet.double_sided = true;
+      World with = even(kOne);
+      with.all_light = true, with.camera = w.camera;
+      with.bodies = {clear_of(box_of("glass", {-900, -900, 0}, {900, 900, 1}), 1.5), w.bodies[1]};
+      const Vec bare = seen(Stage(with), 1 << 15).radiance;
+      with.bodies.push_back(sheet);
+      EXPECT_GT(bare.x, 0.2);
+      expect(seen(Stage(with), 1 << 15), bare, "a sheet that casts nothing above glass", 6e-3);
+    }
     w.bodies[1].metalness = 1, w.bodies[1].color = kOne, w.bodies[1].roughness = 0.1;
     EXPECT_LT(seen(Stage(w), 1 << 14).radiance.x, 1e-3) << what;
     // And a lamp's bulb is nothing to its light.

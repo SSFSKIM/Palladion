@@ -69,7 +69,8 @@ std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<c
   return out;
 }
 
-TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
+// It arrives whole beside a fill too, which things keep off.
+TEST(SceneAround, ASkyThatCastsNoShadowsIsNeverDarkened) {
   for (const bool filled : {false, true}) {
     Room r;
     r.pkg->composition->nodes[r.sky]->kind.AsLight()->casts_shadows = false;
@@ -80,7 +81,39 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
     const auto f = Worker(o).describe(0, {}, d);
     ASSERT_TRUE(f) << messages(d);
     EXPECT_EQ(f->around != nullptr, filled);
+    if (f->around) EXPECT_FALSE(f->around->sky);
   }
+}
+
+// What is polished shows what stands about it under every light, whether one casts shadows or none. In a flat scene, with an automatic
+// fill of 0 beside lights that cast none, only a metal does.
+TEST(SceneAround, WhatIsPolishedMirrorsWhateverCasts) {
+  const auto asked = [](bool polished, bool casts, bool flat, bool metal = false) {
+    Room r(false);
+    const auto ball = r.thing(0, 0, 1);
+    for (const auto n : {r.floor, ball}) r.base(n, P::Roughness, constant({polished ? .1 : 1.}));
+    if (metal) r.base(ball, P::Metalness, constant({1}));
+    const auto sun = r.light();
+    r.base(sun, P::Illuminance, constant({8})), r.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = casts;
+    if (flat) {
+      const auto n = r.light(0, S::LightKind::Fill);
+      auto& l = *r.pkg->composition->nodes[n]->kind.AsLight();
+      l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(.5, .4, .3), l.area = 12, l.middle = std::make_unique<S::Vec3>(0, 0, 1), l.reach = 2;
+      r.base(n, P::Illuminance, constant({0}));
+    }
+    const auto o = r.open(2);
+    ir::Diagnostics x;
+    const auto d = o ? Worker(o).describe(0, {}, x) : nullptr;
+    EXPECT_TRUE(d) << messages(x);
+    return d && d->around;
+  };
+  for (const bool casts : {false, true}) {
+    EXPECT_TRUE(asked(true, casts, false)) << casts;
+    EXPECT_FALSE(asked(false, casts, false)) << casts;
+  }
+  EXPECT_FALSE(asked(true, false, true));
+  EXPECT_TRUE(asked(true, false, true, true));
+  EXPECT_TRUE(asked(true, true, true));
 }
 
 // What glows lights the things beside it with no lamp, no sky and no fill in the scene, by what the build measured: light from all
@@ -113,6 +146,40 @@ TEST(SceneAround, AGlowAloneIsLightFromAllRound) {
     ir::Diagnostics d;
     EXPECT_TRUE(w.describe(5, {4, 180}, d)) << messages(d);
   }
+}
+
+// Surroundings that no camera sees and that light nothing matte are there for what is polished to mirror: they don't ask that surfaces
+// send on the lamps' light, as a sky that casts shadows does, and take no daylight from an automatic fill beside a sun.
+TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
+  const auto described = [](bool unseen, bool around, bool filled) {
+    Room r(false);
+    r.thing(0, 0, 1);
+    const auto sun = r.light();
+    r.base(sun, P::Illuminance, constant({8})), r.pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
+    if (around) {
+      const auto n = r.light(0, S::LightKind::Environment);
+      auto& l = *r.pkg->composition->nodes[n]->kind.AsLight();
+      l.picture = std::make_unique<S::ResourceRef>(r.ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
+      l.casts_shadows = true, l.unseen = unseen, r.base(n, P::LightDiffuse, constant({0}));
+    }
+    if (filled) {
+      auto& l = *r.pkg->composition->nodes[r.light(0, S::LightKind::Fill)]->kind.AsLight();
+      l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(.5, .4, .3), l.area = 12, l.middle = std::make_unique<S::Vec3>(0, 0, 1), l.reach = 2;
+    }
+    const auto o = r.open(2);
+    ir::Diagnostics x;
+    auto d = o ? Worker(o).describe(0, {}, x) : nullptr;
+    EXPECT_TRUE(d) << messages(x);
+    return d;
+  };
+  const auto sends = described(false, true, false), mirrored = described(true, true, false), alone = described(true, false, true), beside = described(true, true, true);
+  ASSERT_TRUE(sends && mirrored && alone && beside);
+  EXPECT_FALSE(sends->scene3->sent.places.empty());
+  EXPECT_TRUE(mirrored->scene3->sent.places.empty());
+  ASSERT_FALSE(alone->scene3->sent.places.empty());
+  const ir::SentValue &one = alone->scene3->sent.light.at(0), &other = beside->scene3->sent.light.at(0);
+  // The daylight is most of what is there; what the floor sends on of the sun is told by chance rays, not the same ones in both.
+  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(other.at[0][c][0], one.at[0][c][0], .02);
 }
 
 // What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill

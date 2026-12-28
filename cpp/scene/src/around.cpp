@@ -6,6 +6,7 @@
 #include <numbers>
 #include <utility>
 
+#include "frame_light.h"
 #include "readers.h"
 
 namespace palladion::scene::detail {
@@ -50,8 +51,18 @@ AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) :
   const eval::FrameGrid& grid = o.evaluator->grid();
   const std::int64_t frames = std::max<std::int64_t>(o.evaluator->duration(), 1);
   per_frame_ = eval::FrameGrid::seconds(grid.frame_start(1)) * 60;
-  sky_ = std::ranges::any_of(o.e->nodes, [](const eval::NodePrep& n) { return n.light == S::LightKind::Sky || n.light == S::LightKind::Environment; });
-  sky_casts_ = std::ranges::any_of(o.e->nodes, [](const eval::NodePrep& n) { return (n.light == S::LightKind::Sky || n.light == S::LightKind::Environment) && n.casts_shadows; });
+  bool none = false, casts = false;
+  for (const std::uint32_t i : o.lights) {
+    const eval::NodePrep& n = o.e->nodes[i];
+    constexpr std::size_t kMuch = std::size_t(S::PropertyId::Illuminance);
+    if (n.light == S::LightKind::Fill) {
+      none = none || (n.automatic && n.track[kMuch] < 0 && !n.base[kMuch].program && n.base[kMuch].values[0] == 0);
+      continue;
+    }
+    casts = casts || n.casts_shadows;
+    sky_ = sky_ || (!ir::is_lamp(n.light) && n.casts_shadows && !eval::mirrored_alone(n));
+  }
+  flat_ = none && !casts;
   place_.assign(o.e->nodes.size(), -1);
   for (const std::uint32_t i : o.parts3.nodes) {
     place_[i] = std::int32_t(surfaces_.size());
@@ -258,7 +269,9 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {
     if (!still[i]) return;
     Draw3 w = seen;
-    const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
+    // What gets through it. A clear solid is a veil to the light from all round: what its faces send back.
+    const float alpha = !w.translucent ? 1 : w.clear ? clear_takes(w) : w.material.base_color[3];
+    w.clear.reset();
     w.material = {};
     w.material.base_color[3] = alpha;
     w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.cut_shader = {}, w.cut_light.reset(), w.in_body.reset(), w.inside_of.reset(), w.skin = {};

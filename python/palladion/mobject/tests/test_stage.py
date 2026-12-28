@@ -68,7 +68,7 @@ def test_each_has_its_own_light(pld_ir):
     assert len(rooms) == 2
     lamps = of_kind(comp, fb.NodeKind.Light)
     counts = [sum(under(comp, i, r) for i in lamps) for r in rooms]
-    assert min(counts) == 1 and max(counts) > 1 and len(lamps) == sum(counts) + max(counts)  # and the scene's
+    assert min(counts) == 2 and max(counts) > 2 and len(lamps) == sum(counts) + max(counts)  # and the scene's
     assert comp.Camera() != 0xFFFFFFFF and not any(under(comp, comp.Camera(), r) for r in rooms)
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
