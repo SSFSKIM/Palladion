@@ -209,3 +209,49 @@ def test_what_is_too_little_to_go_by_is_let_be_or_said():
     away = np.zeros((5, 3))
     points, shapes = head._rested(away, {"mouthSmileLeft": away + 1.0}, .5)  # far from the mouth nothing went with the smile that was taken out
     assert (points == away).all() and (shapes["mouthSmileLeft"] == 1.5).all()
+
+
+def test_a_neck_lies_so_far_in_under_a_beard_that_it_turns_free_of_it():
+    way = np.linspace(-np.pi, np.pi, neck.AROUND + 1)[:-1]
+    hair = np.repeat((np.abs(way) > np.radians(80))[:, None], 80, 1)  # it goes round the front, there further out than at the sides, and ends above
+    hair[:, 60:] = False
+    far = np.repeat((.45 + .15 * np.clip(-np.cos(way), 0, 1))[:, None], 80, 1)
+    most = neck._under_hair(far, hair, 1.0, (.01, .01))
+    assert np.isinf(most[~hair]).all() and (most[hair] < far[hair]).all()
+    deep = np.abs(way) > np.radians(100)
+    for turn in np.radians((-28, 0, 28)):  # half of a wide turn of the head
+        under = np.stack([np.interp(way + turn, way, far[:, k], period=2 * np.pi) for k in range(40)], 1)
+        assert (most[deep, :40] < under[deep] - .05).all()
+
+
+def test_skin_beside_a_garment_is_rid_of_what_the_garment_left_on_it():
+    theirs, its = other(turn=0)
+    at = its.at[152]
+    profile = line((.3, .6), (.3, -.1), (.3, -.13), (.3, -.5), n=20)
+    c = np.repeat(np.stack([SKIN, SKIN * .4 + BLUE * .6, BLUE]), [20, 20, 21], 0)  # between the two a border in colours of both
+    s = round_(profile, c, at, its.wide)
+    what = np.eye(3)[np.where(np.repeat(np.arange(61), 160) < 40, stuffs.SKIN, stuffs.CLOTH)]
+    new = neck.unstained(s, what, its, its.wide)
+    row = lambda q, k: lab(q.colours.reshape(61, 160, 3)[k])[..., 1:].mean((0, 1))  # noqa: E731
+    skin, blue = lab(SKIN / 255)[1:], lab(BLUE / 255)[1:]
+    assert np.linalg.norm(row(s, slice(22, 36)) - skin) > 15 and np.linalg.norm(row(new, slice(22, 36)) - skin) < 6
+    assert np.linalg.norm(row(new, slice(44, 60)) - blue) < 4
+
+
+def test_in_a_hood_the_head_keeps_its_own_skin_and_the_neck_stays_below_the_eyes(person):
+    h, body, tree, its = person
+    at = its.at[152] + (0, .42 * its.wide, 0)
+    profile = line((.95, -1.9), (.9, -.95), (.62, -.5), (.75, .1), (.80, .7), (.5, 1.4), (.02, 1.5))
+    hood = round_(profile, np.tile(BLUE, (len(profile), 1)), at, its.wide)
+    m = (hood.points[hood.faces].mean(1) - at) / its.wide
+    hood = hood.only(~((m[:, 1] < -.35) & (m[:, 2] > -.35) & (m[:, 2] < 1.2)))  # open before the face
+    skin = body.only(body.colours[body.faces[:, 0], 0] > body.colours[body.faces[:, 0], 2])
+    worn = S.Surface(np.concatenate([hood.points, skin.points]), np.concatenate([hood.faces, skin.faces + len(hood.points)]), np.concatenate([hood.uv * (.5, 1), skin.uv * (.5, 1) + (.5, 0)]),
+                     {"colour": np.concatenate([hood.pictures["colour"], np.broadcast_to(SKIN, (1024, 1024, 3))], 1)}, np.concatenate([np.eye(3)[np.full(len(hood.points), 0)], skin.bones]))
+    face, rest, ours, _, _ = neck.joined(h, worn, tree, (None, None))
+    eyes = its.at[[468, 473], 2].mean()
+    before = ours.points[:, 1] < at[1] - .25 * its.wide
+    assert ours.points[before, 2].max() < eyes - .1 * its.wide
+    alone = neck.joined(h, body, tree, (None, None))[1]
+    size = lambda s: np.linalg.norm(across(s.points, s.faces), axis=1).sum()  # noqa: E731
+    assert size(rest) > .9 * size(alone)

@@ -227,6 +227,15 @@ def _under_ears(h: Hit, fan: Fan, marks: Marks, way: np.ndarray, high: np.ndarra
     return out
 
 
+def _under_hair(far: np.ndarray, hair: np.ndarray, wide: float, cell: tuple[float, float]) -> np.ndarray:
+    """How far out a neck may lie under a beard, which goes with the head: a neck turns less and would come through it."""
+    from scipy.ndimage import minimum_filter
+
+    free = minimum_filter(np.where(hair, far, 9.0), (2 * round(AROUND * 35 / 360) + 1, 1), mode=("wrap", "nearest"))
+    k = step(_spread(~hair, cell=cell) / wide, 0, .12)
+    return np.where(hair, far * (1 - k) + free * k - (.006 + .10 * k) * wide, np.inf)
+
+
 def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surface, of_body: np.ndarray, edge: np.ndarray | None, log=lambda *_: None):
     """The neck, and what one sees of head and body from within it. ``edge``: places on the lower edge of the face that acts, over which the head's own
     skin goes on."""
@@ -246,15 +255,17 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     seen = [looked(s, Rays(s.points, s.faces), w, fan, way, high, 2.2 * wide) for s, w in ((head, of_head), (body, of_body))]
     h, b = seen
     inward = lambda ok, by: ok & (_spread(~ok, cell=cell) > by * wide)  # noqa: E731
-    shows = h.is_(SKIN, .6) & ~h.worn
+    top = np.where(b.is_(CLOTH), high, -np.inf).max(1)
+    hood = top > face + .35 * wide  # what is worn there is over the head, not about its neck, and one sees into it
+    shows = h.is_(SKIN, .6) & ~(h.worn & ~hood[:, None])
     skin_h, skin_b, cloth = inward(shows, .02), inward(b.is_(SKIN, .6), .012), b.is_(CLOTH)
     within = step(_spread(~shows, cell=cell) / wide, .03, .14)  # beside its own clothes the head's neck counts less and less
     # Where the head's own skin ends: under the jaw, and over all that is worn, or it would come through that.
-    top = np.where(cloth, high, -np.inf).max(1)
+    worn = np.where(hood, -np.inf, top)
     straight = 1 - step(np.pi - np.abs(way_), ahead.max(), ahead.max() + np.radians(25))
-    ends = np.maximum(face - .05 * wide, np.minimum(top + .05 * wide, face - .015 * wide + (1 - straight) * wide))
-    ends = np.minimum(ends, np.maximum(_under_ears(h, fan, marks, way_, high_, wide), top + .05 * wide))
-    line = _quiet(h, high_, np.minimum(ends, high_[-1] - .16 * wide), np.minimum(np.maximum(top + .05 * wide, ends - .30 * wide), ends), wide, cell)
+    ends = np.maximum(face - .05 * wide, np.minimum(worn + .05 * wide, face - .015 * wide + (1 - straight) * wide))
+    ends = np.minimum(ends, np.maximum(_under_ears(h, fan, marks, way_, high_, wide), worn + .05 * wide))
+    line = _quiet(h, high_, np.minimum(ends, high_[-1] - .16 * wide), np.minimum(np.maximum(worn + .05 * wide, ends - .30 * wide), ends), wide, cell)
     own = inward(shows, .004) & (high > line[:, None])  # there the head's own skin stays
     deep = _spread(~own, cell=cell) / wide
     dip = DEEP * wide * step(deep, .004, OVER)
@@ -281,7 +292,7 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     k = step(into, .02, .12) * step(high - line[:, None], -.45 * wide, -.25 * wide)
     most = np.where(cloth, most * (1 - k) + np.minimum(most, free) * k, most)
     hair = h.is_(HAIR) & ~h.worn & (high < line[:, None] + .1 * wide)
-    most = np.where(hair, np.minimum(most, h.far - .006 * wide), most)
+    most = np.where(hair, np.minimum(most, _under_hair(h.far, hair, wide, cell)), most)
     put(cloth & (into > .05), np.where(np.isfinite(most), most, 0), .03 * np.ones_like(aim))
     rows, cols, vals, right, count = [], [], [], [], 0
 
@@ -434,6 +445,11 @@ def of_head(rest: Surface, what: np.ndarray, neck: Neck, seen: Hit, wide: float)
     way, high, far = neck.fan.of(rest.points)
     mean = mean_of(rest.faces, len(rest.points))
     cloth = smoothed(np.minimum(what[:, CLOTH] - .4, 1.5 * (what[:, CLOTH] - what[:, HAIR])), mean, 2)
+    even = (cloth > 0) * 1.0
+    for _ in range(2):  # an even line where skin ends at a garment, as a face does in its hood
+        even = smoothed((even > .5) * 1.0, mean, 30)
+    k = step(smoothed(what[:, HAIR], mean, 4), .1, .3)
+    cloth = cloth * k + (even - .12) * (1 - k)  # without the lip that a mesh has between the two
     over = high - neck.at(neck.line, way, high)
     skin = np.where(what[:, SKIN] > what[:, HAIR], np.minimum(-over / (.04 * wide), 1 - (far - neck.at(np.nan_to_num(seen.far, nan=9.0), way, high)) / (.03 * wide)), -1.0)
     level = np.maximum(4 * cloth, np.clip(skin, -1, 1))
@@ -448,6 +464,32 @@ def of_head(rest: Surface, what: np.ndarray, neck: Neck, seen: Hit, wide: float)
     if not len(s.faces):
         raise Nothing("of the head that was made from near nothing but clothes is left beside its face")
     return s, hair
+
+
+def unstained(s: Surface, what: np.ndarray, marks: Marks, wide: float) -> Surface:
+    """Skin without what a garment beside it has left on it: in the crease where the two meet a mesh wears the colours of both."""
+    from scipy.spatial import cKDTree
+
+    cloth = np.flatnonzero(what[:, CLOTH] > .8)
+    if len(cloth) < 100:
+        return s
+    c, tree = lab(s.colours), cKDTree(s.points[cloth])
+    beside = (what[:, SKIN] > .5) & (tree.query(s.points, distance_upper_bound=.25 * wide)[0] < np.inf)
+    bare = (what[:, SKIN] > .8) & ~beside & (np.linalg.norm(s.points - marks.at[152], axis=1) < .8 * wide)
+    if not beside.any() or bare.sum() < 100:
+        return s
+    tone = np.median(c[bare], 0)
+    its = np.median(c[cloth[tree.query(s.points[beside], 1)[1]]], 0)
+    way = (its - tone) * (0, 1, 1)
+    if np.linalg.norm(way) < 20:  # what is worn is of the skin's own colour
+        return s
+    k = ((c - tone) * (0, 1, 1)) @ way / (way @ way)  # how far a colour goes from the skin's to the garment's
+    mean = mean_of(s.faces, len(s.points))
+    odd = beside & (smoothed((k > .22) * 1.0, mean, 3) > .2)
+    if not odd.any():
+        return s
+    among = mean_of(s.faces[(what[:, SKIN] > .5)[s.faces].all(1)], len(s.points))  # as the skin beside it, not as the cloth
+    return painted(s, odd[s.faces].any(1), np.clip(rgb(np.where(odd[:, None], filled(c, odd, among), c)), 0, 1))
 
 
 def everywhere(body: Surface, shows: Surface, what: np.ndarray) -> np.ndarray:
@@ -728,7 +770,7 @@ def joined(h, body: Surface, tree, shots: tuple, log=lambda *_: None) -> tuple[S
     # What stays of the head.
     near = Near(whole.points, whole.faces)
     what = near.at(what_h, near(h.rest.points, among=6))
-    rest, hangs = of_head(lay(h.rest, what[:, HAIR]), what, neck, seen, wide)
+    rest, hangs = of_head(lay(unstained(h.rest, what, marks, wide), what[:, HAIR]), what, neck, seen, wide)
     # And of the body.
     all_is = everywhere(body, shows, what_b)
     b, all_is, edge = flat(body, all_is, first, whole, what_h, wide, close(body))

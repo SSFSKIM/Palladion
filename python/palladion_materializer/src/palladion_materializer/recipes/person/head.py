@@ -14,7 +14,7 @@ from ..rays import Rays, across, dot, unit
 from . import plain, wears
 from .fit import Room
 from .marks import Marks, apart
-from .plain import BROWS, LIPS_IN, SIDES
+from .plain import BROWS, IRIS, LIPS_IN, SIDES
 from .surface import Near, Nothing, Surface, edges, filled, finer, laid, mean_of, met, normals, seen, sliced, smoothed
 
 #: Of the face's width: how far within the edge of our skin the generated one ends, how far ours goes on under that, and how deep.
@@ -644,6 +644,13 @@ def _left(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, log) -> 
     top, mean = max(marks.at[list(BROWS[s][0]), 2].max() for s in SIDES) + .02 * wide, mean_of(h.faces, len(h.points))
     other = smoothed(1 - much, mean, 6)[some] > .5
     stands = other & ((over > .012 + .04 * step(edge, .02, .07)) & (eyes > 1.7) | (p[:, 2] > top) & (over > -.004))
+    # And from the eyes up all hair that hangs from outside our skin, however little it is off that.
+    hangs = np.zeros(len(h.points), bool)
+    hangs[some] = other & (over > .004) & (eyes > 1.7) & (p[:, 2] > min(marks.at[IRIS[s][0], 2] for s in SIDES))
+    three = h.faces[hangs[h.faces].all(1)]
+    of, off = groups(len(h.points), three[:, [0, 1]].ravel(), three[:, [1, 2]].ravel()), np.zeros(len(h.points))
+    off[some] = edge < 0
+    stands |= hangs[some] & (np.bincount(of, off * hangs) > 40)[of[some]]
     level = np.where((far < .10) & ~stands | (far < .20) & ~other & (edge > .06), edge - EDGE, -.01)
     level = np.where((eyes < 1.5) & (over < .10) & (over > -.2) | (eyes < 2.6) & (over < .03) & (over > -.05), np.maximum(level, .01), level)  # lashes that were modelled
     whole, beyond = np.full(len(h.points), -.02), np.full(len(h.points), -1.0)

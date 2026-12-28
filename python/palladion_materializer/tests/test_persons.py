@@ -297,6 +297,18 @@ def test_glasses_are_found_taken_off_and_drawn_anew(face):
     assert frame.points[:, 1].min() < worn.frame.points[:, 1].min() + .15 * its.wide  # one that lay in the skin comes out of it
 
 
+def test_the_arms_of_glasses_go_from_their_rims_to_the_ears():
+    y = np.r_[np.linspace(.05, .30, 200), np.linspace(.42, .60, 200)]  # it doesn't begin at the rim, and lacks some in the middle and before the ear
+    arm = np.stack([.5 + .1 * y, y, .04 * y], 1) + np.random.default_rng(0).normal(0, .003, (400, 3))
+    parts = wears._mended(arm, np.array([.5, 0, 0]), .8, .01, 1.0)
+    has = np.concatenate([q.points[:, 1] for q in parts] + [arm[:, 1]])
+    assert np.diff(np.sort(np.concatenate([np.linspace(q.points[:, 1].min(), q.points[:, 1].max(), 50) for q in parts] + [arm[:, 1]]))).max() < .03
+    assert has.min() < .01 and .78 < has.max() < .83
+    for q in parts:
+        assert np.abs(q.points - np.stack([.5 + .1 * q.points[:, 1], q.points[:, 1], .04 * q.points[:, 1]], 1)).max() < .02
+    assert not wears._mended(arm[:20], np.array([.5, 0, 0]), .8, .01, 1.0)  # of a mesh's arm there is too little to go by
+
+
 def test_hairs_are_combed_and_a_stuff_is_strewn_without_its_square():
     rng = np.random.default_rng(0)
     square = rng.normal(size=(90, 90))

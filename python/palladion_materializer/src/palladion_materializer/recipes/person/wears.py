@@ -82,6 +82,9 @@ def glasses(s: Surface, marks: Marks, skin: np.ndarray, log=lambda *_: None) -> 
     arms = which & ((x[:, 0] < outer[0] - .3 * thick) | (x[:, 0] > outer[1] + .3 * thick))
     arms = s.only(arms)
     parts.append(replace(arms, uv=np.full_like(arms.uv, .5)))
+    for r, way in zip(rims, (0.0, np.pi)):  # left first: each from its rim to where it ends
+        hinge = r.at(np.array([way]))[0]
+        parts += _mended(arms.points[(arms.points[:, 0] > hinge[0]) == (way == 0)], hinge, ears, thick, wide)
     out &= ~inside
     shift = np.cumsum([0, *(len(q.points) for q in parts)])
     frame = Surface(np.concatenate([q.points for q in parts]), np.concatenate([q.faces + k for q, k in zip(parts, shift)]), np.concatenate([q.uv for q in parts]))
@@ -171,6 +174,27 @@ def _bridge(x: np.ndarray, rims: list[_Rim], thick: float, wide: float) -> Surfa
             line[:, 1:] = np.polynomial.polynomial.polyval(t, way).T
             line[:, 1] -= .4 * thick
     return _tube(line, thick, thick, False)
+
+
+def _mended(arm: np.ndarray, hinge: np.ndarray, ear: float, thick: float, wide: float) -> list[Surface]:
+    """What an arm of them lacks from its rim to the ear, as tubes: of a mesh's it is often only some that stands free. ``arm``: its points."""
+    if len(arm) < 60:
+        return []
+    line, by = [hinge], .02 * wide
+    ends = float(np.percentile(arm[:, 1], 98))
+    at = np.floor((arm[:, 1] - hinge[1]) / by).astype(int)
+    for k in range(1, int((ends - hinge[1]) / by)):
+        if (at == k).sum() > 5:
+            line.append(np.median(arm[at == k], 0))
+    if len(line) < 6:
+        return []
+    last = np.array(line[len(line) // 2:])
+    go = np.polyfit(last[:, 1], last, 1)[0]
+    line, out = np.array([*line, last[-1] + go * float(np.clip(ear - last[-1, 1], 0, .35 * wide))]), []
+    for a, b in zip(line, line[1:]):
+        if b[1] - a[1] > 1.6 * by or a[1] == hinge[1]:
+            out.append(_tube(a + (b - a) * np.linspace(-.05, 1.05, 12)[:, None], .9 * thick, .9 * thick, False))
+    return out
 
 
 def off(s: Surface, which: np.ndarray, marks: Marks) -> Surface:
