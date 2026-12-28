@@ -739,6 +739,7 @@ P.run(scene)
 - **`touches`** names all it meets besides, as they move: the glass, the table, the floor. What isn't named lets it through, and what falls past everything is lost far below.
 - **Kinds:** water, tea, coffee, wine, white wine, beer, whisky and oil are clear, syrup and honey clear and thick; milk, cream, juice, ink, blood, chocolate and paint are not. `color=` and `clear=` give another look, `thick=` another thickness, pascal seconds: water .001, honey 8. Thick ones run slowly, pile up and coil.
 - **`finest`** is how small the smallest is that it shows, in metres; a fortieth of its vessel if left out. A thin stream wants three or four of that across it. Half of it takes about ten times as long, so set the shot up with `--draft`.
+- **A tap,** a hose, a spring, a fountain: `tap = P.Tap((0, 0, .4), radius=.006, speed=1)` is a mouth that liquid comes out of, downwards or along `direction=`, and `P.Liquid(tap, "water", touches=[basin, table])` what comes. `scene.play(tap.animate.set(open=0))` shuts it; `speed` and `spread` (a spray) change the same way, and it is moved and turned as any thing is. `P.Liquid([basin, tap], level=.3)` has liquid in the basin from the start. The mouth isn't seen: draw the pipe and put the mouth at its end, leaving the pipe out of `touches`. 6 mm at 1 m/s gives a litre in nine seconds.
 - **It moves nothing** yet: a cork lies in it as if it were held there. Two liquids don't mix.
 
 ### Smoke, steam and dust

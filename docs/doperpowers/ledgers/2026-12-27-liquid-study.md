@@ -95,8 +95,34 @@ The whole pour, 5.2 s of film with its pictures at 1280x720, takes 54 s on an L4
 
 **Drops that fly together** were drawn as rubble: each now is drawn nearer to the middle of those about it, so a sheet of them is a sheet (after Yu and Turk, 2013, the part of it that moves the places).
 
+## Honey, on the card, 2026-12-28
+
+A jar of honey is tipped 14 cm above a cake on a plate, cells of 2 mm, 223 pictures; the falling thread's speed holds a step to about an eleventh of a picture. Each picture was dear in the solves of drag:
+
+| of 66 steps late in the film, every dispatch by itself | ms |
+|---|---|
+| drag: its rows applied | 1713 |
+| pressure and drag in turns: sums and steps | 1444 |
+| pressure's smoother | 1386 |
+| what each particle meets (walls that it hangs together with) | 1300, 20 a step |
+| to coarser levels | 694 |
+| rows | 538 |
+| particles moved | 435 |
+
+What made it faster, all of it together 1.5 times late in the film (9 pictures in 10.4 s against 6, on a card that others kept busy, so to be taken again on a quiet one):
+
+- *Drag is prepared brick by brick:* each solves its own faces alone, in group memory, 11 half sweeps over six colours. The diagonal alone took several times the rounds.
+- *Inner turns stop roughly.* Of the three turns of pressure and drag only the last has to be right; those before stop at 10 times its tolerance (drag) and 100 times (pressure).
+- *The coarse rows are made once a step,* not in each turn, and the number of rounds is guessed for each turn from the same turn a step before.
+- *What hangs together with a particle* is one flood over a block of 64-bit words, and is asked only where a wall is nearer than the particle's reach.
+
+*Open:* thick liquids could go further than 3 cells a step, as nothing in them changes quickly; it would save about two fifths more.
+
+**A group has at most 256 threads and 32 KB** on the Macs we mean to run on. Every kernel of the liquid now keeps to it: those without group memory do an eighth of a brick, those with it two places a thread. No slower on an L4 that could be told.
+
+**Drops that fly alone** were all of one size, which reads as beads. Each is given a number as it comes free, and is drawn between .55 and 1.43 of the mean radius by it.
+
 ## Next
 
-1. Cells of 2.5 and 1.25 mm on a card.
+1. Cells of 2.5 and 1.25 mm on a card; the coils of honey against their known width.
 2. A pool shut in with no surface; a budget where a thin stream hangs together with a large pool.
-3. Particles that come in: a tap.
