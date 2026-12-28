@@ -206,6 +206,7 @@ class Figure:
         self.wants: dict = {}  # where each limb was last told to have its end, which may be further than it reaches
         self.stands = self._controls.pose(c.data.get("stands", {}))
         self.keeps_off = ()  # boxes of the scene that its hands go round (`round_box`)
+        self.greets_whom = None  # of what an act says and looks at, whom it greets with its face, for one in a scene (`stage.Figure._greets`)
         self._standing(turned(facing, 0, 0)[0], place)
 
     def _standing(self, A, b):
@@ -3605,7 +3606,12 @@ class Acting:
         c, keys, begins, gazes = figure._controls, {}, {}, []
         poses = {tuple(map(self._second, at)) if isinstance(at, tuple) else self._second(at): p for at, p in poses.items()}
         said = {at: dict((p if isinstance(p, Pose) else c.pose(p))._says) for at, p in poses.items()}
-        self.starts, self.greets = ([(float(at[1] if isinstance(at, tuple) else at), says.pop(("gaze", word))) for at, says in said.items() if ("gaze", word) in says] for word in HAPPENS)
+        last = lambda at: float(at[1] if isinstance(at, tuple) else at)  # noqa: E731
+        if figure.greets_whom is not None:
+            starts = [(last(at), says["gaze", "startled"]) for at, says in said.items() if ("gaze", "startled") in says]
+            greets = dict(figure.greets_whom({last(at): dict(says) for at, says in said.items()}, [(last(at), (says["gaze", "at"][0],)) for at, says in said.items() if ("gaze", "at") in says], starts))
+            said = {at: {**says, ("gaze", "greets"): greets[last(at)]} if last(at) in greets else says for at, says in said.items()}
+        self.starts, self.greets = ([(last(at), says.pop(("gaze", word))) for at, says in said.items() if ("gaze", word) in says] for word in HAPPENS)
         blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in self.starts if much > .1))
         look_anew({at[1] if isinstance(at, tuple) else at: says for at, says in said.items()}, figure.stands)
         felt = figure.feels({float(at[1] if isinstance(at, tuple) else at): says for at, says in said.items()}, {float(at[1]): float(at[0]) for at in said if isinstance(at, tuple)}, figure.stands, within=within, overlap=overlap, push=push)

@@ -368,11 +368,7 @@ class Figure(Hands, Posable, SpaceHandle):
             flat = self._rests(plain, start, lambda keys: self.plain.ways(keys, start), alone=True)
             poses = {at: Pose({c: v for c, v in plain[float(at[1] if isinstance(at, tuple) else at)].items() if c not in flat}, p.of) for at, p in poses.items()}
             here.stands = Pose({**here.stands._says, **{c: float(w.values[0]) for c, w in flat.items()}}, here.stands.of)
-        plain = {at: dict(p) for at, p in poses.items()}
-        last = lambda at: float(at[1] if isinstance(at, tuple) else at)  # noqa: E731
-        greets = dict(self._greets({last(at): dict(p) for at, p in plain.items()}, [(last(at), (p["gaze", "at"][0],)) for at, p in plain.items() if ("gaze", "at") in p],
-                                   [(last(at), p["gaze", "startled"]) for at, p in plain.items() if ("gaze", "startled") in p], self._starts([]), None))
-        poses = {at: Pose({**p, ("gaze", "greets"): greets[last(at)]}, poses[at].of) if last(at) in greets else poses[at] for at, p in plain.items()}  # as the film has it
+        here.greets_whom = lambda says, seen, starts: self._greets(says, seen, starts, self._starts([]), None)  # as the film has it
         for value in ("alive", "blinking"):
             how.setdefault(value, float(now([current_value(getattr(self, value))], f"{value} of a figure")[0]))
         return here.act(poses, **how)
