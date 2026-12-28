@@ -989,7 +989,7 @@ TEST(Shaderc, AMaterialThatLooksAtItsOwnWaysIsToldThem) {
   ASSERT_EQ(said(looks->compiled->messages) + said(names->compiled->messages), "");
   EXPECT_EQ(looks->compiled->reads & ~(1u << 28), 64u);  // without kDrawsByPlace
   EXPECT_EQ(names->compiled->reads, 0u);  // the text has it, and the code does not run it
-  EXPECT_EQ(names->compiled->codes.size(), 2u);
+  EXPECT_EQ(names->compiled->codes.size(), 4u);  // for all places and for the first answers alone, each for both backends
   // What is shipped is then what a text without the name gives.
   const auto plain = surface(material("return metalRough(p.x, 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.positionX); }\n"), true);
   EXPECT_EQ(names->compiled->codes[0]->code, plain->compiled->codes[0]->code);
