@@ -506,8 +506,8 @@ std::vector<std::vector<LedBy>> led_by_others(const SceneEvaluator& scene, std::
 
 bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const ReadGraph& order, ir::Diagnostics& d) {
   const S::Composition& comp = *pkg.composition();
+  if (order.waits.empty()) return true;  // nothing reads anything, as where there is no node
   const auto& nodes = *comp.nodes();
-  if (order.waits.empty()) return true;  // nothing reads anything
   if (std::ranges::none_of(nodes, [](const S::Node* n) { return n->kind_as_Bake() != nullptr; })) return true;
   const RunReach::Impl e(comp, graph, order);
   const TimeDomains times = TimeDomains::of_composition(comp);

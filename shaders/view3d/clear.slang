@@ -68,6 +68,7 @@ struct ClearTable {
     uint4* knots;
     uint64_t* rows;
     uint* moved;       // where the view's hits were moved to (moved_place.slang), or null
+    SentGrid sent;     // what the scene's surfaces send on, where the AroundLight says that there is some
 };
 // The counts before the lists: how many the first one has, the second, and the ends that were missed; how many of `rest` there are; and then
 // how many of each are held; and last how many rays each of the two lists has sent, for whoever asks what a frame costs, how many of the first
@@ -141,7 +142,7 @@ float3 beyond(float3 way) {
 float3 fillAbout(float3 at, float3 normal) {
     if (g.frame->sky == 0u) return 0.0;
     float3 facing = 0.0, from;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, normal, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), table()->sent, at, normal, normal, normal, 1.0, 1.0, facing, from);
     return sky()->fill.rgb + facing;
 }
 // A lamp as a way can meet it: one without a size is as large as the real sun, or as a thumb far off.
@@ -314,8 +315,8 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
                 const LitMirror mirror = { table()->mirrorRest, table()->mirror, table()->mirrorRoom };
                 float4 asked = 0.0;
                 if ((table()->has & 2u) != 0u) asked = mirrorIn(mirror, p, f);
-                round = c->overhead.rgb * about.part.x + c->horizon.rgb * about.part.y + c->ground.rgb * about.part.z + filled(c, about, s.position, s.normal, s.diffuse);
-                sheen = allRound(c, true, glints(), s, lobe, about, asked) - round;
+                round = c->overhead.rgb * about.part.x + c->horizon.rgb * about.part.y + c->ground.rgb * about.part.z + filled(c, table()->sent, about, s.position, s.normal, s.diffuse);
+                sheen = allRound(c, table()->sent, true, glints(), s, lobe, about, asked) - round;
             } else {
                 round = SHADED->step[0].env.rgb, sheen = evenLight(s, lobe, round).mirroredPart();
             }

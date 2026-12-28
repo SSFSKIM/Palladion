@@ -60,6 +60,7 @@ class _Record:
     _edits_so_far = _V._edits_so_far
     _turned_box = _V._turned_box
     _edited_box = _V._edited_box
+    _flows = _V._flows
     _where_followed = _V._where_followed
     _taken_along = _V._taken_along
     _goes_by = _V._goes_by

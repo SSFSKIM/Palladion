@@ -1,6 +1,6 @@
 // A surface's points as an author's material is handed them (C12 N6, M7). engine.materials' first pass lists where each material
-// shows, and the kernel round the author's code finds the point there (found_points.slang). A painted surface's points other
-// kernels read too, so that pass writes each in a pool of words, followed by what arrives there. A package's code reads this
+// shows, and the kernel round the author's code finds the point there (found_points.slang). For painted surfaces the pool holds
+// materialPlace and look, followed by what arrives there. A stated place, tile or fragment needs the whole point instead. A package's code reads this
 // layout, and is drawn by engines built after it: what changes it is another version, in the kernel's name
 // (cpp/shaderc/src/wrapper.cpp).
 module material_points;
@@ -443,6 +443,10 @@ public static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAr
                          kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22, kStatesPlace = 1u << 23;
 static const uint kArrivingParts = 0x7fu << 16, kOfTwoWords = kUsesTogether | kUsesOpen | kUsesShine;
 uint wordsOf(uint parts) { return countbits(parts & kArrivingParts) + countbits(parts & kOfTwoWords); }
+// In a painted kernel's asking word: the point was written out (fragments, crowd tiles and stated places).
+public static const uint kWrittenPoint = 1u << 31;
+public static const uint kAffineShares = 1u << 29;  // a proof by the compiler, cleared by the engine for written points
+public static const uint kPaintedHead = 2u;  // materialPlace and look; bends.slang reads the look in either layout
 public static const uint kNextWord = 0u;
 // Not under what is written there before the light is: a painted surface's ask (painted_asks.slang), and a place behind it.
 public uint arrivingWords(uint told) { return max(1u + wordsOf(told) + 4u * (told >> 8 & 15u), (told & kStatesPlace) != 0u ? 9u : 2u); }
