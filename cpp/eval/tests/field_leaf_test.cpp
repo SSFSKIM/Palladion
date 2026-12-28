@@ -120,11 +120,57 @@ TEST(FieldLeaf, BetweenTheSamples) {
   }
 }
 
+TEST(FieldLeaf, TheSamePatchAlongEveryAxis) {
+  Package s;
+  s.t().root = s.frames(60);
+  const auto add = [&](std::vector<S::FieldAxisT> axes, std::vector<double> v) {
+    const U node = s.grid(axes);
+    s.grid_column(node, "wave", 1, column_data(v)).between = S::SamplesBetween::Curve;
+    return node;
+  };
+  const auto line = axis(6, 0, 1);
+  const U hold = add({line}, {0, 0, 1, 1, 2, 2}), top = add({line}, {0, 0, 1, 1, 0, 0});
+  const U ring = add({axis(4, 0, 1, S::Spread::Repeat)}, {1, 0, 0, 1});
+  const U mirror = add({axis(3, 0, 1, S::Spread::Reflect)}, {0, 1, 2});
+  std::vector<double> a(216), b(216);
+  for (U z = 0; z < 6; ++z)
+    for (U y = 0; y < 6; ++y)
+      for (U x = 0; x < 6; ++x)
+        a[x + y * 6 + z * 36] = b[z + x * 6 + y * 36] = double((x * y + z * z + x) % 13) + 4 * (x / 2);
+  const U xyz = add({line, line, line}, a), zxy = add({line, line, line}, b);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto& c = *built->container;
+  const auto get = [&](U node) {
+    return FieldReading{grid_field(*c.package()->composition()->nodes()->Get(node)->kind_as_SampledField(),
+                                   {[&](U i) { return c.resource(i); }, U(c.resources.size())})};
+  };
+  const auto at = [&](FieldReading f, double x, double y = 0, double z = 0) {
+    const Dual q[]{{x, {1, 0}}, {y, {0, 1}}, {z, {}}, {}};
+    return f.value(q);
+  };
+  EXPECT_EQ(at(get(hold), 2.25).v, 1);
+  EXPECT_EQ(at(get(hold), 2.25).d[0], 0);
+  EXPECT_EQ(at(get(top), 2.5).v, 1.125);
+  EXPECT_EQ(at(get(ring), -.5).v, 1.125);
+  EXPECT_EQ(at(get(mirror), 2).d[0], 0);
+  EXPECT_EQ(at(get(mirror), 2.25).d[0], -at(get(mirror), 1.75).d[0]);
+  const auto f = get(xyz), g = get(zxy);
+  for (int i = 1; i < 5; ++i) {
+    const double y = i + .31, z = 4.25 - i;
+    const Dual p = at(f, i + .37, y, z), q = at(g, z, i + .37, y);
+    EXPECT_NEAR(p.v, q.v, 1e-12);
+    EXPECT_NEAR(p.d[0], q.d[1], 1e-12);
+    for (int j = 0; j < 2; ++j)
+      EXPECT_NEAR(at(f, i - 1e-10, y, z).d[j], at(f, i + 1e-10, y, z).d[j], 1e-7);
+  }
+}
+
 TEST(FieldLeaf, RoundingCannotLoseTheLastSlopesNeighbour) {
   Package s;
   s.t().root = s.frames(60);
   const U g = s.grid({axis(5, 0, 1)});
-  s.grid_column(g, "wave", 1, column_data(std::vector<double>{0, 0, 0, 1e40, 0})).between = S::SamplesBetween::Curve;
+  s.grid_column(g, "wave", 1, column_data(std::vector<double>{1e40, 0, 0, 1e40, 0})).between = S::SamplesBetween::Curve;
   const auto built = build(s);
   ASSERT_TRUE(built);
   const auto& c = *built->container;

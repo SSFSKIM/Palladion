@@ -269,6 +269,9 @@ TEST_F(SurfaceFields, CurvedAcrossBothAxes) {
   const U g = s.grid({et::axis(5, 0, 1), et::axis(3, 0, 1, S::Spread::Repeat)});
   s.grid_column(g, "wave", 1, et::column_data(numbers(15, 1, [](U i, U) { return std::sin(i * 0.7); }))).between = S::SamplesBetween::Curve;
   read(s, {.name = "wave", .node = g, .place = {{-1, 6, 0}, {-2, 1, 3}}, .seconds = 0.}, 31);
+  const U bank = s.grid({et::axis(6, 0, 1), et::axis(3, 0, 1, S::Spread::Reflect)});
+  s.grid_column(bank, "steps", 1, et::column_data(std::vector<float>{0, 0, 1, 1, 2, 2, 0, 0, 1, 1, 0, 0, 1, 2, 3, 4, 5, 6})).between = S::SamplesBetween::Curve;
+  read(s, {.name = "steps", .node = bank, .place = {{0, 5, 0}, {-1, 0, 2}}, .seconds = 0.}, 41);
   const U room = s.grid({et::axis(1, 0, 1), et::axis(2, 0, 1), et::axis(3, 0, 1, S::Spread::Reflect)});
   s.grid_column(room, "room", 1, et::column_data(std::vector<float>{0, 2, 1, 0, -1, 2})).between = S::SamplesBetween::Curve;
   read(s, {.name = "room", .node = room, .place = {{0, .1, 1}, {.125, .5, .125}, {-.3, 2, 2}}, .seconds = 0.});
