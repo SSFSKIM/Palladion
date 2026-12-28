@@ -46,6 +46,7 @@ from functools import cached_property, cmp_to_key, partial
 from palladion import expr as X
 from palladion.claims import nodes_of
 from palladion.core import FROM_CURRENT, Node
+from palladion.core.clips_by_frame import ClipsByFrame
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring, outline_exprs
 from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion
 from palladion.core import timing as T
@@ -477,6 +478,16 @@ class Compiler(PresenceMixin):
             return span
         i = self.__dict__.get("_solved_index", {}).get(id(iv))
         return None if i is None else got.intervals[i]
+
+    @cached_property
+    def _clips_by_frame(self) -> ClipsByFrame:
+        solved = self.__dict__["_solved"]
+        return ClipsByFrame(lambda iv: self._interval_frames(iv, solved))
+
+    def clips_about(self, node: Node, prop: str, first: int, last: int):
+        """The clips on `node.prop`, in the order they were written, but for those that lie apart from the frames `first` to `last`
+        (most of them, where there are many): asked once the solve is read."""
+        return self._clips_by_frame.about(node, prop, first, last)
 
     def require_solve(self) -> "solve.SolvedFrames":
         """The build's solve of the table as it stands, read now where this compile has read
