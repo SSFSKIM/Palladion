@@ -193,7 +193,7 @@ struct Seen {
   Params what{};
   std::vector<Input> surfaces{};
   std::vector<Input> cards{};
-  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn, then engine.air.before where there is air).
   std::vector<Input> lined{};
   /// What the air makes of the views' light over the whole shutter, where something is in it (engine.air.over).
   std::vector<Input> aired{};

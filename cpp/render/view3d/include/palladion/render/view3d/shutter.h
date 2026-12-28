@@ -115,8 +115,9 @@ struct ShutterData {
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
-/// engine.shutter has them; the two views' engine.shutter.glass, or none; and engine.lines.drawn for each kind of lines
-/// that the frame has (lines_tiles.h), which are in no view. engine.shutter draws no frame that has lines.
+/// engine.shutter has them; the two views' engine.shutter.glass, or none; the pictures of each kind of lines, which are in
+/// no view (lines_tiles.h); and, where something is in the air, engine.air.over. Then engine.air.before has already taken
+/// the lines through the air up to their own distances (air_over.h). engine.shutter draws no frame that has lines or air.
 /// Known: the light of a surface is its mean over the shutter and goes with it (rays/shadows). Where something passes under a
 /// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp: at 180
 /// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
@@ -128,7 +129,7 @@ enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, Vie
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, under overlays that differ one of at most about 8,000 px a side, and nothing in the air of a frame that moves
-/// before lines, or before a card that can only be read as a picture.
+/// before a card that can only be read as a picture.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// What of it the node does not draw, to a person; empty where it does.
 std::string shutter_refuses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
