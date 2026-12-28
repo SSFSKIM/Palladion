@@ -176,6 +176,7 @@ struct Body {
     double index = 1.5;
     double depth = 0;   // metres of the body's own space; 0: its mean thickness
     bool thin = false;  // a sheet or a shell with nothing in it, and `color` is what is left of light that crosses it upright
+    bool flows = false;  // a liquid: where another that doesn't is as well, it isn't there
   };
   std::optional<Clear> clear;
 };
@@ -707,7 +708,7 @@ class Stage {
     double opacity = 1;
     std::vector<Vec> keeps;  // the share of even light that goes in and never comes out, by store found anew: each by ways of its own
   };
-  std::vector<Glass> glasses_;  // the smaller the sooner: the first of those about a place rules it
+  std::vector<Glass> glasses_;  // those that flow last, and else the smaller the sooner: the first of those about a place rules it
   std::vector<std::vector<char>> in_way_;  // by lamp: which of these are in its light's way; or none for all
   std::vector<std::vector<char>> beside_;  // and which it doesn't stand in, for which alone it isn't there; or none for all
   bool uncast_ = false;                    // some of these cast no shadows

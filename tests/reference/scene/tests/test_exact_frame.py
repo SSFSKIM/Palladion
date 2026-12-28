@@ -140,6 +140,39 @@ def test_a_mesh_by_samples(tmp_path, monkeypatch):
     assert picture is None and "--blobs" in run.stderr
 
 
+def test_a_flip_book(tmp_path, monkeypatch):
+    # Samples a tenth of a second apart, each with faces of its own: a small square that slides along x, a larger one along y, nothing.
+    import palladion as P
+    if not hasattr(P.Mesh, "flip_book"):
+        pytest.skip("no samples with faces of their own in this schema")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    corners = np.array([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0.0)])
+    ways = [[(1.0, 0, 0)] * 4, [(0, 1.0, 0)] * 5, [(0.0, 0, 0)] * 4]
+
+    def content():
+        book = P.Mesh.flip_book(10, [(dict(place=corners * .3, velocity=np.array(ways[0])), [(0, 1, 2), (0, 2, 3)]),
+                                     (dict(place=np.vstack([corners * .5, (0, 0, 0)]), velocity=np.array(ways[1])), [(4, 0, 1), (4, 1, 2), (4, 2, 3), (4, 3, 0)]),
+                                     (dict(place=corners, velocity=np.array(ways[2])), [])], exact=True, color="#ffffff", roughness=1.0)
+        c = camera()
+        c.vertical_fov = 2 * math.atan(1 / 3)
+        return book, sun(), c
+
+    def where(frame, *options):
+        _, picture, _ = draw(tmp_path, *content(), size=(40, 40), options=("--frame", str(frame), *options))
+        light = np.where(picture <= 0.04045, picture / 12.92, ((picture + 0.055) / 1.055) ** 2.4)[:, :, 0] / (2 / math.pi)
+        middle = (np.arange(40) + .5) / 20 - 1
+        much = light.sum()
+        return math.sqrt(much) / 20, *((light @ middle).sum() / max(much, 1e-9), -(middle @ light).sum() / max(much, 1e-9))
+
+    # Between two samples the nearer, the earlier where both are as near, as far along its way as the time is from it.
+    for frame, (side, x, y) in {0: (.6, 0, 0), 2: (.6, 2 / 60, 0), 3: (.6, .05, 0), 4: (1, 0, -2 / 60), 6: (1, 0, 0), 8: (1, 0, 2 / 60)}.items():
+        assert where(frame) == pytest.approx((side, x, y), abs=2e-3), frame
+    assert where(10)[0] < 1e-6 and where(40)[0] < 1e-6
+    # One sample for all of a shutter, by its middle.
+    assert where(2, "--shutter", "exact", "--unchecked") == pytest.approx((.6, 2.5 / 60, 0), abs=2e-3)
+    assert where(3, "--shutter", "exact", "--unchecked") == pytest.approx((1, 0, -2.5 / 60), abs=2e-3)
+
+
 def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
     s = Square(side_length=2.0, key=key)
     s.set_fill(color, opacity=opacity)
