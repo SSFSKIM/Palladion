@@ -309,6 +309,7 @@ class Cut:
             leaf.place is x for x in play.items)  # whether it starts as the play does
         self.handles = {}
         self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
+        self.moves = {}  # `Move`, by the id of the chain
         self.reason = ""
         self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         self.paints = []  # `(handle, change)` of any other property
@@ -505,6 +506,14 @@ class Cut:
             return node.base(prop)
         return (node if h is None else self.state.state(h).node).base(prop)
 
+    def _left_at(self, node, prop, at) -> tuple | None:
+        """What the plays before this line have left `node`'s `prop` at, where that is numbers."""
+        if (h := self.handles.get(id(node)) or self.state.of_node(node)) is not None and prop in getattr(
+                self.state.unknown.get(id(h)), "fields", ()):
+            return None
+        v = _components(self._base(node, prop))
+        return None if any(isinstance(x, X.Expr) for x in v) else v
+
     def _map(self, h, change, item):
         """Resolve captures at this cut, but keep the map's input live."""
         from palladion.mobject.values import fold
@@ -512,7 +521,9 @@ class Cut:
         def value(p, *cur):
             return change.value(p, cur)
 
-        edit, inputs = Move(item, change.chain, self._base).expression(change, value, self.at)
+        if id(change.chain) not in self.moves:
+            self.moves[id(change.chain)] = Move(item, change.chain, self._base, lay=self._left_at)
+        edit, inputs = self.moves[id(change.chain)].expression(change, value, self.at)
 
         def substitute(e):
             if e.op == X.Op.Param:

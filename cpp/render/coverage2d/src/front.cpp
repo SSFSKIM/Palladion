@@ -60,7 +60,7 @@ U layer_slot(LayerSlot s, bool folds) { return (folds ? kOwn : U(Cover)) + s; }
 using PackLayout = bin::shaders::push::coverage2d_pack::g;
 struct PackPush {
   uint64_t pixels, tiles, out, report, front;
-  U drawn_across, drawn_down, across, down, skip_x, skip_y, first, pad = 0;
+  U drawn_across, drawn_down, across, down, skip_x, skip_y, first, pairs = 0;
   uint64_t strips = 0, all_pixels = 0, all_tiles = 0;
 };
 static_assert(sizeof(PackPush) == PackLayout::size && offsetof(PackPush, first) == PackLayout::offset::first);
@@ -230,7 +230,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && !layer) read_shaded(p, shapes.front());
+    if (std::ranges::any_of(s.operands, [](const Operand& x) { return x.role == Places && x.access == gpu::Access::Read; })) read_placed(p, shapes.front());
     if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views, view_port(shapes.front().kind));
     f.passes.push_back(std::move(p));
   }
@@ -307,11 +307,9 @@ bool fits_layer(const FitContext& c, bool folds) {
     return c.within("invalid frame data", 1, 0);
   }
 }
-// The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
-// be too, so no more than it can take; or that at once (LayerData::whole).
+// The words its product has room for.
 uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
-  if (!in.packed && layers(regions::FrameContext::from(c.frame)).whole(layer_name(c.nodes.front()->params).content)) return in.most_words;
-  return in.packed ? in.words : std::min<uint64_t>(in.most_words, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
+  return layers(regions::FrameContext::from(c.frame)).room(layer_name(c.nodes.front()->params), in, c.demand(0));
 }
 std::vector<std::vector<uint64_t>> layer_outputs(const SizeContext& c) {
   const auto in = layer_facts(c.frame, c.nodes);
@@ -801,7 +799,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
     const auto slot = [&](LayerSlot s) { return d.at[layer_slot(s, d.upload.folds)]; };
     PackPush p{e->address(c.uses[0][0]) + slot(LayerPixels), e->address(c.uses[1][0]) + slot(LayerTiles), e->address(c.uses[2][0]) + d.out,
                      e->address(c.uses[3][0]) + slot(PackReport), e->address(c.uses[4][0]) + d.at[Report],
-                     at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
+                     at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first(), U(!cards)};
     e->bump({c.uses[3][0], slot(PackReport), U(d.words), LAYER_FULL_WORDS});
     if (cards && d.plane) p.strips = e->address(c.uses[5][0]) + d.at[Constants] + 4 * kConstantWords, p.all_pixels = e->address(c.uses[0][0]), p.all_tiles = e->address(c.uses[1][0]);
     e->dispatch(c.pipelines[card_kernel(p.strips ? CardStrips : CardPack, d.upload.folds)], &p, sizeof p, at.across, at.down);
