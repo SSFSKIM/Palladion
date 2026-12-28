@@ -734,6 +734,9 @@ class _Ahead:
         self.figure, self.plain, self.start, self.through = figure, plain, start, through
         self.grips: dict = {}  # by what a hand has the things that it takes in this act
 
+    def soon(self, seconds, lies: Mapping | None = None) -> None:
+        """These seconds will be asked for: a drawn figure is read quickly enough one by one."""
+
     def then(self, s: float, lies: Mapping | None = None) -> _Stands:
         it, lies = self.figure, lies or {}
         ways = self.through(self.plain)

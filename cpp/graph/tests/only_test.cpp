@@ -325,6 +325,55 @@ TEST(Only, OneAnsweredKeepIsMadeOnlyForAnotherThatReadsIt) {
   }
 }
 
+// The elements of one port may lie in different forms: a pass that names one of them is held to the form of that one alone.
+TEST(Only, APassNamesAComponentOfTheElementItReads) {
+  World w(false, DeviceClass::VulkanCore, Frame::options());
+  std::string e;
+  for (const bool two : {false, true}) {
+    Component c;
+    c.name = "words", c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+    Form f{two ? "t.of_two" : "t.of_one", {c}, ""};
+    if (two) c.name = "more", f.components.push_back(c);
+    ASSERT_TRUE(w.r.add_form(std::move(f), &e)) << e;
+    NodeKind k;
+    k.id = two ? "t.two" : "t.one", k.stage = Stage::Data;
+    k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+    ASSERT_TRUE(w.r.add_kind(k, &e)) << e;
+    Implementation i = impl(k.id, k.id, "", PortForms{two ? "t.of_two" : "t.of_one", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("make", gpu::PassKind::Compute, {use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+      return f;
+    });
+    i.exec.outputs = [two](const SizeContext&) { return std::vector<std::vector<std::uint64_t>>{std::vector<std::uint64_t>(two ? 2 : 1, 64)}; };
+    add(w.r, std::move(i));
+    line(w.r, k.id, {k.id});
+  }
+  for (const std::int32_t element : {0, 1}) {
+    const std::string id = "t.reads" + std::to_string(element);
+    NodeKind k;
+    k.id = id, k.stage = Stage::Frame, k.output = as_port(0);
+    PortDecl both;
+    both.name = "both", both.domain = Domain::Data, both.structure = Structure::Records, both.list = true;
+    k.inputs = {port("in", display()), both};
+    ASSERT_TRUE(w.r.add_kind(k, &e)) << e;
+    add(w.r, impl(id, id, "", PortForms{"t.rgba16", "", {{}, {"t.of_two", "t.of_one"}}}, [element](std::span<const NodeShape>, const PlanContext&) {
+          Fragment f;
+          f.passes = {pass("read", gpu::PassKind::Compute, {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                                                            use(SlotRef::input(1, element, 1), gpu::Access::Read, gpu::kStageCompute),
+                                                            use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+          return f;
+        }));
+    line(w.r, id, {id});
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add(id, {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.two", {}, {})), Input::of(b.add("t.one", {}, {}))}});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    const Planned p = plan_of(built(b.build()), w.preset(), w.r);
+    if (element == 0) EXPECT_TRUE(p.plan) << p.error;
+    else EXPECT_NE(p.error.find("names component 1 of form 't.of_one'"), std::string::npos) << p.error;
+  }
+}
+
 // Structures that name their inputs' (Form::names_inputs) are decided by what those inputs are, so these are asked for
 // first; and named where the frame keeps one of those, they are left out as if answered Keep, and no one is asked.
 TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
