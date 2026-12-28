@@ -16,6 +16,8 @@ import math
 import re
 from typing import Any, Mapping, Sequence
 
+from . import resting
+
 BODIES = ("four-legged", "bird", "upright", "fish", "snake")
 #: Those with VRM's bones.
 HUMAN_BODIES = ("person", "upright")
@@ -107,9 +109,10 @@ def _wings(how: Mapping[str, float], neck: Sequence[str]) -> tuple[list[str], di
     return [row(b, w, v, f) for b, w, v, f in shut], own
 
 
-def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: Mapping[str, float] | None = None) -> dict[str, Any]:
+def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: Mapping[str, float] | None = None, skin: Sequence[resting.Point] = (),
+         hooves: bool = False) -> dict[str, Any]:
     """The card of a creature. ``spots``: places of its skin by name: ``left eye`` and ``right eye``, those of ``PLACES``, ``left ear's end``, and
-    ``ground``, a point as high as what it stands on.
+    ``ground``, a point as high as what it stands on. ``skin``: some of its points, by which one on four legs lies down and sits; ``hooves``: whether it goes on them.
     A word that this kind of body has is there even where nothing of it shows, as of one without ears: an act that says it plays on."""
     body = "bird" if body == "songbird" else body  # another build with the same words
     at = lambda b: bones[b][1]  # noqa: E731
@@ -131,7 +134,7 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
     for name, end, bends in (("front leg", "front paw", "back"), ("hind leg", "hind paw", "forward"), ("leg", "foot", "back")):
         for s in _SIDES:
             if len(its := row(bones, f"{s} {name}")) > 1:
-                limbs[f"{s} {end}"] = {"bones": its, "stands": True, "bends": bends}
+                limbs[f"{s} {end}"] = {"bones": its, "stands": True, **({"bends": bends} if body != "four-legged" or _straight([at(b) for b in its]) else {})}
     if limbs:
         out["limbs"] = limbs
     places = out["places"] = {}
@@ -175,6 +178,26 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
         own["tail up"] = [f"{b} turn.x {_short(1.3 / n, 3)}" for b in tail] if body == "four-legged" else [f"{b} turn.x {_short(.5 / n, 3)}" for b in tail]
     if body == "four-legged" and {"left front paw", "left hind paw"} <= set(limbs):
         own |= _down(at, row(bones, "left front leg"), row(bones, "left hind leg"), spots, neck, tail)
+        rows = {n: row(bones, n) for n in ("spine", "neck", "tail", *(f"{s} {k} leg" for s in _SIDES for k in ("front", "hind")))}
+        joints = min(len(rows[f"{s} {k} leg"]) for s in _SIDES for k in ("front", "hind"))
+        if hooves:
+            own.pop("sits")
+            out["never"] = {"sits": resting.SITS_NOT}
+        if skin and joints > 1:
+            its = resting.Body(bones, skin, spots.get("ground", (0, 0, 0))[2], rows, spots.get("tail's end"))
+            if (far := resting.stride(its)) is not None:
+                out["stride"] = far
+            if its.sprawls:
+                own.pop("sits", None)
+                out["never"] = {"sits": resting.SPRAWLS_NOT}
+            else:
+                if joints > 2:  # legs that fold; on others it goes as `_down` has it
+                    own.pop("sits", None)
+                    own |= resting.words(its, hooves)
+            if its.over and "mouth" in spots:
+                own["eats"], food = resting.eats(its, hooves, spots["mouth"], end)
+                places |= {"food": put("", food), "breast": put(before[0], resting.breast(its))}
+            out["takes"] = {w: s for w, s in resting.seconds(its).items() if w in own}
     if body == "bird" and "left foot" in limbs:
         leg = [at(b) for b in row(bones, "left leg")]
         own["sits"] = [f"hips move.z {_short(-.72 * (leg[0][2] - leg[-1][2]))}"]
@@ -207,8 +230,18 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
     return out
 
 
+def _straight(p: Sequence[Sequence[float]]) -> bool:
+    """Whether the places of a leg's joints don't say which way it bends. Where they do, a card says nothing: a horse's hock is further out behind than its knee is
+    ahead, and a word for the knee alone would have it stand on legs that are bent the wrong way."""
+    d = [b - a for a, b in zip(p[0], p[-1])]
+    long = math.hypot(*d) or 1.0
+    off = [math.hypot(*(q - a - by * v / long for q, a, v in zip(r, p[0], d))) for r in p for by in [sum((q - a) * v for q, a, v in zip(r, p[0], d)) / long]]
+    return max(off) < .04 * long
+
+
 def _down(at, front: list, hind: list, spots, neck: list, tail: list) -> dict[str, list[str]]:
-    """How one on four legs sits and lies, by its own lengths: its hind end goes down and its front feet stay under its shoulders."""
+    """How one on four legs sits and lies of whose skin nothing is known, or whose legs go out to its sides: its hind end goes down and its front feet stay under its shoulders,
+    or it sinks between its feet. What folds its legs is ``resting``."""
     ground, place = spots.get("ground", (0, 0, 0))[2], at
     over_it = lambda p: (p[0], p[1], p[2] - ground)  # its origin may be anywhere  # noqa: E731
     at, spots = lambda b: over_it(place(b)), {n: over_it(p) for n, p in spots.items()}
@@ -297,8 +330,9 @@ def scaled(card: Mapping[str, Any], by: float) -> dict[str, Any]:
             out[table] = {n: {k: size(v) if k == "to" else [[b, *size(p)] for b, *p in v] if k == "before" else v for k, v in of.items()} for n, of in out[table].items()}
 
     def line(text: str) -> str:
-        head, _, much = text.rpartition(" ")
-        return f"{head} {_short(float(much) * by, 5)}" if re.search(r"\s~?move\.[xyz]$", head) else text
+        if (m := re.search(r"\s~?move\.[xyz]\s", text)) is None:
+            return text
+        return text[:m.end()] + " ".join(f"{_short(float(v) * by, 5)}" for v in text[m.end():].split())
 
     for table in ("own", "face"):
         if table in out:
@@ -306,6 +340,8 @@ def scaled(card: Mapping[str, Any], by: float) -> dict[str, Any]:
     for lines in ("breath", "always"):
         if lines in out:
             out[lines] = [line(x) for x in out[lines]]
+    if "takes" in out:
+        out["takes"] = {w: _short(v * math.sqrt(by), 2) for w, v in out["takes"].items()}
     if flies := out.get("goes", {}).get("flies"):  # as fast as one of that size
         flight = out["goes"] if flies is True else flies
         slower = math.sqrt(by)

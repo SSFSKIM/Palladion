@@ -11,8 +11,8 @@ from typing import Any, Mapping, NamedTuple
 
 import numpy as np
 
-from .. import bodies, standin_figures
-from . import Job, NotMade, bones, thing, wings
+from .. import bodies, resting, standin_figures
+from . import Job, NotMade, bones, legs, thing, wings
 from .clean import places as one_place
 from .glb import Glb, Unread
 from .rays import Rays, unit
@@ -86,7 +86,9 @@ def make(job: Job) -> dict:
         sockets = {n: np.array([float(v) for v in p]) - origin for n, p in sockets.items()}
         if not has:
             lost = _tidied(its, pieces, body)
-        card = _card(its, pieces, body, how)
+        if form.get("lands") is not False:  # one that only flies has its legs drawn up or none
+            found |= _legs(its, pieces, body)
+        card = _card(its, pieces, body, how, form.get("hooves", False))
         if eyes:
             _eyes(its, pieces, eyes, by, body, card)
         _written(g, pieces, its, body, sockets, form)
@@ -210,7 +212,24 @@ def _tidied(its: bones.Named, pieces: list[Piece], body: str) -> int:
         soft = 0.5 * bones.thickness(its, points)
     weights, lost = bones.tidy(its.weights[first], its.parents, points[first], one[faces], soft=soft)
     its.weights = weights[one]
+    if body == "four-legged":
+        bones.toed(its, points)
     return lost
+
+
+def _legs(its: bones.Named, pieces: list[Piece], body: str) -> dict[str, str]:
+    """Refuses a mesh that has more legs than its bones, or fewer; where that isn't to be told, whoever chooses it is told so."""
+    points, faces = _whole(pieces)
+    first, one = np.unique(one_place(points), return_index=True, return_inverse=True)[1:]
+    its = bones.Named(its.names, its.parents, its.places, its.weights[first])
+    if (has := legs.counted(its, points[first], one.reshape(-1)[faces])) is None:
+        return {}
+    many = f"a body of the kind {body!r} stands on {has.stands}"
+    if has.over:
+        raise NotMade(f"its mesh has {', '.join(has.over)}, and {many}", unfit="mesh")
+    if has.bare:
+        raise NotMade(f"its mesh has nothing where its {' and its '.join(has.bare)} would be, and {many}", unfit="mesh")
+    return {"look at": "its legs are too near one another, or covered, to be counted: see that there are as many as there should be"} if has.hidden else {}
 
 
 def _winged(its: bones.Named, pieces: list[Piece], body: str, form: Mapping[str, Any], eyes: dict[str, list[Piece]]) -> tuple[int, dict, list[Piece]]:
@@ -307,12 +326,25 @@ class Skin:
         return None if hit.face[0] < 0 else start + way * hit.far[0]
 
 
-def _card(its: bones.Named, pieces: list[Piece], body: str, how: Mapping[str, float] | None = None) -> dict[str, Any]:
+def _card(its: bones.Named, pieces: list[Piece], body: str, how: Mapping[str, float] | None = None, hooves: bool = False) -> dict[str, Any]:
     skin = Skin(its, pieces)
     if body in bodies.HUMAN_BODIES:
         return {} if {"leftEye", "rightEye"} <= set(its.names) else _persons(skin)
     known = {n: (None if p < 0 else its.names[p], tuple(at)) for n, p, at in zip(its.names, its.parents, its.places)}
-    return bodies.card(body, known, {k: tuple(v) for k, v in _spots(skin, body).items() if v is not None}, how)
+    return bodies.card(body, known, {k: tuple(v) for k, v in _spots(skin, body).items() if v is not None}, how,
+                       _some(skin) if body == "four-legged" else (), hooves)
+
+
+def _some(skin: Skin, each: int = 90) -> list[resting.Point]:
+    """Points of the skin that say how thick each part is and where it touches: for every bone its outermost ones, and others evenly among its own."""
+    its, points = skin.its, skin.points
+    heavy, some = its.weights.argmax(1), []
+    ways = np.array([(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if a or b or c], float)
+    for i in range(len(its.names)):
+        if len(own := np.flatnonzero(heavy == i)):
+            some += dict.fromkeys([*own[(points[own] @ ways.T).argmax(0)], *own[np.linspace(0, len(own) - 1, min(each, len(own))).astype(int)]])
+    order = np.argsort(-its.weights[some], 1, kind="stable")[:, :4]
+    return [resting.Point(tuple(map(float, points[i])), tuple((its.names[j], float(its.weights[i, j])) for j in row if its.weights[i, j] > .02)) for i, row in zip(some, order)]
 
 
 def _persons(skin: Skin) -> dict[str, Any]:
