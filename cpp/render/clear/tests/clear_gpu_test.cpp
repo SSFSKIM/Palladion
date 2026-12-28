@@ -356,6 +356,32 @@ TEST(ClearGpu, FewRaysShowWhatManyDo) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A tumbler and a block that stand on a table, face on face, look as they do a hair above it: which of the two faces a way meets first isn't left to rounding.
+TEST(ClearGpu, WhatStandsOnATableIsSeenAsAHairAboveIt) {
+  PLD_CLEAR_OPEN(dev);
+  using At = Still::At;
+  const auto stand = [&](std::optional<double> up) {
+    Still s = table();
+    s.block({0, -.5, .5}, {1.6, .1, .7}, {{.7, .35, .15}, 0, .6, {}, {}});
+    if (!up) return s;
+    s.turned({{At{0, 0}, At{.4, 0}}, {At{.4, 0}, At{.5, .8}}, {At{.5, .8}, At{.44, .8}}, {At{.44, .8}, At{.36, .1}}, {At{.36, .1}, At{0, .1}}}, 96, {-.75, -.4 + *up, .5}, {1, 1, 1}, clear(1.5));
+    s.block({.75, -.05 + *up, .5}, {.4, .35, .3}, clear(1.5, 0, {.6, .9, .8}));
+    return s;
+  };
+  const Picture bare = picture(*dev, stand({})), on = picture(*dev, stand(0)), above = picture(*dev, stand(5e-4));
+  const Picture ways = picture(*dev, stand(0), "256"), above_ways = picture(*dev, stand(5e-4), "256");
+  const auto there = [&](U x, U y) { const std::size_t at = 4 * (std::size_t(y) * kWide + x); return std::abs(int(above[at]) - int(bare[at])) + std::abs(int(above[at + 1]) - int(bare[at + 1])) + std::abs(int(above[at + 2]) - int(bare[at + 2])) > 3; };
+  const Off o = off(on, above, there), many = off(ways, above_ways, there);
+  say("on a table, beside a hair above it", o), say("the same by many ways", many);
+  EXPECT_GT(o.pixels, 3000u);
+  for (const Off& q : {o, many}) {
+    EXPECT_LE(q.fine, 4);
+    EXPECT_LE(q.worst, 5);
+    EXPECT_LE(std::abs(q.mean), .5);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(ClearGpu, TheSameBytesWhoeverDraws) {
   PLD_CLEAR_OPEN(dev);
   Still s = table();

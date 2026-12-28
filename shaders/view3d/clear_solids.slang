@@ -52,8 +52,15 @@ struct Solid {  // what the CPU knows of one
     uint draw, triangles;
     float ior, depth;  // the length after which white light has the solid's colour
     uint rank;         // where several hold a place the one of the highest counts: the smaller one
-    uint pad0, pad1, pad2;
+    float middle[3], by[3];  // rays meet it drawn in about there by so much (Solids::One::drawn)
+    uint pad;
 };
+// A point of a solid's own space as rays meet it.
+float3 drawnIn(uint which, float3 p) {
+    const Solid s = ((Solid*)(words() + g.frame->solids))[which];
+    const float3 m = float3(s.middle[0], s.middle[1], s.middle[2]);
+    return p + (m - p) * (1.0 - float3(s.by[0], s.by[1], s.by[2]));
+}
 // All that a way needs of one, in one read.
 struct Body {
     uint* vertices;

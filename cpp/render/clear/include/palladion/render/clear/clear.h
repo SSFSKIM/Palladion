@@ -59,6 +59,9 @@ struct Solids final {
     std::uint32_t draw = 0, triangles = 0;
     float ior = 1, depth = 1;  // of a body whose record states none, its mean thickness as it stands
     std::uint32_t rank = 0;    // where several hold a place that of the highest counts: the smaller by its box, the later of two alike
+    /// Rays meet it a hair smaller than it is, some hundredths of a millimetre: where it stands on a table, face on face, there is then air between the
+    /// two, and which of them comes first is not left to rounding.
+    rays::Casters::Drawn drawn{};
   };
   std::vector<One> all;   // by their draws
   bool dull = false;      // some have faces that aren't polished

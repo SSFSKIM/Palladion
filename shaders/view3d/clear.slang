@@ -832,7 +832,7 @@ struct Walk {
         const float3 w = c.shares(float2(p) + (place == 0u ? f.place : kSurfaceSamples[place - 1u]), pictureSize()), held = max(w, 0.0) / max(dot(max(w, 0.0), 1.0), 1e-6);
         const uint3 na = uint3(words3Bits(c.vertices + 6u * c.at.x + 3u)), nb = uint3(words3Bits(c.vertices + 6u * c.at.y + 3u)), nc = uint3(words3Bits(c.vertices + 6u * c.at.z + 3u));
         Face s;
-        s.at = stands.point(c.point(w)), s.flat = normalize(cross(stands.way(c.pb - c.pa), stands.way(c.pc - c.pa)) * stands.side), s.n = normalize(stands.normal(c.normal(held)));
+        s.at = stands.point(drawnIn(body, c.point(w))), s.flat = normalize(cross(stands.way(c.pb - c.pa), stands.way(c.pc - c.pa)) * stands.side), s.n = normalize(stands.normal(c.normal(held)));
         s.facet = all(na == nb) && all(nb == nc) ? mixed(octahedral(s.flat, 16) & 0xfff8fff8u) : 0u;
         const SurfaceCamera eye = *camera();
         const float3 v = eye.perspective != 0.0 ? normalize(eye.origin - s.at) : -normalize(eye.ahead);

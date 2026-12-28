@@ -105,7 +105,8 @@ void put_frame(const void* frame, ClearFrame f, U step, U light, U width, std::b
   const auto& ids = view.triangle_ids();
   for (const Solids::One& one : solids.all) {
     if (one.draw >= ids.first.size() || !ids.first[one.draw]) continue;  // no triangle
-    bodies.push_back({one.draw, view.index_count(one.draw) / 3, one.ior, one.depth, one.rank, {}});
+    bodies.push_back({one.draw, view.index_count(one.draw) / 3, one.ior, one.depth, one.rank, {}, {}, 0});
+    std::ranges::copy(one.drawn.middle, bodies.back().middle), std::ranges::copy(one.drawn.by, bodies.back().by);
     of.at(one.draw) = U(bodies.size());
   }
   s.each_draw([&](U i, const scene::Draw3& w) {
