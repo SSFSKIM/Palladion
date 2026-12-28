@@ -96,6 +96,9 @@ struct TodayRoots {
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
   /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
+  /// And where `lit`: adds the node that says what light the frame's glowing things give there (cpp/render/glow), of the same view. It
+  /// goes to the readers of `around`, after what that adds.
+  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step)> glows{};
   /// And where painted surfaces' shaders state places for their light: how those are asked, for the last parameters of the nodes that
   /// make their looks (view3d::PlacedBits), and the nodes of what casts, for those nodes' port. Nothing where no shader does.
   struct Placed {
@@ -105,13 +108,26 @@ struct TodayRoots {
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
-  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
-  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
-  /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
+  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is, and `sent` what
+  /// `sent` below made of that.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// Of a scene that says what its surfaces send on: adds what those that light its surfaces read that by, of the light of a step or, past
+  /// them, of their mean (view3d::kSentGrid). It is the last of every port `around` of theirs, whatever else is in that.
+  std::function<NodeRef(GraphBuilder&, std::uint32_t light)> sent{};
+  /// Where `shares` or `around` is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
   /// their end, where the registry has them.
   bool edges = false;
+
+  /// What is seen in the clear solids of a view (scene::bends), by rays through them (cpp/render/clear): `front` is an engine.surfaces.front
+  /// of them alone, `seen` the view's opaque surfaces, the next three what the three above say of those, and `thrown` what that function gave. None:
+  /// they are films.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef front, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& mirrored, const std::vector<Input>& thrown, std::uint32_t step, std::uint32_t light, bool whole)> clear{};
+  /// Whether they hide all behind them, so that what surfaces there mirror isn't worked out (view3d::kHidden).
+  bool hides = false;
+  /// And the light of lamps that they send on to the surfaces `seen`. None: they throw a shadow and no light.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef seen, std::uint32_t step, std::uint32_t light)> thrown{};
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};

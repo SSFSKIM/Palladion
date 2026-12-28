@@ -2,11 +2,12 @@
 // one, and with a cache of the driver's that is empty where the first time ever is asked for: NVIDIA's is where
 // __GL_SHADER_DISK_CACHE_PATH says, Apple's for this program is the folder org.palladion.source-warm in
 // `getconf DARWIN_USER_CACHE_DIR`.
-//   pld-source-warm each | THREADS
-// each: one after another, the time of each and whether it was kept or compiled, the slowest first. THREADS: all of them as the daemon makes them, on that
+//   pld-source-warm each [LABEL...] | THREADS
+// each: one after another, the time of each and whether it was kept or compiled, the slowest first; with a LABEL those alone
+// whose label begins so, each told as it is made. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
 // GPU layer's own cache, where each is kept as it is made; without it that cache is off. $PLD_OVERLAY: the
-// 2D function by name (Parts::overlay), where it is not the usual one.
+// 2D function by name (Parts::overlay), where it is not the usual one. $PLD_RAYS: those of shadows and the sky's and glows' light too.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -24,10 +25,11 @@ int main(int argc, char** argv) try {
   using namespace palladion;
   using Clock = std::chrono::steady_clock;
   const auto ms = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
-  if (argc != 2) throw std::runtime_error("usage: pld-source-warm each|THREADS");
+  if (argc < 2 || (argc > 2 && std::string(argv[1]) != "each")) throw std::runtime_error("usage: pld-source-warm each [LABEL...] | THREADS");
   const std::string how = argv[1];
+  const std::vector<std::string> only(argv + 2, argv + argc);
   gpu::DeviceOptions options;
-  options.validation = false;
+  options.validation = false, options.rays = true;  // where it has them
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
   if (const char* dir = std::getenv("PLD_PIPELINE_CACHE")) options.pipelineCache = dir;
   std::string why;
@@ -36,7 +38,9 @@ int main(int argc, char** argv) try {
   if (!device) throw std::runtime_error(why);
   std::printf("device %.0f ms, ", ms(opened));
   render::source::Parts parts;
+  parts.rays = device->facts().rays.enabled;
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;
+  parts.rays = std::getenv("PLD_RAYS") && device->facts().rays.enabled;
   const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass(), parts),
                                                     std::make_shared<const render::exprnodes::Package>());
   const auto preset = render::source::make_preset("master-1080p", *registry, *device);
@@ -50,12 +54,14 @@ int main(int argc, char** argv) try {
   if (how == "each") {
     const auto make = [&](const graph::Executable& e) {
       for (const auto& d : e.pipelines) {
+        const std::string label = std::visit([](const auto& x) { return x.label; }, d);
+        if (!only.empty() && std::ranges::none_of(only, [&](const std::string& o) { return label.starts_with(o); })) continue;
         const std::uint64_t kept = device->pipelineCounts().kept;
         const auto from = Clock::now();
         const bool made = graph::make_pipeline(*device, d) != nullptr;
-        const std::string label = std::visit([](const auto& x) { return x.label; }, d);
         if (!made) throw std::runtime_error(label + " was refused");
         each.push_back({ms(from), device->pipelineCounts().kept != kept, label});
+        if (!only.empty()) std::fprintf(stderr, "%8.1f  %s\n", ms(from), label.c_str());
       }
     };
     for (const auto& i : registry->implementations())

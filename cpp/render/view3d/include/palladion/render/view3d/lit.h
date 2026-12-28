@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way, and beside that, last, what the scene's surfaces
+//            send on (sent_grid.h) where it has that; and what rays have found of the part that is
 //            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
@@ -54,6 +55,15 @@ constexpr std::uint64_t knots_bytes(std::uint64_t width, std::uint64_t height) {
   return 16 * ((((width + 7) / 8) * ((height + 7) / 8) + 1) / 2 + ((width - 1) / kKnotsApart + 1) * ((height - 1) / kKnotsApart + 1));
 }
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
+/// The light that what glows gives a surface with its shadows (cpp/render/glow), as what a white matte one sends back of it. A product
+/// in it is the last of the port that takes the light from all round, by itself or after that.
+///   light  RGBA16Float  a pixel's first surface; where it shows nothing, 0
+///   rest   8 bytes      the other surfaces', three halves, by Surface::index
+/// Both are times glow_scale, a power of two near the exposure, so that halves hold them.
+inline constexpr char kGlowLightForm[] = "glow_light.v1";
+enum GlowLightComponent : std::uint32_t { GlowLightPart, GlowLightRest, GlowLightGlints };
+inline constexpr std::uint32_t kGlowLightBytes = 8;
+float glow_scale(const scene::View&);
 /// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light
 /// equal on all sides (cpp/render/sky/mirror.h); and how much that counts beside what kAroundForm says of the place: 0 where nothing
 /// asked.
@@ -143,7 +153,7 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
 /// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
-/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
+/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the ports of transparent surfaces are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
 inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the

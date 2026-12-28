@@ -11,6 +11,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/clear/clear.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
@@ -18,6 +19,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/glow/glow.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/mix.h"
@@ -114,8 +116,10 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    if (parts.rays && parts.glows) glow::register_glow(r), glow::register_glow_light(r);
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
+    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) clear::register_clear(r, !parts.mirrors);
     if (parts.rays && parts.traced) traced::register_traced(r);
   }
   if (parts.folds) {
@@ -157,6 +161,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
   materials::add_materials(r, shaders, reads_cards(base));
+  glow::add_worn(r, shaders);
   traced::add_materials(r, shaders);
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
@@ -202,10 +207,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   return r.freeze();
 }
 
-std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base) {
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base, bool quick) {
   graph::Registry r(base);
   if (!base.kind(coverage2d::kCardsKind)) coverage2d::register_cards2d(r), prefer_coverage(r, coverage2d::kCardsKind);
-  world2d::register_planes2d(r);
+  world2d::register_planes2d(r, {.quick = quick});
   return r.freeze();
 }
 
@@ -239,6 +244,9 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
                                         {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
                                         {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
         if (line->node == node) line->implementations = {group};
+  if (name == "master-4k")
+    for (auto& line : preset->class_preferences)
+      if (const std::vector film{clear::clear_group(clear::kClearQualities[0])}; line->node == clear::kClear && line->implementations == film) line->implementations = {clear::clear_group(clear::kClearQualities[2])};
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;

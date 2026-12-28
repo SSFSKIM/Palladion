@@ -20,6 +20,7 @@
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
@@ -417,6 +418,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.kind_as_Density()) return it(i, " is light or mist in the air");
     if (n.kind_as_Lines()) return it(i, " is lines in space");
     if (const auto* s = n.kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu) return it(i, " wears a shader");
+    if (const auto* s = n.kind_as_Surface(); s && s->clear()) return it(i, " is a clear solid");
     if (n.kind_as_Copies()) return it(i, " draws copies");
     if (n.kind_as_ColorScale()) return it(i, " is a scale from value to colour");
     if (const auto* s = n.kind_as_Surface(); s && s->color_by() && s->color_by()->value() > schema::SurfaceValue::Z)
@@ -455,15 +457,16 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     if (const auto* s = nodes->Get(i)->kind_as_Surface(); s && !ink(*nodes->Get(i))) surface = true, caster = s->casts_shadows();
   if (!surface) return {};
   bool fill = false;
-  for (const schema::Node* n : *nodes)
-    if (const auto* l = n->kind_as_Light()) fill = fill || l->kind() == schema::LightKind::Fill;
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const auto* l = nodes->Get(i)->kind_as_Light()) fill = fill || (l->kind() == schema::LightKind::Fill && !eval::fill_of_none(package, i));
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Light* l = n.kind_as_Light();
-    if (!l) continue;
+    if (!l || eval::fill_of_none(package, i)) continue;
     const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"
+                       : sun && l->width() != 0 ? " is a window far away"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
     if (what) return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
   }
@@ -476,6 +479,16 @@ std::string wears_a_shader(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     if (n.kind_as_Surface() && !eval::shaders_worn(*package.composition(), i).empty())
       return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + " wears a shader";
+  }
+  return {};
+}
+
+std::string bends_light(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (const auto* s = n.kind_as_Surface(); s && s->clear() && !s->clear()->thin())
+      return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + " is a clear solid";
   }
   return {};
 }
@@ -555,13 +568,17 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
-                   package.evaluator().draws_3d() || views_show_3d(package.container()),
+                   package.evaluator().draws_3d() || views_show_3d(package.container()), package.evaluator().has_world(),
                    media::pictureFiles(package.container())};
+  out.bends = bends_light(scene);
   eval::each_shot(package.container(), [&](const ir::Container& shot) {
     for (media::PictureFile& f : media::pictureFiles(shot)) out.pictures.push_back(std::move(f));
-    if (!out.wears.empty()) return;
-    out.wears = wears_a_shader(*shot.package());
-    if (!out.wears.empty()) out.wears = "in another scene that a view shows, " + out.wears;
+    const auto first = [&](std::string& of, std::string (*find)(const schema::ScenePackage&)) {
+      if (!of.empty()) return;
+      of = find(*shot.package());
+      if (!of.empty()) of = "in another scene that a view shows, " + of;
+    };
+    first(out.wears, wears_a_shader), first(out.bends, bends_light);
   });
   const auto jumps = eval::jumps(scene);
   out.jumps.assign(jumps.begin(), jumps.end());

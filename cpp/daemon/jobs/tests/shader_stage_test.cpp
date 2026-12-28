@@ -212,11 +212,11 @@ TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
 
 TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   // `more` is what it says beside its colour.
-  const auto carved = [](const std::string& says, const std::string& more = "") {
+  const auto carved = [](const std::string& says, const std::string& more = "", const std::string& light = "") {
     Film f;
     et::Package& s = f.s;
     s.camera();
-    const std::uint32_t ball = s.mesh(0), of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + more + ");\n    }\n};\n");
+    const std::uint32_t ball = s.mesh(0), of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        Matter m = Matter(" + says + more + ");\n" + (light.empty() ? "" : "        m.light = " + light + ";\n") + "        return m;\n    }\n};\n");
     s.shader_value(of, "deep", {0.1});
     s.shader_value(of, "at.seconds", {3});  // which counts for nothing where the type doesn't look at it
     s.pkg->composition->nodes[ball]->kind.AsSurface()->shader = of;
@@ -237,6 +237,19 @@ TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
   EXPECT_EQ(fields, "deep inside.way inside.light ");
   ASSERT_EQ(row.codes()->size(), 2u);
   EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), palladion::shaderc::matter_kernel());
+  // One that gives light is among the scene's glowing bodies, with a kernel that says how much.
+  Film hot = carved("0.1", "", "saturate(at.depth / p.deep)");
+  const auto lit = build(hot, d);
+  ASSERT_TRUE(lit) << said(d);
+  const auto l = ir::parse_container(lit->file, ir::Verify::Full, d);
+  ASSERT_TRUE(l) << said(d);
+  const S::Baked& of = *l->package()->baked();
+  std::set<std::string> kernels;
+  for (const auto* x : *of.shaders()->Get(0)->codes()) kernels.insert(x->kernel()->str());
+  EXPECT_EQ(kernels, (std::set<std::string>{palladion::shaderc::matter_kernel(), palladion::shaderc::shining_kernel()}));
+  ASSERT_TRUE(of.glows());
+  EXPECT_EQ(of.glows()->surfaces()->size(), 1u);
+  EXPECT_FALSE(c->package()->baked()->glows());
   // The mesh lies between 0 and 1, and no place outside is asked for.
   Film within = carved("sqrt(1.001 - abs(at.place))"), beyond = carved("sqrt(0.5 - abs(at.place))"), late = carved("sqrt(2.0 - at.seconds)");
   ir::Diagnostics none;
@@ -915,6 +928,14 @@ struct Large : IDataPasses {
     for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) off += std::abs(double(a[i]) - double(b[i])), all += std::abs(double(b[i]));
     return off / all;
   };
+  // Two that send as much are alike in all, by colour: one that is told in ten bits has a ray go on another way here or there.
+  const auto alike = [](const std::vector<float>& a, const std::vector<float>& b) {
+    std::array<std::array<double, 3>, 2> all{};
+    for (std::size_t i = 0; i < a.size() && a.size() == b.size(); ++i) all[0][i / 5 % 3] += std::abs(double(a[i])), all[1][i / 5 % 3] += std::abs(double(b[i]));
+    double off = 0;
+    for (std::size_t c = 0; c < 3; ++c) off = std::max(off, all[1][c] > 0 ? std::abs(all[0][c] / all[1][c] - 1) : 1e9);
+    return off;
+  };
   const std::string blue = "return Matter(float3(0.0, 0.0, 1.0));", unsaid = "Matter m;\n        return m;", shines = "Matter m;\n        m.light = float3(2.0, 0.0, 0.0);\n        return m;";
   for (const bool carved : {false, true}) {
     const auto plain = numbers({.carved = carved}), other = numbers({.color = {0, 0, 1}, .carved = carved});
@@ -934,8 +955,8 @@ struct Large : IDataPasses {
     EXPECT_FALSE(numbers({.says = "Matter m;\n        if (at.place.z > 1.0) m.light = float3(2.0, 0.0, 0.0);\n        return m;", .carved = carved, .dark = true}).empty()) << carved;
     // One that can't be asked sends as much as its own colour, and none of it.
     const double grey = .2126 * .9 + .7152 * .4 + .0722 * .05;
-    EXPECT_LT(apart(numbers({.says = "return Matter(p.large.Load(int3(0, 0, 0)).x * float3(0.0, 0.0, 1.0));", .carved = carved, .heavy = true}),
-                    carved ? numbers({.color = {grey, grey, grey}, .carved = true}) : numbers({.says = "return Matter(float3(" + std::to_string(grey) + "));"})), 5e-3) << carved;
+    EXPECT_LT(alike(numbers({.says = "return Matter(p.large.Load(int3(0, 0, 0)).x * float3(0.0, 0.0, 1.0));", .carved = carved, .heavy = true}),
+                    carved ? numbers({.color = {grey, grey, grey}, .carved = true}) : numbers({.says = "return Matter(float3(" + std::to_string(grey) + "));"})), .01) << carved;
     // Where it says one colour and where another: the place counts, which every wall round it has its own of.
     const auto low = numbers({.says = "return at.place.z < 1.0 ? Matter(float3(0.0, 0.0, 1.0)) : Matter(float3(1.0, 0.0, 0.0));", .carved = carved});
     EXPECT_GT(apart(low, numbers({.says = blue, .carved = carved})), .01) << carved;

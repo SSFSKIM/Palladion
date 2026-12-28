@@ -901,6 +901,11 @@ class SentLightOf(object):
     Glow = 4
     Even = 5
     Shine = 6
+    Around = 7
+    GlowOn = 8
+    ShineOn = 9
+    GlowStraight = 10
+    ShineStraight = 11
 
 
 # What a field of a shader's Params holds.
@@ -8354,6 +8359,70 @@ def SurfaceMapEnd(builder):
 
 
 
+# The inside of a clear solid, a closed thing that light goes through: bent at its faces, straight between them, coloured by how
+# far it goes inside (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "Clear things that bend light"). BaseColor is what
+# white light has become after `depth`, Roughness that of its faces, and Opacity fades the whole thing; Metalness and Emission
+# are not read.
+class ClearBody(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClearBody()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClearBody(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClearBodyBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClearBody
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClearBody
+    def Ior(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.5
+
+    # ClearBody
+    def Depth(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # ClearBody
+    def Thin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def ClearBodyStart(builder):
+    builder.StartObject(3)
+
+def ClearBodyAddIor(builder, ior):
+    builder.PrependFloat64Slot(0, ior, 1.5)
+
+def ClearBodyAddDepth(builder, depth):
+    builder.PrependFloat64Slot(1, depth, 0.0)
+
+def ClearBodyAddThin(builder, thin):
+    builder.PrependBoolSlot(2, thin, 0)
+
+def ClearBodyEnd(builder):
+    return builder.EndObject()
+
+
+
 # A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 class Surface(object):
     __slots__ = ['_tab']
@@ -8599,8 +8668,19 @@ class Surface(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
         return o == 0
 
+    # It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
+    # Surface
+    def Clear(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClearBody()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SurfaceStart(builder):
-    builder.StartObject(18)
+    builder.StartObject(20)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -8664,6 +8744,9 @@ def SurfaceAddAtRest(builder, atRest):
 
 def SurfaceStartAtRestVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def SurfaceAddClear(builder, clear):
+    builder.PrependUOffsetTRelativeSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(clear), 0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -9452,6 +9535,8 @@ class Light(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0093
 
+    # Rectangle: metres. Directional, both or neither: it is a window far away and not a disc, upright, and looks so many radians
+    # wide and high; a renderer without lamps of a shape has the disc of angular_size.
     # Light
     def Width(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -9473,8 +9558,8 @@ class Light(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
-    # in any case beside a Fill, which holds true.
+    # Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, and else
+    # all of it arrives at what is matte. A Fill holds true.
     # Light
     def CastsShadows(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
@@ -18829,6 +18914,179 @@ def SentLightEnd(builder):
 
 
 
+# What gives off light and stands together: surfaces that keep their place to one another through the whole film (cpp/eval
+# glows.h). Its light is added up in cells that rest in its own frame: what turns and moves with `frame`, unscaled, from
+# `low` on.
+class GlowBody(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 48
+
+    # GlowBody
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GlowBody
+    def Frame(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # GlowBody
+    def Bits(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # GlowBody
+    def Low(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 8)
+        return obj
+
+    # GlowBody
+    def Side(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(32))
+    # GlowBody
+    def Light(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(40))
+
+def CreateGlowBody(builder, frame, bits, low_x, low_y, low_z, side, light):
+    builder.Prep(8, 48)
+    builder.PrependFloat64(light)
+    builder.PrependFloat64(side)
+    builder.Prep(8, 24)
+    builder.PrependFloat64(low_z)
+    builder.PrependFloat64(low_y)
+    builder.PrependFloat64(low_x)
+    builder.PrependUint32(bits)
+    builder.PrependUint32(frame)
+    return builder.Offset()
+
+
+class GlowSurface(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 8
+
+    # GlowSurface
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GlowSurface
+    def Node(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # GlowSurface
+    def Body(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+
+def CreateGlowSurface(builder, node, body):
+    builder.Prep(4, 8)
+    builder.PrependUint32(body)
+    builder.PrependUint32(node)
+    return builder.Offset()
+
+
+# The scene's glowing bodies, found by the build. In an order that puts near ones beside each other.
+class Glows(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Glows()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGlows(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GlowsBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Glows
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Glows
+    def Bodies(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 48
+            obj = GlowBody()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Glows
+    def BodiesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Glows
+    def BodiesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # Glows
+    def Surfaces(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 8
+            obj = GlowSurface()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Glows
+    def SurfacesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Glows
+    def SurfacesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # Glows
+    def Cells(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Glows
+    def Pieces(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def GlowsStart(builder):
+    builder.StartObject(4)
+
+def GlowsAddBodies(builder, bodies):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(bodies), 0)
+
+def GlowsStartBodiesVector(builder, numElems):
+    return builder.StartVector(48, numElems, 8)
+
+def GlowsAddSurfaces(builder, surfaces):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(surfaces), 0)
+
+def GlowsStartSurfacesVector(builder, numElems):
+    return builder.StartVector(8, numElems, 4)
+
+def GlowsAddCells(builder, cells):
+    builder.PrependUint32Slot(2, cells, 0)
+
+def GlowsAddPieces(builder, pieces):
+    builder.PrependUint32Slot(3, pieces, 0)
+
+def GlowsEnd(builder):
+    return builder.EndObject()
+
+
+
 # A field of a shader's Params, as the compiler read it.
 class ShaderField(object):
     __slots__ = ['_tab']
@@ -19823,8 +20081,18 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
         return o == 0
 
+    # Baked
+    def Glows(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Glows()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def BakedStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -19903,6 +20171,9 @@ def BakedAddJumps(builder, jumps):
 
 def BakedStartJumpsVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def BakedAddGlows(builder, glows):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(glows), 0)
 
 def BakedEnd(builder):
     return builder.EndObject()

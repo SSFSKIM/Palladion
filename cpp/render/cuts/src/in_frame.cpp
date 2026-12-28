@@ -628,7 +628,7 @@ struct Faced::Impl {
         if (!known) c = colour(w, resources), shines = glow(w, resources), known = true;
         face.material.base_color = {c[0], c[1], c[2], w.material.base_color[3]};
         face.material.roughness = w.material.roughness, face.material.metalness = w.material.metalness;
-        face.material.emission = shines;
+        face.material.emission = shines, face.material.throws = w.material.throws;
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
         face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity, face.fleeting = true;
         if (f.shader) face.shader = f.shader, face.inside_of = f.draw, face.skin = f.skin;
@@ -668,6 +668,12 @@ struct Faced::Impl {
       if (!l.stands_in.empty())
         for (U k = 0; k < added.of.size(); ++k)
           if (std::ranges::binary_search(s.lamps[std::size_t(&l - out->lamps.data())].stands_in, added.of[k])) l.stands_in.push_back(first + k);
+    // And what a body gives off, a face that wears its material gives, too. Where a shader has a say in the body, its faces' light is the measured one
+    // (eval sent_light.cpp, `listed`).
+    for (U k = 0; k < added.of.size(); ++k)
+      if (const auto of = std::ranges::lower_bound(s.glow.draws, added.of[k], {}, &scene::Glow::Of::draw);
+          of != s.glow.draws.end() && of->draw == added.of[k] && added.run->draws[k].material.emission != scene::Vec3{} && !s.draw(added.of[k]).shader && !s.draw(added.of[k]).cut_shader)
+        out->glow.draws.push_back({first + k, of->body});
     out->hash = scene::Encoder("palladion.cuts.scene.v1").hash(s.hash).hash(added.run->hash).done();
     return out;
   }

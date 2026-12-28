@@ -674,7 +674,9 @@ public static const uint kReadsValue = 8u;
 public static const uint kAskedOnce = 16u;
 
 // A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it, over all
-// directions. A polished surface whose spread is left out sparkles.
+// directions. A polished surface whose spread is left out sparkles. What tangentNormal, uneven and raised give, and withNormal takes it as it is.
+// It is no float3, and does not turn into one by itself, as its spread would be lost without a word: for sums of your own take its direction,
+// normalize(at.tangentNormal(n).direction).
 public struct SpreadNormal {
     public float3 direction;  // in the scene; its length does not matter
     public float spread;
@@ -750,7 +752,7 @@ public struct MaterialPoint {
     }
 
     // The normal a normal map gives: `n` is its texel times 2 minus 1, x along rising u and y along rising v, upwards in the picture, `scale`
-    // its strength. The map belongs to the front: from behind, what rises there sinks.
+    // its strength. The map belongs to the front: from behind, what rises there sinks. withNormal takes it as it is; its `direction` is a float3.
     public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
         const float side = front ? 1.0 : -1.0;
         const float3 t = tangent.xyz, b = cross(normal * side, t) * tangent.w;
@@ -774,6 +776,15 @@ void giveOpacity() {
     }
 }
 public bool gaveOpacity() { return gGaveOpacity; }
+// Likewise whether it gave light of its own: only such a surface is asked what other things get of it.
+static bool gGaveLight = false;
+void giveLight() {
+    __target_switch {
+    case cpp: break;
+    default: gGaveLight = true;
+    }
+}
+public bool gaveLight() { return gGaveLight; }
 
 // How a surface scatters light and what it emits. Made by metalRough and changed by the functions of its own, whose
 // arguments are held to what each can mean; what it holds is the engine's.
@@ -788,7 +799,7 @@ public struct Material {
     internal float share;
 
     // Light of its own, in cd/m2.
-    [mutating] internal void emit(float3 light) { radiance = light; }
+    [mutating] internal void emit(float3 light) { radiance = light, giveLight(); }
     public Material emitting(float3 light) {
         Material m = this;
         m.emit(light);
@@ -828,7 +839,7 @@ public struct Material {
     // This light of its own, in cd/m2, and nothing that lamps, the sky or a fill would add: a screen, a sign, a filament.
     public static Material lightOnly(float3 light) {
         Material m = metalRough(0.0, 0.0, 1.0);
-        m.radiance = light;
+        m.emit(light);
         m.alone = true;
         return m;
     }
@@ -839,6 +850,8 @@ public struct Material {
         m.radiance += more;
         return m;
     }
+    // For the engine: what other things get of its own light, as light and before any exposure.
+    public float3 lights() { return max(toLight(radiance), 0.0) * share; }
     // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
@@ -969,6 +982,9 @@ public struct Answer {
         giveOpacity();
         return a;
     }
+
+    // For the compiler: follow the shares up to the answer, before packing clips and quantizes even a linear one.
+    public uint4 beforePacking() { return uint4(asuint(colour), asuint(share) | (light ? 0x80000000u : 0u)); }
 
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
@@ -1207,6 +1223,7 @@ public struct Matter {
         return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
     }
     public property bool saysWay { get { return waySaid; } }
+    public property bool saysLight { get { return lightSaid; } }
     // For the build, which asks what a body sends: its colour in thirty bits, one that says whether it says any and one of its light, and
     // that light.
     public uint4 told() {

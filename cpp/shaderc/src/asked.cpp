@@ -133,7 +133,7 @@ std::optional<Asked::Matter> Asked::inside(const InsideAsked& at) const {
   const auto put = [&](std::uint32_t word, float v) { point[word] = std::bit_cast<std::uint32_t>(v); };
   for (std::uint32_t k = 0; k < 3; ++k) put(kInPlace + k, at.at[k]);
   put(kInWidth, at.width), put(kInSeconds, at.seconds), put(kInDepth, at.depth);
-  point[kInOne] = 1, point[kInAsks] = 1;
+  point[kInOne] = point[kInLit] = point[kInAsks] = 1;
   const auto o = run(point);
   if (!o) return std::nullopt;
   Matter out;
@@ -157,7 +157,7 @@ std::optional<Asked::Surface> Asked::on(const SurfaceAsked& at) const {
   const auto& [position, position_x, position_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye, front, uv, uv_x, uv_y, uv2, uv2_x, uv2_y, color, color_x, color_y, value, value_x, value_y, tangent, base, frame, cut, inside_given] = at;
   put(position, position_x, position_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye, front, uv, uv_x, uv_y, uv2, uv2_x, uv2_y, color, color_x, color_y, value, value_x, value_y, tangent, base, frame, cut, inside_given);
   static_assert(kPointAsks == 71);  // so many words they are
-  point[kPointOne] = 1;
+  point[kPointOne] = point[kPointLit] = 1;
   const auto o = run(point);
   if (!o) return std::nullopt;
   // Its record at an exposure of 1 (shader.slang, Material::packed).

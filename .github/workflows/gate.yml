@@ -17,7 +17,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'CLAUDE.md']
+    paths-ignore: ['docs/**', '.doperpowers/**', 'CLAUDE.md']
   workflow_dispatch:
 concurrency:
   group: gate-${{ github.event.pull_request.number || github.ref }}

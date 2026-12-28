@@ -12,6 +12,7 @@
 
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
+#include "palladion/ir/glow.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
@@ -75,7 +76,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     if (d.shader) r.steps = std::max(r.steps, std::uint32_t(d.shader->moments()));
     if (d.cut_shader) r.steps = std::max(r.steps, std::uint32_t(d.cut_shader->moments()));
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
-    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader;
+    r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader || d.cut_shader, r.clear |= d.clear.has_value();
     r.layers |= d.layers != nullptr;
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
@@ -100,6 +101,18 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
   r.hash = run3_hash(r.leaves.leaves);
   if (block) return block->make(std::move(r));
   return std::make_shared<const Run3>(std::move(r));
+}
+
+float clear_takes(const Draw3& d) {
+  if (!d.clear) return 0;
+  const float n = d.clear->ior, once = (n - 1) * (n - 1) / ((n + 1) * (n + 1)), less = std::min(n - 1, .3f);
+  // Fresnel's over a cosine: by Schlick within .01 up to a diamond, and near air's index, where his rule leaves a twentieth, as little as it is.
+  const float even = once + (1 - once) * .0481f * less * (5.4f - 7 * less);
+  const auto& c = d.material.base_color;
+  // By the colour that it lets through best: what lies under it is mostly seen through it too, which takes the others.
+  const float keeps = std::clamp(std::max({c[0], c[1], c[2]}), 0.f, 1.f);
+  if (d.clear->thin) return c[3] * (1 - (1 - even) / (1 + even) * keeps);  // both of its faces
+  return c[3] * (1 - (1 - even) * std::sqrt(keeps));
 }
 
 const Draw3& Scene3::draw(std::uint32_t number) const {
@@ -145,6 +158,27 @@ std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, st
   for (const Draw2& d : *block) order.push_back(&d);
   auto step = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header);
   return groups.empty() ? step : with_groups(std::move(step), std::move(groups));
+}
+
+bool may_mirror(const Scene3& s, bool shaders, bool metals) {
+  // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
+  std::uint32_t things = 0;
+  s.each_draw([&](std::uint32_t, const Draw3& d) { things += d.copied ? 2 : 1; });
+  bool some = false;
+  s.each_draw([&](std::uint32_t, const Draw3& d) {
+    if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || answers_light(d)) return;
+    if (d.shader) {
+      some = shaders;
+      return;
+    }
+    const auto& m = d.material;
+    if (m.metalness == 0 && d.maps.empty() && (things == 1 || metals)) return;
+    // A map's own words, or a row's, are known on the GPU alone.
+    some = m.roughness * m.roughness < (m.metalness > 0 ? kWideMirror : kWideMirrorPlain) ||
+           std::ranges::any_of(d.maps, [](const SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
+           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
+  });
+  return some;
 }
 
 std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
@@ -357,7 +391,7 @@ std::optional<std::size_t> light_steps(const Scene3& s) {
     n = at.size();
     return std::all_of(at.begin(), at.end(), [&](std::uint16_t k) { return k < light.values.size(); });
   };
-  bool whole = add(s.sky) && add(s.fill) && add(s.sent.light) && (!s.picture || add(s.picture->value));
+  bool whole = add(s.sky) && add(s.fill) && add(s.sent.light) && add(s.sent.straight) && (!s.picture || add(s.picture->value));
   for (const Lamp& l : s.lamps) whole = whole && add(l.value);
   return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
 }
@@ -399,6 +433,7 @@ void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}
 void DescriptionBuilder::fill(Within<FillValue> f) { scene3_->fill = std::move(f); }
 
 void DescriptionBuilder::sent(ir::SentAround s) { scene3_->sent = std::move(s); }
+void DescriptionBuilder::glow(Glow g) { scene3_->glow = std::move(g); }
 void DescriptionBuilder::draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of) { scene3_->draw_lamps = std::move(rows), scene3_->lamps_of = std::move(of); }
 
 void DescriptionBuilder::draw3(Draw3 d) { run3_.push_back(std::move(d)); }
@@ -982,7 +1017,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
           r.lit != made->lit || r.display != made->display || r.formula != made->formula || r.sampled != made->sampled ||
-          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
+          r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.clear != made->clear || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
@@ -1051,6 +1086,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const auto throws = [&](std::size_t k) { return k < t.draw_count && t.draw(std::uint32_t(k)).casts_shadows; };
       if (t.draw_lamps.empty() || t.lamps_of.size() != t.draw_count + t.cards.size()) in.fail("tier1.lamps_of", "not one for each draw and card, or of no row");
       else if (const char* why = ir::reach_problem(t.draw_lamps, t.lamps_of, t.lamps.size(), shadowless, lit, throws)) in.fail("tier1.draw_lamps", why);
+    }
+    for (std::size_t k = 0; k < t.glow.draws.size(); ++k) {
+      const Glow::Of& of = t.glow.draws[k];
+      if (of.draw >= t.draw_count || of.body >= t.glow.bodies.size() || (k && of.draw <= t.glow.draws[k - 1].draw) || t.draw(of.draw).domain != schema::RadiometricDomain::SceneReferred)
+        in.fail("tier1.glow.draws[" + std::to_string(k) + "]", "is no draw or body of the section, out of order, or not lit");
+    }
+    for (std::size_t k = 0; k < t.glow.bodies.size(); ++k) {
+      const Glow::Body& b = t.glow.bodies[k];
+      if ((k && b.number <= t.glow.bodies[k - 1].number) || b.place.empty() || !b.bits || b.bits > ir::kMostGlowBits || !(b.side > 0) || std::ranges::none_of(t.glow.draws, [&](const Glow::Of& of) { return of.body == k; }))
+        in.fail("tier1.glow.bodies[" + std::to_string(k) + "]", "is out of order, without a place, cells or a draw");
     }
     for (std::size_t k = 0; k < t.cards.size(); ++k) {
       const Card& c = t.cards[k];

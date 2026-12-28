@@ -397,7 +397,7 @@ bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U fi
   const auto at = [&](U k) {
     std::vector<V3> out;
     const auto take = [&](const auto& v, double by = 1) { out.push_back({v[0] * by, v[1] * by, v[2] * by}); };
-    take(s.sky.at(k).overhead), take(s.sky.at(k).horizon), take(s.sky.at(k).ground), take(s.fill.at(k).color);
+    take(s.sky.at(k).overhead), take(s.sky.at(k).horizon), take(s.sky.at(k).ground), take(s.fill.at(k).apart == 2 ? s.fill.at(k).mirrored : s.fill.at(k).color);
     for (std::size_t n = 0; n < s.lamps.size(); ++n) {
       if (!(lamps >> n & 1)) continue;
       const auto& l = s.lamps[n];

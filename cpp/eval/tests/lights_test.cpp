@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../src/frame_light.h"
+#include "palladion/eval/glows.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/sent_light_kept.h"
 #include "palladion/eval/view_scene.h"
@@ -259,9 +260,9 @@ TEST(Lights, AStatedFillIsItsOwnColour) {
   EXPECT_EQ(root(bytes).tier1()->sent(), nullptr) << "nobody asked for it";
 }
 
-// What shines lights what is round it where some light of the scene throws shadows, or there is none but it. Where none throws any, it
-// is only seen, and the scene has the same light from all round with it as without: none.
-TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
+// What shines lights what is round it in every scene in light, whatever throws shadows. Only in a flat one, which says that surfaces send
+// nothing on and whose lights throw none, it is only seen, and the build says so.
+TEST(Lights, AGlowLightsOthersInEverySceneButAFlatOne) {
   struct Case {
     const char* what;
     bool measured, said;
@@ -271,9 +272,11 @@ TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
   const auto lamp = [](K kind, bool casts) {
     return [=](Package& s) { light_of(s, s.light(0, kind)).casts_shadows = casts; };
   };
-  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", false, true, lamp(K::Directional, false)},
-                        Case{"an environment that casts none", false, true, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
+  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", true, false, lamp(K::Directional, false)},
+                        Case{"an environment that casts none", true, false, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
                         Case{"an automatic fill beside a sun that casts none", true, false, [&](Package& s) { automatic(s), lamp(K::Directional, false)(s); }},
+                        Case{"a sky that casts, and a fill of 0", true, false, [&](Package& s) { lamp(K::Sky, true)(s), automatic(s), s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({0})); }},
+                        Case{"a sun that casts none, and a fill of 0", false, true, [&](Package& s) { lamp(K::Directional, false)(s), automatic(s), s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({0})); }},
                         Case{"a sun that casts none, and it lights nothing by its own word", false, false, lamp(K::Directional, false), false}})
     for (const bool shines : {true, false}) {
       Package s;
@@ -322,14 +325,87 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     ASSERT_TRUE(b) << (b ? "" : refusal(s));
     const auto bytes = frame(*b);
     const S::Tier1Section& t = *root(bytes).tier1();
-    ASSERT_EQ(t.fill() != nullptr, stated);
-    if (stated) is_light(of(*t.fill()->values()->Get(0)), {1, .5, .25});
+    EXPECT_EQ(t.fill(), nullptr);  // what a surface gets of one is measured, as it takes the colour of what stands in its way
     if (t.sent()) got[stated] = sent_at(*t.sent(), {0, 0, -5}, {0, 0, 1});
   }
-  const auto sky = ir::to_light(kDaylightColor);
+  const auto sky = ir::to_light(kDaylightColor), mine = ir::to_light(std::array<double, 3>{1, .5, .25});
   for (std::size_t k = 0; k < 3; ++k) {
     EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
-    EXPECT_NEAR(got[1][k], 0, 1e-6);
+    EXPECT_NEAR(got[1][k], mine[k], 1e-3);
+  }
+}
+
+// The number of an automatic fill counts for what surfaces have sent on, once, and for nothing that comes straight: a floor under a
+// panel that glows keeps the panel's light at 0, and at a half has half of what the two send each other. `changes`: how it glows.
+TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
+  for (const bool changes : {false, true}) {
+    std::map<double, double> at;
+    std::string where;
+    for (const double much : {0., .5, 1.}) {
+      Package s;
+      s.camera();
+      s.base(1, P::Translation, constant({0, 0, .8}));  // between the two
+      const auto floor = s.mesh(0), panel = s.mesh(0);
+      s.base(floor, P::Scale, constant({4, 4, 1}));
+      s.base(panel, P::Translation, constant({0, 0, 1})), s.base(panel, P::Scale, constant({3, 3, 1}));
+      for (const auto n : {floor, panel}) s.base(n, P::BaseColor, constant({.8, .8, .8})), s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+      s.base(panel, P::Emission, constant({1, 1, 1}));
+      automatic(s);
+      s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({much}));
+      const auto time = s.frames(4);
+      s.t().root = time;
+      if (changes) s.tween(panel, P::Emission, time, constant({1, 1, 1}), constant({1, 1, 1}));
+      const auto b = build(s);
+      ASSERT_TRUE(b) << (b ? "" : refusal(s));
+      const auto bytes = frame(*b);
+      const auto* sent = root(bytes).tier1()->sent();
+      ASSERT_TRUE(sent) << much;
+      for (const double x : {-.4, 0., .4}) at[much] += sent_at(*sent, {x, .1, 0}, {0, 0, 1})[1] / 3;
+      for (std::uint32_t k = 0; k < sent->places()->size(); ++k)
+        where += std::to_string(much) + ": " + std::to_string(sent->places()->Get(k)->z()) + " has " + std::to_string(sent->values()->Get(k * 15 + 5)) + " " + std::to_string(sent->values()->Get(k * 15 + 8)) + "\n";
+    }
+    EXPECT_GT(at[0], .3) << changes;
+    EXPECT_GT(at[1], 1.15 * at[0]) << changes << "\n" << where;
+    EXPECT_NEAR(at[.5], (at[0] + at[1]) / 2, .04 * at[1]) << changes;
+  }
+}
+
+// What comes straight of a glow that a frame's own rays find is in columns apart, so that no light counts twice; what surfaces send on of
+// it is where it was.
+TEST(Lights, WhatComesStraightOfAGlowIsApartFromWhatIsSentOn) {
+  for (const bool changes : {false, true}) {
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({0, 0, .8}));  // between the two
+    const auto floor = s.mesh(0), panel = s.mesh(0);
+    s.base(floor, P::Scale, constant({4, 4, 1}));
+    s.base(panel, P::Translation, constant({0, 0, 1})), s.base(panel, P::Scale, constant({3, 3, 1}));
+    for (const auto n : {floor, panel}) s.base(n, P::BaseColor, constant({.8, .8, .8})), s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    s.base(panel, P::Emission, constant({1, 1, 1}));
+    const auto time = s.frames(4);
+    s.t().root = time;
+    if (changes) s.tween(panel, P::Emission, time, constant({1, 1, 1}), constant({2, 2, 2}));
+    ir::Diagnostics said;
+    const auto b = ir::build_package(s.wire(), said);
+    ASSERT_TRUE(b) << messages(said);
+    const auto package = ir::parse_container(b->file, ir::Verify::Full, said);
+    ASSERT_TRUE(package) << messages(said);
+    std::string error;
+    const auto glows = held_glows(*package, error);
+    ASSERT_TRUE(glows && glows->of(panel) && !glows->of(floor)) << error;
+    const auto sent = held_sent_light(*package, error);
+    ASSERT_TRUE(sent) << error;
+    // What a floor at the origin gets of a column, in green, for each unit of it.
+    const auto of = [&](SentLight::Of which) {
+      double most = 0;
+      for (std::size_t l = 0; l < sent->lights.size(); ++l)
+        for (std::size_t k = 0; sent->lights[l].of == which && k < sent->places.size(); ++k) most = std::max(most, std::abs(double(sent->at(0, l, k)[1][0])));
+      return most;
+    };
+    const double on = of(changes ? SentLight::Of::Shine : SentLight::Of::Glow), straight = of(changes ? SentLight::Of::ShineStraight : SentLight::Of::GlowStraight);
+    EXPECT_GT(straight, .1) << changes;
+    EXPECT_GT(on, .02) << changes;
+    EXPECT_LT(on, straight) << changes;  // of .8 of it, sent back and forth, less
   }
 }
 
@@ -513,6 +589,47 @@ struct Fixed : SurfaceAnswers {
   std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<Same>(); }
 };
 
+// What a shader answers comes of what was looked at before, and nobody asks it who finds what is kept: a film whose moments are chosen
+// as it is measured is found again also where a shader glows.
+TEST(Lights, WhatWasMeasuredWithAGlowingShaderIsFoundAgain) {
+  struct Glows : SurfaceAnswers {
+    struct One : Call {
+      void at(std::span<const SurfacePoint>, std::span<SurfaceAnswer> to) const override {
+        for (SurfaceAnswer& a : to) a = {true, {.2f, .2f, .2f}, {0, 0, 0}, {30, 12, 3}, .5f, 1, 10};
+      }
+      std::shared_ptr<const Call> with(std::span<const Own>) const override { return {}; }
+    };
+    std::shared_ptr<const Call> call(std::uint32_t, const EvaluatedScene&) override { return std::make_shared<One>(); }
+  };
+  Package s;
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  s.base(s.mesh(0), P::Scale, constant({8, 8, 1}));
+  const auto ember = s.mesh(0), thing = s.mesh(0);
+  const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Ember", "ember");
+  s.pkg->composition->nodes[ember]->kind.AsSurface()->shader = shader;
+  s.base(ember, P::Translation, constant({0, 0, 3})), s.base(ember, P::Rotation, constant({0, 1, 0, 0}));
+  s.base(thing, P::BaseColor, constant({.9, .1, .1})), s.base(thing, P::Scale, constant({2, 2, 1}));
+  s.tween(thing, P::Translation, s.frames(100), constant({-9, 0, 1}), constant({9, 0, 1}));
+  s.t().root = s.frames(100);
+  s.light();
+  const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Ember", {}}}); });
+  ASSERT_TRUE(b) << refusal(s);
+  KeptSentLight kept;
+  std::array<std::optional<SentLight>, 2> out;
+  std::array<SentLightOptions::Times, 2> t;
+  for (std::size_t k = 0; k < 2; ++k) {
+    ir::Diagnostics d;
+    out[k] = bake_sent_light(*b->container, d, {.kept = &kept, .threads = 3, .answers = [](const auto&, const auto&) { return std::make_unique<Glows>(); }, .most_places = 4, .still = 1024, .moving = 256, .times = &t[k]});
+    ASSERT_TRUE(out[k]) << messages(d);
+  }
+  EXPECT_GT(t[0].answers, 0u);
+  EXPECT_GT(out[0]->frames.size(), 2u);
+  EXPECT_FALSE(t[0].kept);
+  EXPECT_TRUE(t[1].kept);
+  EXPECT_EQ(out[0]->numbers, out[1]->numbers);
+  EXPECT_EQ(out[0]->frames, out[1]->frames);
+}
+
 // Two copies in the same place take turns being the one of nonzero size. Neither tint changes
 // in its own row. Only the shader arguments of the body that is there tell the frames apart.
 TEST(SceneWatch, TheCopyOfNonzeroSizeGivesItsShaderArguments) {
@@ -595,8 +712,8 @@ TEST(SceneWatch, EachCopyChangesWhenItsOwnColumnSays) {
 TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
   struct Of {
     std::array<double, 3> still{.5, .5, .5}, moves{.2, .4, .8};
-    double far = 2, glow = 0;
-    bool turns_red = false;
+    double far = 2, glow = 0, paint = .5, behind = 0;
+    bool turns_red = false, paint_turns = false;
   };
   KeptSentLight kept;
   const auto watch = [&](const Of& of, bool look = true) {
@@ -608,9 +725,13 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
     s.base(moves, P::BaseColor, constant({of.moves[0], of.moves[1], of.moves[2]}));
     s.base(moves, P::Translation, expr({(s.b.time() * of.far).id, s.b.constant(0).id, s.b.constant(1).id}));
     light_of(s, s.light()).casts_shadows = false;  // so that nothing is measured, not of what shines either
+    const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Crate", "crate"), paint = s.shader_value(shader, "paint", {of.paint, .2, .2, 1});
+    s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = shader;
+    if (of.paint_turns) s.tween(paint, P::ShaderElement, s.frames(40), constant({.5, .2, .2, 1}), constant({1, 0, 0, 1}));
+    s.pkg->composition->background = std::make_unique<S::Vec3>(of.behind, 0, 0);
     if (of.turns_red) s.tween(still, P::BaseColor, s.frames(40), constant({.5, .5, .5}), constant({1, 0, 0}));
     s.t().root = s.frames(80);
-    const auto b = build(s);
+    const auto b = build(s, [](ir::PackageBuild& pb) { add_shaders(pb, {{"Crate", {shader_field("paint", S::ShaderFieldType::Float, 4)}}}); });
     EXPECT_TRUE(b) << refusal(s);
     if (!b) return SceneWatch{};
     const SceneWatch out = watch_scene(*b->container, 2, {}, nullptr, look ? &kept : nullptr), own = watch_scene(*b->container, 2);
@@ -621,13 +742,15 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
   const SceneWatch first = watch({});
   EXPECT_EQ(kept.counts().watches, 1u);
   EXPECT_EQ(watch({.still = {1, 0, 0}}).moved, first.moved);
-  watch({.moves = {0, 1, 0}}), watch({.glow = 2});
+  watch({.moves = {0, 1, 0}}), watch({.glow = 2}), watch({.paint = .9}), watch({.behind = .3});
   EXPECT_EQ(kept.counts().watches, 1u);
   EXPECT_NE(watch({.far = 3}).moved, first.moved);
   EXPECT_EQ(kept.counts().watches, 2u);
   EXPECT_NE(watch({.turns_red = true}).moved, first.moved);
   watch({.still = {0, 1, 0}, .turns_red = true});  // by its base before the clip that turns it
   EXPECT_EQ(kept.counts().watches, 4u);
+  watch({.paint_turns = true});  // what a shader is asked with changes: its surface is another then
+  EXPECT_EQ(kept.counts().watches, 5u);
 }
 
 // A view through another camera goes by that camera's cuts and not by the film's, and the film not by its.
@@ -883,7 +1006,8 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Directional, set(&S::LightT::angular_size, 3.2), "not from 0 to pi"},
       {K::Directional, set(&S::LightT::angular_size, nan), "not from 0 to pi"},
       {K::Sky, set(&S::LightT::angular_size, 0.5), "states an angular_size"},
-      {K::Directional, set(&S::LightT::width, 1.0), "states a size"},
+      {K::Directional, set(&S::LightT::width, 1.0), "a window far away"},
+      {K::Sky, set(&S::LightT::width, 1.0), "states a size"},
       {K::Fill, set(&S::LightT::two_sided, true), "a second side"},
       {K::Rectangle, set(&S::LightT::height, 0.0), "both finite and above 0"},
       {K::Rectangle, set(&S::LightT::width, nan), "both finite and above 0"},
@@ -1284,11 +1408,16 @@ TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
     ASSERT_TRUE(own && rows);
     ASSERT_EQ(rows->lights.size(), own->lights.size());
     ASSERT_EQ(rows->places.size(), 1u);
-    const auto glow = std::size_t(std::ranges::find(own->lights, SentLight::Of::Glow, &SentLight::Light::of) - own->lights.begin());
+    const auto glow = [](const SentLight& of, std::size_t c) {  // with what comes straight, which is apart
+      double sum = 0;
+      for (std::size_t l = 0; l < of.lights.size(); ++l)
+        if (of.lights[l].of == SentLight::Of::Glow || of.lights[l].of == SentLight::Of::GlowStraight) sum += of.numbers.at(l)[c][0];
+      return sum;
+    };
     double most = 0;
-    for (const auto& c : own->numbers.at(glow)) most = std::max(most, double(c[0]));
+    for (std::size_t c = 0; c < 3; ++c) most = std::max(most, glow(*own, c));
     ASSERT_GT(most, 0);
-    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(rows->numbers.at(glow)[c][0], own->numbers.at(glow)[c][0], .02 * most) << c;
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(glow(*rows, c), glow(*own, c), .02 * most) << c;
   }
 }
 
@@ -1371,16 +1500,22 @@ TEST(SentLight, WhatIsStatedForAnInsideIsNoPartOfAGlowThatChanges) {
   };
   const auto stands = sent(false), changes = sent(true);
   ASSERT_TRUE(stands && changes);
-  ASSERT_EQ(changes->lights.size(), stands->lights.size() + 1) << "the skin's glow by itself";
-  const auto glow = std::size_t(std::ranges::find(stands->lights, SentLight::Of::Glow, &SentLight::Light::of) - stands->lights.begin());
+  using Of = SentLight::Of;
+  EXPECT_EQ(std::ranges::count(changes->lights, Of::Shine, &SentLight::Light::of), 1) << "the skin's glow by itself";
+  const auto all = [](const SentLight& of, std::initializer_list<Of> which, std::size_t c) {  // what comes straight is apart
+    double sum = 0;
+    for (std::size_t l = 0; l < of.lights.size(); ++l)
+      if (std::ranges::find(which, of.lights[l].of) != which.end()) sum += of.numbers.at(l)[c][0];
+    return sum;
+  };
   std::array<double, 3> skin{};
   for (std::size_t c = 0; c < 3; ++c) {
-    const double both = stands->numbers.at(glow)[c][0], inside = changes->numbers.at(glow)[c][0];
-    skin[c] = changes->numbers.back()[c][0];
+    const double both = all(*stands, {Of::Glow, Of::GlowStraight}, c), inside = all(*changes, {Of::Glow, Of::GlowStraight}, c);
+    skin[c] = all(*changes, {Of::Shine, Of::ShineStraight}, c);
     EXPECT_NEAR(inside + skin[c], both, .02 * both) << c;
     EXPECT_GT(inside, 0) << c;
   }
-  EXPECT_GT(changes->numbers.at(glow)[1][0], 2 * changes->numbers.at(glow)[0][0]) << "green, as it is stated";
+  EXPECT_GT(all(*changes, {Of::Glow, Of::GlowStraight}, 1), 2 * all(*changes, {Of::Glow, Of::GlowStraight}, 0)) << "green, as it is stated";
   EXPECT_NEAR(skin[0], skin[1], .05 * skin[1]) << "and the skin's is none of it";
 }
 

@@ -575,6 +575,8 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
       c.exact.clear();  // so that a body's are not asked for either: they have no middle
     }
+    for (Glow::Body& b : scene->glow.bodies)
+      if (b.place.size() == 2) b.place.insert(b.place.begin() + 1, Between(b.place[0], b.place[1]).pose(8));
     scene->middle = true;
     scene->hash = named(two.scene3->hash);
     out->scene3 = std::move(scene);
@@ -675,6 +677,7 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     });
   });
   hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
+  hold(scene->sent.straight, std::max(from.sent.straight.values.size(), scene->sent.straight.values.size()), [&] { return mean(from.sent.straight, as_said); });
   if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;

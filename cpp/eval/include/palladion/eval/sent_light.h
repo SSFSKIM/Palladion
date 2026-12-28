@@ -34,6 +34,11 @@ struct SentLight {
     Glow,                       // what shines by itself, but for each Shine, as it does at the moment
     Even,                       // light that comes evenly from far off, of which this counts what arrives too
     Shine,                      // `node`: a surface whose emission changes, for each unit of it
+    Around,                     // the fills: what arrives of them where the way is open, and where a thing shuts it as much in its colour
+    GlowOn,                     // where an automatic fill isn't 1: what surfaces send on of Glow, which then holds what comes straight
+    ShineOn,                    // and of a Shine
+    GlowStraight,               // what comes straight of those in the package's glows (glows.h), which Glow then leaves out
+    ShineStraight,              // and of a Shine
   };
   struct Light {
     Of of = Of::Glow;
@@ -92,13 +97,17 @@ struct SentLightOptions {
   }* times = nullptr;
 };
 
-/// Whether a package asks for it: one with an automatic fill, or a sky or an environment that casts shadows; or with a surface that
+/// Whether node `i` is an automatic fill of 0 at every moment, which says that surfaces send nothing on, and is no light itself.
+bool fill_of_none(const schema::ScenePackage& package, std::uint32_t i);
+/// Whether a package asks for it: one with an automatic fill but of 0, or a sky or an environment that casts shadows beside none of 0; or with a surface that
 /// shines, or a body that is cut open and shines inside, where some lamp casts shadows too or no light is stated at all. Where every light stated throws no shadow, what shines is
 /// only seen: what is measured is kept off by things, and a little glow would darken the light from all round of the whole scene, and
 /// have it drawn for the price of that.
 bool wants_sent_light(const schema::ScenePackage& package);
 /// Or may, by a surface whose shader gives light of its own: what that says is asked for then, and none is measured where it gives none.
 bool may_want_sent_light(const schema::ScenePackage& package);
+/// Of one with a surface that shines, whether that lights others at all, by the same rule (glows.h).
+bool lets_glows_light(const schema::ScenePackage& package);
 /// Of one that was wanted because a shader might say a light: whether none did, so that the scene is as one that wants none.
 bool sends_nothing(const schema::ScenePackage& package, const SentLight& light);
 /// The first surface that shines and would light others, in a package that isn't measured for its lights throw no shadows.

@@ -803,7 +803,7 @@ struct Worker::State {
     if (!own) {
       owned_scene();
       rest.reset();
-      o.varies->opening_steps(opening_run);
+      o.varies->opening_steps(t, opening_run);
     } else {
       if (!opened) rest = own->time;  // else a frame that threw left it so
       o.varies->opening_steps(own->time, t, scratch, opening_run);
@@ -999,9 +999,12 @@ Worker::StateParts Worker::state_parts() const {
 namespace {
 
 /// Whether light from all round falls on anything of the frame that things darken. Such light has a fill in it, or what
-/// those things send on (eval's frame_light.h). A sky or an environment that casts no shadows arrives whole without either.
+/// those things send on (eval's frame_light.h), or is of a sky that casts shadows: one that casts none arrives whole. Or something is
+/// polished: what stands about it is seen in it, whatever light there is; in a flat scene (AroundTimes::flat), as clean mathematics is, in
+/// metals alone.
 bool lit_around(const OpenedScene::Impl& o, const Scene3& s) {
-  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky_casts())) &&
+  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky()) ||
+          ((!s.lamps.empty() || !s.sky.dark()) && may_mirror(s, !o.around->times(o).flat(), o.around->times(o).flat()))) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -1173,7 +1176,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     std::optional<eval::FrameLayers> stand;
     if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter, false, &s.layers_kept);
     times = stand ? stand->times() : ev.step_times(frame, shutter);
-    const bool held = !s.plan_within(frame, times);
+    const bool held = !s.plan_within(frame, times) && !o.e->sent_goes_on(times.front(), times.back());
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
     // reaches it (Stepper).
@@ -1302,6 +1305,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
       for (const ir::SentValue& v : d->scene3->sent.light.values) ok = ok && ir::finite_light(v);
+      for (const ir::SentValue& v : d->scene3->sent.straight.values) ok = ok && ir::finite_light(v);
       if (d->scene3->picture)
         for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
       for (const Scene3::Placed& p : d->scene3->runs)
