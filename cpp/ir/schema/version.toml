@@ -134,7 +134,8 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 #     And of what stands so close that far copies may be fewer and larger: Copies.thins.
-#     And light through a thin sheet: Translucency and TranslucentColor with their images, Surface.own_through, and SentLight.beyond.
+#     And light through a thin sheet: Translucency and TranslucentColor with their images, Surface.own_through, and SentLight.beyond;
+#     and how much of it keeps its way: TranslucentStraight and TranslucentRoughness.
 #     And clear solids: Surface.clear (ClearBody).
 version = 87
-fingerprint = "067675d123319a51b29094b28078a47befaaa5a009b17aeb3a787ba7612475a0"
+fingerprint = "87c214b3494e7a154e40412f2be120122b8fee0ee054fe9876a7dc9630c1ebc0"

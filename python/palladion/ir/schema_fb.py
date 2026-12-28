@@ -295,6 +295,8 @@ class PropertyId(object):
     Outward = 100
     Translucency = 101
     TranslucentColor = 102
+    TranslucentStraight = 103
+    TranslucentRoughness = 104
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
