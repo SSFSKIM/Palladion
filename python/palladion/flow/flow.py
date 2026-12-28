@@ -1074,7 +1074,7 @@ def _on_the_plane(way) -> bool:
 def _extent(m) -> tuple[float, float]:
     """How long a thing is along its own x, and how large across it."""
     try:
-        return max(1e-6, float(m.width)), max(1e-6, float(m.length_over_dim(1)))
+        return max(1e-6, float(m.width)), max(1e-6, float(m._picture_height()))
     except (TypeError, ValueError, NotImplementedError):
         return .2, .2
 

@@ -851,7 +851,7 @@ def _fit_picture(area, mob, undo, site):
     undo.append(partial(_scale_to, mob, mob.__dict__.get("_area_scale", 1.0)))
     _scale_to(mob, 1.0)
     with looking():
-        size = mob.width, mob.length_over_dim(1)
+        size = mob.width, mob._picture_height()
     w, h = standing(mob, np.array(size, dtype=object)).astype(float).tolist()
     if _over(w, h, area.width, area.height):
         k = min(room / size for room, size in ((area.width, w), (area.height, h)) if size > 0)

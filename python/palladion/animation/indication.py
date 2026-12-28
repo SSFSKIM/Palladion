@@ -509,7 +509,7 @@ class Circumscribe(ManimGroup, Succession):
     def _set_up(self) -> tuple:
         super()._set_up()  # `introducer` (`ManimGroup`)
         v = at_start(self.subject)
-        return v.width, v.length_over_dim(1), v.get_center()
+        return v.width, v._picture_height(), v.get_center()
 
     def _placement(self) -> list[Change]:
         """The frame's translation and scale from the subject's box at the start: Manim's

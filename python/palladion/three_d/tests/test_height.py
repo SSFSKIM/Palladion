@@ -82,6 +82,21 @@ def test_a_frame_in_the_picture_still_fits_x_and_y():
     assert P.Square().next_to(box, P.UP, buff=0).get_bottom()[1] == pytest.approx(2)
 
 
+def test_a_screen_keeps_its_proportions_when_a_solid_joins_it():
+    screen = P.ScreenRectangle(aspect_ratio=2, height=4).add(P.Box(1, 1, 8))
+    assert screen.aspect_ratio == pytest.approx(2)
+    screen.aspect_ratio = 3
+    assert screen.width == pytest.approx(12)
+
+
+def test_a_point_keeps_its_artificial_size_in_the_picture():
+    p = P.VectorizedPoint(artificial_width=3, artificial_height=4)
+    assert sides(P.Square().replace(p, stretch=True)) == pytest.approx((3, 4, 0))
+    assert P.View(p, width=3).height == pytest.approx(4)
+    assert P.Circle().surround(p, stretch=True, buffer_factor=1).width == pytest.approx(5)
+    assert P.LabeledDot(p, buff=0).width == pytest.approx(5)
+
+
 def test_become_matches_the_height_not_the_depth():
     s, box = P.Scene(), P.Box(1, 2, 3)
     s.add(box)

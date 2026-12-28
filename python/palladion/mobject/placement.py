@@ -471,6 +471,10 @@ class Placement:
     def _size_dim(self, name: str) -> int:
         return (_IN_SPACE if self._stands_in_space() else _ON_PAPER)[name]
 
+    def _picture_height(self):
+        """How tall it is along y. A drawing can state its own height, as a VectorizedPoint does."""
+        return self.length_over_dim(1) if self._stands_in_space() else self.height
+
     @property
     def height(self):
         """Size along z in space, including a group with any such member. Along y for a drawing, even on a plane
@@ -973,7 +977,7 @@ class Placement:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)
-            self.match_dim_size(mobject, 1, stretch=True)
+            self.rescale_to_fit(mobject._picture_height(), 1, stretch=True)
         else:
             self.rescale_to_fit(mobject.length_over_dim(dim_to_match), dim_to_match, stretch=False)
         self.shift(self._worked_out(mobject.get_center() - self.get_center()))

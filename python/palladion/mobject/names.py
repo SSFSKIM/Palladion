@@ -228,7 +228,7 @@ class _Sizes:
         try:
             box = self.box(m)
             if box is None:
-                w, h = float(m.width), float(m.length_over_dim(1))
+                w, h = float(m.width), float(m._picture_height())
                 x, y = (float(v) for v in m.get_center()[:2])
             else:
                 (w, h), (x, y) = box[0, 1] - box[0, 0], (box[1, 0] + box[1, 1]) / 2
