@@ -52,6 +52,10 @@ class Posable(Mobject):
         come to rest after that."""
         return frozenset()
 
+    def _over_by(self, ways: Mapping, last: float) -> float:
+        """When an act is over whose last pose is at the second `last`, where that is later."""
+        return 0.0
+
     def _acts_with(self, act, state):
         """What else of its play an act goes by, which `_ways_through` is told as `beside`; None for nothing."""
         return None

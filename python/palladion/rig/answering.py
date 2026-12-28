@@ -53,13 +53,17 @@ HEAVES = .13, 1.15
 #: How long it takes somebody to do anything about that, in seconds, and how long the foot that catches him is on its way.
 STARTLED, CATCHES = .14, .27
 #: And how far that foot comes by then at the most, in legs.
-SWINGS = 1.25
+SWINGS = 1.6
+#: What is left of how far off his weight he pressed the ground: legs that nothing holds against any more push less.
+YIELDS = .7
 #: How dear it is that he bends or straightens until that foot is down, and how much of it that he goes up or down; and how much farther he tips over that way, whom nothing holds now, in radians.
 STIFF, TIPPED = (2.2, .4), .34
 #: How long after that he comes to stand as one stands.
 RECOVERS = .55
 #: How long one step takes, in seconds, how much longer for each leg that it goes, and the least where there is no time; how high the foot comes, by how far it goes and at most, in legs.
 STEP, LIFTS = (.30, .16, .20), (.20, .11)
+#: Who goes down for something has set his feet when so much of the time to there is still to come.
+FIRST = .5
 #: Farther than so many legs both feet go by turns, in steps that are no longer.
 ONE_STEP = .55
 #: How much easier it has to be elsewhere for the feet to go there.
@@ -73,7 +77,7 @@ ALONG = .42
 #: How far past the other foot one is set then, in legs; and how dear a step is that is shorter than half a leg.
 PASSES, SHORT = .28, .4
 #: How dear it is to stay with the feet apart where nothing asks for it, from how far on, in legs.
-ASTRIDE = .30, 1.1
+ASTRIDE = .22, 1.6
 
 #: How long a turn takes that isn't told, in seconds, and how much longer for each radian; from how far on he steps round, and from where in three steps.
 TURNS, ROUND = (.40, .28), (.45, 1.9)
@@ -467,7 +471,8 @@ class _Asked:
         astride = ASTRIDE[1] * np.maximum(apart - ASTRIDE[0], 0.0) ** 2 * (goes.max(1) == 0) * (1.0 - min(hard, 1.0))
         gone = (stands[1] != stands[0]).sum()
         stays = STAYS * (1.0 + BRACED * (not along) * min(1.0, m.work, 0.0 if was is None else was.m.work))
-        price = np.array([0.0, 9.0 if not gone else .5 * stays * gone + BACK * max(abs(stands[0].mean()) / b.L - .3, 0.0), *(stays * goes[2:].sum(1) + 9.0 * (goes[2:].max(1) == 0))])
+        home = .5 * stays * gone + BACK * max(abs(stands[0].mean()) / b.L - .3, 0.0) + float(((balance.DEAR[13] * stands[0] / b.L) ** 2).sum())  # as far as a foot goes anywhere else
+        price = np.array([0.0, home if gone else 9.0, *(stays * goes[2:].sum(1) + 9.0 * (goes[2:].max(1) == 0))])
         if along:
             price = price + SHORT * (np.maximum(.5 - np.abs(got.x[:, [13 + a, 15 + a]]), 0.0) * goes).sum(1)
         k = int(np.argmin(got.cost + astride + price))
@@ -577,6 +582,9 @@ class _Asked:
                 continue
             u = _smooth((t - at[k - 1]) / (at[k] - at[k - 1]))
             told.held[r] = held[k - 1] & held[k]
+            for j in (k - 1, k):  # at the pose itself, and at the moments next to it
+                if abs(t - at[j]) < times[1] - times[0]:
+                    told.held[r] |= held[j]
             told.keeps[r] = told.wants[r]
             told.pins[r] = 3.0 * np.where(held[k], u, 1.0 - u) * (held[k - 1] ^ held[k])
 
@@ -620,7 +628,7 @@ class _Asked:
         k = int(np.argmin(np.abs(was.times - m.t)))
         t, g, step = was.times[k], FALLS_AT * b.head[2], was.times[1] - was.times[0]
         x, v, z = was.b.middle[k, a], (was.b.middle[k + 1, a] - was.b.middle[k - 1, a]) / (2 * step), was.b.middle[k, 2]
-        w, still = math.sqrt(g / z), [t + STARTLED, was.b.comes_down[k].copy(), t + STARTLED, float(np.clip(m.whole[0] / HARDEST, -1.0, 1.0)) * m.gives]
+        w, still = math.sqrt(g / z), [t + STARTLED, was.b.middle[k, :2] + YIELDS * (was.b.comes_down[k] - was.b.middle[k, :2]), t + STARTLED, float(np.clip(m.whole[0] / HARDEST, -1.0, 1.0)) * m.gives]
         feet = was.told.feet[k, :, a].copy()
         ball, heel = (b.sole[2], b.sole[1]) if a == 0 else (balance.WIDE * b.L, balance.WIDE * b.L)
         on = lambda t, x, v, p: (p + (x - p) * math.cosh(w * t) + v / w * math.sinh(w * t), (x - p) * w * math.sinh(w * t) + v * math.cosh(w * t))  # noqa: E731
@@ -628,7 +636,7 @@ class _Asked:
         to = x + v / w  # where he would come to rest
         side = 1 if to > feet.mean() else -1
         t, steps = t + STARTLED, []
-        while len(steps) < 5 and not feet.min() - heel + .05 * b.L < to < feet.max() + ball - .05 * b.L:
+        while len(steps) < 4 and not feet.min() - heel + .05 * b.L < to < feet.max() + ball - .05 * b.L:
             swings = int(np.argmin(side * feet)) if a == 0 else int(np.argmax(side * feet))
             stays = 1 - swings
             x, v = on(CATCHES, x, v, feet[stays] + (ball if side > 0 else -heel))
@@ -669,7 +677,7 @@ class _Asked:
         self.gave = [(name, t, next((u for u in sorted(keys) if u > t and ((name, "rests") in keys[u] or (name, "pushes") in keys[u])), math.inf))
                      for t, p in keys.items() for c, v in p.items() if c[0] == ANSWERS and c[1][1] == GIVES and v for name in (c[1][0],)]
         stands, spans, through = [], [[], []], []
-        since, begins, speed, still, caught, recovers = 0.0, None, np.zeros(len(_W)), None, None, math.inf
+        since, begins, speed, still, caught, recovers, set_for = 0.0, None, np.zeros(len(_W)), None, None, math.inf, None
         moments = self._moments(keys, ways)
         for m, after in zip([*moments, None], [*moments[1:], None, None]):
             fixed, goes_on = False, 0.0
@@ -696,7 +704,8 @@ class _Asked:
                     self._step(stands, spans)
             was = stands[-1]._replace(feet=caught[1]) if fixed else stands[-1] if stands else None
             if was is not None and not fixed and after is not None and after.force[:, 2].sum() > .05 > m.force[:, 2].sum() and self._stays(m, after):
-                was, fixed = was._replace(feet=self._stand(after, was).feet), True  # who is about to lift something sets his feet before he goes down to it
+                was, fixed, set_for = was._replace(feet=self._stand(after, was).feet), True, after  # who is about to lift something sets his feet before he goes down to it
+            fixed |= m is set_for
             stands.append(self._stand(m, was, fixed, goes_on))
             self._step(stands, spans, caught[0] if caught is not None else None)
             caught = None
@@ -814,6 +823,8 @@ class _Asked:
             return
         hard, said = min(m.m.work, 1.0), any(m.m.put[i] or was.m.put[i] for i in them)
         ends = m.m.t if said else max(m.m.t - .30 * hard + .10 * (1.0 - hard), last + .1)
+        if not said and (low := was.own[_W["hips z"]] - m.own[_W["hips z"]]) > .1:  # nobody steps from a deep squat: before he is down there
+            ends = max(ends - FIRST * min(low / .3, 1.0) * (m.m.t - was.m.t), last + .1)
         way = float(np.sign(far[them].sum()))
         if len(them) == 2 and far[0] * far[1] > 0 and np.abs(far).min() > ONE_STEP * b.L:  # they go somewhere: by turns, the one that is behind first
             n = math.ceil(float(np.abs(far).mean()) / (ONE_STEP * b.L)) + 1
@@ -1211,6 +1222,11 @@ class Answers:
             beside.gives = {c: w for c, w in got.items() if c[0] != ANSWERS and c not in out}
         return {**out, **{c: w for c, w in got.items() if c[0] == ANSWERS or c in out or not (beside is not None and c in ways)}}
 
+    def _over_by(self, ways: Mapping, last: float) -> float:
+        """An act isn't over while a foot is still on its way that catches him: when that is, or 0. `last`: its last pose."""
+        ends = max((w.over for c, w in ways.items() if c[0] == ANSWERS and isinstance(w, _Lifts)), default=0.0)
+        return ends if ends > last + .2 else super()._over_by(ways, last)
+
     def _acts_with(self, act, state):
         """Of the acts that a play has of a figure the first that begins works out what the body does for all of them, and for what its head does."""
         from .acting import Act, _Number
@@ -1457,7 +1473,7 @@ class _Lifts:
     lifts = True
 
     def __init__(self, steps: Sequence[tuple]):
-        self.steps, self.first = sorted(steps), None
+        self.steps, self.first, self.over = sorted(steps), None, max(b for _, b, *_ in steps)
         self.times = np.unique([0.0, *(t for a, b, *_ in self.steps for t in (a, (a + b) / 2, b))])
         self.values = np.asarray(self(self.times))
 

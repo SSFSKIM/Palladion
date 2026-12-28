@@ -77,6 +77,9 @@ class _Number:
     def _elsewhere(self, start: Pose, poses) -> None:
         return None
 
+    def _over_by(self, ways, last) -> float:
+        return 0.0
+
     def _acts_with(self, act, state) -> None:
         return None
 
@@ -425,7 +428,7 @@ class Act(Animation):
         going = {c: w for c, w in ways.items() if np.any(w.values != w.values[0]) or getattr(w, "lifts", False) or w.values[0] != start.get(c, self._at_rest(c))}
         whole = max([self._ends, *(float(w.times[-1]) for w in going.values())])
         last = float(max(self._poses))
-        seconds = max(self._ends, last) or whole or 1.0
+        seconds = max(self._ends, last, self._rig._over_by(ways, last)) or whole or 1.0
         kept = {} if "_ways" not in self.__dict__ else {c for c in self._ways if c not in self._going}
         self.__dict__.update(_going=going, _stay={c: w for c, w in ways.items() if c not in going}, seconds=seconds, _whole=max(whole, seconds))
         self._take(kept)

@@ -43,7 +43,7 @@ HANGS_ON = 2.2
 HANGING = 5.0
 #: How dear it is to have what is to lie on something a leg off it.
 LIES = 14.0
-#: How dear it is to have a knee or the toes a leg inside what one works against, and how far before it they keep.
+#: How dear it is to have a knee or an end of a foot a leg inside what one works against, and how far before it they keep.
 OUTSIDE = 7.0, .07
 #: And how dear it is to be turned round there, by a radian.
 SQUARE = 1.2
@@ -324,9 +324,9 @@ def trouble(body: Body, told: Told, b: Bearing, long: np.ndarray) -> np.ndarray:
     if b.spots is not None:  # what lies on something is there, neither off it nor in it
         out.append(LIES * told.rests * ((told.faces - b.spots) * told.outs).sum(-1) / L)
         out.append(SQUARE * told.rests * (x[:, 3] + x[:, 6])[:, None])
-    # What he works against stands there: his knees and his toes are before it.
-    toes = b.feet + np.stack([body.sole[2] * np.cos(told.turned), body.sole[2] * np.sin(told.turned), 0 * told.turned], -1)
-    knees = np.concatenate([b.knees, toes], 1)
+    # What he works against stands there: his knees, his toes and his heels are before it.
+    foot = np.stack([np.cos(told.turned), np.sin(told.turned), 0 * told.turned], -1)
+    knees = np.concatenate([b.knees, b.feet + body.sole[2] * foot, b.feet - body.sole[1] * foot], 1)
     before = []
     if b.spots is not None:
         before += [(told.rests[:, k], told.faces[:, k], -told.outs[:, k]) for k in (0, 1)]
