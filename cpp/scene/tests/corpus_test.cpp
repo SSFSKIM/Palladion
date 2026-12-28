@@ -2289,6 +2289,41 @@ TEST(SceneCorpus, AllTheLightWithoutAFillThatTheSnapshotHas) {
   }
 }
 
+// Suns with an automatic fill beside them have a little daylight from all round (frame_light.h's kDaylight): with all the light as a sky, even
+// all round. Beside a fill that the author states there is none.
+TEST(SceneCorpus, DaylightIsASkyWithAllTheLight) {
+  for (const bool stated : {false, true}) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.mesh(0);
+    s.base(s.light(), P::Illuminance, constant({8}));
+    const auto fill = s.light(0, S::LightKind::Fill);
+    S::LightT& l = *s.t().nodes[fill]->kind.AsLight();
+    l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+    s.base(fill, P::Illuminance, constant({.5}));
+    if (stated) s.base(s.light(0, S::LightKind::Fill), P::Illuminance, constant({2}));
+    s.t().root = s.frames(1);
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    WorkerOptions all;
+    all.all_light = true;
+    const SelfCheckAs on(true);
+    const auto lit = Worker(o, all).describe(0, {1}, d);
+    ASSERT_TRUE(lit) << messages(d);
+    EXPECT_TRUE(lit->scene3->fill.dark());
+    ASSERT_EQ(lit->scene3->sky.dark(), stated);
+    if (stated) continue;
+    const SkyValue& sky = lit->scene3->sky.at(0);
+    const auto light = ir::to_light(eval::kDaylightColor);
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(sky.overhead[k], eval::kDaylight * 8 / std::numbers::pi * .5 * light[k], 1e-6);
+    EXPECT_EQ(sky.horizon, sky.overhead);
+    EXPECT_EQ(sky.ground, sky.overhead);
+  }
+}
+
 TEST(SceneCorpus, LayoutPosesAndTravels) {
   Package s;
   const auto row = s.group();

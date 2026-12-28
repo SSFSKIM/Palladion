@@ -140,13 +140,20 @@ struct FrameReach {
 class LightSteps {
  public:
   /// `lights`: the scene's Light nodes in node order. `all`: for what follows all the light from thing to thing: a sky gives
-  /// all of its own, and there is no fill. `dark`: lamps that are there at a step where they give no light too, as if they gave
+  /// all of its own, and there is no fill. The daylight that an automatic one has beside suns alone is then a sky, even all round.
+  /// `dark`: lamps that are there at a step where they give no light too, as if they gave
   /// a white one of strength 1: for who asks how much of a lamp arrives, and not of what.
   LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false, std::span<const std::uint32_t> dark = {})
       : e_(e), sent_on_(e.sent && !all), dark_(dark.begin(), dark.end()) {
+    // A trial: the daylight as a sky for the paths of a frame whose fill has it too.
+    static const bool day = std::getenv("PLD_DAY") != nullptr;
     for (const std::uint32_t i : lights) {
       if (never_shown(e, i)) continue;  // a light that a view leaves out: it is there for whoever reads it, and lights nothing
-      else if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
+      if (day && !all && e.nodes[i].light == Kind::Fill && e.nodes[i].automatic) shown_ = i;
+      if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) {
+        if (e.nodes[i].automatic) day_ = i, automatic_ = true;
+        else alone_ = false;
+      }
       else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
@@ -264,6 +271,10 @@ class LightSteps {
         else add(&Round::horizon, P::LightColor), add(&Round::ground, P::LightColor);
       }
     }
+    if (day_ && alone_ && node(*day_).visible)
+      for (std::size_t k = 0; k < 3; ++k)
+        matte.even[k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k] * node(*day_)[P::Illuminance][0], matte.horizon[k] = matte.ground[k] = matte.even[k];
+    if (day_ && alone_) glints = matte;
     given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
@@ -271,6 +282,12 @@ class LightSteps {
     else  // nothing was seen that sends any on or darkens
       for (Round* of : {&matte, &glints})
         for (std::size_t k = 0; k < 3; ++k) of->fill[k] += scale * given[lamp + 4][k];
+    if (shown_ && alone_ && node(*shown_).visible) {
+      for (std::size_t k = 0; k < 3; ++k)
+        matte.even[k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k] * node(*shown_)[P::Illuminance][0], matte.horizon[k] = matte.ground[k] = matte.even[k];
+      const auto fill_too = glints.fill;
+      glints = matte, glints.fill = fill_too;
+    }
     origin_ = origin;  // the same at every step
     const auto f32 = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
     ir::SkyValue sky{f32(matte.even), f32(matte.horizon), f32(matte.ground), {f32(glints.even), f32(glints.horizon), f32(glints.ground)}, 1};
@@ -366,6 +383,8 @@ class LightSteps {
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all automatic fills
   bool automatic_ = false;  // one of them is
+  std::optional<std::uint32_t> shown_;  // the trial's
+  std::optional<std::uint32_t> day_;  // of all the light: the automatic fill, of which nothing counts but its daylight
   bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
   std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine
   std::vector<std::array<double, 3>> shining_;    // and how each does in the frame
