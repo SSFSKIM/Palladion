@@ -5,12 +5,13 @@
 // Each frame is drawn at one instant, its layers in the world alone: DIR/FRAME.ppm, and with POINTS over 0 DIR/FRAME-exact.ppm.
 // Or what the passes take of the GPU's time, the least of so many laps, with half a frame's shutter and no picture kept from before;
 // `whole` from the frame's submission until it is done, unlike the others with all passes together. On a machine of its own.
-// PLD_WORLD_ROOM as the tests have it.
+// PLD_WORLD_ROOM as the tests have it. The picture files that the package names lie in PALLADION_BLOB_ROOT.
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 
+#include "palladion/media/pictures.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/planes.h"
 #include "planes_scenes.h"
@@ -66,10 +67,12 @@ int run(int argc, char** argv) {
   const bool times = argv[2] == std::string("-");
   if (!times) std::filesystem::create_directories(argv[2]);
   Stage stage;
-  stage.resources = [&](const ir::Hash& h) {
-    if (const auto r = opened->evaluator().resource(h)) return r.value();
-    throw std::runtime_error("a resource that the scene doesn't have");
-  };
+  const ir::Container* const package = &opened->container();
+  stage.resources = {[&](const ir::Hash& h) {
+                       if (const auto r = opened->evaluator().resource(h)) return r.value();
+                       throw std::runtime_error("a resource that the scene doesn't have");
+                     },
+                     media::openPictures({&package, 1}, media::usualBlobs())};
   for (int k = 5; k < argc; ++k) {
     scene::Worker worker(opened);
     const Frame whole = worker.describe(std::stoll(argv[k]), {times ? 16u : 1u, times ? 180u : 360u}, said, true);
