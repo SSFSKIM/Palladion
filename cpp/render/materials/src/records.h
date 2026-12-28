@@ -25,9 +25,9 @@ struct View {
   U heads = 0, copies = 0, through = 0, none = 0;
   U lists = 0, room = 0, listed = 0, again_listed = 0, pairs = 0, deeps = 0;
   float steps = 1;
-  U asked = 0, stride = 0, pad = 0;
+  U asked = 0, stride = 0, pad[3] = {};
 };
-static_assert(sizeof(View) == 136);
+static_assert(sizeof(View) == 144);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
   U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
