@@ -432,7 +432,7 @@ void record(RecordContext& c, bool own) {
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
   MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
-                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots)), 0, address(SlotRef::own(Marks)), address(SlotRef::own(News)), 0, address(SlotRef::own(Stops)), {}, {}};
+                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots)), 0, 0, 0, address(SlotRef::own(Marks)), address(SlotRef::own(News)), 0, address(SlotRef::own(Stops)), {}, {}};
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output()), to.cells = address(SlotRef::output(graph::Port::Main, 1));
     if (asks_first(n)) to.of[0] = address(SlotRef::input(Told, 0));
