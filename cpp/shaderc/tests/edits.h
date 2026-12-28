@@ -84,7 +84,7 @@ struct E : IMatter {
         return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
     }
 };
-)", &wire::CompileT::matter, 11900, 58200},
+)", &wire::CompileT::matter, 12750, 59000},
       {"a formula along a ray", R"(import palladion.space;
 struct E : IAlongRay {
     struct Params { float x; [Color] float3 ink; };
