@@ -378,7 +378,7 @@ So the distance between formula and triangle explains a quarter of the streaks o
 | 6. What throws a visible shadow edge is no coarser than what is seen | Met inside the picture: raster and rays have one skin. **Not** for what throws a shadow from outside the picture: there cells grow up to 16 times over 20 degrees. Nor does anything count how much a low lamp enlarges a shadow | Code (`grid.cpp`, `outside`); no such shadow was looked for in a picture |
 | 7. A stated `resolution=` stays | Met | 13 films with stated grids are the same bytes as the base |
 
-Of the scenes it is to be judged by: `mends` reads a field and keeps an even grid of 129 x 129, so it gains nothing yet beyond that. A ripple with a slow push in was drawn (step 4). A plane has one patch of 512 triangles, where two would do.
+Of the scenes it is to be judged by: `mends` reads a field and keeps an even grid of 129 x 129, so it gains nothing yet beyond that. A ripple under a gliding camera was drawn (step 4), one with a slow push in was not. A plane has one patch of 512 triangles, where two would do.
 
 **Open, in the order they were planned.** The notes of `c12/n6-faces` (2c40952ae9, `2026-12-28-faces-of-a-surface-notes.md`) have the places in the code for most.
 
