@@ -159,11 +159,11 @@ class _Leaf:
     them waits (`Order.assumed`). `began`: `ScriptState._began`. `begun`: it knows from where it starts
     (`ScriptState._begins`), and `found`: the ids of all those that were over as it did. `follows`: those of its play that
     share an object with it and are over as it begins, but for what these follow in turn. `within`: the outermost
-    `ChangeSpeed` that has it alone, by whose rate it goes."""
+    `ChangeSpeed` that has it alone, by whose rate it goes. `lay`: `ScriptState._notes_how_they_lie`."""
 
     __slots__ = ("within", "item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
                  "tangle", "sealed", "span", "shown", "lost", "comes", "late", "spans", "looks", "kept", "began",
-                 "begun", "follows", "found")
+                 "begun", "follows", "found", "lay")
 
     def seats(self, other) -> tuple:
         """The items by which it and `other` are told apart in an order: of two on one group's clock those of a sequence in it have intervals of
@@ -179,7 +179,7 @@ class _Leaf:
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
         self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
         self.tangle, self.sealed, self.lost, self.comes, self.late = None, False, False, (), False
-        self.begun, self.within = False, None
+        self.begun, self.within, self.lay = False, None, None
         self.follows: list = []
         self.found: frozenset | None = None
         self.span = self.shown = WHOLE
@@ -1549,24 +1549,26 @@ class ScriptState:
             to = np.linalg.solve(np.c_[was, np.ones(3)], now)
             self.frames[k] = to[:2].T @ frame[0], to[:2].T @ frame[1] + to[2]
 
-    def _notes_how_they_lie(self, leaf) -> None:
+    def _notes_how_they_lie(self, first) -> None:
         """Before a leaf is carried out, notes how what moves by itself lies in a hand, or on what it is attached to, for each that begins as this one does (`_as_they_lay`)."""
         from palladion.mobject import membership
 
         if not membership.HELD[0] or len(self._acting[0]) < 2:
             return
-        for item in self.together(leaf.item):
-            if "_lay_so" in vars(item) or hasattr(item, "_starts_here"):
+        acting, order = self._acting
+        begins = self._seconds(first, order)[0]
+        for leaf in acting:
+            if leaf.lay is not None or hasattr(leaf.item, "_starts_here") or abs(self._seconds(leaf, order)[0] - begins) > 1e-6:
                 continue
-            vars(item)["_lay_so"] = lay = {}
-            for of in {id(of): of for m in item.mobjects for h in m.get_family() if (of := vars(h).get("_lent")) is not None and of.hands}.values():
+            leaf.lay = {}
+            for of in {id(of): of for m in leaf.item.mobjects for h in m.get_family() if (of := vars(h).get("_lent")) is not None and of.hands}.values():
                 with contextlib.suppress(DiagnosticError):
-                    lay[of] = of.now()
+                    leaf.lay[of] = of.now()
 
     @staticmethod
     def _as_they_lay(unit):
         """While it is worked out where these leaves lead: a thing in a hand goes from how it lay there as they began, though the script has come to another by then that moves the hand."""
-        if not (lay := {of: so for leaf in unit for of, so in vars(leaf.item).get("_lay_so", {}).items()}):
+        if not (lay := {of: so for leaf in unit for of, so in (leaf.lay or {}).items()}):
             return contextlib.nullcontext()
         from palladion.rig.holding import moved_so
 
