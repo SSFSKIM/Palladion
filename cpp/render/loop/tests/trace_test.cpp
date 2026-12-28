@@ -3554,6 +3554,92 @@ TEST(TraceLoop, ASceneIsSizedForItselfAlone) {
   for (const ShotRig::Made& x : job(w, 8, "light")) EXPECT_EQ(x.charge, light);
 }
 
+constexpr gpu::detail::SystemMemory kAtEase{0}, kWarned{1};
+gpu::DeviceOptions shortSoon() {
+  gpu::DeviceOptions o;
+  o.reclaimShortMs = 100;
+  return o;
+}
+std::shared_ptr<TestSink> sceneOf(ShotRig& w, JobId id, const std::string& scene, std::uint32_t positions, std::function<void(const Output&)> during = {}) {
+  const ViewOf view = [scene, id](std::uint32_t p, std::uint32_t k) {
+    return k < 2 ? scene + " still " + std::to_string(k) : scene + " job " + std::to_string(id) + " moving " + std::to_string(p) + "." + std::to_string(k);
+  };
+  return w.add(id, Class::Master, 4, positions, 2, view, kMoving, 64, std::move(during));
+}
+// The system says that its memory is short (gpu.h, onMemoryShort) after two scenes: the last one's products stay, so an edit of
+// it draws no standing view again, and the other's go, with the memory they had.
+TEST(TraceLoop, AWarningOfTheSystemsTakesTheScenesBeforeTheLast) {
+  constexpr std::uint32_t kPositions = 4;
+  ShotRig w(false, shortSoon());
+  const auto draw = [&](JobId id, const std::string& scene) {
+    const auto sink = sceneOf(w, id, scene, kPositions);
+    w.delivered(id, *sink, kPositions);
+    w.r.engine->requestEnded();
+  };
+  const auto products = [&] { return w.r.engine->holding().products; };
+  draw(1, "a");
+  const std::uint64_t one = products();
+  ASSERT_GE(one, 2u);
+  draw(2, "b");
+  ASSERT_GT(products(), one);
+  const std::uint64_t held = w.r.w.td->liveBytes();
+  w.r.w.td->systemMemory(kWarned);
+  for (int i = 0; i < 5000 && products() > one; ++i) std::this_thread::sleep_for(1ms);
+  EXPECT_EQ(products(), one) << "the last scene's stay, and no other's";
+  for (int i = 0; i < 5000 && w.r.w.td->device().outstanding().spareBytes; ++i) std::this_thread::sleep_for(1ms);
+  EXPECT_LT(w.r.w.td->liveBytes(), held) << "the memory of what was let go stayed with the device";
+  w.r.w.td->systemMemory(kAtEase);
+  const std::uint32_t before = w.draws("standin.abuf");
+  draw(3, "b");
+  const std::uint32_t again = w.draws("standin.abuf") - before;
+  draw(4, "a");
+  EXPECT_EQ(w.draws("standin.abuf") - before - again, again + 2) << "the scene before the last draws its two standing views again, and the last one none";
+}
+
+// The same while a film runs: its frames are what they are without the warning, and none of its views is drawn twice; the
+// products of the scene before it go.
+TEST(TraceLoop, AWarningOfTheSystemsBesideAFilmCostsItNothing) {
+  constexpr std::uint32_t kPositions = 24;
+  const auto run = [&](bool warned) {
+    ShotRig w(false, shortSoon());
+    const auto old = sceneOf(w, 1, "a", 4);
+    w.delivered(1, *old, 4);
+    const std::uint64_t before = w.r.engine->holding().products;
+    const auto film = sceneOf(w, 2, "b", kPositions, [&](const Output& o) {
+      if (warned && o.position == 4) w.r.w.td->systemMemory(kWarned);
+      if (o.position >= 4) std::this_thread::sleep_for(10ms);  // it lasts past the time after which memory goes
+    });
+    w.delivered(2, *film, kPositions);
+    std::map<std::uint32_t, std::vector<ir::Hash>> keys;
+    for (const ShotRig::Made& x : w.of(2)) keys[x.pos] = x.keys;
+    return std::tuple(keys, w.draws("standin.abuf"), w.r.engine->holding().products, before);
+  };
+  const auto [keys, draws, products, old] = run(false);
+  const auto [warnedKeys, warnedDraws, left, _] = run(true);
+  EXPECT_EQ(warnedKeys, keys);
+  EXPECT_EQ(warnedDraws, draws) << "a view was drawn again";
+  EXPECT_LE(left + old, products) << "the scene before the film stayed";
+}
+
+// An engine goes while the device tells it that the system is short of memory.
+TEST(TraceLoop, AnEngineGoesWhileTheSystemWarns) {
+  gpu::DeviceOptions o;
+  o.reclaimShortMs = 1;
+  ShotRig w(false, o);
+  std::atomic<bool> stop{false};
+  std::thread system([&] {
+    while (!stop) {
+      w.r.w.td->systemMemory(kWarned);
+      std::this_thread::sleep_for(50us);
+      w.r.w.td->systemMemory(kAtEase);
+    }
+  });
+  for (int i = 0; i < 60; ++i) w.r.reopen([](EngineOptions&) {});
+  stop = true;
+  system.join();
+  w.r.w.td->systemMemory(kAtEase);
+}
+
 // A film: a heavy shot, a passage to a light one, the light one, and the heavy one again, whose frames of another place are
 // sized as the first ones were. Only the first frame of the heavy shot and of the light one is drawn twice, and none of the
 // passage, which starts from the size of the heavy shot before it. The light frames take the

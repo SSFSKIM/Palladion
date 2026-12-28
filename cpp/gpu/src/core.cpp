@@ -792,13 +792,14 @@ struct FramePool {
         bool fresh = false;  // made for a call's retry (makeChunk), which takes it: no reuse
         Asked asked{};       // the request of the frame that last held it, whose images it keeps (keptImages_)
         uint64_t age = 0;    // when it went idle (the pool's count): the reclaim step keeps the most recent
+        std::chrono::steady_clock::time_point since{};  // likewise, by the device's active clock (DeviceImpl::activeNow)
     };
     // The idle chunks, by kind and size, each shape's oldest first: an admission's lookup is a search of the shapes and
     // of a shape's few most recent, never a walk of every idle chunk (a burst's stay idle until the reclaim step).
     class Idle {
     public:
-        void push(const Allocation& a, bool fresh, const Asked& asked) {
-            shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, asked, ++age_});
+        void push(const Allocation& a, bool fresh, const Asked& asked, std::chrono::steady_clock::time_point since) {
+            shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, asked, ++age_, since});
             ++count_, bytes_ += a.bytes;
         }
         // An idle chunk of exactly this kind and size: one the same request last held, whose kept images the frame
@@ -866,6 +867,13 @@ struct FramePool {
         void forEach(F&& f) const {
             for (const auto& [shape, v] : shapes_)
                 for (const Chunk& c : v) f(c);
+        }
+        // The one that went idle first; none: none is idle.
+        const Chunk* oldest() const {
+            const Chunk* o = nullptr;
+            for (const auto& [shape, v] : shapes_)
+                if (!v.empty() && (!o || v.front().age < o->age)) o = &v.front();
+            return o;
         }
         bool empty() const { return count_ == 0; }
         size_t size() const { return count_; }
@@ -2732,6 +2740,36 @@ public:
         if (!e || (idleLocked() && activeNow() < e->since + keptFor())) return std::nullopt;
         return e->since + keptFor() + paused_;
     }
+    // While the system says that its memory is short: when a step for the idle memory nothing took for longest is due, a little
+    // after its time, so that one step takes what went idle within a moment. With none idle and work in flight, when to look
+    // again (what goes idle there wakes no one).
+    bool warnedLocked() const { return systemMemory_ == SystemMemory::Warning; }
+    std::chrono::milliseconds shortFor() const {
+        return std::chrono::milliseconds(systemMemory_ == SystemMemory::Critical ? kCriticalIdleMs : opts_.reclaimShortMs);
+    }
+    std::optional<KeptMemory::Time> shortDueLocked() const {
+        if (!warnedLocked()) return std::nullopt;
+        std::optional<KeptMemory::Time> since;
+        if (const KeptMemory::Entry* e = kept_.oldest()) since = e->since;
+        for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+            if (const FramePool::Chunk* c = b->pool.idle.oldest()) since = std::min(since.value_or(c->since), c->since);
+        if (since) return *since + paused_ + shortFor() * 9 / 8;
+        if (idleLocked()) return std::nullopt;
+        return std::chrono::steady_clock::now() + shortFor();
+    }
+    // What owners are told of it (gpu.h, onMemoryShort): as the level arrives, then once a pause.
+    std::mutex shortM_;  // held over a call of onShort_, never with the device's lock
+    std::function<void()> onShort_;
+    bool shortTold_ = false;  // there is one to tell; under the device's lock
+    bool shortArrived_ = false;
+    std::chrono::steady_clock::time_point pauseTold_{};  // the pause that was told of, by its start
+    std::optional<std::chrono::steady_clock::time_point> tellDueLocked() const {
+        if (!shortTold_ || systemMemory_.value_or(SystemMemory::Normal) == SystemMemory::Normal) return std::nullopt;
+        if (shortArrived_) return std::chrono::steady_clock::time_point{};
+        if (!idleLocked() || pauseTold_ == idleSince_) return std::nullopt;
+        return idleSince_ + shortFor();
+    }
+    void tellShort();
     struct CreationGuard;  // a creation's exceptional exit (allocate, allocateTexture, stage, product, makeSurface)
     void keepHeld(const Retired& r);
     void freeAlloc(const Allocation& a) { retire({a}); }
@@ -3304,6 +3342,7 @@ public:
     void systemMemory(SystemMemory level) override {
         DeviceLock l(m_);
         criticalDue_ = level == SystemMemory::Critical && (criticalDue_ || systemMemory_ != level);
+        shortArrived_ = level != SystemMemory::Normal && (shortArrived_ || systemMemory_.value_or(SystemMemory::Normal) < level);
         systemMemory_ = level;
         reclaimCv_.notify_all();
     }
@@ -3322,6 +3361,7 @@ public:
         return systemMemory_;
     }
     Reclaimed reclaim() override;
+    void onMemoryShort(std::function<void()> fn) override;
     Outstanding outstanding() const override;
     void armPark(ParkPoint p) override {
         Park& k = parks_[size_t(p)];
@@ -7125,7 +7165,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh) {
     if (!a.id) return;
     root->marked();  // a chunk lent or claimed goes idle: room a waiter's decision may take or retire
-    root->pool.idle.push(a, fresh, asked);
+    root->pool.idle.push(a, fresh, asked, activeNow());
     if (idleLocked()) reclaimCv_.notify_all();
 }
 
@@ -7309,7 +7349,32 @@ static_assert(size_t(MemKind::Scratch) == size_t(FrameKind::Scratch) &&
                   size_t(MemKind::Textures) == size_t(FrameKind::Textures) && kFrameKinds == 4,
               "a frame pool's chunk's MemKind indexes Reclaimed::frameBytes");
 
+void DeviceImpl::onMemoryShort(std::function<void()> fn) {
+    const bool told = fn != nullptr;
+    {
+        std::lock_guard<std::mutex> s(shortM_);  // waits for a call that is running
+        onShort_.swap(fn);
+    }
+    DeviceLock l(m_);
+    shortTold_ = told;
+    shortArrived_ = told && systemMemory_.value_or(SystemMemory::Normal) != SystemMemory::Normal;  // it came before its owner did
+    reclaimCv_.notify_all();
+}
+
+void DeviceImpl::tellShort() {
+    {
+        DeviceLock l(m_);
+        const auto due = tellDueLocked();
+        if (!due || std::chrono::steady_clock::now() < *due) return;
+        shortArrived_ = false;
+        if (idleLocked()) pauseTold_ = idleSince_;
+    }
+    std::lock_guard<std::mutex> s(shortM_);
+    if (onShort_) onShort_();
+}
+
 Reclaimed DeviceImpl::reclaimStep() {
+    tellShort();  // first: what its owners let go of at once goes in this step
     RoleScope role_(Role::Reclaiming);
     Reclaimed out;
     out.allowed = true;
@@ -7353,6 +7418,9 @@ Reclaimed DeviceImpl::reclaimStep() {
         trim = idleLocked() && now >= trimDueLocked();
         poolRetired_ = false;
         const uint64_t floor = trimFloorLocked();
+        // While the system says that its memory is short, what nothing took for a while: kept or a pool's, whatever its size.
+        const bool warned = warnedLocked();
+        const auto unused = [&, before = now - shortFor() - paused_](KeptMemory::Time since) { return warned && since <= before; };
         // Given back for the system's sake, not for a need of the device's or its own idle time: said in the log. A trim
         // is, at the critical level (it leaves no floor), and at the warning before the idle time itself has passed.
         level = systemLevelLocked(), heard = systemMemory_.value_or(SystemMemory::Normal);
@@ -7378,12 +7446,13 @@ Reclaimed DeviceImpl::reclaimStep() {
         // used stay). Nothing is protected (gpu.h, "Release", "Room").
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
             FramePool& p = b->pool;
-            if (!pressure && !trim && !over) continue;
+            if (!pressure && !trim && !over && !warned) continue;
             uint64_t kept = 0;
             for (const FramePool::Chunk& c : p.idle.takeAll()) {  // the most recent first
                 const Allocation a = c.alloc;
-                const bool swept = pressure || counted(a.kind);
-                if (!swept && (!trim || kept + a.bytes <= floor)) {
+                const bool swept = pressure || counted(a.kind), late = unused(c.since);
+                forSystem |= late;
+                if (!swept && !late && (!trim || kept + a.bytes <= floor)) {
                     kept += a.bytes;
                     p.idle.restore(c);
                     continue;
@@ -7400,13 +7469,14 @@ Reclaimed DeviceImpl::reclaimStep() {
         // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor with the pools (a
         // root's mark is no reason: they are no pool's, and freeing them lifts no bound); those the system's
         // budget counts go while the process is over it.
-        if (!kept_.empty() && (pressure || trim || over)) {
+        if (!kept_.empty() && (pressure || trim || over || warned)) {
             uint64_t stays = 0;
             std::vector<Allocation> swept, rest;
             kept_.takeOut([&](const KeptMemory::Entry& e) { return pressure || counted(e.alloc.kind); }, swept);
             kept_.takeOut(
                 [&](const KeptMemory::Entry& e) {
-                    const bool goes = trim && stays + e.alloc.bytes > floor;
+                    const bool late = unused(e.since), goes = late || (trim && stays + e.alloc.bytes > floor);
+                    forSystem |= late;
                     if (!goes) stays += e.alloc.bytes;
                     return goes;
                 },
@@ -7515,7 +7585,7 @@ void DeviceImpl::reclaimLoop() {
         if (trimmable && backend_->tellsMemoryBudget() && reclaimWorkLocked()) next = std::min(*next, headroomDueLocked());
         if (budgetStale_ || frame_->systemBound != BudgetImpl::kNotLowered)
             next = next ? std::min(*next, budgetReadDue_) : budgetReadDue_;
-        for (const auto due : {keptDueLocked(), keptIdleDueLocked()})
+        for (const auto due : {keptDueLocked(), keptIdleDueLocked(), shortDueLocked(), tellDueLocked()})
             if (due) next = next ? std::min(*next, *due) : *due;
         if (pressure_ || criticalDue_ || dueHeldLocked() || poolRetired_ ||
             (next && std::chrono::steady_clock::now() >= *next)) {

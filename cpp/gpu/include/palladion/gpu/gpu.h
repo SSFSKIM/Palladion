@@ -240,7 +240,10 @@ struct DeviceOptions {
     // it grows without bound.
     bool reclaimThread = true;
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
-    uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
+    uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the driver's budget leaves little (Release)
+    // While the system itself says that its memory is short (Metal, whose memory every program shares), idle memory that
+    // nothing took for this long goes, with frames in flight or not (Release).
+    uint32_t reclaimShortMs = 3'000;
     // How long a range's or a product's memory or idle staging is kept for reuse without being reused, of the time the
     // device has work (Release). Long, because the budget bounds what is kept, and a loop that comes back to its most
     // uploads at once after this time pays a make on a frame's path and a free beside its submits (seen on an L4 at
@@ -960,11 +963,14 @@ struct SurfaceAnswer {
 //    which. It goes once nothing has been in flight for DeviceOptions::reclaimKeptMs, or as soon as the owner itself
 //    calls Device::reclaim with nothing in flight, with no floor.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
-//    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
-//    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
-//    most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
-//    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
-//    lasts the time is at most 250 ms and no floor is kept.
+//    pressure, read as the device opens and followed from then). At its warning level whatever is idle and was taken by
+//    nothing for DeviceOptions::reclaimShortMs goes, frames in flight or not and with no floor: as the level arrives, what
+//    lay longer than that already, and while it lasts, each as its time comes. So a loop at work keeps what its frames
+//    hand on to each other. At its critical level all idle memory is freed as for a device refusal, by the first reclaim
+//    step after the level arrives (none, if the level has gone by then), and while it lasts the time above is at most
+//    250 ms and no floor is kept. What owners hold is theirs to let go: Device::onMemoryShort tells them.
+//  - on a card of its own, a budget that leaves little room (Room, "The system's budget"): the time above is at most
+//    DeviceOptions::reclaimWarnedIdleMs. The more severe holds where both speak.
 // The driver takes one free or submit at a time, so the frees are made one by one, and a submit that is waiting or under
 // way goes before the next: it waits behind one of them at most, unless more than a 64th of the device's memory is
 // waiting to be freed. Then the frees wait for no submit, so that they keep up with a loop that makes as much as it lets
@@ -1042,7 +1048,8 @@ struct SurfaceAnswer {
 // or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
 // shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
 // next step, which frees every pool's idle chunks and the idle staging and kept ranges), or the system's budget passed
-// (below); and the trim past the floor once the device has been idle for its time.
+// (below); and time: the trim past the floor once the device has been idle for long enough, or a chunk's own while the system
+// says that its memory is short (Release).
 // The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
 // GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
 // in four ways:
@@ -2576,6 +2583,14 @@ public:
     // but from a room ticket's call inside a step: what outstanding() then counts as a pending free waits for a submission
     // not yet delivered, or began since. What it answers is Reclaimed, which counts this call's own releases alone.
     virtual Reclaimed reclaim() = 0;
+    // `fn` is called while the system says that its memory is short (Release), on the thread that takes the reclaim step,
+    // before it and with none of the layer's locks held: once as the level arrives, at the warning or the critical, and
+    // once in each pause while it lasts, when nothing has been in flight for the time after which idle memory goes. So an
+    // owner lets go of what it only keeps for later. It returns at once, and may let go on a thread of its own: what comes
+    // to the device while the level lasts goes by the same rule. It calls nothing of the device that waits for a reclaim
+    // step. One function; null takes it away, and the call returns once none is running, so not from inside it. Never
+    // called where the backend hears no such level.
+    virtual void onMemoryShort(std::function<void()> fn) = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.
     virtual Outstanding outstanding() const = 0;

@@ -121,6 +121,7 @@ class CountingDevice : public gpu::Device {
     return d_->tilePipeline(d);
   }
   gpu::Reclaimed reclaim() override { return d_->reclaim(); }
+  void onMemoryShort(std::function<void()> fn) override { d_->onMemoryShort(std::move(fn)); }
   gpu::Outstanding outstanding() const override { return d_->outstanding(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }
   PipelineCounts pipelineCounts() const override { return d_->pipelineCounts(); }

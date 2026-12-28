@@ -872,6 +872,13 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
   poolSize_ = options_.poolThreads ? options_.poolThreads : defaultPoolThreads(usableCpus());
   for (std::uint32_t i = 0; i < poolSize_; ++i) pool_.emplace_back([this] { poolLoop(); });
   reaper_ = std::thread([this] { reapLoop(); });
+  dev_.onMemoryShort([this] {
+    {
+      std::lock_guard l(rM_);
+      shortDue_ = true;
+    }
+    rCv_.notify_one();
+  });
   // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
   // judged on the events' time).
   const bool sampling = core_.config().loadCeiling && options_.loadSampleMs;
@@ -908,6 +915,7 @@ void Engine::sampleLoad(double oneMinute) {
 
 Engine::~Engine() {
   requireNonWorker("engine teardown joins");
+  if (!productProbe_) dev_.onMemoryShort(nullptr);  // first: it returns once no call of it runs
   {
     std::lock_guard l(sM_);
     sStop_ = true;
@@ -995,6 +1003,7 @@ void Engine::add(EngineJob job) {
       st->th = std::thread([this, raw] { streamLoop(raw); });
       streams_.push_back(std::move(st));
     }
+    if (std::ranges::all_of(accepted_, [&](JobId id) { return jobs_.at(id)->ended; })) requestFrom_ = useClock_;
     e.spec = job.spec;
     rt->job = std::move(job);
     accepted_.push_back(e.spec.id);
@@ -2323,13 +2332,13 @@ void Engine::reapDue() {
 
 void Engine::reapLoop() {
   for (;;) {
-    bool room = false;
+    bool room = false, low = false;
     {
       std::unique_lock l(rM_);
-      rCv_.wait(l, [&] { return reapStop_ || reapDue_ || roomDue_; });
+      rCv_.wait(l, [&] { return reapStop_ || reapDue_ || roomDue_ || shortDue_; });
       if (reapStop_) return;
       reapDue_ = false;
-      room = std::exchange(roomDue_, false);
+      room = std::exchange(roomDue_, false), low = std::exchange(shortDue_, false);
     }
     std::vector<JobId> ended;
     {
@@ -2339,6 +2348,7 @@ void Engine::reapLoop() {
     }
     for (JobId id : ended) reapJob(id);
     if (room) makeRoomAhead();
+    if (low) letGoOlder();
   }
 }
 
@@ -2412,7 +2422,7 @@ void Engine::leaveLast(std::vector<Key>& keys) const {
   });
 }
 
-Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) {
+Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead, std::uint64_t until) {
   std::vector<std::tuple<std::uint32_t, bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // how much wanted, not larger than it has to be, last used, which
   std::uint64_t now = 0, later = 0;
   // Of those that are for later, how far each chain has come.
@@ -2426,7 +2436,7 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) 
     const auto [first, last] = wants_.equal_range(which.first);
     const bool passed = first != last && first->second.chain && first->second.before < come[first->second.chain];
     if (!passed && std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
-    if (ahead && first != last && !passed) continue;
+    if (ahead && ((first != last && !passed) || p.used > until)) continue;
     later += p.charge;
     if (p.product.use_count() != 1) continue;
     now += p.charge;
@@ -2465,8 +2475,9 @@ void Engine::leaveLarger(AttemptId asks, std::uint64_t bytes, const std::set<std
   for (Stored* p : larger) p->leaves = true;
 }
 
+constexpr std::uint64_t kAtOnce = 64u << 20;  // an ask that finds no room waits for no more than this
+
 void Engine::makeRoomAhead() {
-  constexpr std::uint64_t kAtOnce = 64u << 20;  // an ask that finds no room waits for no more than this
   for (;;) {
     {
       std::lock_guard l(rM_);
@@ -2482,6 +2493,22 @@ void Engine::makeRoomAhead() {
     }
     if (!over.size()) return;
     destroy(std::move(over));
+  }
+}
+
+void Engine::letGoOlder() {
+  letGoResidents();
+  for (Over over;; destroy(std::exchange(over, {}))) {
+    {
+      std::lock_guard l(rM_);
+      if (reapStop_) return;
+    }
+    {
+      std::lock_guard coreLock(coreM_);
+      std::lock_guard storeLock(eM_);
+      over = std::move(makeRoom(kAtOnce, {}, true, requestFrom_).out);
+    }
+    if (!over.size()) return;
   }
 }
 

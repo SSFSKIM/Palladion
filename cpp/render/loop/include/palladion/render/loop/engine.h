@@ -495,15 +495,18 @@ class Engine {
   // Under coreM_ and eM_: what the store can give up for `bytes` more of a frame of position `at`. The products it may
   // take out now, taken out if they are enough (the caller destroys them outside both locks); and whether it could be
   // enough once other frames let go of theirs. `ahead`: for no frame yet, so only what no described position wants, and as
-  // much of it as there is.
+  // much of it as there is, of what was last used by `until` (Stored::used).
   struct Room {
     Over out;
     bool later = false;
   };
-  Room makeRoom(std::uint64_t bytes, const Where& at, bool ahead = false);
+  Room makeRoom(std::uint64_t bytes, const Where& at, bool ahead = false, std::uint64_t until = UINT64_MAX);
   // Under coreM_ and eM_: takes out of `keys` what is for later (Want::chain) and has one after it among them, stored and trusted.
   void leaveLast(std::vector<Key>& keys) const;
   void makeRoomAhead();  // on the reaper's thread: what is missing of a quarter of the store, free for the next request
+  // Likewise, the system being short of memory (gpu.h, onMemoryShort): every product no position in line wants that the request
+  // that runs, or else the last one, has not used, and the ranges nobody holds. Beside running jobs too.
+  void letGoOlder();
   // Under both locks, for the walk of `asks`: if the products that are larger than they have to be, of `among` or of all,
   // would give `bytes` made again, and a frame like the stream's last has the memory to make them, they leave (Stored::leaves).
   void leaveLarger(AttemptId asks, std::uint64_t bytes, const std::set<std::pair<Key, std::uint64_t>>* among = nullptr);
@@ -640,6 +643,7 @@ class Engine {
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
+  std::uint64_t requestFrom_ = 0;  // under eM_: useClock_ as a job was added while none ran
   std::uint64_t passedLooked_ = 0;
   struct Want {
     Where at;
@@ -706,6 +710,7 @@ class Engine {
   std::condition_variable rCv_;
   bool reapDue_ = false, reapStop_ = false;
   bool roomDue_ = false;  // a request ended
+  bool shortDue_ = false;  // the system is short of memory
   // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
   struct Timing {
     std::uint64_t submitNs = 0;

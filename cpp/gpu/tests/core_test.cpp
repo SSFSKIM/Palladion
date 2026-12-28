@@ -13170,34 +13170,143 @@ TEST(FramePool, ATrimWithoutAFloorIsSaidPastTheIdleTimeToo) {
     EXPECT_NE(said.find("critical level: giving back 4.0 MiB"), std::string::npos) << "in the log: " << said;
 }
 
-// The warning's shorter time, passed: a trim to the floor, as the idle time's own is, and a line in the log that says
-// why; before it, nothing goes.
-TEST(FramePool, IdleMemoryIsTrimmedSoonerWhileTheSystemWarns) {
-    EXPECT_EQ(DeviceOptions{}.reclaimWarnedIdleMs, 60'000u);
+// What a device says on stderr, kept out of the test's output for as long as this lives.
+struct Unsaid {
+    Unsaid() { ::testing::internal::CaptureStderr(); }
+    ~Unsaid() { (void)::testing::internal::GetCapturedStderr(); }
+};
+
+// While the system warns, what nothing took for that time goes, whatever the pool keeps else: at a pause all of it, in one
+// step that the log says once, and before its time nothing.
+TEST(FramePool, WhatNothingTookGoesWhileTheSystemWarns) {
+    EXPECT_EQ(DeviceOptions{}.reclaimShortMs, 3'000u);
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;
-    o.reclaimWarnedIdleMs = 1500;
+    o.reclaimShortMs = 1500;
     Fixture f(DeviceClass::AppleTile, o, /*reclaimThread=*/true);
     ::testing::internal::CaptureStderr();
     for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
     const auto t0 = std::chrono::steady_clock::now();
     f.t->completeAll();
     f.t->systemMemory(detail::SystemMemory::Warning);
-    EXPECT_TRUE(within10s([&] { return f.t->framePool().freed != 0; })) << "the warned time passed and nothing went";
-    EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(1500)) << "trimmed before its time";
-    EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 16 * MiB; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // its line comes after the step; no more goes
-    EXPECT_EQ(f.t->framePool().idleBytes, 16 * MiB);
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().freed != 0; })) << "the time passed and nothing went";
+    EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(1500)) << "gone before its time";
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // its line comes after the step
     const std::string said = ::testing::internal::GetCapturedStderr();
-    EXPECT_NE(said.find("warning level: giving back 8.0 MiB"), std::string::npos) << "in the log: " << said;
+    EXPECT_NE(said.find("warning level: giving back 24.0 MiB"), std::string::npos) << "in the log: " << said;
     EXPECT_EQ(saidAt(said, "warning"), 1u) << "in the log: " << said;
 }
 
-// What a device says on stderr, kept out of the test's output for as long as this lives.
-struct Unsaid {
-    Unsaid() { ::testing::internal::CaptureStderr(); }
-    ~Unsaid() { (void)::testing::internal::GetCapturedStderr(); }
-};
+// The warning arrives beside a loop at work, and lasts: the chunk that each frame hands on to the next stays, and nothing is
+// made anew; what the loop has no more use for goes, though a frame is always in flight.
+TEST(FramePool, AWarningLeavesALoopAtWorkWhatItsFramesHandOn) {
+    for (bool thread : {false, true}) {
+        SCOPED_TRACE(thread ? "reclaim thread" : "the owner's calls alone");
+        DeviceOptions o;
+        o.budgets.frame = 64 * MiB;
+        o.budgets.resident = 64 * MiB;
+        o.reclaimShortMs = 500;
+        Fixture f(DeviceClass::AppleTile, o, thread);
+        const Unsaid unsaid;
+        frameOf(f, 32 * MiB);  // a heavy frame of before
+        f.t->completeAll();
+        f.d().allocate(f.d().residentBudget(), 8 * MiB, "a range of before");  // let go at once, and kept
+        auto open = f.admit(4 * MiB);
+        for (int i = 0; i < 2; ++i) frameOf(f, 4 * MiB);
+        const uint64_t made = f.t->framePool().made;
+        f.t->systemMemory(detail::SystemMemory::Warning);
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2); std::chrono::steady_clock::now() < until;) {
+            f.t->completeAll();  // the frame before gives its chunk, which this one takes
+            frameOf(f, 4 * MiB);
+            if (!thread) EXPECT_TRUE(f.d().reclaim());
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        EXPECT_EQ(f.t->framePool().made, made) << "a chunk that a frame handed on was freed and made again";
+        EXPECT_GE(f.t->framePool().freed, 1u) << "a chunk no frame took stayed";
+        EXPECT_LE(f.t->framePool().bytes, 12 * MiB);
+        EXPECT_EQ(f.d().outstanding().spareBytes, 0u) << "a range nothing took stayed";
+        open->release();
+        f.t->completeAll();
+    }
+}
+
+// Whoever holds memory only to have it again is told while the system says that it is short: as the level arrives, and once
+// in each pause; not at the normal level, and not on a card of its own whose budget leaves little. What the owner lets go of
+// on a thread of its own, after the call, goes too, with no other request.
+TEST(FramePool, OwnersAreToldThatTheSystemIsShortOfMemory) {
+    using namespace std::chrono_literals;
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.budgets.resident = 64 * MiB;
+    o.reclaimShortMs = 300;
+    Fixture f(DeviceClass::AppleTile, o, /*reclaimThread=*/true);
+    const Unsaid unsaid;
+    std::atomic<int> told{0};
+    auto range = f.d().allocate(f.d().residentBudget(), 8 * MiB, "kept for later");
+    f.d().onMemoryShort([&] { ++told; });
+    frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    std::this_thread::sleep_for(600ms);
+    EXPECT_EQ(told, 0) << "at the normal level";
+    f.t->systemMemory(detail::SystemMemory::Warning);
+    EXPECT_TRUE(within10s([&] { return told == 2; })) << told << " calls: the level's arrival, and the pause";
+    std::this_thread::sleep_for(700ms);
+    EXPECT_EQ(told, 2) << "told again in one pause";
+    range.reset();  // the owner's thread, later than the call
+    EXPECT_TRUE(within10s([&] { return f.d().outstanding().spareBytes == 0 && f.t->liveBytes() == 0; })) << "what an owner let go of stayed";
+    frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    EXPECT_TRUE(within10s([&] { return told == 3; })) << "the next pause";
+    f.t->systemMemory(detail::SystemMemory::Critical);
+    EXPECT_TRUE(within10s([&] { return told == 4; })) << "a worse level";
+    f.t->systemMemory(detail::SystemMemory::Normal);
+    f.d().onMemoryShort(nullptr);
+    f.t->systemMemory(detail::SystemMemory::Warning);
+    std::this_thread::sleep_for(500ms);
+    EXPECT_EQ(told, 4) << "called after it was taken away";
+    f.d().onMemoryShort([&] { ++told; });  // the level came before its owner
+    EXPECT_TRUE(within10s([&] { return told >= 5; }));
+    f.d().onMemoryShort(nullptr);
+}
+
+TEST(FramePool, ABudgetThatLeavesLittleTellsNoOwner) {
+    using namespace std::chrono_literals;
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimShortMs = 100;
+    o.reclaimWarnedIdleMs = 100;
+    o.lowHeadroomBytes = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const Unsaid unsaid;
+    std::atomic<int> told{0};
+    f.d().onMemoryShort([&] { ++told; });
+    for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+    f.t->memoryBudget(f.t->budgetedBytes() + 1 * MiB);
+    f.t->completeAll();
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 16 * MiB; }));
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(told, 0);
+    f.d().onMemoryShort(nullptr);
+}
+
+// Taking the function away waits for a call of it that is running, so that its owner can go right after.
+TEST(FramePool, AnOwnerThatGoesIsNotCalledAnyMore) {
+    using namespace std::chrono_literals;
+    DeviceOptions o;
+    o.reclaimShortMs = 50;
+    Fixture f(DeviceClass::AppleTile, o, /*reclaimThread=*/true);
+    std::atomic<bool> in{false}, out{false};
+    f.d().onMemoryShort([&] {
+        in = true;
+        std::this_thread::sleep_for(200ms);
+        out = true;
+    });
+    f.t->systemMemory(detail::SystemMemory::Warning);
+    EXPECT_TRUE(within10s([&] { return in.load(); }));
+    f.d().onMemoryShort(nullptr);
+    EXPECT_TRUE(out) << "the call was still running";
+}
 
 // How often the log said that idle memory went because the system's budget left little.
 size_t saidOfHeadroom(const std::string& log) {
