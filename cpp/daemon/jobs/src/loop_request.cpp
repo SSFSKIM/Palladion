@@ -156,17 +156,18 @@ std::string overlay_of(const W::RenderSettings* s) {
 }
 
 // How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame on
-// Vulkan. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
+// Vulkan, and on a Mac as the mean of eight pictures. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
 // kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
 // one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
   if (all_light(s)) return {};  // every sample has a moment of its own
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
-  if (s && s->shutter_angle()) return {.two_views = true};
-  const bool film = what == LoopRequest::For::Video && finished(s);
-  return {.two_views = film, .only_3d = film};
+  if ((s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
+  const bool views = device.deviceClass() == gpu::DeviceClass::VulkanCore;
+  if (s && s->shutter_angle()) return {.two_views = views};
+  const bool film = what == LoopRequest::For::Video && blurred_unasked(s);
+  return {.two_views = film && views, .only_3d = film};
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
@@ -447,8 +448,11 @@ void Running::refuse_failure(loop::JobId id) const {
   // Another renderer would find no more room.
   if (const std::string words = crowded_.gave_up(); failure == loop::Failure::OthersHold && !words.empty())
     throw JobError("gave up waiting for memory: " + words + ". Ask again once they have ended.");
-  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id))
-    throw LoopRefusal(engine.failureText(id));
+  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id)) {
+    LoopRefusal said(engine.failureText(id));
+    engine.read([&](const loop::Core& c) { said.needs = c.failureNeeds(id); });
+    throw said;
+  }
   throw JobError(engine.failureText(id));
 }
 
@@ -723,7 +727,24 @@ std::uint32_t LoopRequest::begun() const {
   // frame pool: from there on the driver makes and frees chunks for each. It goes once the frames of a queue use one
   // scratch in turn (N4's plan, "Open rows").
   constexpr std::uint32_t kBlurred = 4;
-  return how.two_views && (!how.only_3d || draws_3d_) ? kBlurred : 0;
+  return (how.two_views || how.only_3d) && (!how.only_3d || draws_3d_) ? kBlurred : 0;
+}
+
+std::uint32_t LoopRequest::steps() const { return how.two_views ? 1 : std::max(1u, preset->table.settings->shutter_steps); }
+
+std::string LoopRequest::less(std::uint64_t needs) const {
+  const double most = double(g.device->frameBudget().limit()), all = double(needs);
+  // By pixels: a Mac's frames of eight steps need .8 GB at 1080p and 4.9 at 4K. Fewer steps save little, since one is drawn after another.
+  const std::uint32_t w = preset->table.settings->output_width, h = preset->table.settings->output_height;
+  std::string out;
+  for (const std::uint32_t side : {1440u, 1080u, 720u, 540u, 360u}) {
+    const double by = double(side) / std::min(w, h);
+    if (by >= 1 || all * by * by > .95 * most) continue;
+    const auto even = [&](std::uint32_t n) { return std::to_string(2 * std::uint32_t(std::lround(n * by / 2))); };
+    out = "--size " + even(w) + "x" + even(h) + " should have room for it";
+    break;
+  }
+  return out;
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,

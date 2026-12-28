@@ -141,17 +141,18 @@ const char* stallKindName(StallKind k) {
 }
 
 bool DeliveryWatch::observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line,
-                            size_t size, const char* api, Clock::duration bound, uint64_t cpuNs) {
+                            size_t size, const char* api, Clock::duration bound, uint64_t cpuNs, uint64_t parts) {
     const uint64_t delivered = p.delivered.load(std::memory_order_acquire);
     const uint64_t made = p.made.load(std::memory_order_acquire);
     const uint64_t count = p.count.load(std::memory_order_relaxed);
     if (!marked_) marked_ = true, markAt_ = now, markCount_ = count;
     if (now - markAt_ >= kRateWindow) lastWindow_ = count - markCount_, markAt_ = now, markCount_ = count;
-    // The run-queue wait is read only while a stall runs (work outstanding, nothing delivered since the last wake).
-    const bool stalling = made > delivered && delivered == lastDelivered_;
-    lastDelivered_ = delivered;
+    // The run-queue wait is read only while a stall runs (work outstanding, nothing moved since the last wake).
+    const uint64_t moved = delivered + parts;
+    const bool stalling = made > delivered && moved == lastMoved_;
+    lastMoved_ = moved;
     const uint64_t wait = stalling && runWait_ ? runWait_() : kNoRunWait;
-    if (!stall_.observe(delivered, made > delivered, now, bound, cpuNs, wait)) return false;
+    if (!stall_.observe(moved, made > delivered, now, bound, cpuNs, wait)) return false;
     // Where no run-queue wait is relied on, or a read of it failed in the stall, none is judged: little CPU names
     // neither starved nor blocked, and the bound is not lengthened.
     const StallClock::Judged j = stall_.judged();
