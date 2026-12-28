@@ -74,7 +74,7 @@ Seconds until the first video of eight seconds at 1080p, 60 pictures a second, w
 
 - **The authors use what is dear.** Lit hairs and fibres by the hundred thousand, soft shadows, light in misty air, shaders of their own on nearly everything. In the first round they took such things out again when a processor's still ran into its limit.
 - **Nobody of them knew what their film costs.** They saw single pictures, each after some minutes in a line of others. No report names the time of the whole film, and the guide of that day has no way to ask for it before the film is made.
-- **The refused film** asks for 11.7 GB of frame memory beside what the scene holds, and the daemon allows a frame 12.1 GB on a card of 24: "the loop judged the instance final". An author would stand there with a finished script and no film. Three others met "an admission of 3.3 to 4.6 GB … cannot fit" while they worked.
+- **The refused film** asks for 11.7 GB of frame memory beside what the scene holds, and the daemon allows a frame 12.1 GB on a card of 24: "the loop judged the instance final". An author would stand there with a finished script and no film. With 17 GB allowed it is no longer refused, and not done after thirty minutes with the card 92% busy: more than 3.7 s for each picture. So nobody has seen this film, and it is left at that. Three others met "an admission of 3.3 to 4.6 GB … cannot fit" while they worked.
 - **The card is only half busy** in buildings (50%) and music (57%), so something else holds these two up.
 - What the first round's own scripts take on the fifty-second tells how much of this is the engine's and how much the authors'. That reading follows on the fifty-second's page.
 
