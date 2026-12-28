@@ -908,6 +908,58 @@ TEST(ShadowsGpu, ManyLampsGiveWhatManyRaysFind) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The second view of a shutter takes it from the first, of a camera and things that move between the two: it is as near what many rays
+// find as the first is, and few of its surfaces ask for themselves. And it is the same whatever room its lists were given.
+TEST(ShadowsGpu, ASecondViewTakesManyLampsFromTheFirst) {
+  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
+  PLD_SHADOWS_OPEN(dev);
+  auto d = std::make_shared<scene::FrameDescription>(*heap(11, 4, 30));
+  auto view = std::make_shared<scene::View>(*d->view);
+  view->steps.resize(4, view->steps.at(0));
+  for (U k = 0; k < 4; ++k) view->steps[k].view_from_world[12] += .013f * float(k), view->steps[k].view_from_world[13] -= .007f * float(k);
+  view->hash.bytes[0] ^= 1;
+  d->view = view;
+  std::array<double, 2> mean{}, bias{}, asked{};
+  std::vector<std::array<float, 8>> taken;
+  for (const U turn : {0u, 1u, 2u}) {  // the first view; the second; and that again by lists that hold too little
+    const bool second = turn > 0;
+    World w(*dev);
+    w.ask->width = 640, w.ask->height = 360, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
+    if (second) w.ask->from = 0;
+    ASSERT_NO_FATAL_FAILURE(w.open(4));
+    if (turn == 2)
+      for (const char* kind : {kManyLampsKind, kManyLampsFromFirst})
+        for (const char* room : {"own", "rest", "alone"}) w.capacities.learn({kind, group_of(kRays[0]), room, w.preset->key}, 64);
+    const std::size_t pixels = std::size_t(w.ask->width) * w.ask->height;
+    std::vector<double> off(pixels), light(pixels);
+    std::vector<std::array<float, 8>> said;
+    for (U n = 0; n < view3d::share_nodes(*d->scene3).size(); ++n) {
+      w.ask->node = n;
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      ASSERT_EQ(w.seen.size(), pixels);
+      for (std::size_t k = 0; k < pixels; ++k) off[k] += w.seen[k].picture[1] - w.seen[k].exact[1], light[k] += w.seen[k].exact[1];
+      const auto more = told(w);
+      said.insert(said.end(), more.begin(), more.end());
+    }
+    if (turn == 2) {
+      EXPECT_TRUE(said == taken);
+      break;
+    }
+    double all = 0;
+    U far = 0;
+    for (std::size_t k = 0; k < pixels; ++k) mean[second] += std::abs(off[k]), bias[second] += off[k], all += light[k], far += std::abs(off[k]) > .1 * light[k] + 1e-6;
+    mean[second] /= all, bias[second] /= all;
+    for (const auto& [name, words] : w.reports)
+      if (name.starts_with("shared_rays") && words.size() > 7) asked[second] = second && asked[1] > 0 ? std::min(asked[1], double(words[7])) : words[7];
+    std::printf("[shadows] thirty lamps, %s view: %.4f off, %+.5f on the whole, %u of %zu by a tenth, %.0f surfaces ask for themselves\n", second ? "second" : "first", mean[second], bias[second], far, pixels, asked[second]);
+    EXPECT_LT(far, pixels / (second ? 25 : 50));
+    taken = std::move(said);
+  }
+  EXPECT_LT(mean[1], 1.5 * mean[0]);
+  EXPECT_LT(std::abs(bias[1]), .006);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The same where twenty more stand below the floor, and every surface is a painted one that names none of them: they give it
 // nothing, and take no rays of those that do.
 TEST(ShadowsGpu, LampsBehindAPaintedSurfaceTakeNoRaysOfOthers) {

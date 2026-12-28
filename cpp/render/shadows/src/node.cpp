@@ -582,7 +582,8 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   if (view3d::many_lamps(*d.scene3)) {
     if (!changes_of.empty()) throw std::invalid_argument("shadows: what many lamps' shares go through within a shutter is not told");
     if (!whole && scene::scene3_steps(d) > kMoments) throw std::invalid_argument("shadows: a shutter of more plain steps than moments that rays tell apart");
-    return {add_many(b, d, surfaces, scenes, step, whole, opacity)};
+    const std::optional<TakenFrom> from = taken ? std::optional(TakenFrom{taken->surfaces, taken->shares[0], taken->step}) : std::nullopt;
+    return {add_many(b, d, surfaces, scenes, step, whole, opacity, from ? &*from : nullptr)};
   }
   const auto nodes = view3d::share_nodes(*d.scene3);
   if (!nodes.empty() && !view3d::kManyDrawn && d.scene3->lamps.size() > view3d::kMaxLights)

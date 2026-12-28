@@ -87,9 +87,14 @@ bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 
 /// Whether a lamp that casts differs within the shutter: a shadow then goes past though no thing does.
 bool lamps_move(const scene::FrameDescription&);
-/// engine.many_lamps' part of add_shares, and its kind.
+/// The first view of a shutter that a second one has its light from.
+struct TakenFrom {
+  graph::NodeRef surfaces, shares;
+  std::uint32_t step;
+};
+/// engine.many_lamps' part of add_shares and of add_shares_from_first, and its kinds.
 graph::NodeRef add_many(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const CastScenes> scenes, std::uint32_t step,
-                        bool whole, float opacity);
+                        bool whole, float opacity, const TakenFrom* taken = nullptr);
 void register_many(graph::Registry&);
 
 /// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
