@@ -348,7 +348,7 @@ def get_det_text(matrix, determinant=None, background_rect: bool = False, initia
     l_paren, r_paren = MathTex("("), MathTex(")")
     for paren in (l_paren, r_paren):
         paren.scale(initial_scale_factor)
-        paren.stretch_to_fit_height(matrix.height)
+        paren.stretch_to_fit_height(matrix.length_over_dim(1))
     l_paren.next_to(matrix, LEFT, buff=0.1)
     r_paren.next_to(matrix, RIGHT, buff=0.1)
     det = Tex("det")

@@ -47,6 +47,8 @@ from .cuts import is_cutter
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 _FLIPS = [0]  # calls of `flip` under way
+_ON_PAPER = {"width": 0, "height": 1, "depth": 2}
+_IN_SPACE = {"width": 0, "depth": 1, "height": 2}
 
 # Set while a placement follows something at each instant: under `always`, or where what it
 # places against varies (a `.live` view's box, a point that follows a value). There a handle
@@ -459,9 +461,21 @@ class Placement:
     def width(self, value) -> None:
         self.scale_to_fit_width(value)
 
+    _Z_UP = False
+
+    def _stands_in_space(self) -> bool:
+        """A drawing keeps its axes even on a plane in space. A group goes by what it draws now."""
+        h = self.__dict__.get("_real", self)
+        return self._Z_UP or any(m._stands_in_space() for m in members_now(h) if not is_cutter(m))
+
+    def _size_dim(self, name: str) -> int:
+        return (_IN_SPACE if self._stands_in_space() else _ON_PAPER)[name]
+
     @property
     def height(self):
-        return self.length_over_dim(1)
+        """Size along z in space, including a group with any such member. Along y for a drawing, even on a plane
+        in space. Manim always measures y: use `length_over_dim(1)` for that."""
+        return self.length_over_dim(self._size_dim("height"))
 
     @height.setter
     def height(self, value) -> None:
@@ -469,7 +483,9 @@ class Placement:
 
     @property
     def depth(self):
-        return self.length_over_dim(2)
+        """Size along y in space, including a group with any such member. Along z for a drawing, even on a plane
+        in space. Manim always measures z: use `length_over_dim(2)` for that."""
+        return self.length_over_dim(self._size_dim("depth"))
 
     @depth.setter
     def depth(self, value) -> None:
@@ -891,16 +907,16 @@ class Placement:
         return self.rescale_to_fit(width, 0, stretch=True, **kwargs)
 
     def scale_to_fit_height(self, height, **kwargs) -> Placement:
-        return self.rescale_to_fit(height, 1, stretch=False, **kwargs)
+        return self.rescale_to_fit(height, self._size_dim("height"), stretch=False, **kwargs)
 
     def stretch_to_fit_height(self, height, **kwargs) -> Placement:
-        return self.rescale_to_fit(height, 1, stretch=True, **kwargs)
+        return self.rescale_to_fit(height, self._size_dim("height"), stretch=True, **kwargs)
 
     def scale_to_fit_depth(self, depth, **kwargs) -> Placement:
-        return self.rescale_to_fit(depth, 2, stretch=False, **kwargs)
+        return self.rescale_to_fit(depth, self._size_dim("depth"), stretch=False, **kwargs)
 
     def stretch_to_fit_depth(self, depth, **kwargs) -> Placement:
-        return self.rescale_to_fit(depth, 2, stretch=True, **kwargs)
+        return self.rescale_to_fit(depth, self._size_dim("depth"), stretch=True, **kwargs)
 
     def set_coord(self, value, dim: int, direction=C.ORIGIN) -> Placement:
         with _own_reads_against(value if dim != 2 else None):  # a number's box is planar: its depth reads nothing live
@@ -957,7 +973,7 @@ class Placement:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)
-            self.stretch_to_fit_height(mobject.height)
+            self.match_dim_size(mobject, 1, stretch=True)
         else:
             self.rescale_to_fit(mobject.length_over_dim(dim_to_match), dim_to_match, stretch=False)
         self.shift(self._worked_out(mobject.get_center() - self.get_center()))
@@ -1047,10 +1063,10 @@ class Placement:
         return self.match_dim_size(mobject, 0, **kwargs)
 
     def match_height(self, mobject, **kwargs) -> Placement:
-        return self.match_dim_size(mobject, 1, **kwargs)
+        return self.rescale_to_fit(mobject.height, self._size_dim("height"), **kwargs)
 
     def match_depth(self, mobject, **kwargs) -> Placement:
-        return self.match_dim_size(mobject, 2, **kwargs)
+        return self.rescale_to_fit(mobject.depth, self._size_dim("depth"), **kwargs)
 
     def match_coord(self, mobject, dim: int, direction=C.ORIGIN) -> Placement:
         return self.set_coord(mobject.get_coord(dim, direction), dim=dim, direction=direction)

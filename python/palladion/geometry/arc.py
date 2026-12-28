@@ -616,7 +616,7 @@ class Circle(Arc):
 
     def surround(self, mobject, dim_to_match: int = 0, stretch: bool = False, buffer_factor: float = 1.2):
         self.replace(mobject, dim_to_match, stretch)
-        self.width = np.sqrt(mobject.width**2 + mobject.height**2)
+        self.width = np.sqrt(mobject.width**2 + mobject.length_over_dim(1)**2)
         return self.scale(buffer_factor)
 
     def point_at_angle(self, angle: float):
@@ -664,7 +664,7 @@ class LabeledDot(Dot):
         else:
             rendered_label = label
         if radius is None:
-            w, h = rendered_label.width, rendered_label.height
+            w, h = rendered_label.width, rendered_label.length_over_dim(1)
             if varies(w) or varies(h):  # a label whose size varies: its half diagonal as an expression
                 radius = buff + norm([w, h]) / 2
             else:

@@ -571,7 +571,7 @@ class AxesFit(_Fit):
     def __init__(self, says: str, plans: list[Plan], names, area, equal: bool = False):
         self.names = names  # an object or None for each axis
         self.equal = equal
-        self.sizes = [None if n is None else (float(n.width), float(n.height)) for n in names]
+        self.sizes = [None if n is None else (float(n.width), float(n.length_over_dim(1))) for n in names]
         self.crossing = [p.fraction(_crossing(p)) for p in plans]
         super().__init__(says, plans, area)
 

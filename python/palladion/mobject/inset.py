@@ -151,7 +151,7 @@ class View(_Plays):
                 raise ValueError("P.View(): the scene's own picture keeps its proportions: give a height or a width. For a part of it, "
                                  "give the part first: P.View(P.Rectangle(...), width=, height=)")
         elif window is not None:
-            wide, high = map(float, _at_first((window.width, window.height)))
+            wide, high = map(float, _at_first((window.width, window.length_over_dim(1))))
             if not (wide > 0 and high > 0):
                 raise ValueError(f"P.View({window!r}): it has no width or no height: say the view's own, width= and height=, or give a "
                                  "rectangle round it")
@@ -355,7 +355,7 @@ def _flat(of) -> bool:
 def _framed(seeing: Seeing, box) -> tuple:
     """The middle and the height of what the view shows, the whole box of `box` in it."""
     c = box.get_center()
-    high, by_width = box.height, box.width / seeing.ratio
+    high, by_width = box.length_over_dim(1), box.width / seeing.ratio
     if any(map(is_expr, (c[0], c[1], high, by_width))):
         return c[0], c[1], X.maximum(X.maximum(high, by_width), 1e-6)
     return float(c[0]), float(c[1]), max(float(high), float(by_width), 1e-6)
