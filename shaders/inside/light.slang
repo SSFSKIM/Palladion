@@ -28,7 +28,7 @@ struct LightPlace {  // shadows/placed.slang's
 struct LightPlaces { uint3 groups; uint count; uint pad[4]; };  // and then each
 LightPlace* placesOf(LightPlaces* p) { return (LightPlace*)((uint*)p + 8u); }
 struct InsideFrame {
-    AroundLight around;       // as the matte part of a surface has it; overhead.w: whether surfaces send any light on
+    AroundLight around;       // first; as the matte part of a surface has it; overhead.w: whether surfaces send any light on
     float least;              // how far off things take from the fill
     uint has;                 // 1: a sky; 2: a scene to ask rays of
     uint moment;              // the bit by which the scene's structure knows it
@@ -156,7 +156,7 @@ void csFalls(uint3 id : SV_DispatchThreadID) {
     const float3 keeps = open / (1.0 - .9 * saturate(color) * (1.0 - open));
     light += f->around.fill.rgb * keeps;
     if (f->around.overhead.w > 0.0) {
-        const SentSums sums = sentIn(g.sent, &f->around, middle);
+        const SentSums sums = sentIn(g.sent, (AroundLight*)f, middle);
         const float3 even = float3(sums.red.x, sums.green.x, sums.blue.x);
         const float3 along = float3(dot(sums.red.yzw, toward), dot(sums.green.yzw, toward), dot(sums.blue.yzw, toward));
         const float3 whole = max(even + float3(dot(sums.red.yzw, normal), dot(sums.green.yzw, normal), dot(sums.blue.yzw, normal)), 0.0), lifted = keeps / max(open, 1e-4);
