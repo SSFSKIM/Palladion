@@ -148,29 +148,32 @@ void list(uint of, int2 p, uint k, Surface s, bool all, float4 here, float stren
     const uint how = strengthOf(strength, aside);
     ((Atomic<uint>*)(counts + (codes + kStrengths * code + how / 16u)))->add(1u);
     uint* entry = g.points + (g.view->again + kAgainWords * (room * (codes + code) + place));
-    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how);
+    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withOdd(withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how), ((p.x ^ p.y) & 1) != 0);
 }
 
+// From how strong a bend on, in half octaves from 4 codes, a film's points have 16 places where nothing bounds them: 24 codes, of which they leave
+// two thirds of one, as 8 leave of the half. More places than that nobody sees.
+static const float kEnough = 5.17;
 // How many places in all are given to the material `code`: those of its first answers, and what can be had for a part of a millisecond, `origin.y`:
 // so a cheap one keeps all of its edges, and a dear one that is small in the picture.
 float placesGiven(uint code) {
     const uint codes = g.counts & 0xffffu;
     const uint runs = ((uint*)g.view)[g.view->listed - (g.counts >> 16) - codes + code];
-    return float(kRunPoints * runs) + float(g.origin.y);
+    return float(kRunPoints * runs) * ((g.asking & kLooksTwice) != 0u ? 0.5 : 1.0) + float(g.origin.y);  // the second places are half as many
 }
-// From how strong a bend on they have 16 of them each: 0 where there are enough for all.
+// From how strong a bend on they have 16 of them each: kEnough where there are enough for that.
 float strongest(uint code) {
     if ((g.asking & kBounded) == 0u) return 0.0;
     uint* counts = (uint*)g.view + (g.view->againListed + 2u * (g.counts & 0xffffu) + kStrengths * code);
-    const float given = placesGiven(code);
+    const float given = placesGiven(code), enough = kEnough;
     float before = 0.0;
-    [loop] for (uint from = 0u; from < kStrengths + 4u; ++from) {
+    [loop] for (float from = enough; from < float(kStrengths) + 6.0; from += 1.0) {
         float all = 0.0;
-        [loop] for (uint n = 0u; n < kStrengths; ++n) all += float(counts[n]) * float(placesFrom(float(n), float(from)));
-        if (all <= given) return from == 0u ? 0.0 : float(from) - (given - all) / max(before - all, 1.0);
+        [loop] for (uint n = 0u; n < kStrengths; ++n) all += float(counts[n]) * float(min(placesFrom(float(n) + 0.5, from), (g.asking & kFewPlaces) != 0u ? 8u : 16u));
+        if (all <= given) return from == enough ? enough : from - (given - all) / max(before - all, 1.0);
         before = all;
     }
-    return float(kStrengths + 4u);
+    return float(kStrengths) + 6.0;
 }
 groupshared float gFrom;
 static const uint kPickAcross = 1024u;  // materials.cpp's
@@ -193,7 +196,7 @@ void csPick(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     uint* to = g.points + (g.view->again + kAgainWords * (room * code + place));
     // Where there are too few places, one that a line may go by has the first four alone unless they show it, or the line is a strong one: one that is
     // a quarter of a pixel wide meets them or the middle.
-    const bool all_ = (word & kSurelyParts) != 0u || float(strengthIn(word)) / 16.0 >= 2.0 * gFrom;
+    const bool all_ = (word & kSurelyParts) != 0u || float(strengthIn(word)) / 16.0 >= 2.0 * gFrom - kEnough;
     to[0] = from[0], to[1] = withPlaces(all_ ? word : withoutAll(word), most), to[2] = from[2];
     if (place % kAgainRun != 0u) return;
     const Twice twice = g.twice[code];
