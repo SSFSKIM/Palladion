@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from .. import light
 from ..bake import covered
 from ..colour import lab, looked_up, rgb, step, table, tones
 from ..rays import unit
@@ -73,6 +74,25 @@ def _ground(picture: np.ndarray) -> np.ndarray:
     return lab(np.concatenate([picture[:8].reshape(-1, 3), picture[:h, :8].reshape(-1, 3), picture[:h, -8:].reshape(-1, 3)]) / 255)
 
 
+def unlit(picture: np.ndarray | None, own: np.ndarray | None) -> tuple[np.ndarray | None, str]:
+    """A picture of somebody without its light, by the same one that has none (``light.py``), and what was done, in words; as it is where there is none,
+    or one of somebody else."""
+    if picture is None or own is None:
+        return picture, ""
+    from PIL import Image
+
+    if own.shape != picture.shape:
+        own = np.asarray(Image.fromarray(own).resize(picture.shape[1::-1], Image.Resampling.LANCZOS))
+    seen, own, ground = lab(picture / 255), lab(own / 255), np.median(_ground(picture), 0)
+    its = np.linalg.norm(seen - ground, axis=2) > 10
+    if its.sum() < 5000:
+        return picture, "its light and shade stay in it: too little stands out of its ground"
+    if not (alike := light.same(seen, own, its)) >= light.SAME:
+        return picture, light.LEFT.format(alike)
+    new = light.out_of(seen, own, its, np.zeros(its.shape), ground)
+    return np.round(255 * rgb(new)).astype("u1"), light.TAKEN.format(*light.much(seen, new, its))
+
+
 def as_in_picture(s: Surface, v: View, picture: np.ndarray, to: np.ndarray, log=lambda *_: None) -> Surface:
     """The mesh with the colours of the picture, which ``v`` shows as it does. They are moved, not painted over, so what the picture doesn't show goes along."""
     from scipy.ndimage import binary_erosion, map_coordinates
@@ -103,16 +123,18 @@ def as_in_picture(s: Surface, v: View, picture: np.ndarray, to: np.ndarray, log=
 
 class Shown:
     """A picture of a head laid over the mesh that was made from it, by the marks that a detector finds on both: it knows skin, brows, lips and hair
-    better than the mesh's own colours do. Told of places, it says what they wear there and how much that holds. ``frame``: which triangles of the
-    mesh are glasses, for what is seen there is worn by them alone."""
+    better than the mesh's own colours do. Told of places, it says what they wear there and how much that holds. ``own``: that picture without light.
+    ``frame``: which triangles of the mesh are glasses, for what is seen there is worn by them alone."""
 
-    def __init__(self, marks, picture: np.ndarray, seen: np.ndarray, frame: np.ndarray | None = None, size: int = 1536, wider: float = 1.9):
+    def __init__(self, marks, picture: np.ndarray, seen: np.ndarray, own: np.ndarray | None = None, frame: np.ndarray | None = None,
+                 size: int = 1536, wider: float = 1.9):
         from scipy.interpolate import RBFInterpolator
         from scipy.ndimage import distance_transform_edt, gaussian_filter
 
         near = marks.view
         self.looks = gaze.both(picture, seen)
-        self.marks, self.picture, self.v = marks, picture, View(near.surfaces, near.middle, wider * near.size / near.k, size, rays=near.rays)
+        self.marks, self.picture = marks, picture if own is None else own
+        self.v = View(near.surfaces, near.middle, wider * near.size / near.k, size, rays=near.rays)
         n, h, w = 193, *picture.shape[:2]
         a = (marks.pixels[:468] - near.size / 2) * self.v.k / near.k + size / 2
         first = between(a, seen)
@@ -125,8 +147,8 @@ class Shown:
         # What lies behind the head, in the one and in the other, and where the two aren't of one colour at all, holds nowhere.
         y, x = np.mgrid[:size, :size] + .5
         at = self._to(np.stack([x, y], -1) / size)
-        there, mine = lab(looked_up(picture, at / (w, h)) / 255), lab(self.v.picture(0).reshape(size, size, 3) / 255)
-        rim = _ground(picture)
+        there, mine = lab(looked_up(self.picture, at / (w, h)) / 255), lab(self.v.picture(0).reshape(size, size, 3) / 255)
+        rim = _ground(self.picture)
         on = self.v.face.reshape(size, size) >= 0
         soft = lambda v: gaussian_filter(np.where(on[..., None], v, 0), (size / 120,) * 2 + (0,)) / np.maximum(gaussian_filter(on * 1.0, size / 120), .05)[..., None]  # noqa: E731
         alike = 1 - step(np.linalg.norm((soft(there) - soft(mine)) * (.6, 1, 1), axis=2), 16, 32)

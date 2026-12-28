@@ -132,3 +132,36 @@ def test_a_layer_moved_by_its_own_middle_stays_so_when_a_part_goes_by_something_
         if abs((a.min() + a.max()) / 2 - 2) > 2e-5:
             wrong.append((move, "goes by the dot"))
     assert not wrong
+
+
+BOTH = {"set_x": lambda x, v: x.set_x(v), "move_to": lambda x, v: x.move_to((v, -v, 0)), "shift": lambda x, v: x.shift((v, 0, 0)),
+        "rotate": lambda x, v: x.rotate(v), "scale": lambda x, v: x.scale(1 + v)}
+
+
+@pytest.mark.parametrize("between", (False, True))
+def test_a_word_on_the_layer_and_then_one_on_a_part_of_it(pld_ir, tmp_path, between) -> None:
+    """Said of what follows a value, in the order said, after a play: beside each its like, placed by the same words with a number."""
+    s, v, its = P.Scene(fps=10), P.ValueTracker(.2), []
+    s.add(v)
+    for one in BOTH:
+        for two in BOTH:
+            key = f"{one}, {two}"
+            pair = [(a := corner(key=key + k), P.Layer(a, P.Square(.3).shift(P.UL))) for k in ("", ", like")]
+            s.add(pair[0][1])
+            its.append((key, one, two, *pair))
+    s.wait(.1)
+    for _, one, _, (_, L), _ in its:
+        BOTH[one](L.always, v.get_value())
+    if between:
+        s.wait(.1)
+    for _, _, two, (a, _), _ in its:
+        BOTH[two](a.always, v.get_value())
+    s.play(v.animate.set_value(1.), run_time=.3)
+    for _, one, two, _, (a, L) in its:
+        BOTH[one](L, 1.)
+        BOTH[two](a, 1.)
+        s.add(L)
+    s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    f = len(ev.frames) - 1
+    assert not [key for key, *_ in its if np.abs(seen(ev, key, f) - seen(ev, key + ", like", f)).max() > 2e-5]

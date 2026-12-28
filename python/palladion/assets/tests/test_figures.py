@@ -187,6 +187,44 @@ def test_nothing_of_one_that_flies_goes_through_the_ground(scene, body):  # noqa
     assert tops["over something"] == pytest.approx(1.6, abs=.01) and tops["over a hill"] > 1.3
 
 
+@pytest.mark.parametrize("body", ["bird", "songbird", "four-legged"])
+def test_a_creature_that_never_lands_banks_and_glides(scene, body):  # noqa: F811
+    it = P.Figure(scene.creature("it", "an animal", body=body, wings=2, lands=False, width=1))
+    assert not it.plain.legs and "sits" not in it.plain.card.own
+    assert np.ptp(it.plain.points[:, 0]) == pytest.approx(1, abs=.02)
+    open_ = it.plain.state({}).matrix("left wing 5")
+    assert np.allclose(open_, it.plain.state({"wings open": 1}).matrix("left wing 5"))
+    assert not np.allclose(open_, it.plain.state({"wings open": 0}).matrix("left wing 5"))
+    way = P.Walk(it.copy(), to=(2, -3, .8), through=[(0, -1, .4)])._way
+    assert way.far[0][2] == pytest.approx(.8) and way.rows["hips", "tilt"].min() < -.1
+    assert np.ptp(way.rows["word", "flaps"]) > 1 and np.ptp(way.rows["word", "wings bent"]) > .3
+    # An airborne body leans into the bend over several frames, even where the turn itself is brief.
+    bank = way.rows["hips", "tilt"]
+    assert np.abs(np.diff(np.interp(np.arange(0, way.seconds, 1 / 24), way.times, bank))).max() < .25
+    glide = P.Walk(it.copy(), by=2, much=0, lands=False)._way
+    assert ("word", "flaps") not in glide.rows and glide.rows["word", "in flight"].max() > .9
+    for how in (dict(lands=True), dict(flies=False)):
+        with pytest.raises(ValueError, match="cannot land"):
+            P.Walk(it.copy(), by=2, **how)
+    scene.add(it)
+    scene.play(P.Walk(it, by=2), P.Act(it, {.5: {"gaze": (1, -2, 1), "wings open": 1}}))
+
+
+def test_a_bound_flyer_can_change_size_but_not_land_on_the_old_mesh(home, scene):  # noqa: F811
+    body = "bird with wings"
+    first = asked(scene, body, lands=False)
+    again = settled(home, scene, body)
+    with pytest.warns(UserWarning, match="STALE_CONDITIONING"):
+        bigger = asked(again, body, lands=False, height=1.9)
+    flight = P.Figure(bigger).plain.card.data["goes"]
+    assert flight["flies"] is True and flight["pace"] == pytest.approx(math.sqrt(2) * standin_figures.card(first.form)["goes"]["pace"], abs=.01)
+    next_scene = P.Scene()
+    next_scene.lock_dir = home / "ward.lock"
+    with pytest.warns(UserWarning, match="cannot land"):
+        now = asked(next_scene, body)
+    assert "cannot land" in str(now)
+
+
 def test_it_walks_through_a_scene(scene):  # noqa: F811
     heron = P.Figure(asked(scene, "bird"))
     scene.add(heron)
@@ -275,10 +313,14 @@ def test_a_creature_without_ears_plays_on_and_says_so_where_a_script_moves_them(
     asked(scene, "four-legged")
     it = asked(settled(home, scene, "four-legged", lacks=("left ear", "right ear")), "four-legged")
     fox = P.Figure(it)
-    assert "wag" in fox.words() and "ears" not in fox.words() and "ears back" in P.Figure(scene._declared[-1]).words()
+    said = [{w for line in f.words().splitlines() for w in line.partition(": ")[2].split(", ")} for f in (fox, P.Figure(scene._declared[-1]))]
+    assert "wag" in said[0] and "ears back" in said[1] and not any("ears" in w.split() for w in said[0])
     with pytest.warns(UserWarning, match="hasn't what 'ears back' moves") as told:
         fox.plain.state({"ears back": 1})
     assert [w.filename for w in told] == [__file__]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fox.plain.state({"tears": 1})  # it can cry, though nothing of its face moves
 
 
 def test_what_is_told_of_ears_and_a_tail_that_it_hasnt_is_passed_over(home, scene):  # noqa: F811
@@ -351,11 +393,11 @@ def test_a_place_that_the_author_named_is_the_figures_own(scene):  # noqa: F811
     nurse["badge"].add(P.Sphere(radius=.02))
 
 
-@pytest.mark.parametrize("body", ["person", "four-legged", "bird with wings"])
-def test_whoever_is_to_be_approved_has_a_page(scene, tmp_path, body):  # noqa: F811
+@pytest.mark.parametrize("body, lands", [("person", None), ("four-legged", None), ("bird with wings", True), ("bird with wings", False)])
+def test_whoever_is_to_be_approved_has_a_page(scene, tmp_path, body, lands):  # noqa: F811
     from palladion.assets import sheet
 
-    form = asked(scene, body).form
+    form = asked(scene, body, lands=lands).form
     b, kind = standin_figures.standing(form), form["card"]
     at = tmp_path / "candidate"
     at.mkdir()

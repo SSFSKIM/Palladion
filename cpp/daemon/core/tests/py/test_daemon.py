@@ -1548,18 +1548,19 @@ def test_a_job_that_loses_a_second_daemon_is_not_run_a_third_time(rt):
     t = threading.Thread(daemon=True, target=run)
     t.start()
     victims = []
-    for _ in range(2):
+    for end in ("[gpu][metal] the machine is short of memory: x\n[gpu][metal] watchdog: y", "[gpu] device lost: vulkan x (y/-4)"):
         wait_for(marker.exists, "the job to start")
         marker.unlink()
         victims.append(c.pid)
         with open(c._log_path(), "a") as log:
-            log.write("palladiond: drawing with the package's shaders Grade, Paper\n[gpu] device lost: vulkan x (y/-4)\n")
+            log.write(f"palladiond: drawing with the package's shaders Grade, Paper\n{end}\n")
         os.kill(victims[-1], signal.SIGKILL)
         wait_for(lambda: c.pid != victims[-1] or not t.is_alive(), "the client to see the daemon gone")
     t.join(WAIT)
     assert out, "the second death was replayed"
     gone = "; it lost the GPU while it drew with the shaders Grade, Paper ([gpu] device lost: vulkan x (y/-4))"
-    assert gone in str(out[0]) and any(e.endswith(gone) for e in c.events), (out, c.events)
+    still = "; its work on the GPU stood still while it drew with the shaders Grade, Paper ([gpu][metal] the machine is short of memory: x [gpu][metal] watchdog: y)"
+    assert gone in str(out[0]) and any(e.endswith(still) for e in c.events), (out, c.events)
     assert f"palladiond pid {victims[1]} went away while running job test.hold" in str(out[0])
     assert f"palladiond pid {victims[0]} went away running" in str(out[0])
     assert not marker.exists()  # not run a third time
