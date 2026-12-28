@@ -1,0 +1,78 @@
+0, A, 2, Clear lifelike face, clean fittings; B tilts, back lifted, ragged metal
+1, B, 1, Richer fur colour and texture up close; A looks carved
+2, B, 1, More lifelike face, richer copper and cloth; A pale and staring
+3, A, 3, B's whiskers are thick grey worms covering the face
+4, A, 1, Natural uneven flesh and tip; B has doubled seeds, purple blotches
+5, A, 2, Believable face behind glass; B has clay moustache, faceted metal
+6, B, 1, Rind and torn flesh more real, despite patchy bean highlights
+7, A, 2, Well-formed head and fur; B crusty with broken, patchy ears
+8, B, 2, Even fur and good face; A's chest is a cut slab
+9, A, 1, Richer shell colour and wear; B looks like smooth moulded plastic
+10, B, 2, Clean, well-carved face; A has pimple-like lumps and blotchy stone
+11, A, 2, Stands properly, crisp carving; B tips over, face skewed
+12, B, 3, Real, clear face; A's eyes are missing, face smeared
+13, B, 2, Clear and complete; A tilts forward, dark face, tangled fittings
+14, B, 2, Natural skin and eyes; A's face looks like a painted figurine
+15, A, 1, Clean form and seeds; B lacquered with jagged glare and spikes
+16, A, 3, Proper face; B's eyes missing and hair like a cap
+17, A, 1, Convincing rind and flesh; B's beans have pasted white patches
+18, B, 2, One clean opening; A has rind-coloured cut edge, second opening behind
+19, B, 2, Correct cut flesh; A has orange inner edge, opened twice
+20, A, 3, Fine face and fur; B lumpy, crusted head and broken ears
+21, B, 2, Clean pale cut wall and whole back; A opened both sides
+22, A, 2, Natural face with depth behind glass; B pasty and flatly lit
+23, B, 1, Fresh skin and neat seeds; A's pits are warped and empty
+24, B, 1, Natural matte shell and joints; A's rear shell looks metallic
+25, A, 1, Better carved face, though tilted; B lumpy and blotchy
+26, B, 1, Varied, weathered shell and living eye; A too smooth
+27, A, 1, Clean beans and flesh; B's beans have jagged white patches
+28, B, 3, Believable face; A has red skin and black smeared eyes
+29, A, 1, Correct smooth dome; B's shell dented around a mammal-like eye
+30, A, 2, Shadowed face truly sits inside helmet; B's face flat, bright
+31, A, 1, Better shell shape and colour; B dented with a staring eye
+32, A, 1, Natural flesh variation; B looks like moulded plastic
+33, A, 3, B's face is hidden by thick worm-like whiskers
+34, B, 2, Real worn-shell surface and joints; A smooth like plastic
+35, B, 2, Clear eyes and natural skin; A's eyes pale and blurred
+36, A, 1, Stands upright, even stone; B tips without support
+37, B, 2, Has eyes at least; A's eyes are blank smears
+38, B, 2, Real skin sheen, leaves and seeds; A plastic
+39, B, 1, Clean and even; A has doubled seeds and purple blotches
+40, B, 1, Upright and readable; A tilts, murky face, ragged edges
+41, B, 2, Real flesh and rind; A's inner edge orange, opened twice
+42, B, 1, Cleaner stone and face; A covered in raised lumps
+43, B, 2, Sharp eyes and features; A's eyes blurred, patch garbled
+44, A, 1, Finer face and hair carving; B heavier, frowning
+45, A, 2, Upright, clean carving; B tips over with distorted jaw
+46, B, 2, Face readable; A's whiskers are thick grey worms
+47, A, 2, Natural skin and seeds; B has doubled seeds, purple mottling
+48, A, 1, Subtle worn shell; B over-glossy with fat red legs
+49, A, 2, Looks like a real specimen; B glossy and varnished
+50, A, 3, Lifelike face, smooth copper; B clay moustache, red face, facets
+51, A, 1, Natural flesh; B's jagged lacquer glare and stray spikes
+52, A, 1, Organic rind and flesh; B smooth like painted clay
+53, B, 1, Correct even dome and wear; A dented round the eye
+54, A, 2, Natural face, clean fittings; B clay moustache and faceted copper
+55, A, 2, Whole, good face and whiskers; B's chest cut like clay
+56, B, 2, Natural skin and leaves; A lacquered, with oversized yellow leaf base
+57, B, 1, Finer, more natural face; A's fur is thick petal-like flakes
+58, B, 3, Good face; A red-skinned with smeared black eyes
+59, A, 2, Clear face, clean metal; B tilts, back lifted, tangled fittings
+60, A, 1, Finer face and hair; B has black mouth line, heavy nose
+61, B, 1, Warmer colour, natural face; A's fur flakes too coarse
+62, B, 1, Natural rind and translucent beans; A overly red, blocky beans
+63, A, 3, Real face and suit; B red skin, broken eyes
+64, A, 3, Well-formed head and fur; B crusted, folded brow, broken ears
+65, A, 2, Natural shell and joints; B dented with odd staring eye
+66, B, 1, Cleaner mouth and hair; A has black mouth line
+67, A, 3, Proper face; B has no eyes and cap-like hair
+68, A, 1, Even warm fur and proportions; B greyer with bald shoulder band
+69, A, 1, Softer natural sheen; B lacquered with jagged glare
+70, A, 1, Cleaner beans and cut; B over-red with blocky, muddled beans
+71, B, 2, Crisp clean carving; A lumpy with blotchy stone
+
+Astronaut: the face decides; faults are missing or smeared eyes, red skin, cap-like hair and garbled patches.
+Bear and rabbit: fur is always sculpted flakes, never hair; worst are worm whiskers, slab chest, crusted head.
+Diver: faces too bright or clay-like, faceted copper, tangled fittings, one version tilting off the table.
+Cacao and strawberry: blocky or patch-lit beans, a second opening behind, doubled seeds, plastic or lacquered skin.
+Bust and crab: raised lumps, black mouth line and tilting in busts; metallic gloss or dented shell in crabs.

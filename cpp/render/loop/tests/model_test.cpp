@@ -1801,6 +1801,32 @@ TEST(NamedCase, AheadOfVerdict) {
   }
 }
 
+// size-behind-size: a frame finds one size too small, and drawn again the next, for longer than the retries it is allowed
+// for a size it had asked for: each brings it nearer its end, and it is delivered. /one-size: the same frame asks for one
+// size every time, and its job ends by its retry limit.
+WorldConfig sizeBehindSize(bool each) {
+  WorldConfig w = world(each ? "size-behind-size" : "size-behind-size/one-size", 8);
+  JobPlan j = job(1, 2);
+  UnitPlan& u = j.positions[0].frame;
+  u.overflow = true, u.demand = 2, u.further = 3, u.anew = each;
+  w.jobs.push_back(j);
+  w.core.retryLimit = 2;
+  w.retriesInVain = !each;
+  return w;
+}
+TEST(NamedCase, SizeBehindSize) {
+  for (const bool each : {true, false}) {
+    const WorldConfig w = sizeBehindSize(each);
+    SCOPED_TRACE(w.name);
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{each ? "none;" : "retry-limit;"});
+  }
+}
+TEST(Mutant, RetryForNewSizeCounted) { expectRed(sizeBehindSize(true), Mutation::RetryForNewSizeCounted, "progress"); }
+TEST(Mutant, RetryNeverCounted) { expectRed(sizeBehindSize(false), Mutation::RetryNeverCounted, "progress"); }
+
 // producer-rejected-alone: a frame's product overflows and is rejected. The retry answers it, and is not judged by the
 // submission its own rejection ended: the frame is drawn twice, never a third time.
 WorldConfig producerRejectedAlone() {

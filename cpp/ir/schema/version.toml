@@ -132,5 +132,7 @@
 # 87: a sound as a stretch of the timeline: SoundClip.until (SoundEnd), loops, overlap, fade_in, fade_out and gain_of, whose
 #     values the build bakes: Baked.sound_gains (SoundGain).
 #     And what makes way for speech: SoundClip.under_speech, speech.
+#     And a window far away: Light.width and Light.height of a Directional, in radians.
+#     And clear solids: Surface.clear (ClearBody).
 version = 87
-fingerprint = "fc1990984dc58b793520342df0634b6c0fc08af7f42994fa3ce55ddb95f15209"
+fingerprint = "18412931871b641845f5b68bb37cbee917169247402b5904944fba36b4447ee5"

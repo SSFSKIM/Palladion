@@ -877,6 +877,33 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
         place = std::int32_t(o.layer_owned.size()), o.layer_owned.push_back(e.order[s].node);
     detail::check_place(o.layer_place, o.layer_owned.size());
   }
+  o.light_place.assign(count, -1);  // Worker::lights asks for them of a scene without any light too
+  if (!o.lights.empty() || e.sent) {
+    std::vector<char> shines(count, 0);
+    for (std::size_t k = 0; e.sent && k < e.sent->lights.size(); ++k)
+      if (e.sent->lights[k].of == eval::SentLight::Of::Shine) shines[e.sent->lights[k].node] = 1;
+    using Kind = detail::EvalStep::Kind;
+    const auto asked = [&](const detail::EvalStep& s) {
+      if (e.nodes[s.node].kind == schema::NodeKind::Light) return s.kind == Kind::Property || s.kind == Kind::Transform || s.kind == Kind::Paint;
+      return shines[s.node] && (s.kind == Kind::Paint || (s.kind == Kind::Property && s.property == schema::PropertyId::Emission));
+    };
+    std::vector<std::uint32_t> steps;
+    if (!e.clip_graph)  // nothing waits for anything
+      for (std::uint32_t k = 0; k < e.order.size(); ++k) {
+        if (asked(e.order[k])) steps.push_back(k);
+      }
+    else {
+      for (std::uint32_t s = 0; s < e.order_of.size(); ++s)
+        if (e.order_of[s] >= 0 && asked(e.order[std::size_t(e.order_of[s])])) steps.push_back(s);
+      steps = e.steps_of(std::move(steps));
+    }
+    o.light_steps = o.varies->part_of(std::move(steps));
+    o.varies->part_steps(o.light_steps, steps);
+    for (const std::uint32_t s : steps)
+      if (std::int32_t& place = o.light_place[e.order[s].node]; place < 0)
+        place = std::int32_t(o.light_owned.size()), o.light_owned.push_back(e.order[s].node);
+    detail::check_place(o.light_place, o.light_owned.size());
+  }
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
   o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);
@@ -1012,7 +1039,7 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
   if (from == to) return true;  // one instant: nothing can change inside it
   if (a != b && impl_->e->grain) return false;  // each frame's is its own
   detail::Varies::Scratch scratch = impl_->varies->scratch();
-  return impl_->varies->holds(a, b, detail::Span{from, to}, scratch);
+  return impl_->varies->holds(a, b, detail::Span{from, to}, scratch) && impl_->varies->sent_alike(a, b, shutter);
 }
 
 // Two neighbours are one run when they need the same steps and none of those changes from the opening of the one to
