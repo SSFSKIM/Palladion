@@ -61,7 +61,7 @@ struct InstrumentCounters {
 InstrumentCounters inst;
 thread_local bool tlInRecord = false;
 thread_local bool tlReclaimThread = false;  // a device's own reclaim thread (DeviceImpl::reclaimLoop)
-void countBackendAlloc(MemKind k) { inst.backendAllocs[size_t(k)].fetch_add(1, std::memory_order_relaxed); }
+void countBackendAlloc(MemKind k, uint64_t bytes = 0) { if (std::FILE* f = detail::plog::file(); f && k != MemKind::Product) std::fprintf(f, "A,%d,%llu,%llu,%llu\n", int(k), (unsigned long long)detail::plog::frames.load(), (unsigned long long)detail::plog::now(), (unsigned long long)bytes); inst.backendAllocs[size_t(k)].fetch_add(1, std::memory_order_relaxed); }
 void countBackendFree(MemKind k) {
     inst.backendFrees[size_t(k)].fetch_add(1, std::memory_order_relaxed);
     if (!tlReclaimThread) inst.backendFreesOffReclaimThread.fetch_add(1, std::memory_order_relaxed);
@@ -2650,7 +2650,7 @@ public:
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) {
         if (!backend_->allocate(k, bytes, out)) return notePressure(), false;
         out.kind = k;
-        countBackendAlloc(k);
+        countBackendAlloc(k, bytes);
         return true;
     }
     // An owner's object's memory, made with no lock of the layer's held (the threading model: a creating driver call
@@ -2661,7 +2661,7 @@ public:
         parkAt(ParkPoint::Create);  // testing: a reservation held while its memory is made
         const bool ok = kind != SlotKind::Texture ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
         parkAt(ParkPoint::Driven);  // testing: made by the driver, not yet counted
-        if (ok) out.kind = k, countBackendAlloc(k);
+        if (ok) out.kind = k, countBackendAlloc(k, bytes);
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         return ok;
     }
@@ -7090,7 +7090,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);  // a throw: the call's exit gives the reservation back
-    if (ok) countBackendAlloc(g.kind);
+    if (ok) countBackendAlloc(g.kind, g.size);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     {
         DeviceLock l(m_);
@@ -7265,6 +7265,7 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         // A first ask answered 0 is released in this step on this thread (at once, or, on Metal, at the step's
         // residency commit below); one asked again only if the backend released it in this call.
         if (!s) {
+            if (std::FILE* f = plog::file(); f && kind != MemKind::Product) std::fprintf(f, "B,%d,%llu,%llu,%llu\n", int(kind), (unsigned long long)plog::frames.load(), (unsigned long long)plog::now(), (unsigned long long)rs[i].alloc.bytes);
             countBackendFree(kind);  // the answer that ends it: once for an allocation, however often it was asked
             r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
         }
