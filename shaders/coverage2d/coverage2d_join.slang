@@ -28,6 +28,7 @@ groupshared uint sWhat[kMostJoined], sRef[kMostJoined];
 groupshared uint4 sImage[kMostJoined];  // low0, low1, until | first << 8 | rows << 16
 groupshared uint2 sSets[kSets * kPoints];
 groupshared uint4 sProgram[2u * kOps];
+groupshared uint sBent[kSets];  // of the sets, whether 25 points say too little
 groupshared uint sNot, sMade, sSlot, sRough;  // whether the tile stays as it is; ops | sets << 16; which sets are of pixels | the first << 10
 
 struct Joined {
@@ -228,6 +229,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint images = 0u, rounds = sNot == 0u ? 1u : 0u;
     if (lane == 0u) sMade = 0u;
+    if (lane < kSets) sBent[lane] = 0u;
     // `go` stands here once too.
     [loop] for (uint round = 0u; round < rounds; ++round) {
         if (round != 0u || lane < kPoints) {
@@ -247,15 +249,17 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint l = i / 20u, m = i - 20u * l, line = (m >> 1) % 5u, begin = m & 1u, along = m < 10u ? 1u : 5u;
             const uint at = kPoints * l + line * (6u - along) + begin * along;
             const float4 d = (unpacked16(sSets[at]) - unpacked16(sSets[at + 3u * along])) - 3.0f * (unpacked16(sSets[at + along]) - unpacked16(sSets[at + 2u * along]));
-            if (any(abs(d) > kJoinedOff * 65535.0f)) InterlockedOr(sRough, 1u << l);
+            if (any(abs(d) > kJoinedOff * 65535.0f)) sBent[l] = 1u;
         }
         GroupMemoryBarrierWithGroupSync();
-        if (round == 0u && lane == 0u && sRough != 0u && sNot == 0u) {
-            const uint n = countbits(sRough);
-            uint at;
-            InterlockedAdd(joinedAt(J_ROUGH)[0], n, at);
+        if (round == 0u && lane == 0u && sNot == 0u) {
+            uint rough = sRough;
+            [ForceUnroll] for (uint l = 0u; l < kSets; ++l) rough |= sBent[l] << l;
+            const uint n = countbits(rough);
+            uint at = 0u;
+            if (n != 0u) InterlockedAdd(joinedAt(J_ROUGH)[0], n, at);
             if (at + n > J_MOST_ROUGH(g.begin)) sNot = 1u;
-            else sRough |= at << kSets;
+            sRough = rough | at << kSets;
         }
         GroupMemoryBarrierWithGroupSync();
         if (sNot == 0u && sRough != 0u) rounds = 9u;
