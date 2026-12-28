@@ -838,8 +838,16 @@ struct Impl {
 // Of one shader, of whose `told` that is: one look is enough for what draws no line of its own.
 /// Marks of one light each (kStatesPlace) are wider than a pixel, or are so many that no line of theirs stands alone: in a film the second place
 /// changed nothing that is seen of three scenes painted with them, and took 1.7 to 4 ms of each frame.
-U asking_of(const Impl& im, U told) {
-  if (im.asking == kLooksTwice && told & eval::kStatesPlace) return kFewPlaces;
+/// `each_ps`: what the shader says that a point of it costs. In a film one that is dearer than kDearPs goes without the second place and
+/// with fewer of the others, since rock and foam bend at every pixel and took five times their first answers; and one past kDearestPs, an
+/// open sea, is asked once, as kOnce says. It hangs on the shader alone, so that no frame looks unlike the one before it.
+constexpr Bytes kDearPs = 200, kDearestPs = 3000;
+constexpr U kOnce = ~0u;
+U asking_of(const Impl& im, U told, Bytes each_ps) {
+  if ((im.asking & kLooksAll) == 0) {
+    if (each_ps > kDearestPs) return kOnce;
+    if (told & eval::kStatesPlace || each_ps > kDearPs) return kFewPlaces;
+  }
   return im.asking & (told & eval::kDrawsByPlace ? ~0u : ~(kLooksTwice | kLooksAll));
 }
 // The words of where the view's hits were moved to (moved_place.slang), or 0: what is seen through keeps its triangles' places, and
@@ -1107,13 +1115,14 @@ void record(RecordContext& c, const Impl& im) {
       if (place < 0 || im.pipeline[std::size_t(place)] < 0) throw std::logic_error("the shader \"" + shader.name + "\" is not among those its registry was made for");
       const Bytes record = slab * sizeof(Slab);
       const Bytes runs = repeats ? work + l.again_runs + (l.twice[code].runs + ((slab - l.twice[code].slabs) << l.twice[code].shift)) * sizeof(Run) : work + l.runs + (of.runs + ((slab - of.slabs) << of.shift)) * sizeof(Run);
-      const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count ? 0 : address_of(SlotRef::own(Asked));
+      const U asking = asking_of(im, of.reads, point_ps(d, code, gpu::DeviceClass::VulkanCore));
+      const Bytes asked = repeats || l.twice.empty() || !l.twice[code].count || asking == kOnce ? 0 : address_of(SlotRef::own(Asked));  // 0: nobody reads what it answers, nor asks it again
       gpu::Pipeline* const pipeline = c.pipelines[std::size_t(im.pipeline[std::size_t(place)])];
       if (of.reads & kPainted) {
-        const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width | c.height << 16, asking_of(im, of.reads), first};
+        const ShadePush push{work + l.points, runs, work + l.looks, reported() + l.view, target, slabs + record, asked, c.width | c.height << 16, asking, first};
         e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[2][0], record);
       } else {
-        found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.asking = asking_of(im, of.reads);
+        found.runs = runs, found.slab = slabs + record, found.asked = asked, found.size = c.width | c.height << 16, found.asking = asking;
         e->dispatchIndirect(pipeline, &found, sizeof found, c.uses[2][0], record);
       }
     }
