@@ -144,7 +144,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 - **Purpose:** one production definition that everything else is compared with.
 - **Acceptance:** the oracle builds in the production tree with no dependency on `spikes/` or `cpp/rhi`. At the prototype's inputs it reproduces the prototype's recorded frame hashes before the changes above are applied. It then emits record version 2 and `Y5`, and carries it through the pinned transfer and #625's encode arithmetic on the CPU (taken from its frozen head; O checks it against the landed chain). A tile reached by more than 512 draws renders correctly. A pixel touched by one draw that fails the area test still takes samples after the change to `Y5`. Two tiles with equal records and different masks get different keys. The `FD15` fixtures, the seam fixture, deep zoom, tiny floats and the key's altered-frame tests run in the gate, and each is shown to fail when the rule it covers is broken.
 - **Edges:** blocked-by: — ; blocks: P, G, R.
-- **Contracts:** X1, X2. **Required:** yes. **Status:** in-flight.
+- **Contracts:** X1, X2. **Required:** yes. **Status:** landed.
 
 ### P: the CPU executor — direct
 
@@ -152,7 +152,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 - **Acceptance:** equals the oracle on every frame of the corpus, at one thread and many, on ARM and x86. It also finishes a frame to `Y5` without the GPU, as the last member that always fits. It reads `N1`'s frame description, not a display list. Cost per core and at full width is reported against the prototype on all three workloads, with the small-shapes gap on ARM worked on and explained. The longest uninterrupted stretch of a heavy frame's coverage build is measured, because an edit waits behind it in the worker pool, and is cut if it could be felt.
 - **Stroke outlines** follow as a second change after the executor. They sit in one bounded store that all workers share, named by content alone (path, style, width, tolerance, linear part, closed subpaths) and never by worker or frame, and lookups take no lock. A kept outline equals a fresh one byte for byte, the largest pixel difference from today's renderer is reported over the 18 example scenes and the four videos, and the time saved is shown on `illustration`. G.2 takes the same outlines, each as a path of its own, so they can stay in GPU memory while a frame sends only a map per draw.
 - **Edges:** blocked-by: F; blocks: G.1.
-- **Contracts:** X1, X2. **Required:** yes. **Status:** in-flight.
+- **Contracts:** X1, X2. **Required:** yes. **Status:** landed.
 
 ### G: the GPU executor and the node — direct
 
@@ -166,21 +166,21 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 - **Purpose:** draw a 2D frame straight into what the encoder or file takes.
 - **Acceptance:** Parent-Level Acceptance 3, and the poison check in 4, for RGBA8 and both NV12 layouts through their real sinks, with and without ids, odd sizes included. Controls cover an overlay that is saved, one that is read from the store, and one with a second reader. Three more gates close separately: *O.steps*, multi-step frames, once request B exists; *O.nvenc*, the pitched layout, once `N4`'s fourth milestone defines it; *O.kernel*, a pointwise package kernel inside the fused output giving the same bytes as its separate form on both backends, once `N6` has a loadable test kernel. S needs O.nvenc and O.kernel.
 - **Edges:** blocked-by: G.1; external: requests A and F, #625 on main, `N4`'s fourth milestone (O.nvenc), `N6`'s test kernel (O.kernel). Blocks: S.
-- **Contracts:** X3. **Required:** yes; O.steps is conditional on request B. **Status:** not-dispatched.
+- **Contracts:** X3. **Required:** yes; O.steps is conditional on request B. **Status:** in-flight.
 
 ### R: reuse across frames — direct
 
 - **Purpose:** an edit costs what it changed.
 - **Acceptance:** Parent-Level Acceptance 2 with reuse on, off and evicted by force, each arm showing nonzero hits where it claims them. Inserted, removed, reordered, faded-to-zero and newly opaque draws are covered by altered-frame tests that fail when the guard is bypassed. The early skip on the CPU is a conditional gate, decided by one paired run on the Mac.
 - **Edges:** blocked-by: G.1 for the Mac's half, which keeps records in host memory; G.2 and request D for the GPU half. Blocks: S.
-- **Contracts:** X1, X2. **Required:** yes; the early skip is conditional. **Status:** not-dispatched.
+- **Contracts:** X1, X2. **Required:** yes; the early skip is conditional. **Status:** in-flight.
 
 ### S: the switch and the rows — direct
 
 - **Purpose:** make the new function the default on the new path, with evidence.
 - **Acceptance:** Parent-Level Acceptance 1 and 4 to 6, through the frame loop with real sinks.
 - **Edges:** blocked-by: G, O, R; external: `N4` closed. Blocks: `N7`, and `C2`'s compositor.
-- **Contracts:** X3. **Required:** yes. **Status:** not-dispatched.
+- **Contracts:** X3. **Required:** yes. **Status:** in-flight.
 
 ## Cross-Child Contracts
 
@@ -211,18 +211,32 @@ One architectural read of this document. Each child's PR gets `doperpowers:revie
 - **Deferred:** colour per 3D sample, as a separate selectable experiment, if a real frame shows a visible error at a moving 3D edge; growing strokes by range; matching tiles across positions, for pans; float-filtered exact edge tests on Metal; a paged GPU route for very deep tiles.
 - **Out of scope:** the compositor itself, gradients, images and filters (`C2`); encoder sessions (`C7`); the scope of the inside-pixel correlation (section 9 item 6a, the owner's, before Phase 2).
 
+## Next Steps, Not Started
+
+Written on 2026-12-28, when the owner paused new work for a review of the roadmap. Nothing here is begun; each item names what is known and the first step.
+
+- **Reuse between frames on the GPU (R's second half).** First ask which films would gain: a moving camera, or grain drawn anew in every frame, leaves nothing to copy.
+  - *Known:* the shares of repeated work under Ordering above. On the CPU today, reuse makes the coverage of single frames about 5 times cheaper on `linearity`, 16 on `projectile` and 13 on `recap`, and saves nothing on `illustration`.
+  - *Known of `orbits`,* a film with kept layers, on an L4: two of its three overlay steps are laid out anew on the processor in every frame, 1.06 ms a frame at 1080p and 2.77 at 4K, of 4.5 and 6.4 ms for putting the whole frame together. The work is in `FrameData::lay_out`; `fits` of the front passes is only the first to ask for it. Whether it holds the film's rate was not known when this was written.
+  - *First step:* time these five films with kept layers on, the overlay's passes on the GPU and the layout on the processor side by side. Build only for the part that a film waits for.
+- **Opaque tiles in steps of solid colours only.** A tile whose pixels are all opaque is stored at 8 bytes a pixel, else at 16. A step without paints or groups never names one, so all its tiles with edges take 16 (`opaqueTile` in `coverage2d_fine_common.slang` and `coverage2d_compose.slang`, `C_UNNAMED` in `src/bin.cpp`).
+  - *Known:* `raindrop` stores about 61 MB a new 4K frame, all of it at 16 bytes, so at most about 30 MB less would be written and as much less read back.
+  - *First step:* child O's trial (`trial/n5-output-tiles`) times what storing and reading back cost there; go on only if half of that is worth having. It follows `c2/levels-54`, and both executors change together, because the record is one.
+- **A very deep tile on Metal, cut along its depth.** Needed only if the timing of real deep tiles on a Mac comes near the ceiling for one dispatch.
+  - *Form agreed with N3:* a pass of its own whose axis is the depth. Its state is 36 bytes a simple and 164 a complex pixel for each open level, and 8 more; a read-and-write slot for that state orders the chunks. N3 adds units at which a chunk must end.
+
 ## Tracking Map
 
 > **Approved baseline commit:** `79a1afc04`
 
-| Child | Grain | Base SHA | Artifact / PR | Status | Notes |
+| Child | Grain | Base SHA | Artifact / PR | Status | What is on `main`, and what is left (2026-12-28) |
 |---|---|---|---|---|---|
-| F | direct | `79a1afc04` | branch `c12/n5-function`, #642 | landed | render-research; on main at `9afe4b0ee` |
-| P | direct | `79a1afc04` | branch `c12/n5-cpu`, #645 | in-flight | light-transport, dispatched 2026-12-22 |
-| G | direct | `373deabaa` | branch `c12/n5-g1`; #650, #692 | in-flight | render-research, dispatched 2026-12-22; gates G.1, G.2. #692 is G.1's CPU half (light-transport) |
-| O | direct | — | — | not-dispatched | gates O.steps, O.nvenc, O.kernel |
-| R | direct | — | — | not-dispatched | CPU half after G.1; GPU half decided from G.2's timings |
-| S | direct | — | — | not-dispatched | |
+| F | direct | `79a1afc04` | #642, #669, #811, #814 | landed | The function, its oracle and checks; paints, groups, clips and masks came with `C2`. |
+| P | direct | `79a1afc04` | #645, #660, #675, #683, #690, #691, #786, #927 | landed | Records on the CPU, with outlines and path preparation shared between frames. *Left:* only the oracle finishes a frame to `Y5` without the GPU, so the member that always fits is not there; the smooth sides of strokes are cut on the GPU in #1104 (open). |
+| G | direct | `373deabaa` | #650, #692, #774, #764, #824, #839, #845, #904, #930 | in-flight | *G.1* on both devices. *G.2* on Vulkan, where it draws every 2D step. *Left:* a Mac's whole frames, which the CPU still covers (the front passes run on Metal for cards and layers from the 54th landing on); a very deep tile's bound on Metal. |
+| O | direct | — | #704, #709 (the loop's) | in-flight | The composite and the output are one pass for a sharp frame, on both devices and in every layout, the L4 encoder's included. The overlay stores pixels only in tiles with edges, and that pass reads them back; an empty or flat tile is one value. *Left:* whether laying tiles straight into the output still saves enough, which a trial measures before anything is built; blurred frames; `O.kernel`. |
+| R | direct | — | #683, #690, #780; kept layers: #907, #933, #954, #975, #978, #1041, #1064 | in-flight | On the CPU, tiles and segments are copied from a recent frame; the encoder's strips are named by changed rows. [Kept layers](2026-12-23-n5-kept-layers-design.md), a product of their own, serve what slides or grows in 1080p masters on Vulkan (4K: #1101, open). *Left:* the GPU half, not started (Next Steps). |
+| S | direct | — | #764, #794 | in-flight | The function draws the 2D of all that the frame loop draws, on both devices, unless the old one is asked for. *Left:* the parent's 2D rows and 4.5's two rows with the fused output, retaken here; Parent-Level Acceptance shown as a whole. Closes after G and O. |
 
 ## Outcomes & Retrospective
 
