@@ -1707,11 +1707,11 @@ def _begun(v) -> float:
 
 
 def _moves(form) -> int:
-    """How many of those that hold a surface's form move, the surface among them."""
+    """How often a surface's form is moved, by the surface and by all that holds it."""
     node = form.parent
     count = isinstance(node, Path) and bool(changes(node))
     while node is not None:
-        count += any(node.clips(p) or any(isinstance(v, Expr) for v in _paint._base(node, p)) for p in _PLACES)
+        count += sum(len(node.clips(p)) + any(isinstance(v, Expr) for v in _paint._base(node, p)) for p in _PLACES)
         node = node.parent
     return count
 
