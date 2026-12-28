@@ -168,7 +168,7 @@ TEST(Rigs, ASceneAndItsViewsHaveTheirFiguresTogether) {
   const std::uint32_t view = s.view(std::move(v));
   s.paint_with(s.path(0, unit_square()), true, s.video_paint(view), S::PaintUnit::Box);
   const auto built = build(s);
-  ASSERT_TRUE(built) << refusal(s);
+  ASSERT_TRUE(built && built->container);
   ir::Diagnostics d;
   const auto scene = OpenedPackage::open(built->file, d);
   ASSERT_TRUE(scene);
