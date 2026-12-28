@@ -52,8 +52,10 @@ from . import mapped
 from .animation import Change
 from .lens import changed_by, takes_off
 from .goes_on import of_itself
+from .holding import in_space
 from .in_time import InTime
 from .makeup import Made, Makeup, Outline
+from .named_order import is_flat
 from .presence import _above
 
 PAINT = {"fill_color": 3, "fill_opacity": 1, "stroke_color": 3, "stroke_opacity": 1, "stroke_width": 1}
@@ -1947,64 +1949,79 @@ class Shapes:
             setattr(d, role, replace(getattr(d, role), move=tuple(sign * x for x in apart)))
         return held, known
 
-    def _far(self, sides, item, at, way=None, lay: bool = True) -> tuple | None:
+    def _far(self, sides, item, at, way=None, lay: bool = True, dims: int = 2) -> tuple | None:
         """`(how far the middle of the second of `sides`, leaves each, lies from the first's as `item` begins; that, for what is
         captured from then on; whether the second's is known here)`. What only the build knows is written once, for all that goes
-        by it, over the instant `at()`; without `lay` that gives None."""
-        known = [self._middle_known(side, item, REACH) for side in sides]
+        by it, over the instant `at()`; without `lay` that gives None. `dims`: 2 of what lies in one plane, 3 with the depth."""
+        known = [self._middle_known(side, item, REACH, dims) for side in sides]
         if all(m is not None for m in known):
             apart = tuple(float(b - a) for a, b in zip(*known, strict=True))
             return apart, apart, True
         if not lay:
             return None
-        way = way or _held_way(item)
-        self.ways[id(way)] = way
-        ends = [m or self._middle(side, item, True, REACH) for m, side in zip(known, sides)]
-        self.compiler.change(Change(way, "value", lambda p, cur: tuple(b - a for a, b in zip(*ends, strict=True))), at())
-        return *(tuple(way.read("value", i, captured=captured) for i in range(2)) for captured in (False, True)), known[1] is not None
+        ways, during = [way or _held_way(item), *(_held_way(item) for _ in range(dims - 2))], at()
+        ends = [m or self._middle(side, item, True, REACH, dims) for m, side in zip(known, sides)]
+        apart = (*(b - a for a, b in zip(*ends, strict=True)), 0.0)
+        for k, way in enumerate(ways):
+            self.ways[id(way)] = way
+            self.compiler.change(Change(way, "value", lambda p, cur, its=apart[2 * k:2 * k + 2]: its), during)
+        return *(tuple(ways[i // 2].read("value", i % 2, captured=captured) for i in range(dims)) for captured in (False, True)), known[1] is not None
 
     def beside_the_way(self, item, its: set, node, over: bool) -> tuple | None:
-        """`(how far the change of shape `item` takes the middle of `its`; what of that no way of `node` goes, `(how far, the shares
-        of it at a progress of the item)` for each that has a progress of its own; its clock; whether it takes no time)`. `its`: the
+        """`(how far the change of shape `item` takes the middle of `its`, in x, y and z; what of that no way of `node` goes, `(how far, the
+        shares of it at a progress of the item)` for each that has a progress of its own; its clock; whether it takes no time)`. `its`: the
         ids of the nodes of something that `item` changes or (`over`) puts in another's place, and `node` one of them. None: it draws
         nothing of that."""
         c, role = self.compiler, "target" if over else "source"
         shapes = [s for s in self.all if s.item is item]
-        pairs = [p for s in shapes for p in s.pairs if (n := leaf_of(getattr(p, role))) is not None and id(n) in its]
+        def of(p) -> bool:
+            return (n := leaf_of(getattr(p, role))) is not None and any(id(x) in its for x in _above(n))
+
+        pairs = [p for s in shapes for p in s.pairs if of(p)]
+        if pairs and all(of(p) or getattr(p, role).faded for s in shapes for p in s.pairs):  # all of it: with what is not there yet, or no more
+            pairs = [p for s in shapes for p in s.pairs]
         shares = None
         if pairs:
             shape = pairs[len(pairs) // 2].shape
             clock, brief = shape.clock, self._brief(shape)
-            sides = self._sides(pairs)
+            sides, dims = self._sides(pairs), 2
             whole = len(shapes) == 1 and len(pairs) == len(shape.pairs)
+            if shape.by is not item and self.compiler.lens.swaps(item):  # of what has no partner the pairs say nothing
+                whole, sides = False, self._swapped(item)
             way = shape.way if shape.way is not None and any(x is n for x in _above(node) for n in shape.nodes) else None
 
             shares = [lambda p, pair=pair: pair.shape.shares(p, pair.index)[2:] for pair in (
                 pairs if any(p.shape.staggered for p in pairs) else pairs[len(pairs) // 2:][:1])]
         else:
-            ((source, target),) = self.compiler.lens.swaps(item)
             clock, whole, way = c.clock(item), False, None
             brief = (got := c._solved_pair(clock.interval, clock.interval)) is not None and got[0][0] == got[0][1]
-            sides = [{id(m.handle.node): (m.handle, m.handle.node) for m in self._leaves(item, h)} for h in (source, target)]
+            sides = self._swapped(item)
 
             shares = [lambda p: (item.alpha(p), 0.0)]
+            dims = 2 + in_space(n for side in sides for _, n in side.values())
+        way = way and (*way, 0.0)[:dims]
         if not all(sides):
             return None if way is None else (way, (), clock, brief)
         if whole and way is not None:
             return way, (), clock, brief
-        far, *_ = self._far([side.values() for side in sides], item, lambda: self._instant_of(clock.interval, item))
+        far, *_ = self._far([side.values() for side in sides], item, lambda: self._instant_of(clock.interval, item), dims=dims)
         beyond = far if way is None else tuple(a - b for a, b in zip(far, way, strict=True))
         if len(shares) == 1:
             nowhere = all(not isinstance(x, Expr) and abs(x) < NOWHERE for x in beyond)
             return far, () if nowhere else [(beyond, shares[0])], clock, brief
         # Each pair takes its part of the way in its own time: how far it goes itself, where that is known here.
         parts, most = [self._goes_itself(p, item) for p in pairs], 16
-        parts = [(0.0, 0.0)] * len(pairs) if None in parts else parts
+        parts = [(0.0, 0.0)] * len(pairs) if None in parts else parts  # an outline goes its way in its plane
         rest = [x - sum(part[k] for part in parts) / len(parts) for k, x in enumerate(beyond)]
         parts = [tuple((part[k] + rest[k]) / len(parts) for k in range(2)) for part in parts]
         lots = [range(k * len(parts) // most, (k + 1) * len(parts) // most) for k in range(most)] if len(parts) > most else [
             range(k, k + 1) for k in range(len(parts))]
         return far, [(tuple(sum(parts[i][k] for i in lot) for k in range(2)), shares[lot[len(lot) // 2]]) for lot in lots], clock, brief
+
+    def _swapped(self, item) -> list[dict]:
+        """`_sides` of all that `item` puts another in the place of, and of that other one."""
+        ((source, target),) = self.compiler.lens.swaps(item)
+        return [{id(m.handle.node): (m.handle, m.handle.node) for m in self._leaves(item, h)} for h in (source, target)]
 
     def _goes_itself(self, pair: Pair, item) -> tuple | None:
         """How far the middle of what `pair` draws goes by `item`, in numbers; None where that is not known here."""
@@ -2014,7 +2031,7 @@ class Shapes:
 
     def _leaves(self, item, handle) -> list:
         """What draws of `handle` as `item` finds it."""
-        out, stack = [], [self.tree(item, handle, "it")]
+        out, stack = [], [self.tree(item, handle, "it", lazy=True)]
         while stack:
             m = stack.pop()
             out += [m] if m.points and m.handle.node is not None else []
@@ -2033,28 +2050,28 @@ class Shapes:
                 setattr(pair.captured, role, replace(
                     end, node=None, move=tuple(m - x for m, x in zip(end.move or (0.0, 0.0), at, strict=True))))
 
-    def _middle(self, leaves, item, captured: bool, reach: float = math.inf) -> tuple:
+    def _middle(self, leaves, item, captured: bool, reach: float = math.inf, dims: int = 2) -> tuple:
         out = []
-        for d in (0, 1):
-            lo, hi = (reduce(pick, [_edge(n, "anchor", d + side, captured, self.drawing(n, item)) for _, n in leaves])
+        for d in range(dims):
+            lo, hi = (reduce(pick, [_edge(n, "anchor", d + side, captured, self.drawing(n, item) if _outlined(n) else None) for _, n in leaves])
                       for pick, side in ((X.minimum, 0), (X.maximum, 3)))
             if reach < math.inf:
                 lo, hi = (X.minimum(X.maximum(x, -reach), reach) for x in (lo, hi))
             out.append((lo + hi) * 0.5)
         return tuple(out)
 
-    def _middle_known(self, leaves, item, reach: float = math.inf) -> tuple | None:
+    def _middle_known(self, leaves, item, reach: float = math.inf, dims: int = 2) -> tuple | None:
         """The middle of the box of `leaves` as `item` begins, where they stand then as the script made them; of what of
         the box lies within `reach`."""
         with steady():
-            return self._middle_of(leaves, item, reach)
+            return self._middle_of(leaves, item, reach, dims)
 
-    def _middle_of(self, leaves, item, reach: float) -> tuple | None:
+    def _middle_of(self, leaves, item, reach: float, dims: int) -> tuple | None:
         import numpy as np
 
         c, rows = self.compiler, []
         for h, node in leaves:
-            if node.clips("geometry") or self.drawing(node, item) != self.own(node) or self.own(node) is None:
+            if _outlined(node) and (node.clips("geometry") or self.drawing(node, item) != self.own(node) or self.own(node) is None):
                 return None
             n, beside = node, self._beginning(node, item)
             while n is not None and n is not c.core.root and n.type_name != "Scene":
@@ -2088,7 +2105,9 @@ class Shapes:
                     rows.append(points + [x or 0.0 for x in offset])
         if not rows:
             return None
-        points = np.concatenate(rows)[:, :2]
+        points = np.concatenate(rows)[:, :dims]
+        if dims > 2 and points[:, 2].any() and any(map(is_flat, (n for _, n in leaves))):  # the build says where that is drawn
+            return None
         return tuple(float(x) for x in (points.min(axis=0).clip(-reach, reach) + points.max(axis=0).clip(-reach, reach)) / 2)
 
     # -- the paint ---------------------------------------------------------------------------------
@@ -2513,6 +2532,11 @@ def _said_by(clip):
         def alone(p, cur):
             return X.substitute(tuple(map(X.lift, clip.expr)), {0: p, **{i + 1: b for i, b in enumerate(cur)}})
     return alone
+
+
+def _outlined(node) -> bool:
+    """Whether what `node` draws can be one of several outlines: a solid, a picture and a text written whole have one look."""
+    return "choice" in node.property_names().values()
 
 
 def _edge(n, which: str, i: int, captured: bool, k: int | None, frame=None):

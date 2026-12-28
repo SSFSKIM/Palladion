@@ -71,7 +71,7 @@ class Carried:
     turned: list = field(default_factory=list)  # `(the item, `its` then, whether that puts `by` in the place of what it went along
     # with before, whether another then takes the place of `by`)` for each change of the shape of `by`
     gone: tuple = ()  # what holds how far those took its outline, in its own coordinates, where no node goes that way: x and y, and z
-    jump: tuple = (0.0, 0.0)  # how far `by` stands from where it is drawn at first, in the place of the one before
+    jump: tuple = (0.0, 0.0, 0.0)  # how far `by` stands from where it is drawn at first, in the place of the one before
 
     @property
     def own(self):
@@ -515,13 +515,14 @@ class Carriers:
                     continue
                 far, beyond, clock, brief = got
                 if over:
-                    time.jump = far
+                    time.jump = (*far, 0.0)[:3]
                 if not beyond or brief and (over or passes):
                     continue
-                time.gone = time.gone or tuple(_none_yet(time.site) for _ in range(2 - self._flat(time.by.node)))
+                deep = not self._flat(time.by.node) or any(is_expr(z) or z for (_, _, *up), _ in beyond for z in up)
+                time.gone += tuple(_none_yet(time.site) for _ in range(1 + deep - len(time.gone)))
                 back, ways = inverse(_at(time.by.node, True)[0]), []
-                for (x, y), share in beyond:
-                    ways.append((matmul3(back, np.array([[x, -y, 0.0], [y, x, 0.0], [0.0, 0.0, 0.0]], dtype=object)), share))
+                for (x, y, *up), share in beyond:
+                    ways.append((matmul3(back, np.array([[x, -y, 0.0], [y, x, 0.0], [*up, 0.0, 0.0, 0.0][:3]], dtype=object)), share))
 
                 def fn(p, *cur, rows, clock=clock, over=over, brief=brief):
                     p, out = clock.progress(p), list(cur)
@@ -567,7 +568,7 @@ class Carriers:
         begin, end = self._moment(time, time.since, time.late, time.alone), None if time.until is None else self._moment(
             time, time.until, time.until_late, time.until_alone)
         A, at = _at(p, True)
-        there = _from(_at(by, True, gone), (A, [x + d for x, d in zip(at, (*time.jump, 0.0))]))
+        there = _from(_at(by, True, gone), (A, [x + d for x, d in zip(at, time.jump)]))
         fresh = time.back is not None and time.since is not None and c.lens.interval(time.since) is c.lens.interval(time.back)
         self._put(time.inner, begin, there if not fresh else _from(_at(by, True, gone), (A, at)), flat)
         now = _from(_at(p, False), _at(by, False, gone))
@@ -586,7 +587,7 @@ class Carriers:
             time.was = Group(type_name="Was")
             time.was.site = time.site
             B, at = _at(by, True, gone)
-            jump = (*time.jump, 0.0) if fresh else (0.0,) * 3
+            jump = time.jump if fresh else (0.0,) * 3
             first = self._moment(time, time.back, False, False)
             c.turns[id(first)] = time.back, .45  # once all that begins there has
             self._put(time.was, first, _from(_at(p, True), (B, [x - d for x, d in zip(at, jump)])), flat)
