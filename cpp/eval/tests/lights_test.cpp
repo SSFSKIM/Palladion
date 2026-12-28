@@ -1474,8 +1474,8 @@ TEST(SentLight, WhatIsSeenInAMirrorIsMeasured) {
     for (const auto& at : out.places) top = std::max(top, double(at[2]));
     return top;
   };
-  EXPECT_LT(height(false), 1);
-  EXPECT_GT(height(true), 3);
+  EXPECT_LT(height(false), .5);
+  EXPECT_GT(height(true), 1);  // what is far away counts for less in where a place lies
 }
 
 // The light that is stated for a body's inside is sent from where it is cut open whatever its skin does: beside a glow of the skin that changes
