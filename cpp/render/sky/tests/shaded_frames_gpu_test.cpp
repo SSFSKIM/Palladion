@@ -53,7 +53,7 @@ struct Film : eval::test::Rows {
   // A sheet of two halves, each of a share of its own. `own`: what a copy's row says, by which they are multiplied.
   void halves(How how, std::uint32_t parent, std::vector<double> at, double half, double left, double right, std::optional<E> own = {}) {
     if (how == How::None) return;
-    const auto faint = [&](std::uint32_t n, double by) { base(n, P::Opacity, own ? expr({(*own * by).id}) : constant({by})); };
+    const auto faint = [&](std::uint32_t n, double by) { base(n, P::BaseColor, constant({.5, .5, .5})), base(n, P::Opacity, own ? expr({(*own * by).id}) : constant({by})); };
     if (how == How::Said) {
       faint(sheet(parent, {at[0] - half / 2, at[1], at[2]}, {half / 2, half, 1}), left);
       faint(sheet(parent, {at[0] + half / 2, at[1], at[2]}, {half / 2, half, 1}), right);
