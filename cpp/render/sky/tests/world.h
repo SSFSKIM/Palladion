@@ -168,6 +168,7 @@ struct World {
   U width = 320, height = 180, steps = 1, step = 0;
   bool whole = false;
   bool front = false;  // of the nearest see-through surfaces that fade, in place of the opaque ones
+  bool second = false;  // as the second view of a blurred frame, the first of which has shown the same
   U room = 0;  // where not 0, what each capacity begins with
   U attempts = 0;
 
@@ -209,7 +210,8 @@ struct World {
     Params what{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)};
     if (front) what.push_back(Value::u32(0));
     const auto surfaces = b.add(front ? view3d::kFrontSurfaces : view3d::kSurfaces, std::move(what), {{}});
-    const auto light = lit.add(b, surfaces, step, whole, 1, front);
+    const TodayRoots::FirstView first{surfaces, {}, step};
+    const auto light = lit.add(b, surfaces, step, whole, 1, front, second ? &first : nullptr);
     ASSERT_TRUE(light);
     b.picture(b.add(kRead, {}, {{Input::of(*light)}}));
     const auto built = b.build();

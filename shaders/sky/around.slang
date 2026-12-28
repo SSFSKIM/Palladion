@@ -77,7 +77,7 @@ struct SkyFrame {
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
     float fine;       // of four knots that differ by more, those between look for themselves
-    uint pad0;
+    uint start;       // among the points, of the first way that is asked: a blur's second view asks others than the first
     float3 glassLo;   // what everything translucent that is in the way lies within
     float pad1;
     float3 glassHi;
@@ -1210,6 +1210,7 @@ Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn =
 }
 
 groupshared float2 groupLow[64], groupHigh[64], groupWide[64], groupMet[64];
+groupshared bool groupLone[64];
 
 // How much of the light gets to it, for the sky and for a fill: what an edge is told by.
 float2 openness(Found v) {
@@ -1225,12 +1226,42 @@ float2 turnOf(uint2 tile) {
     return float2(cos(a), sin(a));
 }
 
+// How much of the widest window that `alone` looks in is a surface's own, by itself and whatever stands how near. One that has
+// less than kLone of it shares with nobody (a blade of grass, a twig, a thread): the rays that others would share are not asked
+// for it, and it is marked as one that asks for itself, and that has nothing to lend.
+static const float kLone = .5;
+float ownPart(uint2 id, uint2 key) {
+    float2 side;
+    const Plane m = planeOf(id, key, side);
+    float part = 1.0;
+    [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
+        const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
+        float sum = 2.0;
+        for (int t = -2; t <= 2; ++t) {
+            const int2 q = int2(id) + way * t;
+            if (t == 0 || any(q < 0) || any(q >= int2(size()))) continue;
+            uint index;
+            float w;
+            if (matching(m, q, index, w)) sum += abs(t) == 1 ? 2.0 * w : w;
+        }
+        part *= sum / 8.0;
+    }
+    return part;
+}
+Found loneMark() {
+    Found o = (Found)0;
+    o.goes = 3u;
+    return o;
+}
+bool isLoneMark(Found v) { return v.goes == 3u && v.whole == 0.0; }
+
 void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     const uint2 id = tile * 8u + lane;
     if (W == Ask::All && all(id == 0u)) openLists();
     float2 low = 1.0, high = 0.0, wide = 0.0, met = 0.0;
+    bool lone = false;
     if (all(id < size())) {
         const int2 p = int2(id);
         const Pixel x = pixelAt(p);
@@ -1248,8 +1279,13 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
                     continue;
                 }
             }
+            if (W != Ask::All && s.lit && ownPart(id, keyIn(x, k)) < kLone) {
+                keepFound(workAt(p, s.index), loneMark());
+                lone = true;
+                continue;
+            }
             Rays r = {};
-            if (s.lit) r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(id, s), share * g.frame->rays, g.frame->rays, W == Ask::All ? turnOf(tile) : float2(1, 0));
+            if (s.lit) r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(id, s), g.frame->start + share * g.frame->rays, g.frame->rays, W == Ask::All ? turnOf(tile) : float2(1, 0));
             keepFound(workAt(p, s.index), r.sum);
             if (!s.lit) continue;
             const float2 v = openness(r.sum);
@@ -1257,21 +1293,22 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
             wide += r.wide, met += r.met;
         }
     }
-    groupLow[at] = low, groupHigh[at] = high, groupWide[at] = wide, groupMet[at] = met;
+    groupLow[at] = low, groupHigh[at] = high, groupWide[at] = wide, groupMet[at] = met, groupLone[at] = lone;
     GroupMemoryBarrierWithGroupSync();
     if (W == Ask::All && at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
     if (at >= 4u) return;
     const uint2 quarter = uint2(at & 1u, at >> 1);
-    low = 1.0, high = 0.0, wide = 0.0, met = 0.0;
+    low = 1.0, high = 0.0, wide = 0.0, met = 0.0, lone = false;
     for (uint y = 0; y < 4; ++y)
         for (uint x = 0; x < 4; ++x) {
             const uint q = quarter.x * 4u + x + (quarter.y * 4u + y) * 8u;
             low = min(low, groupLow[q]), high = max(high, groupHigh[q]);
-            wide += groupWide[q], met += groupMet[q];
+            wide += groupWide[q], met += groupMet[q], lone = lone || groupLone[q];
         }
     const uint2 b = tile * 2u + quarter;
     const float2 off = select(met > 0.0, max(met * met / max(wide * wide, 1e-12), 1e-4), float2(0.0));
-    if (all(b < blocks())) setEdge(b, select(high - low > 2e-3, off, -off));
+    // Where one is alone there is an edge, or nobody would look for it.
+    if (all(b < blocks())) setEdge(b, lone ? select(off > 0.0, off, float2(1e3)) : select(high - low > 2e-3, off, -off));
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -1393,6 +1430,16 @@ float3 openAt(bool all, Pixel x, int2 p, uint k) { return all ? 0.0 : openSky(su
 static const float kFull = .8;   // of the filter's window along a line pair: under it a surface asks for itself
 static const uint kCalm = 16u;   // rays that all agree are enough to ask no more
 
+// `goes`: Found's.
+void askForItself(bool all, uint2 id, uint k, uint goes) {
+    uint o;
+    InterlockedAdd(g.own[kOwnCount], 1u, o);
+    if (o >= g.frame->list) return;
+    if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
+    g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
+    g.own[kOwnHead + 2u * o + 1u] = k | goes << 2;
+}
+
 void alone(bool all, uint2 id) {
     if (any(id >= size())) return;
     const int2 p = int2(id);
@@ -1403,11 +1450,16 @@ void alone(bool all, uint2 id) {
         const uint own = indexIn(x, k);
         const float asks = asksIn(all, p, own);
         if (asks >= 0.0) continue;
+        const Found its = unpackFound(g.work[workAt(p, own)]);
+        if (isLoneMark(its)) {
+            askForItself(all, id, k, 3u);
+            continue;
+        }
         const float3 open = openAt(all, x, p, k);
         const uint2 key = keyIn(x, k);
         float2 side;
         const Plane m = planeOf(id, key, side);
-        float2 low = openness(unpackFound(g.work[workAt(p, own)])), high = low, cover = 1.0, part[2];
+        float2 low = openness(its), high = low, cover = 1.0, part[2];
         uint many = 1u;
         [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
             const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
@@ -1435,12 +1487,7 @@ void alone(bool all, uint2 id) {
         if (!any(lone)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = ::all(part[0] >= .9 || !lone), column = ::all(part[1] >= .9 || !lone);
-        uint o;
-        InterlockedAdd(g.own[kOwnCount], 1u, o);
-        if (o >= g.frame->list) continue;
-        if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
-        g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-        g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
+        askForItself(all, id, k, row ? 1u : column ? 2u : 3u);
     }
 }
 [shader("compute")]
@@ -1464,7 +1511,7 @@ void own<let W : Ask>(uint id) {
     const uint goes = what >> 2, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
-    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), 16u * set, g.frame->own);
+    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), g.frame->start + 16u * set, g.frame->own);
     r.sum.goes = goes;
     keepFound(workAt(p, s.index), r.sum);
 }

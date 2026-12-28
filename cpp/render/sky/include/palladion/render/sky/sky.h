@@ -64,7 +64,7 @@ inline constexpr char kSkyLight[] = "engine.sky_light";
 
 /// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
 /// frame's own); a surface asks `shared` rays, which its neighbours use too,
-/// or `own` where it has none to share with. The preset's choice, by the groups that it names for the three kinds: kKeyQuality
+/// or `own` where it has none to share with, and `shared` none where it can have nobody, as a blade of grass. The preset's choice, by the groups that it names for the three kinds: kKeyQuality
 /// for the key views' and kQualities' first for the others where it names none. `lines` is nothing to kSkyLight.
 struct Quality {
   std::uint32_t lines, shared, own;
@@ -99,7 +99,8 @@ class Lit {
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
-  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one. `copies`: of a
+  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one, which is shown only
+  /// together with that one and asks fewer rays, other ones. `copies`: of a
   /// frame with copies, the view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});

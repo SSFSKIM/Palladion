@@ -106,8 +106,7 @@ std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& box
 /// What a thing leaves of a fill where it stands so many times the reach off.
 double leaves(double x) { return std::min(x < .7 ? x / 2 : .35 + .65 * (x - .7) / (16 / 13. - .7), 1.); }
 /// What arrives at a point of the floor: `way` meets something at a distance, or nothing (infinity).
-Arrives summed(V at, const std::function<double(V at, V way)>& met) {
-  constexpr int kSide = 400;
+Arrives summed(V at, const std::function<double(V at, V way)>& met, int kSide = 400) {
   double got[4]{};
   for (int j = 0; j < kSide; ++j)
     for (int i = 0; i < kSide; ++i) {
@@ -374,6 +373,48 @@ std::shared_ptr<const scene::FrameDescription> heap(U seed) {
   std::vector<Box> boxes{kFloor};
   for (U k = 0; k < 60; ++k) boxes.push_back({{u(-1.6f, 1.6f), u(-.9f, .9f), u(0, 1)}, {u(.004f, .2f), u(.004f, .2f), u(.004f, .3f)}, seed % 2 && k % 7 == 3});
   return frame(boxes, from(10, 2, .1f * float(seed)), {from(10, 2, .3f), from(10, 2, .9f)}, .25f * float(seed));
+}
+
+// Pillars a pixel wide and of all heights, as grass is seen from above: none shares a plane with another. Each asks for itself, and
+// what it finds is right on the whole and no further off than so few rays are. A blurred frame's second view asks fewer, other
+// ways, so that the mean of the two is nearer than the first by itself.
+TEST(SkyGpu, WhatSharesWithNobodyAsksForItself) {
+  PLD_SKY_OPEN(dev);
+  constexpr int kWide = 64, kTall = 36;
+  constexpr float kPixel = .05f;
+  std::mt19937 random(5);
+  std::vector<float> top(kWide * kTall);
+  std::vector<Box> boxes{kFloor};
+  const auto place = [&](int x, int y) { return std::array<float, 2>{(float(x) + .5f - kWide / 2) * kPixel, (kTall / 2 - float(y) - .5f) * kPixel}; };
+  for (int y = 0; y < kTall; ++y)
+    for (int x = 0; x < kWide; ++x) {
+      const float high = top[y * kWide + x] = .1f + .7f * float(random() >> 8) / float(1 << 24);
+      boxes.push_back({{place(x, y)[0], place(x, y)[1], high / 2}, {kPixel / 2, kPixel / 2, high / 2}, true});
+    }
+  const auto scene = frame(boxes, from(10, kTall * kPixel), {});
+  std::vector<Arrives> got[2];
+  for (const bool second : {false, true}) {
+    World w(*dev);
+    w.width = kWide, w.height = kTall, w.second = second;
+    ASSERT_NO_FATAL_FAILURE(w(scene, resources(), got[second]));
+  }
+  double first = 0, second = 0, both = 0, bias = 0;
+  int count = 0;
+  for (int y = 2; y < kTall; y += 4)
+    for (int x = 2; x < kWide; x += 4, ++count) {
+      const V at{place(x, y)[0], place(x, y)[1], top[y * kWide + x]};
+      const Arrives e = summed(at, [&](V p, V way) { return nearest(boxes, p, way); }, 40);
+      const auto sky = [&](const Arrives& a) { return a[0] + a[1] - e[0] - e[1]; };
+      const double a = sky(got[0][y * kWide + x]), b = sky(got[1][y * kWide + x]);
+      first += a * a, second += b * b, both += (a + b) * (a + b) / 4, bias += a;
+    }
+  const auto rms = [&](double v) { return std::sqrt(v / count); };
+  std::printf("[sky] %d pillars: off by %.3f, the second view by %.3f, the two by %.3f; by %.3f on the whole\n", count, rms(first), rms(second), rms(both), bias / count);
+  EXPECT_LT(rms(first), .11);
+  EXPECT_LT(rms(second), .19);
+  EXPECT_LT(rms(both), rms(first));
+  EXPECT_LT(std::abs(bias / count), .03);
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 // The same light from a renderer of its own, after other frames, with key views kept or made again, and after rooms that
