@@ -157,8 +157,27 @@ class Rope(Group):
         for n in (rods, drawn):
             n.translation, n.rotation, n.angle, n.skew, n.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (0., 0., 0.), (1., 1., 1.)
 
+    def _rod_table(self):
+        """What follows a rod reads this table. Its identity holds when Loose replaces the rods' own table, and
+        absorbs into them the turn, size and place of the whole rope."""
+        from palladion.core import Table
+
+        if "_carried" not in vars(self):
+            self._carried = Table(len(self.rods))
+            self._tell_rod_table()
+        return self._carried
+
+    def _tell_rod_table(self):
+        t, node = self._carried, self.rods.node
+        t.columns = ()
+        for name, width in (("place", 3), ("turn", 4)):
+            t.formula(name, tuple(node.table.cell(node.by[name], j, row=t.row()) for j in range(width)))
+        t.formula("step", self._c)
+
     def _follow(self) -> None:
         """From now on it is where its rods are."""
+        if "_carried" in vars(self):
+            self._tell_rod_table()
         table = self.rods.rows.table
         name = self.rods.node.by
         self._rig.values = {7 * i + k: X.lift(v) for i in range(len(self._turns))

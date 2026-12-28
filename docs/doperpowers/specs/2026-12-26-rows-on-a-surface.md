@@ -36,11 +36,21 @@ What a row knows of the thing beyond its surface: `r.inside`, whether it lies wi
 
 **Within a thing:** `P.Rows.inside(body, count, gap=, where=)` spreads rows evenly through the volume of what is closed, with `r.depth`, how far below the skin each is. The deal goes along lines through the body at even paces, so a thin or bent body is filled as readily as a thick one. What lies within two solids is filled once, and sheets that only together shut a room are one solid. A thing whose form changes by itself is refused until rows can stay with its volume.
 
+## Along a line
+
+`P.Rows.along(cable, 18, up=P.OUT)` holds eighteen lights on a wire. `P.Rows.along(sheet, gap=.12, inset=.04, corners=True)` holds rivets round a sheet, a row at each corner. A curve, rod or rope gives its centre line, a drawing its outline. On solids and meshes the lines are rims and edges over 30 degrees; `edges="rim"`, an angle, or a function of an edge picks which. At a fork one line ends and others begin; the place they meet belongs to just one.
+
+Measure each line once where the script asks, by length in the scene. Split a count among the spans by length, or fit as many intervals of at least the gap as possible. Meet the two ends, or meet the start again without doubling it. `corners=True` meets turns from 30 degrees too. A change of count here **moves** the places, not their first random numbers. `where=` leaves holes: taking out a light leaves its neighbours where they were. A row knows its `line`, that line’s `length` and its share `along`.
+
+An edge gives a triangle and two shares; an inset gives a place on the sheet, the joins mitred at its corners. The x axis goes along the line, z between the two face normals or out of the one. A free line carries its up by the shortest turn from step to step, giving back any drift evenly round a loop. A changing formula keeps the parameter, not the distance; a rope reads the same rods as the skin. A rig's skin in general, cloth solved after the script and an inset from a ridge with two faces to choose from are not done yet.
+
+`P.Rows.on(hill, gap=.2, clear_of=trees)` puts the trees' places and normals, as they stand at this line, in the gap test first. Like the spacing of the trees themselves this is not a constraint on where they go later.
+
 ## What must be true
 
 - They stay on the thing as it moves, bends, changes shape or is animated later in the script, in every frame, one drawn alone included.
 - They stand by the thing's shape at the line that makes them.
-- The first n of a larger count are the same ones: a film tried with 300 keeps its look with 60,000. A small change of the thing moves them a little and deals none anew.
+- For a deal by chance the first n of a larger count are the same ones: a film tried with 300 keeps its look with 60,000. A small change of the thing moves them a little and deals none anew.
 - A group that holds the thing and its copies is moved once: the copies go by the thing, whatever is done to them too.
 - What has no surface to stay on (poured, torn: other triangles from moment to moment) is refused by name, and so is a thing not drawn yet as said here.
 
@@ -63,9 +73,9 @@ What a row knows of the thing beyond its surface: `r.inside`, whether it lies wi
 
 ## Where it caps, and later
 
-- It strews and does not pack: large things on a surface can go through each other. `gap=` between two tables (small ones that keep clear of the large) is `clear_of=other`, later.
+- It strews and does not pack: large things on a surface can go through each other.
 - Strokes that follow the picture and not the surface (an outline's along a silhouette, hatching with an even spacing on the screen) have no fixed place on the thing: the rim runs over it as the camera turns. They are rows by the drawn picture, another table with a question of its own: which stroke of this frame is which one of the last.
-- Lines and rims (`on` a curve, an edge of a surface, evenly spaced: the rivets along a sheet), drawings (a filled area: stipple, windows on a drawn town, letters) with 2D copies.
+- Drawings (a filled area: stipple, windows on a drawn town, letters) with 2D copies.
 - A rig's skin, once skins are drawn: the same shares over the skinned corners.
 - Samples are copied out for the rows, a place and a turn a row a moment. For millions of rows on a long simulation the GPU should read the shape's own blocks: an operation "the place on that surface at that triangle", behind the same words.
 
