@@ -44,20 +44,22 @@ class Mesh(SurfaceHandle):
     edge two run opposite ways, and they face outwards. `closed=` says otherwise.
     `coat`, `coat_roughness`, `coat_normal`, `anisotropy`, `anisotropy_turn`, `sheen` and `sheen_roughness`, a varnish over it, a gloss
     drawn out one way and the soft rim of cloth, are the properties of these names (`SurfaceHandle`).
-    `material` is a `ShaderMaterial`, which gives all of its look; it reads `vertex_colors`, and `values`, a number of yours
-    for each vertex, where its type asks for them. The rows of `P.Rows.on` read both, `r.color` and `r.value`."""
+    `material` is a `ShaderMaterial`, which gives all of its look; it reads `vertex_colors`, `values`, a number of yours for each
+    vertex, and `uvs2`, two more (n x 2), where its type asks for them. The rows of `P.Rows.on` read both, `r.color` and `r.value`."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
+                 color_range=None, vertex_colors=None, values=None, uvs=None, uvs2=None, opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
                  emission_strength=1, unlit: bool = False, double_sided: bool = False,
                  casts_shadows: bool = True, lights_others: float = 1, material=None, closed: bool | None = None, inside=None, key: str | None = None, **over):
         if values is not None and material is None and color is None and vertex_colors is None:
             raise TypeError(f"{type(self).__name__}(values=...): numbers for a material to read, and there is none; "
                             "color_by=numbers colours a mesh by them. For the rows that lie on it (r.value of P.Rows.on) say its color= too")
+        if uvs2 is not None and material is None:
+            raise TypeError(f"{type(self).__name__}(uvs2=...): two more numbers a vertex for a material to read, and there is none; an image lies by uvs=")
         own = values if material is not None or values is not None and color_by is None else None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
         holes = own is not None and values is None and material is None and self._with_holes(own, palette)
         node = Surface(values=np.asarray(own, float) if holes else own, holes=holes, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
-                       casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="Mesh", uvs=uvs)
+                       casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="Mesh", uvs=uvs, uvs2=uvs2)
         surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
                      color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion,
                      emission=emission, emission_strength=emission_strength, unlit=unlit, **over)
@@ -84,7 +86,7 @@ class Mesh(SurfaceHandle):
 
     @classmethod
     def from_samples(cls, fps, samples, faces, *, sliding: bool = False, time=None, exact: bool = False, normals: str = "smooth",
-                     crease: float | None = None, uvs=None, vertex_colors=None, color=None, color_by=None, palette=None,
+                     crease: float | None = None, uvs=None, vertex_colors=None, values: str | None = None, color=None, color_by=None, palette=None,
                      color_range=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
                      casts_shadows: bool = True, material=None, key: str | None = None) -> Mesh:
         """A mesh that bends as data says: water, cloth, a simulation, a surface that was solved elsewhere.
@@ -94,7 +96,8 @@ class Mesh(SurfaceHandle):
         For more, a dict: `dict(place=points, velocity=v, foam=foam)`. `velocity`, a second, says how each point moves, which
         motion blur and slow motion show; without it, it is made from the moments beside each. `normal` is one for each point,
         if yours are better than those of the triangles. Any other name is a number at each point, up to four, for
-        `color_by="foam"`. A generator that gives one moment at a time, an array or a dict, is read as it comes, so
+        `color_by="foam"`. With `material=`, write `values="foam"` to choose the number the shader reads at each point;
+        otherwise it reads the first named number. A generator that gives one moment at a time, an array or a dict, is read as it comes, so
         a film's moments never have to be in memory together. Each is packed and written to the blob store at once.
 
         `sliding=True`: the points are a grid's, through which the thing moves (a height field, a sheet laid out anew for each
@@ -119,7 +122,9 @@ class Mesh(SurfaceHandle):
             raise TypeError(f'{what}: crease= is how sharp an edge normals="smooth" still shades as round')
         if isinstance(samples, (list, tuple)) and samples and isinstance(samples[0], tuple):
             raise NotImplementedError(f"{what}: faces of their own at each moment (a flip book) are not drawn yet; give the faces once, for all moments")
-        moments = _moments(what, samples)
+        if values is not None and material is None:
+            raise TypeError(f"{what}(values={values!r}): name a number for a material to read with material=, or use color_by={values!r}")
+        moments = _moments(what, samples, values)
         first = next(moments, None)
         if first is None:
             shapes.refuse(f"{what}: there is no moment")
@@ -191,7 +196,7 @@ def _strayed(before: dict, now: dict, seconds: float) -> float | None:
     return float(np.median(told[moved]) / max(np.median(went[moved]), 1e-30))
 
 
-def _moments(what: str, samples):
+def _moments(what: str, samples, selected=None):
     """Each moment of what `from_samples` was given: its arrays by name, checked, and `values` with their `names`."""
     if isinstance(samples, dict):
         samples = {n: a if hasattr(a, "ndim") else np.asarray(a) for n, a in samples.items()}
@@ -220,6 +225,10 @@ def _moments(what: str, samples):
             shapes.refuse(f"{what}: a value is named {taken[0]}, which color_by= has for the surface's own: give it another name")
         if len(names) > shapes.MOST_VALUES:
             shapes.refuse(f"{what}: {len(names)} values at each point ({', '.join(names)}); there can be {shapes.MOST_VALUES}")
+        if selected is not None:  # a material reads the first stream (Preparer, scene.cpp)
+            if not isinstance(selected, str) or selected not in names:
+                shapes.refuse(f"{what}(values={selected!r}): moment {k} has {', '.join(names) or 'no named values'}; give the name of a number at each point")
+            names.insert(0, names.pop(names.index(selected)))
         if count == 0:
             shapes.refuse(f"{what}: moment {k} has no points")
         yield {**{n: a for n, a in out.items() if n in _OWN}, "values": [out[n] for n in names], "names": names}

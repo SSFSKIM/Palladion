@@ -7442,8 +7442,33 @@ class ParametricSurface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # Of a surface that asks for triangles by the picture, how many of the coarsest patches it has along u and along v: powers
+    # of two, at most 64, about as the sides of the surface are long, so that a patch is about square; else noughts. Each frame
+    # then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
+    # ParametricSurface
+    def UPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ParametricSurface
+    def VPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Of such a surface: its smallest triangles are twice as wide as a best picture's, for a faster frame.
+    # ParametricSurface
+    def WideCells(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ParametricSurfaceStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(12)
 
 def ParametricSurfaceAddX(builder, x):
     builder.PrependUint32Slot(0, x, 0)
@@ -7471,6 +7496,15 @@ def ParametricSurfaceAddUSamples(builder, uSamples):
 
 def ParametricSurfaceAddVSamples(builder, vSamples):
     builder.PrependUint32Slot(8, vSamples, 0)
+
+def ParametricSurfaceAddUPatches(builder, uPatches):
+    builder.PrependUint32Slot(9, uPatches, 0)
+
+def ParametricSurfaceAddVPatches(builder, vPatches):
+    builder.PrependUint32Slot(10, vPatches, 0)
+
+def ParametricSurfaceAddWideCells(builder, wideCells):
+    builder.PrependBoolSlot(11, wideCells, 0)
 
 def ParametricSurfaceEnd(builder):
     return builder.EndObject()
@@ -11727,8 +11761,17 @@ class Copies(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Its rows lie so close together that, seen from afar, an even part of them shows the same, each as much larger: a picture
+    # may draw no copy narrower than about a pixel and the fewer of them for it. Never of what stands apart, as stars do.
+    # Copies
+    def Thins(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def CopiesStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def CopiesAddTable(builder, table):
     builder.PrependUint32Slot(0, table, 0)
@@ -11747,6 +11790,9 @@ def CopiesAddShown(builder, shown):
 
 def CopiesAddWhich(builder, which):
     builder.PrependUint32Slot(5, which, 4294967295)
+
+def CopiesAddThins(builder, thins):
+    builder.PrependBoolSlot(6, thins, 0)
 
 def CopiesEnd(builder):
     return builder.EndObject()

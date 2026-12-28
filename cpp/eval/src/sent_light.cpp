@@ -1213,7 +1213,7 @@ class Gatherer {
   void copies(std::uint32_t node, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const std::map<std::uint32_t, Shape*>& worn,
               const EvaluatedScene& now, Instant& out, Wear&& wear) {
     const auto* c = package_.package()->composition()->nodes()->Get(node)->kind_as_Copies();
-    const RowTables::Instant at{now.time, now.reads};
+    const RowTables::Instant at = rows_at(now.time, now.reads, now.nodes[node].along);
     const RowTable* table = e_.rows ? e_.rows->table(c->table()) : nullptr;
     if (!table) return;
     struct Part {
@@ -1233,13 +1233,17 @@ class Gatherer {
         for (const std::uint32_t v : e_.nodes[std::size_t(e_.nodes[i].shader)].children)
           if (const std::uint32_t column = e_.rows->own(v, P::ShaderElement); column != kNone) parts.back().own.push_back({v, column});
     }
-    const std::map<std::uint32_t, Formed> formed = forms(c->table(), of, *table, now, out);
+    std::vector<std::pair<std::uint32_t, double>> there_are;  // the rows that show something, and which of the things
     for (std::uint32_t row = 0; row < table->rows(); ++row) {
-      const auto value = [&](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
+      const auto value = [&](std::uint32_t column, double& to) { return column == kNone || e_.rows->value(c->table(), column, row, at, {&to, 1}); };
       double shown = 1, which = 0;
+      if (table->there(row, e_.rows->moment(c->table(), at)) && value(c->shown(), shown) && shown != 0 && value(c->which(), which)) there_are.emplace_back(row, std::nearbyint(which));
+    }
+    const std::map<std::uint32_t, Formed> formed = forms(c->table(), of, at, there_are, now, out);
+    for (const auto& [row, which] : there_are) {
+      const auto value = [&, row = row](std::uint32_t column, std::span<double> to) { return column == kNone || e_.rows->value(c->table(), column, row, at, to); };
       std::array<double, 3> place{}, size{1, 1, 1};
       std::array<double, 4> turn{0, 0, 0, 1};
-      if (!table->there(row, e_.rows->moment(c->table(), at)) || !value(c->shown(), {&shown, 1}) || shown == 0 || !value(c->which(), {&which, 1})) continue;
       const std::uint32_t wide = c->size() == kNone ? 3 : e_.rows->width(c->table(), c->size());
       if (!value(c->place(), place) || !value(c->turn(), turn) || !value(c->size(), std::span(size).first(wide))) continue;
       if (wide == 1) size[1] = size[2] = size[0];
@@ -1253,7 +1257,7 @@ class Gatherer {
       }
       const Mat4 there = multiply(now.nodes[node].world, m);
       for (const Part& p : parts) {
-        if (double(p.child) != std::nearbyint(which)) continue;
+        if (double(p.child) != which) continue;
         std::uint32_t look = p.look;
         std::array<double, 3> own{};
         float opacity = out.looks[look].opacity;  // times its row's; one without a number isn't drawn (copies.slang looked)
@@ -1285,39 +1289,41 @@ class Gatherer {
     }
   }
 
-  /// Of a copied surface whose copies have forms of their own: the shapes of those, one for `apart` of them together where they are many.
-  /// Light that is sent on is soft, and the forms of a table are of a kind.
+  /// Of a copied surface whose copies have forms of their own: the shapes of those that some row shows, one for several of them where
+  /// they are many. Light that is sent on is soft, and the forms of a table are of a kind.
   struct Formed {
     const RowForms* forms = nullptr;
-    std::uint32_t apart = 1;
-    std::vector<Shape*> shapes;  // null: none of those rows is there
-    Shape* of_row(std::uint32_t row) const { return shapes[(forms->of_row.empty() ? row : forms->of_row[row]) / apart]; }
+    std::vector<Shape*> shapes;  // by form; null: no row shows it
+    Shape* of_row(std::uint32_t row) const { return shapes[forms->of_row.empty() ? row : forms->of_row[row]]; }
   };
   static constexpr std::uint64_t kSentForms = 64, kSentPoints = 1u << 20;  // the most of them, and of their points
-  std::map<std::uint32_t, Formed> forms(std::uint32_t table, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const RowTable& rows, const EvaluatedScene& now, Instant& out) {
+  std::map<std::uint32_t, Formed> forms(std::uint32_t table, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const RowTables::Instant& at,
+                                        const std::vector<std::pair<std::uint32_t, double>>& rows, const EvaluatedScene& now, Instant& out) {
     std::map<std::uint32_t, Formed> all;
-    const RowTables::Instant at{now.time, now.reads};
-    const RowTable::Moment moment = e_.rows->moment(table, at);
     for (const auto& [i, look] : of) {
       const NodePrep& p = e_.nodes[i];
       if (!p.forms) continue;
+      std::map<std::uint32_t, std::uint32_t> asked;  // a form that is shown, and a row that has it
+      for (const auto& [row, which] : rows)
+        if (which == double(p.child)) asked.emplace(p.forms->of_row.empty() ? row : p.forms->of_row[row], row);
       Formed& to = all[i];
-      const std::uint32_t most = std::uint32_t(std::clamp<std::uint64_t>(kSentPoints / std::max(1u, p.shape->vertices), 1, kSentForms));
-      to.forms = p.forms.get(), to.apart = std::max(1u, (p.forms->count + most - 1) / most);
+      to.forms = p.forms.get(), to.shapes.resize(p.forms->count);
+      const std::size_t most = std::size_t(std::clamp<std::uint64_t>(kSentPoints / std::max(1u, p.shape->vertices), 1, kSentForms)), apart = std::max<std::size_t>(1, (asked.size() + most - 1) / most);
       std::vector<double> followed;
-      for (std::uint32_t first = 0; first < p.forms->count; first += to.apart) {
-        std::vector<double> row;  // the first of them that is there
-        for (std::uint32_t f = first; row.empty() && f < std::min(p.forms->count, first + to.apart); ++f) {
-          const std::uint32_t r = p.forms->rows.empty() ? f : p.forms->rows[f];
-          if (!rows.there(r, moment)) continue;
+      Shape* shape = nullptr;
+      std::size_t k = 0;
+      for (const auto& [form, row] : asked) {
+        if (k++ % apart == 0) {
+          std::vector<double> numbers;
           for (const RowForms::Use& u : p.form_uses) {
-            std::vector<double> numbers(e_.rows->width(table, p.forms->columns[u.value]));
-            e_.rows->value(table, p.forms->columns[u.value], r, at, numbers);
-            row.push_back(numbers[u.component]);
+            std::vector<double> of_row(e_.rows->width(table, p.forms->columns[u.value]));
+            e_.rows->value(table, p.forms->columns[u.value], row, at, of_row);
+            numbers.push_back(of_row[u.component]);
           }
+          followed.push_back(double(form)), followed.insert(followed.end(), numbers.begin(), numbers.end());
+          shape = watching_ ? nullptr : posed(i, p, now.nodes[i], now, out, std::move(numbers));
         }
-        followed.push_back(double(row.size())), followed.insert(followed.end(), row.begin(), row.end());
-        to.shapes.push_back(row.empty() || watching_ ? nullptr : posed(i, p, now.nodes[i], now, out, std::move(row)));
+        to.shapes[form] = shape;
       }
       if (watching_) std::ranges::fill(to.shapes, posed(i, p, now.nodes[i], now, out, std::move(followed)));
     }

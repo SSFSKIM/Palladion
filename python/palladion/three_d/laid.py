@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from palladion.core.lighting import _Start, _Unknown
-from palladion.core.nodes import LaidOn, Surface, SurfaceMark, TakenAlong
+from palladion.core.nodes import Group, LaidOn, Surface, SurfaceMark, TakenAlong
 from palladion.core.properties import PLACING
 from palladion.core.tables import Copies as Rowed
 from palladion.expr import call_site
@@ -240,6 +240,103 @@ def _under(top) -> list:
     return out
 
 
+def _fades(compiler, node):
+    """A single fade played on several members, not one staggered from member to member."""
+    from palladion.animation.fading import FadeIn, FadeOut
+
+    records = compiler.written.get((id(node), "opacity"), ())
+    for i, ((leaf, authors, *_), _) in enumerate(zip(records, node.clips("opacity"))):
+        for item in authors:
+            if isinstance(item, (FadeIn, FadeOut)) and not item.lag_ratio:
+                yield (leaf, item), i
+
+
+def _unfade(node, common):
+    """Leave the paint alone. A FadeIn after a change of opacity still resets it to the authored value."""
+    changed = False
+    for i, clip in enumerate(node.clips("opacity")):
+        if i not in common:
+            changed = True
+        elif common[i].fade_in and changed:
+            base = node.base("opacity")
+            node.tween("opacity", start=base, to=base, during=clip.interval, release=clip.release, site=clip.site)
+            node.put_clip_for(clip)
+        else:
+            node.drop_clip(clip)
+
+
+def _wrap(node):
+    """An identity group in the same place in paint order, and the same column of a Copies."""
+    parent, group = node.parent, Group()
+    at = parent.children.index(node)
+    parent.add(group)
+    parent.children[at] = parent.children.pop()
+    node.parent = None
+    group.add(node)
+    return group
+
+
+def _over(node, fades):
+    group = _wrap(node)
+    for clip, fade in fades:
+        group.progress("opacity", lambda p, cur, *, f=fade: f._paint_fade.read("value"), during=clip.interval, release=clip.release, site=clip.site)
+
+
+def _fade_once(compiler, marks):
+    """A Group need not have a node. Its fade then has a clip on each member. Keep the surface's, not both.
+    Paint that crosses the group's edge needs a different opacity track on either side of it."""
+    panes, shared, parts = {}, {}, {}
+    for mark, receivers in marks:
+        fades = {key: (node, i) for node in _chain(mark, None) for key, i in _fades(compiler, node)}
+        if not fades:
+            continue
+        groups = {}
+        for surface in receivers:
+            common = set()
+            for node in _chain(surface, _holding(mark, surface)):
+                for key, i in _fades(compiler, node):
+                    if key not in fades:
+                        continue
+                    carrier, at = fades[key]
+                    if carrier is not mark and _under(carrier):
+                        continue
+                    common.add(key)
+                    shared.setdefault(carrier, {})[at] = key[1]
+                    if node is surface:
+                        panes.setdefault(surface, {})[i] = key[1]
+            groups.setdefault(frozenset(common), []).append(surface)
+        parts[mark] = groups, fades
+
+    # Keep the row choice on the original child, even when the paint it carries splits in two.
+    for mark, (groups, fades) in parts.items():
+        if not groups:
+            continue
+        parent = _wrap(mark) if len(groups) > 1 else None
+        for j, (common, on) in enumerate(groups.items()):
+            part = mark if not j else mark.copy(keep_clip=lambda _: True)
+            if parent:
+                if j:
+                    parent.add(part)
+                part.on = tuple(on)
+            extra = [(node.clips("opacity")[i], key[1]) for key, (node, i) in fades.items()
+                     if node is not mark and i in shared.get(node, {}) and key not in common]
+            if extra:
+                _over(part, extra)
+            if j:
+                _unfade(part, {fades[k][1]: k[1] for k in common if fades[k][0] is mark})
+        shared[mark] = {fades[k][1]: k[1] for k in next(iter(groups)) if fades[k][0] is mark}
+    for node, common in shared.items():
+        _unfade(node, common)
+    for surface, common in panes.items():
+        # The renderer takes a pane's own opacity for its transmission beneath the paint. Fade the two from above.
+        base = surface.base("opacity")
+        clips = surface.clips("opacity")
+        if not is_expr(base) and base == 1 and not surface.maps and surface.shader is None and len(clips) == len(common):
+            continue
+        _over(surface, [(clips[i], fade) for i, fade in common.items()])
+        _unfade(surface, common)
+
+
 def lie(compiler) -> None:
     """Once every clip is written: from what each of the scene's marks goes along with the things that it lies on, and what moves both."""
     marks, stack = [], [compiler.core.root]
@@ -257,14 +354,17 @@ def lie(compiler) -> None:
 
                 raise DiagnosticError("MARK_INVALID", f"{n.type_name}: where does it lie?", *n.by_row,
                                       fix="Say at=, a point near its place on the thing, or facing=, the way it faces, or both; in P.Copies(mark, rows) the rows say it.")
-        if n.sticks and not n.goes_along:
+        if n.sticks and not n.goes_along or any(m.clips("opacity") for m in _chain(n, None)):
             marks.append(n)
-    moves = _Moves(compiler)
+    moves, painted = _Moves(compiler), []
     for n in marks:
+        receivers = list({id(s): s for top in (n.on or (compiler.core.root,)) for s in _under(top)}.values())
+        painted.append((n, receivers))
+        if not n.sticks or n.goes_along:
+            continue
         lay: Laid | None = n.__dict__.get("laid_as")
         if lay is not None and lay.line is not None:
             n.laid_at = compiler.point(lay.line, n.site)[0]
-        receivers = list({id(s): s for top in (n.on or (compiler.core.root,)) for s in _under(top)}.values())
         steps = [s for s in _steps(compiler, moves, n, receivers) if lay is None or _since(compiler, s[0], lay.till if lay.of else lay.line)]
         taken = []
         if lay is not None and lay.of is not None:
@@ -272,6 +372,7 @@ def lie(compiler) -> None:
         taken += [TakenAlong(iv.start, iv.end, tuple(receivers[k] for k in which), None if iv.max else A, None) for _, iv, which, A in steps]
         n.taken = tuple(taken)
         n.laid_on = () if lay is None else tuple(_stated(compiler, moves, n, lay, receivers, {id(m) for t in taken for m in t.on}))
+    _fade_once(compiler, painted)
 
 
 def _earlier(compiler, moves: _Moves, lay: Laid, receivers: dict) -> list:

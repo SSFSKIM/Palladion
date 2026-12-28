@@ -799,6 +799,30 @@ class _OfRows(_Start):
             r.known[column, component] = np.float64(v)
 
 
+def rows_as_it_starts(table, names, most: int = 1024) -> list[np.ndarray | None]:
+    """Of some rows of a table, evenly taken, what columns of these names hold as the scene starts, a row each; None of a column whose
+    values the script alone does not say. Rows that are not there are left out."""
+    some = np.unique(np.linspace(0, table.rows - 1, min(table.rows, most)).astype(int)) if table.rows else np.zeros(0, int)
+    every, columns, out = [_OfRow(table, int(r)) for r in some], [c.name for c in table.columns], []
+    many = _OfRows(every) if every else None
+    try:
+        there = np.array([bool(r.there()) for r in every], bool)
+    except (_Unknown, RecursionError):
+        there = np.ones(len(every), bool)
+    for name in names:
+        at = columns.index(name)
+        if table.columns[at].values is not None:
+            out.append(np.asarray(table.columns[at].values)[some[there]].astype(float))
+            continue
+        try:
+            for k in range(table.columns[at].width if table.columns[at].formula is not None else 0):
+                many.tell(at, k)
+            out.append(np.array([[float(r.read(at, k)) for k in range(table.columns[at].width)] for r, t in zip(every, there, strict=True) if t]))
+        except (_Unknown, RecursionError):
+            out.append(None)
+    return out
+
+
 class _Rows:
     """The rows that a child of a Copies is drawn for as the scene starts, some of many: of each its values, how much larger a
     surface is there, and the way it stands, or None where the authored values do not say. `over`: where the Copies does."""
@@ -866,7 +890,7 @@ class _Rows:
 
 def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: list, places: list) -> _Rows | None:
     """The rows that `n` is drawn for, those of its parent or where its parent is a Copies its own; None of what is drawn once."""
-    if parent >= 0 and isinstance(over := order[parent][0], Copies):
+    if parent >= 0 and isinstance(over := order[parent][0], Copies) and over.table is not None:
         return _Rows(over, next(k for k, c in enumerate(over.children) if c is n), places[parent])
     return copied[parent] if parent >= 0 else None
 
@@ -1119,6 +1143,17 @@ def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
     return points, np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
+
+
+def coarsest_patches(n: N.Surface) -> tuple[int, int]:
+    """Of a function's surface with triangles by the picture, how many of the coarsest patches it has along u and along v: a
+    patch is about square as the scene starts, and stays that part of the range whatever becomes of the surface."""
+    try:
+        along_u, along_v, _ = curve_lengths(n)
+        longer = round(math.log2(along_u / along_v))
+    except (ValueError, ZeroDivisionError, OverflowError):  # of no size, or one that nobody can tell
+        longer = 0
+    return 2 ** min(max(longer, 0), 6), 2 ** min(max(-longer, 0), 6)
 
 
 def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:

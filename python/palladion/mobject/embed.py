@@ -35,7 +35,7 @@ class InWorld(Owner):
     nearer the camera hides it. It is seen in its colours as they are written: no lamp shines on it and it throws no shadow.
 
     It lies as it was drawn, in the plane of x and y, its up along y: `.rotate(P.PI / 2, axis=P.RIGHT)` stands it upright,
-    facing -y. `width`, `height` and `depth` are read along the scene's x, y and z, as of every thing: of a card that has been
+    facing -y. `width`, `height` and `depth` are read along the scene's x, y and z, as of any drawing: of a card that has been
     turned they are how far it reaches that way, and no more the sides of the drawing on it. For those read the drawing before it is
     put on the card, or the card before it is turned."""
 

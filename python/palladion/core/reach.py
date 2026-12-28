@@ -421,7 +421,7 @@ class Reached:
             self._read(n, n.expressions(), t, t)
             for c in n.makers() if isinstance(n, SampledField) else ():
                 self._need_seen(n, c, t)
-        elif isinstance(n, (Copies, Lines)):  # and worked out at the time of what copies by it, or is a line through it
+        elif isinstance(n, (Copies, Lines)) and n.table is not None:  # worked out at the time of what copies by it, or is a line through it
             self._read(n, n.table.expressions(), t, t)
         if isinstance(n, Rig):
             self._read(n, _exprs(n.expressions()), t, t)
