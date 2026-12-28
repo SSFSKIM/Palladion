@@ -5,6 +5,7 @@
 // A pixel of a slice of the shutter has eight samples: the four places of the view's own, in each half of the slice, each at a
 // moment of its own. So a picture of one place and moment lies beside seven others in the target, an instance each, and a frame
 // has 32 moments. crowdCardsSum makes of them what engine.crowd lays behind its own copies, and what hides those.
+import palladion.gpu.push;
 #include "crowd_over.slang"
 #include "crowd_colour.slang"
 #include "crowd_behind.slang"

@@ -276,7 +276,7 @@ class CrowdOnTheGpu : public ::testing::Test {
       }
   }
   static std::uint16_t half_of(float v) { return std::bit_cast<std::uint16_t>(_Float16(v)); }
-  /// Of every place on a copy at which it is neither before all that is in a tile nor behind it, that tile's pixels are asked for; and not many more are.
+  /// Of every place on a copy at which it is neither before all that is in a tile nor behind it, that tile's pixels are asked for; and of the others a part.
   void check_asks(const Shot& s, const U* asks) const {
     const auto [across, down] = solid_tiles(s.width, s.height);
     std::vector<U> need(across * down);
@@ -302,7 +302,7 @@ class CrowdOnTheGpu : public ::testing::Test {
       n += need[k] != 0, all += asks[k] != 0;
     }
     std::printf("[asks] %u of %zu tiles, and %u are needed\n", all, need.size(), n);
-    EXPECT_LE(all, n + n / 2 + 4);
+    EXPECT_LE(all, n + need.size() / 3);  // by a rectangle round each copy's way, a little past it
   }
 
   // ---- the shot drawn

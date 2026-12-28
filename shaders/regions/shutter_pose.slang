@@ -808,7 +808,11 @@ Parts lightOfPlace(uint k, uint tile, uint2 xy, uint place, uint mine, Starts st
         float4 c;
         float3 d;
         placeLight<false>(k, m, starts, t, lasts, off, c, d);
+#ifdef CROWD
+        gather(all, lay(crowdAtPlace(place, float(i) * lasts, float(i + 1u) * lasts), placeFrom(c, d, 1.0, false)), lasts);
+#else
         gather(all, placeFrom(c, d, 1.0, false), lasts);
+#endif
     }
     return all;
 }
