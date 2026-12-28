@@ -120,6 +120,56 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     for (uint k = 0; k < 3; k++) parts(1)[i].c[k] = ends[k] * a, parts(1)[i].c[3 + k] = ends[k] * b;
 }
 
+// ---- Of a part of a sea: what is thin ------------------------------------------------------------------------------------
+// Water that has been thrown up is clear, and a sea is as dark as it is deep. So it is drawn as two bodies: `work` with what is thin sunk away, crowns, jets,
+// drops, which is as opaque as the sea's sheet; and the surface itself where that has sunk, which is seen through. Where both are one the first is drawn alone, so
+// that a jet rises clear out of dark water and nothing shows where the one ends. Thin is what has little water about it: `push` holds, 64 a brick and twice,
+// what share of all within four cells about each cell is water, 1 all of it.
+
+/// P.a 0: of each cell by itself. 1, 2, 3: with those along x, y, z, out of one half into the other.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqThin(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint slot = inRows(gid.xy);
+    if (slot >= G.flows) return;
+    const int3 c = un4(li);
+    float v = 0;
+    if (P.a == 0)
+        for (int i = 0; i < 8; i++) {
+            const uint k = slot * 512 + in8(2 * c + corner(i));
+            v += .125 * (G.solid[k] < 0 ? 1 : saturate(.5 - 2 * G.work[k] / G.h));
+        }
+    else {
+        for (int d = -4; d <= 4; d++) {
+            int3 o = c;
+            o[min(P.a, 3) - 1] += d;
+            const uint s = beside4(slot, o);
+            const bool deep = (place(bricks(0)[slot]) * 4 + o).z < G.box0[2];
+            v += (1 - float(d * d) / 25) * (s < G.flows ? float(G.push[s * 192 + 64 * ((P.a - 1) & 1) + in4(o)]) / 65536 : deep ? 1 : 0);
+        }
+        v /= 6.6;
+    }
+    G.push[slot * 192 + 64 * (P.a & 1) + li] = int(round(v * 65536));
+}
+/// How far a place of the surface sinks, metres.
+float sunkAt(uint slot, int3 c) {
+    const float3 q = .5 * float3(c) - .25, f = q - floor(q);
+    const int3 n = int3(floor(q));
+    float v = 0;
+    for (int i = 0; i < 8; i++) {
+        const uint s = beside4(slot, n + corner(i));
+        v += share(corner(i), f) * (s < G.flows ? float(G.push[s * 192 + 64 + in4(n + corner(i))]) / 65536 : 0);
+    }
+    return 3 * G.h * smoothstep(.42, .28, v);
+}
+[shader("compute")]
+[numthreads(4, 4, 4)]
+void lqSink(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    uint slot;
+    int3 c;
+    if (anEighth(gid.xy, l, slot, c)) G.work[slot * 512 + in8(c)] += sunkAt(slot, c);
+}
+
 /// The liquid's shape at the surface's places: in its surface, and no further into a wall than a hair. At the rim of all bricks there is none, so
 /// that what is drawn is closed.
 [shader("compute")]
@@ -143,13 +193,17 @@ uint beside8(uint slot, int3 c) {
 }
 float shapeAt(uint slot, int3 c) { const uint s = beside8(slot, c); return s < G.flows ? shape()[s * 512 + in8(c)] : G.h; }
 
-groupshared uint gIn[27];     // of the 9 x 9 x 9 places which are in it, a bit each
+groupshared uint gIn[27], gThin[27];  // of the 9 x 9 x 9 places which are in it, a bit each; and which are where a sea's water is thin
 groupshared uint gMask[16], gQuads, gOf[512];  // two places a thread, so that a group is no more than 256
 bool isIn(int3 c) { const int i = c.x + 9 * (c.y + 9 * c.z); return (gIn[i >> 5] >> (i & 31) & 1) != 0; }
 void readIn(uint slot, uint li) {
-    if (li < 27) gIn[li] = 0;
+    if (li < 27) gIn[li] = 0, gThin[li] = 0;
     GroupMemoryBarrierWithGroupSync();
-    for (uint i = li; i < 729; i += 256) if (shapeAt(slot, int3(i % 9, i / 9 % 9, i / 81)) < 0) InterlockedOr(gIn[i >> 5], 1u << (i & 31));
+    for (uint i = li; i < 729; i += 256) {
+        const int3 c = int3(i % 9, i / 9 % 9, i / 81);
+        if (shapeAt(slot, c) < 0) InterlockedOr(gIn[i >> 5], 1u << (i & 31));
+        if (P.a == 1 && sunkAt(slot, c) > .1 * G.h) InterlockedOr(gThin[i >> 5], 1u << (i & 31));
+    }
     GroupMemoryBarrierWithGroupSync();
 }
 bool drawnAt(uint slot, int3 c) {  // a part of a sea ends where the sea's own sheet goes on
@@ -157,14 +211,31 @@ bool drawnAt(uint slot, int3 c) {  // a part of a sea ends where the sea's own s
     const int3 n = (place(bricks(0)[slot]) * 8 + c) >> 1;
     return all(n.xy >= int2(G.seen0[0], G.seen0[1])) && all(n.xy < int2(G.seen1[0], G.seen1[1])) && n.z >= G.box0[2];
 }
+/// Whether faces are drawn about the lines from a place: P.a 1, of what is thin alone.
+bool facesAt(uint slot, int3 c) {
+    const int i = c.x + 9 * (c.y + 9 * c.z);
+    return drawnAt(slot, c) && (P.a != 1 || (gThin[i >> 5] >> (i & 31) & 1) != 0);
+}
 int quadsAt(uint slot, int3 c) {
-    if (!drawnAt(slot, c)) return 0;
+    if (!facesAt(slot, c)) return 0;
     const bool me = isIn(c);
     int n = 0;
     for (int a = 0; a < 3; a++) { int3 e = c; e[a]++; n += isIn(e) != me ? 1 : 0; }
     return n;
 }
-/// How many points and faces each brick has, and lone drops.
+/// Whether a face has its corner in a cube.
+bool usedAt(uint slot, int3 c) {
+    for (int a = 0; a < 3; a++)
+        for (int i = 0; i < 4; i++) {
+            int3 p = c;
+            p[(a + 1) % 3] += i & 1, p[(a + 2) % 3] += i >> 1;
+            int3 e = p;
+            e[a]++;
+            if (isIn(p) != isIn(e) && facesAt(slot, p)) return true;
+        }
+    return false;
+}
+/// How many points and faces each brick has, and lone drops. P.a, of a part of a sea: 0 what is sunk, 1 what is thin, with the drops.
 [shader("compute")]
 [numthreads(8, 8, 4)]
 void lqCount(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_GroupIndex) {
@@ -177,7 +248,7 @@ void lqCount(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
         const int3 c = int3(l) + int3(0, 0, 4 * half);
         int in_ = 0;
         for (int i = 0; i < 8; i++) in_ += isIn(c + corner(i)) ? 1 : 0;
-        if (in_ != 0 && in_ != 8) InterlockedOr(gMask[in8(c) >> 5], 1u << (in8(c) & 31));
+        if (in_ != 0 && in_ != 8 && (G.seas == 0 || usedAt(slot, c))) InterlockedOr(gMask[in8(c) >> 5], 1u << (in8(c) & 31));
         const int q = quadsAt(slot, c);
         if (q != 0) InterlockedAdd(gQuads, uint(q));
     }
@@ -186,7 +257,7 @@ void lqCount(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
     if (li != 0) return;
     uint n = 0, m = 0;
     for (uint i = 0; i < 16; i++) n += countbits(gMask[i]);
-    for (uint i = G.first[slot * 64]; i < min(G.first[slot * 64 + 64], G.particles); i++) m += lone()[i];
+    for (uint i = G.first[slot * 64]; i < min(G.first[slot * 64 + 64], G.particles); i++) m += G.seas == 0 || P.a == 1 ? lone()[i] : 0;
     counts()[slot * 4] = n, counts()[slot * 4 + 1] = gQuads, counts()[slot * 4 + 2] = m, counts()[slot * 4 + 3] = 0;
 }
 uint pointOf(uint slot, uint cube) {
@@ -316,7 +387,7 @@ void lqSides(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_Gr
         const int a = j % 3;
         const int3 c = int3(l) + int3(0, 0, 4 * (j / 3));
         const bool me = isIn(c);
-        if (!drawnAt(slot, c)) continue;
+        if (!facesAt(slot, c)) continue;
         int3 e = c;
         e[a]++;
         if (isIn(e) == me) continue;

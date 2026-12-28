@@ -162,13 +162,14 @@ class Fill:
 
 @dataclass(frozen=True, eq=False)
 class OfSea:
-    """The part of an open sea that is worked out: package.fbs LiquidSea."""
+    """The part of an open sea that is worked out: package.fbs LiquidSea. `thin`: the surface of what of it is thin, which is seen through."""
 
     wide: tuple[float, float, float]
     waves: np.ndarray  # n x 6
     lots: tuple[int, ...]
     of: tuple[Tracker, ...]
     top: SampledField
+    thin: Surface
     level: float = 0.
     depth: float = 1e5
     high: float = 0.
@@ -401,7 +402,7 @@ def settle(core) -> None:
             run = Bake(n, [], step=n.shape.step, settle=math.ceil(liquid.settle * FLICKS_PER_SECOND / n.shape.step - 1e-6), beside=with_it, type_name=n.type_name)
             run.site = n.site
             if liquid.sea is not None:
-                liquid.sea.top.step = n.shape.step
+                liquid.sea.top.step = liquid.sea.thin.shape.step = n.shape.step
             if with_it:
                 with_it.beside = run
             core.root.add(run)
@@ -554,7 +555,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))
     reads = emitter.vector(fb.BakeStartReadsVector, reads)
     given = emitter.node_index[id(n.gives)]
-    gives = b.CreateNumpyVector(np.array([given, *([emitter.node_index[id(liquid.sea.top)]] if liquid and liquid.sea is not None else [])], np.uint32))
+    gives = b.CreateNumpyVector(np.array([given, *([emitter.node_index[id(q)] for q in (liquid.sea.top, liquid.sea.thin)] if liquid and liquid.sea is not None else [])], np.uint32))
     fb.BakeStart(b)
     fb.BakeAddSolverType(b, fb.BakeSolver.LiquidSolver if liquid else fb.BakeSolver.ClothSolver if cloth else fb.BakeSolver.GasSolver)
     fb.BakeAddSolver(b, solver)

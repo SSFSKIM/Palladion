@@ -2530,7 +2530,7 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
           run.state.called = called(comp, run.shapes[0]) + " with " + run.state.called;
           if (const S::LiquidSolver* liquid = c.solver_as_LiquidSolver()) {
             LiquidRun water = liquid_run(v, *liquid, &its);
-            at = i, run.rows.sample = run.top == kNone ? 2 : 3;  // behind its points and its faces
+            at = i, run.rows.sample = run.top == kNone ? 2 : 5;  // behind its points and its faces, of a part of a sea both twice, and how high that stands
             run.plan = sim::afloat_plan({std::move(water.liquid), std::move(its.run), std::move(water.floats)}, std::move(water.given), std::move(its.given), &overlaps);
           } else {
             ClothRun cloth = cloth_run(v, *c.solver_as_ClothSolver(), &its);
@@ -2659,7 +2659,7 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     if (run.top != kNone) {
       try {
         put_top(build, *object.composition->nodes[run.top]->kind.AsSampledField(), run.state.done, [&](std::uint32_t n) {
-          const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(2).digest});
+          const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(4).digest});
           flatbuffers::Verifier sound(file.bytes.data(), file.bytes.size());
           if (!sound.VerifyBuffer<S::ColumnData>(nullptr)) throw std::runtime_error("sample " + std::to_string(n) + " is not what was worked out");
           const auto* v = flatbuffers::GetRoot<S::ColumnData>(file.bytes.data())->singles();
@@ -2679,7 +2679,8 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
       std::array<float, 3> least{}, most{};
       bool some = false;
       for (std::uint32_t n = first; n < reach; ++n) {
-        const sim::Entry::Sample& s = list.find(run.names->names[n])->samples.at(g);
+        const bool own = mesh && !mesh->mesh;  // a liquid's: its faces come beside its points
+        const sim::Entry::Sample& s = list.find(run.names->names[n])->samples.at(own ? 2 * g : g);
         const auto named = [&](const sim::Entry::Sample& of, const char* role) {
           const auto [at, fresh] = known.try_emplace(of.digest, std::uint32_t(object.blobs.size()));
           if (fresh) {
@@ -2695,8 +2696,8 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
         if (mesh) {
           auto sample = std::make_unique<S::ShapeSampleT>();
           sample->points = at, sample->low = vec(s.low), sample->high = vec(s.high), sample->fastest = vec(s.fastest);
-          if (!mesh->mesh) {  // a liquid's: its faces come beside its points
-            const sim::Entry::Sample& faces = list.find(run.names->names[n])->samples.at(g + 1);
+          if (own) {
+            const sim::Entry::Sample& faces = list.find(run.names->names[n])->samples.at(2 * g + 1);
             sample->mesh = named(faces, "faces");
             try {
               const ir::Blobs::Held held = blobs->open(ir::Hash{faces.digest}, false);

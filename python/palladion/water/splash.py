@@ -29,6 +29,7 @@ class Part:
     size: tuple
     finest: float | None
     draft: bool
+    thin: object = None  # the surface of what of it is thin, which is seen through
     middle: list = field(default_factory=lambda: [N.Tracker(type_name="Splash") for _ in range(2)])
     drift: list = field(default_factory=lambda: [N.Tracker(type_name="Splash") for _ in range(2)])
     lots: list = field(default_factory=list)
@@ -79,7 +80,7 @@ class Part:
             field.sampled("top", 3)
             field.sample(dict(top=np.zeros((ny, nx, 3), np.float32)))
             self.lots = [N.Tracker(type_name="Splash") for _ in range(2 * len(lots))]
-            self.made = key, bakes.OfSea(wide, np.concatenate(waves).astype(np.float32), tuple(lots), (*self.middle, *self.drift, *self.lots), field, depth=depth, high=float(top))
+            self.made = key, bakes.OfSea(wide, np.concatenate(waves).astype(np.float32), tuple(lots), (*self.middle, *self.drift, *self.lots), field, self.thin, depth=depth, high=float(top))
         said = [*sea._sets()[0], *sea._sets()[1]]
         for node, v in zip((*self.drift, *self.lots), (*(v * X.time() for v in sea._current), *(v for s in said for v in s)), strict=True):
             node.value = v, 0.0
@@ -180,14 +181,16 @@ def _turns(thing) -> bool:
     return False
 
 
-def put(sea, parts: list, looks: list, records: list) -> None:
-    """Gives each part's liquid its record and its look; `taken` gives back what it had."""
-    sea.__dict__["_splashed"] = [(liquid.node, liquid.node.liquid, liquid.node.shader) for liquid, _ in parts]
-    for (liquid, _), look, record in zip(parts, looks, records, strict=True):
+def put(sea, parts: list, looks: list, records: list, clear: bool) -> None:
+    """Gives each part's liquid its record and its look; `taken` gives back what it had. What is thin is clear water, unless the sea has a look of its own."""
+    sea.__dict__["_splashed"] = [(liquid.node, liquid.node.liquid, liquid.node.shader, part.thin, part.thin.shader, part.thin.clear) for liquid, part in parts]
+    for (liquid, part), look, record in zip(parts, looks, records, strict=True):
+        if not clear:
+            part.thin.shader, part.thin.clear = look, None
         liquid.node.liquid = replace(liquid.node.liquid, sea=record, cell=record.top.axes[0].step)
         liquid.node.shader = look
 
 
 def taken(sea) -> None:
-    for node, liquid, shader in sea.__dict__.pop("_splashed", ()):
-        node.liquid, node.shader = liquid, shader
+    for node, liquid, shader, thin, its, clear in sea.__dict__.pop("_splashed", ()):
+        node.liquid, node.shader, thin.shader, thin.clear = liquid, shader, its, clear

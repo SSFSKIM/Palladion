@@ -310,7 +310,7 @@ struct Kernels {
   Pipe to_faces, faces, own, film, full, ask, rows, project, spread, along, move, apart;                   // flow
   Pipe coarse, relax, down, bottom, apply, all, drag, alone;                                         // solve
   Pipe carry, free, mend, take, said, give, into, calm, distance;                                       // skin
-  Pipe lone, shape, count, points, sides, drops;                                                     // mesh
+  Pipe thin, sink, lone, shape, count, points, sides, drops;                                                     // mesh
   Pipe sea, sea_faces, sea_skin, sea_fill, sea_top, foam_tell, foam;                                                 // of a part of a sea
   Pipe tie, tell, wet, pull;                                                                         // what it moves
 };
@@ -330,7 +330,7 @@ Kernels kernels_on(gpu::Device& d) {
   make(k.drag, liquid_drag(), "lqDrag"), make(k.alone, liquid_drag(), "lqAlone");
   make(k.carry, liquid_skin(), "lqCarry"), make(k.free, liquid_skin(), "lqFree"), make(k.mend, liquid_skin(), "lqMend"), make(k.take, liquid_skin(), "lqTake");
   make(k.said, liquid_skin(), "lqSaid"), make(k.give, liquid_skin(), "lqGive"), make(k.into, liquid_skin(), "lqInto"), make(k.calm, liquid_skin(), "lqCalm"), make(k.distance, liquid_skin(), "lqDistance");
-  make(k.lone, liquid_mesh(), "lqLone"), make(k.shape, liquid_mesh(), "lqShape"), make(k.count, liquid_mesh(), "lqCount"), make(k.points, liquid_mesh(), "lqPoints");
+  make(k.thin, liquid_mesh(), "lqThin"), make(k.sink, liquid_mesh(), "lqSink"), make(k.lone, liquid_mesh(), "lqLone"), make(k.shape, liquid_mesh(), "lqShape"), make(k.count, liquid_mesh(), "lqCount"), make(k.points, liquid_mesh(), "lqPoints");
   make(k.sides, liquid_mesh(), "lqSides"), make(k.drops, liquid_mesh(), "lqDrops");
   make(k.tie, liquid_float(), "lqTie"), make(k.tell, liquid_float(), "lqTell"), make(k.wet, liquid_float(), "lqWet"), make(k.pull, liquid_float(), "lqPull");
   make(k.sea, liquid_sea(), "lqSea"), make(k.sea_faces, liquid_sea(), "lqSeaFaces"), make(k.sea_skin, liquid_sea(), "lqSeaSkin"), make(k.sea_fill, liquid_sea(), "lqSeaFill"), make(k.sea_top, liquid_sea(), "lqSeaTop"), make(k.foam_tell, liquid_sea(), "lqFoamTell"), make(k.foam, liquid_sea(), "lqFoam");
@@ -495,13 +495,11 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     return std::uint32_t(std::clamp(std::ceil(r * r * r - .01), 1., 8.));
   }
 
-  std::vector<Block> samples() override {
-    stand();
-    const std::uint32_t f = lay_.flows;
-    use();
-    drawn();
+  /// The surface that is in `work`, its points and its faces. `thin`: of a part of a sea what is thin alone, with the drops.
+  void meshed(std::vector<Block>& out, bool thin) {
+    const std::uint32_t f = lay_.flows, how = thin ? 1 : 0;
     run(k_.shape, {}, f * 8ull);
-    run(k_.count, {}, f);
+    run(k_.count, {.a = how}, f);
     std::vector<std::array<std::uint32_t, 4>> of(f);
     back(Known0, 0, std::uint64_t(f) * 16, reinterpret_cast<std::uint8_t*>(of.data()));
     std::uint32_t points = 0, sides = 0, drops = 0;
@@ -515,20 +513,47 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
     }
     send(Known0, 0, raw(of));
     run(k_.points, {}, f * 8ull);
-    run(k_.sides, {}, f);
+    run(k_.sides, {.a = how}, f);
     if (drops) run(k_.drops, {.a = points, .b = 2 * sides, .c = in}, f);
     std::vector<Point> dots(std::max<std::uint32_t>(all, 3));
     std::vector<std::uint32_t> faces(std::max<std::size_t>(std::size_t(twos) * 6, 3));
     if (all) back(Points, 0, std::uint64_t(all) * sizeof(Point), reinterpret_cast<std::uint8_t*>(dots.data()));
     if (twos) back(Sides, 0, std::uint64_t(twos) * 24, reinterpret_cast<std::uint8_t*>(faces.data()));
+    for (std::size_t i = 0; i < std::size_t(twos) * 6; ++i)  // TRY
+      if (faces[i] >= all) {
+        std::size_t bad = 0, last = 0;
+        for (std::size_t j = 0; j < std::size_t(twos) * 6; ++j) if (faces[j] >= all) ++bad, last = j;
+        throw std::runtime_error("TRY: index " + std::to_string(faces[i]) + " of " + std::to_string(all) + " points (" + std::to_string(points) + " of the skin, " + std::to_string(drops) + " drops of " + std::to_string(in) + "), at " + std::to_string(i) + " of " + std::to_string(std::size_t(twos) * 6) + ", the skin's are " + std::to_string(std::size_t(sides) * 6) + "; " + std::to_string(bad) + " such, the last at " + std::to_string(last) + "; room " + std::to_string(room_.points) + " " + std::to_string(room_.sides));
+      }
     if (!twos) {  // nothing is there: a face without a size
       for (Point& p : dots) p = {{0, 0, 0}, {0, 0, 1}, {0, 0, 0}};
       faces = {0, 1, 2};
     }
-    std::vector<Block> out(sea() ? 3 : 2);
-    if (sea()) out[2].bytes = tops();
-    out[0] = points_block(dots);
-    out[1].bytes = faces_block(std::uint32_t(dots.size()), faces), out[1].low = out[0].low, out[1].high = out[0].high;
+    Block sides_;
+    out.push_back(points_block(dots));
+    sides_.bytes = faces_block(std::uint32_t(dots.size()), faces), sides_.low = out.back().low, sides_.high = out.back().high;
+    out.push_back(std::move(sides_));
+  }
+
+  // Points and faces; of a part of a sea those of what is as dark as it is, then of what is thin and seen through, and how high it stands.
+  std::vector<Block> samples() override {
+    stand();
+    use();
+    drawn();
+    std::vector<Block> out;
+    if (!sea()) {
+      meshed(out, false);
+      return out;
+    }
+    const std::uint32_t f = lay_.flows;
+    Bytes top = tops();
+    for (std::uint32_t a = 0; a < 4; ++a) run(k_.thin, {.a = a}, f);
+    std::vector<Block> thin;
+    meshed(thin, true);
+    run(k_.sink, {}, f * 8ull);
+    meshed(out, false);
+    for (Block& b : thin) out.push_back(std::move(b));
+    out.emplace_back().bytes = std::move(top);
     return out;
   }
 

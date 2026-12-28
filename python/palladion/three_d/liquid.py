@@ -45,6 +45,7 @@ KINDS = {
     "syrup": _Kind(1330, .075, (1.46, "#b4560e"), thick=1.2, wets=.9), "honey": _Kind(1420, .060, (1.49, "#d98a0b"), thick=8, wets=.9),
     "chocolate": _Kind(1270, .045, None, "#3a1b0c", .2, thick=2.5, wets=.9), "cream": _Kind(1000, .045, None, "#fbf3e0", .2, thick=.1), "paint": _Kind(1300, .035, None, "#d8262c", .15, thick=.8, wets=.9),
 }
+_THIN = Clear("water", tint="#a9d6cc", after=1.0)  # of a sea
 _FINE, _DRAFT = 40, 14  # cells across what it fills
 _LEAST = .0008  # metres
 
@@ -162,10 +163,15 @@ class Liquid(SurfaceHandle):
         k = KINDS["water"]
         node.liquid = bakes.Liquid(cell=float(finest or 1.), fills=(), weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick, touches=tuple(touched), draft=invocation.draft() and finest is None)
         surface_look(node, what, material=None, color=None, default=WHITE)
+        thin = _drawn_by_run(what, False, None)  # what of it is thin is seen through
+        thin._of_liquid = True
+        surface_look(thin, what, clear=_THIN, material=None, color=None, default=WHITE)
+        thin.closed = True
+        node.add(thin)
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)
-        self.__dict__.update(_of_sea=sea, _part=Part(things, around, size, None if finest is None else float(finest), invocation.draft()))
+        self.__dict__.update(_of_sea=sea, _part=Part(things, around, size, None if finest is None else float(finest), invocation.draft(), thin))
         self._filled, self._stuff = around if isinstance(around, Mobject) else things[0] if things else sea, []
 
     def get_critical_point(self, direction):

@@ -53,7 +53,7 @@ struct Begun : IDataTexel {
 
 // Two rows for each tile of each thing: what the tile is, in front, and the moments of the way that it is summed over, the
 // newest first. In front: (middle of the tile, its side in metres or 0 for none, how far back it goes in seconds), (where the thing is, how fast
-// it goes, seconds between two moments). A moment: (where it was from the tile's middle, how deep its lower end lay, how long ago), and below (which way it
+// it goes, seconds between two moments), (the moment from which on its way is one, half its breadth, 0, 0). A moment: (where it was from the tile's middle, how deep its lower end lay, how long ago), and below (which way it
 // was turned, how much of it counts, 0).
 struct Way : IDataTexel {
     struct Params {
@@ -107,7 +107,7 @@ struct Way : IDataTexel {
         const int j = int(xy.x) - kHead;
         if (j < 0) {
             if (below != 0) return 0.0;
-            return j == -kHead ? float4(middle, L, back) : j == 1 - kHead ? float4(here.xy, fast, every) : float4(from, 0.0, 0.0, 0.0);
+            return j == -kHead ? float4(middle, L, back) : j == 1 - kHead ? float4(here.xy, fast, every) : float4(from, max(min(body.x, body.y), 0.005), 0.0, 0.0);
         }
         // The moments lie still in time, all but the newest, so a thing that falls in between two is there between the same two ever after.
         const float s = j == 0 ? now : (floor(now / every) - float(j - 1)) * every, tau = now - s;
@@ -277,8 +277,8 @@ struct Wakes : IDataPasses {
 
 // White water: how much there still is at a place, and how young it is; laid out as the tiles are. Three things make it. A hull and its
 // screw leave a band behind the stern, that widens as it stirs on. The crest that stands off its bow breaks for as long as it is steep,
-// and leaves what it broke behind it, beside the hull. And what falls in, or comes up, leaves a round patch. Water that is stirred isn't
-// so evenly: `eddies` lie in the water where they were made, as large as what made them, and as foam goes it goes first between them.
+// and leaves what it broke behind it, beside the hull. And what falls in, or comes up, leaves a round patch. How
+// it lies there in patches is the material's to say (water.slang: `stirred`).
 struct Band : IDataTexel {
     struct Params {
         Field2<float4> way;
@@ -293,9 +293,6 @@ struct Band : IDataTexel {
         const float2 in = abs(x) / (0.5 * head.z);
         if (max(in.x, in.y) >= 1.0) return 0.0;
         const float reach = max(max(body.x, body.y), 0.01), beam = max(min(body.x, body.y), 0.005), lasts = 3.0 + 3.0 * sqrt(2.0 * reach);
-        const float texel = head.z / float(n);
-        const float eddies = noise(17u + uint(b), float3((x + head.xy) / (1.1 * beam), 0.0), texel / (1.1 * beam), 4);
-        const float rough = 1.4 * (eddies - 0.5);
         float2 most = 0.0;  // how strong it is, how young
         float4 newer = p.way.sample(int2(kHead, row));
         bool first = true;
@@ -313,11 +310,11 @@ struct Band : IDataTexel {
                 const float behind = gone - 0.8 * reach, since = gone + reach;
                 if (behind > 0.0) {
                     const float wide = beam * (0.8 + 0.4 * pow(behind / (2.0 * reach), 0.45));
-                    const float left = wet * smoothstep(0.12, 0.5, froude) * smoothstep(0.8, 3.0, fast) * exp(-behind / (fast * lasts)) * smoothstep(1.3, 0.4, off / wide + rough * saturate(0.3 + 0.1 * behind / reach));
+                    const float left = wet * smoothstep(0.12, 0.5, froude) * smoothstep(0.8, 3.0, fast) * exp(-behind / (fast * lasts)) * (0.6 + 0.4 * exp(-behind / (3.0 * reach))) * smoothstep(1.35, 0.35, off / wide);
                     if (left > most.x) most = float2(left, exp(-3.0 * behind / (fast * lasts)));
                 }
                 // The crest goes outwards as the hull goes on; it passed here when the bow was `passed` away.
-                const float passed = max(off + 0.15 * beam * rough - beam * smoothstep(0.0, 0.7 * reach, since), 0.0) / 0.24, after = since - passed;
+                const float passed = max(off - beam * smoothstep(0.0, 0.7 * reach, since), 0.0) / 0.24, after = since - passed;
                 if (after > 0.0) {
                     const float left = wet * smoothstep(0.18, 0.5, froude) * smoothstep(1.2, 4.0, fast) * exp(-passed / (1.3 * reach)) * exp(-after / (fast * 0.3 * lasts)) * smoothstep(0.0, 0.15 * beam, after * 0.24);
                     if (left > most.x) most = float2(left, exp(-3.0 * after / (fast * lasts)));
@@ -328,13 +325,12 @@ struct Band : IDataTexel {
             if (h > 1e-4 && (newer.z > 0.0) != (older.z > 0.0) && falls > 1.0) {
                 const float age = max(newer.w, 0.0), round = 0.5 * (body.x + body.y);
                 const float wide = round * (1.2 + 1.2 * (1.0 - exp(-1.5 * age)) * smoothstep(1.0, 5.0, falls));
-                const float left = ends * smoothstep(1.0, 4.0, falls) * exp(-age / lasts) * smoothstep(1.3, 0.5, length(x - lerp(newer.xy, older.xy, 0.5)) / wide + 0.6 * rough);
+                const float left = ends * smoothstep(1.0, 4.0, falls) * exp(-age / lasts) * smoothstep(1.35, 0.35, length(x - lerp(newer.xy, older.xy, 0.5)) / wide);
                 if (left > most.x) most = float2(left, exp(-3.0 * age / lasts));
             }
             newer = older;
             first = false;
         }
-        const float covered = smoothstep(0.0, 0.65, 1.45 * most.x - eddies) * lerp(0.5, 1.0, most.x);
-        return float2(covered, most.y) * smoothstep(1.0, 0.85, max(in.x, in.y));
+        return most * smoothstep(1.0, 0.85, max(in.x, in.y));
     }
 };

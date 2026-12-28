@@ -214,7 +214,7 @@ def make_clear(node, what: str, clear: Clear, *, plain=None, own: float | None =
 def _close(node, what: str) -> None:
     """Gives `node` its mesh as a closed body, and what its vertices have beside where more of them were needed. One given over time is asked at its
     first moment and stays as it is, and a liquid is closed at each."""
-    if node.__dict__.get("liquid") is not None:
+    if node.__dict__.get("liquid") is not None or node.__dict__.get("_of_liquid"):
         return
     body = closed(node.mesh)
     if body.open:

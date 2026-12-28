@@ -846,7 +846,7 @@ TEST(Poured, TheBuildPutsInWhatTheStoreHas) {
 
 /// A part of a sea, 24 by 26 cells: what `Poured` fills is none of it, and goes through it.
 struct Splashing : Poured {
-  std::uint32_t top, first;  // the field, and the first of the trackers that say how it goes
+  std::uint32_t top, thin, first;  // the field, the surface of what is thin, and the first of the trackers that say how it goes
 
   explicit Splashing(const sim::Digest& dry = kDry, const sim::Digest& skin = kDryFaces) : Poured(dry, 512, skin, kSkin.size(), 30, 0) {
     using palladion::eval::test::axis;
@@ -867,7 +867,11 @@ struct Splashing : Poured {
     sea->waves = std::make_unique<S::ResourceRef>(ref(column_data(std::vector<float>{1, 0, 3, 1, .05f, 0, 0, 2, 4, 1, 0, .02f})));
     for (std::uint32_t k = 0; k < 6; ++k) sea->of.push_back(first + k);
     solver().fills.clear(), solver().sea = std::move(sea);
-    run().gives.push_back(top);
+    S::NodeKindUnion same;
+    same.Set(S::SurfaceT(*pkg->composition->nodes[water]->kind.AsSurface()));
+    thin = add(std::move(same), 0, "Liquid");
+    along_time(thin);
+    run().gives.push_back(top), run().gives.push_back(thin);
   }
 };
 
@@ -875,7 +879,7 @@ TEST(Splashing, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
   Splashing good;
   EXPECT_EQ(refused(good), "");
   const std::vector<std::pair<std::function<void(Splashing&)>, std::string>> cases = {
-      {[](Splashing& f) { f.run().gives.pop_back(); }, "gives not two things"},
+      {[](Splashing& f) { f.run().gives.pop_back(); }, "gives not three things"},
       {[](Splashing& f) { f.solver().sea->top = f.water; }, "no field of two axes"},
       {[](Splashing& f) { f.grid_of(f.top).columns[0]->width = 2; }, "no field of two axes"},
       {[](Splashing& f) { f.solver().sea->depth = 0; }, "is a part of no sea there is"},
@@ -896,7 +900,7 @@ TEST(Splashing, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
 
 TEST(Splashing, TheBuildPutsInHowHighItStands) {
   Folder f;
-  const sim::Digest dry = f.put(202, 512), skin = f.store.put(kSkin);
+  const sim::Digest dry = f.put(202, 512), skin = f.store.put(kSkin), clear = f.put(203, 64);
   Splashing sea(dry, skin);
   const Built none = packed(sea, f.at);
   const auto all = names(none);
@@ -914,6 +918,8 @@ TEST(Splashing, TheBuildPutsInHowHighItStands) {
       e.moment = n, e.name = all[n], e.machine = "here";
       e.samples.push_back({f.put(std::uint8_t(n)), 64, {0, 0, 0}, {1, 1, 1}, {2, 2, 2}});
       e.samples.push_back({skin, kSkin.size(), {}, {}, {}});
+      e.samples.push_back({clear, 64, {0, 0, 0}, {1, 2, 1}, {2, 2, 2}});
+      e.samples.push_back({skin, kSkin.size(), {}, {}, {}});
       e.samples.push_back({f.store.put(top), top.size(), {}, {}, {}});
       list.add(e);
     }
@@ -921,6 +927,10 @@ TEST(Splashing, TheBuildPutsInHowHighItStands) {
   const Built some = packed(sea, f.at);
   const auto& nodes = *some.container->package()->composition()->nodes();
   EXPECT_EQ(nodes.Get(sea.water)->kind_as_Surface()->source_as_SampledMesh()->samples()->size(), 5u);
+  const auto& thin = *nodes.Get(sea.thin)->kind_as_Surface()->source_as_SampledMesh()->samples();
+  ASSERT_EQ(thin.size(), 5u);
+  EXPECT_EQ(some.blob(thin.Get(3)->points()), clear);
+  EXPECT_EQ(thin.Get(3)->high()->y(), 2);
   const auto& samples = *nodes.Get(sea.top)->kind_as_SampledField()->samples();
   ASSERT_EQ(samples.size(), 1u);
   EXPECT_EQ(samples.Get(0)->count(), 5u);

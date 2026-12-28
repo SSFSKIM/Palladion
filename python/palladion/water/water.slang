@@ -418,6 +418,12 @@ struct Water : ISurfaceMaterial {
         return o;
     }
 
+    // White water doesn't lie evenly: what stirred it left eddies as large as itself, which stay where they are in the water, and as the foam
+    // goes it goes first between them.
+    static float stirred(float strong, float2 x, float beam, uint number, float wide) {
+        const float n = noise(17u + number, float3(x / (1.7 * beam), 0.0), wide / (1.7 * beam), 5);
+        return saturate(1.25 * strong - 1.9 * (n - 0.5) * (1.15 - strong)) * smoothstep(0.0, 0.08, strong);
+    }
     // What the things that go through it add to a place, and how much white water they have left there, and how young. The smallest
     // tile that a place is in says that best.
     static float2 wakes(Params p, float2 x, float2 right, float2 below, float3 seas, inout Seen o) {
@@ -439,6 +445,7 @@ struct Water : ISurfaceMaterial {
                 const float inside = smoothstep(0.5, 0.42, max(abs(d.x), abs(d.y)) / L);
                 left = lerp(left, p.band.mean(at, right / L, below / L), inside);
             }
+            if (left.x > 0.002) left.x = stirred(left.x, x, max(p.way.sample(int2(2, 6 * b)).y, 0.005), uint(b), max(length(right), length(below)));
             if (left.x > white.x) white = left;
         }
         o.squeeze += squeeze;

@@ -376,7 +376,7 @@ class Sea(SurfaceHandle):
             drawn = story.once(("drawn", len(states), len(story.asked), sun, id(given), *map(id, self._goers.values()), *((id(p), *p.wide()) for _, p in self._splashes)), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun, given))
             self.__dict__["_as_said"] = self.node.components, self.node.shader
             self.node.components, self.node.shader, looks, high = drawn
-            splash.put(self, self._splashes, looks, [part.of_sea(self, high) for _, part in self._splashes])
+            splash.put(self, self._splashes, looks, [part.of_sea(self, high) for _, part in self._splashes], given is None)
             eye = scene.camera.node
             if not isinstance(eye.far, (int, float)) or eye.far < 2e5:  # it sees the horizon
                 self.__dict__["_as_far"] = eye, eye.far

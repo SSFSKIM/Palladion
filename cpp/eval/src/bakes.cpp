@@ -183,7 +183,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver()) {
       if (b->space() != kNone) wrong("is of a liquid in the space of " + called(b->space()) + ", and a liquid lies in the scene");
       const S::LiquidSea* sea = liquid->sea();
-      if (gives != (sea ? 2u : 1u)) wrong(sea ? "is of a part of a sea, and gives not two things, its surface and how high it stands" : "is of one liquid, and gives " + std::to_string(gives) + " things");
+      if (gives != (sea ? 3u : 1u)) wrong(sea ? "is of a part of a sea, and gives not three things, its surface, how high it stands, and what of it is thin" : "is of one liquid, and gives " + std::to_string(gives) + " things");
       if (!over(liquid->cell()) || !over(liquid->weight()) || !not_below(liquid->tension()) || !not_below(liquid->thick()) || !(std::abs(liquid->wets()) <= 1)) wrong("is of no liquid there is: its cells and its weight are above 0, its tension and its thickness not below 0, and what it wets lies between -1 and 1");
       if (sea) {
         std::uint32_t lots = sea->lots() ? sea->lots()->size() : 0;

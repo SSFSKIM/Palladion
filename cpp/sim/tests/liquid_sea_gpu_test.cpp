@@ -61,7 +61,7 @@ std::unique_ptr<Plan> plan_of(const Told& t) {
 }
 struct Shown {
   std::vector<Digest> digests;
-  std::vector<LiquidMesh> meshes;
+  std::vector<LiquidMesh> meshes, thin;  // what is dark, and what is seen through
   std::vector<std::vector<float>> tops;
   float foam = 0;  // the most that there is of it
 };
@@ -73,9 +73,9 @@ Shown shown(const fs::path& at, const Plan& plan) {
     if (const Entry* e = list.find(n)) {
       std::vector<std::vector<std::uint8_t>> of;
       for (const auto& s : e->samples) out.digests.push_back(s.digest), of.push_back(*Store{at}.get(s.digest, fs::file_size(Store{at}.path(s.digest))));
-      EXPECT_EQ(of.size(), 3u);
-      out.meshes.push_back(liquid_mesh(of.at(0), of.at(1)));
-      const auto* high = flatbuffers::GetRoot<schema::ColumnData>(of.at(2).data())->singles();
+      EXPECT_EQ(of.size(), 5u);
+      out.meshes.push_back(liquid_mesh(of.at(0), of.at(1))), out.thin.push_back(liquid_mesh(of.at(2), of.at(3)));
+      const auto* high = flatbuffers::GetRoot<schema::ColumnData>(of.at(4).data())->singles();
       auto& top = out.tops.emplace_back();
       for (std::uint32_t k = 0; k < high->size(); k += 3) top.push_back(high->Get(k)), out.foam = std::max(out.foam, high->Get(k + 1));
     }
@@ -118,6 +118,7 @@ TEST(LiquidSea, AtRestItIsAMirrorWhateverItsBoxDoes) {
     EXPECT_NEAR(lo, kLevel, .02 * kCell) << "it has neither sides nor a bottom";
     EXPECT_NEAR(hi, kLevel, .02 * kCell);
     EXPECT_LT(off_, .02);
+    EXPECT_EQ(all.thin.back().faces.size(), 1u) << "nothing is thin: a face without a size";
     EXPECT_GT(area, .2 * kAcross * kAcross);
     EXPECT_LT(area, .8 * kAcross * kAcross);
   }
@@ -155,6 +156,9 @@ TEST(LiquidSea, WhatFallsIntoItIsTheSameInOneGoAndStopped) {
   const Shown a = shown(whole.at, *plan), b = shown(parts.at, *plan);
   EXPECT_EQ(a.digests, b.digests);
   EXPECT_GT(a.foam, .2) << "a splash is white";
+  std::size_t clear = 0;
+  for (const LiquidMesh& m : a.thin) clear = std::max(clear, m.faces.size());
+  EXPECT_GT(clear, 50u) << "and what flies up is thin";
   EXPECT_GT(off(t, a.tops.back(), 10 / 24., 8, [](double) { return 0; }), .04) << "it opened";
 }
 
