@@ -18,16 +18,17 @@ using U = std::uint32_t;
 constexpr char kRead[] = "lens_read", kTaps[] = "lens_taps", kTiles[] = "lens_tiles";
 
 struct Push {
-  std::uint64_t table = 0, products = 0, light = 0, copy = 0;
+  std::uint64_t table = 0, products = 0, light = 0;
   float from[2]{}, step[2]{};
   U parts[2]{}, size[2]{}, reach[2]{};
   U adding = 0, disc = 0, tiles = 0;
   float most = 1;
-  U tile = 0, width = 0, height = 0, reads = 0, copies = 0, pad = 0;
+  U tile = 0, width = 0, height = 0, pad = 0;
+  std::uint64_t cells = 0;
 };
 using Layout = shaders::push::lens2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, from) == Layout::offset::from && offsetof(Push, adding) == Layout::offset::adding &&
-              offsetof(Push, tiles) == Layout::offset::tiles);
+              offsetof(Push, tiles) == Layout::offset::tiles && offsetof(Push, cells) == Layout::offset::cells);
 
 const Copy& copy_of(const void* frame, std::span<const Node* const> nodes) {
   const Copy* c = world_of(frame).copy(copy_name(nodes.front()->params));
@@ -107,11 +108,11 @@ void record(RecordContext& c) {
       x = (size[0] + 7) / 8, y = (size[1] + 7) / 8;
       break;
     case 1:
-      p.table = e->address(c.uses[0][0]), p.light = e->address(c.uses[1][0]), p.copy = e->address(c.uses[2][0]);
+      p.table = e->address(c.uses[0][0]), p.light = e->address(c.uses[1][0]), p.cells = e->handle(c.uses[2][0]);
       x = (of.across() + 15) / 16, y = (of.down() + 15) / 16;
       break;
     default:
-      p.copy = e->address(c.uses[0][0]);
+      p.cells = e->handle(c.uses[0][0]);
       x = of.place.across, y = of.place.down;
   }
   e->dispatch(c.pipelines[c.template_index], &p, sizeof p, x, y);
@@ -129,7 +130,6 @@ Implementation lens_member(const char* kind) {
   i.exec.modules = {module};
   for (const char* e : {"lensLight", "lensGather", "lensTiles"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
   i.exec.plan = plan;
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{4 * copy_of(c.frame, c.nodes).words()}, {}}; };
   i.exec.sizes = sizes;
   i.exec.cpu = [](const CpuContext& c) {
     const Copy& of = copy_of(c.frame, c.nodes);

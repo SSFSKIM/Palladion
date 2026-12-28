@@ -48,7 +48,25 @@ through the strand. Against `Hair` of the exact renderer, on the card (`cpp/rend
 
 The engine's own pictures against paths followed through every strand and solid (`go_engine.py`), in squares of 12 pixels: how much light there is in all, and how far a square is off.
 
-@@EXACT
+| | the engine's light, of the exact | a square is off by |
+|---|---|---|
+| a rabbit in brown fur, three lamps | .86 | .50 |
+| a head of black hair, two lamps | .93 | .28 |
+| the same by its front lamp alone | .86 | .20 |
+| blond hair, two lamps | 1.03 | .23 |
+| white hair, two lamps | 1.13 | .26 |
+| black hair in even light | .98 | .17 |
+| white hair on a pale skin, in even light | 1.13 | .20 |
+| white hair on a white head, in even light, where all is to be 1 | .94 | .15 |
+
+Bare skin beside them has .94 to 1.00 of the exact light in the lamps' pictures and .86 in the even light's; that is the engine's surfaces, not the strands.
+
+![The rabbit and two heads of hair: the engine's picture on the left, paths through every strand on the right](2026-12-27-3d-picture-study-fine-things/exact.jpg)
+
+The rabbit is the worst, and it says where the method ends: its lit places have .65 of their light and its shaded ones up to 1.5 times theirs, for its coat is two cells deep
+([below](#where-its-structure-ends)). To the eye it is a softer rabbit, not a wrong one. Two things were tried against it and left out. What lets a lamp through near a strand could be read from
+the 64 single rays instead of the smooth form fitted to them: the rabbit's squares went from .50 to .48, and the black hair's from .28 to .31. And a lamp's shade could go by cells of twice the
+size: then the rabbit's squares are off by .58 and the black hair's by .41.
 
 What a cell answers, against paths through the strands themselves, for one of the 48 directions of each of some 2,000 cells (`go_answers_exact.py`). The first number is how far the sum is from the exact
 one, the second the correlation over single cells and directions.
@@ -63,7 +81,7 @@ one, the second the correlation over single cells and directions.
 What does not come by itself has gone round, so the two make up for each other: white fur has 1.013 of the light where the exact sum is 1.012. The rays that find what is near a point agree with the
 study's (`go_near_exact.py`, a head of black hair): .2187 and .2185 of the directions are open.
 
-What these leave: white and blond hair is 10 to 15 % too bright. Black hair, whose picture is nearly all glints, is right to 4 % in single lamps, and 13 % too dark in one that stands behind it.
+What these leave: white hair is about 13 % too bright, black hair in a lamp 7 to 14 % too dark.
 
 ## What it costs
 
@@ -76,7 +94,16 @@ strands and their look are the same, whatever moves. It takes 136 MB of the card
 
 ## Whether it stands still
 
-@@STEADY
+A film at 960 x 540 with eight steps, against the same film at twice the size brought down, over 13 frames (half a second) of a body that turns by 60 degrees in 2 s. Differences are of the picture as it is
+shown, 0 to 1; a tile is 24 pixels wide, and its swing is by how much its mean difference moves over the 13 frames.
+
+| | a pixel, rms | a tile, rms and most | a tile's swing, rms and most | what the picture itself moves in these tiles |
+|---|---|---|---|---|
+| the rabbit | .020 | .0026, .024 | .0063, .028 | .18, .44 |
+| black hair | .030 | .0063, .051 | .0076, .041 | .060, .32 |
+
+The largest are at the outline, where one of the two films has a hair and the other not yet. Drawing fewer and wider strands is not what they come from: with ten times as many drawn (.02 pixels wide
+instead of .2) the stage's rabbit differs by .011 a pixel at middle distance and .020 far away, and no tile's swing is above .0009.
 
 ## What it opens
 
@@ -90,8 +117,10 @@ strands and their look are the same, whatever moves. It takes 136 MB of the card
 
 - **A body keeps its shape.** It may be moved, turned and scaled, and its look may change, each at no cost beyond the frame's own. Strands whose rows move are refused by name.
   This is the one limit that matters for the films we want.
-- **88 cells along the longest side.** Light is told apart by cell, so a body whose coat is thinner than about a cell (a mouse's coat on a body a hundred times as long) has its light by the rays
-  that know what is near, not by the cells. Two bodies help: a tail, an ear of its own.
+- **88 cells along the longest side.** Light is told apart by cell, and the rabbit's coat is two cells deep. So its light is softer than the exact one: where a lamp stands behind the rabbit, strands
+  just past the edge of the shade still glow, and the lit edge itself has two thirds of its light. With 120 cells a side the squares of 12 pixels are off by .45 instead of .50 and the sum is .91
+  instead of .85, for 2.5 times the time and the room of making a body; a head of hair, whose hair is many cells deep, gains next to nothing (.27 instead of .28). A coat thinner than a cell (a
+  mouse's on a body a hundred times as long) has its light by the rays that know what is near alone. Two bodies help: a tail, an ear of its own.
 - **Two bodies do not shade each other**, nor does one take the other's light.
 - **Eight lamps** light a body, those that give it the most.
 - **Skin and ground take the strands' light as brightness alone**, not as colour: beside a red carpet a white wall stays white.
@@ -109,11 +138,13 @@ In the order in which I would take them.
    already), and each cell at rest gets a place and a turn from the moments of its strands at rest and posed. Answers and light stay with the cells at rest, and the lamps are turned back for each. I
    expect 1.5 to 2 ms for a moving body, which is a guess. First pictures: study 17's hopping rabbit, then a head of long hair for the study of people. It needs a second column for the rows at rest.
 2. **Hand-over between strands and blades.** `docs/doperpowers/specs/2026-12-28-copies-with-forms-of-their-own.md` has forms by distance for copies: a blade under about 2 pixels is a strand's.
-3. **Skin under a coat need not be lit.** The engine lights every pixel of the rabbit's skin before the coat hides it.
-4. **Shade between bodies**, and strands' colour on skin and ground.
-5. **`engine.strands.shares` and `.around` write in place**: each copies whole pictures now, about .5 ms of a frame far away.
-6. The undercoat as study 17's default, at the price above.
-7. `P.Create` of strands (they grow), copies of a body, strands of which a part shows.
+3. **More cells where a coat is thin.** The answers are kept for the cells that have strands alone; the pictures they are read from are whole cubes. Bricks of 8 cells, only where strands are, would
+   give a coat like the rabbit's four times the cells across its depth for about the room it takes now.
+4. **Skin under a coat need not be lit.** The engine lights every pixel of the rabbit's skin before the coat hides it.
+5. **Shade between bodies**, and strands' colour on skin and ground.
+6. **`engine.strands.shares` and `.around` write in place**: each copies whole pictures now, about .5 ms of a frame far away.
+7. The undercoat as study 17's default, at the price above.
+8. `P.Create` of strands (they grow), copies of a body, strands of which a part shows.
 
 ## Where things are
 

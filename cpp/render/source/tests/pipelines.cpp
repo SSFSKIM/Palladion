@@ -44,7 +44,8 @@ std::vector<Snapshot> registries(const gpu::Device& device) {
       parts.overlay = overlay, parts.rays = device.facts().rays.enabled, parts.mirrors = mirrors;
       const Snapshot base = add(source::make_registry(device.deviceClass(), parts));
       add(source::add_kernels(*base, std::make_shared<const render::exprnodes::Package>()));
-      for (const auto& more : {source::add_finish, source::add_layers, source::add_meter}) add(more(*base));
+      for (const auto& more : {source::add_finish, source::add_meter}) add(more(*base));
+      if (vulkan) add(source::add_layers(*base));  // on a Mac a scene with a coat, a sheen or an anisotropy is refused by name
       add(source::add_strands(*add(source::add_two_views(*base))));  // none without rays
       add(source::add_all_light(*base));  // none without rays
       if (overlay != std::string_view("coverage2d")) continue;

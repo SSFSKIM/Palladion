@@ -315,12 +315,12 @@ TEST_F(StrandsOnTheGpu, OfFewRowsTheyAreAsRoundAsOfMany) {
 }
 
 TEST_F(StrandsOnTheGpu, ABandAcrossThemShows) {
-  // Upright ones of five rows, some 40 px long, white but for one black row.
+  // Upright ones of five rows, some 40 px long, white but for one black row; in no order from side to side, for only the first of them are drawn.
   Coat c;
   c.each = 5;
   for (U i = 0; i < 3000; ++i)
     for (U k = 0; k < c.each; ++k) {
-      for (const double v : {-2 + 4 * i / 3000., .5 * k - 1, 0.}) c.places.push_back(float(v));
+      for (const double v : {-2 + 4 * std::fmod(.61803399 * i, 1.), .5 * k - 1, 0.}) c.places.push_back(float(v));
       for (int j = 0; j < 3; ++j) c.colors.push_back(k == 1 ? 0.f : 1.f);
       c.widths.push_back(.004f);
     }
@@ -337,7 +337,7 @@ TEST_F(StrandsOnTheGpu, NothingShowsBeforeTheCamerasNearPlane) {
     Coat c;
     for (U i = 0; i < 4000; ++i)
       for (const double z : {from, to}) {
-        for (const double v : {(i / 4000. - .5) * .4, -.02 + .01 * (i % 5), z}) c.places.push_back(float(v));
+        for (const double v : {(std::fmod(.61803399 * i, 1.) - .5) * .4, -.02 + .01 * (i % 5), z}) c.places.push_back(float(v));
         c.widths.push_back(.0008f);
       }
     return c;
