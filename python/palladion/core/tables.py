@@ -235,7 +235,9 @@ class Copies(Node):
     NAMES = ("table",)
     COLUMNS = ("place", "turn", "size", "shown", "which")
     thins = False  # whether far copies may be fewer and larger (package.fbs)
+    sides: list | None = None  # how large what is copied is, where that may be so (three_d/copies.py)
     lies_on: tuple = ()  # the surfaces that its places are on, wherever it stands itself (three_d/strewn.py)
+    strewn_at = None  # and where on them its copies were as they were strewn, a row each
 
     def __init__(self, table: Table, *children: Node, place: str | None = None, turn: str | None = None, size: str | None = None,
                  shown: str | None = None, which: str | None = None, **kw):

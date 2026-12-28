@@ -114,6 +114,27 @@ class Copy:
                 f"{self._number}, P.RED, P.BLUE), and by the thing that is copied, lambda r: P.Sphere(color=r.tint).")
 
 
+def stand(node: CopiesNode, which: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """How the copies of a node lie in its space: the turn and size of each, and its place, a row for each that is there; of the child `which` alone, where there are several. A TypeError where a function or samples say it."""
+    def of(name: str, otherwise):
+        if node.lies_on and name in ("place", "turn", "size"):  # where they stood on it; moved with it since, if they were
+            return node.strewn_at if name == "place" else np.broadcast_to(np.asarray(otherwise, float), (node.table.rows, len(otherwise)))
+        column = node.by[name]
+        c = None if column is None else next(c for c in node.table.columns if c.name == column)
+        if c is None:
+            return np.broadcast_to(np.asarray(otherwise, float), (node.table.rows, len(otherwise)))
+        if c.values is None:
+            raise TypeError(f"the copies' {name!r} goes by a function or by samples")
+        return c.values.astype(float)
+
+    place, turn, size = of("place", (0.0,) * 3), of("turn", (0.0, 0.0, 0.0, 1.0)), of("size", (1.0,) * 3)
+    shown = of("shown", (1.0,))[:, 0] >= 0.5
+    if which is not None:
+        shown = shown & (np.floor(of("which", (0.0,))[:, 0] + 0.5) == which)
+    place, turn, size = place[shown], turn[shown], np.broadcast_to(size[shown], (int(shown.sum()), 3))
+    return _linear(turn, size), place
+
+
 def _is(value, number: int, same: bool = True):
     """Whether a row's number is `number` to the nearest, or isn't exactly: a bool, or 1 or 0 at each moment where it goes with time."""
     if is_live(value):
@@ -148,17 +169,24 @@ _THIN_FROM = 256  # rows: of fewer each is somebody's
 _COVERS = 0.5
 
 
-def _thick(things: list, rows: Rows) -> bool:
-    """Whether the copies stand so close that together they cover what they are on, as fur, grass, leaves and crowds do: then far ones
-    may be drawn fewer and larger (package.fbs Copies.thins). Of stars, birds and what else stands apart each stays itself."""
+def _sides(things: list, rows: Rows) -> list | None:
+    """How long each of `things` is along its three axes, the shortest first; None where they are few, drawings, or follow a value."""
     if len(rows) < _THIN_FROM or any(not m._stands_in_space() for m in things):
+        return None
+    try:
+        return [sorted(float(m.length_over_dim(k)) for k in range(3)) for m in things]
+    except (TypeError, ValueError):  # it follows a value
+        return None
+
+
+def stand_close(sides: list | None, rows: Rows) -> bool:
+    """Whether the copies stand so close that together they cover what they are on, as fur, grass, leaves and crowds do: then far ones
+    may be drawn fewer and larger (package.fbs Copies.thins). Of stars, birds and what else stands apart each stays itself.
+    `sides`: `_sides` of what is copied."""
+    if sides is None:
         return False
     names = [c.name for c in rows.table.columns]
     sized = "size on it" if "size on it" in names else "size" if "size" in names and not rows.lies_on else None
-    try:
-        sides = [sorted(float(m.length_over_dim(k)) for k in range(3)) for m in things]
-    except (TypeError, ValueError):  # it follows a value
-        return False
     size = rows_as_it_starts(rows.table, [sized])[0] if sized is not None else np.ones((1, 1))
     place = rows.stood if rows.lies_on else rows.table.columns[names.index("place")].values if "place" in names else None
     if place is None and "place" in names:
@@ -267,8 +295,9 @@ class Copies(Owner):
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
         if rows.lies_on:  # they go by the thing, whatever is done to them (`strewn.stand`)
             node.by |= {w: rows._by_name(w) for w in ("place", "turn", "size")}
-            node.lies_on = rows.lies_on
-        node.thins = _thick(things, rows)
+            node.lies_on, node.strewn_at = rows.lies_on, rows.stood
+        node.sides = _sides(things, rows)
+        node.thins = self._stands and stand_close(node.sides, rows)
         super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))
 
     def _each(self, thing, made, things: list) -> list:
@@ -317,6 +346,7 @@ class Copies(Owner):
 
     _FOLLOWS = ("rows",)
     _spread = _of_points = False
+    _stands = True  # whether where they stand is known as they are made (flow/settle.py says so of what flows)
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """What all copies reach: each thing's box, once for every row that has it."""
@@ -332,23 +362,11 @@ class Copies(Owner):
         return super()._member_groups(member, self._everywhere(member, groups) if self._spread else groups)
 
     def _everywhere(self, member, groups: list) -> list:
-        def of(name: str, otherwise):
-            c = next((c for c in self.rows.table.columns if c.name == name), None)
-            if self.rows.lies_on and name in ("place", "turn", "size"):  # where they stood on it; moved with it since, if they were
-                return self.rows.stood if name == "place" else np.broadcast_to(np.asarray(otherwise, float), (len(self.rows), len(otherwise)))
-            if c is None:
-                return np.broadcast_to(np.asarray(otherwise, float), (len(self.rows), len(otherwise)))
-            if c.values is None:
-                raise TypeError(f"{self!r}: its copies stand where a function or samples put them, so they have no one place or "
-                                "size together: read one of them, field[17].get_center(), or place the whole by numbers")
-            return c.values.astype(float)
-
-        place, turn, size = of("place", (0.0,) * 3), of("turn", (0.0, 0.0, 0.0, 1.0)), of("size", (1.0,) * 3)
-        shown = of("shown", (1.0,))[:, 0] >= 0.5
-        if len(self._submobjects) > 1:
-            shown = shown & (np.floor(of("which", (0.0,))[:, 0] + 0.5) == [m is member for m in self._submobjects].index(True))
-        place, turn, size = place[shown], turn[shown], np.broadcast_to(size[shown], (int(shown.sum()), 3))
-        M = _linear(turn, size)
+        try:
+            M, place = stand(self.node, [m is member for m in self._submobjects].index(True) if len(self._submobjects) > 1 else None)
+        except TypeError:
+            raise TypeError(f"{self!r}: its copies stand where a function or samples put them, so they have no one place or "
+                            "size together: read one of them, field[17].get_center(), or place the whole by numbers") from None
         out = []
         for a, off in groups:
             if any(o is not None for o in off) or np.asarray(a).dtype == object:

@@ -11,13 +11,14 @@ import fcntl
 import importlib
 import json
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from .. import signs
 from ..durable import write_atomic
 
-MADE_BY = {"thing": "thing", "figure": "figure", "person": "person.make", "near": "person.near"}  # recipe: the module here that makes it
+MADE_BY = {"thing": "thing", "posed": "posed", "figure": "figure", "person": "person.make", "near": "person.near", "shorn": "shorn"}  # recipe: the module here that makes it
 
 
 class NotMade(Exception):
@@ -36,6 +37,8 @@ class Job:
     form: Mapping[str, Any] | None
     inputs: tuple[tuple[str, Path], ...]  # role, its main file (a list's others lie beside it)
 
+    signs: list[dict] = field(default_factory=list)  # frozen before a recipe can change or discard any input
+
     @property
     def out(self) -> Path:
         return self.folder / "out"
@@ -53,12 +56,21 @@ def run(folder: str | Path) -> dict:
     with open(folder / "held", "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)  # whoever asks whether this is still at work finds it held
         told = json.loads((folder / "job.json").read_text())
-        job = Job(folder, told["recipe"]["parameters"], told["form"], tuple((r, folder / p) for r, p in told["inputs"]))
+        inputs = tuple((r, folder / p) for r, p in told["inputs"])
+        marks = signs.merge(told.get("signs", []), *(signs.file(p) for _, p in inputs))
+        job = Job(folder, told["recipe"]["parameters"], told["form"], inputs, marks)
         job.out.mkdir(exist_ok=True)
         try:
             made = importlib.import_module(f"{__name__}.{MADE_BY[told['recipe']['name']]}").make(job)
             done = {"ok": True, "tools": {}, "sheet": None, **made}
+            main = job.out / done["main"]
+            if job.signs and main.suffix.lower() in (".png", ".jpg", ".jpeg"):
+                data = main.read_bytes()
+                if (marked := signs.signed(data, job.signs)) is not data:
+                    main.write_bytes(marked)
             done["media"] = _measured(job, done)
+            if job.signs:
+                done["media"]["signs"] = job.signs
         except NotMade as e:
             done = {"ok": False, "reason": str(e), "unfit": e.unfit}
         except Exception as e:  # noqa: BLE001 - the recipe's own fault: said, with where, and no candidate

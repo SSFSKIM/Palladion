@@ -265,6 +265,7 @@ class Model(ModelPart):
     file calls unlit is; `without=("unlit materials",)` brings it lit.
 
     An asset that the script asks for by words goes where a file goes: `Model(scene.thing("kettle", "an enamel kettle", width=.24))`.
+    `Model("fern")` is a ready one by its name, where the script has no file called so: `python3 -m palladion.library` lists them.
 
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
@@ -273,18 +274,26 @@ class Model(ModelPart):
         without = (without,) if isinstance(without, str) else tuple(without)
         if unknown := [w for w in without if w not in _LACKS]:
             raise ValueError(f"Model(without={unknown[0]!r}): one of {', '.join(map(repr, _LACKS))}")
+        from palladion import library
         from palladion.assets import Asset
 
         asset = file if isinstance(file, Asset) else None  # asked for by words: the thing, or what stands for it until then
         script, name = files.beside(call_site()[0]), asset.asset_id if asset is not None else os.fspath(file)
+        named = asset is None and isinstance(file, str) and library.NAME.fullmatch(file) and not (script.parent / file).is_file()
         try:
+            if named:
+                asset = library.model(file)
             if asset is not None:
                 data, beside_it = asset._shown()
                 found = gltf.read(data, lambda beside: beside_it[os.path.normpath(beside)].read_bytes(), without=without)
             else:
                 found = gltf.read(files.read(file, script), lambda beside: files.read(Path(file).parent / beside, script),
                                   without=without)
-        except (files.FileUnread, gltf.GltfError) as e:
+        except (files.FileUnread, gltf.GltfError, library.NotThere) as e:
+            if isinstance(e, library.NotThere):
+                _refuse("MODEL_INVALID", f"Model({name!r}): {e.why}.", e.fix)
+            if named and asset is None:
+                _refuse("MODEL_INVALID", f"Model({name!r}): there is no such file beside the script, and no ready one is called so.", library.instead(name, acts=False))
             _refuse("MODEL_INVALID", f"Model({name!r}): {e}.")
         if found.lacks:
             words = tuple(found.lacks)

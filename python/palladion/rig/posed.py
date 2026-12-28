@@ -18,6 +18,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.copying import SHADOW, _copy_value
 from palladion.mobject.handle import Mobject, _guard_edit, is_view, settling
 from palladion.mobject.layer import Layer
+from palladion.mobject.membership import about_to, one_edit
 from palladion.mobject.stepping import CALL, TRACING
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
@@ -85,7 +86,9 @@ class Posable(Mobject):
         nothing yet): after a play the line is a play of its own (`at_line`), and an updater can't make it."""
         if TRACING.traces or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(self._by_values(via))
-        if not is_view(via):
+        if is_view(via):
+            about_to()  # before any of it is said, not at the first value that it makes for it
+        else:
             _guard_edit(self._itself)
 
     def _by_values(self, via: Mobject) -> str:
@@ -177,9 +180,10 @@ class Posable(Mobject):
         self._before_edit(self)
         said = self._all_said()
         says = self._placed_whole(says)
-        for c, v in says.items():
-            if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
-                self._edit(self, c, lambda _, v=v: v)
+        with one_edit():
+            for c, v in says.items():
+                if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
+                    self._edit(self, c, lambda _, v=v: v)
         return self
 
     def _placed_whole(self, pose: Pose) -> Mapping:
@@ -200,6 +204,10 @@ class Posable(Mobject):
         """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
         stands = self._starts(poses)
         return stands if any(abs(v - start.get(c, self._at_rest(c))) > 1e-9 for c, v in stands.items()) else None
+
+    def _by_where(self, poses) -> bool:
+        """Whether what these come to goes by where it stands when they do, more than by their goals."""
+        return False
 
     def _ways_through(self, keys: Mapping[float, Pose], start: Pose, **how) -> dict:
         """Each control's way through the poses at their seconds (`pose.act`)."""

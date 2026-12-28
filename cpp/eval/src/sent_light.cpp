@@ -329,7 +329,7 @@ class Gatherer {
       const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program || tracked[i];
       if (changes && e_.nodes[i].lights_others > 0 && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
     }
-    strong_.resize(nodes.size(), 0);
+    strong_.resize(nodes.size(), 0), asked_strong_.resize(nodes.size(), 0);
     for (const std::uint32_t i : surfaces_)
       if (const NodePrep& p = e_.nodes[i]; !p.cut_by.empty() && (p.body || p.body_with != kNone)) ++bounding_[p.body ? i : p.body_with];
   }
@@ -632,7 +632,7 @@ class Gatherer {
       const auto& m = b.to_world.m;
       const V3 x{m[0], m[4], m[8]}, y{m[1], m[5], m[9]}, z{m[2], m[6], m[10]};
       const double size = std::cbrt(double(dot(cross(x, y), cross(x, y))) * double(dot(cross(y, z), cross(y, z))) * double(dot(cross(z, x), cross(z, x))));
-      all += power[i] = double(std::max({strong_[b.node], look.told, 1e-6f}) * look.throws * look.opacity) * b.shape->areas.back() * std::sqrt(size);
+      all += power[i] = double(std::max({strong_[b.node], asked_strong_[b.node], look.told, 1e-6f}) * look.throws * look.opacity) * b.shape->areas.back() * std::sqrt(size);
     }
     if (!(all > 0) || !std::isfinite(all)) return;
     double until = 0;
@@ -1484,7 +1484,8 @@ class Gatherer {
   bool placed_ = false;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> surfaces_, lights_, lamps_, shines_;
-  std::vector<float> strong_;  // by node: the most that it shone so far
+  std::vector<float> strong_;  // by node: the most that it shone so far by what the scene states, of which `digest` tells
+  std::vector<float> asked_strong_;  // and by what its shader answered, which follows from the instants before: who finds what is kept asks none
   std::map<ir::Hash, std::shared_ptr<const SentInside>> sends_;  // by all that one is made of
   std::set<std::uint32_t> untold_;
   std::map<const void*, HashOnce> held_;  // of its shapes and pictures
@@ -1992,7 +1993,7 @@ void Gatherer::ask(Instant& in, std::span<const Eye> eyes) {
       glow = glow + V3{a.glow[0], a.glow[1], a.glow[2]} * (1 / float(worn.cells.answers.size()));
       through = through || a.opacity < .999f;
     }
-    strong_[worn.node] = std::max(strong_[worn.node], luminance(glow));
+    asked_strong_[worn.node] = std::max(asked_strong_[worn.node], luminance(glow));
     for (Look& l : in.looks)
       if (l.worn == int(w)) l.glow = glow, l.through = through;
   }
@@ -3072,7 +3073,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
 }
 
 /// Of all that a watch goes by: the package without what is one constant for the whole film and only told apart from itself, as the
-/// colours of most things. So a build in which such a one is another finds the watch of the one before.
+/// colours of most things and what their shaders are asked with. So a build in which such a one is another finds the watch of the one before.
 ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluator, bool answers, bool says) {
   const auto& e = impl_of(evaluator);
   const std::unique_ptr<S::ScenePackageT> p(package.package()->UnPack());
@@ -3081,11 +3082,17 @@ ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluato
     if (std::size_t(t.node) < used.size()) used[std::size_t(t.node)].push_back(t.property);
   for (const auto& r : e.read_entries)
     if (r.channel == S::ReadChannel::Property) used[r.node].push_back(r.property);
+  p->composition->background.reset();  // it lights nothing
+  // The shaders that say how surfaces look: what one is asked with is only held against the frame before.
+  std::vector<char> worn(e.nodes.size(), 0);
+  for (const NodePrep& n : e.nodes)
+    if (n.shader >= 0)
+      if (const S::Shader* of = package.package()->composition()->nodes()->Get(std::uint32_t(n.shader))->kind_as_Shader()) worn[std::size_t(n.shader)] = on_surface(of->point());
   for (std::size_t i = 0; i < p->composition->nodes.size(); ++i) {
     S::NodeT& n = *p->composition->nodes[i];
     const NodePrep& prep = e.nodes[i];
     S::SurfaceT* const surface = n.kind.AsSurface();
-    if (surface && (!prep.cut_by.empty() || prep.body_with != kNone || prep.shader >= 0)) continue;  // its cut faces mix them; its shader is asked with them
+    if (surface && (!prep.cut_by.empty() || prep.body_with != kNone)) continue;  // its cut faces mix them
     if (surface && surface->color_by) surface->color_by->palette.clear();
     std::erase_if(n.properties, [&](const auto& x) {
       switch (x->id) {
@@ -3093,6 +3100,9 @@ ir::Hash watched_by(const ir::Container& package, const SceneEvaluator& evaluato
           if (!surface) return false;
           break;
         case P::FillColor: case P::StrokeColor: break;
+        case P::ShaderElement:
+          if (prep.parent < 0 || !worn[std::size_t(prep.parent)]) return false;
+          break;
         default: return false;
       }
       return !prep.base[std::size_t(x->id)].program && std::ranges::find(used[i], x->id) == used[i].end();
