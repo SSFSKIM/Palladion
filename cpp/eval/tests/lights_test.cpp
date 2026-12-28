@@ -454,6 +454,12 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
     std::function<void(Package&, std::uint32_t thing, std::uint32_t sun)> make;
   };
   const auto from = [](Package& s, double frame, double before, double after) { return select(lt(s.b.time() * 60.0, s.b.constant(frame - .5)), s.b.constant(before), s.b.constant(after)); };
+  // A sheet that leans by a number, though nothing of its node's own is another.
+  const auto bends = [](Package& s, const E& by) {
+    const auto x = s.b.param(0), y = s.b.param(1), z = s.b.param(2);
+    auto& to = s.pkg->composition->nodes[s.surface(0, x, y, x * 0.0)]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
+    to->outputs = {x.id, y.id, (z + x * by).id};
+  };
   const std::vector<Case> cases{
       {"nothing", {}, false, [](Package&, std::uint32_t, std::uint32_t) {}},
       {"a formula steps", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Translation, expr({from(s, 40, -1, 1).id, s.b.constant(0).id, s.b.constant(1).id})); }},
@@ -463,6 +469,15 @@ TEST(SceneWatch, TheFramesAtWhichSomethingJumps) {
       {"it comes, and goes", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({(from(s, 20, 0, 1) - from(s, 64, 0, 1)).id})); }},
       {"it fades in", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::Opacity, expr({min(max(s.b.time() - .3, s.b.constant(0)), s.b.constant(1)).id})); }},
       {"another colour", {}, true, [&](Package& s, std::uint32_t thing, std::uint32_t) { s.base(thing, P::BaseColor, expr({from(s, 65, .1, .8).id, s.b.constant(.2).id, s.b.constant(.2).id})); }},
+      {"it stands and bends", {}, true, [&](Package& s, std::uint32_t, std::uint32_t) { bends(s, s.b.time()); }},
+      {"it bends by what another says", {}, true, [&](Package& s, std::uint32_t, std::uint32_t) {
+         const auto other = s.group();
+         s.base(other, P::Opacity, expr({(s.b.time() * .5).id}));
+         auto r = std::make_unique<S::ReadT>();
+         r->node = other, r->channel = S::ReadChannel::Property, r->property = P::Opacity;
+         s.pkg->composition->reads.push_back(std::move(r));
+         bends(s, s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)));
+       }},
       {"the camera cuts", {32}, false, [&](Package& s, std::uint32_t, std::uint32_t) { s.base(1, P::Translation, expr({from(s, 32, 0, 2).id, s.b.constant(0).id, s.b.constant(5).id})); }},
       {"the sun is switched on", {31}, false, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Illuminance, expr({from(s, 31, 0, 8).id})); }},
       {"the sun stands elsewhere", {27}, true, [&](Package& s, std::uint32_t, std::uint32_t sun) { s.base(sun, P::Rotation, expr({from(s, 27, 0, 1).id, s.b.constant(0).id, s.b.constant(0).id, from(s, 27, 1, 0).id})); }},
