@@ -49,7 +49,7 @@ Points nobody() {
 }
 
 // The paints that a pass before made (paint_layout.h, MADE_BY): by number their tiles and rows, and their colours.
-uint* madeOf(uint number) { return g.tiles + (g.one + 2u * number); }
+uint* madeOf(uint number) { return g.words + (g.one + 2u * number); }
 bool isMade(uint entry) { return (entry & MADE_ENTRY) != 0u; }
 uint numberOf(uint entry) { return entry & (MADE_ENTRY - 1u); }
 Row madeRow(uint entry) { return rowOf(madeOf(numberOf(entry))[1]); }
@@ -399,3 +399,4 @@ COVERAGE2D_MAKE(coverage_make_paint, MADE_PAINT)
 COVERAGE2D_MAKE(coverage_make_image, MADE_IMAGE)
 
 #include "coverage2d_lean.slang"
+#include "coverage2d_join.slang"

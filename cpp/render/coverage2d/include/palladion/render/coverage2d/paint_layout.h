@@ -76,6 +76,11 @@
 #define MADE_CLASSES 4
 #define MADE_ENTRY 0x20000000u  // in a record's entry, the lower bits the number of what was made; its row lies there (bin_layout.h, V_JOBS)
 #define MADE_WORDS 512          // 256 pixels of sixteen bits a channel
+// What is even in lean tiles, laid before them (coverage2d_join.slang). First the indirect dispatches of two lists of tiles, those
+// whose even layers are joined and the others; at J_LISTS the lists, two words a tile; then by its place in the first one a tile's
+// program: its ops, its sets of 25 values, by op which are images, -; then room for 24 ops and 10 sets.
+#define J_LISTS 8
+#define JOINED_WORDS 696
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -128,6 +133,7 @@
 #define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
 #define COMPOSE_EXACT 0x20000000u  // the same
 #define COMPOSE_CELLS 0x10000000u  // the same: C_CELLS (bin_layout.h)
+#define COMPOSE_NAMES 0x08000000u  // the same: only whose the pixels are
 #define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT || ((mode) > BLEND_ATOP && (mode) != BLEND_DIFFERENCE) ? (mode) + 32u : (mode))
 #define BLEND_IS_ABOVE(mode) ((mode) >= 32u)
 // Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one
