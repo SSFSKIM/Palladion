@@ -1666,18 +1666,22 @@ TEST_F(LinesOnTheGpu, InMistBehindLitGlass) {
   Strand l{.from = {seen_at(s.shape, 145, 20, 10), seen_at(s.shape, 145, 70, 10)}};
   l.to = moved(l.from, [](D3 p) { return p + D3{.3, 0, 0}; });
   s.strands.push_back(l);
-  std::vector<std::uint8_t> steps, views;
-  ASSERT_NO_FATAL_FAILURE(draw(s, steps));
-  ASSERT_NO_FATAL_FAILURE(draw(s, views, nullptr, true));
-  int most = 0;
-  for (U x = 20; x < 125; ++x)
-    for (U y : {29u, 30u, 59u, 60u})
-      for (U c = 0; c < 3; ++c) {
-        const std::size_t i = (std::size_t(y) * s.shape.width + x) * (steps.size() / (std::size_t(s.shape.width) * s.shape.height)) + c;
-        most = std::max(most, std::abs(int(steps[i]) - int(views[i])));
-      }
-  std::printf("mist behind lit glass        most %d\n", most);
-  EXPECT_LE(most, 3);
+  for (bool lit : {true, false}) {
+    s.panels.back().lit = lit;
+    s.mist = lit ? .10 : .18;
+    std::vector<std::uint8_t> steps, views;
+    ASSERT_NO_FATAL_FAILURE(draw(s, steps));
+    ASSERT_NO_FATAL_FAILURE(draw(s, views, nullptr, true));
+    int most = 0;
+    for (U x = 20; x < 125; ++x)
+      for (U y : {29u, 30u, 59u, 60u})
+        for (U c = 0; c < 3; ++c) {
+          const std::size_t i = (std::size_t(y) * s.shape.width + x) * (steps.size() / (std::size_t(s.shape.width) * s.shape.height)) + c;
+          most = std::max(most, std::abs(int(steps[i]) - int(views[i])));
+        }
+    std::printf("mist behind %s glass        most %d\n", lit ? "lit" : "shown", most);
+    EXPECT_LE(most, 3);
+  }
 }
 
 /// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.

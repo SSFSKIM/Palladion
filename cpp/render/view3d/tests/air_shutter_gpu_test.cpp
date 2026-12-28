@@ -37,6 +37,7 @@ struct Mist {
   scene::Density what;
   std::function<scene::Pose(double)> pose;
 };
+enum class Rods { None, Row, Cross, Plunge };
 struct Shot {
   const char* name;
   std::vector<Box> boxes;
@@ -50,7 +51,7 @@ struct Shot {
   // Light that is shown as it is goes over what sends light, which many steps take for a thing that has gone meanwhile and so make brighter: then the exact
   // picture is the mean of as many finished ones, if nothing of another colour than what it goes by moves.
   bool finished = false;
-  bool rods = false;
+  Rods rods = Rods::None;
   bool covered = false;  // by an overlay, for the first half of the time
 };
 
@@ -139,14 +140,23 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.translucent = c.alpha < 1;
     b.draw3(d);
   }
-  if (s.rods)
-    for (U k = 0; k < 8; ++k) {
+  if (s.rods != Rods::None)
+    for (U k = 0, count = s.rods == Rods::Row ? 8 : s.rods == Rods::Cross ? 2 : 1; k < count; ++k) {
       scene::Lines l;
       l.places = rod(), l.rows = 2, l.values[scene::Lines::Place] = 0;
       l.domain = k % 2 ? kShown : kScene;
       l.color = k % 2 ? scene::Vec3{.03f, .01f, .01f} : scene::Vec3{2, .04f, .01f};
       l.part = {{0, 1}}, l.width = .09f;
-      for (double t : times) l.pose.push_back(placed({-.35 + (k - 3.5) * .84 + t * .32, 0, k % 4 < 2 ? -2. : 2.}, {1, 1, 1}));
+      if (s.rods != Rods::Row) {
+        l.domain = kShown, l.color = {.02f, .01f, .01f};
+        l.width = .16f;
+      }
+      for (double t : times) {
+        D3 at{-.35 + (k - 3.5) * .84 + t * .32, 0, k % 4 < 2 ? -2. : 2.};
+        if (s.rods == Rods::Cross) at = {k ? -2.4 * t : 1.6 * t, 0, k ? -2. : 2.};
+        if (s.rods == Rods::Plunge) at = {.9 * t, 0, -5. * t};
+        l.pose.push_back(placed(at, {1, 1, 1}));
+      }
       b.lines(std::move(l));
     }
   if (air)
@@ -312,10 +322,17 @@ std::vector<Shot> shots() {
   Shot rods{"rods in haze, by a cone and a halo", {kFar},
             {mist(), halo({1.5f, .5f, .1f}, 1, .15f, 1.4, still({-1, .3, 0})),
              {density(Kind::Cone, false, kScene, {1, .8f, .5f}, .5f, {.05f, 0}), [](double) { return down({2, 4, 0}, {1.6, 1.6, 8}, -.2); }}}};
-  rods.rods = true;
+  rods.rods = Rods::Row;
   out.push_back(rods);
   rods.name = "rods through a cloud";
   rods.air = {cloud({.9f, .92f, .95f}, .9f, {{{0, 0, 0}, 2.4f}}, goes({0, 0, 0}, {.2, 0, 0}))};
+  out.push_back(rods);
+  rods.name = "rods cross on either side of a cloud";
+  rods.rods = Rods::Cross;
+  rods.air = {cloud({.9f, .92f, .95f}, 1.5f, {{{0, 0, 0}, 1.5f}}, still({0, 0, 0}))};
+  out.push_back(rods);
+  rods.name = "a rod goes through a cloud in depth";
+  rods.rods = Rods::Plunge;
   out.push_back(rods);
   return out;
 }
