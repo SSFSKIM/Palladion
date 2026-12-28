@@ -412,10 +412,12 @@ void put(const CpuContext& c, const materials::Asked* asked) {
     for (auto& l : lamps) lamp_ways.emplace_back(std::move(l));
   std::vector<Moment> moments(f.steps);
   for (U number = 0; number < f.steps; ++number) {
-    const U k = number / f.sets, set = number % f.sets, step = steps[k];
+    const U k = number / f.sets, step = steps[k];
     Moment& moment = moments[number];
-    U m = 0;
-    while (rays::moment_step(m, all) != step) ++m;
+    U m = 0, set = 0;
+    if (finer) m = number % rays::kMoments, set = number / rays::kMoments;
+    else
+      while (rays::moment_step(m, all) != step) ++m;
     const double time = rays::moment_time(m, set, f.sets);
     for (U l = 0; l < f.lamps; ++l) {
       const light::LampRecord lamp = finer ? lamp_ways[l].at(time) : lamps[l][k];
@@ -621,27 +623,31 @@ std::string refusal(const scene::FrameDescription& d) {
   return all;
 }
 
-Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, const std::function<std::size_t(const ir::Hash&)>& mesh_bytes, U sets) {
+Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, const std::function<std::size_t(const ir::Hash&)>& mesh_bytes, Fineness fine) {
   Things out;
   const U steps = U(scene::scene3_steps(*d));
-  if (steps != rays::kMoments) sets = 1;
+  if (steps != rays::kMoments || fine.sets <= 1) fine = {};
+  // How many moments of a set bring a thing no farther than a pixel from one to the next; and none is one for two of the frame's steps, at which a thing may come or go.
+  std::vector<std::uint8_t> told;
+  constexpr double kAll = rays::kMoments;
+  for (const float pixels : fine.each) told.push_back(std::uint8_t(std::bit_ceil(U(std::ceil(std::clamp(double(pixels) * kAll / fine.sets, std::max(kAll / fine.sets, 1.), kAll))))));
   const bool casts = shadows::casts(*d) || past_things(*d->scene3);
-  for (U set = 0; set < sets; ++set) {
+  for (U set = 0; set < fine.sets; ++set) {
     rays::Casters::Choice choice;
-    choice.bytes = mesh_bytes, choice.sets = sets, choice.set = set;
+    choice.bytes = mesh_bytes, choice.sets = fine.sets, choice.set = set, choice.told = told;
     rays::Scenes casters;
     if (casts) casters = rays::Scenes::of(d, steps, choice);
     choice.seen = true;
     auto seen = rays::Casters::of(d, steps, rays::kMoments, choice);
-    if (!seen) return sets > 1 ? of(d, mesh_bytes) : Things{};
-    const auto& first = out.casters.empty() ? casters : out.casters[0];
-    // What is so small at some moments that no structure holds it is all that there is: then it is met as finely as it is described.
-    if (!casters.opaque != !first.opaque || !casters.translucent != !first.translucent) return of(d, mesh_bytes);
+    if (!seen) return {};
     out.seen.push_back(std::move(seen)), out.casters.push_back(std::move(casters));
-    if (set > 0 || sets == 1) continue;
-    std::uint64_t each = 0;
-    for (const auto& c : out.all()) each += c->instances;
-    if (const U most = U(std::bit_floor(std::max<std::uint64_t>(kMostInstances / std::max<std::uint64_t>(each, 1), 1))); most < sets) return of(d, mesh_bytes, most);
+    if (set > 0 || fine.sets == 1) continue;
+    std::uint64_t all = 0;
+    for (const auto& c : out.all()) all += c->instances;
+    if (all * fine.sets > kMostInstances) {  // with fewer sets a thing may have more places in each, so what fits isn't known before
+      fine.sets /= 2;
+      return of(d, mesh_bytes, std::move(fine));
+    }
   }
   return out;
 }

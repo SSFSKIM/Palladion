@@ -1107,7 +1107,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& b = view_of()->mesh(draw).bounds;
         return std::array{b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]};
       });
-      if (fine.sets > 1) things = traced::Things::of(description, mesh_bytes, fine.sets);
+      if (fine.sets > 1) things = traced::Things::of(description, mesh_bytes, fine);
       if (in_steps_ && things->sets() < fine.sets)
         in_steps_->add("a frame of so many things has room for no more of them, and what goes across much of the picture in it may show as so many copies",
                        things->sets() * rays::kMoments, result->name);

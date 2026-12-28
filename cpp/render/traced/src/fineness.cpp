@@ -84,7 +84,7 @@ Box box_of(const std::optional<std::array<float, 6>>& of) {
   return {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}};
 }
 
-// So many rows of a table are looked at, spread over all of them: of one with formulas fewer.
+// So many rows of a table are looked at, spread over all of them: of one with formulas fewer. One that isn't may go up to twice as far.
 constexpr U kRows = 2048, kWorkedOut = 256;
 constexpr std::array<U, 3> kLookedAt{0, 4, 7};  // the steps at which
 
@@ -101,6 +101,11 @@ Fineness fineness(const scene::FrameDescription& d, std::array<U, 2> size, const
   double most = 0;
   const auto take = [&](double pixels, double steps = 1) {
     if (std::isfinite(pixels)) most = std::max(most, pixels / steps);
+  };
+  // And a draw by itself, before a camera that stands where it is at the first of the two.
+  std::vector<float> each(s.draw_count);
+  const auto by_itself = [&](U i, double pixels, double steps = 1) {
+    if (std::isfinite(pixels)) each[i] = std::max(each[i], float(pixels / steps));
   };
 
   // How near what stands still is to the camera, where that moves: by the boxes of what it sees.
@@ -156,10 +161,14 @@ Fineness fineness(const scene::FrameDescription& d, std::array<U, 2> size, const
             stands(to, own);
             break;
           }
-          std::array<Vec, points.size()> now;
-          for (std::size_t p = 0; p < points.size(); ++p) now[p] = at(eye(m).view, at(to, points[p]));
+          std::array<Vec, points.size()> now;  // in the world
+          for (std::size_t p = 0; p < points.size(); ++p) now[p] = at(to, points[p]);
           if (before)
-            for (std::size_t p = 0; p < points.size(); ++p) take(goes(eye(step), eye(m), (*before)[p], now[p]), m - step);
+            for (std::size_t p = 0; p < points.size(); ++p) {
+              const Vec from = at(eye(step).view, (*before)[p]);
+              take(goes(eye(step), eye(m), from, at(eye(m).view, now[p])), m - step);
+              by_itself(i, (looked < l.rows ? 2 : 1) * goes(eye(step), eye(step), from, at(eye(step).view, now[p])), m - step);
+            }
           before = now, step = m;
         }
       }
@@ -173,12 +182,25 @@ Fineness fineness(const scene::FrameDescription& d, std::array<U, 2> size, const
     const scene::Along way(std::span<const scene::Pose>(w.model));
     std::array<Vec, 9> before, now;
     for (std::size_t k = 0; k < w.model.size(); ++k, before = now) {
-      const Place to = eye(k).view * place(w.model[k]);
+      const Place to = place(w.model[k]);
       for (std::size_t p = 0; p < 8; ++p) now[p] = at(to, {(p & 1 ? own.hi : own.lo)[0], (p & 2 ? own.hi : own.lo)[1], (p & 4 ? own.hi : own.lo)[2]});
       now[8] = at(to, times({own.lo[0] + own.hi[0], own.lo[1] + own.hi[1], own.lo[2] + own.hi[2]}, .5));
       if (k > 0 && way.goes(k - 1))
-        for (std::size_t p = 0; p < now.size(); ++p) take(goes(eye(k - 1), eye(k), before[p], now[p]));
+        for (std::size_t p = 0; p < now.size(); ++p) {
+          const Vec from = at(eye(k - 1).view, before[p]);
+          take(goes(eye(k - 1), eye(k), from, at(eye(k).view, now[p])));
+          by_itself(i, goes(eye(k - 1), eye(k - 1), from, at(eye(k - 1).view, now[p])));
+        }
     }
+  });
+
+  // Of one table's children a row shows one, and they are written together where they are told apart alike.
+  std::map<const eval::RowWork*, float> together;
+  s.each_draw([&](U i, const scene::Draw3& w) {
+    if (w.copied) together[w.copied->places.get()] = std::max(together[w.copied->places.get()], each[i]);
+  });
+  s.each_draw([&](U i, const scene::Draw3& w) {
+    if (w.copied) each[i] = together[w.copied->places.get()];
   });
 
   // What stands still, as the camera's own way moves it: over the picture, as near as something is and as far as may be.
@@ -223,6 +245,7 @@ Fineness fineness(const scene::FrameDescription& d, std::array<U, 2> size, const
 
   out.pixels = most;
   out.sets = most > 1 ? std::min<U>(std::bit_ceil(U(std::ceil(std::min(most, double(kMostSets))))), kMostSets) : 1;
+  if (out.sets > 1) out.each = std::move(each);
   return out;
 }
 

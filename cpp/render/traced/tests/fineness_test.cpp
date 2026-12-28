@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <functional>
+#include <tuple>
 
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/traced/traced.h"
@@ -127,14 +128,36 @@ TEST(Fineness, ThingsForEverySet) {
   const auto d = f.described();
   ASSERT_TRUE(d);
   const auto bytes = [](const ir::Hash&) { return std::size_t(1000); };
-  const Things one = Things::of(d, bytes), many = Things::of(d, bytes, 32);
+  const auto by = [](U sets, std::vector<float> each) {
+    Fineness f;
+    f.sets = sets, f.each = std::move(each);
+    return f;
+  };
+  const Things one = Things::of(d, bytes), many = Things::of(d, bytes, by(32, {60, 0}));
   EXPECT_EQ(one.sets(), 1u);
   ASSERT_EQ(many.sets(), 32u);
   EXPECT_EQ(many.all().size(), 32 * one.all().size());
   EXPECT_EQ(many.all()[0], many.seen[0]);
   ASSERT_TRUE(many.casters[0].opaque);
   EXPECT_EQ(many.all()[1], many.casters[0].opaque);
+  EXPECT_EQ(one.seen[0]->instances, 8u + 1u);
   for (const auto& c : many.all()) EXPECT_EQ(c->instances, one.seen[0]->instances);
+  // Of what goes slowly a set has fewer places, as many as bring it a pixel farther or a step on.
+  for (const auto& [sets, pixels, places] : {std::tuple{32u, 7.f, 2u}, {32u, .1f, 1u}, {8u, .1f, 1u}, {4u, .1f, 2u}, {2u, .1f, 4u}, {2u, 2.f, 8u}}) {
+    const Things of = Things::of(d, bytes, by(sets, {pixels, 0}));
+    ASSERT_EQ(of.sets(), sets);
+    for (const auto& c : of.all()) EXPECT_EQ(c->instances, places + 1) << sets << ' ' << pixels;
+  }
+  // As far as they go by themselves, whatever the camera does.
+  Film followed;
+  followed.tween(followed.block(), P::Translation, followed.way, constant({-8, 0, 0}), constant({8, 0, 0}));
+  followed.block();
+  followed.tween(followed.eye, P::Translation, followed.way, constant({-8, 0, 9}), constant({8, 0, 9}));
+  const Fineness goes = of(followed);
+  EXPECT_EQ(goes.sets, 32u);
+  ASSERT_EQ(goes.each.size(), 2u);
+  EXPECT_NEAR(goes.each[0], 120, 3);
+  EXPECT_EQ(goes.each[1], 0);
 }
 
 TEST(Stands, AreWhereTheRowsAre) {

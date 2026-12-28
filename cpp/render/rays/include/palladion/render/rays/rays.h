@@ -37,11 +37,11 @@
 // are two of. What stands still in the shutter is there once, for every ray; what moves is there once for each place it
 // takes. Without blur a ray may use any mask but 0.
 //
-// Where eight are too few the shutter has several times as many, in as many sets, each a scene of its own (`Choice::sets`): a
-// ray asks the one that its moment is in. A set's moments lie as far apart as the eight do, so its things lie no thicker.
-// Copies too are then at each moment's own time, worked out from the rows' matrices at the steps round it. What changes its shape
-// goes as finely as the rest, in the shape of the step that the moment is in: that is the same for the moment of each set, and so
-// are the structures.
+// Where eight are too few the shutter has several times as many. Each eight that follow one another are then a set with a scene of
+// its own (`Choice::sets`), and a ray asks the one that its moment is in. Things and copies are at the moments' own times, between
+// the steps; what goes slowly has one place for several moments of a set (`Choice::told`), so a scene holds few of most things and
+// as many scenes are built in little more time than one. What changes its shape has that of the step that the moment is in, and
+// what is built of shapes is the same for all sets.
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
 //   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough. The first
@@ -98,8 +98,11 @@ constexpr std::uint32_t moment_step(std::uint32_t m, std::uint32_t steps, std::u
 /// The steps that moments show, ascending, each once.
 std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments = kMoments);
 
-/// The middle of moment `m` of one of many sets (Casters::Choice::sets), as scene::Along counts time.
-constexpr double moment_time(std::uint32_t m, std::uint32_t set, std::uint32_t sets) { return m + (set + .5) / sets - .5; }
+/// The middle of moment `m` of one of many sets (Casters::Choice::sets), as scene::Along counts time; and the step that it is in.
+constexpr double moment_time(double m, std::uint32_t set, std::uint32_t sets) { return (set * kMoments + m + .5) / sets - .5; }
+constexpr std::uint32_t moment_step_of(std::uint32_t m, std::uint32_t set, std::uint32_t sets, std::uint32_t steps) {
+  return (2 * (set * kMoments + m) + 1) * steps / (2 * kMoments * sets);
+}
 
 /// Where a draw is at every moment, as `Choice::between` has it.
 class Places {
@@ -198,9 +201,12 @@ struct Casters {
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
-    /// Of a frame described at kMoments steps, all of them told apart: this is the `set`-th of `sets` scenes whose moments together are
-    /// 8 * `sets` equal parts of the shutter, its m-th that of number `set` + m * `sets`. Things are where scene::Along has them in its middle.
+    /// Of a frame described at kMoments steps, all of them told apart: the shutter is `sets` equal parts, one after the other, and this is the
+    /// scene of the `set`-th, with kMoments moments of its own. Things are where scene::Along has them in a moment's middle.
     std::uint32_t sets = 1, set = 0;
+    /// And of how many moments of a set each draw's places are told apart, 1, 2, 4 or 8: of fewer, it stands where it is in the middle of those that
+    /// are one for it. Empty: of all.
+    std::span<const std::uint8_t> told{};
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.

@@ -214,11 +214,13 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   const bool finer = choice.sets > 1;  // than the steps
   if (choice.set >= choice.sets || (finer && (steps != kMoments || moments != kMoments || choice.between)))
     throw std::invalid_argument("rays: sets of moments of a frame that is not described at eight steps, or no such set");
+  if (!choice.told.empty() && !finer) throw std::invalid_argument("rays: draws that are told apart at fewer moments, of a shutter that has one set of them");
   std::vector<const scene::Draw3*> draws;
   draws.reserve(d->scene3->draw_count);
   d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) { draws.push_back(&draw); });
   const scene::Vec3d& origin = d->scene3->origin;
-  if (!choice.only.empty() && choice.only.size() != draws.size()) throw std::invalid_argument("rays: a choice of other draws than the frame's");
+  if ((!choice.only.empty() && choice.only.size() != draws.size()) || (!choice.told.empty() && choice.told.size() != draws.size()))
+    throw std::invalid_argument("rays: a choice of other draws than the frame's");
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
@@ -249,6 +251,14 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
   const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  // Of one of many sets, which of so many equal parts of it a moment is in, for all that is in the draw's structure: in one part it stands in one place.
+  const auto part_of = [&](std::uint32_t i) {
+    std::uint32_t told = choice.told.empty() ? kMoments : 1;
+    for (std::uint32_t k = i; !choice.told.empty() && k != Alike::kNone; k = same.next[k]) told = std::max<std::uint32_t>(told, choice.told[k]);
+    return [told = std::min(told, kMoments)](std::uint32_t m) { return m * told / kMoments; };
+  };
+  // The middle of moments from one up to another.
+  const auto middle = [&](std::uint32_t from, std::uint32_t to) { return moment_time(.5 * (from + to - 1), choice.set, choice.sets); };
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -315,7 +325,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
       if (work == out->works.size()) out->works.push_back(c.places);
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
-      const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
+      const auto part = part_of(i);
+      const bool goes = l.steps > 1 || draw.model.size() > 1 || c.below.size() > 1;
+      const auto shows = [&](std::uint32_t m) { return finer ? std::array{goes ? part(m) : 0, 0u, 0u} : std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
       std::optional<scene::Along> space, below;
       if (finer && draw.model.size() > 1) space.emplace(std::span(draw.model.data(), draw.model.size()));
       if (finer && c.below.size() > 1) {
@@ -324,15 +336,17 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       }
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
-        const double time = moment_time(m, choice.set, choice.sets);
+        const std::uint32_t moment = m;
         std::uint32_t mask = 0;
         for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
+        const double time = middle(moment, m);
         CopiesOf p{};
         rows_of(seen_from(space ? space->pose(time) : draw.model.at(now[1]), origin), p.space);
         rows_of(below ? seen_from(below->pose(time), {}) : c.below.at(now[2]), p.below);
-        if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
-        p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
-        if (finer && l.steps > 1) p.matrices = std::uint32_t(l.matrices_of(0)), p.which = std::uint32_t(l.which_of(0)), p.time = float(time), p.steps = l.steps;
+        const std::uint32_t at_step = finer ? 0 : now[0];
+        if (l.matrices_of(at_step) + l.rows * rows::kMatrixWords > ~0u || l.which_of(at_step) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
+        p.matrices = std::uint32_t(l.matrices_of(at_step)), p.which = std::uint32_t(l.which_of(at_step));
+        if (finer && l.steps > 1) p.time = float(time), p.steps = l.steps;
         p.rows = l.rows, p.child = c.child, p.work = work;
         p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
@@ -344,8 +358,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     std::optional<scene::Along> along;
     if (finer && draw.model.size() > 1) along.emplace(std::span(draw.model.data(), draw.model.size()));
     const std::size_t from = out->placed.size();
+    const auto part = part_of(i);
+    if (finer) name();  // so that all sets have the same structures
     for (std::uint32_t m = 0; m < kMoments;) {
       const auto shows = [&](std::uint32_t at_moment) {
+        if (finer) return std::pair{along ? part(at_moment) : 0, moment_step_of(at_moment, choice.set, choice.sets, of_leaves)};
         const std::uint32_t place = places ? places->number(at_moment) : draw.model.size() == 1 ? 0 : moment_step(at_moment, steps, moments);
         return std::pair{place, moment_step(at_moment, of_leaves, moments)};
       };
@@ -354,7 +371,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       std::uint32_t mask = 0;
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
-      if (!instance_transform(seen_from(along ? along->pose(moment_time(moment, choice.set, choice.sets)) : places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
+      if (!instance_transform(seen_from(along ? along->pose(middle(moment, m)) : places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
@@ -366,6 +383,8 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         last->index |= p.index;
       else out->placed.push_back(p);
     }
+    // One that isn't there in this part of the shutter is met by no ray.
+    if (finer && out->placed.size() == from) out->placed.push_back({.transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, .index = i, .what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24});
   }
   if (out->placed.empty() && out->copies.empty()) return nullptr;
   std::uint64_t instances = out->placed.size();

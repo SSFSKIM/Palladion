@@ -80,14 +80,15 @@ std::string refusal(const scene::FrameDescription&);
 /// (rays::Casters::Choice::sets): one moment shows everything in one place, so what crosses much of the picture while the shutter is open would stand
 /// there eight times. There are as many sets as bring the fastest thing a pixel at most from one moment to the next, up to kMostSets: from
 /// 256 moments on each has so little of the light that no one of them is seen, however far they lie apart, but of what is many times brighter than
-/// white.
+/// white. A thing that goes slowly by itself is told apart at fewer of them, a pixel apart too, but at eight in any case.
 ///
 /// By the description and the picture's size alone, so a frame is the same whoever asks for it. One in which nothing goes farther than eight
 /// pixels has one set and is what it was before there were more. A frame that is described at fewer steps than eight was asked for in so many
 /// pictures, and gets those.
 struct Fineness {
   std::uint32_t sets = 1;
-  double pixels = 0;  // how far the fastest thing goes in an eighth of the shutter, about
+  double pixels = 0;        // how far the fastest thing goes in an eighth of the shutter, about
+  std::vector<float> each;  // how far each draw goes by itself, whatever the camera does; none with one set
 };
 inline constexpr std::uint32_t kMostSets = 32;
 /// The box of a draw's shape in its own space, least and then greatest; none where nobody knows.
@@ -101,8 +102,8 @@ struct Things {
   std::vector<rays::Scenes> casters;                       // as many
   std::uint32_t sets() const { return std::uint32_t(seen.size()); }
   /// As many sets as are asked for, or fewer where the structures over all of them would hold more than kMostInstances: every set has a place for each thing
-  /// at each of its moments, and one takes some 200 bytes of the device's memory.
-  static Things of(const std::shared_ptr<const scene::FrameDescription>&, const std::function<std::size_t(const ir::Hash&)>& mesh_bytes, std::uint32_t sets = 1);
+  /// at as many of its moments as keep that within a pixel, and one takes some hundred bytes of the device's memory.
+  static Things of(const std::shared_ptr<const scene::FrameDescription>&, const std::function<std::size_t(const ir::Hash&)>& mesh_bytes, Fineness = {});
   std::vector<std::shared_ptr<const rays::Casters>> all() const;  // the first set's `seen` and then its casters first: of a regions::Producers' rays
 };
 inline constexpr std::uint64_t kMostInstances = 12'000'000;

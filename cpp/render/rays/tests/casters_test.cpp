@@ -194,19 +194,53 @@ TEST(Casters, SetsOfMomentsLieBetweenTheSteps) {
       for (U m = 0; m < 8; ++m) {
         EXPECT_EQ(mask(c->placed[m]), 1u << m);
         places.push_back(c->placed[m].transform[3]);
-        // In the shape of its step, and as finely as the rest.
+        // In the shape of the step that the moment is in, and as finely as the rest.
         const Placed& p = c->placed[9 + m];
         EXPECT_EQ(p.transform[3], c->placed[m].transform[3]);
-        EXPECT_EQ(c->structures[p.what & 0xFFFFFF].ordinal, m);
+        EXPECT_EQ(c->structures[p.what & 0xFFFFFF].ordinal, (8 * set + m) / sets);
       }
       EXPECT_EQ(mask(c->placed[8]), 0xFFu);
       keys.insert(c->key);
       for (const auto& n : c->nodes) structures.insert(n.hash);
     }
-    std::ranges::sort(places);
     for (std::size_t k = 0; k < places.size(); ++k) EXPECT_NEAR(places[k], (double(k) + .5) / sets - .5, 1e-5);
     EXPECT_EQ(keys.size(), sets);
     EXPECT_EQ(structures.size(), 2u) << "what stands there is built for each set";
+  }
+  // What goes slowly is in one place for some of the moments, where it is in their middle; what changes its shape is in more, and what stands still in one.
+  {
+    const std::vector<std::uint8_t> told{2, 1, 1};
+    Casters::Choice choice;
+    choice.sets = 4, choice.set = 1, choice.told = told;
+    const auto c = Casters::of(d, 8, kMoments, choice);
+    ASSERT_EQ(c->placed.size(), 2u + 1u + 2u);
+    for (const U k : {0u, 1u}) {
+      EXPECT_EQ(mask(c->placed[k]), 0xFu << 4 * k);
+      EXPECT_NEAR(c->placed[k].transform[3], (8 + 2 + 4 * k) / 4. - .5, 1e-5);
+      EXPECT_EQ(mask(c->placed[3 + k]), 0xFu << 4 * k);
+      EXPECT_NEAR(c->placed[3 + k].transform[3], (8 + 2 + 4 * k) / 4. - .5, 1e-5);
+      EXPECT_EQ(c->structures[c->placed[3 + k].what & 0xFFFFFF].ordinal, 2 + k);
+    }
+    EXPECT_EQ(mask(c->placed[2]), 0xFFu);
+    choice.sets = 1, choice.set = 0;
+    EXPECT_THROW(Casters::of(d, 8, kMoments, choice), std::invalid_argument);
+  }
+  // One that comes while the shutter is open is met in no set before: each has the same structures.
+  {
+    std::vector<scene::Mat4> comes(4, scene::Mat4{});
+    for (U s = 4; s < 8; ++s) comes.push_back(at(float(s)));
+    const auto late = frame({draw(1, comes), draw(2, {at(3)})});
+    for (const U set : {0u, 1u}) {
+      Casters::Choice choice;
+      choice.sets = 2, choice.set = set;
+      const auto c = Casters::of(late, 8, kMoments, choice);
+      ASSERT_EQ(c->structures.size(), 2u);
+      EXPECT_EQ(c->placed.back().what & 0xFFFFFF, 1u);
+      U met = 0;
+      for (const Placed& p : c->placed)
+        if ((p.what & 0xFFFFFF) == 0) met |= mask(p);
+      EXPECT_EQ(met, set ? 0xFFu : 0u);
+    }
   }
   Casters::Choice one;
   EXPECT_EQ(Casters::of(d, 8, kMoments, one)->key, Casters::of(d, 8)->key);
