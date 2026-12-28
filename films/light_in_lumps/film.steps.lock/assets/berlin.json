@@ -1,0 +1,49 @@
+{
+  "approval": {"at": "2026-12-26T05:34:45Z", "blob": "sha256:290ed7815b9a6beaeaff3a03be0b100bb0d659f877b1734c631dc8ffb6436b72", "by": "policy:speech-auto"},
+  "blob": "sha256:290ed7815b9a6beaeaff3a03be0b100bb0d659f877b1734c631dc8ffb6436b72",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3801096600, "sample_rate": 24000, "samples": 129289},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-dbb1f08c2788f075ffd71a7ac2e636ea",
+    "cost": {"amount": "32", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:34:44Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:c541802b581f3b16bc68ad6e091276df858f8b8de3ef276b0b04cbeeda62a611",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "YfYiwRgljNXH85sLfk2v", "request-id": "vvPSm98Ab5k373qxkFY0"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Berlin, 1900. Max Planck has a formula that fits the glow, and no reason for it.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:c541802b581f3b16bc68ad6e091276df858f8b8de3ef276b0b04cbeeda62a611",
+  "size": 258622,
+  "speech": {
+    "alignment_blob": "sha256:3bbf46280f4511b602f7ea0c04ded3fee56a0350fa8ed5920b782ae38c56a9f4",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 7, "t0": 0, "t1": 344332800, "w": "Berlin,"},
+      {"c0": 8, "c1": 13, "t0": 417715200, "t1": 917280000, "w": "1900."},
+      {"c0": 14, "c1": 17, "t0": 1195992000, "t1": 1384387200, "w": "Max"},
+      {"c0": 18, "c1": 24, "t0": 1425312000, "t1": 1622174400, "w": "Planck"},
+      {"c0": 25, "c1": 28, "t0": 1663099200, "t1": 1744948800, "w": "has"},
+      {"c0": 29, "c1": 30, "t0": 1777406400, "t1": 1794340800, "w": "a"},
+      {"c0": 31, "c1": 38, "t0": 1843027200, "t1": 2105510400, "w": "formula"},
+      {"c0": 39, "c1": 43, "t0": 2137968000, "t1": 2219817600, "w": "that"},
+      {"c0": 44, "c1": 48, "t0": 2252980800, "t1": 2408212800, "w": "fits"},
+      {"c0": 49, "c1": 52, "t0": 2441376000, "t1": 2490062400, "w": "the"},
+      {"c0": 53, "c1": 58, "t0": 2523225600, "t1": 2736316800, "w": "glow,"},
+      {"c0": 59, "c1": 62, "t0": 2801937600, "t1": 2900016000, "w": "and"},
+      {"c0": 63, "c1": 65, "t0": 2940940800, "t1": 3022790400, "w": "no"},
+      {"c0": 66, "c1": 72, "t0": 3072182400, "t1": 3268339200, "w": "reason"},
+      {"c0": 73, "c1": 76, "t0": 3309264000, "t1": 3415809600, "w": "for"},
+      {"c0": 77, "c1": 80, "t0": 3465201600, "t1": 3563280000, "w": "it."}
+    ]
+  },
+  "tier": "final"
+}

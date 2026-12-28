@@ -144,7 +144,7 @@ raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cu
 raster_step::Pipelines of_draws(Pipelines all, bool lamps, std::size_t whole, std::size_t cut, std::size_t facing) {
   const std::size_t own = all.size() / 2, from = lamps ? own / 2 : 0;
   auto out = of_draws(all, from + whole, from + cut);
-  out.facing = all[from + facing], out.facing_images = all[own + from + facing];
+  out.facing = all[from + facing], out.facing_images = all[own + from + facing], out.leaves_out = true;
   return out;
 }
 

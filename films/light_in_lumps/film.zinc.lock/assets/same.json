@@ -1,0 +1,61 @@
+{
+  "approval": {"at": "2026-12-26T05:36:19Z", "blob": "sha256:7980a7c4ea3ee1ef1d953338de1bfb1bfa7cb6deac5bd7d216202b596241b1ad", "by": "policy:speech-auto"},
+  "blob": "sha256:7980a7c4ea3ee1ef1d953338de1bfb1bfa7cb6deac5bd7d216202b596241b1ad",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6488050800, "sample_rate": 24000, "samples": 220682},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-f867dfb503b117706e60c9cd15993f33",
+    "cost": {"amount": "54", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:18Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:97d3f7ac402b71baa41a91cd8ffc4843cc18d6c7bebdf4f6da0d6dae91e08ac6",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "dT2OJY9sgmziBkQ9TEyA", "request-id": "q5mdLTVLTdgZWaYH1Lu4"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The slope of that line is a number. Planck had found it in the glow of hot things. Millikan found it in cold metal. The same number: h.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:97d3f7ac402b71baa41a91cd8ffc4843cc18d6c7bebdf4f6da0d6dae91e08ac6",
+  "size": 441408,
+  "speech": {
+    "alignment_blob": "sha256:3d1abc29455de345b19a3a59a5a4f8cd11e2964d9f452f4819dbd5778ae6fef7",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "The"},
+      {"c0": 4, "c1": 9, "t0": 155937600, "t1": 360561600, "w": "slope"},
+      {"c0": 10, "c1": 12, "t0": 385257600, "t1": 417715200, "w": "of"},
+      {"c0": 13, "c1": 17, "t0": 450878400, "t1": 548956800, "w": "that"},
+      {"c0": 18, "c1": 22, "t0": 606110400, "t1": 819201600, "w": "line"},
+      {"c0": 23, "c1": 25, "t0": 843897600, "t1": 901051200, "w": "is"},
+      {"c0": 26, "c1": 27, "t0": 934214400, "t1": 950443200, "w": "a"},
+      {"c0": 28, "c1": 35, "t0": 991368000, "t1": 1253145600, "w": "number."},
+      {"c0": 36, "c1": 42, "t0": 1556553600, "t1": 1777406400, "w": "Planck"},
+      {"c0": 43, "c1": 46, "t0": 1810569600, "t1": 1876190400, "w": "had"},
+      {"c0": 47, "c1": 52, "t0": 1917115200, "t1": 2072347200, "w": "found"},
+      {"c0": 53, "c1": 55, "t0": 2113272000, "t1": 2162664000, "w": "it"},
+      {"c0": 56, "c1": 58, "t0": 2203588800, "t1": 2244513600, "w": "in"},
+      {"c0": 59, "c1": 62, "t0": 2277676800, "t1": 2326363200, "w": "the"},
+      {"c0": 63, "c1": 67, "t0": 2359526400, "t1": 2523225600, "w": "glow"},
+      {"c0": 68, "c1": 70, "t0": 2564150400, "t1": 2605075200, "w": "of"},
+      {"c0": 71, "c1": 74, "t0": 2662228800, "t1": 2785003200, "w": "hot"},
+      {"c0": 75, "c1": 82, "t0": 2818166400, "t1": 3137803200, "w": "things."},
+      {"c0": 83, "c1": 91, "t0": 3530822400, "t1": 3833524800, "w": "Millikan"},
+      {"c0": 92, "c1": 97, "t0": 3891384000, "t1": 4063550400, "w": "found"},
+      {"c0": 98, "c1": 100, "t0": 4096008000, "t1": 4153161600, "w": "it"},
+      {"c0": 101, "c1": 103, "t0": 4186324800, "t1": 4235011200, "w": "in"},
+      {"c0": 104, "c1": 108, "t0": 4292870400, "t1": 4497494400, "w": "cold"},
+      {"c0": 109, "c1": 115, "t0": 4538419200, "t1": 4783968000, "w": "metal."},
+      {"c0": 116, "c1": 119, "t0": 5218617600, "t1": 5308228800, "w": "The"},
+      {"c0": 120, "c1": 124, "t0": 5341392000, "t1": 5513558400, "w": "same"},
+      {"c0": 125, "c1": 132, "t0": 5546016000, "t1": 5800032000, "w": "number:"},
+      {"c0": 133, "c1": 135, "t0": 5939035200, "t1": 6209280000, "w": "h."}
+    ]
+  },
+  "tier": "final"
+}

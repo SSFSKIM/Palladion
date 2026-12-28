@@ -27,6 +27,8 @@ class File(NamedTuple):
 FILES = {
     "face": File(_AT + "face_landmarker/face_landmarker/float16/1/face_landmarker.task", 3758596,
                  "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"),
+    "stuffs": File(_AT + "image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite", 16371837,
+                   "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"),
 }
 
 
@@ -73,7 +75,22 @@ def _nets(name: str) -> dict[str, _Net]:
         return {n: _Net(z.read(n)) for n in z.namelist() if n.endswith("detector.tflite")}
 
 
-def _cut(picture: np.ndarray, middle, side: float, turn: float, size: int) -> tuple[np.ndarray, np.ndarray]:
+@functools.cache
+def _stuffs() -> _Net:
+    return _Net(file("stuffs"))
+
+
+def stuffs(picture: np.ndarray, middle, side: float) -> tuple[np.ndarray, np.ndarray]:
+    """How surely each point of a square of a picture is nothing, hair, skin of a body, that of a face, clothes, or something else that is worn, (256, 256, 6);
+    and what takes its points to the picture's."""
+    net = _stuffs()
+    small, back = _cut(picture, middle, side, 0.0, net.size, "nearest")
+    q = net(small)[0]
+    q = np.exp(q - q.max(-1, keepdims=True))
+    return q / q.sum(-1, keepdims=True), back
+
+
+def _cut(picture: np.ndarray, middle, side: float, turn: float, size: int, past: str = "constant") -> tuple[np.ndarray, np.ndarray]:
     """A square of the picture, turned, as ``size`` points a side from 0 to 1; and what takes its points back to the picture's."""
     from scipy.ndimage import gaussian_filter, map_coordinates
 
@@ -86,7 +103,7 @@ def _cut(picture: np.ndarray, middle, side: float, turn: float, size: int) -> tu
         im = gaussian_filter(im, (.4 * k, .4 * k, 0))
     y, x = np.mgrid[:size, :size] + 0.5
     at = back[:, :2] @ np.stack([x.ravel(), y.ravel()]) + back[:, 2:]
-    out = np.stack([map_coordinates(im[..., i], [at[1] - .5, at[0] - .5], order=1) for i in range(3)], 1)
+    out = np.stack([map_coordinates(im[..., i], [at[1] - .5, at[0] - .5], order=1, mode=past) for i in range(3)], 1)
     return out.reshape(size, size, 3), back
 
 

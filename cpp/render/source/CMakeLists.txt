@@ -24,8 +24,11 @@ pld_test(pld_lines_gpu_test SOURCES tests/lines_test.cpp
   LABELS gpu)
 target_include_directories(pld_lines_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_materials_gpu_test pld_lines_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_lines_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  # The API's checks alone: beside the shader checks they allow a kernel half its group memory, and coverage_few takes more.
+  set_tests_properties(pld_materials_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 pld_test(pld_views_gpu_test SOURCES tests/views_test.cpp
   DEPS pld_package_source pld_ir_build pld_eval_testing pld_coverage2d_frame pld_view3d pld_gpu_testkit pld_loop_engine pld_loop_sinks

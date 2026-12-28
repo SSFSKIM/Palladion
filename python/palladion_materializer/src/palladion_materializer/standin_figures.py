@@ -14,7 +14,7 @@ import struct
 from bisect import bisect_right
 from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
 
-from . import bodies
+from . import bodies, resting
 from .formats.form import room
 from .standins import GREY, _to_gltf, pack
 
@@ -620,7 +620,13 @@ def card(form: Mapping[str, Any]) -> dict | None:
     if form["card"] in bodies.HUMAN_BODIES:
         return None
     b = standing(form)
-    return bodies.card(form["card"], b.bones, b.spots, SHUT[form["card"]] if form.get("wings") else None)
+    return bodies.card(form["card"], b.bones, b.spots, SHUT[form["card"]] if form.get("wings") else None, some(b) if form["card"] == "four-legged" else (), form.get("hooves", False))
+
+
+def some(b: Body) -> list[resting.Point]:
+    """Every third point of the skin, for how it lies down."""
+    s = b.skins["body"]
+    return [resting.Point(s.points[i], tuple(s.weights[i].items())) for i in range(0, len(s.points), 3)]
 
 
 def figure(form: Mapping[str, Any]) -> bytes:

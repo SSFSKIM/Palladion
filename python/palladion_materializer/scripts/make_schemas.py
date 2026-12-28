@@ -71,6 +71,7 @@ common["form"] = {
         "card": {"$ref": "#/$defs/name"}, "of": LINE,
         "lands": {"const": False, "description": "Only flies, with two wings; no legs to animate."},
         "wings": {"type": "integer", "minimum": 2, "description": "How many wings a creature has that open. Its extent is from tip to tip then."},
+        "hooves": {"type": "boolean", "description": "Whether a four-legged creature goes on hooves, as no mesh says: it lies down otherwise than one on paws."},
         "parts": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["name"],
             "properties": {"name": {"type": "string", "pattern": r"^[^/#\x00-\x1f]+(?![\s\S])"}, "of": LINE,

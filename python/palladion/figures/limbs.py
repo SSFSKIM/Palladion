@@ -179,9 +179,36 @@ class Chain:
             q = q - (x * x + y * y - far * far) / np.minimum((x * dx + y * dy) / s, -1e-9 * self.long ** 2)
         return np.sqrt(np.clip(q, 1e-12, most))
 
-    def bent(self, first, to, body, way):
+    def fitted(self, angles, far):
+        """By how much angles that nearly fit grow so that the ends are as far apart, or as near to that as they come: a few steps from as they are."""
+        L, s = self.longs, 1.0
+        for _ in range(5):
+            rows = [(l, b, l * np.cos(b * s), l * np.sin(b * s)) for l, b in zip(L, angles)]
+            x, y = sum(c for _, _, c, _ in rows), sum(e for *_, e in rows)
+            r = np.sqrt(x * x + y * y + 1e-12)
+            u, v = sum(-b * e for _, b, _, e in rows), sum(b * c for _, b, c, _ in rows)  # how x and y go with it
+            by = (x * u + y * v) / r
+            # Where the ends come no nearer the way turns round: it stops there, and doesn't leap over it.
+            turns = (u * u + v * v - x * sum(b * b * c for _, b, c, _ in rows) - y * sum(b * b * e for _, b, _, e in rows) - by * by) / r
+            s = np.clip(s - (r - far) * by / (by * by + np.maximum((r - far) * turns, 0.0) + (.02 * self.long) ** 2), .4, 1.8)
+        return s
+
+    def folds(self, turns, much):
+        """How it is folded where lines of a card say it: `turns` has for a bone's number how far that turns on the one before, `(n, 3)` in the figure's ways, of which
+        what is about the axis of its joints counts; `much`: how far that is said at all, 0 to 1. The angle of each segment from the line between the ends."""
+        by, angles = 0.0 * much, []
+        for i in range(self.segments):
+            if i in turns:
+                by = by + turns[i] @ self.frame[:, 2]
+            angles.append(self.angles[i] + (self.first[i] - self.angles[i]) * much + by)
+        lean = lambda its: np.arctan2(sum(l * np.sin(a) for l, a in zip(self.longs, its)), sum(l * np.cos(a) for l, a in zip(self.longs, its)))  # noqa: E731
+        middle = lean(angles)
+        return [a - middle for a in angles]
+
+    def bent(self, first, to, body, way, folds=None, much=0.0):
         """The rotation of each segment from how it is at rest, as its end goes to a place. Its joints go out to where the shortest turn of the limb from
-        how it is at rest in the `body` takes them, so that they come round with it, wherever it goes; where a pose says a `way`, to that."""
+        how it is at rest in the `body` takes them, so that they come round with it, wherever it goes; where a pose says a `way`, to that. As far as `much`, its segments lie to one another as `folds`
+        has them (`self.folds`), and only as much more or less as its end is further or nearer; where that is far from what they were said for, it folds as it is built."""
         d = to - first
         far = np.sqrt((d * d).sum(-1) + 1e-18)
         d = d / far[:, None]
@@ -194,8 +221,14 @@ class Chain:
         back = self.frame.T
         if self.segments == 1:
             return [np.stack([d, up, h], -1) @ back]
-        far = np.clip(far, self.near * 1.0001 + 1e-6, self.long * (1 - 1e-7))
-        s, L, a = self.folded(far), self.longs, self.shape(far)
+        within = np.clip(far, self.near * 1.0001 + 1e-6, self.long * (1 - 1e-7))
+        s, L, a = self.folded(within), self.longs, self.shape(within)
+        if folds is not None:
+            x, y = sum(l * np.cos(b) for l, b in zip(L, folds)), sum(l * np.sin(b) for l, b in zip(L, folds))
+            off = np.clip((np.abs(np.sqrt(x * x + y * y + 1e-12) - far) / self.long - .08) * 4, 0.0, 1.0)
+            much = much * (1.0 - off * off * (3 - 2 * off))
+            a = [b * s * (1.0 - much) + f * much for b, f in zip(a, folds)]
+            s = self.fitted(a, within if self.segments == 2 else np.minimum(far, self.long * (1 - 1e-7)))  # of two, none comes nearer; more may be folded nearer than as built
         x, y = sum(l * np.cos(b * s) for l, b in zip(L, a)), sum(l * np.sin(b * s) for l, b in zip(L, a))
         aside, out = np.arctan2(y, x), []
         for i in range(self.segments):

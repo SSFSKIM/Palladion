@@ -1,0 +1,51 @@
+{
+  "approval": {"at": "2026-12-26T19:20:25Z", "blob": "sha256:49d4fd3b91f13ccff0bc9ba0ffd862280be5ae89d22ba0dc80e351f136defd67", "by": "policy:speech-auto"},
+  "blob": "sha256:49d4fd3b91f13ccff0bc9ba0ffd862280be5ae89d22ba0dc80e351f136defd67",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4194292200, "sample_rate": 24000, "samples": 142663},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-250096336374e6f5a1a4aeb3025ba530",
+    "cost": {"amount": "36", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:20:24Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:83de875ae98a78fe04d27f97ce70ad4596a81da9bdb73ad85594f6c0d99cddb2",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "2Tb6vgS5QR9GCqKCC5pn", "request-id": "nkomm1VlzNjwzutDB0BA"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Back to the pot: fired, glazed, and open to our eyes. It should hold a thousand and five.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:83de875ae98a78fe04d27f97ce70ad4596a81da9bdb73ad85594f6c0d99cddb2",
+  "size": 285370,
+  "speech": {
+    "alignment_blob": "sha256:84b21ce89615498eeffbbb8b043dc81dd24dda5a95083edbf6ca84677c387b88",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 196862400, "w": "Back"},
+      {"c0": 5, "c1": 7, "t0": 237787200, "t1": 278712000, "w": "to"},
+      {"c0": 8, "c1": 11, "t0": 319636800, "t1": 368323200, "w": "the"},
+      {"c0": 12, "c1": 16, "t0": 393019200, "t1": 622339200, "w": "pot:"},
+      {"c0": 17, "c1": 23, "t0": 860126400, "t1": 1146600000, "w": "fired,"},
+      {"c0": 24, "c1": 31, "t0": 1204459200, "t1": 1515628800, "w": "glazed,"},
+      {"c0": 32, "c1": 35, "t0": 1548086400, "t1": 1613707200, "w": "and"},
+      {"c0": 36, "c1": 40, "t0": 1663099200, "t1": 1859256000, "w": "open"},
+      {"c0": 41, "c1": 43, "t0": 1908648000, "t1": 1949572800, "w": "to"},
+      {"c0": 44, "c1": 47, "t0": 2006726400, "t1": 2089281600, "w": "our"},
+      {"c0": 48, "c1": 53, "t0": 2137968000, "t1": 2416680000, "w": "eyes."},
+      {"c0": 54, "c1": 56, "t0": 2686924800, "t1": 2768774400, "w": "It"},
+      {"c0": 57, "c1": 63, "t0": 2793470400, "t1": 2932473600, "w": "should"},
+      {"c0": 64, "c1": 68, "t0": 2965636800, "t1": 3129336000, "w": "hold"},
+      {"c0": 69, "c1": 70, "t0": 3170260800, "t1": 3186489600, "w": "a"},
+      {"c0": 71, "c1": 79, "t0": 3227414400, "t1": 3481430400, "w": "thousand"},
+      {"c0": 80, "c1": 83, "t0": 3522355200, "t1": 3571747200, "w": "and"},
+      {"c0": 84, "c1": 89, "t0": 3628900800, "t1": 3973233600, "w": "five."}
+    ]
+  },
+  "tier": "final"
+}

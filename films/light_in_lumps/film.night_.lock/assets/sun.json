@@ -1,0 +1,46 @@
+{
+  "approval": {"at": "2026-12-26T05:36:34Z", "blob": "sha256:2be3cdaafb170e943becfc024f3a16106160c12ef0f8e77b2b17f86a0888329d", "by": "policy:speech-auto"},
+  "blob": "sha256:2be3cdaafb170e943becfc024f3a16106160c12ef0f8e77b2b17f86a0888329d",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2392072200, "sample_rate": 24000, "samples": 81363},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-0ba5ba36819c85dbfd204983e94642ee",
+    "cost": {"amount": "24", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:34Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:5fb37a243434b02b14d9125b2c8b17dd82a6e7b41cbcaf57b5869b40166258c4",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "bXucbOg5PX4xe9vNz9BI", "request-id": "UHK02R4jh0LzS4nryjf6"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "The Sun, nearly five times as hot, can pay it now and then.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:5fb37a243434b02b14d9125b2c8b17dd82a6e7b41cbcaf57b5869b40166258c4",
+  "size": 162770,
+  "speech": {
+    "alignment_blob": "sha256:3ea33d2d6809bd8e92507a628d9431534caf614c98e283f2caa407b564b6d178",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 115012800, "w": "The"},
+      {"c0": 4, "c1": 8, "t0": 155937600, "t1": 360561600, "w": "Sun,"},
+      {"c0": 9, "c1": 15, "t0": 450878400, "t1": 630806400, "w": "nearly"},
+      {"c0": 16, "c1": 20, "t0": 671731200, "t1": 835430400, "w": "five"},
+      {"c0": 21, "c1": 26, "t0": 860126400, "t1": 1032292800, "w": "times"},
+      {"c0": 27, "c1": 29, "t0": 1056988800, "t1": 1114142400, "w": "as"},
+      {"c0": 30, "c1": 34, "t0": 1155067200, "t1": 1318766400, "w": "hot,"},
+      {"c0": 35, "c1": 38, "t0": 1375920000, "t1": 1474704000, "w": "can"},
+      {"c0": 39, "c1": 42, "t0": 1515628800, "t1": 1622174400, "w": "pay"},
+      {"c0": 43, "c1": 45, "t0": 1654632000, "t1": 1704024000, "w": "it"},
+      {"c0": 46, "c1": 49, "t0": 1736481600, "t1": 1818331200, "w": "now"},
+      {"c0": 50, "c1": 53, "t0": 1843027200, "t1": 1908648000, "w": "and"},
+      {"c0": 54, "c1": 59, "t0": 1933344000, "t1": 2130206400, "w": "then."}
+    ]
+  },
+  "tier": "final"
+}

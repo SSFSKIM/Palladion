@@ -445,10 +445,11 @@ def mix(a: Gait | Paces, b: Gait | Paces, share: float) -> Gait | Paces:
     return blend([(a, 1 - share), (b, share)])
 
 
-def as_fast(gait: Gait | Paces, fast: float, back: bool = False, told: Mapping = {}) -> Gait | Paces:
-    """A way of going for one that is to go so many legs a second, `back`ward or ahead: longer steps and quicker ones, and a run where that is no walk any more. `told`: the numbers of it that stay."""
+def as_fast(gait: Gait | Paces, fast: float, back: bool = False, told: Mapping = {}, stride: float = 1.0) -> Gait | Paces:
+    """A way of going for one that is to go so many legs a second, `back`ward or ahead: longer steps and quicker ones, and a run where that is no walk any more. `told`: the numbers of it that stay.
+    `stride`: how long the strides are that its four legs reach, against the usual ones."""
     if isinstance(gait, Paces):
-        gait = min((gait, *(PACES[k] for k in ("trot", "canter", "gallop"))), key=lambda g: abs(math.log(g.stride * g.pace / fast)) + .3 * (g is not gait))
+        gait = min((gait, *(PACES[k].but(stride=stride * PACES[k].stride) for k in ("trot", "canter", "gallop"))), key=lambda g: abs(math.log(g.stride * g.pace / fast)) + .3 * (g is not gait))
     elif (runs := min(max((fast - RUNS[0]) / (RUNS[1] - RUNS[0]), 0.0), 1.0)) > 0:
         gait = mix(gait, GAITS["jog"], runs)
     gait = gait.backward() if back and isinstance(gait, Gait) else gait
