@@ -131,6 +131,7 @@ def test_a_take_of_another_length_is_said(make, lasts, says, recwarn):
 
 
 def test_another_scenes_sound_is_refused_and_the_projects_is_shown(make, home, monkeypatch):
+    monkeypatch.setattr(P.project, "_books", {})  # what this shows is shown by no later test
     (home / "cast.py").write_text('import palladion as P\nP.project.sound("bell", "a church bell far away", seconds=4)\n'
                                   'P.project.music("theme", "a waltz", seconds=30)\n')
     a, b = make(), make()

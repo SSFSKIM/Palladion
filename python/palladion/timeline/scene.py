@@ -941,12 +941,15 @@ class Scene:
 
         return ConditioningFrame(self, anchor, edge, offset)
 
-    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None, until=None, loop=False, fade_in=0, fade_out=0,
+    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None, hit=None, until=None, loop=False, fade_in=0, fade_out=0,
                   under_speech=None, speech=False) -> None:
         """A sound: `sound_file`, a path from the script's directory or one of `scene.sound` and `scene.music`, is heard from the current point of the
-        script, or from `at`, plus `time_offset` seconds, which may be negative (so that a sound's hit, not its first
-        sample, meets the event). `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`, or a value of the scene,
+        script, or from `at`, plus `time_offset` seconds, which may be negative. `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`, or a value of the scene,
         which it follows: `gain=-40 + 40 * door.value` lets the rain in as the door opens. -100 and less is silence.
+
+        What an eye sees and an ear hears together is not a file's first sample but its hit, the blow, the click, the splash:
+        `scene.add_sound(slam, at=shut.end, hit=True)` finds it, where the file gets louder most suddenly, and lays that on the
+        moment; `hit=.12` says at which second of the file it is.
 
         It is over with its file, or at `until`, which is what `at` takes. With `loop=True` the file goes round until
         then, or to the scene's end, its last sample followed by its first; `loop=.5` lets each round and the next cross
@@ -989,6 +992,10 @@ class Scene:
         if until is not None:
             _point(until, None, f"add_sound({path!r}, until=)")
         loop = loop_of(loop, f"add_sound({path!r})")
+        if hit is False:
+            hit = None
+        elif hit is not None and hit is not True:
+            _seconds(hit, f"add_sound({path!r}): hit")
         for name, fade in (("fade_in", fade_in), ("fade_out", fade_out)):
             _seconds(fade, f"add_sound({path!r}): {name}")
         if (owner := getattr(path, "scene", self)) is not self and not hasattr(owner, "_used"):
@@ -1001,7 +1008,7 @@ class Scene:
                              f"under_speech={under_speech!r}")
         self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
         self._sounds.append(Sound(path, at, time_offset, float(gain), call_site(), until, loop, (fade_in, fade_out), level,
-                                  under, speech))
+                                  under, speech, hit))
 
     def claim(self, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
               unit=None, checked=None, changed=None) -> None:

@@ -167,3 +167,41 @@ def test_what_a_sound_cannot_be(scene, tmp_path) -> None:
         s.add_sound("pop.wav")
         s.timeline = P.Create(P.Circle())
     assert "no current point" in said(declared, play=False)
+
+
+def test_the_hit_of_a_sound_is_what_meets_the_moment(scene, tmp_path, monkeypatch) -> None:
+    import subprocess
+
+    import numpy as np
+
+    from palladion_materializer.formats.speech import pcm_to_wav
+
+    monkeypatch.setenv("PALLADION_CACHE_DIR", str(tmp_path / "cache"))
+    t = np.arange(48000) / 48000
+    noise = np.random.default_rng(1).uniform(-1, 1, 48000)
+    creak = .04 * noise * (t > .1)  # a door that creaks, falls shut at .432 and rings on, and a latch after it
+    slam = creak + .8 * noise * np.where(t >= .432, np.exp(-(t - .432) * 9), 0) + .3 * noise * ((t > .7) & (t < .72))
+    (tmp_path / "slam.wav").write_bytes(pcm_to_wav((slam.clip(-1, 1) * 32000).astype("<i2").tobytes(), 48000))
+    (tmp_path / "none.wav").write_bytes(pcm_to_wav(bytes(9600), 48000))
+
+    def starts():
+        s = scene()
+        s.add_sound("slam.wav", at=2, hit=True)
+        s.add_sound("slam.wav", .5, at=2, hit=.1)
+        s.add_sound("slam.wav", at=2, hit=False)
+        s.add_sound("none.wav", at=2, hit=True)
+        s.wait(3)
+        return [float(at + delay) for _, _, _, at, delay, _ in sounds(s)]
+
+    first = starts()
+    assert first == pytest.approx([2 - .432, 2.4, 2, 2], abs=.002)
+    monkeypatch.setattr(subprocess, "run", None)  # it was found once and is kept
+    assert starts() == first
+    monkeypatch.undo()
+    s = scene()
+    with pytest.raises(ValueError, match="hit"):
+        s.add_sound("slam.wav", hit=-1)
+    s.add_sound("pop.wav", hit=True)
+    s.wait(1)
+    with pytest.raises(ValueError, match="test_sound.py:.*ffmpeg reads no sound in it"):
+        s.to_wire()
