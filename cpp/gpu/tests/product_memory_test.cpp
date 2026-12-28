@@ -463,6 +463,21 @@ TEST(ProductMemory, MakeAheadStandsBackUnderPressure) {
     EXPECT_EQ(f.d().makeAhead(f.b(), big), 0u) << "the device is short until something has come back";
 }
 
+// The control: each component in memory of its own, which goes with it.
+TEST(ProductMemory, WithoutThePoolEachHasMemoryOfItsOwn) {
+    DeviceOptions o;
+    o.poolProducts = false;
+    Fixture f(1024 * MiB, o);
+    auto frame = f.busy();
+    auto p = f.make({bytes(1000), image(16, 16), image(2048, 2048)});
+    EXPECT_EQ(f.live(), 1000 + 1024 + 16 * MiB);
+    EXPECT_EQ(f.mem().held, f.live());
+    p.reset();
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.live(), 0u);
+    EXPECT_EQ(f.mem().held, 0u);
+}
+
 // Under poison each component has memory of its own, so that a stray write of one is no other's.
 TEST(ProductMemory, UnderPoisonNothingIsShared) {
     DeviceOptions o;
