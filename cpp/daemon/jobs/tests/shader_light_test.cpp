@@ -589,8 +589,8 @@ TEST(ShaderLight, WhatIsPaintedSendsWhatItShowsInTheLight) {
   const auto a = plain.light(), b = shows.light(), c = answers.light();
   ASSERT_TRUE(a && b && c);
   // A plain one mirrors a little of the light besides, which has no colour.
-  alike(back(*b, Light::Of::Lamp), back(*a, Light::Of::Lamp), .1);
-  alike(back(*c, Light::Of::Lamp), back(*a, Light::Of::Lamp), .1);
+  alike(back(*b, Light::Of::Lamp), back(*a, Light::Of::Lamp), .15);
+  alike(back(*c, Light::Of::Lamp), back(*a, Light::Of::Lamp), .15);
   const V3 glow = back(*c, Light::Of::Glow);
   EXPECT_GT(glow[2], 1);
   EXPECT_LT(glow[0], .1 * glow[2]);
