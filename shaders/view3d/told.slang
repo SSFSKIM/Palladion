@@ -3,6 +3,7 @@
 // moves is in the difference. A tile where no pixel's two answers can be told apart is not marked: it shows the first moment's, as it does
 // in the next frame, so what drifts slowly over a shot goes on doing so evenly.
 import palladion.shader;
+import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "surfaces.slang"
