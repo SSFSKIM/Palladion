@@ -33,7 +33,7 @@ class Tap(SpaceHandle):
         for name, v, zero in (("radius", radius, False), ("unrest", unrest, True)):
             if is_expr(v) or isinstance(v, bool) or not (math.isfinite(v) and (v >= 0 if zero else v > 0)):
                 _refuse(f"P.Tap({name}={v!r}): {'metres, a number above 0' if name == 'radius' else 'a share of its speed, from 0 up'}")
-        self._vent = vent = bakes.Vent(size=(float(radius), 0, 1), unrest=unrest, type_name="Vent")
+        self._vent = vent = bakes.Vent(size=(float(radius), float(radius), 1), unrest=unrest, type_name="Vent")
         node = GroupNode(vent, key=key, type_name="Tap")
         node.translation, node.rotation = tuple(as_point(at, "at")), _direction(direction, "P.Tap")
         super().__init__(node)

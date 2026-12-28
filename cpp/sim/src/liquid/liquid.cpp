@@ -564,7 +564,7 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
  private:
   // So that there is a state on the card: as it begins, or as it was kept.
   void stand() {
-    if (given_.poses.empty()) given_ = first_;
+    if (given_.poses.empty() && given_.flows.empty()) given_ = first_;
     if (!begun_) start();
     if (!ready_ && n_ > 0) again();
   }
