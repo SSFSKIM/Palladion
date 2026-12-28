@@ -1,0 +1,98 @@
+"""`always` at a line after a play, of what is in a layer that is turned, sized or moved: it is said of the scene, as before the
+first play."""
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import rate as R
+from palladion.animation.tests.golden import Evaluated
+
+
+def corner(x=0., **kw):
+    return P.Polygon((x, 0, 0), (x + 2, 0, 0), (x, 1, 0), **kw)
+
+
+def seen(ev, key, f) -> np.ndarray:
+    return ev.points(key, f)[::4, :2]
+
+
+PLACES = {"made so": lambda L: L.rotate(.4).shift(P.UP).scale(.5), "moved alone": lambda L: L.shift(P.UP + P.RIGHT),
+          "by a play": lambda L: L.animate.rotate(.4).shift(P.UP).scale(.5), "at a line": lambda L: L.rotate(.4).stretch(2, 1)}
+WORDS = {"set_x": (lambda x, v, d: x.set_x(v), (1, 0)), "set_y": (lambda x, v, d: x.set_y(-v), (0, -1)),
+         "move_to": (lambda x, v, d: x.move_to((v, 2 * v, 0)), (1, 2)), "shift": (lambda x, v, d: x.shift((0, v, 0)), (0, 1)),
+         "next_to": (lambda x, v, d: x.next_to(d, P.UR), (1, 0))}
+WHAT = {"a thing": lambda a: (a, P.Layer(a, corner(3))), "a group": lambda a: (P.VGroup(a, corner(3)), None),
+        "a part of a group": lambda a: (a, P.VGroup(a, corner(3))), "in a layer in a layer": lambda a: (a, P.Layer(P.Layer(a).rotate(1), corner(3)))}
+
+
+def made(what, key):
+    x, held = WHAT[what](corner(key=key))
+    return x, held if isinstance(held, P.Layer) else P.Layer(held or x)
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_a_word_said_after_a_play_goes_the_scene_s_way(pld_ir, tmp_path, place) -> None:
+    """Beside each its like, placed by the same word with numbers."""
+    s, v, d, its = P.Scene(fps=10), P.ValueTracker(0.), P.Dot((0, 1, 0)), []
+    s.add(v, d)
+    for what in WHAT:
+        for word, (say, way) in WORDS.items():
+            key = f"{what}, {word}"
+            (x, L), (still, other) = made(what, key), made(what, key + ", still")
+            s.add(L, other)
+            its.append((key, x, still, L, other, say, np.array(way)))
+    layers, early = [held for _, _, _, *two, _, _ in its for held in two], place != "at a line"
+    if not early:
+        s.wait(.1)
+    moves = [PLACES[place](held) for held in layers]
+    if place == "by a play":
+        s.play(*moves, run_time=.1)
+    elif early:
+        s.wait(.1)
+    for _, x, still, _, _, say, _ in its:
+        say(x.always, v.get_value(), d)
+        say(still, 0, d)
+    s.play(v.animate(rate_func=R.linear).set_value(2), d.animate(rate_func=R.linear).shift(2 * P.RIGHT))
+    s.wait(.2)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for key, *_, way in its:
+        for f in (0, 5, 10):
+            np.testing.assert_allclose(seen(ev, key, 1 + f), seen(ev, key + ", still", 1 + f) + f / 5 * way, atol=1e-6, err_msg=f"{key} at {f}")
+
+
+def test_a_value_turns_and_sizes_it_about_its_own_middle_there(pld_ir, tmp_path) -> None:
+    s, v = P.Scene(fps=10), P.ValueTracker(0.)
+    a, b = corner(key="a"), corner(key="b")
+    s.add(v, P.Layer(a, corner(3)).rotate(.4).shift(P.UP), P.Layer(b, corner(3)).rotate(-1).scale(2))
+    s.wait(.1)
+    a.always.rotate(v.get_value())
+    b.always.scale(1 + v.get_value())
+    s.play(v.animate(rate_func=R.linear).set_value(1))
+    s.wait(.2)
+    ev = Evaluated(pld_ir, s, tmp_path)
+
+    def about(x):
+        return (x.min(axis=0) + x.max(axis=0)) / 2
+
+    was, to = seen(ev, "a", 1), seen(ev, "a", 11)
+    M = np.array([[math.cos(1), -math.sin(1)], [math.sin(1), math.cos(1)]])
+    np.testing.assert_allclose(to, (was - about(was)) @ M.T + about(was), atol=1e-6)
+    was, to = seen(ev, "b", 1), seen(ev, "b", 11)
+    np.testing.assert_allclose(to, 2 * (was - about(was)) + about(was), atol=1e-6)
+
+
+def test_a_layer_that_is_turned_after_the_word_takes_it_along(pld_ir, tmp_path) -> None:
+    s, v = P.Scene(fps=10), P.ValueTracker(0.)
+    a = corner(key="a")
+    L = P.Layer(a, corner(3)).rotate(.4)
+    s.add(v, L)
+    s.wait(.1)
+    a.always.set_x(v.get_value())
+    s.play(L.animate.rotate(.5))
+    s.play(v.animate.set_value(2))
+    s.wait(.2)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(seen(ev, "a", 21) - seen(ev, "a", 11), [(2 * math.cos(.5), 2 * math.sin(.5))] * 3, atol=1e-6)
