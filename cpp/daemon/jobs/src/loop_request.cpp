@@ -552,7 +552,8 @@ namespace {
 // at, more above 1080p than up to it. These are the most seen and a margin, not a bound, for there is none; where the limit is
 // small few frames are under way, and a quarter of it is the most that goes. A pool for
 // products' memory in the GPU layer's core, charged by what it holds, takes this and the blocks out. From before the request's
-// first frame to its end, so that no frame of a film has less than the one before it.
+// first frame to its end, so that no frame of a film has less than the one before it, but for a request beside it that
+// lowers it by more.
 std::shared_ptr<void> lower_frames(LoopGpu& g, std::uint32_t width, std::uint32_t height) {
   if (g.device->facts().backend != gpu::Backend::Vulkan) return {};
   const std::uint64_t by = std::uint64_t(width) * height <= 1920 * 1080 ? 1000ull << 20 : 1500ull << 20;
@@ -560,9 +561,11 @@ std::shared_ptr<void> lower_frames(LoopGpu& g, std::uint32_t width, std::uint32_
     const std::uint64_t less = g.lowered.empty() ? 0 : *g.lowered.rbegin();
     g.device->frameBudget().setLimit(g.frames_limit - std::min(less, g.frames_limit / 4));
   };
-  const std::lock_guard l(g.m);
-  g.lowered.insert(by);
-  set();
+  {  // not held below: where that fails, it runs what undoes this
+    const std::lock_guard l(g.m);
+    g.lowered.insert(by);
+    set();
+  }
   return std::shared_ptr<void>(&g, [by, set](void* p) {
     LoopGpu& of = *static_cast<LoopGpu*>(p);
     const std::lock_guard l2(of.m);
