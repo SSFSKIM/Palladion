@@ -92,8 +92,13 @@ struct StepLayers {
 // other is, and the layers under, between and over them. Its overlay is a pixel's sum of the layers and of what each run
 // shows there, from the front. So the layers are in no tile's list; what a tile's run shows nowhere, or everywhere, is
 // known at once; and a run that stays as it is keeps its name, however the layers move.
-// Where a draw blends by what lies below it (by any mode but the normal one and plus, which take one factor of all that is
-// below) it is one run with everything below, whose layers are among its draws. There are at most kMostRuns: past that the
+// Where the step lies on a colour, and so all that is below any draw is opaque, a draw that multiplies or screens takes a
+// factor of it by channel and adds a light. So does all of a run, whatever it holds, and what they are is seen where it is
+// drawn over black, which is the light, and over white, which is both. A run that multiplies alone has no light, and one
+// that screens alone gives white on white, so each is drawn once. A layer may multiply or screen too. What lies below one that
+// may be above white, as light that is added is, is one run with it: it is cut off at white before it takes the factor.
+// Any other mode but the normal one and plus makes one run of its draw and everything below, whose layers are among its
+// draws, as do those two where the step lies on nothing. The runs are drawn at most kMostRuns times: past that the
 // lowest are one, as there. A pixel's overlay is rounded to halves once more for its runs.
 // A group with layers among its draws is laid too, as a picture of its own: from the front again, up to its start, and then
 // what a clip, a mask and its fade let through of it goes on what is over it. The clip's shape and what the mask holds are
@@ -103,11 +108,12 @@ struct StepLayers {
 // what lies on it, where draws of one run share their places in the pixel; and a mask by light counts the same all over it.
 inline constexpr uint32_t kMostRuns = 8, kMostLaid = 2;
 struct LayerStack {
-  // What lies between the layers, the lowest first: a run, or where a group starts or ends.
+  // What lies between the layers, the lowest first: a run, one that is a factor and a light, or where a group starts or ends.
   struct Piece {
-    enum Kind : uint32_t { Run, Start, End } kind = Run;
+    enum Kind : uint32_t { Run, Start, End, Shade } kind = Run;
     uint32_t at = 0;                // how many of the layers lie under it
     uint32_t run = 0;               // a run's: which
+    std::optional<uint32_t> black, white;  // a shade's: over which it is drawn; without the first no light, without the other white
     uint32_t start = 0;             // an end's, as all below: the piece that the group starts with
     std::optional<uint32_t> clip, mask;  // the runs that say what is let through
     bool luminance = false;         // the mask's light does, not its alpha
@@ -119,6 +125,7 @@ struct LayerStack {
   bool turned = false;          // whether a layer is
   std::vector<Piece> pieces;
   bool groups = false;          // whether any of them is a group's
+  bool shades = false;          // or a shade, or a layer multiplies or screens
   std::vector<uint32_t> words;  // as the kernel reads it (coverage2d_stack.slang): the layers' rows, the base's, their places, `pieces`
 };
 // What they show, from what each run does.
