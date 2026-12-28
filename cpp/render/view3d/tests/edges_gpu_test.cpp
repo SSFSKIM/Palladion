@@ -251,6 +251,53 @@ TEST_F(Edges, ASmallSolidOfManyTrianglesKeepsItsLight) {
   }
 }
 
+// A line narrower than the samples lie apart goes through pixels that no sample near sees it in. By areas it has in each column of the picture
+// the light of its width, with no gap; and where things thinner than about two pixels are asked for alone a broad one stays as its samples have it.
+TEST_F(Edges, AFineLineHasNoGap) {
+  Things t;
+  t.eye();
+  const double px = 9. * 2 * std::tan(.5 * 45 * M_PI / 180) / kHeight;  // at z = 0, by a camera's own lens
+  const auto at = [&](double x, double y, double z) { return Three{(x - kWidth / 2.) * px * (9 - z) / 9, (kHeight / 2. - y) * px * (9 - z) / 9, z}; };
+  constexpr std::array widths{.12, .2, .3, .5, .9, 1.6};  // pixels, down the picture
+  constexpr double kSlope = .22, kFrom = 20.3, kLong = 180;
+  constexpr U kBroad = 220;  // from this column on nothing is thin
+  const auto top = [&](U row, double x) { return 12.4 + 22.3 * row + kSlope * (x - kFrom); };
+  t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.05, .05, .08});
+  for (U row = 0; row < widths.size(); ++row)
+    t.sheet(at(kFrom, top(row, kFrom), 0), {kLong * px, -kSlope * kLong * px, 0}, {0, -widths[row] * px, 0}, {.9, .85, .8});
+  t.sheet(at(240.4, 40.2, 0), {55 * px, 9 * px, 0}, {-7 * px, -80 * px, 0}, {.9, .85, .8});
+  t.t().root = t.frames(1);
+  const auto scene = t.open();
+  ASSERT_TRUE(scene);
+  std::array<Picture, 4> got;
+  constexpr std::array<float, 4> ways{0, kThinEdges, 16, 2};
+  for (std::size_t k = 0; k < ways.size(); ++k) {
+    std::vector<Picture> p;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = ways[k]}, {0}, p));
+    if (IsSkipped()) return;
+    got[k] = std::move(p[0]);
+    keep(got[k], "fine." + edge_group(ways[k]));
+    const auto green = [&](U x, U y) { return light(got[k][(std::size_t(y) * kWidth + x) * 4 + 1] / 255.); };
+    const double ground = green(5, 5), full = green(260, 80) - ground;
+    for (U row = 0; row < widths.size(); ++row) {
+      double least = 1e9, most = 0;
+      for (U x = U(kFrom) + 4; x < U(kFrom + kLong) - 4; ++x) {
+        double sum = 0;
+        const int middle = int(top(row, x + .5));
+        for (int y = middle - 5; y <= middle + 6; ++y) sum += (green(x, U(y)) - ground) / full;
+        least = std::min(least, sum), most = std::max(most, sum);
+      }
+      std::printf("[edges] %-10s a line of %.2f pixels: %.3f to %.3f in a column\n", edge_group(ways[k]).c_str(), widths[row], least, most);
+      if (ways[k] == 0) EXPECT_TRUE(row > 1 || least < .01) << "it has no gap to begin with";
+      else EXPECT_NEAR(least, widths[row], .05 + .1 * widths[row]) << edge_group(ways[k]), EXPECT_NEAR(most, widths[row], .05 + .1 * widths[row]) << edge_group(ways[k]);
+    }
+  }
+  U other = 0;
+  for (U y = 0; y < kHeight; ++y)
+    for (U x = kBroad; x < kWidth; ++x) other += !std::equal(&got[0][(std::size_t(y) * kWidth + x) * 4], &got[0][(std::size_t(y) * kWidth + x) * 4] + 4, &got[1][(std::size_t(y) * kWidth + x) * 4]);
+  EXPECT_LT(other, 12u) << "but at a corner or two";
+}
+
 // Who reads a pixel's light and not its picture reads the areas too: the meter, as the glow and the lens do. A bright sheet with leaning sides before
 // a dark ground, whose light is known at every pixel; and over half of the picture, ending in the middle of pixels, a pane that takes some of it
 // or a film that takes next to nothing and glows.

@@ -19,6 +19,8 @@ struct EdgeFrame {
     float peak;         // the brightest that the display shows, in multiples of white
     uint width;         // of the view, px
     uint thin;          // 1: of those pixels only the ones at things thinner than about two (edges_pick.slang)
+    uint thicket, square;  // a trial's
+    uint pad[2];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -72,12 +74,16 @@ struct EdgeCounts {
     uint pad[6];
 };
 
-// For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words. Then the open
-// tiles, after their list:
+// For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words, and which of those are at a thin
+// thing, two more. Then the open tiles, after their list:
 struct EdgeTile {
     uint tile, pad;
     uint2 open;    // its pixels that may have to be cleaned
 };
+// The lists of pixels have two words for each: first of all where they are, x | y << 16, and then of each the triangle of a thing that no
+// sample near it sees (edges_find.slang), or 0.
+uint* pixelsOf(EdgeList* list) { return (uint*)(list + 1); }
+uint* fartherOf(EdgeList* list, uint room) { return pixelsOf(list) + room; }
 // The pixels that get a record (regions/area_record.slang), after their list:
 struct EdgeKept {
     uint at;    // x | y << 16

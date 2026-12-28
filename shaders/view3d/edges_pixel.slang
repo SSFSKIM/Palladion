@@ -71,6 +71,25 @@ uint2 covered(Tri t) {
     return m;
 }
 float depthAt(float3 z, float2 at) { return dot(z, float3(at, 1.0)); }
+// From a triangle that a sample some pixels off sees the way over the mesh to the pixel: always across the side that has the pixel's middle
+// farthest without. The triangle of the thing that touches the pixel, or 0 where it isn't come to in so many steps.
+static const uint kWay = 8u;
+uint reached(uint id, int2 p) {
+    [loop] for (uint k = 0; k < kWay; ++k) {
+        const TriangleRead r = readOf(id);
+        const Tri t = over(id, r, p);
+        if (t.there) return id;
+        float least = 0.0;
+        uint next = id;
+        [ForceUnroll] for (uint s = 0; s < 3; ++s) {
+            const float in = dot(t.side(s), float3(kMiddle, 1.0));
+            if (in < least) least = in, next = r.beside[s];
+        }
+        if (next == id) break;  // the thing ends there, or it faces away
+        id = next;
+    }
+    return 0u;
+}
 struct Slot {
     uint2 places;  // none: there is no surface in the slot
     float3 z;      // of the triangle that has most of it: its depth,
@@ -315,6 +334,7 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Laid a = {};
     if (entry < min(count, g.frame->pixels)) {
         const uint where = pixelsOf(g.read)[entry];
+        uint far = fartherOf(g.read, g.frame->pixels)[entry];
         p = int2(where & 0xffffu, where >> 16u);
         uint ids[16];
         seenNear(p, ids);
@@ -328,6 +348,8 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if (again) continue;
             groupMet[n * kLanes + lane] = ids[k], marks |= markOf(ids[k]), n += 1u;
         }
+        if (far != 0u) far = reached(far, p);
+        if (far != 0u) groupMet[n * kLanes + lane] = far, marks |= markOf(far), n += 1u;
         uint front = (1u << n) - 1u, back = front;  // which of them are gone on from
         bool leave = false, crowded = false;
         [loop] for (uint k = 0; k < n; ++k) {
@@ -361,7 +383,10 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             const uint2 m = covered(t);
             if (any(m != 0u)) add(a, t, m, last, own);
         }
-        if (crowded) pixelsOf(g.write)[listed(g.write, 1u, 1u)] = where;
+        if (crowded) {
+            const uint to = listed(g.write, 1u, 1u);
+            pixelsOf(g.write)[to] = where, fartherOf(g.write, g.frame->pixels)[to] = far;
+        }
         else if (!leave) to = whose(p, a, own);
     }
     if (lane == 0u) groupKept = 0u, groupBorrows = 0u;
@@ -444,6 +469,10 @@ void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane < 16u) groupIds[lane] = id;
     GroupMemoryBarrierWithGroupSync();
     if (lane < 16u && id != 0u) name(id, kFront | kBack);
+    if (lane == 16u) {
+        const uint far = fartherOf(g.read, g.frame->pixels)[entry];
+        if (far != 0u) name(far, kFront | kBack);
+    }
     uint named = 0u;
     bool many = false;
     [loop] for (uint step = 0; step < kSteps; ++step) {

@@ -466,13 +466,13 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
 }
 
 namespace {
-// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it by samples: those
-// kinds are left out, and none of their kernels made. Areas are asked for by name, in a still too, since nobody here can tell a picture that is
-// itself the product from one that is to show what a film will. On an L4 at 1080p they take .2 to .9 ms of a frame, and what they mend is
-// a fifth of what is visibly wrong in crowded pictures and little elsewhere (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md).
+// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it those of things
+// thinner than about two pixels by their areas, since four samples leave gaps in them that crawl as they move, and all others by samples; so
+// alike in a film, a still and a preview. By samples alone those kinds are left out, and none of their kernels made. What areas at all edges
+// that show take, and what they mend: docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md.
 void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
   const std::string asked = s && s->edges() ? s->edges()->str() : "";
-  ir::Edges edges = ir::Edges::samples;
+  ir::Edges edges = ir::Edges::thin;
   if (!asked.empty()) {
     const ir::EdgesName* const named = ir::edges_of(asked);
     if (!named) throw JobError("no edges \"" + asked.substr(0, 40) + "\": " + std::string(ir::kEdgesNames));
@@ -482,7 +482,7 @@ void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
   for (auto& line : p.class_preferences) {
     if (!view3d::cleans(line->node)) continue;
     if (edges == ir::Edges::samples) line->implementations.clear();
-    else line->implementations = {view3d::edge_group(edges == ir::Edges::every ? 2 : view3d::kEdgeContrasts[0])};
+    else line->implementations = {view3d::edge_group(edges == ir::Edges::thin ? view3d::kThinEdges : edges == ir::Edges::every ? 2 : view3d::kEdgeContrasts[0])};
   }
 }
 /// How often the shaders on solids are asked at a pixel (render::materials::Often). `--edges every` asks for all of it in a film too.

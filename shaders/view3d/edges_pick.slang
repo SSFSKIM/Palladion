@@ -27,25 +27,41 @@ void keepGap(uint edge, float3 gap) {
     w[0] = with.x, w[4] = with.y, w[8] = with.z, w[12] = with.w;
 }
 
-// Whether one of a pixel's samples shows what none of the pixels round it shows as a whole: a thing thinner than about two pixels, or what is
-// seen between two others. Alike are two lights that differ by less of the pixel's own range than one more sample of another thing makes.
-static const float kWhole = 0.2;
-bool thin(int2 p, uint edge) {
-    float3 its[4], low = 1e9, high = -1e9;
+// What one of a pixel's samples shows may be thinner than about two pixels: then no four pixels in a square beside it show it as a whole. Alike are
+// two lights that differ by less of the pixel's own range than one more sample of another thing makes. And it may be finer than the samples lie
+// apart: then one sample of the pixel sees it, and it is hardly half of any pixel beside.
+static const float kWhole = 0.2, kFine = 0.6;
+void thin(int2 p, uint edge, out bool thin, out bool fine) {
+    float3 its[4], low = 1e9, high = -1e9, sum = 0.0;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const Parts a = partsOfWords(recordWords(edge, s));
-        its[s] = a.ow.rgb + a.s.rgb, low = min(low, its[s]), high = max(high, its[s]);
+        its[s] = a.ow.rgb + a.s.rgb, low = min(low, its[s]), high = max(high, its[s]), sum += its[s];
     }
     const float3 range = high - low;
     const float most = kWhole * max(max(range.x, range.y), range.z);
-    uint alone = 15u;
-    [ForceUnroll] for (int k = 0; k < 9; ++k) {
-        if (k == 4) continue;
-        const int3 q = int3(inView(p + int2(k % 3 - 1, k / 3 - 1)), 0);
-        const float3 round = g.ow.Load(q).rgb + g.s.Load(q).rgb;
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) if (all(abs(its[s] - round) <= most)) alone &= ~(1u << s);
+    float3 rest[4], way[4];
+    uint single = 0u;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        rest[s] = (sum - its[s]) / 3.0, way[s] = its[s] - rest[s], way[s] /= max(dot(way[s], way[s]), 1e-20);
+        bool one = true;
+        [ForceUnroll] for (uint o = 0; o < 4; ++o) one = one && (o == s || any(abs(its[s] - its[o]) > most));
+        if (one) single |= 1u << s;
     }
-    return alone != 0u;
+    uint4 alike = 0u;  // to each sample, of the pixels up to two on, row after row
+    [loop] for (int k = 0; k < 25; ++k) {
+        if (k == 12) continue;
+        const int2 d = int2(k % 5, k / 5) - 2;
+        const bool beside = all(abs(d) <= 1);
+        if (!beside && g.frame->thin == 0u) continue;
+        const int3 q = int3(inView(p + d), 0);
+        const float3 round = g.ow.Load(q).rgb + g.s.Load(q).rgb;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+            if (all(abs(its[s] - round) <= most)) alike[s] |= 1u << k;
+            if (beside && dot(round - rest[s], way[s]) > kFine) single &= ~(1u << s);
+        }
+    }
+    thin = g.frame->square == 0u ? any((alike & 0x739c0u) == 0u) : any((alike & alike >> 1u & alike >> 5u & alike >> 6u & 0x7bdefu) == 0u);
+    fine = single != 0u;
 }
 
 // A pixel whose samples differ at all has a record of them. Those that ask for the look, at each of their places and as one light, are few
@@ -99,10 +115,13 @@ void apart(uint lane, int2 p, uint edge) {
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (apart && distance(lo, hi) > g.frame->apart && (g.frame->thin == 0u || thin(p, edge))) {
+    if (apart && distance(lo, hi) > g.frame->apart) {
+        bool narrow, fine;
+        thin(p, edge, narrow, fine);
         const uint bit = 8u * (uint(p.y) & 7u) + (uint(p.x) & 7u);
         uint* tile = (uint*)(g.tiles + (uint(p.y) >> 3u) * tilesOf().x + (uint(p.x) >> 3u));
-        InterlockedOr(tile[bit >> 5u], 1u << (bit & 31u));
+        if (narrow || g.frame->thin == 0u) InterlockedOr(tile[bit >> 5u], 1u << (bit & 31u));
+        if (fine) InterlockedOr(tile[2u + (bit >> 5u)], 1u << (bit & 31u));
     }
     if (lit) keepGap(edge, gap);
 }
@@ -120,26 +139,31 @@ void csApartLeft(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const bool some = leftPixel((uint*)g.read, t.xy, 0u, 0u, p);
     apart(lane, p, some && has(p) ? g.edge.Load(int3(p, 0)) : 0u);
 }
-// The tiles with such pixels in them or beside them: a thread each.
-uint2 up(uint2 m) { return uint2(m.x >> 8u | m.y << 24u, m.y >> 8u); }
-uint2 down(uint2 m) { return uint2(m.x << 8u, m.y << 8u | m.x >> 24u); }
+// The tiles with such pixels in them or beside them: a thread each. Of a thin thing the pixels beside count where it is finer than the samples lie
+// apart, up to two on: it passes by several in a row. Of any other, where it is asked for too, the nearest do.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOpen(uint3 t : SV_DispatchThreadID) {
     const int2 tiles = int2(tilesOf());
     if (t.x >= uint(tiles.x * tiles.y)) return;
     const int2 tile = int2(t.x % uint(tiles.x), t.x / uint(tiles.x));
-    // Three columns of tiles by three rows: first each row of tiles joined with the pixels above and below, then across.
-    uint2 column[3];
-    [ForceUnroll] for (int x = 0; x < 3; ++x) {
-        uint2 m[3];
-        [ForceUnroll] for (int y = 0; y < 3; ++y) {
-            const int2 q = tile + int2(x, y) - 1;
-            m[y] = all(q >= 0) && all(q < tiles) ? g.tiles[q.x + q.y * tiles.x] : 0u;
+    uint seen[24], fine[24];  // of three tiles by three the rows
+    [ForceUnroll] for (uint k = 0; k < 24; ++k) seen[k] = 0u, fine[k] = 0u;
+    [ForceUnroll] for (uint k = 0; k < 9; ++k) {
+        const int2 q = tile + int2(k % 3u, k / 3u) - 1;
+        const uint4 m = all(q >= 0) && all(q < tiles) ? g.tiles[q.x + q.y * tiles.x] : 0u;
+        [ForceUnroll] for (uint r = 0; r < 8; ++r) {
+            const uint by = 8u * (r & 3u), to = 8u * (k % 3u);
+            seen[8u * (k / 3u) + r] |= (m[r >> 2u] >> by & 255u) << to;
+            fine[8u * (k / 3u) + r] |= (m[2u + (r >> 2u)] >> by & 255u) << to;
         }
-        column[x] = m[1] | up(m[1]) | down(m[1]) | uint2(m[0].y >> 24u, 0u) | uint2(0u, m[2].x << 24u);
     }
-    const uint2 most = ~0x80808080u, least = ~0x01010101u;  // all but the last pixel of each row, and all but the first
-    const uint2 open = column[1] | (column[1] & most) << 1u | (column[1] & least) >> 1u | (column[0] & ~most) >> 7u | (column[2] & ~least) << 7u;
+    const bool nearest = g.frame->thin == 0u || g.frame->thicket != 0u;
+    uint2 open = 0u;
+    [ForceUnroll] for (uint r = 0; r < 8; ++r) {
+        const uint five = fine[6u + r] | fine[7u + r] | fine[8u + r] | fine[9u + r] | fine[10u + r], three = seen[7u + r] | seen[8u + r] | seen[9u + r];
+        const uint its = five | five << 1u | five << 2u | five >> 1u | five >> 2u | (nearest ? three | three << 1u | three >> 1u : seen[8u + r]);
+        open[r >> 2u] |= (its >> 8u & 255u) << 8u * (r & 3u);
+    }
     if (any(open != 0u)) ((EdgeTile*)(g.write + 1))[listed(g.write, 1u, 1u)] = {t.x, 0u, open};
 }

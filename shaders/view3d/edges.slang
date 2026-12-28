@@ -37,7 +37,7 @@ struct Edges {  // cpp's abi::EdgesSeen; of csLend abi::EdgesLend
 struct Edges {
     Shaded* shaded;
     EdgeFrame* frame;
-    uint2* tiles;         // of each its pixels whose samples differ
+    uint4* tiles;         // of each its pixels whose samples differ, and which of those are at a thin thing
     EdgeList* read;       // the list that a pass goes over: open tiles, pixels, crowded ones; to csApartLeft the pixels that the resolve left (left_over.slang)
     EdgeList* write;      // and the one that it makes
     EdgeList* kept;       // the pixels that get a record,
@@ -56,7 +56,6 @@ struct Edges {
 [[vk::push_constant]] ConstantBuffer<Edges> g;
 
 uint2 tilesOf() { return (g.shaded->step[0].size.xy + 7u) / 8u; }
-uint* pixelsOf(EdgeList* list) { return (uint*)(list + 1); }  // x | y << 16
 int2 cornerOf(uint tile) { const uint across = tilesOf().x; return int2(tile % across, tile / across) * 8; }
 #include "surfaces.slang"  // octahedral
 int2 inView(int2 q) { return clamp(q, int2(g.from & 0xffffu, g.from >> 16u), int2(g.to & 0xffffu, g.to >> 16u) - 1); }

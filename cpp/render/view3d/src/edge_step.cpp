@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -86,7 +88,7 @@ using KeepBlock = shaders::push::edges_keep::g;
 static_assert(sizeof(abi::EdgesKeep) == KeepBlock::size && offsetof(abi::EdgesKeep, store) == KeepBlock::offset::store && offsetof(abi::EdgesKeep, edge) == KeepBlock::offset::edge);
 
 constexpr U kRecord = 48;  // words: area_record.slang's kAreaWords
-constexpr U kList = 16, kTile = 16, kPixel = 4, kKept = 8, kBorrow = 48;
+constexpr U kMarks = 16, kList = 16, kTile = 16, kPixel = 8, kKept = 8, kBorrow = 48;
 constexpr const char* kRoom = "edge pixels";
 Bytes room(const Sizes& s) { return std::ranges::find(s.counts, kRoom, &Count::name)->total; }
 Bytes tiles(U width, U height) { return Bytes((width + 7) / 8) * ((height + 7) / 8); }
@@ -154,7 +156,7 @@ void sizes(const SizeContext& c, U first, Sizes& s) {
   // sixth is seen by a sample.
   const auto& was = c.learned[first];
   const Bytes some = std::clamp<Bytes>(was ? *was + *was / 4 : first_room(pixels, 12, 120), 64, 5 * pixels), all = tiles(c.width, c.height);
-  s.slots.push_back(8 * all);
+  s.slots.push_back(kMarks * all);
   s.slots.push_back(kList + kTile * all);
   s.slots.push_back(kList + kPixel * some);
   s.slots.push_back(kList + kPixel * some);
@@ -193,8 +195,11 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   if (at.half == Residence::kNowhere || at.rings.size() != f.set->meshes.size() || at.piece_of.size() != at.rings.size()) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const Laid there = laid(f);
   const bool thin = contrast == kThinEdges;
-  const abi::EdgeFrame frame{residents.address(at.half), thin ? kEdgeContrasts[0] : contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes)), U(there.together / 4), U(there.tables / 4),
-                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width, thin};
+  U tune[2]{0, 1};  // a trial: whether the nearest beside a thin one count, and two whole pixels or one
+  float apart = kEdgeContrasts[0];
+  if (const char* t = std::getenv("PLD_EDGE_TUNE")) std::sscanf(t, "%u,%u,%f", &tune[0], &tune[1], &apart);
+  const abi::EdgeFrame frame{residents.address(at.half), thin ? apart : contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes)), U(there.together / 4), U(there.tables / 4),
+                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width, thin, tune[0], tune[1]};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const auto& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (std::size_t m = 0; m < at.rings.size(); ++m) put(abi::EdgeRing{residents.address(at.rings[m]), at.piece_of[m][0], at.piece_of[m][1]});
@@ -239,7 +244,7 @@ void add_pipelines(Executable& x, bool lit) {
 
 void record(RecordContext& c, U pass, const Own& o, const Now& now, std::span<gpu::Pipeline* const> pipelines) {
   if (pass <= ClearBorrows) {
-    c.list.fill(c.pass, 0, pass == ClearTiles ? 8 * tiles(c.width, c.height) : kList, 0);
+    c.list.fill(c.pass, 0, pass == ClearTiles ? kMarks * tiles(c.width, c.height) : kList, 0);
     return;
   }
   auto* e = c.open();
