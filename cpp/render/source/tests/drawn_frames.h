@@ -40,10 +40,6 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   Brought brought = brought_by(scene);
   if (ask.blobs) brought.blobs = ask.blobs;
   const auto workers = std::make_shared<SceneWorkers>(scene, brought);
-  if (const char* to = std::getenv("PLD_KEEP_MSL"); to && brought.shaders)
-    for (const auto& sh : brought.shaders->shaders())
-      for (const auto& m : {sh.module, sh.place})
-        if (m && !m->msl.empty()) std::ofstream(std::string(to) + "/" + std::to_string(std::hash<std::string>{}(m->msl)) + "." + sh.name.substr(sh.name.find_last_of('/') + 1) + ".metal") << m->msl;  // TEMPORARY
   Parts parts;
   parts.rays = ask.rays && device.facts().rays.enabled, parts.two_views = ask.two_views, parts.traced = ask.sums != 0;
   parts.overlay = ask.overlay, parts.layers = ask.layers;
