@@ -241,7 +241,11 @@ def main():
         files()
     else:  # this script's own first half under held clocks, then the files
         hold = [] if a.no_hold else [str(here.parents[5] / "perf/tools/hold_clocks.sh")]
-        status = subprocess.run([*hold, sys.executable, str(here), *sys.argv[1:4], str(out / "held"), *sys.argv[5:], "--only", "passes"]).returncode
+        again = [sys.executable, str(here), *sys.argv[1:4], str(out / "held"), *sys.argv[5:], "--only", "passes"]
+        status = subprocess.run([*hold, *again]).returncode
+        if status == 75:
+            print("the clocks could not be held here: the passes follow at the card's own, which stand beside them", flush=True)
+            status = subprocess.run(again).returncode
         if status:
             print(f"the passes at held clocks: exit {status}", flush=True)
         files()
