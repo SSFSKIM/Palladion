@@ -232,6 +232,11 @@ def evidence(table):
         def row(name,unit,keys):
             a = series(c,keys)
             out.writerow([f,name,unit,*[f"{v:.5f}" for v in [sum(a),*a]]])
+        if c["missing"]:
+            for k in passes(c):
+                total = sum(series(c,[k]))+c[k,9]
+                out.writerow([f,k,"ms",f"{total:.5f}",*([""]*9)])
+            continue
         for k in passes(c):
             row(k,"ms",[k])
             if parts.get(k) in rays: row(k,"rays",[parts[k]])
