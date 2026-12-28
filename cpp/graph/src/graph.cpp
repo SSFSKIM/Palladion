@@ -826,18 +826,25 @@ NodeRef Splice::again(const Node& n, Params params, std::vector<std::vector<Inpu
       same = a.from == b.from && a.offset == b.offset && a.present == b.present && (producer(a) ? out_.nodes_[index_[a.node.index]].hash : ir::Hash{}) == (producer(b) ? g_.nodes_[b.node.index].hash : ir::Hash{});
     }
   }
-  // What it reads of another frame is judged by what it reads of its own, which its own graph was built with.
+  // What it reads of another frame is judged by what it reads of its own, which its own graph was built with (T1 to T7). Of a Data
+  // port the raster is only looked at where a picture was rendered to be read there (T6): a record's grows with a frame's motion.
   for (std::size_t p = 0; p < inputs.size(); ++p)
     for (const Input& in : inputs[p]) {
       if (in.from != Input::From::OtherFrame || !in.present) continue;
       const PortDecl& to = n.kind->inputs[p];
-      bool like = false;
-      for (std::size_t q = 0; q < n.inputs.size() && !like; ++q) {
-        const PortDecl& port = n.kind->inputs[q];
-        if (port.domain != to.domain || port.structure != to.structure || port.coverage != to.coverage || port.resampled != to.resampled || port.tables != to.tables) continue;
-        like = std::ranges::any_of(n.inputs[q], [&](const Input& own) { return own.from == Input::From::Node && g_.nodes_[own.node.index].type == out_.nodes_[index_[in.node.index]].type; });
-      }
-      sure_ &= like && n.kind->conversion != Conversion::OutputEncode;
+      const Node& theirs = out_.nodes_[index_[in.node.index]];
+      const auto alike = [&](const Input& own) {
+        if (own.from != Input::From::Node) return false;
+        const Node& ours = g_.nodes_[own.node.index];
+        if (ours.type == theirs.type) return true;
+        return to.domain == Domain::Data && ours.kind == theirs.kind && ours.kind->conversion != Conversion::RenderToTexture && ours.type.domain == theirs.type.domain &&
+               ours.type.structure == theirs.type.structure && ours.type.coverage == theirs.type.coverage;
+      };
+      bool found = false;
+      for (std::size_t q = 0; q < n.inputs.size() && !found; ++q)
+        if (const PortDecl& port = n.kind->inputs[q]; port.domain == to.domain && port.structure == to.structure && port.coverage == to.coverage && port.resampled == to.resampled && port.tables == to.tables)
+          found = std::ranges::any_of(n.inputs[q], alike);
+      sure_ &= found && n.kind->conversion != Conversion::OutputEncode;
     }
   Node made{n.kind, std::move(params), std::move(inputs), n.type, n.reach, std::move(place), n.frame, n.context, n.extent, false, n.hash, n.was};
   const std::uint32_t out = added(made, made.place, n.context, [](std::uint32_t i) { return i; });
