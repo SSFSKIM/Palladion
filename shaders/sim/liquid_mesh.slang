@@ -81,7 +81,8 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             many++, mass += int(m), lean += int3(round(d * m));
         }
     }
-    if (p.free >= .99 && n < 3 && !ropes()) { lone()[i] = 1; return; }
+    // Seven others lie about one of a whole layer: where the rim of a heap has fewer it is no skin any more but strewn grains.
+    if (p.free >= .99 && n < (G.heap != 0 ? 5 : 3) && !ropes()) { lone()[i] = 1; return; }
     // Along the line that they lie in, how far the next is on either side.
     const float3 mid = float3(middle) / float(max(all, 1)), sq = float3(squares) / float(max(all, 1)) - mid * mid, mx = float3(mixed_) / float(max(all, 1)) - float3(mid.x * mid.y, mid.x * mid.z, mid.y * mid.z);
     const float c6[6] = { sq.x, sq.y, sq.z, mx.x, mx.y, mx.z };
@@ -461,6 +462,12 @@ float3 settled(float3 x, float r, uint mask, float slow) {
     if (wall < min(d, near)) return x - wayOut(mask, G.steps, x) * (wall - .7 * r);
     return d < near && s > .3 ? x - up / s * (d / s - over) : x;
 }
+/// A crumb is no ball: how far its corner `k` is out.
+float lumpy(uint name, uint k) {
+    uint q = (name ^ k * 0x9e3779b9u) * 0x7feb352du;
+    q = (q ^ q >> 15) * 0x846ca68bu;
+    return .65 + .6 * float((q ^ q >> 16) & 1023) / 1023;
+}
 /// Lone drops, each a ball, in an order that hangs on where they are alone. What is larger than a drop of water can be, since the cells are, flies as so many: the
 /// largest one a ball, the rest smaller and plainer, that part from it as it flies. P.a, P.b: behind which points and faces; P.c: how many each is.
 [shader("compute")]
@@ -494,7 +501,8 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 if (pair == 0) d.x = s, d.y = t; else if (pair == 1) d.x = s, d.z = t; else d.y = s, d.z = t;
             }
             Point o;
-            o.x = to(middle + r * d), o.n = to(d), o.v = p.v, o.from = to(middle + r * d + came);
+            const float3 y = middle + r * (grains_ ? lumpy(name, k) : 1) * d;
+            o.x = to(y), o.n = to(d), o.v = p.v, o.from = to(y + came);
             G.point[first + k] = o;
         }
         // Each place is worked out from its number: a pointer that goes along with two loops, one in the other, was compiled to one that stood still.
@@ -525,7 +533,8 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 float3 d = 0;
                 d[k / 2] = (k & 1) != 0 ? -1 : 1;
                 Point o;
-                o.x = to(x + s * d), o.n = to(d), o.v = to(v), o.from = to(x + s * d + came);
+                const float3 y = x + s * (grains_ ? lumpy(name + m, k) : 1) * d;
+                o.x = to(y), o.n = to(d), o.v = to(v), o.from = to(y + came);
                 G.point[p0 + k] = o;
             }
             for (uint o = 0; o < 8; o++) {

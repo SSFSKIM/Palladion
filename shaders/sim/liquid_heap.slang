@@ -450,7 +450,8 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         sheared = max((sqrt(s2) + 3 * max(div, 0)) * G.dt - 2e-4, 0);
     }
     if (G.brittle > 0) {
-        g.D *= exp(-min(G.brittle * sheared, 30));
+        // What is pressed hard gives way without falling apart, as snow under a boot and a ball where it lands.
+        g.D *= exp(-min(G.brittle * sheared * saturate(1 - press / max(G.cohesion, 1e-6)), 30));
         if (packs && press > .3 * cap && full > .9) g.D = min(g.D + 8 * G.dt, 1);
     }
     const float far = length(by);
