@@ -2588,8 +2588,8 @@ Numbers carried(const Places& places, const Numbers& numbers, const Places& to, 
 
 /// The numbers whose blend comes nearest to what seen points got, each point counting by what a difference there would show of
 /// the light of `much` that `known` says; without that all alike. Where few points tell they are held towards `known`, else towards
-/// the same few numbers for the whole scene. No place says of any way that less than nothing comes from there: a surface that
-/// mirrors reads ways that no point faced.
+/// the same few numbers for the whole scene. No place says of any way that less than nothing comes from there, or more than
+/// one of its points got: a surface that mirrors reads ways that no point faced.
 class Fit {
  public:
   Fit(const Places& places, const Reached& there, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr)
@@ -2647,6 +2647,15 @@ class Fit {
             for (std::size_t y = 0; y <= x; ++y) square[i][at++] = count * one[x] * one[y];
           for (std::size_t x = 0; x < kNumbers; ++x)
             for (std::size_t l = 0; l < lights_; ++l) got[(i * kNumbers + x) * lights_ + l] = count * one[x] * seen.sent[i * lights_ + l][int(c)];
+        }
+      });
+      // And no place sends more than one of its points got.
+      most_[c].assign(K_ * lights_, 0);
+      each(K_, threads_, [&](std::size_t k) {
+        for (std::size_t l = 0; l < lights_; ++l) {
+          float& most = most_[c][k * lights_ + l];
+          if (from[k] == from[k + 1]) most = Extent::kFar;
+          for (std::uint32_t p = from[k]; p < from[k + 1]; ++p) most = std::max(most, seen.sent[points[p] * lights_ + l][int(c)]);
         }
       });
       // By place, over its points: those of the fit, then those kept out of it. No two places write to the same numbers, so who adds first is no matter.
@@ -2766,15 +2775,17 @@ class Fit {
       for (std::size_t l = 0; l < many; ++l) {
         std::array<float, kNumbers> v, was;
         for (std::size_t x = 0; x < kNumbers; ++x) v[x] = next[x][l], was[x] = now[k][x][l];
-        if (!may(v)) {  // then the best of those that may be
+        const float most = most_[c][k * lights_ + first + l];
+        if (!may(v, most)) {  // then the best of those that may be
           for (int more = 0; more < 16; ++more) {
-            std::array<float, kNumbers> on = more ? v : kept(v);
+            const std::array<float, kNumbers> at = more ? v : kept(v, most);
+            std::array<float, kNumbers> on = at;
             for (std::size_t x = 0; x < kNumbers; ++x) {
               float slope = -rest[x][l];
-              for (std::size_t y = 0; y < kNumbers; ++y) slope += o.is[x][y] * (more ? v : kept(v))[y];
+              for (std::size_t y = 0; y < kNumbers; ++y) slope += o.is[x][y] * at[y];
               on[x] -= o.step * slope;
             }
-            v = kept(on);
+            v = kept(on, most);
           }
         }
         for (std::size_t x = 0; x < kNumbers; ++x)
@@ -2802,16 +2813,18 @@ class Fit {
     return turns;
   }
 
-  static bool may(const std::array<float, kNumbers>& v) {
-    const float most = float(kSteep) * std::max(v[0], 0.f);
-    return v[1] * v[1] + v[2] * v[2] + v[3] * v[3] <= most * most && v[4] >= 0 && v[4] <= most;
+  /// `most`: what is sent along any way.
+  static bool may(const std::array<float, kNumbers>& v, float most) {
+    const float steep = float(kSteep) * std::max(v[0], 0.f), square = v[1] * v[1] + v[2] * v[2] + v[3] * v[3];
+    return square <= steep * steep && v[4] >= 0 && v[4] <= steep && v[0] <= most && square <= (most - v[0]) * (most - v[0]);
   }
-  /// The nearest numbers by which no way sends less than nothing.
-  static std::array<float, kNumbers> kept(const std::array<float, kNumbers>& v) {
+  /// About the nearest numbers by which no way sends less than nothing or more than `most`.
+  static std::array<float, kNumbers> kept(const std::array<float, kNumbers>& v, float most) {
     const float steep = std::sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]), by = float(kSteep);
     const bool more = steep > by * std::max(v[0], 0.f);
     const float even = more ? std::max(0.f, (v[0] + by * steep) / (1 + by * by)) : v[0], share = more && steep > 0 ? by * even / steep : more ? 0 : 1;
-    return {even, v[1] * share, v[2] * share, v[3] * share, std::clamp(v[4], 0.f, by * even)};
+    const float all = even + steep * share, less = all > most ? most / all : 1;
+    return {even * less, v[1] * share * less, v[2] * share * less, v[3] * share * less, std::clamp(v[4], 0.f, by * even * less)};
   }
 
   static Numbers whole(const Seen& seen, std::size_t K, std::size_t lights) {
@@ -2845,6 +2858,7 @@ class Fit {
   std::vector<std::uint32_t> row_, col_;  // by place, where its own begin in col_: the places that it has to do with, itself first, then its neighbours
   std::vector<float> tie_;                // as col_
   std::array<Side, 2> sides_;             // of the points of the fit, and of those kept out
+  std::array<std::vector<float>, 3> most_;  // by colour, place and light: the most that a point of the place got
 };
 
 /// About how many codes of 255 more or less the picture has at every `step`th seen point, by what `numbers` say of the places that
