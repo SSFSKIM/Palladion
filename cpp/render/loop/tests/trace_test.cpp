@@ -6451,6 +6451,48 @@ TEST_P(ThrowingAhead, IsLeftToItsFrame) {
 }
 INSTANTIATE_TEST_SUITE_P(Calls, ThrowingAhead, ::testing::Values(LeaseLog::Call::Sizes, LeaseLog::Call::Cpu, LeaseLog::Call::Record));
 
+// A frame takes the GPU 20 ms, so two at once are enough. What is made ahead of them has the memory that both leave: where that
+// is too little nothing more is made ahead, and they are drawn as if nothing ever had been.
+TEST(TraceLoop, NothingIsMadeAheadWhereItsMemoryWouldBeTheFrames) {
+  constexpr std::uint32_t kPositions = 40;
+  struct Drawn {
+    std::uint32_t packs = 0, last = 0;       // how many were made ahead, and of which position the last
+    std::uint64_t pack = 0, frame = 0;       // what one of each holds
+  };
+  const auto draw = [&](std::uint64_t limit) {
+    Rig r(0, 0, /*threads=*/4);
+    Drawn d;
+    std::mutex m;
+    r.reopen([&](EngineOptions& o) {
+      o.hostProducts = true, o.publishAll = false, o.tookNs = 20'000'000;
+      o.core.frameLimit = limit;
+      o.onInstance = [&](JobId, std::uint32_t at, bool, const graph::Instance& i) {
+        std::uint64_t bytes = 0;
+        for (const graph::Unit& u : i.units) bytes += r.w.td->device().frameCharge(u.reservation);
+        std::lock_guard l(m);
+        if (i.only) ++d.packs, d.last = std::max(d.last, at), d.pack = std::max(d.pack, bytes);
+        else d.frame = std::max(d.frame, bytes);
+      };
+    });
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = framesJob(r, *r.engine, kJob, {.positions = kPositions, .ahead = true});
+    j.sinks = {sink};
+    r.gpu->start();
+    r.engine->add(std::move(j));
+    EXPECT_EQ(r.end(), Failure::None) << r.failureText();
+    EXPECT_EQ(sink->committed().size(), kPositions);
+    EXPECT_TRUE(r.engine->settle(10s));
+    return d;
+  };
+  const Drawn ample = draw(0);
+  EXPECT_EQ(ample.last, kPositions - 1);
+  ASSERT_GT(ample.pack, 0u);
+  EXPECT_EQ(draw(2 * (ample.frame + ample.pack)).last, kPositions - 1);
+  const Drawn tight = draw(2 * (ample.frame + ample.pack) - 1);
+  EXPECT_GE(tight.packs, 1u);
+  EXPECT_LT(tight.last, kPositions / 2);
+}
+
 // The jobs of one engine, run one after another without threads; and what each frame of a job's last `tail` cost the
 // scheduler: the entries it walked, and its CPU time. No reaper runs, so the engine's reclaim passes over every job that
 // ended. `publishAll`: every frame leaves a claim, as a frame does whose products others may read.
