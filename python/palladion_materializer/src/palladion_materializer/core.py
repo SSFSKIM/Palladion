@@ -553,7 +553,7 @@ class Materializer:
             if isinstance(rec, NotCreated):
                 self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}", not_created=1)
                 return False, ""
-            return False, adapter.lost(view) if hasattr(adapter, "lost") else ""
+            return False, f"{adapter.lost(view)}. As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "lost") else ""
         raise AssertionError(s)
 
     def _contest(self, row: L.Row, job: str, why: str) -> L.Row:
@@ -1185,7 +1185,9 @@ class Materializer:
             if st.status in S_REJECTED:
                 o = Outcome(rid, "rejected", st.status, st.reason)
             elif st.status == S_STALE:
-                o = Outcome(rid, "stale", STALE_CONDITIONING, st.reason + "; renew or accept")
+                bought = [c for s in steps if (c := self._price(s.get("spec", {}))) and self.status(s, lock, hydrate_missing=False).status != S_LOCKED]
+                costs = f", for {format(sum(map(Decimal, bought)), 'f')} USD" if bought else ""
+                o = Outcome(rid, "stale", STALE_CONDITIONING, f"{st.reason}; what was made before stands until you say otherwise. Renew it{costs}: {self.typed(lock.path)} --renew {rid}. Or accept it as it is")
             elif st.status == S_PLACEHOLDER and st.entry is not None:  # it was bound as a step, and needs a name now
                 o = Outcome(rid, "candidate", blob=st.entry["blob"], message=st.reason + "; no call")
             elif st.status == S_LOCKED:
@@ -1282,11 +1284,14 @@ class Materializer:
     def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, renew: bool = False,
                          shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {}) -> Outcome:
         o = self._take_one(request, lock, project, scene, regenerate=regenerate, renew=renew, shows=shows, bound_before=bound_before)
-        # Several takes to choose from are one call after another; the reservation says when there are enough.
+        # Several takes to choose from are one call after another; the reservation says when there are enough, those that an earlier run asked for too.
         for _ in range(request.get("takes", 1) - 1):
-            if regenerate or o.outcome != "candidate" or not o.called:
+            if regenerate or o.outcome != "candidate":
                 break
-            o = self._take_one(request, lock, project, scene, regenerate=False, renew=renew, shows=shows, bound_before=bound_before)
+            more = self._take_one(request, lock, project, scene, regenerate=False, renew=renew, shows=shows, bound_before=bound_before)
+            if more.outcome == "candidate" and not more.called:
+                break
+            o = more
         return o
 
     def _fitted(self, o: Outcome, request: dict, order: list[dict], lock: LockDirectory, project: str, scene: str, report: Report, *,
@@ -1468,8 +1473,13 @@ class Materializer:
             if rid in ring:  # what materialize refuses before anything is frozen or reserved
                 out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
                 continue
-            prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
-                                     shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
+            try:
+                prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
+                                         shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
+            except MaterializerError as e:  # a fresh clone: what it is made from is in the remote, which a plan doesn't fetch from
+                if e.code != LOCK_BLOB_MISSING:
+                    raise
+                prepared = Outcome(rid, "waiting", e.code, e.message)
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
                 if prepared.outcome in ("waiting", "refused") and (costs := self._price(request.get("spec", {}))):
