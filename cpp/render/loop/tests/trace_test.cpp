@@ -968,6 +968,13 @@ TEST(TraceLoop, AFailedJobNamesItsPosition) {
 // An admission and a resident range's allocation larger than the device's budget can ever hold, with the core's own
 // limit configured above the device's: each ends its job by name (the frame limit clamped to the device's, the core's
 // size check; the allocation, which no core check guards, the layer's size Never, which needs no lineage).
+// Each product in memory of its own (gpu.h, "A product's memory"), for a test that scripts which of the device's makes are
+// refused, or counts a store of a few KB to the byte.
+gpu::DeviceOptions productsApart() {
+  gpu::DeviceOptions o;
+  o.poolProducts = false;
+  return o;
+}
 gpu::DeviceOptions budgetsOf(std::uint64_t frame, std::uint64_t resident) {
   gpu::DeviceOptions o;
   o.budgets.frame = frame;
@@ -1049,7 +1056,7 @@ TEST(TraceLoop, PlacementWakeOrder) {
 // A physical refusal on a multi-unit instance. A sibling frame cannot be returned before the
 // refusing unit records; no serial can release it. The cold no-loan round must end by name.
 TEST(TraceLoop, JointDevicePlacementEndsByName) {
-  Rig r;
+  Rig r(0, 0, 3, 0, {}, false, productsApart());  // the frame's placements alone are refused
   r.w.td->refuseTexturePlacementsAfter(0);
   r.start(1, 1);
   const bool ended = r.engine->wait(kJob, 1s);
@@ -1121,7 +1128,7 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
 // a budget is in use, so the owner's judgement ends the job by name. Every count of allocations let through before the
 // device is full, up to the one that is enough for the job, for a frame of no products and for today's 3D frame. The
 // latter's products are made before its chunks; the refused admission has them evicted, and it is their remaking the
-// job ends by.
+// job ends by, unless they need so few chunks that the device lets them all through again.
 struct RefusedAdmission {
   bool ended = false;
   Failure failure = Failure::None;
@@ -1150,7 +1157,7 @@ RefusedAdmission refusedAdmission(bool products, bool outside, std::uint64_t all
 TEST(TraceLoop, RefusedAdmissionEndsByName) {
   for (const bool products : {false, true})
     for (const bool outside : {false, true}) {
-      std::uint64_t refused = 0;
+      std::uint64_t refused = 0, remakes = 0;
       bool enough = false;
       for (std::uint64_t allowed = 0; allowed < 64 && !enough; ++allowed) {
         const RefusedAdmission a = refusedAdmission(products, outside, allowed);
@@ -1163,11 +1170,15 @@ TEST(TraceLoop, RefusedAdmissionEndsByName) {
         if (!a.ended || !a.refusals || enough) continue;
         ++refused;
         EXPECT_EQ(a.failure, Failure::Impossible) << at << a.text;
-        EXPECT_NE(a.text.find(products ? "a product creation of " : "an admission of "), std::string::npos) << at << a.text;
+        const bool remade = a.text.find("a product creation of ") != std::string::npos;
+        EXPECT_TRUE(remade || a.text.find("an admission of ") != std::string::npos) << at << a.text;
+        EXPECT_TRUE(products || !remade) << at << a.text;
+        remakes += remade;
         EXPECT_EQ(a.text.find("resident bytes that are not the loop's") != std::string::npos, outside) << at << a.text;
       }
       EXPECT_TRUE(enough);
       EXPECT_GT(refused, 0u) << (products ? "today's frame" : "no products") << (outside ? ", outside store" : ", own range");
+      EXPECT_EQ(remakes > 0, products);
     }
 }
 TEST(TraceLoop, RefusedAdmissionAsRoomWaitsForEver) {
@@ -2285,8 +2296,9 @@ TEST(TraceLoop, AMastersKeptProductsTeachAnEdit) {
 
 // A pass of a frame's unit that the device won't open fails every product it writes: each is made anew, and the frame is
 // recorded again as it was.
+// The memory of a product renewed is what calls the refused frame again here.
 TEST(TraceLoop, ARefusedPassRenewsAllItsUnitWrites) {
-  HostRig h;
+  HostRig h(true, Mutation::None, {}, productsApart());
   const std::size_t n = h.run(1, 1)[0].producers;
   h.r.w.td->refusePassOpensAfter(0);
   h.add(2, 2);
@@ -5250,7 +5262,7 @@ TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
   std::uint64_t limit = 0;
   for (const bool tight : {false, true}) {
     SCOPED_TRACE(tight ? "tight" : "roomy");
-    gpu::DeviceOptions device;
+    gpu::DeviceOptions device = productsApart();  // so that the overlay asks the device
     device.budgets.frame = limit;
     ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false, o.hostProducts = false; });
     const auto until = [](const std::function<bool()>& f) {
@@ -6127,7 +6139,7 @@ TEST(TraceLoop, LoneBindWithFreeHeldPastTheLoopIsNotImpossible) {
 // and held out until the edit has recorded. The record counts the hold once, for the master's job, and its time is that
 // between the two events, on their own clock.
 TEST(TraceLoop, DeviceHoldIsCountedAndTimed) {
-  Rig r;
+  Rig r(0, 0, 3, 0, {}, false, productsApart());  // the frames' placements alone are refused
   r.engine.reset();
   gpu::trace::TraceDevice& td = *r.w.td;
   EngineOptions o;
@@ -6189,7 +6201,7 @@ Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation 
       return at.at(pos)->describe(stream, pos);
     }
   };
-  Rig r(0, 0, 3, 0, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 2); });
+  Rig r(0, 0, 3, 0, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 2); }, false, productsApart());
   r.engine.reset();
   gpu::trace::TraceDevice& td = *r.w.td;
   gpu::Budget& store = td.device().derivedBudget();

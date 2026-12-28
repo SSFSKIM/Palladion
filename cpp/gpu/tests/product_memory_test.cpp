@@ -363,6 +363,21 @@ TEST(ProductMemory, WhatFitsTheLimitByItsBytesIsServed) {
     EXPECT_TRUE(over->refused().waits());
 }
 
+// A root over a lowered limit: what it is charged past the limit is counted once, though the chunks are past the hold as well.
+TEST(ProductMemory, ALoweredLimitCountsOnceWhatStands) {
+    Fixture f;
+    auto frame = f.busy();
+    std::vector<std::shared_ptr<Product>> p;
+    for (int i = 0; i < 10; ++i) p.push_back(f.make({bytes(10 * MiB)}));
+    f.b().setLimit(40 * MiB);
+    EXPECT_EQ(f.b().used(), 100 * MiB);
+    p.resize(5);  // what it is over by, and what the chunks may come to with it
+    EXPECT_EQ(f.b().used(), 50 * MiB);
+    p.resize(4);
+    EXPECT_EQ(f.b().used(), 40 * MiB);
+    EXPECT_EQ(f.mem().kept, 10 * MiB);
+}
+
 // The device has no room for a whole chunk, but has it for what was asked: that is made, and nobody was refused.
 TEST(ProductMemory, ARefusedChunkIsAskedForAgainAtTheComponentsOwnSizes) {
     Fixture f;

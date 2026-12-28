@@ -1063,7 +1063,7 @@ struct SurfaceAnswer {
 //    shared chunk is made only where it fits there whole, else the component is alone, and where its class doesn't fit
 //    either, alone at its own size. Chunks thinned out by what was let go can still stand where new products of other
 //    sizes don't fit; then the root holds more than that, and Budget::used() of the root says how much more, beside what
-//    is charged. So an owner that makes room by used() lets go of as much more, and one that can let go of nothing is
+//    is charged (less what is charged past the limit itself, whose end brings both down). So an owner that makes room by used() lets go of as much more, and one that can let go of nothing is
 //    served all the same, by its bytes: beyond that stands the device's own refusal.
 //  - A refusal by the device: a call refused a larger chunk asks for the component's own size before it counts as
 //    refused, and until something was freed no shared chunk as large is asked for; then it waits as any creation does (Room), and at the next step every kept chunk goes to its free. A place that

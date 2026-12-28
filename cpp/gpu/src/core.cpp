@@ -1088,8 +1088,9 @@ public:
     bool productsWithin() const;  // whether what is kept may stay: past the limit itself only while the system has memory
     // Whether `bytes` more fit once everything kept has gone.
     bool productsFit(uint64_t bytes) const { return within(products.standing(), bytes, productsHold()); }
+    // What products hold past that, beyond what the root is charged past its limit: who makes room for one has made it for both.
     uint64_t productsPast() const {
-        const uint64_t standing = products.standing(), hold = productsHold();
+        const uint64_t standing = products.standing(), hold = satAdd(productsHold(), used_ - std::min(used_, lim()));
         return standing - std::min(standing, hold);
     }
     // A root's: what was charged to it of KeptMemory's ranges. Never more than its limit leaves beside what is charged now, so
