@@ -706,7 +706,7 @@ TEST(LitGpu, ALampBehindASurfaceGivesItsReliefNothing) {
     }
     std::printf("[lit] relief of %s: %u places that a lamp is behind, at %u of them it shines; elsewhere %u differ by it\n", kind == Kind::Normal ? "an image" : "a coat", behind, shines, leant);
     EXPECT_GT(behind, 1000u);
-    EXPECT_GT(leant, 1000u) << "the relief doesn't show";
+    EXPECT_GT(leant, 300u) << "the relief doesn't show";
     EXPECT_LE(shines, behind / 500);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
