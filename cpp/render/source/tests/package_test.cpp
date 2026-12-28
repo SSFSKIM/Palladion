@@ -1080,9 +1080,12 @@ TEST_F(PackageTest, OnePictureIsTheSameWhicheverOfThoseBesideItIsReadyFirst) {
     const auto described = [&](std::int64_t frame) {  // with nothing kept but the plans, as a picture of a scene that was just opened
       auto stores = OverlayStores::make();
       stores.plans = plans;
-      PackageSource source(std::make_shared<SceneWorkers>(scene), {frame}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+      const auto workers = std::make_shared<SceneWorkers>(scene);
+      PackageSource source(workers, {frame}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                            ViewBounds::Whole, Positions::Frames, {}, stores, {}, {}, Kept::All);
-      return source.describe(0, 0);
+      const auto out = source.describe(0, 0);
+      EXPECT_EQ(workers->resting(), 1u) << "what the frames beside it were described by is let go";
+      return out;
     };
     const auto what = [](const loop::Described& d) {
       std::vector<std::string> out{d.refusal, std::to_string(d.frameKey), std::to_string(d.contexts.size())};

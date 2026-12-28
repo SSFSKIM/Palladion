@@ -819,11 +819,14 @@ void alone(const Given& g, gpu::Device& device, const std::string& package, U fi
 #endif
   };
   const U warm = count > 8 ? 4 : 1;
+  const bool scrubbed = std::getenv("SCRUB");  // one scene that stays open, not one opened anew for each picture
+  std::shared_ptr<source::SceneWorkers> open[2];
   for (U i = 0; i < count + warm; ++i)
     for (const int serial : {int(i % 2), int(1 - i % 2)}) {
       source::PackageSource::set_threads_beside(serial ? 0 : loop::usableCpus());
       const double held = in_use();
-      const auto workers = std::make_shared<source::SceneWorkers>(scene);
+      if (!open[serial] || !scrubbed) open[serial] = std::make_shared<source::SceneWorkers>(scene);
+      const auto workers = open[serial];
       const auto t0 = Clock::now();
       const double c0 = process_ms();
       {

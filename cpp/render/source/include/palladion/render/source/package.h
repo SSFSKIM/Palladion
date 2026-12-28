@@ -170,10 +170,13 @@ class SceneWorkers final {
   const Brought brought;
   const RecordSets sets;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
+  // Up to `extra` of those that rest are let go, and one is kept: each may hold tens of megabytes.
+  void let_go(std::size_t extra);
+  std::size_t resting() const;
 
  private:
   const Ahead ahead_;
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::vector<Describer> idle_;
 };
 
