@@ -119,8 +119,7 @@ TEST(SceneWalked, NearerMomentsWhereTheCameraIsNear) {
   EXPECT_EQ(apart(.1), 16);
   EXPECT_EQ(apart(1.2), 8);
   EXPECT_EQ(apart(2.4), 4);
-  EXPECT_EQ(apart(4), 2);
-  EXPECT_EQ(apart(9), 0) << "it is walked through as it is";
+  EXPECT_EQ(apart(4), 0) << "it is walked through as it is";
 }
 
 TEST(SceneWalked, WhatIsOutOfSightIsNotNear) {

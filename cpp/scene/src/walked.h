@@ -4,8 +4,10 @@
 //
 // The moments stand `apart` frames from each other, each in the middle of a frame: so no frame is one of them, and all are
 // read alike. A frame takes the two about it. Where the camera or the clouds go too far between them, or the light in
-// them changes unevenly, it takes two that are half as far apart, a quarter, an eighth; and where that is too far too, or
-// nothing of it changes at all, it has none and is walked through as it is. What may differ between a frame and a moment:
+// them changes unevenly, it takes two that are half as far apart, or a quarter; and where that is too far too, or nothing of
+// it changes at all, it has none and is walked through as it is. Two frames apart would save half of the walks, and some of
+// the frames between them could be read and others not, which are sharper: a quick turn of the camera would flicker. What
+// may differ between a frame and a moment:
 //
 //   the camera's place   by a share of how far the nearest cloud in sight is: what hides what changes by that, and the
 //                        light, which goes by the way to the sun
@@ -29,7 +31,7 @@ namespace palladion::scene::detail {
 
 struct WalkRules {
   std::int64_t apart = 16;  // frames, a power of two
-  std::int64_t least = 2;
+  std::int64_t least = 4;
   double way = .1;          // of the nearest cloud's distance
   double turn = 12;         // degrees
   double lens = 1.15;       // how much wider or narrower
