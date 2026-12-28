@@ -802,7 +802,7 @@ def _hooves(plan: Plan):
         now = (_mix(high, end[0], behind), _mix(b.withers[2], end[1], before), 0.0, 0.0, end[4] * _eased(t, .5, 1.0), end[5] * _eased(t, .5, 1.0))
         legs = []
         for k, to in enumerate(feet):
-            since = ((.02, .42), (.14, .54), (.40, .92), (.48, 1.0))[k]
+            since = ((.02, .44), (.34, .70), (.40, .92), (.48, 1.0))[k]  # one knee, and the other as that is all but down
             goes = _eased(t, *since)
             legs.append(plan.between(k, to, goes, goes, goes, (.10 if k < 2 else .03) * high))
         moments.append((now, legs))
