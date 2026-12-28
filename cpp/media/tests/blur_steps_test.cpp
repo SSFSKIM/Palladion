@@ -15,16 +15,16 @@ TEST(BlurSteps, IsOneLineForEachReasonOfAVideo) {
     EXPECT_EQ(all[0].count(), 145);
     EXPECT_EQ(stepsTold(all[0], framesTold(all[0], {30, 1}), true),
               "Motion blur drew 145 frames, 0-96 (0-3.23 s) and 200-247 (6.67-8.27 s), as 8 whole pictures each, because of the haze (a.py:3) and the "
-              "volume `Mist` (scene.py:41). That takes several times as long as usual.");
+              "volume `Mist` (scene.py:41). That can take several times as long as usual.");
     EXPECT_EQ(stepsTold(all[1], framesTold(all[1], {24, 1}), false),
-              "Motion blur drew frame 100 (4.17 s) as 8 whole pictures, because a cut moves through a solid: the `Cube` (b.py:9). That takes several times as long as "
+              "Motion blur drew frame 100 (4.17 s) as 8 whole pictures, because a cut moves through a solid: the `Cube` (b.py:9). That can take several times as long as "
               "usual.");
     // Few pictures, and many stretches and things.
     BlurSteps many{"`--shutter-steps 4` asks for them", 4, "", {{"a"}, {"b"}, {"c"}, {"d"}, {"e"}}, {}};
     for (int64_t k = 0; k < 6; ++k) many.frames.push_back({10 * k, 10 * k + 1});
     EXPECT_EQ(stepsTold(many, framesTold(many, {10, 1}), true),
               "Motion blur drew 6 frames, 0 (0 s), 10 (1 s), 20 (2 s) and 3 more stretches, as 4 whole pictures each, because `--shutter-steps 4` asks for them: a, b, c "
-              "and more like them. That takes longer than usual.");
+              "and more like them. That can take longer than usual.");
 }
 
 TEST(BlurSteps, ComesBackFromARecord) {

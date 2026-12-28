@@ -2016,7 +2016,7 @@ TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
   all->tell(diag);
   ASSERT_EQ(diag.items().size(), 1u);
   EXPECT_EQ(diag.items()[0].message, "Motion blur drew shot area, frame 9 and 2 more as 8 whole pictures each, because too many things stand there. "
-                                     "That takes several times as long as usual. Take some away.");
+                                     "That can take several times as long as usual. Take some away.");
 }
 
 // Each thing for which a frame is drawn at every step of its shutter says so to the author, by its name and line; and no other frame does.

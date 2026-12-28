@@ -160,7 +160,7 @@ std::string stepsTold(const BlurSteps& s, const std::string& frames, bool many) 
     for (size_t i = 0; i < named; ++i) things += (!i ? "" : i + 1 == named && !more ? " and " : ", ") + all[i];
     if (more) things += " and more like " + std::string(more == 1 ? "it" : "them");
     return "Motion blur drew " + frames + " as " + std::to_string(s.pictures) + " whole pictures" + (many ? " each" : "") + ", because " + s.why +
-           (things.empty() ? "" : (s.why == "of" ? " " : ": ") + things) + ". That takes " +
+           (things.empty() ? "" : (s.why == "of" ? " " : ": ") + things) + ". That can take " +
            (s.pictures > 5 ? "several times as long as usual." : "longer than usual.");
 }
 
