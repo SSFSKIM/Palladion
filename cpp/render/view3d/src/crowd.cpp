@@ -658,7 +658,7 @@ namespace sharp {
 enum Slot : U { Depth };
 enum Pass : U { Nearest, Front, FirstBatch, Laid = FirstBatch + 2 * abi::kCrowdBatches };  // then what closes full pixels and what draws, for each batch
 enum Pipe : U { NearestOf, FrontOf, ShutOf, BehindOf, LaidOf };
-constexpr U kPort = 2, kStands = 3, kCards = 4;
+constexpr U kPort = 2, kTiles = 3, kStands = 4, kCards = 5;
 bool there(const auto& n, U port) { return !n.inputs[port].empty(); }
 
 Fragment plan(const NodeShape& node, bool more, bool parted) {
@@ -682,8 +682,8 @@ Fragment plan(const NodeShape& node, bool more, bool parted) {
     std::vector<UseTemplate> uses{{SlotRef::own(Depth), depth, gpu::kStageDepthTarget}};
     for (U k = 0; k < (1u + more) * (1u + parted); ++k) uses.push_back({SlotRef::output(Port::Main, k), target, gpu::kStageColorTarget});
     if (there(node, kStands)) {
-      uses.push_back({SlotRef::input(kStands, 0, SolidTilesOf), Read, fs});
-      for (const U k : {SolidsAsked, SolidsSolid, SolidsVeil}) uses.push_back({SlotRef::input(kStands, 1, k), Read, fs});
+      uses.push_back({SlotRef::input(kTiles, 0, SolidTilesOf), Read, fs});
+      for (const U k : {SolidsAsked, SolidsSolid, SolidsVeil}) uses.push_back({SlotRef::input(kStands, 0, k), Read, fs});
     }
     if (cards)
       for (const U k : {CardsThen, CardsAbout}) uses.push_back({SlotRef::input(kCards, 0, k), Read, fs});
@@ -707,9 +707,9 @@ Fragment plan(const NodeShape& node, bool more, bool parted) {
 }
 Sizes sizes(const SizeContext& c, bool parted) {
   Sizes s;
-  const auto& stands = c.nodes.front()->inputs[kStands];
-  if (!stands.empty() && stands.size() != 2) s.error = "engine.crowd: what stands behind copies are two products, engine.solids.tiles' and engine.solids'";
-  if (parted && stands.empty()) s.error = "engine.crowd: what parts copies comes with what stands there";
+  const bool stands = there(*c.nodes.front(), kStands);
+  if (there(*c.nodes.front(), kTiles) != stands) s.error = "engine.crowd: what stands at the pixels comes with its tiles";
+  if (parted && !stands) s.error = "engine.crowd: what parts copies comes with what stands there";
   s.slots = {0};
   s.extents = {{0, 0}};
   return s;
@@ -745,8 +745,8 @@ void record(RecordContext& c, bool more, bool parted) {
     if (!nearest) {
       push.flags = (under ? kUnderLow : 0) | (all.light && all.shown ? kBoth : 0) | (parted ? kParted : 0) | (stands ? kHides : 0) | (cards ? kWithCards : 0);
       if (stands) {
-        const auto of = [&](U component) { return c.address(*e, SlotRef::input(kStands, 1, component)); };
-        push.tiles = c.address(*e, SlotRef::input(kStands, 0, SolidTilesOf)), push.asked = of(SolidsAsked), push.solid = of(SolidsSolid), push.veil = of(SolidsVeil);
+        const auto of = [&](U component) { return c.address(*e, SlotRef::input(kStands, 0, component)); };
+        push.tiles = c.address(*e, SlotRef::input(kTiles, 0, SolidTilesOf)), push.asked = of(SolidsAsked), push.solid = of(SolidsSolid), push.veil = of(SolidsVeil);
       }
       if (cards) push.about = c.address(*e, SlotRef::input(kCards, 0, CardsAbout)), push.then = c.handle(*e, SlotRef::input(kCards, 0, CardsThen));
       if (under) push.low = c.handle(*e, SlotRef::input(kPort));
@@ -811,13 +811,13 @@ CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width,
   const graph::Input light = graph::Input::of(b.add(kCrowdLight, what, {{list}, std::move(arrives)}));
   if (plan.low) out.low = b.add(kCrowdLow, sized(plan.low_size), {{list}, {light}});
   const auto maybe = [](const std::optional<NodeRef>& n) { return n ? std::vector{graph::Input::of(*n)} : std::vector<graph::Input>{}; };
-  std::vector<graph::Input> stands;
-  if (behind) stands = {graph::Input::of(behind->tiles), graph::Input::of(behind->solids)};
+  std::vector<graph::Input> tiles, stands;
+  if (behind) tiles.push_back(graph::Input::of(behind->tiles)), stands.push_back(graph::Input::of(behind->solids));
   if (plan.cards) {
     if (plan.slices == 1) throw std::invalid_argument("copies of flat pictures: opaque ones are drawn so where something moves");
-    out.cards = b.add(cards_kind(plan.light && plan.shown, plan.parted), sized(plan.size), {{list}, {light}, maybe(out.low), stands});
+    out.cards = b.add(cards_kind(plan.light && plan.shown, plan.parted), sized(plan.size), {{list}, {light}, maybe(out.low), tiles, stands});
   }
-  out.crowd = b.add(crowd_kind(plan.more, plan.parted), sized(plan.size), {{list}, {light}, maybe(out.low), stands, maybe(out.cards)});
+  out.crowd = b.add(crowd_kind(plan.more, plan.parted), sized(plan.size), {{list}, {light}, maybe(out.low), tiles, stands, maybe(out.cards)});
   return out;
 }
 
@@ -895,13 +895,13 @@ void register_crowd_kinds(Registry& r) {
   add(kCrowdList, {rows}, false);
   add(kCrowdLight, {list, shares}, false);
   add(kCrowdLow, {list, light}, true);
-  PortDecl stands = port("stands", true), tiles = port("solids", false);
-  stands.structure = tiles.structure = Structure::Records;
-  add(kCrowdAsks, {list, tiles}, false);
+  PortDecl tiles = port("tiles", true), stands = port("solids", true), all_tiles = port("tiles", false);
+  tiles.structure = stands.structure = all_tiles.structure = Structure::Records;
+  add(kCrowdAsks, {list, all_tiles}, false);
   for (const bool both : {false, true})
-    for (const bool parted : {false, true}) add(cards_kind(both, parted), {list, light, port("low", true), stands}, true);
+    for (const bool parted : {false, true}) add(cards_kind(both, parted), {list, light, port("low", true), tiles, stands}, true);
   for (const bool more : {false, true})
-    for (const bool parted : {false, true}) add(crowd_kind(more, parted), {list, light, port("low", true), stands, port("cards", true)}, true);
+    for (const bool parted : {false, true}) add(crowd_kind(more, parted), {list, light, port("low", true), tiles, stands, port("cards", true)}, true);
 }
 
 void register_crowd(Registry& r) {
@@ -948,7 +948,7 @@ void register_crowd(Registry& r) {
   for (U which = 0; which < 4; ++which) {
     const bool more = which & 1, parted = which & 2;
     Implementation i = start(crowd_kind(more, parted), crowd_form(more, parted));
-    i.forms.inputs = {{kCrowdListForm}, {kCrowdLightForm}, {kCrowdLowForm}, {kSolidTilesForm, kSolidsForm}, {cards_form(false, parted), cards_form(true, parted)}};
+    i.forms.inputs = {{kCrowdListForm}, {kCrowdLightForm}, {kCrowdLowForm}, {kSolidTilesForm}, {kSolidsForm}, {cards_form(false, parted), cards_form(true, parted)}};
     i.exec.modules = {shaders::crowd_draw(), shaders::crowd_lay()};
     const auto drawn = [&](gpu::CompareOp compare) {
       auto p = pipeline(more ? (parted ? "fsCrowdMoreParted" : "fsCrowdMore") : parted ? "fsCrowdParted" : "fsCrowd", (1 + more) * (1 + parted));

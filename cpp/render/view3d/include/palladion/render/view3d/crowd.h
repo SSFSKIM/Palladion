@@ -18,8 +18,8 @@
 //                      slice, a quarter of the size, by depths (crowdLow in crowd_over.slang reads it).
 //   engine.crowd       the others: a slab for each slice of the shutter, laid beside one another, with their light in linear
 //                      light times what they cover, and in a what comes through them. Four slices, or one where nothing moves.
-//                      Inputs: the list; the light; the coarse layer or none; `stands`, what solid stands at the picture's pixels
-//                      (solids.h): engine.solids.tiles' product and engine.solids', or none; engine.crowd.cards' or none.
+//                      Inputs: the list; the light; the coarse layer or none; what stands at the picture's pixels (solids.h),
+//                      engine.solids.tiles' product and engine.solids', or neither; engine.crowd.cards' or none.
 //   engine.crowd.more  the same with a second slab each, for the look (place_picture.slang), which takes what stands somewhere for a
 //                      part of the time otherwise than what is seen through: the light times the opacity of the copy that sent it.
 //                      Where nothing moves, in a how much of the pixel is not stood on: a spark that is white on a third of a
@@ -30,7 +30,7 @@
 //   engine.crowd.cards in a frame where something moves, opaque copies that are small in it, each seen where and when it is the nearest:
 //                      four places of a pixel by eight moments of a slice (crowd_cards.slang). Opaque draws have copies of any size, so the
 //                      list says which it takes (`taken`), and engine.copies leaves those out of the views. Inputs: the list; the light; the
-//                      coarse layer or none; `stands`. Output: `then`, laid as the slabs are, how near they are in the middles of each slice's
+//                      coarse layer or none; what stands at the pixels, as engine.crowd's. Output: `then`, laid as the slabs are, how near they are in the middles of each slice's
 //                      halves, 0 where they aren't; `about`, the least and the most of that in each 8 x 8 pixels; and a slab for each
 //                      slice, laid as engine.crowd's: `light`, and with things that part them `under`; each with a second one of those that
 //                      are shown as they are, in a frame with both kinds. engine.crowd lays them behind its own copies.

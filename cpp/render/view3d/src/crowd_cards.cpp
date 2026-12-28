@@ -18,7 +18,7 @@ using U = std::uint32_t;
 using Bytes = std::uint64_t;
 using enum gpu::Access;
 
-enum Port : U { List, Light, Low, Stands };
+enum Port : U { List, Light, Low, Tiles, Stands };
 enum Slot : U { Colour, Depth };
 enum Param : U { View, Scene, Margin, Step, Across, Down };
 constexpr U kSolids = 1, kUnderLow = 2, kBoth = 4, kParted = 8;
@@ -37,7 +37,7 @@ static_assert(sizeof(CardsPush) == shaders::push::crowd_cards::gDraw::size && si
 
 bool there(const auto& n, U port) { return !n.inputs[port].empty(); }
 SlotRef listed(U component) { return SlotRef::input(List, 0, component); }
-SlotRef stands(U component) { return SlotRef::input(Stands, 1, component); }  // engine.solids'
+SlotRef stands(U component) { return SlotRef::input(Stands, 0, component); }
 
 Fragment plan(const NodeShape& node, bool both, bool parted) {
   constexpr U cs = gpu::kStageCompute, vf = gpu::kStageVertex | gpu::kStageFragment;
@@ -49,7 +49,7 @@ Fragment plan(const NodeShape& node, bool both, bool parted) {
     PassTemplate draw, sum;
     draw.name = "crowd.cards", draw.kind = gpu::PassKind::Render;
     draw.uses = {{listed(CrowdListHead), Read, vf | gpu::kStageIndirect}, {listed(CrowdListCopies), Read, gpu::kStageVertex}, {SlotRef::input(Light), Read, gpu::kStageVertex}};
-    if (solids) draw.uses.insert(draw.uses.end(), {{SlotRef::input(Stands, 0, SolidTilesOf), Read, gpu::kStageFragment}, {stands(SolidsAsked), Read, gpu::kStageFragment}, {stands(SolidsSolid), Read, gpu::kStageFragment}});
+    if (solids) draw.uses.insert(draw.uses.end(), {{SlotRef::input(Tiles, 0, SolidTilesOf), Read, gpu::kStageFragment}, {stands(SolidsAsked), Read, gpu::kStageFragment}, {stands(SolidsSolid), Read, gpu::kStageFragment}});
     draw.uses.push_back({SlotRef::own(Colour), Write, gpu::kStageColorTarget}), draw.uses.push_back({SlotRef::own(Depth), Write, gpu::kStageDepthTarget});
     sum.name = "crowd.cards.sum";
     sum.uses = {{listed(CrowdListHead), Read, cs}, {SlotRef::own(Colour), Read, cs}, {SlotRef::own(Depth), Read, cs}};
@@ -68,7 +68,8 @@ Sizes sizes(const SizeContext& c, bool parted) {
   const Crowd& all = Crowd::of_frame(c.frame);
   Sizes s;
   if (all.head.slices + 1 != abi::kCrowdPoses) s.error = "engine.crowd.cards draws copies that move, and nothing moves";
-  if (const auto n = c.nodes.front()->inputs[Stands].size(); n != 2 && (n || parted)) s.error = "engine.crowd.cards: what stands behind copies are two products, engine.solids.tiles' and engine.solids'";
+  const bool solids = there(*c.nodes.front(), Stands);
+  if (there(*c.nodes.front(), Tiles) != solids || (parted && !solids)) s.error = "engine.crowd.cards: what stands at the pixels comes with its tiles, and what parts copies with both";
   s.slots = {0, 0};
   const std::array<U, 2> size{all.head.size[0] * kTiles[0], all.head.size[1] * kTiles[1]};
   s.extents = {size, size};
@@ -87,7 +88,7 @@ void record(RecordContext& c, bool both, bool parted) {
     const auto& residents = all.view->residents();
     if (!residents || residents->pin(c).size() == residents->size()) {
       CardsPush push{c.address(*e, listed(CrowdListHead)), c.address(*e, listed(CrowdListCopies)), c.address(*e, SlotRef::input(Light)), slice, flags};
-      if (solids) push.tiles = c.address(*e, SlotRef::input(Stands, 0, SolidTilesOf)), push.asked = c.address(*e, stands(SolidsAsked)), push.solid = c.address(*e, stands(SolidsSolid));
+      if (solids) push.tiles = c.address(*e, SlotRef::input(Tiles, 0, SolidTilesOf)), push.asked = c.address(*e, stands(SolidsAsked)), push.solid = c.address(*e, stands(SolidsSolid));
       e->drawIndirect(c.pipelines[0], &push, sizeof push, c.use(listed(CrowdListHead)), sizeof(abi::CrowdHead) + offsetof(abi::CrowdFound, drawn));
     }
     return e->end();
@@ -112,7 +113,7 @@ void register_crowd_cards(Registry& r) {
     Implementation i;
     i.kind = i.id = i.group = cards_kind(both, parted);
     i.classes = {gpu::DeviceClass::VulkanCore};
-    i.forms = {cards_form(both, parted), "", {{kCrowdListForm}, {kCrowdLightForm}, {kCrowdLowForm}, {kSolidTilesForm, kSolidsForm}}};
+    i.forms = {cards_form(both, parted), "", {{kCrowdListForm}, {kCrowdLightForm}, {kCrowdLowForm}, {kSolidTilesForm}, {kSolidsForm}}};
     const auto module = shaders::crowd_cards();
     i.exec.modules = {module};
     gpu::RenderPipelineDesc p;
