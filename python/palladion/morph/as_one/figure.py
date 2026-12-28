@@ -33,6 +33,10 @@ ENOUGH, LEAST = .5, 2
 SLIDES = .07
 #: From where to where of the way what only the first has draws back; what only the second has grows as long before the end. The paint goes over; and how long one comes before another, half of it.
 BACK, OVER, PASSES = (.04, .5), (.2, .8), .07
+#: From where to where a shape that becomes a line takes the line's paint.
+FLAT = .72, .98
+#: And from where to where what is painted on such a one draws back: the lid closes over it.
+LIDS = .5, .92
 
 
 class Figure:
@@ -311,7 +315,11 @@ class Figure:
     def _mixed(self, g: N.LinearPath, a: Part, b: Part, shape: bool = False) -> N.LinearPath:
         """One outline with the paint of both."""
         p, q = a.leaves[0], b.leaves[0]
-        mixed = lambda x, y: tuple(u if u is v or not isinstance(u, Expr) and not isinstance(v, Expr) and u == v else u * (1.0 - self.over) + v * self.over for u, v in zip(x, y, strict=True))  # noqa: E731
+        from .stage import eased
+
+        # a shape that becomes a line keeps its paint till it is nearly that, a lid that comes down over an eye
+        over = self.over if not shape else eased(self.r, *(FLAT if b.wide else (1 - FLAT[1], 1 - FLAT[0])))
+        mixed = lambda x, y: tuple(u if u is v or not isinstance(u, Expr) and not isinstance(v, Expr) and u == v else u * (1.0 - over) + v * over for u, v in zip(x, y, strict=True))  # noqa: E731
         node = p.node if len(a.lines) >= len(b.lines) else q.node
         for k in ("fill_rule", "join", "cap", "miter_limit"):
             setattr(g, k, getattr(node, k))
@@ -405,7 +413,9 @@ class Figure:
         from .stage import eased, xy
 
         p = self.looks[of].parts[k]
-        much = 1.0 - eased(self.r, *BACK) if of == 0 else eased(self.r, 1 - BACK[1], 1 - BACK[0])
+        host = [x.parts[i] for x, i in zip(self.looks, self.got.pairs[limb])]
+        a, b = LIDS if held is None and host[1 - of].wide and not host[of].wide else BACK
+        much = 1.0 - eased(self.r, a, b) if of == 0 else eased(self.r, 1 - b, 1 - a)
         back = self.moved.along(limb, middle, of)
 
         def way(x):
