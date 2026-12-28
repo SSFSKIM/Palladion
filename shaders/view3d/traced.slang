@@ -170,10 +170,10 @@ float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
     return open(m.from, above(to.way, m.flat), to.far * .99999, path, lamp);
 }
 
-float brings(Scattering s, Lobe lobe, Lamp l) {
+float brings(Scattering s, Lobe lobe, OtherSide other, Lamp l) {
     const LampLight one = lampLight<kLitLamps>(s, lobe, l);
     float all = one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
-    if (any(s.through > 0.0)) all += max(dot(lampBehind<kLitLamps>(s, matteShare(s.through, lobe.reflected), l, pointOn()), float3(1)), 0.0);
+    if (other.any_()) all += max(dot(lampBehind<kLitLamps>(s, other, l, pointOn()), float3(1)), 0.0);
     return all;
 }
 // A surface as a way leaves it: a thin sheet from its other side, where the way goes there.
@@ -234,6 +234,8 @@ Found follow(uint2 p, uint n) {
         Lobe lobe = lobeOf(m.s, table);
         const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
         const Ways ways = waysOf(m.s, lobe);
+        OtherSide other = otherSideOf(m.s, lobe.reflected);
+        if (other.keeps()) shapeLobe(other.lobe, other.on, table);
         const uint at = kSteps + kEachStep * step;
         const float2 of = path.numbers.pair(at), chance = path.numbers.pair(at + 1u);
 
@@ -241,7 +243,7 @@ Found follow(uint2 p, uint n) {
         float all = 0.0, brought = 0.0, pick = path.numbers.pair(at + 3u).x;
         uint which = 0u;
         for (uint k = 0u; k < f->lamps; ++k) {
-            const float one = k >= 64u || hasLamp(mine, k) ? brings(m.s, lobe, lamps[k]) : 0.0;
+            const float one = k >= 64u || hasLamp(mine, k) ? brings(m.s, lobe, other, lamps[k]) : 0.0;
             if (!(one > 0.0)) continue;
             all += one;
             const float share = one / all;
@@ -269,7 +271,7 @@ Found follow(uint2 p, uint n) {
         for (uint k = 0u; k < f->lamps; ++k) {
             LampWay to;
             if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, towards, to)) continue;
-            const float by = all > 0.0 ? counts(sends.density, brings(m.s, lobe, lamps[k]) / all * to.density) : 1.0;
+            const float by = all > 0.0 ? counts(sends.density, brings(m.s, lobe, other, lamps[k]) / all * to.density) : 1.0;
             if (by > 0.0) o.light += part * sends.of(lamps[k]) * to.radiance * (by * arriving(lamps[k], k, m, to, path));
         }
         part *= 1.0 - m.shut, glint = part * sends.mirrored, part *= sends.light();

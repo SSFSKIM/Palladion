@@ -472,7 +472,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
     const auto& m = d.material;
     if (things == 1 && d.maps.empty() && m.metalness == 0) return;
     // A map's own words, or a row's, are known on the GPU alone.
-    some = m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
+    some = m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || (scene::lets_straight(d) && m.straight_roughness * m.straight_roughness < kWide) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
            (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
   });
   if (!some) return std::nullopt;

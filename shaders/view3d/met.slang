@@ -39,10 +39,11 @@ RayDesc rayOf(float3 from, float3 way, float end) {
 }
 // The first thing that blocks a way, and what it passes before. `scene`: a structure of the frame's draws, rays/scene.h's; `reach`: what
 // stands further off takes nothing of a fill; `moment`: of the shutter, as the structure's bit; `width`: how far apart, at each
-// metre, the rays are that share an answer.
-Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float3 way, uint moment, float width) {
+// metre, the rays are that share an answer; `begin`: from where on in its way it looks.
+Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float3 way, uint moment, float width, float begin = 0.0) {
     Hit o = { 1.0, 1.0, 1.0, 1e9, 0u, 0u, 0.0 };
-    const RayDesc r = rayOf(from, way, 1e6);
+    RayDesc r = rayOf(from, way, 1e6);
+    r.TMin = begin;
 #ifdef GLASS
     bool some = false;
     RayQuery<RAY_FLAG_NONE> q;
@@ -72,7 +73,8 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     if (some) {  // what the layers before it take, in whole numbers, whose sums are the same in any order
         uint took = 0u, filled = 0u;
         RayQuery<RAY_FLAG_CULL_OPAQUE> l;
-        l.TraceRayInline(scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(o.far, 1e6)));
+        r.TMax = min(o.far, 1e6);
+        l.TraceRayInline(scene, RAY_FLAG_NONE, moment, r);
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
@@ -164,9 +166,9 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = underShade(d.base.rgb, true);
     const float3 at = from + way * h.far;
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, specularOf(d));
-    if (isSheet(d)) asSheet(o.s, sSheet, d.params.x);
+    if (isSheet(d)) asSheet(o.s, sSheet, d.params.x), asStraight(o.s, sStraight);
     const float3 shade = underShade(float3(1.0));  // of all that it sends, what it mirrors too
-    o.s.emitted *= shade, o.s.diffuse *= shade, o.s.through *= shade, o.s.f0 *= shade, o.s.f90 *= max(shade.r, max(shade.g, shade.b));
+    o.s.emitted *= shade, o.s.diffuse *= shade, o.s.through *= shade, o.s.straight *= shade, o.s.f0 *= shade, o.s.f90 *= max(shade.r, max(shade.g, shade.b));
     o.shut = d.params.z;
     const float3 large = abs(at);
     o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);

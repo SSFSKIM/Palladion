@@ -77,7 +77,7 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
 #else
     Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
 #endif
-    if (isSheet(d)) asSheet(s, sSheet, d.params.x);
+    if (isSheet(d)) asSheet(s, sSheet, d.params.x), asStraight(s, sStraight);
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
     arriving.side = (d.meta.x & kFlagGlass) != 0u ? 1u : 0u;

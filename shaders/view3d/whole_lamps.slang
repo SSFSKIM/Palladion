@@ -21,14 +21,18 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
             if (front == mirrors(d)) n = -n;
             const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
             Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
-            if (isSheet(d)) asSheet(s, sSheet, d.params.x);
+            if (isSheet(d)) asSheet(s, sSheet, d.params.x), asStraight(s, sStraight);
             Lobe lobe = lobeOf(s);
             if (gScene.step.lobes != 0u) {
                 const LobeTableAt table = { (uint4*)(uint64_t(gScene.draws) + uint64_t(gScene.step.lobes)) };
                 shapeLobe(lobe, s, table);
             }
-            const float3 through = matteShare(s.through, lobe.reflected);
-            float3 light = s.emitted + through * openLight(-n) * (1.0 - d.params.z);
+            OtherSide other = otherSideOf(s, lobe.reflected);
+            float3 light = s.emitted + (other.through + other.straight) * openLight(-n) * (1.0 - d.params.z);
+            if (other.keeps() && gScene.step.lobes != 0u) {
+                const LobeTableAt table = { (uint4*)(uint64_t(gScene.draws) + uint64_t(gScene.step.lobes)) };
+                shapeLobe(other.lobe, other.on, table);
+            }
             if ((gScene.step.whole & 1u) == 0u) {
                 light += evenLight(s, lobe, openLight(n) * (1.0 - d.params.z)).total();
             } else {  // what is mirrored of it is another light, which lies after the table
@@ -46,7 +50,7 @@ PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, b
                 static const uint kAll = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle | 1u << kLampSphere;
                 const LampLight one = lampLight<kAll>(s, lobe, lamps[k], pixel);
                 if (one.cosine > 0.0) light += one.total();
-                if (any(through > 0.0)) light += lampBehind<kAll>(s, through, lamps[k], pixel);
+                if (other.any_()) light += lampBehind<kAll>(s, other, lamps[k], pixel);
             }
             return light;
         }

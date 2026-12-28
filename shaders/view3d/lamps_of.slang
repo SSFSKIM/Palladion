@@ -344,9 +344,13 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         shapeLobe(lobe, s, table);
     }
     float3 light = s.emitted;
-    float3 through = 0.0;
-    if (kSheets) through = matteShare(s.through, lobe.reflected);
-    const bool sheet = kSheets && any(through > 0.0);
+    OtherSide other = (OtherSide)0;
+    if (kSheets) other = otherSideOf(s, lobe.reflected);
+    const bool sheet = kSheets && other.any_(), keeps = kSheets && other.keeps();
+    if (keeps && (round || lampsNeedShape(lit->kinds & kLitLamps))) {
+        const LobeTableAt table = { shapes };
+        shapeLobe(other.lobe, other.on, table);
+    }
 #ifdef VIEW_ALL_ROUND
     GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
 #endif
@@ -357,11 +361,12 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     over.under = 1.0;
     const Round from = arriving.around(lit, s.normal.z);
     // What rays have found is a coat's where there is one (mirror.slang), and its own under that as far as it is as smooth.
-    const float4 asked = arriving.mirrored(lit);
+    // Of a sheet that shows what stands behind it they are of that, and not of its gloss (askingOfOne).
+    const float4 found = arriving.mirrored(lit), asked = keeps ? float4(0.0) : found;
     float own = s.widthAlong > 0.0 ? 0.0 : 1.0;
     if (lies) {
         over = layersOver(s, layers);
-        through *= over.under;
+        other.through *= over.under, other.straight *= over.under;
         if (over.coated > 0.0) own *= saturate(2.0 - .5 * max(s.width / over.coat.width, over.coat.width / s.width)) * saturate(20.0 * dot(over.coat.normal, s.normal) - 19.0);
     }
     light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, from, float4(asked.rgb, asked.w * own)) * open;
@@ -373,16 +378,21 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         light = light * over.under + allRoundLayers(around, (lit->kinds & kApart) != 0u, glints, over, s, from, asked) * open;
     }
 #elif defined(VIEW_ALL_ROUND)
-    if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit)) * open;
+    float4 found = 0.0;
+    if (round) {
+        found = arriving.mirrored(lit);
+        light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), keeps ? float4(0.0) : found) * open;
+    }
 #endif
 #ifdef VIEW_ALL_ROUND
     if (round && sheet) {
-        const Round other = arriving.behind(lit, -s.normal.z);
-        light += through * (around->overhead.rgb * other.part.x + around->horizon.rgb * other.part.y + around->ground.rgb * other.part.z + filled(around, other, s.position, -s.normal, s.diffuse)) * open;
+        const Round there = arriving.behind(lit, -s.normal.z);
+        light += other.through * (around->overhead.rgb * there.part.x + around->horizon.rgb * there.part.y + around->ground.rgb * there.part.z + filled(around, there, s.position, -s.normal, s.diffuse)) * open;
+        if (keeps) light += other.straight * allRound(around, (lit->kinds & kApart) != 0u, glints, other.on, other.lobe, there, found) * open;
     }
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
-    if (!round && sheet) light += through * env * open;
+    if (!round && sheet) light += (other.through + other.straight) * env * open;
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
@@ -391,7 +401,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         const float2 share = arriving.share(k);
         // It stands on one side of a sheet, whose share is asked from there; of one that both sides see it is held to be the same.
-        const float3 behind = sheet ? lampBehind<kLitLamps>(s, through, lamps[k], pixel) : 0.0;
+        const float3 behind = sheet ? lampBehind<kLitLamps>(s, other, lamps[k], pixel) : 0.0;
 #ifdef VIEW_LAYERS
         const float3 above = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel) : 0.0;
         if (one.cosine > 0.0 || any(above > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + above * share.y;
