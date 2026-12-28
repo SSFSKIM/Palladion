@@ -1,4 +1,4 @@
-"""ElevenLabs speech (C6-D11): ``POST /v1/text-to-speech/{voice}/with-timestamps``.
+"""ElevenLabs: speech (C6-D11), ``POST /v1/text-to-speech/{voice}/with-timestamps``; at the end of the file, sounds and music.
 
 Behaviour measured by ``S4`` and in M3 (docs/doperpowers/ledgers/2026-12-05-p1-c6-ledger.md):
 
@@ -36,8 +36,10 @@ import json
 import math
 import os
 import re
+import tempfile
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -49,6 +51,7 @@ from .. import faults
 from ..blobstore.local import BlobStore
 from ..formats.capabilities import DEFAULT as CAPABILITIES
 from ..formats.speech import pcm_to_wav, speech_media, words_from_alignment
+from ..ingest import probe_sound
 from .base import (
     Ambiguous,
     Call,
@@ -59,6 +62,7 @@ from .base import (
     ModelSpec,
     NotCreated,
     OutcomeUnknown,
+    RECOVERY_NONE,
     Ready,
     Running,
     Unusable,
@@ -107,7 +111,10 @@ def _snippet(body: bytes) -> str:
     try:
         detail = json.loads(body).get("detail")
         if isinstance(detail, dict):
-            return f"{detail.get('status') or detail.get('code')}: {detail.get('message')}"[:300]
+            said = f"{detail.get('status') or detail.get('code')}: {detail.get('message')}"[:300]
+            data = detail.get("data")
+            instead = data.get("prompt_suggestion") if isinstance(data, dict) else None  # of music that named a band or a song
+            return said + (f" It offers instead: {instead}" if instead else "")
         if detail:
             return str(detail)[:300]
     except (ValueError, AttributeError):
@@ -195,18 +202,22 @@ def plausible(words: list[dict], duration_flicks: int) -> bool:
     return True
 
 
-class ElevenLabsSpeech:
-    """``eleven_multilingual_v2``, ``eleven_flash_v2_5`` and ``eleven_v3``: synchronous; recovery through history."""
-
-    provider = PROVIDER
-    MODELS: Mapping[tuple[str, str], ModelSpec] = MappingProxyType({
+def _models(names: Any, recovery: str) -> Mapping[tuple[str, str], ModelSpec]:
+    return MappingProxyType({
         (PROVIDER, m): ModelSpec(
-            capabilities=CAPABILITIES[(PROVIDER, m)], recovery=RECOVERY_HISTORY, asynchronous=False,
+            capabilities=CAPABILITIES[(PROVIDER, m)], recovery=recovery, asynchronous=False,
             max_in_flight=2,  # S4: a third concurrent request gets 429 concurrent_limit_exceeded
             max_processing_s=MAX_PROCESSING_S,
         )
-        for m in MODELS_PER_CHAR
+        for m in names
     })
+
+
+class _ElevenLabs:
+    """The account, and the one call that is paid for."""
+
+    provider = PROVIDER
+    MODELS: Mapping[tuple[str, str], ModelSpec]
 
     def __init__(self, store: BlobStore, key_file: str | os.PathLike[str], account_label: str | None):
         self.store = store
@@ -220,10 +231,31 @@ class ElevenLabsSpeech:
     def _get(self, path: str, timeout: float = 120.0) -> Response:
         return request("GET", api_base() + path, headers={"xi-api-key": self._key()}, timeout=timeout)
 
-    # --- the six operations ----------------------------------------------------------
+    def _paid(self, path: str, body: Mapping[str, Any]) -> bytes:
+        try:
+            r = request("POST", api_base() + path, headers={"xi-api-key": self._key(), "Content-Type": "application/json"},
+                        body=json.dumps(body).encode(), timeout=MAX_PROCESSING_S, sent_point="elevenlabs:sent")
+        except NeverOpened as e:
+            raise NotCreated(f"connection never opened: {e}") from None
+        except ReplyLost as e:
+            raise OutcomeUnknown(str(e)) from None
+        faults.point("elevenlabs:replied")  # the reply is here and not yet journaled: a kill discards it unread
+        if 200 <= r.status < 300:
+            return journal_bytes(r)
+        if 400 <= r.status < 500 and r.status != 408:
+            raise NotCreated(f"HTTP {r.status} at submit: {_snippet(r.body)}")
+        raise OutcomeUnknown(f"HTTP {r.status} at submit: {_snippet(r.body)}")
 
     def capabilities(self) -> Mapping[tuple[str, str], ModelSpec]:
         return self.MODELS
+
+
+class ElevenLabsSpeech(_ElevenLabs):
+    """``eleven_multilingual_v2``, ``eleven_flash_v2_5`` and ``eleven_v3``: synchronous; recovery through history."""
+
+    MODELS = _models(MODELS_PER_CHAR, RECOVERY_HISTORY)
+
+    # --- the six operations ----------------------------------------------------------
 
     def reserve_estimate(self, call: Call) -> Cost:
         return Cost(str(math.ceil(MODELS_PER_CHAR[call.model] * len(call.spec["text"]))), "credits")
@@ -263,22 +295,8 @@ class ElevenLabsSpeech:
         return body
 
     def submit(self, call: Call) -> bytes:
-        body = json.dumps(self.body(call)).encode()
         query = urlencode({"output_format": call.rendition["output_format"]})
-        url = f"{api_base()}/v1/text-to-speech/{quote(call.spec['voice'])}/with-timestamps?{query}"
-        try:
-            r = request("POST", url, headers={"xi-api-key": self._key(), "Content-Type": "application/json"},
-                        body=body, timeout=MAX_PROCESSING_S, sent_point="elevenlabs:sent")
-        except NeverOpened as e:
-            raise NotCreated(f"connection never opened: {e}") from None
-        except ReplyLost as e:
-            raise OutcomeUnknown(str(e)) from None
-        faults.point("elevenlabs:replied")  # the reply is here and not yet journaled: a kill discards it unread
-        if 200 <= r.status < 300:
-            return journal_bytes(r)
-        if 400 <= r.status < 500 and r.status != 408:
-            raise NotCreated(f"HTTP {r.status} at submit: {_snippet(r.body)}")
-        raise OutcomeUnknown(f"HTTP {r.status} at submit: {_snippet(r.body)}")
+        return self._paid(f"/v1/text-to-speech/{quote(call.spec['voice'])}/with-timestamps?{query}", self.body(call))
 
     def _reply(self, view: View) -> tuple[dict[str, str], bytes, dict, bytes] | None:
         """The journaled reply ``(headers, body, parsed, pcm)`` when every part of it can be used.
@@ -483,6 +501,77 @@ class ElevenLabsSpeech:
             elif got is None or abs(Decimal(str(got)) - Decimal(v)) > Decimal("0.0005"):
                 return False
         return True
+
+
+# Credits a second. An effect costs 40 where its length is said (their documents, 2026-12-28). Of music they say only a price in dollars
+# and that a plan of 40,000 credits has 40 minutes of it, which is 17: reserved at 20, and booked as the reply says.
+SOUND_PER_S = {"eleven_text_to_sound_v3": 40, "music_v2_5": 20}
+INSTRUMENTAL = ("vocals", "singing", "lyrics")  # what the parts of a piece that nobody sings in are told to leave out
+
+
+class ElevenLabsSound(_ElevenLabs):
+    """Effects and ambience (``eleven_text_to_sound_v3``, ``POST /v1/sound-generation``) and music (``music_v2_5``, ``POST /v1/music``): each
+    a file in its reply. A lost reply can't be found again: their history holds neither (its page says so), so a person decides."""
+
+    MODELS = _models(SOUND_PER_S, RECOVERY_NONE)
+
+    def reserve_estimate(self, call: Call) -> Cost:
+        return Cost(str(math.ceil(Decimal(call.spec["duration_ms"] * SOUND_PER_S[call.model]) / 1000)), "credits")
+
+    def body(self, call: Call) -> dict:
+        spec = call.spec
+        if extra := sorted(set(spec) - set(self.MODELS[PROVIDER, call.model].capabilities.spec_fields)):
+            raise NotCreated(f"{call.model}: spec keys this adapter does not send: {', '.join(extra)}")
+        body: dict[str, Any] = {"model_id": call.model}
+        if call.model != "music_v2_5":
+            body |= {"text": spec["prompt"], "duration_seconds": spec["duration_ms"] / 1000, "loop": spec.get("loop", False)}
+            if "influence" in spec:
+                body["prompt_influence"] = float(Decimal(spec["influence"]))
+        elif "parts" in spec:
+            body["composition_plan"] = {"chunks": [{
+                "text": f"[Part {n}]" + ("\n" + p["lyrics"] if "lyrics" in p else ""), "duration_ms": p["duration_ms"],
+                "positive_styles": [s for w in re.split(r"[,;\n]", p["words"]) if (s := w.strip())],
+                "negative_styles": list(INSTRUMENTAL) if spec.get("instrumental") else [],
+            } for n, p in enumerate(spec["parts"], 1)]}
+        else:
+            body |= {"prompt": spec["prompt"], "music_length_ms": spec["duration_ms"], "force_instrumental": spec.get("instrumental", False)}
+        return body
+
+    def submit(self, call: Call) -> bytes:
+        path = "/v1/music" if call.model == "music_v2_5" else "/v1/sound-generation"
+        return self._paid(f"{path}?{urlencode({'output_format': call.rendition['output_format']})}", self.body(call))
+
+    @staticmethod
+    def _reply(view: View) -> tuple[dict[str, str], bytes] | None:
+        try:
+            status, headers, body = parse_journal(view.journal or b"")
+        except (ValueError, IndexError):
+            return None
+        return (headers, body) if 200 <= status < 300 and body and headers.get("content-type", "").startswith("audio/") else None
+
+    def poll(self, view: View) -> Ready | Ambiguous:
+        if (got := self._reply(view)) is None:
+            return Ambiguous("the reply holds no sound")
+        return Ready({k: got[0][k] for k in ("request-id", "history-item-id", "song-id") if got[0].get(k)})
+
+    def fetch(self, view: View) -> Delivery:
+        headers, data = self._reply(view)
+        with tempfile.TemporaryDirectory(prefix="palladion-sound-") as d:
+            (at := Path(d) / "sound").write_bytes(data)
+            try:
+                media = probe_sound(at)
+            except ValueError as e:
+                raise Unusable(str(e)) from None
+        said = headers.get("character-cost", "")
+        cost = Cost(said, "credits") if said.isdigit() else replace(self.reserve_estimate(view.call), listed=True)
+        return Delivery(media=media, cost=cost, provider_ids=dict(view.provider_ids), data=data)
+
+    def recover(self, view: View) -> None:
+        return None
+
+    def lost(self, view: View) -> str:
+        return ("ElevenLabs keeps no list of its sounds and music that can be asked for: compare the credits used on its page before and after, then "
+                "`resolve` it as not created, or as charged and lost with the cost")
 
 
 def forced_alignment_reply(key_file: str | os.PathLike[str], audio: bytes, filename: str, text: str, timeout: float = 600) -> Response:

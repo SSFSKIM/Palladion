@@ -103,6 +103,14 @@ def _media(ck: Checker, entry: dict) -> None:
             raise ck.fail("$.size", f"size {entry['size']} disagrees with {samples} samples x {channels} channel(s)")
         if media["duration_flicks"] != samples_to_flicks(samples, rate):
             raise ck.fail("$.media.duration_flicks", "disagrees with samples / sample_rate")
+    elif kind == "sound":  # the file as it came, and how long it is when it is played
+        ck.obj(media, "$.media", required=("container", "codec", "sample_rate", "channels", "samples", "duration_flicks"))
+        for key in ("container", "codec"):
+            ck.string(media[key], f"$.media.{key}")
+        for key in ("sample_rate", "channels", "samples"):
+            ck.integer(media[key], f"$.media.{key}", lo=1)
+        if ck.integer(media["duration_flicks"], "$.media.duration_flicks", lo=1) != samples_to_flicks(media["samples"], media["sample_rate"]):
+            raise ck.fail("$.media.duration_flicks", "disagrees with samples / sample_rate")
     elif kind == "video":
         for key in ("container", "codec"):
             ck.string(media.get(key), f"$.media.{key}")
@@ -214,8 +222,8 @@ def validate_entry(entry: Any, *, file: str | None = None) -> dict:
         ck.obj(c, f"$.request.conditioning[{i}]", required=("role", "kind"))
         ck.enum(c["role"], f"$.request.conditioning[{i}].role", caps.ROLES)
         ck.enum(c["kind"], f"$.request.conditioning[{i}].kind", SOURCE_KINDS)
-    if kind == "speech" and req["conditioning"]:
-        raise ck.fail("$.request.conditioning", "speech takes no conditioning")
+    if kind in ("speech", "sound") and req["conditioning"]:
+        raise ck.fail("$.request.conditioning", f"{kind} takes no conditioning")
     ck.blob_id(entry["request_hash"], "$.request_hash")
     if entry["request_hash"] != identity_hash(req):
         raise ck.fail("$.request_hash", "does not match the hash of $.request")

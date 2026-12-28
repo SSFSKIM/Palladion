@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -17,7 +18,7 @@ from .recipes import DEFAULT as RECIPES
 from .recipes import RecipeSpec
 
 FORMAT = "palladion.requests/1"
-CALLED = ("speech", "image", "video", *caps.SOLID_KINDS)  # one provider call each
+CALLED = ("speech", "sound", "image", "video", *caps.SOLID_KINDS)  # one provider call each
 KINDS = (*CALLED, "made")
 APPROVE = ("by-name", "on-delivery")
 MOST_TAKES = 16
@@ -32,6 +33,7 @@ ModelKey = tuple[str, str]
 _REQUEST_KEYS = ("id", "kind", "spec")
 _REQUEST_OPTIONAL = ("tier", "origin", "attempt_cap", "renditions", "conditioning")
 _CHAIN = ("for", "approve", "asked", "takes")  # what a request says of its place in a chain; outside identity
+_ALONE = {"speech": (), "sound": ("takes",)}  # of kinds that are no step of anything
 
 
 def sha256_id(data: bytes) -> str:
@@ -142,6 +144,16 @@ def _check_spec_fields(ck: Checker, where: str, spec: Mapping[str, Any], model_c
         elif kind.startswith("integer:"):
             lo, hi = map(int, kind.split(":")[1:])
             ck.integer(value, w, lo=lo, hi=hi)
+        elif kind.startswith("decimal:"):
+            lo, hi = kind.split(":")[1:]
+            if not Decimal(lo) <= Decimal(ck.decimal(value, w)) <= Decimal(hi):
+                raise ck.fail(w, f"{value} is not from {lo} to {hi}")
+        elif kind.startswith("parts:"):  # what they are made of is ``_check_sound``'s
+            lo, hi, most = map(int, kind.split(":")[1:])
+            if len(value) > most:
+                raise ck.fail(w, f"{len(value)} parts, and {spec.get('model')!r} takes {most} at most")
+            for j, part in enumerate(value):
+                ck.integer(part["duration_ms"], f"{w}[{j}].duration_ms", lo=lo, hi=hi)
         elif kind.startswith("one:"):
             ck.enum(value, w, tuple(kind[4:].split(",")))
         elif kind == "boolean":
@@ -169,6 +181,27 @@ def _check_spec_fields(ck: Checker, where: str, spec: Mapping[str, Any], model_c
                     raise ck.fail(f"{w}.{name}", f"unknown voice setting {name!r}")
         else:  # pragma: no cover - a table entry this checker does not know
             raise AssertionError(kind)
+
+
+def _check_sound(ck: Checker, spec: Mapping[str, Any], w: str) -> None:
+    """A sound says how long it is, and is made from words or from the parts of a piece of music, which are as long together."""
+    ms = ck.integer(spec.get("duration_ms"), f"{w}.duration_ms", lo=1)
+    if ("prompt" in spec) == ("parts" in spec):
+        raise ck.fail(w, "a sound is made from words (prompt) or from parts, one of the two")
+    if "prompt" in spec:
+        ck.string(spec["prompt"], f"{w}.prompt")
+        return
+    parts = ck.lst(spec["parts"], f"{w}.parts")
+    for j, part in enumerate(parts):
+        ck.obj(part, f"{w}.parts[{j}]", required=("words", "duration_ms"), optional=("lyrics",))
+        ck.string(part["words"], f"{w}.parts[{j}].words")
+        ck.integer(part["duration_ms"], f"{w}.parts[{j}].duration_ms", lo=1)
+        if "lyrics" in part:
+            ck.string(part["lyrics"], f"{w}.parts[{j}].lyrics")
+            if spec.get("instrumental"):
+                raise ck.fail(f"{w}.parts[{j}].lyrics", "a piece that is instrumental has nothing sung in it")
+    if (whole := sum(p["duration_ms"] for p in parts)) != ms:
+        raise ck.fail(f"{w}.duration_ms", f"its parts are {whole} ms long together, not {ms}")
 
 
 def validate_manifest(
@@ -239,8 +272,7 @@ def _check_requests(
         if isinstance(r, dict) and r.get("kind") == made.KIND:
             ck.obj(r, w, required=("id", "kind", "recipe", "inputs"), optional=("form", "origin", *_CHAIN))
         else:
-            ck.obj(r, w, required=_REQUEST_KEYS, optional=_REQUEST_OPTIONAL if isinstance(r, dict) and r.get("kind") == "speech"
-                   else (*_REQUEST_OPTIONAL, *_CHAIN))
+            ck.obj(r, w, required=_REQUEST_KEYS, optional=(*_REQUEST_OPTIONAL, *_ALONE.get(r.get("kind") if isinstance(r, dict) else None, _CHAIN)))
         rid = ck.asset_id(r["id"], f"{w}.id")
         if rid in kinds_by_id:
             raise ck.fail(f"{w}.id", f"duplicate request id {rid!r}")
@@ -266,8 +298,9 @@ def _check_requests(
             for key in ("tier", "renditions"):
                 if key in r:
                     raise ck.fail(f"{w}.{key}", f"{kind} is not tiered (C6-D1)")
-            if "attempt_cap" in r:
-                ck.integer(r["attempt_cap"], f"{w}.attempt_cap", lo=1)
+            cap = ck.integer(r.get("attempt_cap", DEFAULT_CAP["one"]), f"{w}.attempt_cap", lo=1)
+            if r.get("takes", 1) > cap:
+                raise ck.fail(f"{w}.takes", f"{r['takes']} takes, and there are {cap} attempts at most (attempt_cap)")
         else:
             if "tier" not in r:
                 raise ck.fail(w, f"missing key 'tier' ({kind} requests name the tier to bind)")
@@ -302,6 +335,8 @@ def _check_requests(
                     f"{w}.spec.timestamps",
                     f"{model!r} word timestamps are not usable; request \"timestamps\": \"forced_alignment\"",
                 )
+        elif kind == "sound":
+            _check_sound(ck, spec, f"{w}.spec")
         else:
             cond = ck.lst(r.get("conditioning", []), f"{w}.conditioning")
             wordless = kind in caps.SOLID_KINDS or kind == "image" and model_caps.spec_fields is not None and "prompt" not in model_caps.spec_fields

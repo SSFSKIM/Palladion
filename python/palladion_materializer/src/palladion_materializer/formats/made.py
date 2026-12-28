@@ -208,7 +208,7 @@ def check_entry(ck: Checker, entry: dict, record: Any) -> dict:
 
 def gives(kind: str, media: Mapping[str, Any] | None = None, recipe: str | None = None,
           recipes: Mapping[str, RecipeSpec] = DEFAULT) -> str:
-    """What an entry (by its ``media``) or a request (by its recipe) gives: "picture", "film", "solid" or "speech"."""
+    """What an entry (by its ``media``) or a request (by its recipe) gives: "picture", "film", "solid", "speech" or "sound"."""
     if kind != KIND:
         return caps.GIVES[kind]
     return media["gives"] if media is not None else recipes[recipe].gives

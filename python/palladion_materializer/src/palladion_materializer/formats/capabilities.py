@@ -20,8 +20,8 @@ IMAGE_ROLES = frozenset({"first_frame", "last_frame", "reference", "base", *VIEW
 
 # What a request of each kind gives (a made one what its recipe does), and what an input's role takes.
 SOLID_KINDS = ("mesh", "skeleton", "texture")
-GIVES = {"image": "picture", "video": "film", "speech": "speech", **dict.fromkeys(SOLID_KINDS, "solid")}
-WORD = {"picture": "an image", "film": "a video", "speech": "speech", "solid": "a mesh"}  # what is given, as an author says it
+GIVES = {"image": "picture", "video": "film", "speech": "speech", "sound": "sound", **dict.fromkeys(SOLID_KINDS, "solid")}
+WORD = {"picture": "an image", "film": "a video", "speech": "speech", "sound": "a sound", "solid": "a mesh"}  # what is given, as an author says it
 
 # A draft and a final one, the latter bought with a go-ahead. A kind that isn't here is made one way: locked as final, with one cap.
 TIERED = frozenset({"image", "video", *SOLID_KINDS})
@@ -93,11 +93,15 @@ VIDEO_ALLOWED = MappingProxyType({"draft": {"resolution": ("480p",)}, "final": {
 IMAGE_ALLOWED = MappingProxyType({"draft": {"quality": ("low",)}, "final": {"quality": ("low", "medium", "high")}})
 _ONE = MappingProxyType({"draft": MappingProxyType({}), "final": MappingProxyType({})})
 SPEECH_ALLOWED = MappingProxyType({"final": {"output_format": ("pcm_24000",)}})
+# The best that every plan of ElevenLabs gives: PCM at a full rate and MP3 at 192 kbit/s are kept for dearer ones.
+SOUND_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "opus_48000_192"})})
+SOUND_ALLOWED = MappingProxyType({"final": {"output_format": ("opus_48000_192",)}})
 
 
 # Spec field types (checked by ``manifest.validate_manifest``). ``settings`` are
 # ElevenLabs voice settings: decimal strings, and one boolean.
-# ``integer:5:120`` is one within these ends, ``one:person,animal`` one of these words.
+# ``integer:5:120`` is one within these ends, ``decimal:0:1`` a decimal string within them, ``one:person,animal`` one of these words, and
+# ``parts:3000:120000:30`` the parts of a piece of music, each so many milliseconds long, and at most so many of them.
 SPEC_TYPES = ("string", "integer", "boolean", "aspect", "background", "voice_settings", "timestamps")
 VOICE_DECIMAL_SETTINGS = frozenset({"stability", "similarity_boost", "style", "speed"})
 VOICE_BOOL_SETTINGS = frozenset({"use_speaker_boost"})
@@ -110,6 +114,14 @@ IMAGE_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "aspect": "
                                  "seed": "integer"})
 SPEECH_FIELDS = MappingProxyType({**_BASE_FIELDS, "voice": "string", "text": "string", "language": "string",
                                   "seed": "integer", "settings": "voice_settings", "timestamps": "timestamps"})
+
+# A sound's length is always said (``duration_ms``), so that a scene is laid out before it is there. It is made from words (``prompt``), or a piece of
+# music from its parts: what each is like, how long it is, and what is sung in it.
+EFFECT_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "duration_ms": "integer:500:30000", "loop": "boolean",
+                                  "influence": "decimal:0:1"})
+MUSIC_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "parts": "parts:3000:120000:30", "duration_ms": "integer:3000:600000",
+                                 "instrumental": "boolean"})
+_SOUND = {"kind": "sound", "renditions": SOUND_RENDITIONS, "allowed_renditions": SOUND_ALLOWED}
 
 _SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED,
                             spec_fields=SPEECH_FIELDS)
@@ -184,6 +196,8 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
             kind="speech", provider_timestamps=False, renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED,
             spec_fields=SPEECH_FIELDS,
         ),
+        ("elevenlabs", "eleven_text_to_sound_v3"): ModelCapabilities(**_SOUND, spec_fields=EFFECT_FIELDS),
+        ("elevenlabs", "music_v2_5"): ModelCapabilities(**_SOUND, spec_fields=MUSIC_FIELDS),
     }
 )
 

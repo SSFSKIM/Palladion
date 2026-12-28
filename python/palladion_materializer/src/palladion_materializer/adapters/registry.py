@@ -35,9 +35,9 @@ def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adap
         out.append(OpenRouterImage(store, key, label, remote=remote))
     key = config.key_file("elevenlabs")
     if key is not None:
-        from .elevenlabs import ElevenLabsSpeech
+        from .elevenlabs import ElevenLabsSound, ElevenLabsSpeech
 
-        out.append(ElevenLabsSpeech(store, key, config.account_label("elevenlabs")))
+        out += [of(store, key, config.account_label("elevenlabs")) for of in (ElevenLabsSpeech, ElevenLabsSound)]
     from .services import Hi3D, Tripo
 
     out += [of(store, config.secret, config.account_label(of.provider)) for of in (Hi3D, Tripo)]

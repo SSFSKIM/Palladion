@@ -13,7 +13,7 @@ import subprocess
 from fractions import Fraction
 from pathlib import Path
 
-from .formats.speech import FLICKS_PER_SECOND
+from .formats.speech import FLICKS_PER_SECOND, samples_to_flicks
 
 # What S4 measured Wan 3.0 output to be when the stream carries no colour tags. Its chroma sits at the centre of its four
 # pixels: read so, all twelve ends of six clips are nearer to the frames they were given, by 0.04 to 1.2 dB (C7, 2026-12-22).
@@ -74,6 +74,27 @@ def probe_video(path: str | Path, *, decode: bool = True) -> dict:
         },
         **({} if decode else {"shown": shown}),
     }
+
+
+def probe_sound(path: str | Path) -> dict:
+    """What a sound file is and how long it plays, counted by decoding it: what a compressed file says of its length is near, not exact."""
+    said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_format", "-show_streams", "-of", "json", f"file:{path}"],
+                          capture_output=True)
+    info = json.loads(said.stdout or b"{}")
+    if said.returncode or not info.get("streams"):
+        raise ValueError("it holds no sound")
+    s = info["streams"][0]
+    rate, channels, size = int(s["sample_rate"]), int(s["channels"]), 0
+    with subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{path}", "-map", "0:a:0", "-f", "s16le", "-"],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        while got := p.stdout.read(1 << 20):
+            size += len(got)
+        wrong = p.stderr.read().decode("utf-8", "replace").strip()
+    if p.returncode or not size:
+        raise ValueError(f"it can't be decoded: {wrong or 'no sample in it'}")
+    samples = size // (2 * channels)
+    return {"container": info["format"]["format_name"].split(",")[0], "codec": s["codec_name"], "sample_rate": rate, "channels": channels,
+            "samples": samples, "duration_flicks": samples_to_flicks(samples, rate)}
 
 
 def in_rgb(pix_fmt: str) -> bool:

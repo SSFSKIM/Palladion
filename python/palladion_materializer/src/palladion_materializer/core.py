@@ -229,7 +229,7 @@ def _policy(row: L.Row) -> str | None:
 
 
 def _called(row: L.Row) -> str:
-    return row.asset + (f", take {row.ordinal}" if row.kind == "image" or row.ordinal > 1 else "")
+    return row.asset + (f", take {row.ordinal}" if row.kind in ("image", "sound") or row.ordinal > 1 else "")
 
 
 def long(seconds: float) -> str:
@@ -1690,7 +1690,7 @@ class Materializer:
             raise UsageError(str(e)) from None
 
     def accept(self, manifest: Mapping[str, Any], asset: str, by: str, lock_dir: str | os.PathLike[str]) -> Outcome:
-        """Re-pin a stale image or video entry to the current conditioning; no attempt, no spend."""
+        """Re-pin a stale entry (an image, a video, a sound) to what is asked now; no attempt, no spend."""
         request = self._request(manifest, asset)
         if request["kind"] == "speech":
             raise UsageError("accept refuses speech: an edited utterance is UNBOUND and is synthesized again under the cap")
