@@ -448,6 +448,49 @@ def test_the_strip_goes_through_the_hand_that_holds_it(joint, tmp_path, pld_ir):
     assert a[-1, 2, 1] < 1.1  # off her nose, it hangs from her neck again
 
 
+@pytest.mark.parametrize("order", ("made before", "said last first", "in the next act"))
+def test_a_hand_lets_go_by_a_pose_that_is_older_than_its_hold(order, tmp_path, pld_ir):  # noqa: F811
+    """`{"holds": None}` lets go of an end of cloth whether or not any hand had taken one when the pose was made."""
+    r = rail()
+    t, h = towel(rail=r), P.Rig(joints={"shoulder": (3, -1), "elbow": (2.4, -1.8), "hand": (1.6, -1.2)}, chains={"arm": "shoulder elbow hand"})
+    free = h.pose({"hand": {"at": (2.2, -1.2), "holds": None}})
+    s = P.Scene(fps=FPS)
+    s.add(r, t, h)
+    t.set_pose({"towel": {"over": "rail"}})
+    takes = {.4: {"hand": {"at": t["t6"], "holds": t["t6"]}}, .9: {"hand": {"at": (2.2, -1.2)}}}
+    if order == "said last first":
+        takes = {1.3: {"hand": {"holds": None}}} | dict(reversed(takes.items()))
+    s.play(P.Act(h, takes | ({1.3: free} if order == "made before" else {})))
+    if order == "in the next act":
+        s.play(P.Act(h, {.3: free}))
+    names = watched(s, t["t6"], h["hand"])
+    s.wait(2)
+    end, hand = np.array([[place(f, k) for k in names] for f in values(s, tmp_path, pld_ir)])[-1]
+    assert np.linalg.norm(end - hand) > .5 and end[1] < hand[1]
+
+
+@pytest.mark.parametrize("do", (lambda t: t.move_to((1, 1, 0)), lambda t: t.scale(.9), lambda t: t.rotate(.1)))
+def test_a_strand_may_be_placed_before_its_rail_is_on_the_scene(do, tmp_path, pld_ir):  # noqa: F811
+    last = []
+    for first in (False, True):
+        r = rail()
+        t, s = towel(rail=r), P.Scene(fps=FPS)
+        if first:
+            s.add(r)
+        do(t)
+        s.add(r, t)
+        names = watched(s, t["t6"])
+        s.play(P.Act(t, THROW))
+        s.wait(1)
+        last.append([place(values(s, tmp_path, pld_ir)[-1], k) for k in names])
+    assert np.allclose(*last, atol=1e-9)
+    r = rail()
+    t, s = towel(rail=r), P.Scene()
+    s.add(do(t))
+    with pytest.raises(ValueError, match="nobody has put it on the scene"):
+        s.to_wire()
+
+
 def test_what_poses_say_of_it():
     t = towel(rail=rail())
     p = t.pose({"towel": {"over": "rail"}})
