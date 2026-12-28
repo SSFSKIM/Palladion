@@ -732,7 +732,8 @@ def test_only_one_that_never_lands_can_have_its_feet_drawn_in(tmp_path, body, ro
         assert ((p - rest)[wing > .9, 2] * beat).max() > .1 * float(WINGED[body][0])
 
 
-def test_a_flyer_without_a_tail_or_legs_is_hung_from_its_shoulders(tmp_path):
+@pytest.mark.parametrize("rump", [True, False])
+def test_a_flyer_without_a_tail_or_legs_is_hung_from_its_shoulders(tmp_path, rump):
     b = held_out("bird", 0, 0)
 
     def short(names, parents, at, swap):
@@ -740,6 +741,9 @@ def test_a_flyer_without_a_tail_or_legs_is_hung_from_its_shoulders(tmp_path):
             if " leg " in n or " toes " in n or "tail" in n:
                 swap[n] = "hips"
                 names.remove(n)
+        if not rump:  # the only three ends are the nose and two wings
+            swap["hips"], parents["spine 1"] = "spine 1", None
+            names.remove("hips")
 
     mesh = rig("bird", of=b, spoil=short, stray=False)
     done = run(tmp_path, mesh, "bird", wings=2, lands=False, extent=list(WINGED["bird"]), parameters={"wings": 2})

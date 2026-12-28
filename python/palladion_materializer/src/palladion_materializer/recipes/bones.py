@@ -451,8 +451,8 @@ def _aloft(tree: Tree, body: str) -> tuple[Tree, dict[int, str]]:
     shoulder = tree.between(*tips, nose)
     # The breast may carry a separate girdle. Follow the back from the neck to the rump: where the hind
     # legs branch off if present, else the first bone behind the shoulders. What runs on from there is tail.
-    back = max(other, key=lambda e: P[e, 1])
-    chest = tree.between(nose, shoulder, back) if back != nose else shoulder
+    back = max([shoulder, *other], key=lambda e: P[e, 1])
+    chest = tree.between(nose, shoulder, back)
     if chest == nose or P[nose, 1] >= P[chest, 1]:
         raise NotFound("no head clear ahead of its wings")
     behind = tree.way(chest, back)[1:]

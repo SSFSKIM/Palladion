@@ -155,8 +155,10 @@ class Asset(Step):
         for s in self.steps:  # as the materializer has it: a thing is stale when one of its steps is
             if self.bound and self.status.status == "LOCKED" and s.status.status == "STALE_CONDITIONING":
                 self.status = replace(self.status, status="STALE_CONDITIONING", reason=f"its step {s.asset_id}: {s.status.reason}")
+        self._only_flies = not ((self.entry or {}).get("form") or form).get("lands", True)
         if self.status.status == "STALE_CONDITIONING":
-            self._warn("STALE_CONDITIONING", f"{self.status.reason}, and what was made before is still shown: `materialize --renew "
+            note = " (it cannot land; for that show the legs apart down to the feet)" if self._only_flies and lands is not False else ""
+            self._warn("STALE_CONDITIONING", f"{self.status.reason}, and what was made before is still shown{note}: `materialize --renew "
                        f"{asset_id}` makes it anew, `accept` keeps it", *site)
         owner._lock_sources_read(*owner._lock_sources())
         owner.generated.extend([*self.steps, self])
@@ -256,7 +258,7 @@ class Asset(Step):
                 + (f", {_dollars(costs)} at {s.request['spec']['provider']}" if not s.bound and (costs := _price(s)) else "") for s in [*self.steps, self]]
         if costs := sum(_price(s) for s in self.steps if not s.bound):
             rows.append(f"still to be bought: {_dollars(costs)}")
-        if not self.form.get("lands", True):
+        if self._only_flies:
             rows.append("flies only; cannot land or walk. To land, leave out lands=False and show the legs apart down to the feet.")
         if self.bound:
             w, d, h = (float(v) * self.scaled for v in self.entry["media"]["extent"])
