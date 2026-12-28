@@ -17,6 +17,9 @@ HOSTS = """
 [host.mac]
 ssh = "mini"
 status = "premerge (mac)"
+[host.mini]
+ssh = "mini"
+status = "premerge (mac)"
 [host.linux]
 ci = "ubuntu-22.04"
 [host.l4]
@@ -165,7 +168,8 @@ def test_the_mac_may_be_owed_and_what_is_owed_is_named_job_by_job(world):
     wt, _ = world.branch("a", "ci/jobs.d/k0.toml", MAC_JOBS)
     head = sh("git", "rev-parse", "HEAD", cwd=wt).stdout.strip()
     world.green(head, statuses={**GREEN, "premerge (mac)": "failure"})
-    run = gate_run(world, head, {"mac/build": ("pass", head, ""), "mac/unit": ("fail", head, UNIT_LOG), "mac/replay": ("fail", head, "cut\n"),
+    before = "=== on the machine\nFAILED tools/tests/test_a.py::test_mended - it\n=== fail exit 1 (ci/jobs.d/k0.toml)\n=== on the machine\n"
+    run = gate_run(world, head, {"mac/build": ("pass", head, ""), "mac/unit": ("fail", head, before + UNIT_LOG), "mac/replay": ("fail", head, "cut\n"),
                                  "mac/films": ("pass", "b" * 40, ""), "mac/by-hand": ("pass", head, "")})
     said = "Words of the landing.\n\nSession: s"
     r = world.land(wt, "a", "--owe", "mac", "--run-dir", str(run), "--message", said)
@@ -180,6 +184,26 @@ def test_the_mac_may_be_owed_and_what_is_owed_is_named_job_by_job(world):
         "- hadn't run: examples, films (passed at bbbbbbbbbbbb)",
         "- passed: build"]
     assert world.gh_state()["bodies"] == [f"Words of the landing.\n\n{note}\n\nSession: s"]
+
+
+@pytest.mark.parametrize("unit, line", [
+    (("fail", "=== on the machine\n\nFAILED tools/tests/test_a.py::test_it\n=== fail exit -15 (ci/jobs.d/k0.toml)\n"),
+     "- stopped before its end: unit (red by then: tools/tests/test_a.py::test_it)"),
+    (("fail", "=== on the machine\n=== fail exit 143 (ci/jobs.d/k0.toml)\n"), "- stopped before its end: unit (nothing red by then)"),
+    (("fail", "=== on the machine\n=== fail exit 134 (ci/jobs.d/k0.toml)\n"), "- red: unit: remote exit 1"),
+    ((None, "=== on the machine\n"), "- hadn't run: unit (begun, not ended)"),  # the driver ended first
+    (("red before", "=== on the machine\n=== fail exit 1 (ci/jobs.d/k0.toml)\n"), "- hadn't run: unit (red at bbbbbbbbbbbb)"),
+])
+def test_a_job_that_was_stopped_is_not_said_to_be_red(world, unit, line):
+    wt, _ = world.branch("a", "ci/jobs.d/k0.toml", '[[job]]\nname = "unit"\nhosts = ["mac"]\nrun = "true"\ngroups = ["premerge"]\n')
+    head = sh("git", "rev-parse", "HEAD", cwd=wt).stdout.strip()
+    world.green(head, statuses={**GREEN, "premerge (mac)": "failure"})
+    status, log = unit
+    run = gate_run(world, head, {"mac/unit": ("fail", "b" * 40 if status == "red before" else head, log)})
+    if status is None:
+        (run / "mac/unit/status.json").unlink()
+    r = world.land(wt, "a", "--owe", "mac", "--run-dir", str(run), "--dry-run")
+    assert r.returncode == 0 and line in r.stdout.splitlines(), r.stdout + r.stderr
 
 
 def test_one_machine_is_owed_at_a_time_and_nothing_else_is(world):
@@ -263,7 +287,7 @@ def test_second_candidate_on_one_tip_waits_until_it_merged_main_and_passed_again
     world.green(head_b)
     assert world.land(wt_a, "a").returncode == 0
     r = world.land(wt_b, "b")
-    assert r.returncode != 0 and "changes outside docs/" in r.stderr and "a.txt" in r.stderr
+    assert r.returncode != 0 and "changes to more than documents" in r.stderr and "a.txt" in r.stderr
     sh("git", "fetch", "-q", "origin", cwd=wt_b)
     sh("git", "merge", "-q", "--no-edit", "origin/main", cwd=wt_b)
     wt_b, head_b2 = world.push(wt_b, "b")
@@ -400,6 +424,8 @@ def test_commits_on_main_that_touch_only_docs_do_not_force_a_retest(world):
     world.commit(world.main, "docs only")
     write(world.main, "CLAUDE.md", "a rule for agents\n")
     world.commit(world.main, "the root's CLAUDE.md, which nothing reads")
+    write(world.main, ".doperpowers/repo-facts.md", "how the lock is taken\n")
+    world.commit(world.main, "the facts of the repository, which nothing reads either")
     sh("git", "push", "-q", "origin", "main", cwd=world.main)
     r = world.land(wt, "a")
     assert r.returncode == 0, r.stderr
