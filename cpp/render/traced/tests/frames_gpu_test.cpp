@@ -277,10 +277,10 @@ struct Film : eval::test::Rows {
     base(sky, P::Illuminance, constant({1}));
     const auto along_x = [&](const auto& x, double y, double z) { return scene_expr({x.id, b.constant(y).id, b.constant(z).id}); };
     const auto about_z = [&](const auto& angle) { return scene_expr({zero.id, zero.id, eval::sin(angle * .5).id, eval::cos(angle * .5).id}); };
-    block({0, 0, -.5}, {12, 9, .5}, {.5, .5, .5});
+    block({0, 0, -.5}, {12, 9, .5}, {.1, .1, .1});
     if (what == Goes::World) {
-      base(eye, P::Rotation, about_z(part * .8));
-      for (int k = 0; k < 5; ++k) block({-6. + 3 * k, k % 2 ? 2.4 : -2.2, .3}, {.2, .9, .3}, {.9, .9, .9});
+      base(eye, P::Rotation, about_z(part * 1.6));
+      for (int k = 0; k < 5; ++k) block({-6. + 3 * k, k % 2 ? 2.4 : -2.2, .3}, {.1, .9, .3}, {.9, .9, .9});
       const auto bulb = light(0, S::LightKind::Ball);
       base(bulb, P::LampRadius, constant({.05})), base(bulb, P::Power, constant({300})), base(bulb, P::Translation, along_x(part * 6.0 - 3.0, 0, 2));
     } else {
@@ -836,12 +836,12 @@ TEST(TracedFrames, WhatCrossesThePictureIsAStreak) {
     EXPECT_LT(far, kPixels / 200);
     EXPECT_GT(apart, 3 * off);
     EXPECT_GT(copies, 10 * (far + 1));
-    EXPECT_EQ(scenes, 32u) << "sixteen sets of what is seen and of what throws shadows";
+    EXPECT_EQ(scenes, what == Film::Goes::Things ? 16u : 1u) << "one for each set, and where the things stand still they all have the same";
   }
-  // What goes four hundredths of that, less than eight pixels, is seen at the eight steps as ever.
+  // What goes four hundredths of that, less than eight pixels, is seen at its eight steps as ever.
   std::size_t scenes = 0;
   ASSERT_EQ(draw(Film().crosses(Film::Goes::Things, 0, .04), 1, &scenes), "");
-  EXPECT_EQ(scenes, 2u);
+  EXPECT_EQ(scenes, 1u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
