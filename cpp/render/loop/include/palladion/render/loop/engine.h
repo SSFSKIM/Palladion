@@ -397,7 +397,6 @@ class Engine {
   void learnSettled(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
-  std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -681,7 +680,6 @@ class Engine {
   Estimates estimates_;
   struct Wide;
   const std::unique_ptr<Wide> wide_;  // an edit's frame builds its 2D coverage on every processor
-  std::map<const graph::Plan*, std::pair<std::weak_ptr<const graph::Plan>, std::uint64_t>> planHash_;
   std::map<gpu::Serial, Timing> timing_;
   mutable std::mutex placeM_;
   std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call

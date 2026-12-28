@@ -198,6 +198,9 @@ struct Plan {
   std::vector<PlanRun> runs;      // every run, by its first node
   std::vector<Root> roots;
   std::uint32_t picture = 0;
+  /// H over what it was lowered from: the shape's hash, the preset key and the tuning's. What the loop learns of a plan's
+  /// frames goes by it (Estimates), over scenes whose registries differ in their own kernels too.
+  ir::Hash from;
 
   bool operator==(const Plan&) const = default;
   /// Every field, one line per node, product and chain, each fragment beneath its owner.

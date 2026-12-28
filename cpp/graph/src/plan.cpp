@@ -1526,6 +1526,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;
   P.picture = s.picture;
+  P.from = scene::Encoder("palladion.graph.plan.from.v1").hash(s.hash).hash(preset.key).hash(tuning_hash(preset)).done();
   return {plan, {}, std::nullopt};
 }
 
