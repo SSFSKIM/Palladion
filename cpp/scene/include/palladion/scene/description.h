@@ -758,7 +758,8 @@ struct Run3 {
   BlockArray<Draw3> draws;
   LeafStretch leaves;  // the draws' hashes
   std::uint32_t opaque = 0;  // the others are translucent
-  std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
+  std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still,
+  std::uint32_t places = 1;  // and those that it has places and shapes for: 1 where nothing but its shaders' numbers changes
   std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
   bool casts = false;        // whether a draw throws a shadow,
   bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
@@ -1361,6 +1362,9 @@ bool shape_changes(const Draw3& d);
 std::size_t scene3_steps(const FrameDescription& d);
 /// The same without the light: 1 where the camera, the draws, the cards, the air and the lines all hold still.
 std::size_t moving_steps(const FrameDescription& d);
+/// The same of places and shapes alone: 1 where the camera and all things stand still, whatever their shaders' numbers do. What a view
+/// shows of which surface is then the same at every step.
+std::size_t placing_steps(const FrameDescription& d);
 /// And of the light alone. None where its lamps, sky and fill do not agree on the count, or a step names a value that is
 /// not there: neither a hash nor a picture can be made of it.
 std::optional<std::size_t> light_steps(const Scene3& s);
