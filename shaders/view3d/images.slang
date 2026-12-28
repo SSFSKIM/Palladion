@@ -79,10 +79,13 @@ struct SurfaceSheet {
     float3 color;        // what is left of the light that goes through it, as stated;
     float share;         // and how much does
     uint own;            // 1: of the colour that the surface has there; 0: that is all of it
-    uint pad[7];
+    float straight;      // the share of that which keeps its direction, and GGX's alpha of its lobe; 0: straight on
+    float width;
+    uint pad[5];
 };
 // Of a surface that light goes through (kSheet), as wearImages leaves it: the colour of that light, and its share.
 static float4 sSheet = 0.0;
+static float2 sStraight = 0.0;  // and how much of it goes straight on, in how wide a lobe
 // Where what follows a draw's images and lines begins: its layers, its cutters and what is painted onto it.
 PER_PIXEL uint pastImages(Look d, ImageHead head) { return 1u + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)) + (head.bits & kHeadLines); }
 PER_PIXEL uint sheets(ImageHead head) { return (head.bits & kHeadSheet) != 0u ? 1u : 0u; }
@@ -480,7 +483,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     if ((head.bits & kHeadSheet) != 0u) {
         const SurfaceSheet s = *(SurfaceSheet*)(entriesOf(d, draws) + 1 + countbits(told) + countbits(more) + (head.bits & kHeadLines) + (head.bits >> 31));
         sheet *= float4(s.color, s.share);
-        sSheet = float4(toLight(s.own != 0u ? sheet.rgb * d.base.rgb : sheet.rgb), sheet.a);
+        sSheet = float4(toLight(s.own != 0u ? sheet.rgb * d.base.rgb : sheet.rgb), sheet.a), sStraight = float2(s.straight, s.width);
     }
     if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
 #ifdef VIEW_IMAGES

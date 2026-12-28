@@ -1032,6 +1032,10 @@ TEST(SceneHashes, WhatGoesThroughASheetIsInItsHash) {
   EXPECT_TRUE(another());
   d.material.through_own = false;
   EXPECT_TRUE(another());
+  d.material.straight = .5f;
+  EXPECT_TRUE(another());
+  d.material.straight_roughness = .5f;
+  EXPECT_TRUE(another());
   d.material.through = 0;
   EXPECT_FALSE(another());
 }
