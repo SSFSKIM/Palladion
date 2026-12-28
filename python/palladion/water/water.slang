@@ -142,9 +142,10 @@ struct Before : IDataPasses {
             else if (tile == 1) l.pair(p.two, o_, p.sets, later, k, even, odd);
             else if (tile == 2) l.pair(p.three, o_, p.sets, later, k, even, odd);
             else l.pair(p.four, o_, p.asked, later, k, even, odd);
-            // A wave asked for by hand breaks along its crest and not over all its back: it counts for less here.
+            // A wave asked for by hand breaks along its crest and not over all its back: it counts for less here. And so do the others
+            // along its way, or two ways to break would make more foam of the same sea.
             const float along = dot(k, way) / max(sqrt(dot(way, way)), 1e-6);
-            const float2 v = -even * ((tile == 3 ? 0.5 * p.chop : p.chop) * along * along / max(sqrt(dot(k, k)), 1e-6));
+            const float2 v = -even * ((box.y < 3 ? 1.0 : box.y == 3 ? 0.5 : 0.9) * p.chop * along * along / max(sqrt(dot(k, k)), 1e-6));
             o += m == 0 ? float4(v, 0.0, 0.0) : m == 1 ? float4(-v.y, v.x, 0.0, 0.0) : m == 2 ? float4(0.0, 0.0, v) : float4(0.0, 0.0, -v.y, v.x);
         }
         return o;
