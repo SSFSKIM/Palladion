@@ -104,7 +104,7 @@ START = {"head": -.21, "chest": -.13, "hips": -.06, "shoulders": .34, "knees": .
 #: What the body does for a hand that is to be further away than its arm is long: from how many lengths of the arm on, and how many more if it is not its wrist but the hand itself that is to be there, as far as the place
 #: is not much further than that, from where on and within how many, and so of what lies straight ahead, for which the trunk comes along by itself (`COMES_ALONG`), and not on a table below; how much it leans for each length of the trunk
 #: that it lacks ahead and below, how far at most, in radians, how much of that the hips take, how far the hips go down and how far they go over the feet or back, in lengths of a leg.
-BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = (1.06, .20, 1.30, .35, .12), (.80, .72), 1.45, .52, .76, .20
+BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = (1.02, .20, 1.30, .35, .12), (.80, .72), 1.45, .52, .76, .20
 #: From how far away on, by its arm's length from the shoulder as it hangs to the wrist, the trunk comes along with a hand that the arm still reaches, and within how much more; and what of that is a bow, and how much more it turns with that shoulder. People
 #: stretch the arm out first, whichever way it goes (`rig.people.REACHES`).
 COMES_ALONG, BOWS_ALONG, TURNS_ALONG = (.97, .07), .75, (.42, .12)
@@ -2632,7 +2632,7 @@ class Figure:
 
     def _by_how_far(self, ways, begins, place, laden=None, gives=None):
         """The ways of an act in which a hand sets out the sooner the further it goes: a hand's breadth takes a third of a second, from over the head to the
-        side one. What the hand does besides goes with it."""
+        side one. What the hand does besides goes with it. One with a thing in it sets out no sooner than it is told, but for what the whole body has to go."""
         out, heads = dict(ways), {b for b, _ in self.card.body.get("head", ())}
         for hand in self._controls.hands:
             side, on = hand.split(" ")[0], {c[1][1]: w for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and type(w) is Way}
@@ -2653,7 +2653,7 @@ class Figure:
                     face = TO_FACE * any(isinstance(g.at, str) and w(b) > .999 and self.card.places.get(g.at, ("",))[0] in heads for g, w in on.items())
                     body = max(0.0, *(float(numpy.linalg.norm(v - top)) / long - 1.3 for v in (p, q)))  # all of it goes down to the ground and up again
                     since = max(b - (.32 + .38 * min(float(numpy.linalg.norm(q - p)) / long, 2.0) + .34 * min(body, 2.0) + face), *(y for _, y in them if y <= a + 1e-9), 0.0)  # not before it is where it was going
-                    since = max([since, a, *(min(u, b - .25) for u in (gives or {}).get(hand, ()) if a - .5 < u < b)]) if laden is not None and laden(hand, a) else since
+                    since = max([since, a - .34 * min(body, 2.0), *(min(u, b - .25) for u in (gives or {}).get(hand, ()) if a - .5 < u < b)]) if laden is not None and laden(hand, a) else since
                     if any(getattr(g, "springs", False) and w(a) > .999 for g, w in on.items()):  # from one blow to the next it goes on up from where it sprang back to
                         since = min(since, max(a, b - GOES_UP_FOR))
                     if abs(since - a) > 1e-9 and not any(abs(y - a) < 1e-9 for _, y in them):
@@ -3360,10 +3360,11 @@ def darting(jumps, t):
 
 class Carried:
     """The way of what has weight, an arm with its hand: from one stop to the next it sets out softly, is fastest early on and comes in slowly, where a
-    `pose.Way` is as quick to stop as to go. `rate`: how fast that way goes instead, in what it is of a second."""
+    `pose.Way` is as quick to stop as to go. `rate`: how fast that way goes instead, in what it is of a second. `passes`: the times between which
+    the limb goes on through a place it was told, or comes from there, by any of its ways: what a hand leaves goes in every stretch as what it comes to comes."""
 
-    def __init__(self, way: Way, rate: bool = False):
-        self.way, self.rate, self.times, self.values, self.first = way, rate, way.times, way.values, way.first
+    def __init__(self, way: Way, rate: bool = False, passes=frozenset()):
+        self.way, self.rate, self.passes, self.times, self.values, self.first = way, rate, passes, way.times, way.values, way.first
         if rate:
             self.times = numpy.unique(numpy.concatenate([way.times, (way.times[1:] + way.times[:-1]) / 2]))
             self.values = self(self.times)
@@ -3376,18 +3377,22 @@ class Carried:
             if not (go or p or q):
                 continue
             u = numpy.minimum(numpy.maximum((t - a) / long, 0.0), 1.0)
-            soft = long > .1  # one way for all that a hand goes to in the same time, whether it halts there or passes: what it leaves goes as what it comes to comes
+            on = p or q or _stretch(x, i) in self.passes
             if self.rate:
-                pace = go / long * (60.0 * u * u * (1 - u) * (1 - u) * (1 - u) if soft else 6 * u * (1 - u))
+                pace = go / long * (6 * u * (1 - u) if long < .1 else (30.0 if on else 60.0 * (1 - u)) * (u * (1 - u)) * (u * (1 - u)))
                 if p or q:
-                    more = p * (1 - u * (4 - 3 * u)) + q * u * (3 * u - 2)
+                    more = p * (1 - u * (4 - 3 * u)) + q * u * (3 * u - 2) if long < .1 else p * (1 + u * u * (-18 + u * (32 - 15 * u))) + q * u * u * (-12 + u * (28 - 15 * u))
                     pace = pace + (X.where((t > a) & (t <= a + long), more, 0.0) if isinstance(t, X.Expr) else more * ((t > a) & (t <= a + long)))
                 v = v + pace
             else:
-                v = v + go * (u * u * u * (20.0 + u * (-45.0 + u * (36.0 - 10.0 * u))) if soft else u * u * (3 - 2 * u))
+                v = v + go * (u * u * (3 - 2 * u) if long < .1 else u * u * u * (10.0 + u * (-15.0 + 6.0 * u)) if on else u * u * u * (20.0 + u * (-45.0 + u * (36.0 - 10.0 * u))))
                 if p or q:
-                    v = v + long * u * (1 - u) * (p * (1 - u) - q * u)
+                    v = v + long * (u * (1 - u) * (p * (1 - u) - q * u) if long < .1 else p * u * (1 + u * u * (-6 + u * (8 - 3 * u))) + q * u * u * u * (-4 + u * (7 - 3 * u)))
         return v
+
+
+def _stretch(times, i: int) -> tuple:
+    return round(float(times[i]), 6), round(float(times[i + 1]), 6)
 
 
 def round_box(p, q, middle, turn, half, clear=.085):
@@ -3500,12 +3505,15 @@ def _struck(ways: dict, hits) -> tuple:
 
 def carried(ways: dict, limbs_, hands, softly: Mapping = {}) -> dict:
     """The ways of an act, with those of limbs as things go that have weight, and of hands how fast they go from one place to the next, but where they hit something (`softly`, of `_struck`)."""
-    out = {}
+    out, passes = {}, {}
     for c, w in ways.items():
         if c[0] in limbs_ and type(w) is Way:
-            out[c] = Carried(w)
+            passes.setdefault(c[0], set()).update(_stretch(w.times, i) for i in range(len(w.times) - 1) if w.slopes[i] or w.slopes[i + 1])
+    for c, w in ways.items():
+        if c[0] in limbs_ and type(w) is Way:
+            out[c] = Carried(w, passes=passes[c[0]])
             if c[0] in hands and isinstance(c[1], tuple) and c[1][0] == "on" and numpy.any(w.values != w.values[0]):
-                out[c[0], ("rate", c[1][1])] = Carried(softly.get(c, w), rate=True)
+                out[c[0], ("rate", c[1][1])] = Carried(softly.get(c, w), rate=True, passes=passes[c[0]])
         else:
             out[c] = w
     return out

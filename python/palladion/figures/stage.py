@@ -22,6 +22,7 @@ from palladion.core.nodes import P, ReadTarget
 from palladion.expr import read
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import is_view
+from palladion.mobject.membership import register_owner
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
@@ -273,6 +274,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 self._drawn.append(s)
                 node.add(s)
         super().__init__(node)
+        register_owner(self)  # so what is on a part of it is read where the figure stands
         self.rig._figure = weakref.ref(self)
         self._me = _Me(self)  # one for the figure and what stands for it in the script's own account of the film
         holding._FIGURES.add(self)
@@ -458,6 +460,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _copied(self) -> None:
         super()._copied()
+        register_owner(self)
         self._met = {}
         self._walks = []  # those that are made and not played are the original's
         self._joined = {}
@@ -1282,7 +1285,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 if short > .3 * long:
                     warnings.warn(ReachWarning(f"{self._itself!r} holds something out at {t:g} s to one who stands {short:.2g} further off than both their arms reach, so both bend far for it: have them stand that much nearer"), stacklevel=2)
             along, off = _apart_by(far, out, comes, LOW * min(long, reach))
-            along = max(along, far - most) + max(short, 0.0) / 2
+            along = max(along, far - most) - max(short, 0.0) / 2
             aside = off * much * before / max(float(np.linalg.norm(before)), 1e-9)
             p = mine + along * way + aside
             p[2] = mine[2] + (theirs[2] - mine[2]) * min(along / max(far, 1e-9), 1.0) - max(off * (1 - .4 * much), .2 * min(long, reach)) if hand not in self.plain.chains else theirs[2] - .30 * reach
@@ -2699,8 +2702,6 @@ STAYS_THERE = 1.5
 
 class Part(Owner):
     """What goes with a part of a figure; what is added to it lies there and goes with it, until a hand takes it (`rig.holding.Worn`)."""
-
-    in_world = True
 
     in_world = True
 

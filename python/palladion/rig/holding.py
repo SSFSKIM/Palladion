@@ -1186,6 +1186,8 @@ def _worn(thing) -> Held | None:
     n = got.number(figure, hand)
     got.values[n, TOOK, 0].node.value = (WORN, 0.0)  # before all that hands take
     got.takings["worn"] = {n: [WORN]}
+    for i, v in enumerate(got.middle()):  # whoever reaches for it goes by where it is as that part stirs, however far it hangs from there
+        got.values[n, MID, i].node.value = (float(v), 0.0)
     got.begins()
     part._wears(got)
     return got
