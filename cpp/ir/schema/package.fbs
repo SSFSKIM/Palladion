@@ -1948,6 +1948,20 @@ table SampledField {
   /// The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second
   /// along the samples, as wide as there are axes; 0xFFFFFFFF for none. No column has a `rate` beside it.
   flow:uint = 4294967295 (id: 4);
+  followed:Followed (id: 5);
+}
+
+/// Numbers that say how something went over the film, for a shader that needs its past: where a hull has been, how fast a tone
+/// changed. The units of the field's first axis are the film's seconds, from 0 in steps above 0; a second one, where there is one, goes
+/// from thing to thing. Its columns are Constant Numbers: at the seconds of a place their components, column by column and for one
+/// thing after another, are the Values of the Trackers `of`.
+///
+/// The build works them out as soon as all that they follow is there, whatever moves it, and sets `made`. In the wire form
+/// the first axis has one place and the columns hold a stand-in; the build puts there a place for every step to the film's end. No
+/// expression reads such a field.
+table Followed {
+  of:[uint] (id: 0);
+  made:bool (id: 1);
 }
 
 /// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of

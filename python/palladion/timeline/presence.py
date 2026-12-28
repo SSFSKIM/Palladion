@@ -2231,7 +2231,7 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
-        stack += [m for f in fields for m in f.makers()]
+        stack += [m for f in fields for m in (*f.makers(), *f.follows)]
         seen, others, trackers = set(), [], []
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
@@ -2262,9 +2262,9 @@ class PresenceMixin:
                 brought, read = _bring_tables(self.core.root, (), top)
                 for x in (top, *brought):
                     stack.extend(r.node for r in _reads_in_scene(x, ()))
-                stack.extend(m for f in read if isinstance(f, SampledField) for m in f.makers())
+                stack.extend(m for f in read if isinstance(f, SampledField) for m in (*f.makers(), *f.follows))
                 if isinstance(top, (Shader, SampledField, Inside)):
-                    stack.extend(top.makers())
+                    stack.extend((*top.makers(), *getattr(top, "follows", ())))
         from palladion.animation.updaters import refuse_idle
 
         refuse_idle(self, [*trackers, *others])

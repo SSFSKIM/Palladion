@@ -132,5 +132,6 @@
 #     Clear solids: Surface.clear (ClearBody).
 # 87 (the number is given at the merge): liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
 #     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
+#     And how values went over the film, as a field over its seconds: SampledField.followed (Followed).
 version = 87
 fingerprint = "8cac9fc8b40e26eb3943a733ecd745f56b346c61538e13c59b19ad6ce55665b0"

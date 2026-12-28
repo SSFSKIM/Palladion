@@ -320,6 +320,20 @@ bool check_fields(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::SampledField* f = n.kind_as_SampledField();
     if (!f) continue;
     each_field_problem(*f, wrong);
+    if (const S::Followed* of = f->followed()) {
+      std::uint32_t wide = 0;
+      bool plain = size_of(f->axes()) >= 1 && size_of(f->axes()) <= 2 && f->axes()->Get(0)->first() == 0 && f->axes()->Get(0)->step() >= 1e-4;
+      for (std::uint32_t c = 0; c < size_of(f->columns()); ++c) {
+        const S::Column& x = *f->columns()->Get(c);
+        plain = plain && x.source() == S::ColumnSource::Constant && x.kind() == S::ColumnKind::Number;
+        wide += x.width();
+      }
+      if (!plain) wrong("follows values over the film, and its first axis is not of seconds from 0 in steps of .1 ms or more, or it has a third, or a column that is no Constant Number");
+      if (size_of(f->axes()) == 2) wide *= f->axes()->Get(1)->count();
+      if (wide != size_of(of->of())) wrong("follows " + std::to_string(size_of(of->of())) + " values, and has a place for " + std::to_string(wide));
+      for (std::uint32_t k = 0; k < size_of(of->of()); ++k)
+        if (const std::uint32_t t = of->of()->Get(k); t >= size_of(nodes) || !nodes->Get(t)->kind_as_Tracker()) wrong("follows " + named(*comp, t) + ", which is no Tracker");
+    }
     for (std::uint32_t c = 0; c < size_of(f->columns()); ++c) {
       const S::Column& x = *f->columns()->Get(c);
       if (x.source() != S::ColumnSource::Made || x.maker() == kNone || size_of(f->axes()) < 1 || size_of(f->axes()) > 2) continue;
@@ -386,6 +400,10 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
     const std::uint32_t of = reads->Get(n.index)->table();
     if (of >= size_of(nodes)) continue;  // said above
     const S::SampledField* f = nodes->Get(of)->kind_as_SampledField();
+    if (f && f->followed()) {
+      wrong(of, what + "a place of " + named(*comp, of) + ", which holds how values went over the film: a shader alone reads that so far");
+      continue;
+    }
     const bool scale = nodes->Get(of)->kind_type() == S::NodeKind::ColorScale;
     if (scale != (n.op == ExprOp::ScaleColor))
       wrong(of, what + (scale ? "a row or a place of " + named(*comp, of) + ", which has colours by value" : "a colour of " + named(*comp, of) + ", which is no ColorScale"), n.op);

@@ -10969,8 +10969,18 @@ class SampledField(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # SampledField
+    def Followed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Followed()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SampledFieldStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SampledFieldAddAxes(builder, axes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(axes), 0)
@@ -10996,7 +11006,91 @@ def SampledFieldAddSampleStep(builder, sampleStep):
 def SampledFieldAddFlow(builder, flow):
     builder.PrependUint32Slot(4, flow, 4294967295)
 
+def SampledFieldAddFollowed(builder, followed):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(followed), 0)
+
 def SampledFieldEnd(builder):
+    return builder.EndObject()
+
+
+
+# Numbers that say how something went over the film, for a shader that needs its past: where a hull has been, how fast a tone
+# changed. The units of the field's first axis are the film's seconds, from 0 in steps above 0; a second one, where there is one, goes
+# from thing to thing. Its columns are Constant Numbers: at the seconds of a place their components, column by column and for one
+# thing after another, are the Values of the Trackers `of`.
+#
+# The build works them out as soon as all that they follow is there, whatever moves it, and sets `made`. In the wire form
+# the first axis has one place and the columns hold a stand-in; the build puts there a place for every step to the film's end. No
+# expression reads such a field.
+class Followed(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Followed()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFollowed(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FollowedBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Followed
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Followed
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Followed
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Followed
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Followed
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # Followed
+    def Made(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def FollowedStart(builder):
+    builder.StartObject(2)
+
+def FollowedAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def FollowedStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def FollowedAddMade(builder, made):
+    builder.PrependBoolSlot(1, made, 0)
+
+def FollowedEnd(builder):
     return builder.EndObject()
 
 

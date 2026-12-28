@@ -18,6 +18,7 @@ from palladion.core import nodes as N
 from palladion.mobject.membership import reachable
 from palladion.mobject.values import is_expr
 
+from . import wakes
 from .afloat import Body
 
 _asked = False  # whether anything floats yet: a copy of a thing that does is not told from here
@@ -27,12 +28,15 @@ EASE = 1.0  # seconds in which the waves take hold of what comes to float while 
 @dataclass(frozen=True, eq=False)
 class Ride:
     """How a thing floats: on what, how large it is there, whether it is carried along, and since when (an item of the
-    timeline; None: from the start)."""
+    timeline; None: from the start). `wake`: how much it moves the water as it goes, 1 as much as it weighs, and `hull` what of it
+    does."""
 
     water: object
     body: Body
     drifts: bool
     since: object = None
+    wake: float = 1.0
+    hull: wakes.Hull | None = None
 
     def __deepcopy__(self, memo) -> Ride:
         return self  # a copy of the thing floats on the same water
@@ -62,7 +66,7 @@ def body_of(thing, draught: float | None) -> Body:
     return Body(tuple(half), max(float(draught), .02 * max(half), 0.0), 0.0)
 
 
-def ride(thing, water, draught, drifts: bool) -> None:
+def ride(thing, water, draught, drifts: bool, wake: float = 1.0) -> None:
     from palladion.mobject import at_line
     from palladion.mobject.handle import Mobject, is_view
 
@@ -70,6 +74,8 @@ def ride(thing, water, draught, drifts: bool) -> None:
         raise TypeError("x.always.float_on(water): it floats from that line on, no animation of it")
     if not hasattr(type(water), "_bears") and (isinstance(water, Mobject) or not callable(water)):
         raise TypeError(f"float_on({water!r}): what it floats on is a P.Sea, or a function f(x, y) that gives how high it is there")
+    if isinstance(wake, bool) or is_expr(wake) or not isinstance(wake, (int, float, np.integer, np.floating)) or not 0 <= wake < math.inf:
+        raise ValueError(f"float_on(wake={wake!r}): how much of a wake it makes: 0 none, 1 as much as such a thing does")
     since = None
     if (state := at_line.script()) is not None and state.holds(thing) is not None:
         from palladion.timeline.animation import Wait
@@ -78,7 +84,7 @@ def ride(thing, water, draught, drifts: bool) -> None:
         state._scene()._at_line(since)
     global _asked
     _asked = True
-    thing.__dict__["_rides"] = Ride(water, body_of(thing, draught), bool(drifts), since)
+    thing.__dict__["_rides"] = Ride(water, body_of(thing, draught), bool(drifts), since, float(wake), wakes.hull_of(_parts(thing), _extent))
 
 
 def shaped(formula: Callable, x, y) -> tuple:
@@ -119,6 +125,16 @@ def settle(scene) -> None:
             _carry(h, how)
 
 
+def goers(water, things) -> dict:
+    """Of `things` those that float on `water` and make waves, by their ids."""
+    out = {}
+    for h in things:
+        how = h.__dict__.get("_rides")
+        if how is not None and how.water is water and how.wake > 0 and how.hull is not None and h.node is not None:
+            out[id(h)] = how
+    return out
+
+
 def _tops(thing) -> list:
     """The nodes that hold all of `thing`, each under what isn't its."""
     nodes = [m.node for m in thing.get_family() if m.node is not None and not isinstance(m.node, N.Tracker)]
@@ -128,6 +144,12 @@ def _tops(thing) -> list:
             n = n.parent
         out.setdefault(id(n), n)
     return list(out.values())
+
+
+def _across(m) -> float:
+    """How much of the water one part covers, -1 where that follows a value."""
+    a, b = _extent(m)
+    return -1.0 if None in (*a[:2], *b[:2]) else (b[0] - a[0]) * (b[1] - a[1])
 
 
 def _carry(thing, how: Ride) -> None:
@@ -147,15 +169,15 @@ def _carry(thing, how: Ride) -> None:
     parent.add(waves)
     parent.children.insert(at, parent.children.pop())
 
-    def size(m) -> float:
-        a, b = _extent(m)
-        return -1.0 if None in (*a[:2], *b[:2]) else (b[0] - a[0]) * (b[1] - a[1])
-
-    hull = max(parts, key=size).node
+    hull = max(parts, key=_across).node
     box = [X.read(N.ReadTarget(hull, "points_box", 0, k, False, waves)) for k in (0, 1, 3, 4)]
     x, y = .5 * (box[0] + box[2]), .5 * (box[1] + box[3])
     seconds = X.time() if how.since is None else X.maximum(X.time(since=how.since), 0.0)
     water = how.water if hasattr(type(how.water), "_bears") else _Formula(how.water)
+    if (goer := getattr(water, "_goers", {}).get(id(thing))) is not None:
+        # The waves carry all of it alike, so how deep it lies is how deep its script has put it in still water.
+        deep = how.body.draught + goer.hull.low - X.read(N.ReadTarget(hull, "points_box", 0, 2, False, waves))
+        goer.says(*water._passed(x, y, how.body, how.drifts, seconds), deep, *wakes.facing(goer.hull, hull, waves))
     along, across, up, lean_x, lean_y = water._bears(x, y, how.body, how.drifts, seconds)
     if not how.drifts:
         along = across = 0.0

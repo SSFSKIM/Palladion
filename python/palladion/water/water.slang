@@ -362,6 +362,10 @@ struct Water : ISurfaceMaterial {
         float edges[8];
         float softness;
         int count;
+        // The waves that things make (wakes.slang): what its tiles are, and those, a column for each scale, a row for each thing.
+        Field2<float4> way, wake_moved, wake_slopes;
+        Field2<float2> band;
+        int wakes;
     };
     static const uint reads = kReadsUv | kAskedOnce;  // waves and threads finer than a pixel are in what it answers
 
@@ -394,6 +398,35 @@ struct Water : ISurfaceMaterial {
         const float c = turn.x, z = turn.y;
         o.squeeze += float3(c * c * s.z + z * z * s.w - 2.0 * c * z * m.w, z * z * s.z + c * c * s.w + 2.0 * c * z * m.w,
                             c * z * (s.z - s.w) + (c * c - z * z) * m.w);
+    }
+
+    // What the things that go through it add to a place, and how much white water they have left there, and how young. The smallest
+    // tile that a place is in says that best.
+    static float2 wakes(Params p, float2 x, float2 right, float2 below, inout Seen o) {
+        float2 white = 0.0;
+        float3 squeeze = 0.0;
+        for (int b = 0; b < p.wakes; ++b) {
+            float2 left = 0.0;
+            for (int s = 2; s >= 0; --s) {
+                const float4 tile = p.way.sample(int2(0, 2 * (3 * b + s)));
+                const float2 d = x - tile.xy;
+                const float L = tile.z;
+                if (L <= 0.0 || max(abs(d.x), abs(d.y)) >= 0.5 * L || min(length(right), length(below)) > 0.1 * L) continue;
+                const float2 at = float2(float(s), float(b)) + 0.5 + d / L;
+                const FieldCell cell = p.wake_slopes.cell(at, right / L, below / L);
+                const float4 up = p.wake_slopes.mean(cell, p.smooth), m = p.wake_moved.mean(cell, p.smooth);
+                o.up += up.xy;
+                o.lift += m.xyz;
+                squeeze += float3(up.zw, m.w);
+                const float inside = smoothstep(0.5, 0.42, max(abs(d.x), abs(d.y)) / L);
+                left = lerp(left, p.band.mean(at, right / L, below / L), inside);
+            }
+            if (left.x > white.x) white = left;
+        }
+        o.squeeze += squeeze;
+        // Where its waves, on those of the sea, draw the water together too far, they break.
+        const float room = 1.0 + o.squeeze.x + o.squeeze.y, breaks = smoothstep(0.6, 0.35, room) * smoothstep(0.03, 0.15, -squeeze.x - squeeze.y);
+        return breaks > white.x ? float2(breaks, 1.0) : white;
     }
 
     // How far into the foam a place lies, 0 at its edge: threads round cells of three sizes, which are the thinner the less there
@@ -476,6 +509,11 @@ struct Water : ISurfaceMaterial {
             if (p.lengths[i] > 0.0) add(p, i, x, right, below, seen);
         for (int i = 0; i < 5 && p.shaped != 0; ++i)
             if (p.lengths[i] > 0.0) add(p, i, x, across, on, mesh);
+        float2 white = 0.0;
+        if (p.wakes > 0) {
+            white = wakes(p, x, right, below, seen);
+            if (p.shaped != 0) wakes(p, x, across, on, mesh);
+        }
         float2 up = seen.up;
         const float3 squeeze = seen.squeeze, lift = seen.lift;
         Here o;
@@ -523,6 +561,7 @@ struct Water : ISurfaceMaterial {
                 if (surf > o.covered.x) o.covered = float2(surf, 0.4 + 0.6 * o.high);
             }
         }
+        if (white.x > o.covered.x) o.covered = white;
         if (o.covered.x < 0.004) return o;
         // Seen from the side a pixel is a long strip of the water that lies over many threads: it is asked at places along the strip,
         // each as wide as its part, and an edge within a part is as soft as the part is wide.
