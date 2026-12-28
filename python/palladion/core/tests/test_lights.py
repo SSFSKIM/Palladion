@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -541,7 +542,12 @@ def test_surfaces_send_light_on_in_every_scene_in_light_unless_its_author_says_o
         out = surface()
         out.base_color = (30, 20, 10)  # light that the author has worked out himself, drawn as a colour that gives back more than it gets
         return out
-    assert much(Light(), surface()) == [1] and much(Light(), baked()) == [0] and much(Light(), baked(), fill_light=1) == [1]
+    assert much(Light(), surface()) == [1]
+    with pytest.warns(lighting.BrightColorWarning, match=r"has a color above white \(30, 20, 10\)(.|\n)*Scene\(fill_light=1\)"):  # what is lost, and the way back
+        assert much(Light(), baked()) == [0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert much(Light(), baked(), fill_light=1) == [1]
     neon = surface()
     neon.emission = (4, .5, 2)  # what shines may be brighter than white: that is no colour which gives back more than it gets
     assert much(Light(), neon) == [1]
