@@ -32,7 +32,7 @@ struct Code {
     uint runs;   // its first, from the first of all
     uint slabs;  // likewise
 };
-static const uint kPainted = 1u << 31, kCompact = 1u << 30;
+static const uint kPainted = 1u << 31;
 struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // an indirect dispatch's three words, and how many runs it has
 struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
@@ -207,7 +207,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             return;
         }
 #ifdef VIEW_PAINTED
-        if ((c.reads & kCompact) != 0u) {
+        if ((c.reads & kAffineShares) != 0u) {
             // No masks, scans or list traffic on a whole tile. One 64-point run occupies an exact number of blocks.
             const uint words = kPaintedHead + arrivingWords(c.reads);
             if (i == 0u) {
@@ -242,7 +242,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         const uint reads = c.reads & 255u;
 #ifdef VIEW_PAINTED
         const bool painted = (c.reads & kPainted) != 0u;
-        const uint own = (c.reads & kCompact) == 0u ? materialPointWords(reads) : kPaintedHead, words = painted ? own + arrivingWords(c.reads) : kThrough ? kThroughWords : 1u;
+        const uint own = (c.reads & kAffineShares) == 0u ? materialPointWords(reads) : kPaintedHead, words = painted ? own + arrivingWords(c.reads) : kThrough ? kThroughWords : 1u;
 #else
         const bool painted = false;
         const uint words = 1u;

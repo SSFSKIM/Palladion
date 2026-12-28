@@ -149,7 +149,6 @@ constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told
 constexpr U kThroughWords = 5;  // of a fragment that the author's kernel finds
 // The compact path needs neither neighbourhoods nor more records within the shutter. Keep written points wherever
 // the fit matters: changing the order of even the last rounding at a silhouette can move a colour step.
-constexpr U kCompact = 1u << 30;
 constexpr bool written(U told, bool listed) {
   return listed || !(told & eval::kAffineShares) || (told & (eval::kUsesTogether | eval::kUsesOpen | eval::kUsesHighlight | eval::kUsesShine));
 }
@@ -923,8 +922,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
   for (U i = 0; i < l.codes.size(); ++i) {
     Code code = l.codes[i];
-    if (changes_in(*c.nodes.front()) || through(*c.nodes.front()) || tiles) code.reads &= ~eval::kAffineShares;
-    if (!written(code.reads, false)) code.reads |= kCompact;
+    // The quantities shared between the opaque and transparent paths keep the same fit on both.
+    if (written(code.reads, changes_in(*c.nodes.front()) || through(*c.nodes.front()) || tiles)) code.reads &= ~eval::kAffineShares;
     put(l.tables + (kTables + 4 * i) * sizeof(U), code);
   }
   const bool casts = (places_of(*c.nodes.front()) & view3d::PlacesInShadow) != 0;
