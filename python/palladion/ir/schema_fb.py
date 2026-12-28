@@ -8273,7 +8273,7 @@ class Surface(object):
     # is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
     # colour that a Fill sees. Not on display-referred
     # content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
-    # (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) makes a surface that throws no shadow.
+    # (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) is asked it for the surface's shadow too.
     # Surface
     def Shader(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
