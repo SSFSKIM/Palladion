@@ -1,7 +1,7 @@
 # Wakes, rings and splashes in a sea
 
 The design of step 6 of [liquids](2026-12-27-liquids.md), by `P3-simulation`, 2026-12-28. For reading by `C5-water` (whose tiles, foam and material this
-adds to), `C3-Manim-Advisor` (words), `C5-cinematic-3d` (who asked for it). Status: **steps 1 and 2 are written; of step 3 the solver is** (`cpp/sim/src/liquid`, `shaders/sim/liquid_sea.slang`, `sim::LiquidSea`); what is still to come is under [The splash, as it is being built](#the-splash-as-it-is-being-built).
+adds to), `C3-Manim-Advisor` (words), `C5-cinematic-3d` (who asked for it). Status: **steps 1 to 3 are written** (`python/palladion/water/wakes.slang`, `cpp/sim/src/liquid`, `shaders/sim/liquid_sea.slang`, `sim::LiquidSea`), and of step 4 the drops; how the splash is built is under [The splash, as it is being built](#the-splash-as-it-is-being-built).
 
 ## What it is for
 
@@ -37,8 +37,9 @@ For a lattice of waves `k` with the speed `w(k)` of the sea's own, a body whose 
 It is one more tile of the sea's, whose middle goes with the body: how far water is moved, its slopes, how much it is squeezed, laid over the others with a
 soft rim. So it is lit, mirrored, seen as roughness from afar and *breaks into foam by the sea's own rule*, with nothing told apart.
 
-**The band behind it** is foam that a hull and its screw leave, and no wave: a second field over the same tile says how long ago and how near the hull passed
-each place, and the sea's foam takes from it how much there still is. It lies in the places at rest, so it rides on the waves and its lace is the sea's.
+**White water** is no wave: a second field over the same tile says how much of it there still is at each place and how young it is. A hull and its screw leave a band behind the stern, that widens as
+it stirs on; the crest that stands off the bow breaks for as long as it is steep and leaves lace beside the hull; what falls in or comes up leaves a round patch. The sea's foam takes from it how much there is. It lies in the
+places at rest, so it rides on the waves and its lace is the sea's, and it lies in patches as large as what stirred the water, between which it goes first.
 
 **What a script says.** Nothing: what floats on a sea by `float_on` makes a wake by its own length, beam and depth, as it has a shadow. `wake=0` has none, `wake=2`
 twice as high. What doesn't float but goes in or through says it: `sea.feels(whale)`.
@@ -90,13 +91,21 @@ the mesh it sinks. So the two surfaces are one at the rim without the mesh havin
 The mesh wears the sea's material: the water at a place is the one that is at rest where `x = rest + moved(rest)`; its normal is the mesh's with those waves added that are too short for the solver's cells
 (as `shaped` seas have it).
 
+*What is thin is clear.* A sea is dark because it is deep; a crown, a jet and drops are clear water, and drawn as dark as the sea they looked like plastic. So the run gives two bodies. Of each cell it is
+known what share of all within four cells of it is water: a half where a calm surface goes through it, less than a third in a sheet two cells thick. Where it is little the surface sinks by three cells and more: what is thin
+is gone, what is thick has a round top instead, and that body wears the sea's material. The surface itself is drawn a second time where it has sunk, as clear water that bends what is seen through it. The two are one where
+nothing is thin, so a jet rises clear out of dark water and nobody sees where the one ends.
+
+*Drops.* A particle that flies alone stands for an eighth of a cell, and water holds together in drops up to some 6 mm across. So where the cells are longer than a centimetre it is drawn as up to eight, of one mass together, each smaller than the one before, that
+part from it as it flies.
+
 *Foam* is a second sheet over the same cells, a part of the run's state: it goes with the surface's speed, is born where drops fall back and where the surface is torn or drawn together, and goes within seconds. The sheet's material and the
 mesh's both read it by their place, and the band of `wakes.slang` takes over in the rim.
 
 *The words.* `P.Liquid(sea, touches=[ball], finest=.015)`: the vessel is the sea. Its box is laid about what it touches, where that comes to the water; `around=` and `size=` say it otherwise. What is loose in a `P.Loose` floats in it.
 
 *In the package.* `LiquidSolver.sea: LiquidSea {level, depth, high, wide, waves (six numbers each), lots (how many waves each), of (Trackers: the box's middle x, y; how far the sea has gone as a whole x, y;
-then of each lot its amount and its seconds), top (the SampledField that it gives)}`.
+then of each lot its amount and its seconds), top (the SampledField that it gives: over each cell how high the water stands, how much foam covers it, how young that is)}`. Its run gives three things: the dark body, that field, the clear one.
 
 ## Judged by
 

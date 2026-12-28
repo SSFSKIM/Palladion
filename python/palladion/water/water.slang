@@ -608,7 +608,7 @@ struct Water : ISurfaceMaterial {
         const float facing = dot(n, at.toEye);
         if (facing < 0.02) n = normalize(n + at.toEye * (0.02 - facing));  // a slope turned away isn't seen
         o.n = n;
-        o.high = saturate(0.5 + 0.5 * (sheeted ? lift.z : at.position.z) / p.top);
+        o.high = saturate(0.5 + 0.5 * lift.z / p.top);  // of its waves: light comes through a crest, and what is thrown up is no crest of the sea's
         o.deep = p.clear.x < 0.0 ? p.body : bedSeen(p, stands, n, at.toEye, right, below, p.body);
 
         // Foam.
