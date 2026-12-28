@@ -190,12 +190,12 @@ The bay is no faster yet, and leaves, bay and smoke are far from the study's 2.9
 
 ## The head for the 55th (2026-12-29)
 
-Branch `c12/soft-copies`, on `c12/one-view-54`, both on `c1/55-landing`. What the two sections above say of the engine's copies is of the 26th; this is what stands now.
+Branch `c12/soft-copies`, on `c12/one-view-54` (c663ad622d), both on `c1/55-next` (e7b7a616a6). What the two sections above say of the engine's copies is of the 26th; this is what stands now.
 
 **What a film gets.** Thousands of flat copies in motion are drawn once a frame and laid over one view in the middle of the shutter, in place of eight times with everything else. That is so for see-through ones (leaves, snow, sparks, smoke) with a colour or a picture, a glow or a lamp's light on them, and for opaque ones from 64 rows on (confetti) whose longest side is under 48 px at 1080p. An author does nothing for it.
 
 - *Opaque cards* are found where and when each is the nearest: four places of a pixel by eight moments of each of four slices (`engine.crowd.cards`).
-- *Light and shadow:* a copy is lit at its middle as it stands at both ends of each slice, by the lamps' own functions, with the lamps' shadows (`shadows::add_crowd_light`), an opaque one at up to eight moments of a slice.
+- *Light and shadow:* a copy is lit at its middle as it stands at both ends of each slice, by the lamps' own functions, with the lamps' shadows (`shadows::add_crowd_light`), an opaque one at up to eight moments of a slice. What the scene's surfaces send on reaches it from the same grid as everything else (`engine.sent_grid`).
 - *What hides them* is `engine.solids`, as for lines. A pane or a glass parts them: those behind it are laid under it.
 - *The glow* begins from them too.
 
@@ -225,7 +225,7 @@ Of the 4K frames the card works 16.9 ms on the cards' (3.8 on the copies themsel
 
 **What it doesn't do**
 
-- These frames stay on today's path: an orthographic camera; entity ids; copies that aren't flat, or that an author's shader paints; another number of steps than eight; under 64 opaque rows; lines in space or a changing field in the same frame; air; cards with a stroke, a gradient or a picture on them; pictures over 8192 px; Metal.
+- These frames stay on today's path: an orthographic camera; entity ids; copies that aren't flat, or that an author's shader paints; another number of steps than eight; under 64 opaque rows; lines in space, a clear solid or a changing field in the same frame; air; cards with a stroke, a gradient or a picture on them; pictures over 8192 px; Metal.
 - Lit cards and see-through leaves in one frame are up to 1.45 times as far off as eight steps where they cross at their edges.
 - A leaf that leaps to another place is kept where it was until its slice closes. A shadow on a copy is that of the shutter's middle. One light a copy, from its middle, so lit cards longer than 48 px at 1080p stay with the view. The sky and the light from all round reach copies unhindered, and they mirror no surroundings. More than eight casting lamps don't shade them. Large soft puffs lose the coarse layer where copies of both kinds of light are in the frame. In the glow all coarse copies count as before a pane.
 
