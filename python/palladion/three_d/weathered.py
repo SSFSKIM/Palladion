@@ -86,6 +86,7 @@ class Weathered(_Modelled):
                  dust_color=None, growth_color=None, roughness: float | None = None, grain=None, **look):
         if kind not in KINDS:
             raise ValueError(f"P.Weathered({kind!r}): one of {', '.join(map(repr, KINDS))}")
+        skin = None
         found = forms.bodies_of(solid, "P.Weathered(...)") if hasattr(solid, "get_family") else []
         if len(found) == 1 and found[0][0].node.mesh is not None and len(found[0][0].node.mesh[1]) // 3 >= _DENSE and finest is None:
             points, normals, faces = forms.drawn(*found[0], "P.Weathered(...)")
@@ -93,13 +94,18 @@ class Weathered(_Modelled):
         else:
             form = forms.form_of(solid, "P.Weathered(...)")
             step = forms.step_of(form, finest, "P.Weathered", form.size / 260)
-            points, faces, normals, _ = forms.meshed(form, step)
+            skin = forms.meshed(form, step)
+            points, faces, normals = skin.points, skin.triangles, skin.normals
             if not len(faces):
                 forms.refuse("P.Weathered(...): the solid is lost in its mesh", f"a smaller finest= than {step:.2g}")
             forms.tell_lost(form, step, "P.Weathered(...)")
         wide = form.high - form.low
         s = float(np.prod(np.maximum(wide, .15 * wide.max())) ** (1 / 3))
         edge, hollow, open_ = masks(form, points, normals, min(s, 5 * float(wide.min())))  # of a board its edges, and not all of its front
+        seen = np.stack([edge, hollow, open_], 1)
+        if skin is not None:
+            skin, seen = forms.thinned(skin, step, seen)
+            points, faces, normals = skin.points, skin.triangles, skin.normals
         values = {**_PLAIN, **KINDS[kind]}
         own = values.pop("color")
         for name, v in dict(under=under, tint=tint, rim=rim, grime=grime, dust_color=dust_color, growth_color=growth_color, wear=wear, dirt=dirt, dust=dust,
@@ -129,7 +135,7 @@ class Weathered(_Modelled):
             pith[side] += .3 * wide[side] * chance[1]
         material = ShaderMaterial(_SHADER, "Weathered", values=dict(values, size=z, grain=tuple(lean), pith=tuple(pith), draw=(int(seed) * 16) & 0xFFFF))
         Mesh.__init__(self, points, faces, normals=normals, closed=True, color=own if color is None else color, material=material,
-                      vertex_colors=np.stack([_shown(edge), _shown(hollow), _shown(open_)], 1), **look)
+                      vertex_colors=_shown(seen), **look)
 
 
 def _much(name: str, what: str) -> property:

@@ -350,3 +350,22 @@ def test_land_is_where_it_is_drawn():
         P.Terrain(100, 5, finest=5)
     clear = P.Terrain(50, 50, finest=2, casts_shadows=False)
     assert clear.node.casts_shadows is False
+
+
+def test_a_board_is_fine_at_its_edges_and_large_where_it_is_flat():
+    board = P.Weathered(P.Box(2, .34, .028, bevel=.004), "wood")
+    p, t, _ = mesh(board)
+    assert open_edges(board) == 0 and turned_over(board) < 1e-3 and len(t) < 120_000
+    assert volume(board) == pytest.approx(volume(P.Box(2, .34, .028, bevel=.004)), rel=2e-3)
+    near = (np.abs(p[:, 1]) > .1665) & (p[:, 2] > .0105) & (np.abs(p[:, 0]) < .9)  # on the rounding
+    edge = np.asarray(board.node.colors).reshape(len(p), -1)[near, 0]
+    assert near.sum() > 1000 and edge.max() > .2
+
+
+@pytest.mark.parametrize("make", (
+    lambda: P.Difference(P.Box(1, 1, .3), P.Cylinder(.2, 1), P.Box(.02, .8, .1).move_to((.35, 0, .15))),
+    lambda: P.Union(P.Box(1, 1, .2, bevel=.02), P.Cone(.3, .6).shift((0, 0, .35)), inner_radius=.03),
+))
+def test_what_is_worn_stays_closed_as_its_flat_places_are_thinned(make):
+    m = P.Weathered(make().rotate(.4, axis=P.RIGHT), "painted metal")
+    assert open_edges(m) == 0 and turned_over(m) < 1e-3

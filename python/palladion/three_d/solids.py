@@ -243,6 +243,7 @@ class Box(Solid):
         rounded(self.node, r, r, remeshed(lambda k: shapes.rounded_box(*size, r, _bevel_steps(r, k))))
         self._HULL = Hull(half=tuple(float(v) / 2 - r for v in size), ball=r)
         self._sides = tuple(map(float, size)), float(r)
+        self._fine = r
 
     def _deep(self, x, y, z):
         size, bevel = getattr(self, "_sides", (self._made[2], 0.0))
@@ -282,6 +283,7 @@ class Cylinder(Solid):
                 rounded(self.node, r, r, remeshed(lambda k: shapes.rounded_cylinder(r, h, b, shapes.sides_for(r, k), _bevel_steps(b, k))), _ACROSS)
             self._HULL = Hull(((b - h / 2, r - b, b), (h / 2 - b, r - b, b)))
             self._rims = r, h, b
+            self._fine = b
             return
         super().__init__(shapes.cylinder(_sides(resolution, r, what)), turn=_direction(direction, what), size=(r, r, h),
                          **kwargs)
@@ -318,6 +320,7 @@ class Cone(Solid):
                 rounded(self.node, r, r, remeshed(lambda k: shapes.rounded_cone(r, h, b, shapes.sides_for(r, k), _bevel_steps(b, k))), _ACROSS)
             self._HULL = Hull(((b - h / 2, r - shapes.foot(r, h, b)[0], b), (h / 2, 0., 0.)))
             self._deep = None  # its triangles tell
+            self._fine = b
             return
         super().__init__(shapes.cone(_sides(resolution, r, what), bool(show_base)), turn=_direction(direction, what),
                          size=(r, r, h), **kwargs)
@@ -665,6 +668,8 @@ class Extrusion(Solid):
             _refuse(f"{what}(outline=...): {e}")
         super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=ink if color is None else color,
                          **kwargs)
+        if r:
+            self._fine = r
         if r or any(run.points.ndim == 3 for run in runs):
 
             def again(pixels):

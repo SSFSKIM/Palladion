@@ -173,15 +173,16 @@ def form_of(thing, what: str) -> Form:
         else:
             # What only together bounds a solid stays together, whatever its colours.
             key = None if not m.node.alone() else "?" if hue is None else hue.tobytes() if not callable(hue) else id(m)
-            loose.setdefault(key, []).append((drawn(m, placed, turned, what), hue, placed))
+            loose.setdefault(key, []).append((drawn(m, placed, turned, what), hue, placed, (getattr(m, "_fine", None) or 0) * float(np.cbrt(abs(np.linalg.det(placed[:3, :3]))))))
     for of in loose.values():
-        count = np.cumsum([0, *(len(p) for (p, _, _), _, _ in of)])
+        count = np.cumsum([0, *(len(one[0][0]) for one in of)])
         points, normals = (np.concatenate([one[0][c] for one in of]) for c in (0, 1))
         hue, back = of[0][1], np.linalg.inv(of[0][2])
         if callable(hue):
             hue = (lambda own, m: lambda p, step: own(p @ m[:3, :3].T + m[:3, 3], step))(hue, back)
-        thin = min(float(np.ptp(p, 0).min()) for (p, _, _), _, _ in of) if None not in loose else float(np.ptp(points, 0).min())
-        parts.append(of_triangles(points, normals, np.concatenate([one[0][2] + c for one, c in zip(of, count)]))._replace(thin=thin or None, hue=hue))
+        thin = min(float(np.ptp(one[0][0], 0).min()) for one in of) if None not in loose else float(np.ptp(points, 0).min())
+        parts.append(of_triangles(points, normals, np.concatenate([one[0][2] + c for one, c in zip(of, count)]))._replace(
+            fine=_least(one[3] for one in of), thin=thin or None, hue=hue))
     return joined(parts)
 
 
@@ -449,6 +450,7 @@ class Skin(NamedTuple):
     triangles: np.ndarray
     normals: np.ndarray
     same: np.ndarray  # for each point a number that those have in common which stand in one place, on either side of a sharp edge
+    cell: np.ndarray | None = None  # which cell each stands in, from 0 along each axis
 
 
 def meshed(form: Form, step: float, *, again: bool = False) -> Skin:
@@ -556,13 +558,13 @@ def meshed(form: Form, step: float, *, again: bool = False) -> Skin:
     one = (flat(a, b, c) * flat(a, c, d)).sum(1) >= (flat(b, c, d) * flat(b, d, a)).sum(1)
     q = quads
     triangles = np.concatenate([np.where(one[:, None], q[:, [0, 1, 2]], q[:, [1, 2, 3]]), np.where(one[:, None], q[:, [0, 2, 3]], q[:, [1, 3, 0]])])
-    return _split(form, point, triangles, normals, sharp)
+    return _split(form, point, triangles, normals, sharp, (middle + 1.5).astype(np.int64))
 
 
-def _split(form: Form, point, triangles, normals, sharp) -> Skin:
+def _split(form: Form, point, triangles, normals, sharp, cell) -> Skin:
     """Points on a sharp edge stand there once for each side of it, with that side's normal."""
     if not sharp.any():
-        return Skin(point, triangles, normals, np.arange(len(point)))
+        return Skin(point, triangles, normals, np.arange(len(point)), cell)
     row, col = np.nonzero(sharp[triangles])
     v = triangles[row, col]
     middle = point[triangles[row]].mean(1)
@@ -577,7 +579,47 @@ def _split(form: Form, point, triangles, normals, sharp) -> Skin:
     triangles[row, col] = len(point) + back
     point, normals = np.concatenate([point, point[v[first]]]), np.concatenate([normals, mean])
     used, back = np.unique(triangles, return_inverse=True)
-    return Skin(point[used], back.reshape(-1, 3), normals[used], same[used])
+    return Skin(point[used], back.reshape(-1, 3), normals[used], same[used], cell[same[used]])
+
+
+def thinned(skin: Skin, step: float, more: np.ndarray, off: float = .02) -> tuple[Skin, np.ndarray]:
+    """The same skin with one point in place of all in a block of 2, 4, 8 ... cells a side, where they lie in one plane and `more`, the numbers
+    that go with them (n x k), are alike to within `off`. Points that become one leave a closed skin closed. And those numbers, of its points."""
+    n = len(skin.points)
+    alone = np.bincount(skin.same)[skin.same] == 1
+    to = np.arange(n)
+    place, normal, held = skin.points.copy(), skin.normals.copy(), more.copy()
+    size = skin.cell.max(0) + 1
+    for level in range(1, 8):
+        c = skin.cell >> level
+        order = np.argsort(c[:, 0] + size[0] * (c[:, 1] + size[1] * c[:, 2]), kind="stable")
+        key = (c[:, 0] + size[0] * (c[:, 1] + size[1] * c[:, 2]))[order]
+        first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+        many = np.diff(np.r_[first, n])
+        of = np.repeat(np.arange(len(first)), many)
+        mean = lambda v: np.add.reduceat(v[order], first) / many[:, None]  # noqa: E731
+        way, middle, much = unit(mean(skin.normals)), mean(skin.points), mean(more)
+        flat = ((skin.normals[order] * way[of]).sum(1) > .99995) & (np.abs(((skin.points[order] - middle[of]) * way[of]).sum(1)) < .01 * step)
+        good = np.logical_and.reduceat(flat & alone[order] & (np.abs(more[order] - much[of]) < off).all(1), first) & (many > 1)
+        if not good.any():
+            break
+        some = good[of]
+        to[order[some]] = order[first[of[some]]]
+        at = order[first[good]]
+        place[at], normal[at], held[at] = middle[good], way[good], much[good]
+    a, b = np.split(skin.triangles, 2)  # of each quad (`meshed`): its corners 0, 1, 2 and 0, 2, 3
+    whole = (a[:, 0] == b[:, 0]) & (a[:, 2] == b[:, 1])
+    a, b = to[a], to[b]
+    p = [place[a[:, 0]], place[a[:, 1]], place[a[:, 2]], place[b[:, 2]]]
+    turned = lambda i, j, k: (np.cross(p[j] - p[i], p[k] - p[i]) * normal[a[:, 0]]).sum(1)  # noqa: E731
+    other = whole & (np.minimum(turned(0, 1, 2), turned(0, 2, 3)) < np.minimum(turned(1, 2, 3), turned(1, 3, 0)) - 1e-12 * step * step) & (
+        np.minimum(turned(0, 1, 2), turned(0, 2, 3)) < 0)
+    q = np.column_stack([a, b[:, 2]])
+    a, b = np.where(other[:, None], q[:, [1, 2, 3]], a), np.where(other[:, None], q[:, [1, 3, 0]], b)
+    t = np.concatenate([a, b])
+    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
+    used, back = np.unique(t, return_inverse=True)
+    return Skin(place[used], back.reshape(-1, 3), normal[used], skin.same[used], skin.cell[used]), held[used]
 
 
 # -- noise -----------------------------------------------------------------------------------------------------------------------
