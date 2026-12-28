@@ -37,7 +37,7 @@ struct LineDraw {
     float most, blur;
     uint shown;       // 1: shown as it is, else light
     uint lies;        // where its points begin among those that are looked at for what they lie on; LINE_NONE: they aren't
-    uint glows;       // LineGlow: 0 it doesn't, 1 in its own colour, 2 in `glow`
+    uint glows;       // LineGlow: 0 it doesn't, 2 in `glow`, else in its own colour
     float glowSize;   // as its width: how far that spreads,
     uint pad;
     float glow[4];    // linear; and how bright it is

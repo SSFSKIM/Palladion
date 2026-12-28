@@ -131,4 +131,4 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: a line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
 version = 87
-fingerprint = "995f19e05a8597a28bf7c9b84c147dcb516577f4737e38b91896945fc9f8efd8"
+fingerprint = "76f6cb19b640cf95af6c380b60860b213c6bdff9750f04037b61be2026a2a694"

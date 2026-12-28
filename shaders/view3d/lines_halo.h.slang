@@ -12,6 +12,7 @@ struct HaloAt {  // cpp's abi::HaloAt
     DescriptorHandle<SamplerState> between;
 };
 static const uint HALO_WORDS = 6u;  // of 8 bytes, which it takes
+static const float kLeastLight = 1.0 / 16384.0;  // what is less is none: nobody asks what hides it (lines_halo_asks.slang), and nobody shows it
 // Its fields, in their order, for a pushed block: there a struct with handles in it is laid out otherwise on Metal.
 #define HALO_AT_FIELDS float2 haloFrom, haloPerCell; float haloPerPixel, haloPad; DescriptorHandle<Texture2D<float4>> haloLight_, haloWhere_; DescriptorHandle<SamplerState> haloBetween;
 #define HALO_AT(g) { g.haloFrom, g.haloPerCell, g.haloPerPixel, 0.0, g.haloLight_, g.haloWhere_, g.haloBetween }

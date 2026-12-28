@@ -5,8 +5,8 @@ with it and is drawn on with it. What an author says of one is held by trackers 
 and one for its size and strength, so each animates like any property; `tie_glow` writes how the node follows from them.
 
 A node of lines has one glow. Where a line has several, or goes from its own colour to one that is said, each further one is of a
-black copy of the line below it, which adds nothing and glows; and a line that its glow turns white has a white one over it, as a
-drawing has in 2D, so that its own colour stays its author's to animate."""
+copy of the line below it, of which nothing is drawn but its glow; and a line that its glow turns white has a white one over it, as
+a drawing has in 2D, so that its own colour stays its author's to animate."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def _said(node, cast) -> tuple:
     return tuple(c * strength for c in srgb_to_linear(enc))
 
 
-def _like(node, line, covers: bool) -> None:
+def _like(node, line, covers: bool, colour=(0.0, 0.0, 0.0)) -> None:
     """Has `line`, below `node`, be where that is and as much of it."""
     line.table, line.by, line.site = node.table, dict(node.by), node.site
     for name in ("dots", "closed", "width_in", "cap", "most_smear", "domain", "smears"):
@@ -61,11 +61,14 @@ def _like(node, line, covers: bool) -> None:
     line.covers = covers
     for name in _FOLLOWS:
         setattr(line, name, node.read(name))
-    setattr(line, "stroke_color" if node.domain == _SHOWN else "emission", (0.0, 0.0, 0.0))
+    if node.domain == _SHOWN:
+        line.stroke_color, line.stroke_opacity = colour, node.read("stroke_opacity")
+    else:
+        line.emission = colour
 
 
-def _shine(node, cast, colour) -> None:
-    node.glow = fb.LineGlow.Own if colour is None else fb.LineGlow.Stated
+def _shine(node, cast, colour, own=fb.LineGlow.Own) -> None:
+    node.glow = own if colour is None else fb.LineGlow.Stated
     if colour is not None:
         node.glow_color = colour
     node.glow_size, node.glow_strength = cast.lengths.read("value", 0), cast.lengths.read("value", 1)
@@ -97,18 +100,18 @@ def tie_glow(h, casts) -> None:
         beside[-1].casts = "glow"
         node.add(beside[-1])
     for n, cast in zip(beside, more, strict=False):
-        _like(node, n, covers=False)
+        stated = cast.fixed[0]
+        _like(node, n, False, *(() if stated else (_own(node),)))
         _dark(n)
-        _shine(n, cast, _said(node, cast) if cast.fixed[0] else _own(node))
+        _shine(n, cast, _said(node, cast) if stated else None, own=fb.LineGlow.Alone)
     if white is None:
         return
     over, much = beside[count - 1], X.minimum(X.maximum(white.lengths.read("value", 1), 0.0), 1.0)
     _dark(over)
     if node.domain == _SHOWN:
-        _like(node, over, covers=node.covers)
-        over.stroke_color, over.stroke_opacity = (1.0, 1.0, 1.0), node.read("stroke_opacity") * much
+        _like(node, over, node.covers, (1.0, 1.0, 1.0))
+        over.stroke_opacity = node.read("stroke_opacity") * much
     else:  # as a solid that glows (`air.tie_glow`): what it adds to the line's own light
         from .air import _HOT
 
-        _like(node, over, covers=False)
-        over.emission = tuple(much * (_HOT[0] * c + _HOT[1]) for c in _own(node))
+        _like(node, over, False, tuple(much * (_HOT[0] * c + _HOT[1]) for c in _own(node)))

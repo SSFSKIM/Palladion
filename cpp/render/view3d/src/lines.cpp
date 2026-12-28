@@ -312,7 +312,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     a.shown = l.domain == schema::RadiometricDomain::DisplayReferred;
     a.flags = (l.dots ? abi::kLineDots : 0) | (l.closed ? abi::kLineClosed : 0) | (l.covers ? abi::kLineCovers : 0) | (l.in_space ? abi::kLineSpace : 0) |
               (l.color_encoded ? abi::kLineEncoded : 0) | (l.color_width == 4 ? abi::kLineAlpha : 0) | (whole && scene::rows_come_or_go(l) ? abi::kLineComes : 0) | U(l.cap) << abi::kLineCapFrom;
-    if (!l.covers && l.color[0] == 0 && l.color[1] == 0 && l.color[2] == 0) a.flags |= abi::kLineDark;  // drawn for the light round it alone (lines_halo.h)
+    if (l.glow == schema::LineGlow::Alone || (!l.covers && l.color == scene::Vec3{})) a.flags |= abi::kLineDark;  // there is only the light round it (lines_halo.h)
     else (a.shown ? out->shown : out->light) = true;
     for (std::size_t c = 0; c < 3; ++c) a.color[c] = float(l.color[c] * (a.shown ? 1. : exposure));  // as it is stated: the row's comes to it first
     a.color[3] = l.opacity;

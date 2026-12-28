@@ -1,7 +1,8 @@
 // The light round the lines that glow, as a frame whose shutter is looked up in few views shows it (engine.lines.drawn.glow, cpp's lines_tiles.cpp): from the grid
 // that has all of it (lines_halo.h.slang) a pixel takes as much as what stands before the lines leaves to be seen, at eight moments, each solid thing as near as
 // its own plane is where the light comes from: so a line on a floor or on a globe has its light whole on both sides. What is transparent before it dims it by
-// quarters of the shutter, and CARDS: the cards that are read as pictures by halves.
+// quarters of the shutter, and CARDS: the cards that are read as pictures by halves. With it goes how far off its lines are, under 0 where most of it lies behind
+// what is transparent there: whoever lays it knows by that what of the pixel lies before it (lined.slang).
 import palladion.gpu.push;
 #include "../tier1/half16.slang"
 #include "lines.h.slang"
@@ -47,10 +48,11 @@ void csGlow(uint3 id : SV_DispatchThreadID) {
     float3 light = max(haloLight(at, x), 0.0);
     const uint2 tile = pixel / kSolidTile;
     const SolidAsked standing = g.asked[tile.y * ((g.width + kSolidTile - 1u) / kSolidTile) + tile.x];
-    if (max(max(light.r, light.g), light.b) < 1e-5) light = float3(0.0);
+    float away = 0.0;
+    if (max(max(light.r, light.g), light.b) < kLeastLight) light = float3(0.0);
     else {
         const float4 where = haloWhere(at, x);
-        float left = 1.0;
+        float left = 1.0, before = 0.0;
         if (hasSolids(standing.word)) {
             const uint own = solidPlace(standing.word, pixel);
             if ((standing.word & ASKS_SOLID) != 0u) {
@@ -70,7 +72,8 @@ void csGlow(uint3 id : SV_DispatchThreadID) {
                 float dims = 0.0;
                 [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
                     const float2 its = unpackHalf2(of[q]);
-                    dims += 0.25 * lerp(its.y, 1.0, haloSeen(where, its.x));
+                    const float seen = haloSeen(where, its.x);
+                    dims += 0.25 * lerp(its.y, 1.0, seen), before += 0.25 * (1.0 - seen);
                 }
                 left *= dims;
             }
@@ -82,6 +85,7 @@ void csGlow(uint3 id : SV_DispatchThreadID) {
         }
 #endif
         light *= left;
+        away = clamp(1.0 / max(where.x, 1e-20), 1e-4, 65000.0) * (before > 0.5 ? -1.0 : 1.0);
     }
-    g.to[pixel] = float4(min(light, 65024.0), 0.0);
+    g.to[pixel] = float4(min(light, 65024.0), away);
 }

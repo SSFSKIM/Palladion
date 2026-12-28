@@ -654,6 +654,7 @@ class LineGlow(object):
     None_ = 0
     Own = 1
     Stated = 2
+    Alone = 3
 
 
 class LineWidth(object):

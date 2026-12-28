@@ -4456,8 +4456,9 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
     l.glow = said.glow, l.glow_size = f32(n[P::GlowSize][0]), l.glow_strength = f32(n[P::GlowStrength][0]);
     if ((stated && no_colour(glow)) || !(l.glow_size > 0) || !(l.glow_strength > 0) || (stated ? l.glow_color : l.color) == Vec3{})
       l.glow = S::LineGlow::None, l.glow_color = {}, l.glow_size = l.glow_strength = 0;
+    if (said.glow == S::LineGlow::Alone) l.covers = false;
   }
-  if (!l.covers && l.color == Vec3{} && l.glow == S::LineGlow::None) return std::nullopt;
+  if (!l.covers && (l.color == Vec3{} || said.glow == S::LineGlow::Alone) && l.glow == S::LineGlow::None) return std::nullopt;
   l.values = said.values, l.origin = said.origin, l.rows = said.rows;
   l.color_width = said.color_width, l.color_encoded = said.color_encoded;
   l.dots = said.dots, l.closed = said.closed, l.in_space = said.in_space, l.cap = said.cap;

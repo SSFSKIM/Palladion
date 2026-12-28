@@ -634,8 +634,10 @@ def test_a_glow_goes_from_the_lines_own_colour_to_another_and_a_line_may_have_tw
     assert more.kinds == [(fb.LineGlow.Own, True), (fb.LineGlow.Stated, False)], "a black line below it, which only glows"
     (n,) = beside(c)
     assert n.table is c.node.table and n.base("stroke_color") == (0, 0, 0) and is_expr(n.base("trim_end"))
-    two = P.Line3D(stroke_width=2, glow=[P.Glow(size=.1), P.Glow(size=1, strength=.5)])
-    assert Glowing(two).kinds == [(fb.LineGlow.Own, True), (fb.LineGlow.Stated, False)]
+    two = P.Line3D(stroke_width=2, color=P.BLUE, glow=[P.Glow(size=.1), P.Glow(size=1, strength=.5)])
+    assert Glowing(two).kinds == [(fb.LineGlow.Own, True), (fb.LineGlow.Alone, False)]
+    (n,) = beside(two)
+    assert is_expr(n.base("stroke_color")[0]) and is_expr(n.base("stroke_opacity")), "in the line's own colours, and as much of it as there is"
     assert Glowing(two.copy().set_glow(True)).kinds == [(fb.LineGlow.Own, True)]
 
 
@@ -650,12 +652,17 @@ def test_a_glow_of_its_own_colour_goes_as_bright_as_the_light_of_its_line(film):
 
 
 def test_a_line_whose_glow_is_gone_reads_nothing_of_it():
-    line, of = P.Line3D(stroke_width=2, glow=P.RED), {"glow_size", "glow_strength", "glow_color"}
-    assert Glowing(line).kinds == [(fb.LineGlow.Stated, True)] and of <= line.node.stated_properties().keys()
-    line.set_glow(True)
-    assert Glowing(line).kinds == [(fb.LineGlow.Own, True)] and "glow_color" not in line.node.stated_properties()
+    from palladion.mobject.effects import tie
+
+    def tied(line):
+        tie(line)
+        return line.node.glow, line.node.stated_properties().keys() & {"glow_size", "glow_strength", "glow_color"}
+
+    line = P.Line3D(stroke_width=2, glow=P.RED)
+    assert tied(line) == (fb.LineGlow.Stated, {"glow_size", "glow_strength", "glow_color"})
+    assert tied(line.set_glow(True)) == (fb.LineGlow.Own, {"glow_size", "glow_strength"})
     line.set_glow(False)
-    assert Glowing(line).kinds == [(fb.LineGlow.None_, True)] and not of & line.node.stated_properties().keys()
+    assert Glowing(line).kinds == [(fb.LineGlow.None_, True)] and not tied(line)[1]
 
 
 def test_glows_of_several_sizes_keep_their_proportion_and_each_goes_as_wide_as_it_is():

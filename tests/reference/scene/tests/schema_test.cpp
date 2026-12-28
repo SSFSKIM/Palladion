@@ -84,7 +84,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"LineWidth", {"Frame", "Space"}},
       {"ColumnSource", {"Constant", "Sampled", "Formula", "Made"}},
       {"LineCap", {"Butt", "Round", "Square"}},
-      {"LineGlow", {"None", "Own", "Stated"}},
+      {"LineGlow", {"None", "Own", "Stated", "Alone"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"ShapeBetween", {"Carried", "Mixed"}},

@@ -248,22 +248,24 @@ TEST_F(LinesGlow, IsHiddenPlaceByPlace) {
 }
 
 /// What stands before it and is transparent dims it, a pane of glass and a drawing that lies in the scene; a whole one hides it; and mist takes of it as of its line.
+/// What such a thing shows itself lies over it and is none of what the glow lies on.
 TEST_F(LinesGlow, IsDimmedByWhatIsBeforeIt) {
   for (const bool card : {false, true})
-    for (const double alpha : {.5, 1.}) {
-      Picture got[2], bare;
+    for (const auto& [alpha, paint] : {std::pair{.5, 0.}, {.5, .9}, {1., 0.}}) {
+      Picture got[2];
       for (const How how : {How::Steps, How::Views}) {
         Shot s = black();
         s.steps = 8;
         const D3 a = seen_at(kWide, 160, 170, 6), b = seen_at(kWide, 330, 170, 6), d = seen_at(kWide, 160, 10, 6);
-        s.panels = {{.at = card ? d : a, .u = b - a, .v = card ? a - d : d - a, .colour = {0, 0, 0}, .alpha = alpha, .goes = {.02, 0, 0}, .card = card}};
+        s.panels = {{.at = card ? d : a, .u = b - a, .v = card ? a - d : d - a, .colour = {paint, paint, paint}, .alpha = alpha, .goes = {.02, 0, 0}, .card = card}};
         s.strands = {glowing({seen_at(kWide, 20, 90, 9), seen_at(kWide, 300, 90, 9)}, 3, 24, 2)};
-        got[int(how)] = picture(s, std::string(card ? "card" : "glass") + (alpha < 1 ? "" : "-whole"), how);
+        got[int(how)] = picture(s, std::string(card ? "card" : "glass") + (alpha < 1 ? paint > 0 ? "-white" : "" : "-whole"), how);
         ASSERT_FALSE(HasFatalFailure());
         const double beside = srgb(at(s, got[int(how)], 80, 97)[1]), before = srgb(at(s, got[int(how)], 230, 97)[1]);
-        std::printf("%s of %.1f, %s: %.3f of %.3f\n", card ? "card" : "glass", alpha, how == How::Views ? "two views" : "steps", before, beside);
+        std::printf("%s of %.1f and %.1f, %s: %.3f of %.3f\n", card ? "card" : "glass", alpha, paint, how == How::Views ? "two views" : "steps", before, beside);
         EXPECT_GT(beside, .2);
-        if (alpha < 1) EXPECT_NEAR(before / beside, .62, .16);
+        if (paint > 0) EXPECT_GT(before, .6);
+        else if (alpha < 1) EXPECT_NEAR(before / beside, .62, .16);
         else EXPECT_LT(before, .008);
       }
       const double off = apart(black(), got[0], got[1], [](double x, double y) { return std::fabs(y - 90) > 4 && std::fabs(x - 161) > 3; });
@@ -344,6 +346,7 @@ TEST_F(LinesGlow, IsSmearedWithItsLine) {
               {{"turns", {80, 40}, {240, 140}, {150, 20}, {170, 160}}, 2, 1.5, .04},
               {{"along", {60, 60}, {90, 72}, {190, 112}, {220, 124}}, 3, 1, .02},
               {{"dot", {60, 50}, {60, 50}, {180, 130}, {180, 130}}, 6, 1.5, .02},
+              {{"parting", {60, 40}, {84, 40}, {60, 140}, {180, 140}}, 3, 1, .05},
               {{"corner", {60, 50}, {76, 50}, {120, 130}, {104, 130}}, 4, 1, .11}};  // whose length goes through none, and its glow is taken to be that of one length
   for (const auto& [of, width, bright, allowed] : them) {
     const auto shot = [&](double from, double to) {

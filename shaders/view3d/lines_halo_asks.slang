@@ -9,7 +9,6 @@ struct Push {
     HALO_AT_FIELDS
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
-static const float kLeastLight = 1.0 / 2048.0;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -32,6 +31,6 @@ void csAsks(uint3 id : SV_DispatchThreadID) {
             hides = hides || where.x - 3.0 * where.y < tile.most * min(1.0 + 2.0 * tile.lean * (abs(where.z) + abs(where.w)), 2.0);
         }
     uint word = 0u;
-    if (most > kLeastLight) word = (hides ? ASKS_SOLID : 0u) | (tile.veiled != 0u ? ASKS_VEIL : 0u);
+    if (most >= kLeastLight) word = (hides ? ASKS_SOLID : 0u) | (tile.veiled != 0u ? ASKS_VEIL : 0u);
     g.asked[n] = word;
 }

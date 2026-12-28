@@ -1965,6 +1965,7 @@ enum LineGlow : ubyte {
   None = 0,
   Own = 1,     // in the line's own colour, each row's, with its light and its opacity
   Stated = 2,  // in GlowColor, as bright all along
+  Alone = 3,   // as Own, and of the line itself nothing is drawn
 }
 
 enum LineWidth : ubyte {

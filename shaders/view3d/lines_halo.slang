@@ -195,6 +195,10 @@ uint splatsOf(uint k, uint n) {
                         const float2 goes = abs(keptAt(i, begins, from_to, length(w0), within, when.x) - keptAt(i, begins, from_to, length(w1), within, when.y)) * max(length(w0), length(w1)) * perPixel;
                         moments = max(moments, uint(clamp(ceil(max(goes.x, goes.y) / 1.5), 1.0, 8.0)));
                     }
+                    // And one whose ends part or meet while it goes farther than it is long: there its way and its length change places (vsSplat), which are straight.
+                    const float2 goesB_ = shuts.xy - opens.xy, goesC = shuts.zw - opens.zw;
+                    const float parting = distance(goesB_, goesC) * perPixel / float(parts);
+                    if (parting > 1.0 && float(parts) * length(goesB_ + goesC) > length(w0) + length(w1)) moments = max(moments, uint(clamp(ceil(parting / 1.5), 1.0, 8.0)));
                     [loop] for (uint m = 0; m < moments; ++m) {
                         const float4 p = lerp(opens, shuts, float(m) / float(moments)), q = lerp(opens, shuts, float(m + 1u) / float(moments)), at = 0.5 * (p + q), by = q - p;
                         const float then = lerp(when.x, when.y, (float(m) + 0.5) / float(moments)), its = distance(at.xy, at.zw), line = lerp(i.ends.x, i.ends.y, then);

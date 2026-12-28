@@ -184,6 +184,14 @@ TEST(SceneLines, AGlowIsSaidWhereItGivesSomething) {
   EXPECT_EQ(got[0].glow, S::LineGlow::Stated);
   EXPECT_EQ(shown([&](Thread& s) { dark(s), s.of().covers = false; }).size(), 0u);
   EXPECT_EQ(shown([&](Thread& s) { state(s), s.now(P::Opacity, {0}); }).size(), 0u);
+  // One that is asked for alone has its line's colour and hides nothing; without it nothing is there.
+  const auto alone = [](Thread& s) { s.of().glow = S::LineGlow::Alone; };
+  const Vec3 colour = shown([](Thread&) {})[0].color;
+  got = shown(alone);
+  EXPECT_EQ(got[0].glow, S::LineGlow::Alone);
+  EXPECT_EQ(got[0].color, colour);
+  EXPECT_FALSE(got[0].covers);
+  EXPECT_EQ(shown([&](Thread& s) { alone(s), s.now(P::GlowStrength, {0}); }).size(), 0u);
   EXPECT_EQ(shown([&](Thread& s) { state(s), s.now(P::StrokeWidth, {0}); }).size(), 0u);
 }
 
@@ -442,6 +450,7 @@ TEST(SceneLines, AFramesNameHasAllThatShowsAndNothingElse) {
   changes("most_smear", [](Lines& x) { x.most_smear = 3; });
   changes("blur", [](Lines& x) { x.blur = 0; });
   changes("glow", [](Lines& x) { x.glow = S::LineGlow::Own, x.glow_size = x.glow_strength = 1; });
+  changes("glow, alone", [](Lines& x) { x.glow = S::LineGlow::Alone, x.glow_size = x.glow_strength = 1; });
   changes("glow, stated", [](Lines& x) { x.glow = S::LineGlow::Stated, x.glow_size = x.glow_strength = 1; });
   changes("glow_color", [](Lines& x) { x.glow = S::LineGlow::Stated, x.glow_size = x.glow_strength = 1, x.glow_color[1] = 1; });
   changes("glow_size", [](Lines& x) { x.glow = S::LineGlow::Own, x.glow_size = 2, x.glow_strength = 1; });

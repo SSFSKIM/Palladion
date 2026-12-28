@@ -242,7 +242,7 @@ class Copies(Node):
 
 
 LINE_WIDTHS = {"frame": fb.LineWidth.Frame, "space": fb.LineWidth.Space}
-LINE_GLOWS = {None: fb.LineGlow.None_, "own": fb.LineGlow.Own, "stated": fb.LineGlow.Stated}
+LINE_GLOWS = {None: fb.LineGlow.None_, "own": fb.LineGlow.Own, "stated": fb.LineGlow.Stated, "alone": fb.LineGlow.Alone}
 
 
 class Lines(Node):
@@ -298,8 +298,8 @@ class Lines(Node):
     - `most_smear`: how far motion may smear it across itself, in its own widths, its light staying the same; 0: as far as it
       goes. A drawing that must stay readable while it moves takes about 3.
     - `glow`: light round it in the picture, as `P.Glow` is round what is drawn in 2D: "own", each row's in the line's own colour, light and
-      opacity, or "stated", all of it in `glow_color`, which is said as the line's own is: encoded of a drawing, else linear, a light. None: it
-      has none. A line may glow and send nothing itself, `covers=False` with a black colour.
+      opacity; "alone", the same with nothing of the line itself; or "stated", all of it in `glow_color`, which is said as the line's own is:
+      encoded of a drawing, else linear, a light. None: it has none.
     - `casts_shadows`: refused by the build for now, as nothing draws it yet.
 
     A `Copies` may hold one, and copies the lines whole for each of its own rows. The build refuses, by LINES_INVALID, a column of

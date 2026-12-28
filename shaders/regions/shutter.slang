@@ -1088,14 +1088,14 @@ float4 inQuarters(float from, float to) {
     const float4 begins = float4(0.0, 0.25, 0.5, 0.75), has = max(min(to, begins + 0.25) - max(from, begins), 0.0);
     return has / max(has.x + has.y + has.z + has.w, 1e-20);
 }
-// A view's own layer at a place, `share` of it.
+// A view's own layer at a place, `share` of it; and last how much that hides.
 Parts layerThere(ViewRef r, float2 at, float share) {
     const int3 p = clamped(at);
     if (r.near1.Load(p).x <= 0.0) return { float4(0.0), float4(0.0) };
     float4 display = float4(0);
     if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(p);
     const Layer l = layerOf(r.glass.Load(p), display);
-    return { share * l.ow, share * float4(l.s, 0.0) };
+    return { share * l.ow, share * float4(l.s, 1.0 - l.through) };
 }
 void linesBegin() { if (lined()) linesBehind = linesBefore = float4(0.0), linesFront = { float4(0.0), float4(0.0) }; }
 // The pixel has got `light` for the time `lasts` about `t` from view `r`, with the layer that lies over its place `at` there, of which it shows `share`.
@@ -1105,7 +1105,7 @@ void linesPass(uint2 xy, float t, float lasts, float light, float share, ViewRef
     if (r.layered == 0u || over == Over.Nothing) return;
     if (linesGlassy < 0) linesGlassy = behindOf(linedAt(linedRef(), int2(xy - g.p->margin), float2(0.0, 1.0))) > 0.0 ? 1 : 0;
     if (linesGlassy == 0) return;
-    Parts one = { share * layer.ow, share * float4(layer.s, 0.0) };
+    Parts one = { share * layer.ow, share * float4(layer.s, 1.0 - layer.through) };
     if (over != Over.Found) one = layerThere(r, at, share);
     linesBefore += when * min(seenOf(one), light);
     gather(linesFront, one);
@@ -1169,10 +1169,10 @@ float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) {
     if (!here.any) return 1.0;
     const float behind = behindOf(here);
     if (all <= 0.0 && behind > 0.0 && g.views[0].layered != 0u) front = layerThere(g.views[0], float2(xy) + 0.5, m);  // nothing moves
-    here.front = { behind / m * front.ow, behind / m * front.s.xyz };
+    here.front = { behind / m * front.ow, behind / m * front.s.xyz, 1.0 - saturate(behind / m * front.s.w) };
     float4 cards, sent, before = float4(0.0);
-    if (here.lines && linesAmong(xy, here, cards, sent)) {
-        here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s };
+    if ((here.lines || here.glowAway != 0.0) && linesAmong(xy, here, cards, sent)) {
+        here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s, cards.w * here.front.through };
         before = min(float4(cards.xyz, 1.0 - cards.w), over);
     }
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
