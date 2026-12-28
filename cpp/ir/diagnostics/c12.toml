@@ -39,3 +39,13 @@ fix = "Read the field where it was meant to count, or take it out of Params and 
 severity = "warning"
 summary = "Frames asked for with an open shutter are drawn as a few separate pictures, one for each step of it, and not as things that move through it: what is thin or bright and fast shows as a row of copies of itself. The message names a frame, how many more, how many pictures each is of, and what in the frame asks for them. It counts the frames that this render drew: those kept from an earlier one, which told of its own, aren't among them."
 fix = "Change what the message names, where the video can do without it. Else have the camera or the thing go slower, or the thing be wider."
+
+[LIGHT_GRAIN_LEFT]
+severity = "warning"
+summary = "A picture with all of its light (--light all) still has more grain in some places than was asked for, or fewer samples: after as many as a picture of its size gets, or because the last of them met light that none before had. Such light is hard to find, as what a small bright thing throws through glass or off polished metal."
+fix = "Ask for more grain (--light-grain), or make the light easier to find: a larger lamp, a rougher metal, a lamp of the kinds that are drawn in place of a small surface that glows."
+
+[LIGHT_HELD]
+severity = "warning"
+summary = "In a picture with all of its light (--light all) a surface's own colour is above 1, so that it would send back more light than comes to it. It is drawn as the script says where it is seen, and what it sends on to other things is held at all the light that comes. The message names the surface."
+fix = "Give the surface a colour of at most 1 in each channel, and make it brighter by its lamps; or give it light of its own (emission) where it is meant to shine."
