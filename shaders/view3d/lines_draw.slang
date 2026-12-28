@@ -25,6 +25,10 @@ Piece vsLine(uint vid : SV_VertexID) {
     Piece o;
     Stand s;
     if (!pieceOf(h, g.step, g.shown, vid / 6u, o, s)) return o;
+    if ((o.flags & LINE_DARK) != 0u) {
+        o.at = kNotInIt;
+        return o;
+    }
     // The room that it can touch: along the piece at the middle, and as wide as it moves across.
     const float hw = max(max(o.z.z, o.z.w), 0.5) + 0.75;
     // No farther than the picture's own size beside it: a piece may be longer than any picture.

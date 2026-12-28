@@ -132,8 +132,8 @@ enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, Vie
 /// before a card that can only be read as a picture.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// What of it the node does not draw: nothing in 3D, too many things to tell apart, something in the air of a frame that moves with a
-/// card that can only be read as a picture (card_as_picture), or a picture that is too large, or is under 2D that changes while the shutter is open.
-enum class ShutterRefuses : std::uint8_t { Nothing, No3d, Many, Air, Large, LargeUnder2d };
+/// card that can only be read as a picture (card_as_picture) or with lines that glow, or a picture that is too large, or is under 2D that changes while the shutter is open.
+enum class ShutterRefuses : std::uint8_t { Nothing, No3d, Many, Air, AirGlow, Large, LargeUnder2d };
 ShutterRefuses shutter_refuses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// The steps of the two views, of a description with so many.
 std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);

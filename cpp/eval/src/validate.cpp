@@ -526,7 +526,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::Gusts: return kind != schema::NodeKind::Wind;
     case schema::PropertyId::Slack: return kind != schema::NodeKind::Pin;
     case schema::PropertyId::ScaleRange: return kind != schema::NodeKind::ColorScale;
-    case schema::PropertyId::MotionBlur: return kind != schema::NodeKind::Lines;
+    case schema::PropertyId::MotionBlur:
+    case schema::PropertyId::GlowColor:
+    case schema::PropertyId::GlowSize:
+    case schema::PropertyId::GlowStrength: return kind != schema::NodeKind::Lines;
     case schema::PropertyId::Age: return kind != schema::NodeKind::Density || n.kind_as_Density()->kind() != schema::DensityKind::Cloud;
     case schema::PropertyId::WorldChoice:
     case schema::PropertyId::PlaneTurn:
@@ -644,6 +647,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::MotionBlur) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): motion_blur", " is of lines in space alone yet; what else moves is blurred as filmed", "");
+      continue;
+    }
+    if (id == P::GlowColor || id == P::GlowSize || id == P::GlowStrength) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is of the glow of lines in space; what else glows has a picture or a light of its own that does", "");
       continue;
     }
     if (id == P::FieldOffset || id == P::FieldSoftness || id == P::FieldWeight) {

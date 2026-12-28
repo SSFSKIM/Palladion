@@ -52,7 +52,7 @@ struct Params {
   std::uint64_t air_words = 0, air_knots = 0;
   LinedRef lines;  // which `lines_at` says the address of
 };
-static_assert(sizeof(Params) == 376 && offsetof(Params, lines) == 248);
+static_assert(sizeof(Params) == 392 && offsetof(Params, lines) == 248);
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -83,7 +83,7 @@ Implementation implementation(bool two, bool aired) {
   i.id = aired ? "view3d.glow.aired" : "view3d.glow", i.group = "view3d.glow";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (aired) i.classes = {gpu::DeviceClass::VulkanCore};  // engine.air.over's
-  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm, kAirBeforeForm}, {kSheetPaperForm, kLightPlacesForm}, {kAirOverForm}}};
+  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm, kLinesDrawnGlowForm, kAirBeforeForm}, {kSheetPaperForm, kLightPlacesForm}, {kAirOverForm}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
   if (aired) i.exec.modules.push_back(loop::shaders::finish_light_aired());
@@ -157,7 +157,8 @@ Implementation implementation(bool two, bool aired) {
       read(Motion, ViewNear);
       p.uses.push_back({SlotRef::own(Away), gpu::Access::Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(Sums), gpu::Access::ReadWrite, gpu::kStageCompute});
-      for (U k = 0; k < n.inputs[Lined].size() * kLinePictures; ++k) p.uses.push_back({SlotRef::input(Lined, std::int32_t(k / kLinePictures), k % kLinePictures), gpu::Access::Read, gpu::kStageCompute});
+      for (U e = 0; e < n.inputs[Lined].size(); ++e)
+        for (U k = 0; k < line_pictures(n.inputs[Lined][e].form); ++k) p.uses.push_back({SlotRef::input(Lined, std::int32_t(e), k), gpu::Access::Read, gpu::kStageCompute});
       if (!n.inputs[Air].empty()) read(Air, AirWords), read(Air, AirKnots);
       if (cards) card_uses(p);
       f.passes.push_back(std::move(p));
@@ -269,7 +270,7 @@ Implementation implementation(bool two, bool aired) {
     }
     if (moves) p.sums = e->address(c.uses[use++][0]);
     if (pass == Light && moves && !n.inputs[Lined].empty()) {
-      p.lines = lined_ref(lined_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
+      p.lines = lined_ref(lined_of(*f.description), halos_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
     }
     if (pass == Light && moves && !n.inputs[Air].empty()) p.air_words = e->address(c.uses[use++][0]), p.air_knots = e->address(c.uses[use++][0]);
     if (cards && pass == Light) p.cards = by.address(card(1));

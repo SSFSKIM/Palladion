@@ -341,7 +341,7 @@ def test_a_glow_comes_changes_and_goes():
 
 
 def test_what_has_no_glow_yet_says_so():
-    with pytest.raises(NotImplementedError, match="P.Halo"):
+    with pytest.raises(NotImplementedError, match="drawn as a line along it"):
         P.Curve3D([(0, 0, 0), (1, 1, 1), (2, 0, 0)]).set_glow()
     with pytest.raises(NotImplementedError, match="2D"):
         P.Sphere().set_shadow()

@@ -293,6 +293,9 @@ class PropertyId(object):
     Slack = 98
     Heat = 99
     Outward = 100
+    GlowColor = 107
+    GlowSize = 108
+    GlowStrength = 109
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -679,6 +682,15 @@ class ColumnSource(object):
     Sampled = 1
     Formula = 2
     Made = 3
+
+
+# Light round a line, spread over the picture: what a glow is in 2D (two blurred pictures of the line, added to it), and as light, so
+# that glows add up, what stands before one hides it place by place, and it goes with its line in the shutter. It lights nothing.
+class LineGlow(object):
+    None_ = 0
+    Own = 1
+    Stated = 2
+    Alone = 3
 
 
 class LineWidth(object):
@@ -12038,8 +12050,15 @@ class Lines(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Lines
+    def Glow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def LinesStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(18)
 
 def LinesAddTable(builder, table):
     builder.PrependUint32Slot(0, table, 0)
@@ -12091,6 +12110,9 @@ def LinesAddEnd(builder, end):
 
 def LinesAddAlong(builder, along):
     builder.PrependUint32Slot(16, along, 4294967295)
+
+def LinesAddGlow(builder, glow):
+    builder.PrependUint8Slot(17, glow, 0)
 
 def LinesEnd(builder):
     return builder.EndObject()

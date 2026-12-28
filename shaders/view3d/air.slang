@@ -11,6 +11,7 @@
 #include "palladion/light_colour.slang"
 #include "air_meets.slang"
 #include "body.slang"
+#include "lines_halo.h.slang"
 struct AirHead {
     uint layers, covering;  // those that cover come first
     uint across, down;      // tiles in a row, and rows
@@ -25,6 +26,9 @@ struct AirHead {
     uint table;             // from here to its tiles' bits, in words
     uint bare;              // not 0: whoever draws the view leaves the air out, and says how near its things are (resolve_pixel.slang)
     float kr, focus;        // an open lens spreads a point at the distance s to a disc of kr (1 / s - focus) px; 0 of a closed one
+    uint glows;             // whether light lies round its lines: 1 of those that are light, 2 of those that are shown as they are; and that light's
+    uint halos;             // records (HaloAt) begin so many words of 8 bytes behind the bodies'
+    uint pad0, pad1;
 };
 struct AirLayer {
     float3 colour;  // light, but of an AIR_SHOWN one
@@ -66,7 +70,7 @@ struct AirRay<let open : bool> {
     }
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
-// Whether the frame's air has bodies: false leaves all that reads them out of a pipeline (view.cpp, in_air).
+// Whether the frame's air has bodies, or light round lines: false leaves all that reads them out of a pipeline (view.cpp, in_air).
 [SpecializationConstant] const bool kAirBodies = true;
 static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u, AIR_BODY = 5u;  // a cone and a shaft: light alone
 // Of a body the layer's numbers are others: `colour` the least distance, its range's step and where all of it ends, `gain` the
@@ -535,10 +539,17 @@ float2 airBehind<let open : bool>(AirHead* air, uint* bits, uint covering, uint 
     }
     return comes;
 }
+bool airGlows(AirHead* air) { return kAirBodies && air->glows != 0u; }
+// How much of itself nearer a surface is, whose raster's depth is z there, for each px to the right and down, by the slopes of that depth.
+float2 airLean(AirHead* air, float z, float2 slope) {
+    const float over = z - air->depth.x;
+    return abs(over) > 1e-20 ? (air->perspective != 0u ? 1.0 : -1.0) / over * slope : float2(0.0);
+}
 // The air at a place of the picture, in px, up to the distance s along the view. Each layer there asks, at two places of
 // what is seen of it, how much of what covers lies before it; together those that cover take exactly what all of them
-// take. Nothing is kept from one to the next, so any number may lie in a tile.
-AirSum airSumOf<let open : bool>(AirHead* air, AirLine from, float s) {
+// take. Nothing is kept from one to the next, so any number may lie in a tile. `glows`: with the light round the frame's lines, which has no place in space but
+// its lines': of that what ends there leaves as much as it stands behind them, where its plane, which leans so (haloLean, airLean), is beside them.
+AirSum airSumOf<let open : bool>(AirHead* air, AirLine from, float s, bool glows = false, float4 lean = float4(0.0)) {
     AirSum o;
     const uint layers = air->layers, covering = air->covering, words = airWords(air);
     AirLayer* layer = (AirLayer*)(air + 1);
@@ -641,13 +652,40 @@ AirSum airSumOf<let open : bool>(AirHead* air, AirLine from, float s) {
             } else if (shown) o.hides *= 1.0 - saturate(seen * sent);
             else o.adds += seen * sent, addsOpen += seen * open * lightLuminance(sent);
         }
+    if (airGlows(air) && glows)
+        [loop] for (uint which = 0u, k = 0u; which < 2u; ++which) {
+            if ((air->glows >> which & 1u) == 0u) continue;
+            const HaloAt halo = ((HaloAt*)((uint64_t*)viewBodies(air) + air->halos))[k++];
+            const float3 light = max(haloLight(halo, from.place), 0.0);
+            if (max(max(light.r, light.g), light.b) < 1e-5) continue;
+            const float4 where = haloWhere(halo, from.place);
+            float seen = haloSeen(where, s > 0.0 ? 1.0 / s : 0.0, lean), open = 1.0;
+            const float away = min(s, 1.0 / max(where.x, 1e-20));
+            [loop] for (uint w = 0u; w < coverWords; ++w)
+                [loop] for (uint others = airOthers(bits, covering, w, ~0u); others != 0u; others &= others - 1u) {
+                    const uint j = 32u * w + firstbitlow(others);
+                    const AirLayer other = layer[j];
+                    float left = 1.0;
+                    if ((other.kind & AIR_KIND) == AIR_BODY) left = 1.0 - bodySeenFrom(air, other, row[j], line, false).before(away).a;
+                    else {
+                        AirRun c;
+                        if (!airRun(other, row[j], line, s, c)) continue;
+                        const float2 sum = c.run(float2(0.0, away));
+                        left = exp(-max(sum.y - sum.x, 0.0));
+                    }
+                    seen *= left;
+                    if ((other.kind & AIR_SHOWN) != 0u) open *= left;
+                }
+            if (which == 1u) o.hides *= 1.0 - saturate(seen * light);
+            else o.adds += seen * light, addsOpen += seen * open * lightLuminance(light);
+        }
     const float through = exp(-all), right = all > 1e-4 ? (1.0 - through) / max(sum, 1e-20) : 1.0;  // a body may shine and cover nothing
     o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
     o.open = saturate((right * mistOpen + addsOpen) / max(lightLuminance(o.light + o.adds), 1e-20));
     return o;
 }
 // From the eye, and through an open lens: a kernel that only has the first holds nothing of the second.
-AirSum airSum(AirHead* air, float2 place, float s) { return airSumOf<false>(air, { place, float2(0) }, s); }
+AirSum airSum(AirHead* air, float2 place, float s, bool glows = false, float4 lean = float4(0.0)) { return airSumOf<false>(air, { place, float2(0) }, s, glows, lean); }
 AirSum airSum(AirHead* air, AirLine line, float s) { return airSumOf<true>(air, line, s); }
 // What a lit surface there is seen through.
 Air airOver(AirSum a) {
@@ -705,14 +743,14 @@ AirMeets airMeetsOver(AirHead* air, AirSum a, float3 light, bool lit) {
 // before the farther of them is a little more. `line`, above 0: how far off a line is that lies over the pixel; the answer for it comes
 // first, as sample 4's. What the air is asked is long, and a compiler writes it out at each place that asks: a kernel has few.
 interface AirSamples { [mutating] void seen(uint those, AirSum a); }
-void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S samples, float line = 0.0) {
+void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S samples, float line = 0.0, float4 lean = float4(0.0)) {
     bool4 todo = true;
     bool lined = line > 0.0;
     [loop] for (uint turn = 0; turn < 5 && any(todo); ++turn) {  // each has one at least; no more, should a distance be no number
         const float first = todo.x ? s.x : todo.y ? s.y : todo.z ? s.z : s.w;
         const bool4 those = todo && abs(s - first) <= 0.02 * abs(first) && !lined;
         const float4 one = select(those, float4(1), float4(0));
-        samples.seen(lined ? 16u : uint(those.x) | uint(those.y) << 1 | uint(those.z) << 2 | uint(those.w) << 3, airSum(air, place, lined ? line : dot(s, one) / dot(one, float4(1))));
+        samples.seen(lined ? 16u : uint(those.x) | uint(those.y) << 1 | uint(those.z) << 2 | uint(those.w) << 3, airSum(air, place, lined ? line : dot(s, one) / dot(one, float4(1)), !lined, lean));
         todo = todo && !those, lined = false;
     }
 }

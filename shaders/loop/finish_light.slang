@@ -449,7 +449,7 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                 const float open = max(through(int3(on, 0)), 0.0);
                 own = before + open * max(own - before, float3(0.0)), bare = bareBefore + open * max(bare - bareBefore, float3(0.0));
             }
-            if (lines.any && most(own) > level) {  // and the lines what lies behind them
+            if (lines.lines && most(own) > level) {  // and the lines what lies behind them
                 float3 bareBefore;
                 const float3 before = min(cardsBefore(gLight.cards, uint2(xy), t, float2(xy), 1.0 / awayOf(lines), lit, bareBefore).xyz, own);
                 float open = 1.0;
@@ -478,9 +478,9 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                 const float4 lit = gLight.glassLight.Load(int3(on, 0));
                 float3 shown = float3(0.0);
                 if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(int3(on, 0)).xyz;
-                lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
+                lines.front = { behind * float4(shown, lit.w), behind * lit.xyz, 1.0 - behind * (1.0 - through(int3(on, 0))) };
             }
-            if (lines.any && cards) {
+            if (lines.lines && cards) {
                 float3 ofLight, ofAll;
                 const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines), ofLight, ofAll).w;
                 [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;

@@ -222,7 +222,7 @@ class Copies(Owner):
     So may the thing bend by the row, each copy its own way, and in time:
     `Copies(lambda r: blade.copy().bent_by(lambda x, y, z: (x + r.lean*z*z, y, z)), field)`. Copies whose rows say the same in
     the columns that the bending reads are worked out once together.
-    A point of light can be copied by hundreds, a sky of stars, sparks, on a drawing too:
+    A point of light can be copied by hundreds, a sky of stars, on a drawing too:
     `Copies(lambda r: P.PointSource(strength=r.light, color=r.tint), stars)`.
 
     Copies of solids can themselves be copied. For a wood, make one tree:

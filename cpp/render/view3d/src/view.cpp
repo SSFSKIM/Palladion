@@ -36,6 +36,7 @@
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
+#include "palladion/render/view3d/lines_halo.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
@@ -787,7 +788,8 @@ std::vector<U> surface_uses(const RecordContext& c, U first, U port = kSurfacePo
 
 std::string_view kind_id(const NodeShape& view) { return view.kind; }
 std::string_view kind_id(const Node& view) { return view.kind->id; }
-// The last two ports of the kinds that have them: the pictures of cards, and then what a kernel has walked through (bodies.h).
+// The last two ports of the kinds that have them: the pictures of cards, and then what a kernel has walked through (bodies.h), behind which is the light round
+// the lines that glow (lines_halo.h).
 // Past every port for the other kinds.
 template <typename View>  // a NodeShape or a Node
 U picture_port(const View& view) {
@@ -817,7 +819,8 @@ edge_step::Own edges_own(bool lists, bool lit, bool pictures, bool lines) {
 void use_bodies(PassTemplate& pass, const NodeShape& view, U stage) {
   if (const auto port = bodies_port(view))
     for (U e = 0; e < view.inputs[*port].size(); ++e)
-      for (const U component : {BodiesWhole, BodiesPlaces}) pass.uses.push_back({SlotRef::input(*port, std::int32_t(e), component), Read, stage});
+      for (const U component : view.inputs[*port][e].form == kLineHaloForm ? std::array<U, 2>{HaloLight, HaloWhere} : std::array<U, 2>{BodiesWhole, BodiesPlaces})
+        pass.uses.push_back({SlotRef::input(*port, std::int32_t(e), component), Read, stage});
 }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool shaded, bool lit, bool airy, bool edges) {
@@ -1184,8 +1187,8 @@ void put_whole(const FrameData& f, U step, U light, U width, std::span<std::byte
   std::memcpy(uniforms.data() + offsetof(StepUniforms, whole), &at, sizeof at);
 }
 // The table that leads to them: the meshes, the surfaces given as a formula, the runs, one more of the copies' places, and the
-// bodies' products, an address and a handle each; in words of 8 bytes, before the pictures'.
-Bytes body_words(const FrameData& f) { return 2 * Bytes(body_count(*f.source->scene3)); }
+// bodies' products, an address and a handle each, with a record of each light round lines; in words of 8 bytes, before the pictures'.
+Bytes body_words(const FrameData& f) { return 2 * Bytes(body_count(*f.source->scene3)) + sizeof(abi::HaloAt) / sizeof(Bytes) * Bytes(std::popcount(halos_of(*f.source))); }
 Bytes table_words(const FrameData& f) {
   return body_words(f) + (f.set->meshes.size() + f.view3d.list->surfaces.size()) * (sizeof(abi::Mesh) / sizeof(Bytes)) + (f.view3d.runs.size() + !f.view3d.list->copied.empty()) * (sizeof(abi::Run) / sizeof(Bytes));
 }
@@ -1390,8 +1393,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
   const Bytes air = air_of(f, c.width, c.height);
   const auto bodies = bodies_port(*c.nodes.front());
-  // A view that holds the light as it leaves things asks nothing of the air.
-  if ((bodies ? c.nodes.front()->inputs[*bodies].size() : 0) != (keeps_near(*c.nodes.front(), *f.source) ? 0 : body_count(*f.source->scene3))) {
+  // A view that holds the light as it leaves things asks nothing of the air, and has no lines.
+  if ((bodies ? c.nodes.front()->inputs[*bodies].size() : 0) != (keeps_near(*c.nodes.front(), *f.source) ? 0 : body_count(*f.source->scene3)) + (draws_lines(*c.nodes.front()) ? std::popcount(halos_of(*f.source)) : 0)) {
     s.error = "clouds are not drawn yet by what draws this view";
     return s;
   }
@@ -1636,6 +1639,19 @@ std::optional<abi::Shaded> put_table(RecordContext& c, const gpu::PassEncoder& e
     const auto use = [&](U element, U component) { return U(std::ranges::find(c.tmpl.uses, SlotRef::input(*port, std::int32_t(element), component), &UseTemplate::slot) - c.tmpl.uses.begin()); };
     for (U k = 0; k < body_count(*f.source->scene3); ++k)
       if (const U whole = use(k, BodiesWhole); whole < c.uses.size()) put(e.address(c.uses[use(k, BodiesPlaces)][0])), put(e.handle(c.uses[whole][0]));
+    U k = body_count(*f.source->scene3);
+    for (const bool shown : {false, true}) {
+      if (!(halos_of(*f.source) >> U(shown) & 1)) continue;
+      if (const U light = use(k, HaloLight); light < c.uses.size()) {
+        const auto& lines = regions::FrameContext::from(c.frame).producers.lines->head;
+        const U width = U(lines.size[0]), height = U(lines.size[1]);
+        const auto shape = halo_shape(*f.source, width, height, shown);
+        auto halo = halo_at(shape.value(), (c.width - width) / 2);
+        halo.light = e.handle(c.uses[light][0]), halo.where = e.handle(c.uses[use(k, HaloWhere)][0]), halo.between = c.device.samplerHandle({});
+        put(halo);
+      }
+      ++k;
+    }
   }
   return view;
 }
@@ -1749,7 +1765,7 @@ struct InAir {
 InAir in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) {
   if (!asks_air(*f.source)) return {U(pipelines.size()), 0};
   const U part = U((pipelines.size() - kLinePipelines) / 3);
-  return {part, body_count(*f.source->scene3) ? 2 * part : part};
+  return {part, body_count(*f.source->scene3) || halos_of(*f.source) ? 2 * part : part};
 }
 // engine.lit3d's resolves once more, before the last: whole, by tiles, for each of LitFor's frames past the first; and then what
 // does the pixels that they leave, for a frame without light from all round and for one with it. With a package's materials suns
@@ -2746,12 +2762,12 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   ensure_surface_forms(r);
   i.forms = {graph::kStoredView, graph::kIds, {surface_forms()}};
-  coverage2d::ensure_layer_form(r), ensure_bodies_form(r);
+  coverage2d::ensure_layer_form(r), ensure_bodies_form(r), ensure_halo_form(r);
   if (lit)
     i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm, kSentGridForm}, {kMirrorForm},
                                                  {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
-  i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm});
+  i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm, kLineHaloForm});
   if (lit) i.forms.inputs.push_back({kLightPlacesForm, kPlacedLightForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
