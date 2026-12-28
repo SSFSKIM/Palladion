@@ -65,6 +65,9 @@ The axes take new ranges and steps, and a third point gets its mark, its colour,
 | `wait(2.3)`, or a list of clock times | `.at(voice.cue("the area"))`, `.at(walk.end)`, `.until(...)` | the times |
 | `always_redraw`, most updaters | `x.value` where the number would stand; `label.always.next_to(dot, P.UP)` | all that depends on `x` |
 | `label.next_to(dot)` or `next_to(curve)`, nudged until clear | `P.CurveLabels`, `P.LabelColumn` | labels apart and off the curves |
+| a person, an animal, a plant built of spheres or from numpy | `P.Figure("nurse")`, `P.Model("fern")`, by a name that `python3 -m palladion.library` lists | a body that acts, a leaf that looks grown |
+
+**Someone or something in the picture that grew, or was sculpted or sewn?** Before you build it, look at what is ready: `tools/env python3 -m palladion.library` lists it by name and writes one picture of all of it, whose path it prints. What isn't there yet is [made from words](#people-creatures-and-things-by-what-they-are).
 
 `next_to` is right for a short label on the thing it names. For anything with a sentence in it, or that must miss something else, it is not: it goes wherever its neighbour is, over the edge too.
 
@@ -1370,7 +1373,7 @@ scene.play(P.Act(girl, {
 P.run(scene)
 ```
 
-- **Which there are:** a figure is a folder of files, in `~/.local/share/palladion/figures` or where `PALLADION_FIGURES` says; a name that isn't there is answered with those that are, and [a model of your own](#a-figure-of-your-own) becomes one with a command. `print(girl.words())` says all that poses may say of this one: its expressions, the shapes of eyes, brows and mouth, the places its hands go to. `girl.sheet(path="words.png")` draws each of them as a small picture of its face. Cast those together that are drawn in one manner: a face with painted eyes beside a modelled one looks like two films.
+- **Which there are:** those that `python3 -m palladion.library` lists, [ready ones](#ready-ones-by-name) that are fetched as you name them. One [of your own](#a-figure-of-your-own), a folder in `~/.local/share/palladion/figures` or where `PALLADION_FIGURES` says, goes before a ready one of the same name; `"rain"` above is such a one. Somebody new is [made from words](#people-creatures-and-things-by-what-they-are). `print(girl.words())` says all that poses may say of this one: its expressions, the shapes of eyes, brows and mouth, the places its hands go to. `girl.sheet(path="words.png")` draws each of them as a small picture of its face. Cast those together that are drawn in one manner: a face with painted eyes beside a modelled one looks like two films.
 - **See its words before you choose one.** `girl.sheet(path="words.png")` draws the face in every word it knows, `girl.sheet({"shy": {"face": "shy"}, "a wave": {...}}, path="mine.png", of="body")` your own poses, in a second. Choose from the page and not by the name: what a large mouth does well is nothing on a small one, and a face that stands three metres off acts by lids, brows, the head's angle and the hands.
 - **Look at the acting before you draw the film.** `girl.act(POSES).strip(3, 5, .125, path="strip.png")` draws moment after moment with what moves under each, in seconds and without the scene; `of="body"`, `of="right hand"` or `of="mouth"` says what of it. An act is good or bad by its timing, and only a run of moments shows that. `strip` knows one figure and nothing of the scene: two who play together are looked at with the `--strip` of the script. `girl.act(POSES).where("head", 15)` is where a part of it is at a second: a head goes far with every reach, and a thing that a hand brings to it is best placed from there. Then draw a few frames of the scene for light and composition, `python3 scene.py --at 2.5`, a run of its frames, `--strip 60-90`, or all of it, `--storyboard --every .25`, by which two who play together are judged best. A strip has twelve pictures: what lasts for a frame alone is seen in a run of twelve frames or fewer.
 - **A pose's moment is when it is there.** Until it has to set out a thing stands still: eyes take .16 s, brows .3, a mouth .4, a head .6 at most, a hand .3 to .9 by how far it goes, one after the other. That is what makes it look alive, so say a slow change as a pair, `(3.6, 5.0): {...}`, when it begins and when it is there. `within={"head": 1}` and `overlap={"mouth": .3}` change it for a whole act, of a part or of one control or word, `within={"jawOpen": .15}`. A pose names only what it changes: what it doesn't name stays. The parts of a pose are not there all at once: eyes and hands on the moment, brows a tenth later, a mouth .17 and a head that follows a look up to half a second. An act lasts until the last of them is there, so what comes after it in time is best a pose of the same act, or is counted from `act.run_time`. Say no `run_time` on an act: that stretches every moment of it. `scene.wait(1)` or another animation beside it holds the end.
@@ -1633,7 +1636,20 @@ scene.play(P.Act(hedda, {.2: {"chest": .2}, .75: "sit", 1.1: hedda.pose("sit", {
 
 ## People, creatures and things by what they are
 
-You have no model of a kettle, a heron, a nurse? Say what it is and how large. A grey stand-in of that size is there at once, to place, light, film and have act; what is made when you ask for it takes its place:
+### Ready ones by name
+
+```sh
+tools/env python3 -m palladion.library             # all there are, and one picture of them; "old man" or plant lists those alone
+tools/env python3 -m palladion.library nurse       # her page: from all round, near and acting
+```
+
+It prints for each what you write: `P.Figure("nurse")` for one that acts ([a solid figure that acts](#a-solid-figure-that-acts)), `P.Model("fern")` for one that stands. Open the pictures whose paths it prints before you choose; a name says little. Nothing has to be set up: the files are fetched the first time a script names one, and need no network after that. A name means the same files for good, so a film you finished stays as it is; a better nurse is `nurse-2`. A file or a figure's folder of your own that has the name goes before it.
+
+Some licences ask that the end titles name somebody. `P.Text(P.library.credits(__file__), font_size=24)` has the lines for all that the script names, and is empty where nobody has to be; the scripts of a longer film go in together, `credits("ward.py", "garden.py")`.
+
+### New ones by words
+
+None of them is it, a kettle, a heron, a nurse of your own? Say what it is and how large. A grey stand-in of that size is there at once, to place, light, film and have act; what is made when you ask for it takes its place:
 
 ```python
 import palladion as P
@@ -1646,7 +1662,7 @@ scene.play(pot.animate.rotate(.5, axis=P.RIGHT))
 P.run(scene)
 ```
 
-- **Which way for what.** What is turned, sawn or bolted, a table, a telescope, you write as solids, in a function that every scene can import: exact, light, yours to take apart. What is grown, worn or sculpted, a face, a rabbit, a loaf, a coat, you ask for by words. A GLB file of yours is `P.Model("jug.glb")`, or `mesh="jug.glb"` in a `thing`, if it is to be mended, sized and shared. Furniture, tools and stones lie finished in a library, free: `scene.thing("chair", library="polyhaven/ArmChair_01", height=1.06)`, by the name in its page's address at polyhaven.com.
+- **Which way for what.** What is ready you take [by its name](#ready-ones-by-name). What is turned, sawn or bolted, a table, a telescope, you write as solids, in a function that every scene can import: exact, light, yours to take apart. What is grown, worn or sculpted, a face, a rabbit, a loaf, a coat, you ask for by words. A GLB file of yours is `P.Model("jug.glb")`, or `mesh="jug.glb"` in a `thing`, if it is to be mended, sized and shared. Furniture, tools and stones lie finished in a library, free: `scene.thing("chair", library="polyhaven/ArmChair_01", height=1.06)`, by the name in its page's address at polyhaven.com.
 - `scene.thing(...)` goes where a file goes: `P.Model(kettle)`, as often as you like. `scene.person("nurse", "a night nurse of fifty with tired, kind eyes, grey bun, blue scrubs", height=1.68)` and `scene.creature("heron", "a grey heron", body="bird", height=.95)` act: `P.Figure(nurse)` ([a solid figure that acts](#a-solid-figure-that-acts)), a creature by its head, its body and its own words, with no face that acts. `body=` is its build, which the stand-in shows: `"bird"` has a long neck and long legs, `"songbird"`, an owl or a bat too, short ones; `"four-legged"`, `"upright"`, `"fish"`, `"snake"`. Describe who it is and what it wears; pose, place and light are the scene's. `style=` names a technique, `"Stop-motion puppet film."`, and no material: moss in it grows on everyone.
 - **A person has a face that acts from near**: lips that shape each sound, a mouth with teeth, eyes that turn and shut, fingers that close; real or drawn (`style="..."`), old, stout, bearded, in glasses, a hat or a hood. A mask, a visor or a helmet over the face is refused while it costs next to nothing: whoever has no face to speak with is `scene.creature(..., body="upright")`. Hair is one solid form that moves with the head, and the back of a person, which no picture shows, is a guess: keep long loose hair and close shots from behind for somebody modelled by hand.
 - **What opens its wings or flies** says `wings=2`, a bird as well as a bat or a dragon: `scene.creature("bat", "a fruit bat with russet fur", body="songbird", wings=2, height=.25)`, `body="four-legged", wings=2` for a dragon. `height` is that of the body, and the width is from tip to tip. It stands with its wings shut, and has them in its words, the stand-in too:
@@ -2019,6 +2035,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `floor.set_light(sun, form=P.Ground(-2.4, horizon=1), casts=man)`: [above](#light-and-shadow-on-the-ground); without light `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
 | let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
+| have a person, an animal, a plant or a thing that is ready | `P.Figure("nurse")`, `P.Model("fern")`, by the names that `python3 -m palladion.library` lists: [above](#ready-ones-by-name) |
 | let a solid figure act: look, feel, take things and put them down | `girl = P.Figure("rain")`, `P.Act(girl, {1: {"gaze": cup, "face": "happy"}})`: [above](#a-solid-figure-that-acts) |
 | draw a leaf, a cloud, a face: any curved shape | `P.SVGPath("M 0 -1 C -.9 -.3 -.6 .7 0 1.2 C .6 .7 .9 -.3 0 -1 Z", fill_color="#5a9e4b")`: SVG's path data, in units of the scene, y upwards; it bends, morphs and is lit as any shape |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
@@ -2028,7 +2045,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
 | play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
 | magnify a part, show a second camera's picture, compare two moments, look inside a thing | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`, `P.View(P.Stage(...))`: [above](#a-picture-in-the-picture) |
-| have a person, an animal or a thing that I have no model of | `kettle = scene.thing("kettle", "an old enamel kettle", height=.22)`, `P.Model(kettle)`; `P.Figure(scene.person("nurse", "a night nurse ...", height=1.68))`: [by what they are](#people-creatures-and-things-by-what-they-are) |
+| have a person, an animal or a thing that is not among the ready ones | `kettle = scene.thing("kettle", "an old enamel kettle", height=.22)`, `P.Model(kettle)`; `P.Figure(scene.person("nurse", "a night nurse ...", height=1.68))`: [by what they are](#people-creatures-and-things-by-what-they-are) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |

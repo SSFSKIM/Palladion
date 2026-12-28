@@ -138,26 +138,30 @@ class Record:
 
 
 class FigureFile(Record):
-    def __init__(self, folder):
-        self.folder = Path(folder)
+    def __init__(self, folder, held: dict[str, Path] | None = None):
+        """`held`: its files by what follows its name, `rig.json`, where they lie in no folder of its own: in the store, each called by its digest."""
+        self.folder, self.held = Path(folder), held
         name = self.name = self.folder.name
-        self.rig = Rig(json.load(open(self.folder / f"{name}.rig.json")))
-        self.skins = Skins(dict(np.load(self.folder / f"{name}.skin.npz", allow_pickle=False)), self.rig)
-        beside, ours = self.folder / f"{name}.card.toml", Path(__file__).parent / "cards" / f"{name}.card.toml"
+        at = lambda what: self.folder / f"{name}.{what}" if held is None else held.get(what, self.folder / f"{name}.{what}")  # noqa: E731
+        self.rig = Rig(json.loads(at("rig.json").read_text()))
+        self.skins = Skins(dict(np.load(at("skin.npz"), allow_pickle=False)), self.rig)
+        beside, ours = at("card.toml"), Path(__file__).parent / "cards" / f"{name}.card.toml"
         self.card = beside if beside.exists() else ours
         self.says = tomllib.loads(self.card.read_text())
-        look = self.folder / f"{name}.look.npz"
+        look = at("look.npz")
         self.pictures = dict(np.load(look)) if look.exists() else {}
         self.looks = json.loads(str(self.pictures.pop("meta"))) if self.pictures else {}
 
     @functools.cached_property
     def key(self):
         """What the files are, without reading them whole."""
+        if self.held is not None:
+            return tuple((what, p.name) for what, p in sorted(self.held.items()))
         return tuple((f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in sorted({*self.folder.iterdir(), self.card}) if f.is_file())
 
 
 def opened(name):
-    """A figure by name, a folder or one of `PALLADION_FIGURES`; or an asset, a person or a creature that was asked for by words."""
+    """A figure by name: a folder, one of `PALLADION_FIGURES`, or a ready one of the library; or an asset, a person or a creature that was asked for by words."""
     if hasattr(name, "asset_id"):
         from palladion.assets.figures import folder
 
@@ -167,10 +171,15 @@ def opened(name):
 
 @functools.lru_cache(4)
 def _opened(name):
+    from palladion import library
+
     among = [Path(d).expanduser() for d in os.environ.get("PALLADION_FIGURES", "~/.local/share/palladion/figures").split(os.pathsep)]
     for p in (Path(name).expanduser(), *(d / name for d in among)):
         if (p / f"{p.name}.rig.json").exists():
             return FigureFile(p)
+    if (ready := library.figure(str(name))) is not None:
+        return ready
     there = sorted({f.parent.name for d in among for f in d.glob("*/*.rig.json")})
-    raise FileNotFoundError(f"no figure is called {name!r}: it is a folder with a {Path(name).name}.rig.json in it, or the name of one in {', '.join(map(str, among))} (PALLADION_FIGURES), "
+    said = library.instead(name, acts=True) + " " if isinstance(name, str) and library.NAME.fullmatch(name) else ""
+    raise FileNotFoundError(f"no figure is called {name!r}. {said}One of your own is a folder with a {Path(name).name}.rig.json in it, or the name of one in {', '.join(map(str, among))} (PALLADION_FIGURES), "
                             f"where {', '.join(there) + ' are' if there else 'none is'}")
