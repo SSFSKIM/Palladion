@@ -133,6 +133,9 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
   const auto& steps = out->drawn()->overlay;
   for (uint32_t k = 0; k < steps.size(); ++k) {
     if (!steps[k] || out->slot(steps[k]->hash)) continue;
+    // A step's kernels would read the plane's numbers as a net's, whose counts and addresses they are not.
+    if (std::ranges::any_of(steps[k]->draws, [](const scene::Draw2* d) { return d->rest && d->rest->plane; }))
+      throw std::invalid_argument("coverage2d: a drawing laid out for a plane (plane_drawing) in a flat step; it is drawn as a card (plane_card)");
     auto s = std::make_unique<Slot>();
     s->hash = steps[k]->hash;
     s->data.step = s->front.step = k;

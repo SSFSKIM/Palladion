@@ -350,6 +350,43 @@ TEST_F(PlanesGpu, APictureBentOnAWallIsTheDrawingBentByHand) {
   }
 }
 
+/// A picture that is blurred along one of its own axes alone, or more along one, on a wall that is turned: as the same drawing with its axes
+/// changed over, blurred along the other. Its two passes go along x and then along y, whichever is the wider.
+TEST_F(PlanesGpu, ABlurAlongOneAxisGoesAlongThatAxisOnAWall) {
+  if (ExactPictures::drawing()) return;  // it has none
+  for (const auto& [along, across] : {std::pair{.4, 0.}, {.03, 0.}, {.5, .04}})
+    for (const bool tinted : {false, true}) {
+      const auto shown = [&](bool over) {
+        const std::string name = "blurred " + std::to_string(along) + " by " + std::to_string(across) + (tinted ? ", tinted" : "") + (over ? ", its axes changed over" : "");
+        const Filmed film({name.c_str(), [&](Town& t) {
+                             t.box(t.layer(30), 0, 0, 30, 14, kStone);
+                             const auto wall = t.plane(12, {0, 0}, turned(1, .9)), in = t.s.group();
+                             t.s.base(in, P::Translation, kit::constant({900, 0, 0}));  // the drawing itself is out of sight
+                             for (int k = -3; k < 4; ++k) {
+                               const double x = 1.1 * k, y = .3 * k, wide = .5, high = 2;
+                               const Rgb c = tinted ? kInk : k % 2 ? kRed : kGreen;
+                               over ? t.box(in, y, -x, high, wide, c) : t.box(in, x, y, wide, high, c);
+                             }
+                             const auto shows = t.s.whole_picture(wall, 0);
+                             if (tinted) t.s.base(shows, P::FillColor, kit::constant({kBlue[0], kBlue[1], kBlue[2]}));
+                             const std::array<double, 2> sigma = over ? std::array{across, along} : std::array{along, across};
+                             t.s.paint_with(shows, true, t.s.soft_picture(in, sigma, tinted), S::PaintUnit::User,
+                                            over ? std::array<double, 6>{0, 1, -1, 0, 0, 0} : std::array<double, 6>{1, 0, 0, 1, 0, 0});
+                           }});
+        const Frame d = film.described();
+        if (!d) throw std::runtime_error("nothing described");
+        stage->resources = film.resources();
+        const Picture got = stage->draw(d, kWide, kHigh);
+        keep(name, got);
+        return got;
+      };
+      const Off o = apart(shown(false), shown(true));
+      std::printf("blurred %.2f by %.2f%s: mean %.3f  99.9%% %.2f  most %.1f  contrast %.3f\n", along, across, tinted ? ", tinted" : "", o.mean, o.high, o.most, o.contrast);
+      EXPECT_LE(o.mean, .2);
+      EXPECT_LE(o.high, 4);
+    }
+}
+
 /// What a plane covers says neither how much light it has nor what still passes it: many over one another, light where nothing
 /// covers, and a lamp's own light through the ground that it stands on.
 TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {
