@@ -83,7 +83,8 @@
 # C5: what surfaces send on is asked at every instant of the shutter, also where one scene serves them all, and of the first alone where
 # nothing of the scene varies among them: frame_light.h's LightSteps::within decides it, for this and for writer.cpp.
 # D2 read: vertex colours have no snapshot. The writer still draws them; only the description's oracle can check them.
-frame_snapshot.cpp	450b635e24f395d281e1dadc85596a73
+# C7: the frame's origin is counted_from with the camera's projection and whether several cameras see the scene; writer.cpp the same twice.
+frame_snapshot.cpp	b6df2834a35381f08da60d77e1d1ae65
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
