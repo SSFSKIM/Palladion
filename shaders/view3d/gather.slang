@@ -224,12 +224,14 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const int2 q = low - 1 + int2(kTurn[i % 16] % 4, kTurn[i % 16] / 4);
                 if (any(q < 0) || any(q >= int2(places()))) continue;
                 uint pixel;
-                const Arrived a = of.one(uint2(q), pixel);
+                Arrived a = of.one(uint2(q), pixel);
                 if (pixel == 0u) continue;
                 const int2 there = pixelIn(uint2(q), pixel);
                 const Surface other = surfaceAt(surfaces(), there, 0u);
                 const float2 part = saturate(1.0 - abs(middle - float2(q)));
-                const float by = max(part.x * part.y, 1e-3) * standsFor(a, surfacePoint(camera(), there, other) - here, f.normal, other.normal, i < 16 ? kArrivedApart : kNearly);
+                float3 apart = surfacePoint(camera(), there, other) - here;
+                if (i >= 16) a.close *= kAlong, apart += f.normal * (dot(apart, f.normal) * kStepsOut);  // as far as the join shares
+                const float by = max(part.x * part.y, 1e-3) * standsFor(a, apart, f.normal, other.normal, i < 16 ? kArrivedApart : kNearly);
                 if (by <= 0.0) continue;
                 sum += by, matte += by * matteAt(a, other.normal, s.normal), gloss += by * glossAt(a, other.normal, float4(lobe.way, lobe.sharp));
             }
