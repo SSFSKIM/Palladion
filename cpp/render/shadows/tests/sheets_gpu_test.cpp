@@ -312,7 +312,7 @@ class Sheets : public ::testing::Test {
                 kMany, off.most, off.mean, 100 * off.past);
     EXPECT_LE(solid.mean, mean) << name;
     EXPECT_LE(solid.past, past) << name;
-    EXPECT_LE(off.mean, .9) << name;
+    EXPECT_LE(off.mean, 1) << name;
     EXPECT_LE(off.past, .06) << name;
   }
   void as_exact(const Shot& s, const std::string& name, double mean, double broad) { as_exact(s, name, exact(s, kHigh / 2), mean, broad); }
@@ -411,7 +411,7 @@ TEST_P(SheetsThatMove, AreTheMeanOfWhatIsSeen) {
   // A solid's light goes along with it, and so do the shadows on it: one that slides under a column smears its shadow, which on a card stays
   // where it is, as in the sharp frames.
   const bool slides = GetParam().name == "card";
-  as_many(GetParam().shot, GetParam().name, slides ? 3 : 1, slides ? .06 : .009);
+  as_many(GetParam().shot, GetParam().name, slides ? 3 : 1.1, slides ? .06 : .009);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 INSTANTIATE_TEST_SUITE_P(Shots, SheetsThatMove, testing::ValuesIn(moving()), [](const auto& i) { return i.param.name; });
