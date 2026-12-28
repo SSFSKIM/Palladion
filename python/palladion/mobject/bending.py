@@ -447,6 +447,8 @@ class _Placing:
                 acts = tuple(sorted({*acts, *own}))
             if isinstance(n, Copies) and n.lies_on:  # which go by what they lie on
                 lying.append(n)
+                # The rows ride the host, but what stands at a row may itself be bent in the copy's space.
+                stack.extend((c, ()) for c in n.children)
                 continue
             if not acts:
                 stack.extend((c, ()) for c in n.children)

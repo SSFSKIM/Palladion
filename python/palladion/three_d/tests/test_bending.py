@@ -251,6 +251,18 @@ def test_what_is_copied_may_be_a_bent_group(monkeypatch) -> None:
     assert sum(bool(getattr(m, "bend", ())) for m in bending._below(n)) == 2
 
 
+def test_what_lies_on_a_thing_keeps_its_own_bend(monkeypatch):
+    scene = P.Scene()
+    host = P.Box(3, 3, .1).bent_by(wave)
+    rows = P.Rows.on(host, 2, lean=[.25, .5])
+    blade = P.Mesh([(0, 0, 0), (.2, .1, .4), (.1, 0, 0)], [(0, 1, 2)])
+    scene.add(host, P.Copies(lambda r: blade.bent_by(lambda x, y, z: (x + r.lean * z, y, z)), rows))
+    shape = surface(written(scene, monkeypatch), "Mesh")
+    for k in range(2):
+        now = At(.3, (.2, .1, .4), k)
+        assert [now.at_start(e) for e in shape.bend] == pytest.approx((.3 + .1 * k, .1, .4))
+
+
 def _copied(monkeypatch, at, faces, many: int) -> int:
     """How many triangles a mesh is cut into that is copied for so many rows and bends by them."""
     scene = P.Scene()
