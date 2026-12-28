@@ -1,9 +1,11 @@
-# What the library takes from here (`library.py` writes each as its files). An animal stands with every leg and its tail to be seen, so that it can be given bones and walk.
+# What the library takes from here (`library.py` writes each as its files). `strands`: how long its coat is at most and at least, shares of the height; `coat.py made/<name> --long --short` first. An animal stands with every leg and its tail to be seen, so that it can be given bones and walk.
 [rabbit]
 height = 0.24
 says = "a wild brown rabbit"
 is = "a wild brown rabbit standing on all four feet, seen in three-quarter view, its back low and long, its four feet apart and each to be seen, its head level, both ears upright on its head, a short tail, mouth closed"
 kind = "animal"
+deep = 1.0
+strands = [0.06, 0.02]
 mesh = "bought/rabbit.glb"
 picture = "bought/rabbit.png"
 iris = "#2a1a10"
@@ -15,9 +17,11 @@ height = 1.1
 says = "a brown bear"
 is = "an adult brown bear standing on all four legs, seen in three-quarter view so that its long body, its four legs apart and its small tail are all to be seen, its head level, mouth closed"
 kind = "animal"
+deep = 1.0
+strands = [0.05, 0.015]
 mesh = "bought/brown-bear.glb"
 picture = "bought/brown-bear.png"
-iris = "#5a3417"
+iris = "#2e1a0c"
 gloss = "satin"
 made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'"
 
@@ -26,6 +30,8 @@ height = 2.1
 says = "a chestnut horse with a dark mane"
 is = "a chestnut horse with a dark mane and a long dark tail, standing still, seen in three-quarter view, its two front legs side by side and apart, its two hind legs apart, all four hooves to be seen, its head raised, ears forward, mouth closed, without saddle or bridle"
 kind = "animal"
+deep = 1.0
+strands = [0.005, 0.003]
 mesh = "bought/horse.glb"
 picture = "bought/horse.png"
 iris = "#3a2010"
@@ -37,6 +43,8 @@ height = 0.75
 says = "a short-haired tan dog with a white chest"
 is = "a short-haired tan dog with a white chest and hanging ears, standing on all four legs, its legs a little apart and each to be seen, its tail raised behind it, its head raised, mouth closed, without a collar"
 kind = "animal"
+deep = 1.0
+strands = [0.022, 0.01]
 mesh = "bought/dog.glb"
 picture = "bought/dog.png"
 iris = "#6b4020"
@@ -48,6 +56,7 @@ height = 0.45
 says = "a white dove in flight"
 is = "a white dove in flight, both wings spread wide and level to its sides, its tail fanned, its feet drawn in, its head looking ahead"
 kind = "animal"
+deep = 1.0
 mesh = "bought/dove.glb"
 picture = "bought/dove.png"
 iris = "#8a3a18"
@@ -56,8 +65,8 @@ made_by = "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 
 
 [boulder]
 height = 0.9
-says = "a granite boulder with lichen"
-is = "a single weathered granite boulder with grey and rust-coloured lichen, broad and flat below"
+says = "a weathered granite boulder"
+is = "a single large boulder of pale grey granite, weathered round, with cracks, a rough broken side and thin pale flat stains of lichen, broad and flat below"
 
 [strawberry]
 height = 0.032

@@ -73,7 +73,13 @@ high = np.abs(v - .5) * 2  # 0 at the horizon, 1 above
 paper = np.repeat((255 * (.35 + .4 * np.exp(-((high - .35) / .25) ** 2) + .25 * np.cos(2 * np.pi * (u - float(E("DOME_TURN", ".6"))))).clip(0, 1)[..., None]).astype(np.uint8), 3, 2)
 much = float(E("CARDS", "1"))
 cards = [P.Sphere(radius=20 * s, color=P.BLACK, roughness=1, emission=P.ImagePaint(paper, strength=.45 * much), lights_others=float(E("CARDS_LIGHT", ".5")))] if much else []
-it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", thick=float(E("THICK", ".0004")), rough=float(E("ROUGH")) if E("ROUGH") else None, relief=float(E("RELIEF", "1")), deep=float(E("DEEPER", "1.12")), lamps=LAMPS if E("INSIDE") or E("GLOSS") else (), gloss=float(E("GLOSS", "1")), inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}")), colour=E("COLOUR", "texture.png")).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
+turned = lambda it: it.rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)  # noqa: E731
+if E("GLB"):  # the library's own file in place of the folder that it was written from
+    it = P.Model(E("GLB"))
+    low, top = it.get_corner(P.DL + P.IN), it.get_corner(P.UR + P.OUT)
+    it = turned(it.scale(H / float(top[2] - low[2]), about_point=P.ORIGIN))
+else:
+    it = turned(thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", thick=float(E("THICK", ".0004")), rough=float(E("ROUGH")) if E("ROUGH") else None, relief=float(E("RELIEF", "1")), deep=float(E("DEEPER", "1.12")), lamps=LAMPS if E("INSIDE") or E("GLOSS") else (), gloss=float(E("GLOSS", "1")), inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}")), colour=E("COLOUR", "texture.png")))
 scene.add(table, *cards, *([] if E("EMPTY") else [it]), window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#14161b"))))
 scene.camera.set(bloom=.6, grain=.6)
 if E("SHOTS"):  # where the film looks from, in the thing's own space: for the second painting (`repaint.py --shots`)

@@ -156,7 +156,7 @@ def entry(name, words, out):
     if relief and (folder / "relief.png").exists():
         look["normalTexture"] = g.picture(Image.open(folder / "relief.png"), exact=True) | dict(scale=relief)
     more, extras, coat = {}, None, None
-    if (folder / "coat.npz").exists() and "coat" in its:
+    if (folder / "coat.npz").exists() and ("coat" in its or "strands" in its):
         coat = np.load(folder / "coat.npz")
         more, few = coat_of(coat, d["points"], normals, height)
         extras = dict(coat=few)
