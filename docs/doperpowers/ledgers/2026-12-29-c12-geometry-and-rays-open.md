@@ -51,9 +51,9 @@ A copy that stands far away is drawn from a list with fewer triangles, for raste
 
 ## Where the time is now
 
-In `life_and_the_body` and `history` most of a frame is `many_lamps`, `lamp_shares` and `lit3d`: light, not geometry (incremental-animation's table of the 54th's films, on `c12/films-54-table`). In the crowd it is the lamps' shares and the sky's light, about 17 of 38 ms. More work on triangles gains little in these films until that is less.
+In `life_and_the_body` and `history` most of a frame is `many_lamps`, `lamp_shares` and `lit3d`: light, not geometry (incremental-animation's table of the 54th's films, on `c12/films-54-table`). In the crowd it is the lamps' shares and the sky's light, about 13 of 37 ms. More work on triangles gains little in these films until that is less.
 
-*Weighed and left:* clusters for rays (`c12/n4-clusters`): built and faster in a trial, not in use, because an L40S stalled under them and the cause isn't known. One raster's fold on `c12/n4-raster-fold`. Motion read from the triangle's number where one view serves the shutter.
+*Weighed and left:* clusters for rays (`c12/n4-clusters`): built and faster in a trial, not in use, because an L40S stalled under them and the cause isn't known. One raster's fold on `c12/n4-raster-fold`: an unfinished trial with its measuring arms. Motion read from the triangle's number where one view serves the shutter.
 
 ## Not known
 
