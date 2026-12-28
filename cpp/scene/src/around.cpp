@@ -258,10 +258,12 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {
     if (!still[i]) return;
     Draw3 w = seen;
-    const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
+    // What gets through it. A clear solid is a veil to the light from all round: what its faces send back.
+    const float alpha = !w.translucent ? 1 : w.clear ? clear_takes(w) : w.material.base_color[3];
+    w.clear.reset();
     w.material = {};
     w.material.base_color[3] = alpha;
-    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.cut_shader = {}, w.cut_light.reset(), w.in_body.reset(), w.inside_of.reset(), w.skin = {};
+    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.stands.reset(), w.cut_color.reset(), w.cut_shader = {}, w.cut_light.reset(), w.in_body.reset(), w.inside_of.reset(), w.skin = {};
     // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
     std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
     if (w.copied && w.copied->looks) {

@@ -32,8 +32,9 @@ def refuse_color(what: str, node) -> None:
 
 
 def wear_material(node, what: str, material, color=None) -> None:
-    """Makes `node` of `material`, or of its own one colour again for None. What the light it throws back is coloured by is
-    then the mean of the material's colours, or `color` where it has none or goes by the surface's own (None: as it was)."""
+    """Makes `node` of `material`, or of its own one colour again for None. Where the material
+    can't be asked, the surface is a grey as bright as its base colour: the mean of the material's colours, or `color` where it
+    has none or goes by the surface's own (None: as it was)."""
     from palladion.shader import ShaderMaterial, ShaderMatter
 
     if material is None:

@@ -326,6 +326,16 @@ struct Board : IPaintedSurface {
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
 };
+// A control for repeated points: ask for a fitted quantity with a zero coefficient so the engine writes the
+// whole point. Unlike a materialPlace the first word then names the destination even at a second surface.
+struct BoardWritten : IPaintedSurface {
+    struct Params { float rings, cells, line, zero; };
+    static const uint reads = 0u, lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        return shown(Board.seen(q, at.own.xy) + p.zero * light.together.value);
+    }
+};
 // The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
 struct Contours : IPaintedSurface {
     struct Params { float bands, line; };
@@ -670,6 +680,91 @@ TEST_F(Materials, AllTheLightAsksWhereARayLands) {
     EXPECT_LT(std::abs(mean), .1) << name;
     EXPECT_LT(root, 1.5) << name;
     EXPECT_GT(*std::ranges::max_element(a.at(0)) - *std::ranges::min_element(a.at(0)), 60) << name;
+  }
+}
+
+// What mirrors a surface can't ask its shader: it shows what stands for it (eval/stand_ins.h). A polished rod beside a sheet, whose
+// light with all the light is the shader's own by place.
+TEST_F(Materials, AMirrorShowsAShadersSurfaceAsTheMeanOfWhatThatDraws) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  const std::string looks = R"(import palladion.shader;
+struct Turned : ISurfaceMaterial {
+    struct Params { float much; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(at.base.zyx * p.much, 0.0, 0.8); }
+};
+struct Pictured : ISurfaceMaterial {
+    struct Params { [Color] Tex2D picture; Sampler smp; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(at.sample(p.picture, p.smp).rgb, 0.0, 0.8); }
+};
+struct Lit : ISurfaceMaterial {
+    struct Params { float3 light; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(0.02, 0.0, 0.8).emitting(p.light * (frac(at.uv.y * 12.0) < 0.5 ? 2.0 : 0.0)); }
+};
+)";
+  // `type`: null for a black sheet.
+  const auto scene = [&](const char* type) {
+    eval::test::Rows s;
+    s.t().root = s.frames(2);
+    s.base(s.camera(), P::Translation, constant({0, 0, kCamera}));
+    s.base(s.light(), P::Rotation, constant({std::sin(-0.35), 0, 0, std::cos(-0.35)}));
+    // A little light from all round: without any a thing mirrors no other (sky.h's Lit is of a frame with an Around).
+    const U sky = s.light(0, schema::LightKind::Sky);
+    for (const P part : {P::LightColor, P::HorizonColor, P::GroundColor}) s.base(sky, part, constant({.5, .5, .5}));
+    s.base(sky, P::Illuminance, constant({.1}));
+    const auto u = s.b.param(0), v = s.b.param(1);
+    const U rod = s.surface(0, eval::cos(u * 6.283185307179586) * -0.8 - 0.9, v * 3.4 - 1.7, eval::sin(u * 6.283185307179586) * 0.8, 96);
+    s.base(rod, P::BaseColor, constant({.95, .95, .95})), s.base(rod, P::Metalness, constant({1})), s.base(rod, P::Roughness, constant({.08}));
+    // It leans to the camera and to the rod, so that it is lit and seen by both.
+    const U sheet = s.surface(0, u * 1.2 + 0.4, v * 3.4 - 1.7, u * 1.6 - 1.0, 8);
+    for (const U n : {rod, sheet}) s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    s.base(sheet, P::Roughness, constant({.8}));
+    s.base(sheet, P::BaseColor, constant(type ? std::vector<double>{.098, .55, .72} : std::vector<double>{0, 0, 0}));  // as a solid's is where none is stated
+    if (type) {
+      const U n = s.pkg->composition->nodes[sheet]->kind.AsSurface()->shader = s.shader(At::SurfaceMaterial, type, looks);
+      if (std::string(type) == "Turned") s.shader_value(n, "much", {.9});
+      if (std::string(type) == "Lit") s.shader_value(n, "light", {1.2, .5, .05});
+      if (std::string(type) == "Pictured") {
+        std::vector<std::uint8_t> pixels;
+        for (U k = 0; k < 64 * 64; ++k)
+          for (const std::uint8_t c : k / 64 % 8 < 4 ? std::array<std::uint8_t, 4>{230, 90, 40, 255} : std::array<std::uint8_t, 4>{90, 40, 20, 255}) pixels.push_back(c);
+        s.shader_texture(n, "picture", eval::test::image_data(64, 64, pixels));
+      }
+    }
+    ir::Diagnostics d;
+    std::shared_ptr<const scene::OpenedScene> out;
+    if (auto package = daemon::jobs::build_package(s.wire(), d)) out = scene::OpenedScene::open(std::move(package->file), d);
+    EXPECT_TRUE(out) << eval::test::messages(d);
+    return out;
+  };
+  Pictures none;
+  ASSERT_NO_FATAL_FAILURE(draw(scene(nullptr), {.sums = 7}, none));
+  for (const char* type : {"Turned", "Pictured", "Lit"}) {
+    const auto of = scene(type);
+    Pictures film, all;
+    ASSERT_NO_FATAL_FAILURE(draw(of, {}, film)) << type;
+    ASSERT_NO_FATAL_FAILURE(draw(of, {.sums = 7}, all)) << type;
+    ASSERT_EQ(film.at(0).size(), all.at(0).size());
+    // Where the rod mirrors the sheet, with all the light: the camera sees 6.4 metres of the rod's plane across, about, and the rod left of its middle.
+    std::array<double, 3> a{}, b{};
+    U many = 0;
+    const std::size_t channels = all.at(0).size() / (kWide * kHigh);
+    for (U y = kHigh / 3; y < 2 * kHigh / 3; ++y)
+      for (U x = 0; x < kWide / 2; ++x) {
+        const std::size_t at = (std::size_t(y) * kWide + x) * channels;
+        int off = 0;
+        for (std::size_t c = 0; c < 3; ++c) off = std::max(off, std::abs(int(all.at(0)[at + c]) - int(none.at(0)[at + c])));
+        if (off < 40) continue;
+        ++many;
+        for (std::size_t c = 0; c < 3; ++c) a[c] += film.at(0)[at + c], b[c] += all.at(0)[at + c];
+      }
+    ASSERT_GT(many, 60u) << type;
+    for (std::size_t c = 0; c < 3; ++c) a[c] /= many, b[c] /= many;
+    std::printf("[stand] %s: over %u pixels %.1f %.1f %.1f, and with all the light %.1f %.1f %.1f\n", type, many, a[0], a[1], a[2], b[0], b[1], b[2]);
+    EXPECT_GT(b[0], b[2] + 20) << type << ": it draws a warm colour";
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(a[c], b[c], 16) << type;
   }
 }
 
@@ -1107,6 +1202,16 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     EXPECT_GT(ink, blurred ? 1000u : 1500u) << exposure << (blurred ? ", while it moves" : "");
     EXPECT_EQ(wrong, 0u) << exposure << (blurred ? ", while it moves" : "");
   }
+}
+
+TEST_F(Materials, RepeatedPaintAtACardEdgeReachesItsOwnSurface) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  Values values = {{"rings", {5.3}}, {"cells", {6.7}}, {"line", {0.08}}};
+  Pictures compact, written;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, compact));
+  values.emplace_back("zero", std::vector<double>{0});
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardWritten", values, +none)}, written));
+  EXPECT_EQ(compact, written);  // include the multisurface pixels which the comparison to a dense reference excludes
 }
 
 TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
@@ -1842,7 +1947,7 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
-  const auto dress = [&](const std::string& type) {
+  const auto dress = [&](const std::string& type, double at = .5) {
     return [=](eval::test::Package& s, U, U card) {
       constexpr U kCells = 8;
       st::Mesh mesh = st::grid(kCells, kCells);
@@ -1878,7 +1983,7 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       of.sample_step = eval::kFlicksPerSecond, of.between = schema::ShapeBetween::Mixed;
       auto& surface = *s.pkg->composition->nodes[card]->kind.AsSurface();
       surface.source.Set(std::move(of));
-      s.base(card, P::SampleTime, constant({.5}));
+      s.base(card, P::SampleTime, constant({at}));
       const U shader = s.shader(At::SurfaceMaterial, type, kLook);
       s.shader_value(shader, "base", {0.2, 0.5, 0.3});
       if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
@@ -1889,6 +1994,11 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
   expect_alike(told, same);
+  // With all the light, too, where the first sample is no longer what is seen: rays' structure of it is refitted from that one.
+  if (!device->facts().rays.enabled) return;
+  Pictures followed;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", 1), .blobs = blobs, .sums = 1}, followed));
+  EXPECT_GT(*std::ranges::max_element(followed.at(0)) - *std::ranges::min_element(followed.at(0)), 60);
 }
 
 // ---- What lets light through -------------------------------------------------------------------------------------------

@@ -35,6 +35,7 @@
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/sent_light_kept.h"
+#include "palladion/eval/stand_ins.h"
 #include "palladion_typeset.h"
 #include "bakes.h"
 #include "shader_stage.h"
@@ -866,6 +867,10 @@ eval::KeptSentLight& kept_sent_light() {
   static auto* const kept = new eval::KeptSentLight;  // jobs may still run as the process ends
   return *kept;
 }
+eval::KeptStandIns& kept_stand_ins() {
+  static auto* const kept = new eval::KeptStandIns;
+  return *kept;
+}
 
 std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& d,
                                               const BuildOptions& options) {
@@ -892,7 +897,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
   const std::shared_ptr<const ir::Blobs> blobs = options.blob_root.empty() ? nullptr : blobs_at(options.blob_root);
   const auto says = shaders.says();
-  if (!timed("light", [&] { return ir::light_stage(*build, d, {options.threads, blobs.get(), options.kept_light, says.get(), shaders.answers()}); })) return std::nullopt;
+  if (!timed("light", [&] { return ir::light_stage(*build, d, {options.threads, blobs.get(), options.kept_light, says.get(), shaders.answers(), options.kept_stands}); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
   std::optional<ir::BuiltPackage> built = timed("finish", [&] { return build->finish(d); });

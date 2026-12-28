@@ -33,6 +33,7 @@ struct SurfaceSaid {
   std::array<float, 3> matte{}, mirror{}, glow{};
   float rough = 1, opacity = 1;
   std::uint64_t steps = 0;  // of the runner
+  float metal = 0;          // of its colour, how much is in `mirror`
 };
 
 /// What a scene gives the shaders of a question, by the question's own parts: each one's code, taken apart, and the textures that no shader

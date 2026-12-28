@@ -25,6 +25,7 @@
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/inside.h"
 #include "palladion/eval/lattice_lines.h"
+#include "palladion/eval/stand_ins.h"
 #include "palladion/eval/trail.h"
 #include "cloud_rows.h"
 #include "palladion/scene/compose.h"
@@ -4341,6 +4342,12 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
     d.material.emission = {0, 0, 0};
     d.shader = worn(i, std::uint32_t(p.shader), given, {.light = {emission[0], emission[1], emission[2]}, .rest = rest()}, shared);
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
+    if (i < e_.stand_ins.size() && e_.stand_ins[i]) {
+      const eval::StandLook as = e_.stand_ins[i]->at(e_.grid, e_.grid.frame_start(e_.grid.frame_at(sc.time)));  // one for all of a shutter
+      const auto vec = [](const std::array<double, 3>& v) { return Vec3{f32(v[0]), f32(v[1]), f32(v[2])}; };
+      const bool own = d.shader->point == S::ShaderPoint::Matter;  // how it shines is the body's own
+      d.stands = StandsFor{vec(as.color), vec(as.light), own ? d.material.metalness : as.metalness, own ? d.material.roughness : as.roughness};
+    }
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
@@ -4377,6 +4384,11 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
   }
   d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
+  if (const auto& c = p.clear) {
+    d.clear = Clear{c->ior, c->depth, c->thin};
+    d.translucent = d.glass = true, d.double_sided = c->thin, d.layers = nullptr;
+    d.material.metalness = 0, d.material.specular = d.material.throws = 1, d.material.emission = {0, 0, 0};
+  }
   return d;
 }
 

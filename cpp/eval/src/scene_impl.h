@@ -741,6 +741,11 @@ struct NodePrep : SourcePrep {
   bool vertex_colors = false;  // its mesh has a colour at each vertex
   /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
   bool lets_through = false;
+  struct ClearPrep {
+    float ior = 1.5f, depth = 0;
+    bool thin = false;
+  };
+  std::optional<ClearPrep> clear;  // a clear solid's (package.fbs ClearBody)
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -1415,6 +1420,7 @@ struct SceneEvaluator::Impl {
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
+  std::vector<std::shared_ptr<const StandIn>> stand_ins;  // by node, where the build found one: what stands for a surface that wears a shader; or empty
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;
@@ -1568,16 +1574,18 @@ struct SceneEvaluator::Impl {
   bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;  // or a surface's formula reads a field of its own
-  /// A mesh whose points are given over time, which none holds either.
+  /// A mesh whose points are given over time, or worked out by a rig, which none holds either.
   bool shapes = false;
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
+  /// A surface is a clear solid, which none holds either.
+  bool clears = false;
   /// A surface states its Specular or what lies over it, which none holds either.
   bool glosses = false;
   /// First mesh drawn with colours at its vertices, or -1. A snapshot has no such colours.
   std::int32_t vertex_paint = -1;
-  bool has_snapshots() const { return vertex_paint < 0 && !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
+  bool has_snapshots() const { return vertex_paint < 0 && !pictures && !effects && !materials && !clears && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1887,6 +1895,11 @@ struct SceneEvaluator::Impl {
   /// frame (ascending): those whose own inputs change, and those that wait on one. With `first`, the scene at t0, a node
   /// that chooses is asked of what it draws there; else of every drawing it has.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1, const EvaluatedScene* first = nullptr, bool frames = false) const;
+  /// Whether what surfaces send on is another at instant `to` than as the frame that `from` lies in opens; and whether that frame, whose
+  /// instants lie between the two, shows it change. Where nothing of the scene varies among them, shown or hidden, it doesn't: it goes on
+  /// to what is there from the next frame on.
+  bool sent_changes(std::int64_t from, std::int64_t to) const;
+  bool sent_goes_on(std::int64_t from, std::int64_t to) const { return sent_changes(from, to) && !varying_steps(from, to).empty(); }
   /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).

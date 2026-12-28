@@ -20,6 +20,11 @@ severity = "error"
 summary = "The light a thing of the 3D scene gives of its own cannot be had as stated: a strength below 0, a strength of what has no light, a light on what is unlit, on a flat drawing or on nothing, or an animation of a light that goes by the row of a copy."
 fix = "Give emission= a colour or an image and emission_strength= a number from 0; a flat drawing is as bright as its colour, and what is unlit shows its color=."
 
+[SURFACE_CLEAR_INVALID]
+severity = "error"
+summary = "A clear solid cannot be drawn as stated: an index or a depth outside its bounds, a formula without a depth, or a colour by value, lines, images, colours at the vertices or a shader's material on it."
+fix = "Write clear=\"glass\", or P.Clear(ior=1.5, tint=\"#d8f0e4\", after=2): an index from 1 to 4, one colour for the whole body, and the length after which light has it."
+
 [SURFACE_LINES_INVALID]
 severity = "error"
 summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."
@@ -50,10 +55,15 @@ severity = "info"
 summary = "The light that a surface sends on to what stands round it is measured as the film is built, and there what its shader draws can't be asked: it reads what another shader makes in passes of more than 4 million texels in all, or rows of its Copies give its numbers, or it ends in a fault. Then it sends light on as bright as its own color= is, and without a colour. The surface itself is drawn as the shader says."
 fix = "Nothing, where what stands round it needs no colour of it. Else give the surface a color= as bright as what the shader draws on the whole, or have what the shader reads made in fewer passes or smaller."
 
+[SHADER_NOT_TOLD]
+severity = "info"
+summary = "A surface wears a shader, and a mirror, a wide gloss and a device that draws no shaders show such a surface in one colour: the mean of what the shader draws, found as the film is built. This shader can't be asked there: it reads a picture that is another one at each moment, or what another shader makes in passes of more than 4 million texels in all, or it ends in a fault. The surface is a grey there, as bright as its own color=. Where the surface itself is seen it is drawn as the shader says."
+fix = "Nothing, where no mirror shows the surface. Else give it a color= as bright as what the shader draws on the whole, or have what the shader reads made in fewer passes or smaller."
+
 [SHADER_LOOKS_NOT_DRAWN]
 severity = "warning"
-summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there yet, as a Mac can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the surface's own color=, or the mean of the material's colours. A film of the scene made on a render host shows the shader."
-fix = "Judge the material on a picture from a render host with an NVIDIA GPU. For a preview nearer to it, give the surface a color= beside its material."
+summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there yet, as a Mac can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the mean of that, by the light that it sends back. A film of the scene made on a render host shows the shader."
+fix = "Judge the material on a picture from a render host with an NVIDIA GPU."
 
 [COPIES_INVALID]
 severity = "error"

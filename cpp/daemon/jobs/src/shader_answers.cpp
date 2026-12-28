@@ -161,7 +161,7 @@ struct Call final : eval::SurfaceAnswers::Call {
         for (float& c : v) c = std::max(c, 0.f);
         return v;
       };
-      answers[i] = {said[i].known, light(said[i].matte), light(said[i].mirror), light(said[i].glow), said[i].rough, said[i].opacity, said[i].steps};
+      answers[i] = {said[i].known, light(said[i].matte), light(said[i].mirror), light(said[i].glow), said[i].rough, said[i].opacity, said[i].steps, said[i].metal};
     }
   }
 };

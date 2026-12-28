@@ -1,6 +1,7 @@
 #include "field_kernel.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/stand_ins.h"
 
 #include <algorithm>
 #include <atomic>
@@ -643,6 +644,8 @@ bool Preparer::run() {
   {
     std::string error;
     e_.sent = held_sent_light(*e_.container, error);
+    if (!error.empty()) return invalid(error);
+    for (StandIn& s : held_stand_ins(pkg, error)) e_.stand_ins.resize(count), e_.stand_ins[s.surface] = std::make_shared<const StandIn>(std::move(s));
     if (!error.empty()) return invalid(error);
   }
   e_.nodes.resize(count);
@@ -1939,6 +1942,11 @@ bool Preparer::geometry(std::uint32_t i) {
       p.casts_shadows = s.casts_shadows();
       p.lights_others = s.lights_others();
       p.body = s.body(), p.body_with = s.body_with();
+      if (const S::ClearBody* c = s.clear()) p.clear = NodePrep::ClearPrep{float(c->ior()), float(c->depth()), c->thin()}, e_.clears = true;
+      if (s.clear() && p.domain == S::RadiometricDomain::DisplayReferred) {
+        d_.add(ir::code("SURFACE_CLEAR_INVALID"), name + ": it is drawn without light (display-referred), and a clear solid is seen by the light that goes through it");
+        return false;
+      }
       if (const auto* rest = s.at_rest())  // columns
         for (std::uint32_t c = 0; c < 4; ++c)
           for (std::uint32_t r = 0; r < 3; ++r) p.at_rest[4 * r + c] = rest->Get(3 * c + r);
@@ -1981,6 +1989,10 @@ bool Preparer::geometry(std::uint32_t i) {
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
         p.vertex_colors = s.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
+        if (p.vertex_colors && p.clear) {
+          d_.add(ir::code("SURFACE_CLEAR_INVALID"), name + ": its mesh has a colour at each vertex, and a clear solid has one all through");
+          return false;
+        }
         if (p.color_by && p.color_by->value == S::SurfaceValue::Vertex && (!mesh->values() || !mesh->values()->size())) {
           d_.add(ir::code("SURFACE_COLOR_INVALID"), name + "'s colour by value reads Vertex, and its mesh has no numbers");
           return false;
@@ -4631,6 +4643,7 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
   p.geometry = {NodeGeometry::Kind::Shape, hash};
+  e_.shapes = true;
   // At rest, for who asks before an instant is worked out.
   std::vector<double> row(out.rig->program.size);
   std::ranges::copy(out.rig->program.numbers, row.begin());
@@ -5014,6 +5027,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
+bool SceneEvaluator::has_world() const { return impl_->in_world; }
 bool SceneEvaluator::Impl::draws_3d() const {
   if (sees_sky()) return true;
   for (std::size_t i = 0; i < nodes.size(); ++i)

@@ -506,8 +506,9 @@ class ShaderMaterial(_Shader):
     A shortcut which shades one or two views cannot show a continuous streak of paint sliding on a still surface.
 
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. The light that it throws onto
-    its neighbours is asked of it as the package is built. A `color=` beside it is that light's one colour where it has no answer
-    (over a clip's pictures); left out, that is the mean of the material's colours.
+    its neighbours is asked of it as the package is built, and so is the one look that a mirror, wide gloss and a device that draws
+    no shaders show of the surface: the mean of what the material draws over it. Where it has no answer (over a clip's pictures)
+    both are a grey, as bright as the surface's `color=` or, without one, as the mean of the material's colours.
     The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
     `opacity` below 1. One whose material can let light through throws no shadow.
 
