@@ -41,15 +41,17 @@ struct Times {
     inside = 0;
     most = 0.0f;
   }
+  // Those of one 2^-9 of the part are one, at the earliest of their times: where two lines meet, one comes as the other leaves. The
+  // pieces come in any order, and what they leave here must not tell which it was.
   [mutating] void put(int time, int comes) {
+    uint k = 0u;
+    for (; k<min(many,SW_EVENTS); ++k) {
+      if ((when[k]>>11) != (time>>3)) continue;
+      when[k] = (min(when[k]>>8,time)<<8)|((when[k]&255)+comes);
+      return;
+    }
     if (many < SW_EVENTS) {
-      uint k = many;
-      for (; k>0u && (when[k-1u]>>8) > time; --k) when[k] = when[k-1u];
-      if (k > 0u && (when[k-1u]>>8) >= time-2) {  // one with the last: those after it go back
-        when[k-1u] += comes;
-        for (; k<many; ++k) when[k] = when[k+1u < SW_EVENTS ? k+1u : k];
-        return;
-      }
+      for (k=many; k>0u && (when[k-1u]>>8) > time; --k) when[k] = when[k-1u];
       when[k] = (time<<8)|(128+comes);
     }
     ++many;

@@ -184,12 +184,12 @@ struct At<let PLACES : bool> : IWalk {
             mask &= w.covered(turned,rule);
             ++sources;
           } else {
-            float a = float(base);
+            int sum = base*(1<<20);  // in whole numbers, for the pieces come in any order
             [loop] while (pieces.next(p)) {
               const Swept s = piece_at(p,corner);
-              a += area_at(float4(at_time(s,time))*(1.0f/1024.0f),float4(s.m)*(1.0f/1024.0f));
+              sum += int(round(area_at(float4(at_time(s,time))*(1.0f/1024.0f),float4(s.m)*(1.0f/1024.0f))*1048576.0f));
             }
-            a = abs(a);
+            float a = float(abs(sum))*(1.0f/1048576.0f);
             if (rule != 0u) {
               a = a-2.0f*floor(0.5f*a);
               a = min(a,2.0f-a);

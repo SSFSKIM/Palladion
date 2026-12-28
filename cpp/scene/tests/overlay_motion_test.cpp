@@ -209,7 +209,8 @@ TEST(OverlayMotion, AFadeIsToldAndNeverPassesItsEnds) {
   for (std::size_t p = 0; p < all.size(); ++p)
     for (std::size_t k = 0; k < 3; ++k) {
       const float o = all[p].pose[k]->draws[0]->opacity;
-      EXPECT_GT(o, 0), EXPECT_LE(o, 1);
+      EXPECT_GT(o, 0);
+      EXPECT_LE(o, 1);
       EXPECT_NEAR(o, std::min((double(p) + double(k) / 2) * 8 / double(all.size()) / 4, 1.), .06);
     }
 }
