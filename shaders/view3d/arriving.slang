@@ -18,7 +18,6 @@ struct PlacedLight {
     uint* shares;     // two words a place, for as many as there is room; and so for each node of lamps
 };
 static const uint kOwnPlace = 0xffffffffu;
-float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || lamp.kind == kLampSphere ? normalize(lamp.at - at) : lamp.at; }
 struct LitSpot {
     bool stated;       // else its own point
     uint place;
