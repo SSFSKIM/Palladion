@@ -57,6 +57,8 @@ NAMES = list(dict.fromkeys(line.split()[0] for listing in ("SUPPORTED", "SUPPORT
 # none came to say so in its wire, and when the sun was said with P.Lamp, whose light has the lamp's
 # place, a bare group, beside it.
 # And again when a camera in perspective came to see to any distance: its far end is stated, and nothing else moved.
+# And again when surfaces came to send light on in a scene that says nothing of it: an automatic fill of 1 is written, and its sky says
+# that it casts no shadows, as one that is silent now does.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 # live_tangent's, orbit's and tangent_zoom's were retaken when the registers of a number that counts came to be worked out
@@ -67,7 +69,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for listing in ("SUPPORTED", "SUPPORT
 # camera_pixels' and tangent_zoom's again when the camera's frame came to zoom by ratio (its script says the height with a tracker); nothing but the frame moved.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "781d623d675d1f9501cdb8e7fa5325f92fb7322da77649a20304324264df9c42",
+        "foundation_seams": "b0f026ea1a7bd0cb5efa5e5a2bd6b494696c4e8c9612e2ede0a35b1285104535",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the

@@ -152,7 +152,7 @@ camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
 # From above, on the camera's left. No shadow: the gate compares this scene between GPUs, and only one with rays has shadows.
 sun = Lamp(direction=(-0.35, -0.55, 0.76), illuminance=6, color=WHITE, casts_shadows=False, key="sun")
-sky = Light(kind="environment", key="sky")
+sky = Light(kind="environment", key="sky", casts_shadows=False)
 sky.color = (0.55, 0.65, 0.85)
 sky.illuminance = 0.3
 
