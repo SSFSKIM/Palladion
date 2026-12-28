@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <climits>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -381,10 +382,48 @@ struct GeometryCache {
   std::unordered_map<ir::Hash,std::shared_ptr<const Exchange>,NameHash> rows;
 };
 
+// How many rows of a sheet's tree one probe can visit, wherever it stands. A node is opened from within a distance of its
+// centre in proportion to its size, and nodes of one level are disjoint pieces of one plane: those that open lie whole in a
+// disc, so no more of them open than their areas fit into it. Counted by octaves of area, since a receding plane's differ.
+struct Reach {
+  struct Bin {
+    int level, octave;
+    double radius=0, least=1.e300;
+    uint64_t nodes=0, most=0, below=0;  // `most`: the children of one node; `below`: of them all
+  };
+  std::vector<Bin> bins;
+  std::size_t last=0;
+  void open(int level,const std::array<V,4>& q,double opens2,uint64_t children) {
+    const V a=q[2]-q[0], b=q[3]-q[1];
+    const double area=.5*length(cross(a,b)), radius=1.001*std::sqrt(opens2)+std::max(length(a),length(b));
+    const int octave=area>0 && std::isfinite(area) ? std::ilogb(area) : INT_MAX;
+    const auto same=[&](const Bin& v) {return v.level==level && v.octave==octave;};
+    if (last>=bins.size() || !same(bins[last])) {
+      last=std::size_t(std::ranges::find_if(bins,same)-bins.begin());
+      if (last==bins.size()) bins.push_back({level,octave});
+    }
+    Bin& bin=bins[last];
+    bin.radius=std::max(bin.radius,radius), bin.least=std::min(bin.least,area);
+    ++bin.nodes, bin.most=std::max(bin.most,children), bin.below+=children;
+  }
+  uint64_t visits(uint64_t roots) const {
+    for (const auto& b:bins) {
+      const double fit=b.octave==INT_MAX ? double(b.nodes) : std::min(double(b.nodes),pi*b.radius*b.radius/b.least);
+      roots+=std::min(b.below,uint64_t(fit)*b.most);
+    }
+    return roots;
+  }
+};
+
 struct Transport {
-  std::shared_ptr<const std::vector<WideRow>> packed;
+  struct Packed {
+    std::shared_ptr<const std::vector<WideRow>> rows;
+    std::vector<uint64_t> most;  // of each sheet's rows, how many a probe visits
+  };
+  Packed packed;
   // A draw needs only the sends and the masks, neither materials nor the direct pictures.
-  std::shared_ptr<const std::vector<WideRow>> pack(const std::vector<Detail>& details={}) const {
+  Packed pack(const std::vector<Detail>& details={}) const {
+    std::vector<uint64_t> most;
     auto made = std::make_shared<std::vector<WideRow>>(1+6*sheets.size());
     auto& out = *made;
     out[0].x = float(sheets.size());
@@ -420,8 +459,9 @@ struct Transport {
       const auto first=out.size();
       // Preorder: a distant cell skips its children. Place it at the centroid
       // of its energy rather than moving a small light to the nearest grid point.
-      const auto write=[&](auto&& self,int x,int y,int size,const Detail* fine)->void {
-        if (!fine && (x>=s.w || y>=s.h)) return;
+      Reach reach;
+      const auto write=[&](auto&& self,int x,int y,int size,const Detail* fine)->bool {
+        if (!fine && (x>=s.w || y>=s.h)) return false;
         const int x1=fine ? x+size : std::min(s.w,x+size), y1=fine ? y+size : std::min(s.h,y+size);
         const auto get=[&](int a,int b)->const Cell& {
           return fine ? fine->cells[std::size_t(b*fine->width+a)] : s.cells[std::size_t(b*s.w+a)];
@@ -441,7 +481,7 @@ struct Transport {
           const double w=c.area*(length(delta)+cover+(skies.empty() ? 0 : length(loss)));
           light+=delta*c.area, area+=c.area, centre+=c.at*w, weight+=w;
         }
-        if (!(weight>0 && area>0)) return;
+        if (!(weight>0 && area>0)) return false;
         const auto n=out.size();
         centre=centre*(1/weight);
         out.push_back(row(centre,area));
@@ -458,25 +498,32 @@ struct Transport {
         const int u=fine ? x+fine->left*fine->scale : x, v=fine ? y+fine->top*fine->scale : y;
         const bool split=next && next->scale && size==1 && next->contains(u,v);
         if(size>1 || split) {
+          uint64_t children=0;
           if (split) {
             const int step=next->scale;
-            self(self,(u-next->left)*step,(v-next->top)*step,step,next);
-          } else for(int k=0;k<4;++k) self(self,x+(k&1)*(size/2),y+(k>>1)*(size/2),size/2,fine);
+            children=self(self,(u-next->left)*step,(v-next->top)*step,step,next);
+          } else for(int k=0;k<4;++k) children+=self(self,x+(k&1)*(size/2),y+(k>>1)*(size/2),size/2,fine);
+          const double opens2=area*(s.kind==Kind::Picture ? 64 : fine ? 24 : 16);
           out[n+2].w=float(out.size());
-          out[n+3].w=float(area*(s.kind==Kind::Picture ? 64 : fine ? 24 : 16));
+          out[n+3].w=float(opens2);
+          reach.open((!fine ? 0 : fine==detail ? 16 : 32)+size,
+                     {get(x,y).corner[0],get(x1-1,y).corner[1],get(x1-1,y1-1).corner[2],get(x,y1-1).corner[3]},opens2,children);
         }
+        return true;
       };
       // Divide a long dependent tree walk among eight workers. Cut only
       // between complete roots; no skip can cross a stripe boundary.
       const int count=((s.w+3)/4)*((s.h+3)/4);
       int index=0;
+      uint64_t roots=0;
       std::array<size_t,9> offsets{};
       for(int lane=0;lane<8;++lane) {
         offsets[size_t(lane)]=out.size();
         for(;index<(lane+1)*count/8;++index)
-          write(write,(index%((s.w+3)/4))*4,(index/((s.w+3)/4))*4,4,nullptr);
+          roots+=write(write,(index%((s.w+3)/4))*4,(index/((s.w+3)/4))*4,4,nullptr);
       }
       offsets.back()=out.size();
+      most.push_back(reach.visits(roots));
       out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(width*width)};
       if (s.kind!=Kind::Picture) {
         out[at+5].w=float(out.size());
@@ -485,7 +532,7 @@ struct Transport {
       }
     }
     if (out.size() >= 1u<<24) throw std::length_error("coverage2d: too many lit sheets");
-    return made;
+    return {std::move(made),std::move(most)};
   }
   std::vector<Sheet> sheets;
   std::vector<std::vector<std::array<double,6>>> skies;
@@ -698,7 +745,7 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
   const auto word=[](double v) { return std::bit_cast<uint32_t>(float(v)); };
   auto field = std::make_shared<WideField>();
   field->name=keep ? name : ir::Hash{};
-  field->room = light.packed;
+  field->room = light.packed.rows, field->most = light.packed.most;
   field->header = {word(left),word(top),word((w-1)/width),word((h-1)/height),w,h,stride,0};
   auto& input = field->input;
   input.reserve(13+w*h);
@@ -846,7 +893,10 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
     for (size_t index=0;index<wanted.size();++index)
       level[index]=std::max(level[index],std::min(limit,wanted[index]));
   }
-  if (finer) field->room=light.pack(detail);
+  if (finer) {
+    auto made=light.pack(detail);
+    field->room=std::move(made.rows), field->most=std::move(made.most);
+  }
 
   // Conform the outermost row of each nested grid to its neighbours.
   // Its negative tags index two probe positions and a mixing weight.

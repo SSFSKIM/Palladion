@@ -454,8 +454,8 @@ std::string parts::shaded_error(const regions::FrameContext& ctx, std::span<cons
   return shaded_reads(*nodes.front()) == shaded(ctx, nodes).size()+fields ? "" : "coverage2d: the node reads other than what shaders of the package paint its draws with";
 }
 namespace {
-// A provisional upper estimate in visits. Charge every cell of every
-// tree, not just the leaves reached in one view. A cell can look through
+// A provisional upper estimate in visits. Charge every row of a tree
+// that a probe can reach (WideField::most). A cell can look through
 // every other sheet and sample every sky way at 16 subangles. Simple
 // planes split the walk across lanes, but each lane visits the sheets.
 constexpr uint64_t kVisitLimit = 4'000'000;  // already beyond a single-site budget
@@ -473,7 +473,7 @@ struct Walk {
     for (uint32_t k = 0; k < sheets; ++k) {
       if (field.input[omit + k].x != 0.f) continue;
       const auto run = room[6 + 6 * k];
-      const uint64_t cells = (uint32_t(run.y) - uint32_t(run.x)) / 6;
+      const uint64_t cells = field.most.at(k);
       const uint64_t light = !sky ? 0 : run.z == 2.f ? sky : 16ull * (4 + sky);
       work += cells * (4 + sheets + light);
     }

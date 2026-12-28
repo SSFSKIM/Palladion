@@ -162,6 +162,7 @@ void bounded(const WideField& field) {
     ASSERT_LE(sky,size_t(room[0].z));
   }
   uint32_t bound=0;
+  ASSERT_EQ(field.most.size(),sheets);
   for (uint32_t i=0;i<sheets;++i) {
     const auto run=room[6+6*i];
     const uint32_t begin=uint32_t(run.x),end=uint32_t(run.y);
@@ -193,6 +194,22 @@ void bounded(const WideField& field) {
   const auto& grid=field.input;
   ASSERT_LE(13+field.sites(),uint32_t(grid[1].w));
   ASSERT_EQ(size_t(grid[1].w)+sheets,grid.size());
+  // What a probe walks, as the kernel does, against what the dispatches are sized by.
+  uint64_t walked=0, promised=0;
+  for (uint32_t i=0;i<sheets;++i) {
+    uint64_t worst=0;
+    for (uint32_t k=0;k<field.sites();k+=1+field.sites()/2000) {
+      uint64_t visits=0;
+      for (uint32_t c=uint32_t(room[6+6*i].x);c<uint32_t(room[6+6*i].y);++visits) {
+        const float x=room[c].x-grid[13+k].x, y=room[c].y-grid[13+k].y, z=room[c].z-grid[13+k].z;
+        c=room[c+2].w>0 && x*x+y*y+z*z>=room[c+3].w ? uint32_t(room[c+2].w) : c+6;
+      }
+      worst=std::max(worst,visits);
+    }
+    EXPECT_LE(worst,field.most[i]) << "sheet " << i;
+    EXPECT_LE(field.most[i],uint64_t(room[6+6*i].y-room[6+6*i].x)/6);
+    walked=std::max(walked,worst), promised=std::max(promised,field.most[i]);
+  }
   uint32_t links=0;
   for (uint32_t k=0;k<field.sites();++k) {
     const auto tag=grid[13+k].w;
@@ -208,8 +225,8 @@ void bounded(const WideField& field) {
       ASSERT_LE((uint32_t(tag)>>3)+side*side,field.sites());
     }
   }
-  std::printf("walk: %u sites + %u joins, <=%u cells per evaluation, %u sheets, %zu sky rows\n",
-              field.sites(),links,bound,sheets,sky-size_t(room[0].y)-1);
+  std::printf("walk: %u sites + %u joins, <=%u cells per evaluation, %llu walked of %llu promised, %u sheets, %zu sky rows\n",
+              field.sites(),links,bound,(unsigned long long)walked,(unsigned long long)promised,sheets,sky-size_t(room[0].y)-1);
   ASSERT_NE(field.read(),nullptr);
 }
 
@@ -910,6 +927,19 @@ TEST(WideLight, RoomAndFigureWalksStayInBounds) {
     ++receivers;
   }
   EXPECT_GT(receivers,1u);
+}
+
+// A lampshade a hand from its wall has 256 cells across, and a probe reads a few thousand of them. The ones it reads size
+// the dispatches: with all of them no card would be given the room.
+TEST(WideLight, AFineLampIsPricedByWhatAProbeReads) {
+  Room s;
+  s.lit(s.card(-8,-4,8,4,{}),s.plane({0,0,1,0},false));
+  s.panel(-.7,-.55,.7,.55,.05,{1,.84,.6});
+  const auto field=first_field(s);
+  bounded(*field);
+  const uint64_t all=uint64_t(std::ranges::max(field->room->at(12).y-field->room->at(12).x,field->room->at(6).y-field->room->at(6).x))/6;
+  EXPECT_GT(all,40000u);
+  EXPECT_LT(std::ranges::max(field->most),all/6);
 }
 
 TEST(WideLight, TheFloorLightsTheWallAndTheFigure) {

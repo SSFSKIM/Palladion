@@ -56,6 +56,7 @@ TEST(CoverageNode, TheGatherBudgetCountsBothTheWalkAndItsDepth) {
     rows->front()={float(walls),float(rows->size()),float(rows->size()+4),0};
     for(uint32_t i=0;i<walls;++i) (*rows)[6*(i+1)]={0,6*1024,0,0};
     field->room=rows;
+    field->most.assign(walls,1024);
     field->header={0,0,0,0,0,0,4,sites};
     field->input.resize(13+sites+walls);
     field->input[1].w=float(13+sites);

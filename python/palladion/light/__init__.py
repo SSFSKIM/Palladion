@@ -1589,10 +1589,12 @@ def _shine(core, lamp, nodes: list, floors: dict, at: dict, number: Callable) ->
             lights = [lit_places(floors[id(n)], _some(n)) if id(n) in floors else _as_it_lies(n, highs[id(n.lit.figure)], at.get(id(n)), eye, number) for n in those]
             write, of = shone(core.root, lamp, where, screen, away and room[0].began(away.plane), eye, points, soft * began, soft * grows, lights, plain, made)
             forms = {id(n): write(n, floors[id(n)].begins) for n in those if id(n) in floors}
-            shared = next((forms[id(n)] for n in those if id(n) in forms and _top(n) is core.root), None) or write(core.root, STILL)  # what isn't of the room doesn't take it along
+            shared = [forms[id(n)] for n in those if id(n) in forms and _top(n) is core.root] or [write(core.root, STILL)]  # what isn't of the room doesn't take it along
             for n in those:
                 paint = _paint_of(n)
-                paint.comes = paint.casters = (*paint.comes, FormCaster(stands=forms.get(id(n), shared), **of))
+                paint.comes = paint.casters = (*paint.comes, FormCaster(stands=forms.get(id(n), shared[0]), **of))
+                if id(n) not in forms and len(shared) > 1:
+                    paint.__dict__.setdefault("shared", {})[id(shared[0])] = shared
 
 
 def _some(node) -> np.ndarray:
@@ -1704,8 +1706,21 @@ def _begun(v) -> float:
     return as_it_begins(v) if isinstance(v, Expr) else float(v)
 
 
+def _moves(form) -> int:
+    """How many of those that hold a surface's form move, the surface among them."""
+    node = form.parent
+    count = isinstance(node, Path) and bool(changes(node))
+    while node is not None:
+        count += any(node.clips(p) or any(isinstance(v, Expr) for v in _paint._base(node, p)) for p in _PLACES)
+        node = node.parent
+    return count
+
+
 def _let_through(core, nodes: list) -> None:
     """Has what stands before a lamp take its light from all that it lights, and the rim of a hollow take it from what is in that."""
+    for paint in (n.fill_paint.node for n in nodes if "shared" in n.fill_paint.node.__dict__):
+        # Known now that every clip is written: it goes with the room, as the surface does that moves least, and not with a rug that is pulled away.
+        paint.comes = tuple(c if (some := paint.shared.get(id(c.stands))) is None else replace(c, stands=min(some, key=_moves)) for c in paint.comes)
     screens: dict = {}
     rims: dict = {}
     by_place = {(id(n.lit.figure), id(n.lit.body), n.lit.k): n for n in nodes}

@@ -8,6 +8,7 @@ static_assert(sizeof(WideRow) == 16);
 struct WideField {
   ir::Hash name;
   std::shared_ptr<const std::vector<WideRow>> room;
+  std::vector<uint64_t> most;  // of each sheet's rows in `room`, how many one probe visits at most
   std::vector<WideRow> input;
   std::array<uint32_t,8> header;
   uint32_t sites() const { return header[7]; }
