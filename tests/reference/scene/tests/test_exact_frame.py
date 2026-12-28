@@ -46,8 +46,8 @@ def sheet(key="sheet", **kw):
     return s
 
 
-def draw(tmp_path, *content, options=(), size=(8, 4)):
-    scene = Scene(fps=60, background=(0.0, 0.0, 0.0), fill_light=0)
+def draw(tmp_path, *content, options=(), size=(8, 4), fill_light=0):
+    scene = Scene(fps=60, background=(0.0, 0.0, 0.0), fill_light=fill_light)
     scene.camera.finish = None  # the light itself
     scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies, Lines, Table)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
@@ -603,7 +603,7 @@ def test_all_the_light(tmp_path):
     by_itself.illuminance = 0.5
     _, picture, record = draw(tmp_path, content()[0], ceiling(), by_itself, camera(), options=("--light", "all", "--tolerance", "0.5"))
     assert np.allclose(picture, encoded(once + 0.5 * (whole - once)), atol=0.012) and (record["fill_light"], record["fill_light_said_by"]) == (0.5, "the package")
-    run, _, _ = draw(tmp_path, *content(), options=("--light", "all"))
+    run, _, _ = draw(tmp_path, *content(), options=("--light", "all"), fill_light=None)
     assert run.returncode == 3 and "--fill-light" in run.stderr
     said = ("--light", "all", "--fill-light", "1")
     _, picture, record = draw(tmp_path, *content(), options=(*said, "--tolerance", "0.5"))

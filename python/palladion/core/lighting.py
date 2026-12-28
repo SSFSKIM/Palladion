@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import math
+import warnings
 from collections.abc import Callable
 from contextvars import ContextVar
 
@@ -150,6 +151,8 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     def sent(what=None) -> list[N.Node]:
         if said or lit is None or (much := _sent(order, what, fill, clean)) is None:
             return []
+        if what is None and fill is None and much == 0 and not clean and (bright := _brighter_than_white(order)) is not None:
+            _tell_of(bright)
         automatic = N.Light(kind="fill", key=KEY + "sent")
         automatic.illuminance, automatic.site = much, lit.site
         return [automatic]
@@ -176,16 +179,32 @@ def _sent(order: list[tuple[N.Node, int]], what, fill: float | None, clean: bool
         return None
     if what is not None or all(n.filled for n in lights):  # each a `P.Lamp`
         return 1.0
-    if not DEFAULT_FILL or _brighter_than_white(order):
+    if not DEFAULT_FILL:
         return None
-    return 0.0 if clean else 1.0
+    return 0.0 if clean or _brighter_than_white(order) is not None else 1.0  # 0 also has what glows light nothing where no light casts
 
 
-def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:
-    """Whether a surface in light states a colour that gives back more than all it gets: a way to draw light that the author has worked
-    out by himself, which would grow with every surface that it goes on to."""
-    return any(isinstance(v, (int, float)) and v > 1.01 for n, _ in order if isinstance(n, N.Surface) and n.domain != fb.RadiometricDomain.DisplayReferred
-               for v in n.base("base_color"))
+def _brighter_than_white(order: list[tuple[N.Node, int]]) -> N.Surface | None:
+    """The first surface in light that states a colour which gives back more than all it gets: a way to draw light that the author has
+    worked out by himself, which would grow with every surface that it goes on to. One whose colours all move isn't seen here."""
+    return next((n for n, _ in order if isinstance(n, N.Surface) and n.domain != fb.RadiometricDomain.DisplayReferred
+                 and any(isinstance(v, (int, float)) and v > 1.01 for v in n.base("base_color"))), None)
+
+
+class BrightColorWarning(UserWarning):
+    """A colour above white, for which the surfaces of its scene send no light on."""
+
+
+_TOLD: dict = {}  # of these warnings, so that each is given once
+
+
+def _tell_of(n: N.Surface) -> None:
+    color = ", ".join(f"{v:.3g}" if isinstance(v, (int, float)) else "one that moves" for v in n.base("base_color"))
+    warnings.warn_explicit(
+        f"{n.key or n.type_name} has a color above white ({color}): it gives back more light than falls on it. So the scene counts as one "
+        "whose light is painted into its colors: its surfaces send no light on to each other, and where none of its lights casts shadows, "
+        "what glows lights nothing. Scene(fill_light=1) turns both on. A sign or a flame that shines by itself says so with emission=, "
+        "beside a color of at most white, and then both are on without a word", BrightColorWarning, *(n.site or ("scene", 1))[:2], registry=_TOLD)
 
 
 def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None, clean: bool):

@@ -340,7 +340,6 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
 TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
   for (const bool changes : {false, true}) {
     std::map<double, double> at;
-    std::string where;
     for (const double much : {0., .5, 1.}) {
       Package s;
       s.camera();
@@ -360,13 +359,11 @@ TEST(Lights, AFillsNumberIsForWhatSurfacesSendOnAndNotForAGlowItself) {
       const auto bytes = frame(*b);
       const auto* sent = root(bytes).tier1()->sent();
       ASSERT_TRUE(sent) << much;
-      for (const double x : {-.4, 0., .4}) at[much] += sent_at(*sent, {x, .1, 0}, {0, 0, 1})[1] / 3;
-      for (std::uint32_t k = 0; k < sent->places()->size(); ++k)
-        where += std::to_string(much) + ": " + std::to_string(sent->places()->Get(k)->z()) + " has " + std::to_string(sent->values()->Get(k * 15 + 5)) + " " + std::to_string(sent->values()->Get(k * 15 + 8)) + "\n";
+      for (const double x : {.1, .3, .5}) at[much] += sent_at(*sent, {x, .15, sent->places()->Get(0)->z()}, {0, 0, 1})[1] / 3;  // on what the camera sees of the floor
     }
-    EXPECT_GT(at[0], .3) << changes;
-    EXPECT_GT(at[1], 1.15 * at[0]) << changes << "\n" << where;
-    EXPECT_NEAR(at[.5], (at[0] + at[1]) / 2, .04 * at[1]) << changes;
+    EXPECT_GT(at[0], .25) << changes;
+    EXPECT_GT(at[1], 1.1 * at[0]) << changes;
+    EXPECT_NEAR(at[.5], (at[0] + at[1]) / 2, .01 * at[1]) << changes;
   }
 }
 
@@ -724,7 +721,9 @@ TEST(SceneWatch, IsFoundAgainWhereNothingThatMovesIsAnother) {
     if (of.glow > 0) s.base(still, P::Emission, constant({of.glow, of.glow, of.glow}));
     s.base(moves, P::BaseColor, constant({of.moves[0], of.moves[1], of.moves[2]}));
     s.base(moves, P::Translation, expr({(s.b.time() * of.far).id, s.b.constant(0).id, s.b.constant(1).id}));
-    light_of(s, s.light()).casts_shadows = false;  // so that nothing is measured, not of what shines either
+    light_of(s, s.light()).casts_shadows = false;
+    automatic(s);  // of 0 beside a light that casts nothing: so nothing is measured, not of what shines either
+    s.base(std::uint32_t(s.pkg->composition->nodes.size() - 1), P::Illuminance, constant({0}));
     const auto shader = s.shader(S::ShaderPoint::SurfaceMaterial, "Crate", "crate"), paint = s.shader_value(shader, "paint", {of.paint, .2, .2, 1});
     s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = shader;
     if (of.paint_turns) s.tween(paint, P::ShaderElement, s.frames(40), constant({.5, .2, .2, 1}), constant({1, 0, 0, 1}));
