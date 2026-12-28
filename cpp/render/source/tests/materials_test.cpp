@@ -1936,7 +1936,9 @@ TEST_F(Materials, AMaterialIsToldTheColourTheValueAndThePatternsPlaceOfAMeshThat
             for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) mesh.colors.push_back(float(c));
           if (way < 0) {
             mesh.uvs.insert(mesh.uvs.end(), {float(x), float(y)});
-            for (const double c : {7 + 1.2 * x - 1.6 * y, -3 + 1.6 * x + 1.2 * y, 1 + .5 * y}) mesh.owns.push_back(float(c));
+            // Where a mesh says itself where its pattern lies, a material is told that and not where it is at rest.
+            if (type.starts_with("Carried"))
+              for (const double c : {7 + 1.2 * x - 1.6 * y, -3 + 1.6 * x + 1.2 * y, 1 + .5 * y}) mesh.owns.push_back(float(c));
           }
         }
         auto raw = st::block(k);
@@ -2002,6 +2004,7 @@ TEST_F(Materials, AMaterialIsToldTheColourTheValueAndThePatternsPlaceOfAMeshThat
     EXPECT_LT(far, told[k].size() / 2000) << k;
   }
   Pictures carried, painted, paint;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", true), .blobs = blobs}, same));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Carried", true), .blobs = blobs}, carried));
   expect_alike(carried, same);
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("CarriedPaint", true), .blobs = blobs}, painted));
