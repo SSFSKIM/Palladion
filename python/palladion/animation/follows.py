@@ -37,12 +37,13 @@ class Follows(ManimAnimation):
         self._notes: dict = {}  # id of a node -> what `mobject.together.follows` noted of what it draws
 
     _unplaced = ()  # the axes on which it goes by where it stands, which the script does not know
+    _over_others = frozenset()  # the ids of nodes whose copies stand over other points: they lay in a layer when copied
 
     def _plan(self, compiler):
         self._sets_of = []
         redrawn = {}
         for h, node, prop, value, had in self._sets:
-            if prop in PLACING and compiler.shapes.changed(node, self):
+            if prop in PLACING and (id(node) in self._over_others or compiler.shapes.changed(node, self)):
                 self._say(compiler, compiler.carriers.leads(node, self), prop, value)
                 redrawn.setdefault(id(node), (node, dict(had), had))[1][prop] = value
                 continue
