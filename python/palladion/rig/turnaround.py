@@ -504,7 +504,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
             middle = lambda p: (p.min(0) + p.max(0)) / 2  # noqa: E731
             its = min(stiff[other], key=lambda h: float(np.linalg.norm(middle(stiff[other][h]) - middle(at))), default=None)  # noqa: B023
             if its is not None:
-                out[k == i][how] = toward(lies[k][how], lies[other][its], Whole(at, stiff[other][its]), way, about), ((True, its),)
+                out[k == i][how] = toward(lies[k][how], lies[other][its], Whole(at, stiff[other][its], (about, np.concatenate([shape.points for _, shape, *_ in seen[other].view._as.art[its]]))), way, about), ((True, its),)
             else:
                 head = founds["head"]
                 out[k == i][how] = toward(lies[k][how], lies[k][how], Whole(at, by=None if head is None else lambda p: head.half(p, way)), way, about), ((False, how),)  # noqa: B023

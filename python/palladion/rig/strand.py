@@ -445,13 +445,22 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
         at = [_pick(i, p, top, m) for i, p in zip(mine, pos)]
         # Each goes one way, up or down, and what of it turns back on the way points at us; all as seen from what a hand has, which stays there.
         there = at
-        for h, grip in ((0, True), *((h, g) for h, g, _ in held)):
-            one = [*there]
+
+        def one_way(h: int) -> list:
+            one = [*there]  # noqa: B023
             for j, i in (*((j, j - 1) for j in range(h + 1, n + 1)), *((j, j + 1) for j in range(h - 1, -1, -1))):
                 back = high(one[i]) - high(one[j])
-                back = m.where(m.eq(which, float(j)), 0.0, m.maximum(back, 0.0) if up == (j > i) else m.minimum(back, 0.0))
+                back = m.where(m.eq(which, float(j)), 0.0, m.maximum(back, 0.0) if up == (j > i) else m.minimum(back, 0.0))  # noqa: B023
                 one[j] = _on(one[j], (-e[1], e[0], 0.0), back)
-            at = [_pick(grip, a, b, m) for a, b in zip(one, at)]
+            return one
+
+        at = one_way(0)
+        for h, grip, _ in held:
+            # What bows down between a hand and an end that is as high goes level to that; and as the end comes down, down to it.
+            end = 0 if up else n
+            falls_ = m.clip((high(there[h]) - high(there[end])) / (LEVEL * abs(starts[h] - starts[end]) + 1e-9), 0.0, 1.0)
+            low_ = m.where(m.eq(which, float(h)), falls_, 1.0)
+            at = [_pick(grip, _mix(a, b, low_), c_, m) for a, b, c_ in zip(one_way(end), one_way(h), at)]
         # Which way each joint is wide, along the fold and up from it: as the strip goes on there, and all that is laid together on the fold as that.
         own_ways, half, ends = [], .5 * rope.wide, m.eq(which, 0.0) | m.eq(which, float(n))  # an end is uppermost: there is no fold
         for j in range(n + 1):

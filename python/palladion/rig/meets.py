@@ -10,6 +10,7 @@ hangs as late as it is, and all that is left to do is to go over from the paint 
 
 from __future__ import annotations
 
+import math
 from typing import Callable, NamedTuple, Sequence
 
 import numpy as np
@@ -31,6 +32,8 @@ TRIED = 72
 TOLD = 170
 #: How much of what lies behind a head may be seen past the other view, and how small it gets at the least so that no more is.
 SHOWS, LEAST = .003, .4
+#: How many times as long as wide a stiff thing is, a pair of glasses, that is seen to be aslant.
+LONG = 1.5
 #: How much a thing covers of what lies behind it at the least, or it is not seen.
 THIN = .02
 
@@ -282,20 +285,47 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, ea
 
 
 class Whole:
-    """How two drawings of one stiff thing meet, or one and what the head does under it (`by`): neither bends, and where they change the one's sides are where the other's are."""
+    """How two drawings of one stiff thing meet, or one and what the head does under it (`by`): neither bends, and each is seen there as the mean of the two. `one`, `other`: where the drawings lie there; `drawn`: the same
+    points as they were drawn, which says what of the one is what of the other: they are as long, as wide and as aslant."""
 
-    def __init__(self, one: np.ndarray, other: np.ndarray | None = None, by: Callable | None = None):
-        box = lambda p: (p.min(0), p.max(0))  # noqa: E731
-        (low, high), of = box(one), None if other is None else box(other)
-        middle = (low + high) / 2
-        if of is None:
-            shift = np.zeros(2) if by is None else by(middle[None])[0] - middle
-            of = low + 2 * shift, high + 2 * shift
-        self.from_, self.size = middle, np.maximum(high - low, 1e-9)
-        self.to, self.by = (middle + (of[0] + of[1]) / 2) / 2, (self.size + of[1] - of[0]) / 2
+    def __init__(self, one: np.ndarray, other: np.ndarray | None = None, drawn: tuple[np.ndarray, np.ndarray] | None = None, by: Callable | None = None):
+        if other is None:
+            middle = (one.min(0) + one.max(0)) / 2
+            self.A, self.b = np.eye(2), np.zeros(2) if by is None else by(middle[None])[0] - middle
+            return
+        onto = _affine(drawn[1], other)
+        to = _affine(one, _as_the_other(*drawn) @ onto[0].T + onto[1])
+        self.A, self.b = (np.eye(2) + to[0]) / 2, to[1] / 2
 
     def half(self, points: np.ndarray, way: int = 1) -> np.ndarray:
-        return self.to + (points - self.from_) * self.by / self.size
+        return points @ self.A.T + self.b
+
+
+def _affine(points: np.ndarray, to: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    middle, there = points.mean(0), to.mean(0)
+    A = np.linalg.lstsq(points - middle, to - there, rcond=1e-6)[0].T
+    return A, there - A @ middle
+
+
+def _as_the_other(one: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """Where the points of a drawing are when it lies on another."""
+    ways = [_slant(one), _slant(other)]
+    if min(w[1] for w in ways) < LONG or abs(ways[0][0] - ways[1][0]) > math.pi / 4:  # as round as long, or drawn another way round: upright
+        ways = [(0.0, 1.0)] * 2
+    out = []
+    for p, (a, _) in zip((one, other), ways):
+        R = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
+        low, high = (p @ R.T).min(0), (p @ R.T).max(0)
+        out.append((R, (low + high) / 2, np.maximum(high - low, 1e-9)))
+    (R, middle, size), (S, there, long) = out
+    return ((one @ R.T - middle) * long / size + there) @ S
+
+
+def _slant(points: np.ndarray) -> tuple[float, float]:
+    """Which way a drawing is long, an angle between a quarter turn down and one up, and how many times as long as wide."""
+    values, ways = np.linalg.eigh(np.cov(points.T) + 1e-18 * np.eye(2))
+    x, y = ways[:, 1]
+    return math.atan2(y, x) if x > 0 else math.atan2(-y, -x), math.sqrt(values[1] / max(values[0], 1e-18))
 
 
 def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None, within: tuple | None) -> Toward:

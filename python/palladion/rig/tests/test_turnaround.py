@@ -352,6 +352,19 @@ def test_glasses_go_over_whole_from_one_drawing_of_a_head_into_the_next() -> Non
     assert min(apart.values()) < .06, apart
 
 
+def test_where_glasses_change_drawings_both_are_the_mean_of_the_two() -> None:
+    """The lid of a head leans to one side as it is turned from the front, and to the other as it is turned back from a quarter; where the one drawing gives way to the other they are one, corner by corner."""
+    faces, its = [view(0), view(.75)], [lens(), lens()]
+    for f, g in zip(faces, its):
+        f.add(g, over=1.1, stiff=True)
+    h = P.Head(*faces, mirrored=False)
+    off = {}
+    for turn in np.linspace(.2, .55, 36):
+        h.set(turn=float(turn))
+        off[float(turn)] = float(np.abs(np.asarray(its[0].points)[:, :2] - np.asarray(its[1].points)[:, :2]).max())
+    assert min(off.values()) < .02 < .1 < max(off.values()), off
+
+
 def test_what_is_stiff_has_no_loose_tips() -> None:
     with pytest.raises(ValueError, match="stiff"):
         view(0).add(lens(), over=1.1, stiff=True, loose=P.Spring(2, .3))
