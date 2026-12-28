@@ -242,10 +242,10 @@ std::vector<OpCase> op_cases() {
            return std::vector<E>{s[0] + s[1] * (k + 1.0), s[1] * x};
          })[0];
        }},
-      {"Curve", 0.125, 2.875,
+      {"Curve", 0.125, 5.875,
        [](pe::Builder& b, E x) {
          auto t = std::make_shared<pe::SampledTable>();
-         t->domain_max = 3, t->values = {0, 1, 0, -1}, t->between = palladion::schema::SamplesBetween::Curve;
+         t->domain_max = 6, t->values = {0, 0, 1, 1, 2, 2, -1}, t->between = palladion::schema::SamplesBetween::Curve;
          return b.sampled(t, 0, x);
        }},
       {"Nearest", 0.125, 2.875,

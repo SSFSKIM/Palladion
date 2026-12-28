@@ -79,6 +79,28 @@ TEST(SampledExpr, ALevelStepIsAHoldUnlessTheNumbersTurnBack) {
   EXPECT_DOUBLE_EQ(at(p.p, 3), 7);
 }
 
+TEST(SampledExpr, DerivativesAndValuesStayInsideTheCurvesControls) {
+  std::mt19937 rng(47);
+  std::vector<double> v(591);
+  for (auto& x : v) x = int(rng() % 11) - 5;
+  const auto t = table(0, 590, 1, v);
+  t->between = schema::SamplesBetween::Curve;
+  t->find_ranges();
+  const One o = program(t);
+  for (int i = 0; i < 300; ++i) {
+    const double lo = int(rng() % 600) - 5 + double(rng() % 16) / 16;
+    const double hi = lo + double(rng() % (i % 2 ? 16 : 2600)) / 16;
+    const Interval box[]{Interval::of(lo, hi)};
+    std::vector<IntervalDual> iv(1);
+    o.p.evaluate(Box{Interval::point(0), box}, iv);
+    for (int k = 0; k <= 128; ++k) {
+      const auto d = dual_at(o.p, lo + (hi - lo) * k / 128);
+      ASSERT_TRUE(iv[0].v.contains(d.v)) << lo << " to " << hi << ", " << k;
+      ASSERT_TRUE(iv[0].d.contains(d.d[0])) << lo << " to " << hi << ", " << k;
+    }
+  }
+}
+
 TEST(SampledExpr, MissingOuterSamplesTakeTheOneSidedSlope) {
   // On the bare graph (packages refuse nonfinite data), the missing side contributes no slope.
   const auto t = table(0, 3, 1, {NAN, 1, 3, INFINITY});

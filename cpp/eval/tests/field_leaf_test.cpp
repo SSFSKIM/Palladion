@@ -166,6 +166,33 @@ TEST(FieldLeaf, TheSamePatchAlongEveryAxis) {
   }
 }
 
+TEST(FieldLeaf, OnlyTheCornersOfTheOpenFaceAreNeeded) {
+  // The package refuses nonfinite data. Supply a hole directly, as for the bare Sampled op.
+  Package s;
+  s.t().root = s.frames(60);
+  const U g = s.grid({axis(3), axis(3)});
+  s.grid_column(g, "wave", 1, column_data(std::vector<double>(9))).between = S::SamplesBetween::Curve;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto& record = *built->container->package()->composition()->nodes()->Get(g)->kind_as_SampledField();
+  const auto bytes = column_data(std::vector<double>{1, 2, NAN, 2, 3, NAN, NAN, NAN, NAN});
+  const GridField grid(record, {[&](U) { return std::span<const std::uint8_t>(bytes); }, U(built->container->resources.size())});
+  const auto at = [&](double x, double y) {
+    const Dual q[]{{x, {1, 0}}, {y, {0, 1}}};
+    Dual r;
+    grid.value(0, q, {}, std::span(&r, 1));
+    return r;
+  };
+  for (const auto& [x, y] : {std::pair{1., .5}, std::pair{.5, 1.}, std::pair{1., 1.}}) {
+    const auto d = at(x, y);
+    EXPECT_EQ(d.v, 1 + x + y);
+    EXPECT_EQ(d.d[0], 1);
+    EXPECT_EQ(d.d[1], 1);
+  }
+  EXPECT_TRUE(std::isnan(at(1.25, .5).v));
+  EXPECT_TRUE(std::isnan(at(.5, 1.25).v));
+}
+
 TEST(FieldLeaf, RoundingCannotLoseTheLastSlopesNeighbour) {
   Package s;
   s.t().root = s.frames(60);
