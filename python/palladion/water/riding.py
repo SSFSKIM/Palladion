@@ -108,7 +108,7 @@ def slopes_of(formula: Callable, x, y, half: tuple) -> tuple:
     out = []
     for k in (0, 1):
         h = X.maximum(half[k], .02) if is_expr(half[k]) else max(half[k], .02)
-        (a, b) = (shaped(formula, x + s * h * (k == 0), y + s * h * (k == 1)) for s in (1, -1))
+        (a, b) = (shaped(formula, x + (s * h if k == 0 else 0.0), y + (s * h if k == 1 else 0.0)) for s in (1, -1))
         out.append((a[2] - b[2]) / X.maximum(2 * h + a[k] - b[k], .2 * h))
     return tuple(out)
 
