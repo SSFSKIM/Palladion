@@ -21,7 +21,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from palladion.core import Node, PaintUse
+from palladion.core import Node, PaintUse, bakes
 from palladion.expr import Expr
 
 from . import cuts
@@ -76,6 +76,8 @@ _PLAIN = frozenset((float, int, str, bool, type(None), Expr))  # what a copy sha
 def _unowned(node: Node) -> None:
     """A copy's owner, if any, registers itself, and no hand has it that has the original."""
     node.__dict__.pop("_palladion_owner", None)
+    if not SHADOW[0]:
+        node.__dict__.pop("_worn", None)
     if not SHADOW[0] and (of := node.__dict__.pop("_lent", None)) is not None:
         of.lets(node)
 
@@ -241,6 +243,9 @@ def _name(memo: dict) -> None:
                 had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
                 now = [(a, had.get(id(a), a)) for a in worn.lamps]
                 n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
+            for simulated in ("cloth", "smoke", "piece"):
+                if (about := n.__dict__.get(simulated)) is not None:
+                    setattr(n, simulated, bakes.among(about, memo))
             for name in n.NAMES:
                 use = getattr(n, name)
                 if isinstance(use, tuple):
@@ -299,7 +304,7 @@ def _copy_handle(handle, memo: dict):
     _note_shared(handle, memo)
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
-        if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
+        if name in ("_members_view", "_cut_view"):  # no cached views
             continue
         if name == "_lent" and not SHADOW[0]:  # by a hand (`rig.holding`), which has the original
             continue
@@ -415,6 +420,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
         if item and isinstance(orig, Typeset):
             new_item._leave_container(orig)
         _bake(orig, memo, edits, held)
+        new_item.node.__dict__.pop("_worn", None)
         if o is not None and (is_expr(wider := line_scale(o)) or wider != 1):
             widen(new_item, wider, [L for L, _ in edits])
         if item:  # a container the copy joins places it anew
@@ -686,12 +692,21 @@ def _handles(handle) -> list:
     return out
 
 
+KEEPS_POINTS = [0]  # over 0: a copy is made of what stands at a line, for an edit there
+
+
 def _bake(orig, memo: dict, edits: list, held) -> None:
+    from .frame import Frame
     from .slots import note_shift
     from .values import point
 
     new = memo[id(orig)]
-    if new._carries():
+    if KEEPS_POINTS[0] and new.__dict__.get("_pts") is not None and new._carries() and not new._has_depth():
+        for A, b in edits:  # as a play would: what a line says of it is said over the points it has
+            Frame(new.node).edit(A, (0., 0., 0.), None)
+            Frame(new.node).edit(None, None, point(b))
+        note_shift(new)
+    elif new._carries():
         for A, b in edits:
             new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
             new._shift_own(point(b))

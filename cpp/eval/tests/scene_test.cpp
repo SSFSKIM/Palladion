@@ -1760,12 +1760,16 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   EXPECT_EQ(c.far(), 1000.0f);
   EXPECT_EQ(c.vertical_fov(), float(std::numbers::pi / 4));
   EXPECT_EQ(c.ortho_height(), 0.0f);
-  // View-relative: the camera sits at the origin; the mesh one metre ahead of it.
-  EXPECT_EQ(c.view_from_world()->m()->Get(12), 0.0f);
+  // View-relative: counted from the cell next to the camera (lens.h, of 4 here), which sits at (1, 2, -1) from (0, 0, 4);
+  // the mesh one metre ahead of it.
+  const auto& eye = *c.view_from_world()->m();
+  EXPECT_EQ(eye.Get(12), -1.0f);
+  EXPECT_EQ(eye.Get(13), -2.0f);
+  EXPECT_EQ(eye.Get(14), 1.0f);
   const auto& model = *snap2.tier1()->draws()->Get(0)->model()->Get(0)->m();
-  EXPECT_EQ(model.Get(12), 0.0f);
-  EXPECT_EQ(model.Get(13), 1.0f);
-  EXPECT_EQ(model.Get(14), 0.0f);
+  EXPECT_EQ(model.Get(12), 1.0f);
+  EXPECT_EQ(model.Get(13), 3.0f);
+  EXPECT_EQ(model.Get(14), -1.0f);
   ASSERT_EQ(count(snap2.tier1()->lamps()), 1u);
   // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
   EXPECT_NEAR(snap2.tier1()->lamps()->Get(0)->values()->Get(0)->direction()->y(), -1.0f, 1e-6);

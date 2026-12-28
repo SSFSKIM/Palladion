@@ -581,14 +581,16 @@ def own_linear(node, prop: str) -> list:
     """The components of `node`'s `rotation`, `angle`, `skew` or `scale` now. One that is another node's, by a read of it, is given
     as that node has it unless an animation changes that: what follows a node that stands level stands level itself."""
     v = node.current(prop)
-    return [_followed(fold(c)) for c in (v if isinstance(v, (tuple, list)) else (v,))]
+    return [_followed(fold(c), node, prop) for c in (v if isinstance(v, (tuple, list)) else (v,))]
 
 
-def _followed(c):
+def _followed(c, node, its: str):
     r = c.owner if is_expr(c) and c.op == ExprOp.Read else None
     if r is None or r.captured or r.channel != "property":
         return c
     prop = r.node.property_names()[r.property]
+    if r.node is node and prop == its:  # as a call in Python finds what isn't a number then
+        return c
     return own_linear(r.node, prop)[r.component] if prop in LINEAR and not r.node.clips(prop) else c
 
 
