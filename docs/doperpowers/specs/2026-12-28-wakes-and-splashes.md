@@ -92,9 +92,9 @@ The mesh wears the sea's material: the water at a place is the one that is at re
 (as `shaped` seas have it).
 
 *What is thin is clear.* A sea is dark because it is deep; a crown, a jet and drops are clear water, and drawn as dark as the sea they looked like plastic. So the run gives two bodies. Of each cell it is
-known what share of all within four cells of it is water: a half where a calm surface goes through it, less than a third in a sheet two cells thick. Where it is little the surface sinks by three cells and more: what is thin
-is gone, what is thick has a round top instead, and that body wears the sea's material. The surface itself is drawn a second time where it has sunk, as clear water that bends what is seen through it. The two are one where
-nothing is thin, so a jet rises clear out of dark water and nobody sees where the one ends.
+known what share of all about it is water, by a bell some six cells wide (seven rounds of a short sum along x, y and z): a half where a calm surface goes through it, a quarter in a sheet four cells thick. Where it is little
+the surface sinks by up to six cells: what is thin is gone, what is thick has a round top instead, and that body wears the sea's material. The surface itself is drawn a second time where it has sunk, as clear water that bends
+what is seen through it. The two are one where nothing is thin, so a jet rises clear out of dark water and nobody sees where the one ends. With a bell of two cells a crate's sheets, a hand's breadth thick, stayed as dark as the deep.
 
 *Drops.* A particle that flies alone stands for an eighth of a cell, and water holds together in drops up to some 6 mm across. So where the cells are longer than a centimetre it is drawn as up to eight, of one mass together, each smaller than the one before, that
 part from it as it flies.
@@ -106,6 +106,11 @@ mesh's both read it by their place, and the band of `wakes.slang` takes over in 
 
 *In the package.* `LiquidSolver.sea: LiquidSea {level, depth, high, wide, waves (six numbers each), lots (how many waves each), of (Trackers: the box's middle x, y; how far the sea has gone as a whole x, y;
 then of each lot its amount and its seconds), top (the SampledField that it gives: over each cell how high the water stands, how much foam covers it, how young that is)}`. Its run gives three things: the dark body, that field, the clear one.
+
+*Speed.* The run's solver stays on the card between the slices in which a bake is worked out, and its states are kept by what they cost. The shader of a sea that nothing splashes in is no longer than before: the program for
+the sheet (`Water`) and that for the skin of a part (`Splash`) are two.
+
+*More than eight things* in one sea: the eight largest make waves, and the script is told so.
 
 ## Judged by
 
