@@ -306,6 +306,23 @@ Found while drawn figures took over feelings and the walks of the solid ones (20
 | A figure of several sides that lands (`lands=`) with what hangs on it | Refused by name | A chain that comes down on it is worked out in one plane |
 | `.points` of a side that is bent | One cubic fitted to what is drawn as many | For reading, not for drawing |
 
+### Hands and what they hold, as the work was paused (2026-12-28)
+
+What the maker of "The night porter" met with his figure and is not done; what was done of it is D23 to D28. Each with what is known of the way and where to begin.
+
+**A hand takes what hangs from its own figure.** His keys hang on a ring on his belt, on springs (`loose=`); `{"left hand": {"at": a["iron ring"], "holds": a["iron ring"]}}` is refused, because a part of a figure can't be taken out of it, so he had a second drawing of the hand with the keys in it and hid the others meanwhile. `draped.grip` takes a joint of a strand that hangs over things (`drapes`) and raises for every other joint; that raise is the place to branch.
+- *What it has to be:* the ring comes to the palm and stays in it, what of the chain is between the belt and the hand hangs in between, what lies in the hand is still, the rest swings on; let go, all swing again from where they are. Refused: what hangs on no spring, and a chain that `lands`.
+- *What is known:* the hand's place and the ring's go in a circle if each asks the other. So the joint's offset from what the chain hangs from is kept from the frame before and frozen as it is taken (`Stepped(..., hold=True)`), and the hand goes to that. Between belt and palm the bones lie on a catenary: `sinh(c)/c = sqrt(L² - dy²)/|dx|`, a few steps of Newton; where the hand is farther off than the chain is long, the bones are longer by that. The hook in the springs is `loose.bone(within=)`; painting, closing and letting go are those of a thing (`between._paint`, `hands._rounds`, `_closes`).
+- *First step:* the test as he wrote it, on a figure with one ring and three keys: no bone moves against the hand while it holds, no joint jumps by more than a frame's swing as it takes and lets go; then the frozen offset, with the bones above the ring stretched straight; the catenary after that.
+
+| What | What is known | First step |
+|---|---|---|
+| "The shutter again", 3.25 to 3.29 s: a small gap between the closed fist and the rope | Her hand is told to be `at` a dot on the rope and is `round` it; the rope's end goes by a value of the script | Draw frames 76 to 80 with today's engine: a hand that arrives open and closes in four frames (D26) was not there when that film was made |
+| A limb that is a `P.VGroup` on a figure with a second side | `AttributeError` in `rig/staging.py`, `_of_a_side`: it asks a group for its node, which has none | Take the members that draw, as a figure of one side does; a `P.Layer` works meanwhile |
+| A palm on a forearm that is seen foreshortened, or that goes by D25's two bones | Up to .02 off the place that it is told | The hand is not shortened with the forearm; its part would have to be taken off after the shortening (`Skeleton._two`) |
+| A drawn card attached to a tray before the film, the tray then tilted in space, and the card turned on it after that | Refused by name: the film's own nodes carry it (D27) and its points have a depth by then. With a hand anywhere in its story it goes | `Carriers` would need the card's own plane, as `stage._own_so` has it |
+| `"aims"` told by (x, y), of one who looks the other way | Read in his own plane | The same turn as `"fingers"` has in `hands._way_said` |
+
 ## Open
 
 - Nothing. How far the usual walk is exaggerated is decided (the owner, 2026-12-24): "Between (Recommended)", natural pushed to about 1.3 times, and "Also let the scene author be able to choose. We'll need broad ranges of expresions". So `USUAL` is the default, every manner can be pushed or mixed, and there are fourteen manners of walking and twenty-five expressions of a face to begin from.
