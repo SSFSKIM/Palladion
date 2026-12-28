@@ -9,6 +9,7 @@
 //   csFlat     the triangles of a grid of points that lie in a plane, one apart: what a large surface of as many points is
 //              refitted from in every frame.
 import palladion.gpu.rays;
+#include "../view3d/between.slang"
 
 struct PlacePush {
     uint* placed;          // 14 words each: rows of the transform; index and mask; structure and flags
@@ -35,9 +36,10 @@ struct CopiesOf {
     uint first;                  // its first record
     uint index, what;            // a placed one's last two words
     uint work;
-    uint other, otherWhich;      // the same words of another step, or these again
-    float gone;                  // how much of the way to that has gone by
-    uint pad;
+    uint other, otherWhich;      // the same words of the other of two steps
+    float gone;                  // how much of the way to that has gone by, or
+    uint alone;                  // 1: it is at the one step
+    float otherSpace[12], otherBelow[12];
 };
 struct CopiesPush {
     CopiesOf* of;
@@ -81,40 +83,21 @@ bool thick(inout Matrix m) {
     return true;
 }
 
-// Where a row is that two of its places tell, as cpp's scene::Between has it: its origin goes straight on, it turns evenly about
-// that, and grows by as much in equal times. What the turn leaves over is grown, so both ends are what they were, whatever is
-// taken for the turn. `s`: 0 at `a`, the nearer, and 1 at `b`. Where that has no volume, or it would be turned inside out, it
-// keeps the shape that it has at `a`.
-float3x3 aboutOrigin(Matrix m) { return float3x3(m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]); }
-float3x3 turnBy(float3 n, float angle) {
-    const float c = cos(angle), s = sin(angle);
-    const float3 k = (1 - c) * n;
-    return float3x3(k.x * n.x + c, k.x * n.y - s * n.z, k.x * n.z + s * n.y, k.y * n.x + s * n.z, k.y * n.y + c, k.y * n.z - s * n.x,
-                    k.z * n.x - s * n.y, k.z * n.y + s * n.x, k.z * n.z + c);
-}
-Matrix betweenOf(Matrix a, Matrix b, float s) {
-    const float3x3 from = aboutOrigin(a), to = aboutOrigin(b);
-    float3x3 now = from;
-    const float volume = determinant(from), other = determinant(to);
-    if (volume * other > 0) {
-        now = from + (to - from) * s;
-        // `to` times the inverse of `from`, each by its size: a turn, where it has grown alike all ways.
-        const float3x3 inverse = transpose(float3x3(cross(from[1], from[2]), cross(from[2], from[0]), cross(from[0], from[1]))) / volume;
-        const float3x3 way = mul(to, inverse) / pow(other / volume, 1.0 / 3.0);
-        const float3 twice = float3(way[2][1] - way[1][2], way[0][2] - way[2][0], way[1][0] - way[0][1]);
-        const float sine = length(twice) / 2, cosine = (way[0][0] + way[1][1] + way[2][2] - 1) / 2, angle = atan2(sine, cosine);
-        if (sine > 1e-5 && cosine > -.95) {
-            const float3 axis = twice / (2 * sine);
-            now = mul(turnBy(axis, angle * s), from + (mul(turnBy(axis, -angle), to) - from) * s);
-        }
-        if (determinant(now) * volume <= 0) now = from;
-    }
-    Matrix o;
-    for (uint r = 0; r < 3; ++r) {
-        for (uint k = 0; k < 3; ++k) o[4 * r + k] = now[r][k];
-        o[4 * r + 3] = a[4 * r + 3] + (b[4 * r + 3] - a[4 * r + 3]) * s;
-    }
+Stand standOf(Matrix m) {
+    Stand o;
+    o.x = float3(m[0], m[4], m[8]), o.y = float3(m[1], m[5], m[9]), o.z = float3(m[2], m[6], m[10]), o.at = float3(m[3], m[7], m[11]);
     return o;
+}
+Matrix rowsOf(Stand p) {
+    Matrix o;
+    for (uint r = 0; r < 3; ++r) o[4 * r] = p.x[r], o[4 * r + 1] = p.y[r], o[4 * r + 2] = p.z[r], o[4 * r + 3] = p.at[r];
+    return o;
+}
+// Where a row of a table puts a mesh, by the words of its matrix.
+Matrix placeOf(float space[12], uint words, float below[12]) {
+    Matrix m;
+    for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[words + k]);
+    return through(through(space, m), below);
 }
 
 [shader("compute")]
@@ -128,14 +111,9 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     const CopiesOf of = gCopies.of[at];
     const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
     if (shown == of.child) {
-        Matrix m;
-        for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
-        if (of.other != of.matrices && gCopies.rows[of.otherWhich + row] == shown) {
-            Matrix other;
-            for (uint k = 0; k < 12; ++k) other[k] = asfloat(gCopies.rows[of.other + 12 * row + k]);
-            m = betweenOf(m, other, of.gone);
-        }
-        m = through(through(of.space, m), of.below);
+        Matrix m = placeOf(of.space, of.matrices + 12 * row, of.below);
+        if (of.alone == 0u && gCopies.rows[of.otherWhich + row] == shown)
+            m = rowsOf(standBetween(standOf(m), standOf(placeOf(of.otherSpace, of.other + 12 * row, of.otherBelow)), of.gone));
         if (thick(m)) {
             uint words[12];
             for (uint k = 0; k < 12; ++k) words[k] = asuint(m[k]);

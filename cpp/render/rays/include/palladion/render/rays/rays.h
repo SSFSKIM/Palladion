@@ -124,14 +124,15 @@ struct CopiesOf {
   std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
-  // Of a frame of two moments (Choice::between), `matrices` and `which` are of the nearer step, and these of the other one; with how
-  // much of the way to that has gone by, under 0 before the first and after the last. A row that both show is there as scene::Between
-  // has it, and one that the nearer one alone shows stays. The same words as those: at the one step.
-  std::uint32_t other = 0, other_which = 0;
-  float gone = 0;
-  std::uint32_t pad = 0;
+  // Of a frame of two moments (Choice::between), those are of the nearer step, and these of the other one; with how much of the way
+  // to that has gone by, under 0 before the first and after the last. A row that both show is there as scene::Between has it, and
+  // one that the nearer one alone shows stays (view3d/between.slang).
+  std::uint32_t other, other_which;
+  float gone;
+  std::uint32_t alone;  // 1: nothing of it is in between
+  float other_space[12], other_below[12];
 };
-static_assert(sizeof(CopiesOf) == 144);
+static_assert(sizeof(CopiesOf) == 240);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {

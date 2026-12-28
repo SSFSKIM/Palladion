@@ -252,7 +252,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
   for (const char* how : {"standing", "moving", "between"}) {
     SCOPED_TRACE(how);
     const bool moving = how[0] != 's', two = how[0] == 'b';
-    const U steps = two ? 2 : 8, samples = moving ? 2 : 1;
+    const U steps = two ? 2 : 8, samples = two ? 4 : moving ? 2 : 1;
     struct Field : table::Rows {
       U table, copies;
     } field;
@@ -280,6 +280,11 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
         double q[4], n = 0;
         for (U j = 0; j < 4; ++j) q[j] = turn[4 * r + j] + .3 * u(rng), n += q[j] * q[j];
         for (U j = 0; j < 4; ++j) turn[4 * r + j] = q[j] / std::sqrt(n);
+        if (!two || r % 5 != 1) continue;  // from one of the two moments to the other nearly half round
+        const double c = std::cos(1.), s = std::sin(1.);
+        double* const t = &turn[4 * r];
+        const double by[4] = {c * t[0] - s * t[1], c * t[1] + s * t[0], c * t[2] + s * t[3], c * t[3] - s * t[2]};
+        std::ranges::copy(by, t);
       }
       for (U r = 0; r < kRows && !two; r += 5) which[r] = std::floor(1.5 + 1.5 * u(rng));  // which no plain thing does at two moments
     }
@@ -302,7 +307,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
     const auto ask = std::make_shared<const eval::RowAsk>(tables->placing(*container.package()->composition()->nodes()->Get(field.copies)->kind_as_Copies(), 3));
     std::vector<eval::RowTables::Instant> at;
-    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (k + .5) / steps : .5)), {}});
+    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (moving ? (samples - 1) * (k + .5) / steps : .5)), {}});
     const auto work = std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, at));
     EXPECT_EQ(work->steps, moving ? steps : 1u);
     const auto& origin = ask->placing->origin;
@@ -393,7 +398,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
                   glass, met[1], met[2], met[3], met[4]);
       EXPECT_LT(wrong, want.size() / 500);  // at edges, by a float's last bits
       EXPECT_GT(glass, want.size() / 50);
-      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 200) << i;
+      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 400) << i;
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

@@ -316,36 +316,34 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
       if (work == out->works.size()) out->works.push_back(c.places);
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
-      // Of a frame of two moments, each in between: where its rows are, the space that they stand in, and the copied thing in that.
-      const bool rows = choice.between && l.steps == 2, below = choice.between && c.below.size() == 2;
-      std::optional<Places> places;
-      if (choice.between) places.emplace(draw, d->scene3->middle, moments);
-      std::optional<scene::Between> under;
-      if (below) {
-        scene::Between::Place at[2];
-        for (std::size_t k = 0; k < 2; ++k) std::ranges::copy(c.below[k], at[k].begin());
-        under.emplace(at[0], at[1]);
-      }
+      // Of a frame of two moments, where a copy is follows from where it is at both: with all that it stands in, as that of a thing alone.
+      const bool between = choice.between && std::max({std::size_t(l.steps), draw.model.size(), c.below.size()}) == 2;
       const auto part = [&](std::uint32_t m) { return m * moments / kMoments; };
       const auto shows = [&](std::uint32_t m) {
-        return std::array{rows ? part(m) : step(m, l.steps), places ? places->number(m) : step(m, draw.model.size()), below ? part(m) : step(m, c.below.size())};
+        return between ? std::array{part(m), 0u, 0u} : std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())};
       };
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
-        const std::uint32_t moment = m;
         std::uint32_t mask = 0;
         for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
         CopiesOf p{};
-        const double sixteenths = (2 * part(moment) + 1) * 8. / moments;
-        rows_of(seen_from(places ? places->at(moment) : draw.model.at(now[1]), origin), p.space);
-        scene::Mat4 child = c.below.at(below ? 0 : now[2]);
-        if (below) std::ranges::transform(under->at(sixteenths), child.begin(), [](double v) { return float(v); });
-        rows_of(child, p.below);
-        const std::uint32_t nearer = rows ? sixteenths >= 8 : now[0], other = rows ? 1 - nearer : nearer;
         if (l.matrices_of(l.steps - 1) + l.rows * rows::kMatrixWords > ~0u || l.which_of(l.steps - 1) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
-        p.matrices = std::uint32_t(l.matrices_of(nearer)), p.which = std::uint32_t(l.which_of(nearer));
-        p.other = std::uint32_t(l.matrices_of(other)), p.other_which = std::uint32_t(l.which_of(other));
-        if (rows) p.gone = float((nearer ? 12 - sixteenths : sixteenths - 4) / 8);
+        const auto put = [&](const std::array<std::uint32_t, 3>& at, float (&space)[12], std::uint32_t& matrices, std::uint32_t& which, float (&below)[12]) {
+          rows_of(seen_from(draw.model.at(at[1]), origin), space), rows_of(c.below.at(at[2]), below);
+          matrices = std::uint32_t(l.matrices_of(at[0])), which = std::uint32_t(l.which_of(at[0]));
+        };
+        p.alone = !between;
+        if (between) {
+          const auto all = [&](std::uint32_t step) {
+            return std::array{std::min<std::uint32_t>(step, l.steps - 1), std::min<std::uint32_t>(step, std::uint32_t(draw.model.size()) - 1), std::min<std::uint32_t>(step, std::uint32_t(c.below.size()) - 1)};
+          };
+          const double at = (2 * now[0] + 1) * 8. / moments;  // sixteenths of the shutter, of which the two steps are the 4th and the 12th
+          const std::uint32_t nearer = at >= 8;
+          put(all(nearer), p.space, p.matrices, p.which, p.below), put(all(1 - nearer), p.other_space, p.other, p.other_which, p.other_below);
+          p.gone = float((nearer ? 12 - at : at - 4) / 8);
+        } else {
+          put(now, p.space, p.matrices, p.which, p.below);
+        }
         p.rows = l.rows, p.child = c.child, p.work = work;
         p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
