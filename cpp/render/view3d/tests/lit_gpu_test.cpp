@@ -585,9 +585,10 @@ TEST(LitGpu, ASheetSendsOnWhatFallsOnItsOtherSide) {
     if (lamp == 0) b.light({{.3f, .5f, side}, {1, .9f, .8f}, 3});
     if (lamp == 1 || lamp == 2) {
       scene::Lamp l;
-      l.kind = lamp == 1 ? schema::LightKind::Ball : schema::LightKind::Rectangle, l.casts_shadows = false;
+      l.kind = lamp == 1 ? schema::LightKind::Ball : schema::LightKind::Rectangle, l.casts_shadows = false, l.angular_size = 0;
       scene::LampValue x;
-      x.color = {1, .9f, .8f}, x.strength = 9, x.at = {.6f, -.3f, 1.2f * side}, x.radius = .3f;
+      x.color = {1, .9f, .8f}, x.strength = 9;
+      if (lamp == 1) x.at = {.6f, -.3f, 1.2f * side}, x.radius = .3f, x.angle = float(2 * std::numbers::pi);  // it shines to every side
       if (lamp == 2) l.width = 1.5f, l.height = .8f, x.place = {1, 0, 0, 0, 0, side, 0, 0, 0, 0, side, 0, .6f, -.3f, 1.2f * side, 1};  // its light goes towards the sheet
       l.value = scene::Within<scene::LampValue>::of({&x, 1});
       b.lamp(l);
