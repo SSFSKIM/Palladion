@@ -491,6 +491,17 @@ TEST(ExactClear, WhatIsSaidOfItsShadow) {
     w.bodies = {black, matte(sheet_of("floor", {0, 0, -1}, 900), kOne * 0.5)};
     const std::string what = all_light ? "all light" : "the page's rules";
     expect(seen(Stage(w), 1 << 14), kOne * 0.5, "a floor, " + what, 2e-3);
+    if (all_light) {  // nor is one that isn't clear, past glass that bends the sky's light
+      Body sheet = matte(sheet_of("lid", {0, 0, 9}, 90000), {});
+      sheet.casts_shadows = false, sheet.double_sided = true;
+      World with = even(kOne);
+      with.all_light = true, with.camera = w.camera;
+      with.bodies = {clear_of(box_of("glass", {-900, -900, 0}, {900, 900, 1}), 1.5), w.bodies[1]};
+      const Vec bare = seen(Stage(with), 1 << 15).radiance;
+      with.bodies.push_back(sheet);
+      EXPECT_GT(bare.x, 0.2);
+      expect(seen(Stage(with), 1 << 15), bare, "a sheet that casts nothing above glass", 6e-3);
+    }
     w.bodies[1].metalness = 1, w.bodies[1].color = kOne, w.bodies[1].roughness = 0.1;
     EXPECT_LT(seen(Stage(w), 1 << 14).radiance.x, 1e-3) << what;
     // And a lamp's bulb is nothing to its light.
