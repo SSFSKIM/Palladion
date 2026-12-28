@@ -1,0 +1,48 @@
+{
+ "kind": "creature",
+ "words": "a short-haired tan hound with a white chest, white paws and hanging brown ears. It walks, sits, lies down, eats from the ground and wags; it has no blink and no face that acts",
+ "size": [
+  0.308,
+  1.052,
+  0.75
+ ],
+ "triangles": 199998,
+ "acts": true,
+ "can": [],
+ "licence": "free for any use, with two limits",
+ "limits": "Not for training AI models that compete with Meshy, and not for any use that export or sanctions law forbids (Meshy's terms of 4 December 2026).",
+ "source": "generated for Palladion from words alone; no picture of a real person or thing went in",
+ "credit": null,
+ "made": "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'",
+ "files": {
+  "rig.json": {
+   "sha256": "f6205ba1b111f6cee76b3bad1acdb3c743400489f5479bd51006be28002290e2",
+   "bytes": 20985
+  },
+  "skin.npz": {
+   "sha256": "44eb0b42a3ccf7d421b3f7f08ecc78e10635d4e25c75497f78cfc861550dd17d",
+   "bytes": 8194557
+  },
+  "look.npz": {
+   "sha256": "d84eea4e086f718728709379216f8988a252b9c7273c9ba992cb4c4ba148a3ca",
+   "bytes": 16760935
+  },
+  "card.toml": {
+   "sha256": "6bc393e3e490078fd2d1afa1a5057f2f4ba5970f3550323409dfa44b95c9837f",
+   "bytes": 14706
+  }
+ },
+ "page": {
+  "sha256": "396b6548c5a28b19d7ca99d323a1f10956a228b0ecce7c6838b5f92fc40ddcb2",
+  "bytes": 262833
+ },
+ "small": {
+  "sha256": "71ee3d0d9a2dc8ca56f0e3bf2026536860865657bf01ef87fe0e774c205f4d5d",
+  "bytes": 50447
+ },
+ "signs": [
+  {
+   "xmp": "<?xpacket begin=\"﻿\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\"\n    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n    xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\"\n    xmlns:meshy=\"https://www.meshy.ai/ns/aigc/1.0/\"\n    xmp:CreateDate=\"2026-12-28T12:58:42Z\"\n    dc:publisher=\"Meshy\"\n    Iptc4xmpExt:DigitalSourceType=\"http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia\"\n    meshy:AIGenerated=\"true\"\n    meshy:Provider=\"Meshy\"\n    meshy:System=\"blueberry-20261031\"\n    meshy:ContentID=\"01a2bcba-35fb-707e-9912-4be25c160e94\"\n    meshy:Info=\"https://www.meshy.ai/ai-content-detection\"/>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
+  }
+ ]
+}

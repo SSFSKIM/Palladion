@@ -248,6 +248,7 @@ def folded(its: Named, points: np.ndarray) -> dict[str, float]:
     axis = np.array([np.cos(a := np.clip(np.arctan2(axis[1], axis[0]) + np.arcsin(down), -1.4, 0.0)), np.sin(a)])
     long = float(np.ptp(body[:, 1:] @ axis))
     cell = 0.04 * long
+    volume = cell ** 2 * sum(a + b for a, b in _wide(body, cell).values())
     for side, sign in SIDES:
         mine = [names.index(f"{side} wing {k}") for k in range(1, 6)]
         on = np.flatnonzero(its.weights[:, mine].sum(1) > 0.95)
@@ -276,7 +277,7 @@ def folded(its: Named, points: np.ndarray) -> dict[str, float]:
                     cost = float(np.mean(np.where(off[ok] < 0, -0.8 * off[ok], off[ok]))) / long + 0.15 * float(1 - ok.mean()) + 0.05 * abs(yaw)
                     found = min(found, (cost, roll, yaw))
         best.append((*found[1:], squeeze, short, sweep))
-    return dict(zip(("slope", "roll", "yaw", "squeeze", "short", "sweep"), map(float, (np.arctan2(-axis[1], axis[0]), *np.mean(best, 0)))))
+    return {"volume": volume} | dict(zip(("slope", "roll", "yaw", "squeeze", "short", "sweep"), map(float, (np.arctan2(-axis[1], axis[0]), *np.mean(best, 0)))))
 
 
 def _posed(p, share, sign, wrist, fan, roll, yaw, squeeze, short, sweep):

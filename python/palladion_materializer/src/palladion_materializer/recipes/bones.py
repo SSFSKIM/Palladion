@@ -761,6 +761,36 @@ def thickness(its: Named, points: np.ndarray) -> float:
     return float(np.median(out)) if out else 0.0
 
 
+def toed(its: Named, points: np.ndarray) -> list[str]:
+    """Gives the toes of one on four legs the skin of its feet from their joint on. A rigger that leaves the front of a foot half to the leg above has the two pull it apart as soon
+    as they turn against each other, as in every animal that lies on its shanks. Where toes hold their skin already they keep it as it is. Whose it gave."""
+    out, at = [], dict(zip(its.names, range(len(its.names))))
+    for pair in ("front", "hind"):
+        feet, wrong = [], False
+        for side in ("left", "right"):
+            toes = [at[n] for n in bodies.row(at, f"{side} {pair} toes")]
+            if not toes or (leg := its.parents[toes[0]]) < 0:
+                continue
+            down = its.places[toes[0]] - its.places[leg]
+            long = max(float(np.linalg.norm(down)), 1e-9)
+            way = down / long + (0, -1, 0)
+            much = (points - its.places[toes[0]]) @ (way / max(float(np.linalg.norm(way)), 1e-9)) / (.5 * long) + .5
+            held = its.weights[:, [leg, *toes]].sum(1)
+            on = held > .5
+            much = np.clip(much, 0, 1)
+            much = much * much * (3 - 2 * much)
+            has = its.weights[:, toes].sum(1)
+            beyond = on & (much > .99)
+            wrong |= beyond.any() and float((has[beyond] / held[beyond]).mean()) < .75
+            feet.append((toes, leg, much, held, has))
+        for toes, leg, much, held, has in feet if wrong else ():
+            share = np.divide(its.weights[:, toes], has[:, None], out=np.eye(1, len(toes)).repeat(len(points), 0), where=has[:, None] > 1e-6)
+            its.weights[:, toes] = share * (much * held)[:, None]
+            its.weights[:, leg] = (1 - much) * held
+            out.append(its.names[toes[0]][:-2])
+    return out
+
+
 def tidy(weights: np.ndarray, parents: Sequence[int], points: np.ndarray, faces: np.ndarray, least: float = 0.25, soft: float = 0.0) -> tuple[np.ndarray, int]:
     """Takes away what a bone moves far from the rest of what it moves (a beak's tip that goes with a toe): of the pieces of the surface that a
     bone has a hand in, those that do not adjoin what the bone above it moves and those with less than ``least`` of the largest one's
