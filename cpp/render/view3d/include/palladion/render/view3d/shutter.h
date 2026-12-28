@@ -72,7 +72,7 @@ struct ShutterData {
   /// Draws whose shader numbers differ between the views: one bit per draw for opaque and
   /// transparent surfaces separately. Empty where that layer needs no second view for paint.
   std::vector<std::uint32_t> paint[2];
-  /// Tiles swept by moving, changing glass in the second half. The first view can see none of it.
+  /// Tiles swept in the second half by surfaces that the first view may not see.
   std::vector<std::uint32_t> swept;
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs

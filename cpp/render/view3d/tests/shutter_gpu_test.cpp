@@ -780,5 +780,38 @@ TEST_P(ShutterGpu, ALampsStreakIsTheSameWhereverTheTilesLie) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A changing surface comes out from behind another. The first view has no motion to send to any of
+// the tiles the second one needs, not even to the ones where the surface itself will be drawn.
+TEST(ShutterGpuOwn, AHiddenSurfaceSweepsIntoTheSecondView) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  draw.wide = true;
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 100.f});
+  b.view(v);
+  scene::Draw3 cover;
+  cover.mesh = meshes.cube;
+  cover.model = {scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, .1f, 0, -1.25f, 0, 1, 1}};
+  cover.material = {{0, 0, 0, 1}, 0, 1, {}};
+  b.draw3(cover);
+  scene::Draw3 ring;
+  ring.kind = scene::Draw3::Kind::Kernel;
+  ring.kernel = {meshes.ring, meshes.ring_outputs, 1, {0, .5f}, 33, 17, {0, 1, 0, 1}};
+  for (const float x : {-1.25f, 1.25f}) ring.model.push_back(scene::Mat4{.6f, 0, 0, 0, 0, .6f, 0, 0, 0, 0, .6f, 0, x, 0, 0, 1});
+  ring.material = {{1, 0, 0, 1}, 0, 1, {}};
+  ring.double_sided = true;
+  b.draw3(ring);
+  const auto result = draw.of(b.finish(), 2, true, kLook);
+  // 45 px per unit. Each of these columns sees at least one side of the ring pass it in the second half.
+  int least = 255;
+  for (U x = 335; x <= 405; ++x) least = std::min(least, int(result[((kHeight / 2) * kWidth + x) * 4]));
+  EXPECT_GT(least, 15);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d::raster_test

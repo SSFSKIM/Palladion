@@ -1491,7 +1491,11 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   // second view's source tiles and the places that read them. With fixed projected w the displacement
   // is affine in pixel and depth, so extrema over a clipped box are at the corners. Where the shape
   // is known only on the GPU, or perspective makes this bound unsafe, open the whole second view.
-  if (!moving_glass.empty()) {
+  if (wide && views == 2 && unknown) {
+    // A changing surface can leave cover between views. None of the first view's motions then says
+    // which tiles will see it. Its points are on the card, so no smaller footprint is known here.
+    swept.assign((tiles(f.width + 2 * margin) * tiles(f.height + 2 * margin) + 31) / 32, ~0u);
+  } else if (!moving_glass.empty()) {
     const U across = tiles(f.width + 2 * margin), down = tiles(f.height + 2 * margin);
     const auto& p = parts[1];
     const ClipOf clip(*f.source, f.width, f.height, p.step);
