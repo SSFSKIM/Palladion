@@ -324,8 +324,72 @@ Each pixel by itself turned out cheaper than one write for all the threads that 
 - The bound is made of the light as it is stored, and a look follows the exposure. Under an exposure below 1 a word therefore says as much more as the dimmest light gains (1.51 times); found by review. Without it a full red at a sixteenth could be shown at .67 where its tile said .60. No picture test shows it: bloom begins as the square of what is over its level.
 - **What a word costs is its writing.** A word that every pixel raises costs shading about what the reader saves; one that few pixels raise costs nothing. The rest of the record should be written once a tile, where ids are made, or by the few pixels that break it.
 
-## 11. Next
+## 11. Blur's limits by the picture's height
 
-1. Blur at 4K, which incremental-animation has handed over: the four limits by the picture's height; what `shutter.overlays` does in `hub_gear` 244, 1684 and 2164 (.2 to .3 ms at 1080p, 9 to 13 at 4K), by its tiles' kinds; then every second place along long ways, and one read between two columns. Held against 64 steps, narrow teeth (`hub_gear` 1000, 2000) and the spark's test first.
+Built for the 54th (`c12/n4-blur-by-height`). Section 9 names limits of the blur that stand in plain pixels. A limit that means "the eye can't see it" is now a part of the picture's height: `unit` is the shorter side over 1080, never under 1, and by it go the way under which a thing counts as still (`kHolds`), the way within which two motions count as one (`kAlike`), how far apart a place's samples lie, and `finer`. What a filter or its cost needs stays in pixels: how long a way it takes (`kFarthest`, `kColumns`), and how far one read reaches (`kFarWay`, 1.5 px).
+
+**The last one had gone by the height as well at first, and that was wrong** (found by review): the reach of a read is the filter's and not the eye's, so with 3 px a moment a pattern of 3 px kept its stripes. Now a pixel whose moments lie between 1.5 px and 1.5 of a 1080p pixel apart takes three reads along the way of each moment in place of going to its places.
+
+4K, palladion-l4 alone, ms a frame, before / after:
+
+| | blur | of it the look-up | `shutter.overlays` | whole frame |
+|---|---:|---:|---:|---:|
+| hub_gear 1680 to 1688 | 38.4 / 29.7 | 19.5 / 21.3 | 11.0 / .5 | 53.0 / 43.6 |
+| hub_gear 1000 to 1008 | 8.4 / 6.1 | 3.3 / 1.8 | .2 / .2 | 20.8 / 17.2 |
+| gearbox 300 to 308 | 13.6 / 12.7 | 4.4 / 4.1 | .1 / .1 | 77.8 / 76.0 |
+| classroom 200 to 208 | 3.2 / 3.0 | 1.7 / 1.6 | .2 / .1 | 41.1 / 38.2 |
+
+Beside the mean of 64 moments, two frames each, rms in codes: hub_gear 1000 2.16 / 2.48 (1080p has 2.65), 1684 5.46 / 5.49, 2000 6.57 / 6.61, classroom 200 5.03 / 5.06, gearbox 300 1.42 / 1.43. So 4K is about as far from the truth as 1080p was, not nearer.
+
+- The pixels under an overlay (9 to 13 ms in `hub_gear`) were tiles whose motions differ by 1 to 2 px of a 4K picture, which went to the kernels that search at every moment.
+- **The look-up itself hardly gains: 21 ms where all of a picture turns.** That is the greatest single pass of a 4K frame now, and its next lever is the number of its reads, not its limits.
+
+## 12. What shading costs: the sums of light, not the pixel
+
+Section 7 ends with "at 4K touching a pixel costs, not what is worked out for it". For first rays that holds. **For `lit3d.resolve`, the greatest pass at 4K in most films, it doesn't:** kernels with one part taken out, 4K, palladion-l4 alone, `resolve` + `resolve left`, ms:
+
+| | classroom | gearbox | fine | hub_gear |
+|---|---:|---:|---:|---:|
+| as it is | 4.98 + .59 | 6.40 + .43 | 4.57 + .19 | 2.54 + 1.26 |
+| without what surfaces send on | 3.20 | 5.38 | 4.40 | same |
+| without any light from all round | 2.19 | 4.66 | 3.84 | same |
+| without the lamps | 4.56 | 4.58 | 3.43 | same |
+| without both | 1.79 | 1.90 | 2.53 | same |
+| without any sum of light | 1.70 | 1.66 | 1.88 | 1.83 |
+| the surface alone, written | 1.31 | 1.27 | 1.06 | 1.88 |
+
+- Reading a pixel's records and writing it is 1.1 to 1.9 ms; the sums of light are 2.7 to 4.7 in lit films. Reading the lights' records once a tile gains only .1 to .6.
+- What surfaces send on is a loop over up to 64 places at every pixel (9 to 15 count at a point): 1.8 ms in `classroom`, 1.0 in `gearbox`. The rest of the light from all round is .7 to 1.0, the panels' lamps 1.1 to 1.8, the table of the lobe about .65.
+- 1080p, as it is / without both: 1.28 / .47, 1.56 / .46, 1.16 / .64, .70 / .70.
+
+**The places' sums from a grid (trial, `c12/n4-light-grid`).** A sum over places, divided by the sum of their weights, is smooth in space. So it is filled once a step into a grid of 64 x 64 x 64 on the lamps' own asinh scale and read by the picture's filter. By the numbers alone it is off by .17% at half of all points, 2 to 3% at one of 100 and 3 to 6% at one of 1000. Its cost doesn't depend on the number of places, so there could be more than 64.
+
+## 13. What surfaces send on, from one grid
+
+Built for the 55th (`c12/n4-sent-grid`, agreed with 3d-light). `engine.sent_grid` fills the grid of section 12 once for each different light, and every reader of a frame takes it from there: the lit view, its transparent layers, painted materials, and what a mirrored ray meets. The places are no longer in the record of the light from all round, so nothing a point costs hangs on how many there are.
+
+- **It lies in the world and not before the camera.** Its knots go by the places alone, closer about their middle (asinh), so it is the same grid wherever the camera stands, and a point that no camera sees has an answer like any other. Beyond the last place's reach it is as at its edge.
+- **Reading between the knots** against the exact mean at 4,096 points of a room of 8 x 6 x 3 m, each place with light of its own: off by .04% with 64 places and .5% with 1,024; at the worst point .1 and 3%. By numbers alone, other scenes with 1,024: a hall .4%, two rooms 80 m apart 1.2%, 400 m of open ground .9%.
+- **Filling it takes .18 ms for 64 places and 2.7 for 1,024** on an L4: 2.6 us a place. A scene whose light stands still pays that once.
+
+Whole films, every 240th run of 8 frames, palladion-l4 alone, ms a frame, before / after:
+
+| | 1080p | 4K |
+|---|---:|---:|
+| classroom | 15.8 / 14.0 | 37.7 / 33.5 |
+| of it: shading | 1.61 / 1.16 | 5.77 / 4.36 |
+| of it: what is mirrored | 6.92 / 5.57 | 10.5 / 9.2 |
+| gearbox | 29.0 / 28.9 | 74.3 / 74.8 |
+| of it: shading | 1.73 / 1.57 | 6.80 / 6.30 |
+| saddle, no such light | 7.05 / 7.03 | 19.4 / 19.1 |
+
+About 1.7 of classroom's 4.2 ms at 4K is another pass that the first run had slower; the rest is the grid's.
+
+**A second of a slow camera,** frames 200 to 224 at 1080p, against the loop over all places: `classroom` is off by .42 to .43 codes (rms) at every frame, `gearbox` by .15, one or two codes over whole walls. From a frame to the next that difference changes by .13 and .025 codes over blocks of 8 x 8 pixels, so nothing swims. Single blocks change by up to 4 codes. The one of 7, in `gearbox` 203, is a dark line of contact a pixel wide that is broken in either picture, at another pixel in each. Films without such light are the same bytes.
+
+## 14. Next
+
+1. The look-up along the motion in `hub_gear` 1680 (21 of a frame's 44 ms at 4K): fewer reads along long ways, one read between two columns.
 2. The tile's record, one that every pass reads, with light from keys' word in it and not beside it (`c12/light-keys`): what it holds, who writes it where ids are made, and what each pass would keep.
-3. Textures at 4K, as section 5 has it.
+3. Shading: the panels' lamps and the lobe's table (section 12); kernels by the kinds of lamp that a film has.
+4. Textures at 4K, as section 5 has it.

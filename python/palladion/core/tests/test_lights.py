@@ -9,8 +9,9 @@ import pytest
 
 import palladion as P
 import palladion.expr as E
-from palladion.core import Camera, ColorBy, Group, Light, Scene, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Group, Light, Path, Scene, Surface, SurfaceLines
 from palladion.core import lighting
+from palladion.core.tests.test_compiling import SQUARE
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -523,7 +524,7 @@ def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():
         s = Scene()
         first, then = s.beat(1), s.beat(1)
         s.timeline = s.seq(first, then)
-        late = Group(*(surface() for _ in range(40)))
+        late = Group(*(surface() for _ in range(40)), *(Path(*SQUARE) for _ in range(9)))  # the drawings are left out
         late.visible = 0.0
         late.tween("visible", to=1.0, start=1.0, during=then)
         s.add(Camera(), surface(), late, Light(kind="fill"))

@@ -40,6 +40,18 @@ struct ShapePush {
   U none = 0;
   Address nearest = 0, given = 0;
 };
+struct ShapeMesh {  // shape.slang's Mesh
+  Address now, from, to, indices;
+};
+struct ShapeCopiesPush {
+  Address ends, chunks, meshes, now, from, to;
+  U first, bits;
+  float scale;
+  U under;
+  float ahead;
+  U pad;
+  Address nearest = 0, given = 0;
+};
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;

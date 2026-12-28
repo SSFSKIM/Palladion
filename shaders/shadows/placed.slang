@@ -45,7 +45,7 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     Spot o = {};
     o.at = p.at, o.flat = o.normal = normalOf(p.normal);
     const float3 large = max(abs(p.at), abs(f->camera.origin));
-    o.off = kBits * max(large.x, max(large.y, large.z));
+    o.off = kPlaceBits * max(large.x, max(large.y, large.z));
     o.lift = o.normal * (p.clear + o.off);
     o.both = true;
 #ifdef MOVES

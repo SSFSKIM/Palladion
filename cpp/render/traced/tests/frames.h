@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -36,6 +37,27 @@ struct FramesMade {
   double seconds = 0;
   std::vector<ir::Hash> bytes;  // of each frame
   std::vector<State> states;    // and of its sum, where it was made one after another
+};
+
+/// Sums on a device that runs no kernel (cpp/gpu/testkit's trace device, whose refusals are what counts there): it tells zeros of each,
+/// and none would ever be good enough. Here the fifth of every frame is.
+class Answered final : public loop::JobSource {
+ public:
+  explicit Answered(std::shared_ptr<source::SumsSource> of) : of_(std::move(of)) {}
+  std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override { return of_->describe(stream, pos); }
+  std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override { return of_->frames(stream, pos); }
+  void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte>) override {
+    constexpr float kMany = 1e9f;
+    const State::After poor{kMany, 0}, good{0, kMany}, after[]{poor, poor, poor, poor, good, good};
+    State state;
+    state.samples = kMany, state.places = 1, state.parts = std::uint32_t(std::size(after));
+    std::vector<std::byte> words(told_bytes(state.parts));
+    std::memcpy(words.data(), &state, sizeof state), std::memcpy(words.data() + sizeof state, after, sizeof after);
+    of_->told(stream, pos, words);
+  }
+
+ private:
+  const std::shared_ptr<source::SumsSource> of_;
 };
 
 /// An engine and what its jobs share.
@@ -123,6 +145,7 @@ class Frames {
         return;
       }
       job.source = sums;
+      if (device_.facts().adapter.starts_with("trace ")) job.source = std::make_shared<Answered>(sums);
     } else {
       job.spec.streams.push_back({std::uint32_t(frames.size()), 0});
       job.source = of(ask.enough ? ask.at_once : 0);

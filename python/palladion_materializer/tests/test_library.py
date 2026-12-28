@@ -87,6 +87,15 @@ def test_what_the_library_lacks_is_said_and_leaves_nothing(at, spec, why):
     assert why in o.message and o.outcome != "locked"
 
 
+def test_a_model_that_only_comes_in_other_formats_says_which_to_look_for(at):
+    env, site, m, _ = at
+    site.list = {"blend": {}, "fbx": {}, "usd": {}, "Diffuse": {}}
+    _, lock = env.checkout("a", doc())
+    got = m.materialize(doc(), lock).outcomes
+    assert "glTF" in got[0].message and "blend" in got[0].message and "mesh=" in got[0].message
+    assert not m.candidates()
+
+
 def test_a_file_that_came_otherwise_is_asked_for_again_and_one_from_elsewhere_never(at):
     env, site, m, _ = at
     _, lock = env.checkout("a", doc())
