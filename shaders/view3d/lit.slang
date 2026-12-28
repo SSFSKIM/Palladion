@@ -22,6 +22,7 @@ struct ArrivesAt : IArriving {
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
+    float3 turned;  // what that is more at the place in the pixel that is lit
     ManyKnown known;
     uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
     float2 share(uint lamp) {
@@ -29,7 +30,7 @@ struct ArrivesAt : IArriving {
         return shareAt(lit, lamp, p, at);
     }
     bool own(out float3 normal) {
-        normal = at.normal;
+        normal = any(turned != 0.0) ? normalize(at.normal + turned) : at.normal;
 #ifdef VIEW_LAYERS
         return leans || any(sHeld.coatNormal != at.normal);
 #else
@@ -183,6 +184,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
     ArrivesAt arriving = { lit, f, p, leans };
+    arriving.turned = 0.0;
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
     const uint places = sBent.places;
     const float apart = sBent.apart(), spread = sBent.spread;
@@ -193,6 +195,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     float3 light = 0.0;
     float some = 0.0;
     [loop] for (uint i = 0u; i <= places; ++i) {
+        arriving.turned = 0.0;
         if (i == places) {  // normals that look away from the eye all over the pixel, as on a cap that shares its corners' with a side
             if (some > 0.0) break;
             one = s;
@@ -202,7 +205,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         } else if (places != 1u) {
             const float2 at = placeIn(i) * spread;
             if (!bentTo(s, at, one)) continue;
-            one.width = widthInPixel(sBent.width, apart, 0.0);
+            one.width = widthInPixel(sBent.width, apart, 0.0), arriving.turned = sBent.leans(at);
 #ifdef VIEW_LAYERS
             const float3 leans = sBent.leans(at), along = sHeld.along - one.normal * dot(one.normal, sHeld.along);
             over.coatNormal = normalize(sHeld.coatNormal + leans), over.along = along * rsqrt(max(dot(along, along), 1e-12)), over.apart = apart;
