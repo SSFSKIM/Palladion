@@ -1631,8 +1631,9 @@ struct Asked {
 };
 std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<const scene::OpenedScene> scene,
                                                               std::vector<std::int64_t> frames, const Asked& o = {}) {
+  const auto workers = std::make_shared<SceneWorkers>(scene);
   Parts parts;
-  parts.overlay = o.overlay, parts.two_views = parts.middle = o.one_view;
+  parts.overlay = o.overlay, parts.two_views = parts.middle = o.one_view, parts.rows = workers->brought.rows;
   auto registry = make_registry(o.cls, parts);
   if (scene->may_finish()) registry = add_finish(*registry);
   if (o.measured) registry = add_meter(*registry);
@@ -1648,7 +1649,7 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   graph::TodayRoots roots{.ids = o.ids, .ids_alone = o.ids && !o.picture};
   roots.measured = o.measured, roots.two_views = o.one_view;
   if (o.picture) roots.outputs = {graph::OutputKind::Rgba8};
-  PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
+  PackageSource source(workers, std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store, std::move(roots), ViewBounds::Whole,
                        Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
