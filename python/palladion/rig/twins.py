@@ -5,7 +5,7 @@ between corners. What only one of them has does not stay there half: it goes int
 
 from __future__ import annotations
 
-from typing import NamedTuple, Sequence
+from typing import Container, NamedTuple, Sequence
 
 import numpy as np
 
@@ -184,6 +184,19 @@ def small(them: Sequence) -> list[int]:
     return [k for k, (_, h, shape) in enumerate(them) if k != large(them) and picture_of(h) is None and np.sum(np.asarray(shape.verbs) == fb.PathVerb.MoveTo) == 1]
 
 
+def _along_all(lines: Sequence[np.ndarray]):
+    """All along closed lines, to find the nearest of."""
+    from scipy.spatial import cKDTree
+
+    return cKDTree(np.concatenate([np.concatenate([a + (np.roll(a, -1, 0) - a) * u for u in (0, .25, .5, .75)]) for a in lines]))
+
+
+def nearest(outline: Sequence[np.ndarray], places: np.ndarray) -> np.ndarray:
+    """Where on closed lines each of the places is nearest."""
+    edge = _along_all(outline)
+    return edge.data[edge.query(places)[1]]
+
+
 def back(mine: Sequence, goes: Returning, skins: Sequence[Lies], between: Met, way: int) -> None:
     """Has hair of which the other view has none, and that is drawn by itself, go back each path to its own root, within the outline that both heads have where they
     change: what of it stood out would be off that at once. The numbers of the paths are as `onto` has them; `skins` as `meets.returning`."""
@@ -192,7 +205,7 @@ def back(mine: Sequence, goes: Returning, skins: Sequence[Lies], between: Met, w
             goes.put(k, shape.points, skins, between, way, within)
 
 
-def onto(mine: Sequence, both: dict, between: Met, way: int, edges: Sequence[Met], near: float, hangs: bool) -> dict:
+def onto(mine: Sequence, both: Container[int], between: Met, way: int, edges: Sequence[Met], near: float, hangs: bool) -> dict:
     """Where the parts of a drawing go that are drawn by themselves, which how the whole drawing goes doesn't say. What `both` views have (`pairs`) is halfway
     between the two (`meets.Toward.put`). What only this one has, a nose of a line, the blush of a cheek on the far side, comes to lie in the outline that both have where they change, if
     it is no farther than `near` from that: seen from the side a nose is the edge of the face. A lock that hangs there goes back to its root. `edges`: whose
@@ -202,7 +215,7 @@ def onto(mine: Sequence, both: dict, between: Met, way: int, edges: Sequence[Met
     if not mine:
         return {}
     lines, out = [a for m in edges for a in m.laid.outline], {}
-    edge = cKDTree(np.concatenate([np.concatenate([a + (np.roll(a, -1, 0) - a) * u for u in (0, .25, .5, .75)]) for a in lines])) if lines else None
+    edge = _along_all(lines) if lines else None
     whole = mine[large(mine)]
     root = cKDTree(between.half(whole[0].there(all_along(whole[2].verbs, whole[2].points)), way)) if hangs else None
     for k in (k for k in small(mine) if k not in both):
