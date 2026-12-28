@@ -154,14 +154,14 @@ struct Blobs final : ir::Blobs {
 struct Mesh {
   std::uint32_t points = 0;
   std::vector<std::uint32_t> indices, vertices, shares;
-  std::vector<float> uvs, colors;
+  std::vector<float> uvs, colors, owns;
   bool bare = false;
   std::uint32_t vertex_count() const { return vertices.empty() ? points : std::uint32_t(vertices.size()); }
   std::uint32_t point(std::uint32_t vertex) const { return vertices.empty() ? vertex : vertices[vertex]; }
   std::uint32_t share(std::uint32_t vertex) const { return shares.empty() ? vertex : shares[vertex]; }
   std::vector<std::uint8_t> bytes() const {
     schema::ShapeMeshT m;
-    m.points = points, m.indices = indices, m.vertices = vertices, m.shares = shares, m.uvs = uvs, m.colors = colors, m.bare = bare;
+    m.points = points, m.indices = indices, m.vertices = vertices, m.shares = shares, m.uvs = uvs, m.colors = colors, m.owns = owns, m.bare = bare;
     flatbuffers::FlatBufferBuilder b;
     b.Finish(schema::ShapeMesh::Pack(b, &m));
     return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};

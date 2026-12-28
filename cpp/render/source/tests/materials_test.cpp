@@ -311,6 +311,30 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// Tells whether its pattern lies where its mesh says (AMaterialsPatternGoesAlongWithWhatFlows), and whether the ways across a pixel go along there: as a
+// surface's, and as a painted one's, whose points are written down before it is asked.
+bool carried(MaterialPoint at) {
+    const float3 x = float3(1.2, 1.6, 0.0), y = float3(-1.6, 1.2, 0.5);
+    const float3 own = float3(7.0, -3.0, 1.0) + x * at.uv.x + y * at.uv.y, ownX = x * at.uvX.x + y * at.uvX.y, ownY = x * at.uvY.x + y * at.uvY.y;
+    return length(at.own - own) < 1e-3 && length(at.ownX - ownX) < 0.01 * length(ownX) && length(at.ownY - ownY) < 0.01 * length(ownY);
+}
+struct Carried : ISurfaceMaterial {
+    struct Params { float3 base; };
+    static const uint reads = kReadsUv | kReadsCarried;
+    static Material eval(Params p, MaterialPoint at) { return carried(at) ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0); }
+};
+struct CarriedPaint : IPaintedSurface {
+    struct Params { float3 base; };
+    static const uint reads = kReadsUv | kReadsCarried;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(carried(at) ? p.base : float3(1.0, 0.0, 1.0)); }
+};
+struct AnyPaint : IPaintedSurface {
+    struct Params { float3 base; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.base); }
+};
 // Rings, squares and thin lines with hard edges; and what each pixel shows of them, worked out here at 256 places of it.
 struct Board : IPaintedSurface {
     struct Params { float rings, cells, line; };
@@ -1839,7 +1863,7 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 }
 
 // Between two samples that are bent the other way each and have values on both sides of what the shader looks for.
-TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
+TEST_F(Materials, AMaterialIsToldTheColourTheValueAndThePatternsPlaceOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
   const auto dress = [&](const std::string& type) {
@@ -1856,6 +1880,10 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
           k.values.insert(k.values.end(), {3 * x - y + way, 100});  // and one that nothing reads
           if (way < 0)
             for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) mesh.colors.push_back(float(c));
+          if (way < 0) {
+            mesh.uvs.insert(mesh.uvs.end(), {float(x), float(y)});
+            for (const double c : {7 + 1.2 * x - 1.6 * y, -3 + 1.6 * x + 1.2 * y, 1 + .5 * y}) mesh.owns.push_back(float(c));
+          }
         }
         auto raw = st::block(k);
         const std::uint64_t bytes = raw.size();
@@ -1889,6 +1917,12 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
   expect_alike(told, same);
+  Pictures carried, painted, paint;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Carried"), .blobs = blobs}, carried));
+  expect_alike(carried, same);
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("CarriedPaint"), .blobs = blobs}, painted));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("AnyPaint"), .blobs = blobs}, paint));
+  expect_alike(painted, paint);
 }
 
 // ---- What lets light through -------------------------------------------------------------------------------------------
