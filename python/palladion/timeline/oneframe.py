@@ -46,6 +46,7 @@ class OneFrame:
         at = max(min(int(self.at * core.frame_rate), end - 1), 0)  # one of no length has its first frame
         self.reached = Reached(core, frames, at, traced=(TraceNode,))
         self.reached.shown()
+        self.reached.light()
         view = self.compiler.s.__dict__.get("_view")  # the camera's group: whether it moves is read from its clips
         if view is not None:
             self.reached.need(view, ALL)
