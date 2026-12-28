@@ -151,7 +151,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     def sent(much: float | None) -> list[N.Node]:
         if much is None or said or lit is None:
             return []
-        automatic = N.Light(kind="fill", key=KEY + "fill")
+        automatic = N.Light(kind="fill", key=KEY + "sent")
         automatic.illuminance, automatic.site = much, lit.site
         return [automatic]
 

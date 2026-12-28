@@ -2168,9 +2168,12 @@ struct Asks {
       }
       if (const S::Light* l = n.kind_as_Light()) {
         const bool all_round = l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment, fill = l->kind() == S::LightKind::Fill;
+        if (fill_of_none(package, i)) {  // it gives no light: a word only
+          none = true;
+          continue;
+        }
         lit = true, casts = casts || (!fill && l->casts_shadows());
         around = around || (fill ? l->automatic() : all_round && l->casts_shadows());
-        none = none || fill_of_none(package, i);
       }
     }
     around = around && !none;

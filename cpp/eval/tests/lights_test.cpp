@@ -322,14 +322,13 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     ASSERT_TRUE(b) << (b ? "" : refusal(s));
     const auto bytes = frame(*b);
     const S::Tier1Section& t = *root(bytes).tier1();
-    ASSERT_EQ(t.fill() != nullptr, stated);
-    if (stated) is_light(of(*t.fill()->values()->Get(0)), {1, .5, .25});
+    EXPECT_EQ(t.fill(), nullptr);  // what a surface gets of one is measured, as it takes the colour of what stands in its way
     if (t.sent()) got[stated] = sent_at(*t.sent(), {0, 0, -5}, {0, 0, 1});
   }
-  const auto sky = ir::to_light(kDaylightColor);
+  const auto sky = ir::to_light(kDaylightColor), mine = ir::to_light({1, .5, .25});
   for (std::size_t k = 0; k < 3; ++k) {
     EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
-    EXPECT_NEAR(got[1][k], 0, 1e-6);
+    EXPECT_NEAR(got[1][k], mine[k], 1e-3);
   }
 }
 
