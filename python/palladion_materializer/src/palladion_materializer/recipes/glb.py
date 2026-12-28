@@ -12,6 +12,7 @@ from typing import Any, Iterator, NamedTuple
 
 import numpy as np
 
+from .. import signs
 from ..gathered import gathered
 from ..standins import pack
 
@@ -104,6 +105,30 @@ class Glb:
         self.doc["buffers"] = [{"byteLength": len(self.data)}]
         return pack(self.doc, self.data)
 
+    def _signed(self, marks, painted) -> None:
+        """Write the sources into the model and its textures. ``painted``: only these materials come
+        from the inputs where the recipe draws other parts (the inside of the mouth, for instance) itself."""
+        asset = self.doc.setdefault("asset", {"version": "2.0"})
+        extras = asset.setdefault("extras", {})
+        if not isinstance(extras, dict):
+            asset["extras"] = extras = {"original": extras}
+        extras["signs"] = marks
+        used = set()
+        for m in self.doc.get("materials", ()):
+            name = m.get("name", "")
+            if (painted is not None and name not in painted) or name in ("eye.l", "eye.r"):
+                continue
+            for _, t in textures(m):
+                texture = self.doc["textures"][t["index"]]
+                for source in (texture, *texture.get("extensions", {}).values()):
+                    if "source" in source:
+                        used.add(source["source"])
+        for i in sorted(used):
+            if "bufferView" in self.doc["images"][i]:
+                data = self.picture(i)
+                if (marked := signs.signed(data, marks)) is not data:
+                    self.doc["images"][i]["bufferView"] = self.hold(marked)
+
     def view(self, i: int) -> bytes:
         v = self.doc["bufferViews"][i]
         at, size = v.get("byteOffset", 0), v["byteLength"]
@@ -187,10 +212,12 @@ class Glb:
         self.doc.setdefault("bufferViews", []).append(view if target is None else {**view, "target": target})
         return len(self.doc["bufferViews"]) - 1
 
-    def compact(self) -> None:
+    def compact(self, marks=(), *, painted=None) -> None:
         """Leaves out the pictures, tables and bytes that nothing names any more, and with them the packed copy of a table that is
         here unpacked, too."""
         doc = self.doc
+        if marks:
+            self._signed(marks, painted)
         for h in (*(p for m in doc.get("meshes", ()) for p in m["primitives"]), *doc.get("bufferViews", ())):
             if packed := _PACKED & set(h.get("extensions", ())):
                 h["extensions"] = {k: v for k, v in h["extensions"].items() if k not in packed}

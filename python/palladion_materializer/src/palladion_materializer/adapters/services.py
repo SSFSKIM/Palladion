@@ -516,9 +516,10 @@ class Hi3D(_Service):
 
     def _lost(self, view: View) -> str:
         known = sorted(o.provider_ids["job"] for o in view.others if o.provider_ids.get("job") and abs(_apart(o, view)) < 900)
-        return (f"its answer was lost, and hi3d can't be asked for a job without its task_id. Look into the task records of its console (platform.hi3d.ai) for one "
-                f"that began at {view.submitted_at} (UTC)" + (f" and is none of {', '.join(known)}, which are known" if known else "")
-                + ": `resolve --found <its task_id>` fetches it; if there is none, `resolve --not-created`")
+        return ("its answer was lost, and hi3d can't be asked for a job without its task_id. Look into the task records of its console "
+                f"(platform.hi3d.ai/console/usage/detail) for the first one created soon after {view.submitted_at} (UTC; 14 s when it was tried) "
+                "whose input image is this one's picture" + (f" and that is none of {', '.join(known)}, which are known" if known else "")
+                + ". The id is shortened there: copy it by the button beside it. `resolve --found <its task_id>` fetches it; if there is none, `resolve --not-created`")
 
 
 def _apart(a: View, b: View) -> float:

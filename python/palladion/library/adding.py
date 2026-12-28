@@ -26,6 +26,7 @@ import numpy as np
 
 from palladion import library
 from palladion.figures.files import PARTS
+from palladion_materializer import signs
 
 MOST = 70_000_000  # a person with a face for close-ups has 40 to 66 MB; the first use waits some seconds for it, once
 SMALL = 240
@@ -43,6 +44,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--kind", required=True, choices=library.KINDS)
     p.add_argument("--words", required=True, help="what it is, in words that somebody would look for")
     p.add_argument("--licence", default="", help="its short name, as CC0-1.0 or CC-BY-4.0")
+    p.add_argument("--limits", help="what its maker's terms keep whoever uses it from, in a sentence, where the licence's name doesn't say it")
     p.add_argument("--source", default="", help="where it comes from: an address, or who made it")
     p.add_argument("--credit", default="", help='the line of the end titles that the licence asks for, as "Rain by Blender Studio, CC BY 4.0", or nobody')
     p.add_argument("--made", help="how it was made")
@@ -59,7 +61,7 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-def add(name: str, given: str, *, kind: str, words: str, licence: str, source: str, credit: str = "", made: str | None = None,
+def add(name: str, given: str, *, kind: str, words: str, licence: str, source: str, credit: str = "", limits: str | None = None, made: str | None = None,
         better_than: str | None = None, large: bool = False, page: Path | None = None, out: Path) -> tuple[dict, Path]:
     there = library.entries()
     if not library.NAME.fullmatch(name) or name in RESERVED:
@@ -74,7 +76,7 @@ def add(name: str, given: str, *, kind: str, words: str, licence: str, source: s
     if not credit.strip() or credit == "nobody" and re.search(r"\bBY\b", licence.upper()):
         raise Refused(f"say --credit: the line that {licence} asks for in the end titles" + (", since it asks that somebody is named" if credit else ", or nobody"))
     with tempfile.TemporaryDirectory(prefix="palladion-library-") as tmp:
-        files, drawn, how = _given(given, Path(tmp) / "it")
+        files, drawn, how, inherited = _given(given, Path(tmp) / "it")
         if not (made := made or how):
             raise Refused("say how it was --made")
         rows = {n: _row(p) for n, p in files.items()}
@@ -86,9 +88,13 @@ def add(name: str, given: str, *, kind: str, words: str, licence: str, source: s
         size, triangles, acts, can = _measured(folder, files, kind)
         page = _page(page or drawn, folder, Path(tmp), kind if acts else None)
         pictures = {"page": page, "small": _small(page, Path(tmp) / "small.png")}
-        e = {"kind": kind, "words": words, "size": size, "triangles": triangles, "acts": acts, "can": can, "licence": licence, "source": source,
+        e = {"kind": kind, "words": words, "size": size, "triangles": triangles, "acts": acts, "can": can, "licence": licence, **({"limits": limits} if limits else {}), "source": source,
              "credit": None if credit == "nobody" else credit, "made": made, **({"better_than": better_than} if better_than else {}), "files": rows,
              **{n: _row(p) for n, p in pictures.items()}}
+        marks = (signs.file(files["model.glb"], files) if "model.glb" in files else
+                 json.loads(files["rig.json"].read_text()).get("signs", []))
+        if statements := signs.merge(inherited, marks):
+            e["signs"] = statements
         out.mkdir(parents=True, exist_ok=True)
         for p in (*files.values(), *pictures.values()):
             shutil.copyfile(p, out / _row(p)["sha256"])
@@ -138,8 +144,8 @@ def _bytes(e: dict) -> int:
 
 
 # -- what is given -------------------------------------------------------------------------
-def _given(given: str, to: Path) -> tuple[dict[str, Path], Path | None, str | None]:
-    """Its files by their names in the entry, a page that was drawn of it already, and how it was made, where that is known."""
+def _given(given: str, to: Path) -> tuple[dict[str, Path], Path | None, str | None, list]:
+    """Its files by their names in the entry, a page that was drawn of it already, and how it was made, where that is known, and signs from the lock."""
     lock, _, asset = given.rpartition(":")
     if lock and (Path(lock) / "lock.json").is_file():
         return _made(Path(lock), asset, to / "given")
@@ -156,19 +162,19 @@ def _given(given: str, to: Path) -> tuple[dict[str, Path], Path | None, str | No
         if rest := sorted(p.name for p in at.iterdir() if p not in files.values() and not p.name.startswith(".")):
             raise Refused(f"{at} holds {', '.join(rest)}, which this engine reads of no figure, so an entry of it might lack something. Give a folder "
                           f"without that, or, if a figure is to have it, add it to PARTS in palladion/figures/files.py")
-        return {n: p for n, p in files.items() if p.exists()}, None, None
+        return {n: p for n, p in files.items() if p.exists()}, None, None, []
     if at.is_dir():
         main = sorted(at.glob("*.glb"))
         if len(main) != 1:
             raise Refused(f"{at}: neither one *.rig.json nor one *.glb lies there")
         return {"model.glb": main[0], **{str(p.relative_to(at)): p for p in sorted(at.rglob("*"))
-                                         if p.is_file() and p != main[0] and not any(q.startswith(".") for q in p.relative_to(at).parts)}}, None, None
+                                         if p.is_file() and p != main[0] and not any(q.startswith(".") for q in p.relative_to(at).parts)}}, None, None, []
     if at.suffix.lower() == ".glb" and at.is_file():
-        return {"model.glb": at}, None, None
+        return {"model.glb": at}, None, None, []
     raise Refused(f"{given}: neither a figure's folder, nor a GLB or a folder with one, nor <lock>:<asset>")
 
 
-def _made(lock: Path, asset: str, to: Path) -> tuple[dict[str, Path], Path | None, str]:
+def _made(lock: Path, asset: str, to: Path) -> tuple[dict[str, Path], Path | None, str, list]:
     """A made asset as its lock and the store have it."""
     from palladion_materializer.blobstore import BlobStore
     from palladion_materializer.codes import MaterializerError
@@ -201,7 +207,7 @@ def _made(lock: Path, asset: str, to: Path) -> tuple[dict[str, Path], Path | Non
             how.append(f"{n.removeprefix(asset + '/') if n != asset else 'the whole'}: " + (
                 f"our recipe {x['recipe']['name']} {x['recipe']['version']}" if x["kind"] == "made" else x["request"]["spec"]["model"]))
     sheet = entry.get("sheet")
-    return files, sound(sheet) if sheet and store.has(sheet) else None, "; ".join(how)
+    return files, sound(sheet) if sheet and store.has(sheet) else None, "; ".join(how), entry["media"].get("signs", [])
 
 
 def _folder(to: Path, files: dict[str, Path]) -> None:

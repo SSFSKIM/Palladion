@@ -107,7 +107,10 @@ def check_machine(ck: Checker, machine: Any, where: str) -> None:
 
 def check_solid_media(ck: Checker, media: Mapping[str, Any]) -> None:
     """``media`` of a solid: measured on arrival; what could not be read is null, with the reason in ``unread``."""
-    ck.obj(media, "$.media", required=("container", "gives", "extent", "triangles", "parts", "pictures", "joints", "shapes", "unread"))
+    ck.obj(media, "$.media", required=("container", "gives", "extent", "triangles", "parts", "pictures", "joints", "shapes", "unread"), optional=("signs",))
+    for i, sign in enumerate(ck.lst(media.get("signs", []), "$.media.signs")):
+        for key, value in ck.open_obj(sign, f"$.media.signs[{i}]").items():
+            ck.string(value, f"$.media.signs[{i}].{key}")
     ck.string(media["container"], "$.media.container")
     ck.enum(media["gives"], "$.media.gives", ("solid",))
     ck.opt_string(media["unread"], "$.media.unread")

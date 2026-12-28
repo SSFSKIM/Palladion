@@ -38,7 +38,9 @@ SIDED = ("eyeBlink", "eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLoo
          "mouthSmile", "mouthFrown", "mouthDimple", "mouthStretch", "mouthPress", "mouthUpperUp", "mouthLowerDown",
          # the upper lid's line and the lower one's, falling to the outside; the brow drawn in, its outer end down, its inner end up alone;
          # a cheek alone; the corner of the mouth drawn in
-         "eyeLidFall", "eyeLidLowFall", "browIn", "browOuterDown", "browInnerLift", "cheekPuffOne", "mouthNarrow")
+         "eyeLidFall", "eyeLidLowFall", "browIn", "browOuterDown", "browInnerLift", "cheekPuffOne", "mouthNarrow",
+         # how far the tears of an eye are: at .2 it is full, each whole number is one that has run down (`tears.py`)
+         "tears")
 WHOLE = ("browInnerUp", "cheekPuff", "jawOpen", "jawForward", "jawLeft", "jawRight", "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
          "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "tongueOut",
          # the lips rolled out; the mouth turned as a whole, up at her left; pupils wide (1) or small (-1)
@@ -210,7 +212,7 @@ class SolidControls(Controls):
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
     a shape made of others alone, shows nothing, and a warning says so. So it does where a pose speaks of a finger that isn't among `fingers`."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, fingers=CURLS, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=()):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, fingers=CURLS, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=(), aloft: str | None = None):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -225,6 +227,7 @@ class SolidControls(Controls):
         if held:
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
+        self.aloft = aloft  # what is answered to who seats one that never lands
         self.heads = tuple(heads)  # the places that go with its head, which that puts on things
         #: Limbs that are put somewhere.
         self.rests: tuple = ()  # what of its body can rest on a thing (`leaning.names`)
@@ -235,10 +238,10 @@ class SolidControls(Controls):
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", *_FEELS, *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", "greets", *_FEELS, *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
-        if name in ("face", "gaze", "startled", breath.BREATH, *_FEELS):
+        if name in ("face", "gaze", "startled", "greets", breath.BREATH, *_FEELS):
             return (*self.parts["face"], "face") if name == "face" else (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -250,6 +253,11 @@ class SolidControls(Controls):
 
     def _none(self, name):
         raise KeyError(f"a pose of this figure can't speak of {name!r}: {_near(name, (*self.names(), *self.own))}")
+
+    @property
+    def has_face(self) -> bool:
+        """Whether a control moves something of its face: words of its own may be of its body, and tears run down one that is still."""
+        return self.has is None or bool(self.has - self.words - {"tearsLeft", "tearsRight"})
 
     def lacks(self, name: str, shape: str | None = None) -> bool:
         """Whether nothing of a word shows on this figure: of a face control, or of a feature's shape."""
@@ -274,9 +282,13 @@ class SolidControls(Controls):
         if name in self.words:
             if self.lacks(name) and not (isinstance(v, (int, float)) and v == 0):
                 self._nothing(repr(name))
-        elif self.has is not None and not self.has - self.words:
-            part = name.split(" ")[-1].rstrip("s") + "s"
-            if name == "face" and v or name in _FACE or name in SIDED or v != "rest" and (name == "mouth" or part in ("eyes", "brows")):
+        elif not self.has_face:
+            part = name if name == "mouth" else name.split(" ")[-1].rstrip("s") + "s"
+            if part in ("eyes", "brows", "mouth"):
+                asks = v != "rest" and not any(n != "rest" and n in self.shapes[part] and not self.lacks(part, n) for n in ([v] if isinstance(v, str) else v if isinstance(v, Mapping) else ()))  # a shape of tears shows
+            else:
+                asks = name == "face" and v or (name in _FACE or name in SIDED) and self.lacks(name)
+            if asks:
                 warnings.warn_explicit(f"this figure has no face that acts, and nothing shows of {name!r}: it speaks by its head, its body and its own words", UserWarning, *call_site(), registry=_SAID)
         elif name in _FACE or name in SIDED:
             if self.lacks(name):
@@ -314,8 +326,8 @@ class SolidControls(Controls):
                 out["head", name] = number(name, v)
             elif name == "gaze":
                 out["gaze", "at"] = self._gaze(v if says.get("blink") is not False else {**(v if isinstance(v, Mapping) else {"at": v}), "blink": False})
-            elif name == "startled":  # no state but something that happens, at the pose's moment (`looks.startled`)
-                out["gaze", "startled"] = number(name, v)
+            elif name in ("startled", "greets"):  # no state but something that happens, at the pose's moment (`looks.happens`)
+                out["gaze", name] = number(name, v)
             elif name in _FEELS:  # and how one comes to a feeling (`rig.feels`)
                 if name == "hides" and "feels" not in says:
                     raise ValueError("hides: how much of what it feels it keeps to itself is said with that, {'feels': 'sad', 'hides': .7}")
@@ -357,6 +369,8 @@ class SolidControls(Controls):
         v, out = self._wears(name, v)
         self._parts(name, v, ("turn", "nod", "tilt", "shift", "wears", *(("at", "by") if name == "hips" else ("at", "with", "by") if name == "head" else ())))
         out |= {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
+        if name == "hips" and "at" in v and self.aloft:
+            raise ValueError(self.aloft)
         if "at" in v and v["at"] is None:  # it stands up, or the head is let go (`Figure.on_goals`)
             out[name, ("off",)] = 1.0
         elif name == "head" and any(k in v for k in ("at", "with", "by")):

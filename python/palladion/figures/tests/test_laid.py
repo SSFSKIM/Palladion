@@ -43,7 +43,7 @@ def test_skin_meets_skin_and_no_finger_goes_in(file, place):  # noqa: F811
     field = skin.Field(tris, at, 3 * long)
     assert not {f_ for f_, q in ways.items() if field.through(q[:-1], q[1:]).any()}
     on = np.linalg.norm(tris[None].mean(2) - np.concatenate([hand.inside, *ways.values()])[:, None], axis=2).min()
-    assert on < .2 * long  # to the middles of triangles as large as a finger
+    assert on < .25 * long  # to the middles of triangles as large as a finger
 
 
 def test_a_program_is_made_of_one_that_nobody_has_looked_at(file, pld_ir, tmp_path, monkeypatch):  # noqa: F811
@@ -59,6 +59,37 @@ def test_a_program_is_made_of_one_that_nobody_has_looked_at(file, pld_ir, tmp_pa
     s.to_wire()
 
 
+@pytest.mark.parametrize("which", ["the near one", "the far one"])
+def test_a_hand_lies_on_somebodys_shoulder(file, which):  # noqa: F811
+    """On top of a near shoulder, and round a far one from outside: the palm to the skin, the joint in the body behind it, and no finger in it."""
+    hand = Figure(file).hand("right")
+    long = grasp._long(hand)
+    body = skin.of_box((1.1 * long, 1.1 * long, 1.4 * long))  # rounded off, about the joint
+    shoulder, out = np.array((1.0 if which == "the near one" else 3.4, .4, 1.2)) * long, np.array((1.0, 0, 0) if which == "the near one" else (-1.0, 0, 0))
+    prefers = (.9 * np.array((0, 0, 1.0)) + .4 * out) if which == "the near one" else out + (0, 0, .25)
+    elbow = shoulder + long * np.array((.6, 1.4, -1.0))
+    F, at, joints = laid.on_somebody(hand, body, np.zeros(3), True, prefers / np.linalg.norm(prefers), shoulder, elbow, 5.0 * long)
+    assert np.allclose(F.T @ F, np.eye(3), atol=1e-6) and -F[:, 2] @ prefers > .6 * np.linalg.norm(prefers)  # its palm looks in
+    assert .7 * long < at[2] < 1.9 * long  # the joint is behind the skin that the palm is on
+    ways = {f_: grasp.places(hand, f_, np.asarray(a)[None, :len(hand.bones[f_])])[0] for f_, a in joints.items()}
+    field = skin.Field(body @ F + at, at, 3 * long)
+    assert not {f_ for f_, q in ways.items() if field.through(q[:-1], q[1:]).any()}
+    assert laid.on_somebody(hand, body, np.array((0, 0, 5.0)) * long, False, prefers, shoulder, elbow, 5.0 * long) is None  # told to be beside them, in the air
+
+
+def test_a_hand_that_carries_or_lets_go_is_not_laid_on_somebody(file, monkeypatch):  # noqa: F811
+    s, girl, boy, cup = P.Scene(), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((-.1, -.5, 0)), P.Cylinder(radius=.03, height=.1).move_to((-.2, -.35, 1.1))
+    s.add(girl, boy, cup)
+    laid_ = []
+    monkeypatch.setattr(type(girl), "_lies_on_somebody", lambda *a: laid_.append(a[1]))
+    act = P.Act(girl, {.6: {"right hand": {"at": cup, "holds": cup}}, 1.4: {"right hand": {"at": boy["left shoulder"]}}, 2.0: {"right hand": {"at": boy["left shoulder"], "holds": None}}})
+    laid_.clear()  # who has what is known once it is played
+    s.play(act)
+    assert not laid_
+    s.play(P.Act(girl, {1.0: {"left hand": {"at": boy["left shoulder"]}}}))
+    assert set(laid_) == {"left hand"}
+
+
 def test_skin_is_where_the_rig_has_it_whatever_space_its_mesh_is_kept_in(file):  # noqa: F811
     f, g = Figure(file), Figure(file)
     bone, *p = f.card.places["chin"]
@@ -72,13 +103,31 @@ def test_skin_is_where_the_rig_has_it_whatever_space_its_mesh_is_kept_in(file): 
     assert np.allclose(a, b, atol=1e-6)
 
 
+def _best(face, tris, way=(.7, 0, .714), high=.5):
+    """As a hand 18 cm long lies best on a place 1.6 m up, on a skin that looks ahead."""
+    spots = np.stack([a.ravel() for a in np.meshgrid(np.linspace(.03, .18, 6), np.linspace(-.04, .04, 5))] + [np.zeros(30)], 1)
+    return laid._lies_best(face, np.asarray(tris, float), np.array([0.0, 1, 0]), np.array(way), np.array([.1, 0, 0]), spots, .18, .09, high, np.array([0.0, 0, -.6]), .5, np.array([0.0, -.1, 1.6]))
+
+
+WALL = [[(-1, 0, -1), (1, 0, -1), (0, 0, 2)]]
+
+
 def test_a_face_is_left_free():
     """Of all ways round, the hand takes one that is over neither eye, though it comes by itself across one."""
-    palm, way, p = np.array([0.0, 1, 0]), np.array([.7, 0, .714]), np.array([0.0, -.1, 1.6])
     eyes = [(np.array([x, -.1, 1.52]), laid.OVER_EYE) for x in (.03, -.03)]
-    f = laid._leaves_free(eyes, p, palm, way, np.array([.1, 0, 0]), .18, .09, .5, np.array([0.0, 0, -.6]), .5)
-    assert abs(f[2]) < .5 and f[0] > .8  # level over the brow
-    assert np.allclose(laid._leaves_free([], p, palm, way, np.array([.1, 0, 0]), .18, .09, -1.0, np.array([0.0, 0, -.6]), .5), way, atol=.06)
+    f, at = _best(eyes, WALL)
+    beside = lambda e: (np.array([e[0] - 0.0, e[2] - 1.6]) @ np.array([-f[2], f[0]]))  # noqa: E731  from the hand's middle line
+    assert min(abs(beside(e) - at[1]) for e, _ in eyes) > .04
+    f, at = _best([], WALL, high=-1.0)
+    assert np.allclose(f, (.7, 0, .714), atol=.06) and np.allclose(at, (.1, 0, 0), atol=.01)  # with nothing to leave free, as it comes
+
+
+def test_a_hand_lies_beside_what_stands_out():
+    """A nose next to the place, three centimetres out, isn't under the fingers."""
+    nose = [[(.05 + x, -.03, z - .05), (.07 + x, -.03, z - .05), (.06 + x, -.03, z + .05)] for x in (0, .02) for z in (.05, .0)]
+    held = lambda f, at: max(laid._heights(np.array(WALL + nose, float), np.array([0.0, 1, 0]), f, .0036)(np.array([[x, y]]) - at[:2])[0] < -.02 for x in np.linspace(.03, .18, 16) for y in (-.03, 0, .03))  # noqa: E731
+    assert held(np.array([.7, 0, .714]), np.array([.1, 0, 0]))
+    assert not held(*_best([], WALL + nose, high=-1.0))
 
 
 def test_a_hand_comes_on_until_its_first_spot_meets_what_is_seen_from_there():

@@ -60,5 +60,28 @@ TEST(FilmLooks, AreAFilmWhereverItsPassagesStand) {
   EXPECT_EQ(taken.positions(), frames);
 }
 
+// Of a film's frames the heaviest of each kind, and the film of those alone: they stand in it as they stood, passages too.
+TEST(FilmLooks, TheHeaviestOfEachKindAreAFilmOfTheirOwn) {
+  const std::vector<W::MixedFrame> into{mix(0, 100, 1, 0)};
+  const std::vector<ChunkSupply::Stretch> film{{0, 0, 21, {}}, {0, 0, 1, into}, {1, 5, 11, {}}};
+  const FilmLooks looks = film_looks(film, 10, shot_of);  // 0, 20, 10; the passage; 5, 15
+  ASSERT_EQ(looks.shots.front().frames, (std::vector<std::int64_t>{0, 20, 10}));
+  ASSERT_EQ(looks.shots.back().frames.size(), 2u);
+  using Weight = render::loop::Engine::Weight;
+  const auto kind = [](std::uint8_t k) {
+    ir::Hash h{};
+    h.bytes[0] = k;
+    return h;
+  };
+  const std::vector<std::optional<Weight>> weights{Weight{5, kind(1)}, Weight{9, kind(1)}, std::nullopt, Weight{7, kind(2)}, Weight{3, kind(3)}, Weight{8, kind(1)}};
+  EXPECT_EQ(heaviest(weights, 12), (std::vector<std::uint32_t>{1, 3, 4}));
+  EXPECT_EQ(heaviest(weights, 2), (std::vector<std::uint32_t>{1, 3})) << "the heavier kinds";
+  const Chosen all = only(looks, heaviest(weights, 12), [](std::uint32_t package) { return "s" + std::to_string(package); });
+  EXPECT_EQ(all.places, (std::vector<std::string>{"frame 20 of s0", "a frame of two pictures", "frame " + std::to_string(looks.shots.back().frames[0]) + " of s1"}));
+  source::FilmSource taken{source::FilmSource::With{}};
+  ASSERT_NO_THROW(taken.append(all.looks.shots, all.looks.passages));
+  EXPECT_EQ(taken.positions(), 3u);
+}
+
 }  // namespace
 }  // namespace palladion::daemon::jobs::detail

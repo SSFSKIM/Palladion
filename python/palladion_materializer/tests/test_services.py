@@ -6,6 +6,7 @@ import base64
 import dataclasses
 import json
 import shutil
+from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -130,7 +131,7 @@ def test_what_is_lost_at_tripo_and_not_done_yet_is_waited_for(env, shop):
 
 @both
 @pytest.mark.parametrize("fault, value", [("poll", (429, {"code": 1007, "message": "slow down"}, [("Retry-After", "1")])), ("poll", (502, b"<html>bad gateway</html>")),
-                                          ("expired", 2), ("cut", 1), ("short", 2)])
+                                          ("expired", 2), ("cut", 2), ("short", 2)])  # cut: as Hi3D's fifth file was, twice, on 2026-12-28
 def test_a_hiccup_after_the_purchase_costs_nothing(env, shop, who, fault, value):
     shop.once[fault] = value
     m, lock = env.checkout("a", chain(solid(env, who)))
@@ -540,6 +541,11 @@ def test_whoever_has_a_thing_remade_by_a_service_is_told_the_price_and_what_to_t
     m.write_bytes(dump_bytes(chain(own)))
     got = outcomes(env.materialize(m, lock))["a"]
     assert got["outcome"] == "stale" and "for 0.90 USD" in got["message"] and "--renew a." in got["message"] and not shop.jobs, got
+    plan = lambda *more: {i["id"]: i for i in json.loads(env.cli("plan", "--manifest", m, "--lock-dir", lock, *more).stdout)}  # noqa: E731
+    assert "estimate" not in plan()["a/mesh"]
+    its = plan("--renew", "a")
+    assert its["a/mesh"]["would"] == "call" and Decimal(its["a/mesh"]["estimate"]["amount"]) == Decimal("0.90") and its["a"]["would"] == "waiting"
+    assert not shop.jobs and "a/mesh" not in {r["asset"] for r in env.rows() if r["provider"] == "hi3d"}
 
 
 def test_the_chain_that_the_sdk_writes_buys_nothing_before_the_picture_is_picked(tmp_path, shop):

@@ -86,6 +86,7 @@ class FieldPaint(ShaderPaint):
             **grids, "palette": _row(stops), "s": ShaderSampler(),
             "span": self._two("color_range", span), "steps": steps, "lines": lines, "ink": _with_opacity(line_color), "ink_opacity": line_opacity, "width": self._width(line_width),
             "holes": float(gaps is not None), "missing": _with_opacity(missing), "nearest": float(own.kind == "whole"),
+            "grain": _grain(_numbers(column, gaps)),
             "end": tuple(float(a.past == "edge") for a in (*node.axes, node.axes[0])[:2]), **part})
 
     file = _FILE
@@ -175,13 +176,13 @@ def _ends(axis) -> tuple:
     return min(ends), max(ends)
 
 
-def _reach(column: FieldColumn, gaps: FieldColumn | None) -> tuple:
-    """The least and the greatest of its numbers, over all moments."""
+def _numbers(column: FieldColumn, gaps: FieldColumn | None) -> list[np.ndarray]:
+    """Its numbers that are shown, of all moments, as they are kept."""
     def all_of(c):
         own = c.field.columns[c.index]
         return [own.values] if own.values is not None else [s.values[c.name] for s in c.field.samples]
 
-    values = [np.asarray(v, float).ravel() for v in all_of(column)]
+    values = [np.asarray(v).ravel() for v in all_of(column)]
     if gaps is not None:
         there = [np.asarray(v).ravel() > 0 for v in all_of(gaps)]
         if len(there) == len(values):
@@ -191,7 +192,22 @@ def _reach(column: FieldColumn, gaps: FieldColumn | None) -> tuple:
     values = [v for v in values if len(v)]
     if not values:
         raise ValueError("FieldPaint: there is no number that is shown")
+    return values
+
+
+def _reach(column: FieldColumn, gaps: FieldColumn | None) -> tuple:
+    """The least and the greatest of its numbers, over all moments."""
+    values = _numbers(column, gaps)
     return min(float(v.min()) for v in values), max(float(v.max()) for v in values)
+
+
+def _grain(values: list[np.ndarray]) -> float:
+    """The step from the greatest of them to the next number that a shader's texture can hold, 16 bits where they are kept so and
+    else 32: flat ground that was worked out is uneven by about that. None of whole numbers that it holds exactly."""
+    kind, most = np.float16 if values[0].dtype == np.float16 else np.float32, max(float(np.abs(v).max()) for v in values)
+    if most <= 2.0 ** (np.finfo(kind).nmant + 1) and all((v[:4096] == np.round(v[:4096])).all() and (v == np.round(v)).all() for v in values):
+        return 0.0
+    return float(np.spacing(kind(most)))
 
 
 def _row(stops) -> np.ndarray:

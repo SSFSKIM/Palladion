@@ -82,6 +82,19 @@ def test_a_plot_of_a_field_lies_where_the_axes_have_its_places() -> None:
         axes.copy().rotate(.3).plot_field(P.Field(HEAT, y=(0, 5), x=(0, 10)))
 
 
+def test_the_rounding_of_its_numbers_is_told_to_the_shader_that_draws_lines() -> None:
+    def grain(v, **kw):
+        return _given(P.FieldPaint(P.Field(v, x=(0, 2)), lines=100, **kw), "grain")[0]
+
+    assert grain([101325., 101324.99, 7.]) == np.spacing(np.float32(101325)) == 2 ** -7
+    assert grain(np.array([200.5, 3, 1], np.float16)) == .125
+    for whole in ([101325, 101400, 3], np.array([255, 3, 1], np.uint8), np.array([101325., 7, 0], np.float32)):
+        assert grain(whole) == 0
+    far = P.Field(dict(heat=[1., .5, 1e9 + .5], there=[1., 1, 0]), x=(0, 2))
+    assert _given(P.FieldPaint(far["heat"], shown=far["there"]), "grain") == (2 ** -23,)  # what isn't there says nothing
+    assert _given(P.FieldPaint(P.Field(np.zeros(3), x=(0, 2))), "grain") == (0,)
+
+
 def test_a_palette_keeps_its_colours_opacity() -> None:
     row = P.FieldPaint(P.Field(HEAT, y=(0, 1), x=(0, 1)), palette=["#ff000000", "#ff0000"]).node.textures["palette"]
     assert row[0, 0].tolist() == [255, 0, 0, 0] and row[0, -1].tolist() == [255, 0, 0, 255] and abs(int(row[0, 512, 3]) - 128) < 2

@@ -1,5 +1,5 @@
-"""Local stand-ins for Hi3D and Tripo (no network, nothing is paid): what their documents say on 2026-12-28 and what the paid calls of the comparison
-showed, faults included. State is in memory and shared by the processes that a test runs."""
+"""Local stand-ins for Hi3D and Tripo (no network, nothing is paid): what their documents say on 2026-12-28 and what paid calls showed, faults included. The answers to
+a call that goes well are formed as the five of 2026-12-28 were: a job's id is of their form, credits are a number with a fraction, and Hi3D says them from the first time that it is asked. State is in memory and shared by the processes that a test runs."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import base64
 import json
 import re
 import time
+import uuid
 from urllib.parse import parse_qs, urlsplit
 
 from fake_openrouter import _Handler, _Server
@@ -79,7 +80,8 @@ class Handler(_Handler):
 
     def taken(self, service: str, what: dict, credits) -> dict | None:
         """The job, or None where the answer is lost on its way."""
-        job = {"id": f"{service}-job-{len(self.s.jobs) + 1:04d}", "service": service, "what": what, "credits": credits, "at": time.time(), "polls": 0}
+        n = uuid.uuid5(uuid.NAMESPACE_URL, f"{service}-job-{len(self.s.jobs) + 1:04d}")
+        job = {"id": f"{n.hex}.a-merchant-api.{n.hex[:10].title()}" if service == "hi3d" else str(n), "service": service, "what": what, "credits": credits, "at": time.time(), "polls": 0}
         with self.s.lock:
             self.s.jobs.append(job)
         if self.s.met("lose_reply"):
@@ -96,27 +98,27 @@ class Handler(_Handler):
             if auth != "Basic " + base64.b64encode(f"{ACCESS}:{SECRET}".encode()).decode():
                 return self.reply(200, {"code": 40010000, "message": "client credentials are invalid"})
             self.s.tokens += 1
-            return self.reply(200, {"code": 200, "data": {"accessToken": self.s.token(), "tokenType": "Bearer"}})
+            return self.reply(200, {"code": 200, "data": {"accessToken": self.s.token(), "tokenType": "Bearer", "nonce": "one-of-twenty-signs."}, "msg": "success"})
         if path == "/open-api/v1/submit-task":
             form = self.form()
             assert auth == f"Bearer {self.s.token()}"
             if refused := self.s.met("submit"):
                 self.s.refused.append(form)
                 return self.reply(*refused)
-            if (job := self.taken("hi3d", form, 45)) is not None:
-                self.reply(200, {"code": 200, "data": {"task_id": job["id"]}, "msg": "success"})
+            if (job := self.taken("hi3d", form, 45.0)) is not None:
+                self.reply(200, {"code": 200, "data": {"task_id": job["id"], "credits_consumed": None}, "msg": "success"})
             return
         if auth != f"Bearer {TRIPO_KEY}":
             return self.reply(401, {"code": 1002, "message": "Authentication failed"})
         if path == "/v3/files":
             self.s.asked.append(self.form()["file"])
-            return self.reply(*(self.s.met("upload") or (200, {"code": 0, "data": {"file_token": "file_abc123"}})))
+            return self.reply(*(self.s.met("upload") or (200, {"code": 0, "status": "success", "data": {"file_token": "file_abc123"}})))
         if path == "/v3/generation/image-to-model":
             body = json.loads(self.body())
             if refused := self.s.met("submit"):
                 self.s.refused.append(body)
                 return self.reply(*refused)
-            if (job := self.taken("tripo", body, 50)) is not None:
+            if (job := self.taken("tripo", body, 50.0)) is not None:
                 self.reply(200, {"code": 0, "status": "success", "data": {"task_id": job["id"], "type": "image_to_model", "status": "queued"}})
             return
         self.reply(404, {"code": 4001})
@@ -145,7 +147,8 @@ class Handler(_Handler):
         if at.path == "/v3/account/usage/history":
             if down := self.s.met("history"):
                 return self.reply(*down)
-            items = [{"task_id": j["id"], "status": "success", "external_task_id": j["what"].get("external_task_id")} for j in self.s.jobs if j["service"] == "tripo" and not self.s.running]
+            items = [{"type": "image_to_model", "task_id": j["id"], "status": "success", "currency": "USD", "model_version": j["what"]["model"], "credits_consumed": j["credits"], "cost_amount": "0.50",
+                      "external_task_id": j["what"].get("external_task_id")} for j in self.s.jobs if j["service"] == "tripo" and not self.s.running]
             first = "cursor" not in parse_qs(at.query)  # its page comes in two
             return self.reply(200, {"code": 0, "data": {"items": [] if first else items, "has_more": first, "next_cursor": "c2" if first else None}})
         if at.path.startswith("/v3/tasks/"):
@@ -165,16 +168,16 @@ class Handler(_Handler):
                 return self.reply(200, {"code": 50010001, "msg": "generate failed."})
             return self.reply(200, {"code": 0, "data": {"task_id": id_, "status": "failed", "error_code": 2018, "error_message": "Task processing timeout"}})
         if job["polls"] <= self.s.faults.get("busy", 1):
-            return self.reply(200, {"code": 200, "data": {"task_id": id_, "state": "processing"}} if hi else {"code": 0, "data": {"task_id": id_, "status": "running", "progress": 40}})
+            return self.reply(200, {"code": 200, "data": {"task_id": id_, "credits_consumed": self.s.faults.get("credits", job["credits"]), "state": "processing"}, "msg": "success"} if hi else {"code": 0, "data": {"task_id": id_, "status": "running", "progress": 40}})
         took = self.s.faults.get("credits", job["credits"])
         if self.s.faults.get("credits_once") and job.get("told"):
             took = None
         job["told"] = True
         said = {} if took is None else {"credits_consumed": took}
         self.s.links += 1
-        url = f"{self.s.url}/file/{self.s.jobs.index(job)}/{self.s.links}?signed=secret"
+        url, cover = (f"{self.s.url}/file/{self.s.jobs.index(job)}/{self.s.links}{part}?signed=secret" for part in ("", "/cover.webp"))
         if hi:
-            return self.reply(200, {"code": 200, "data": {"task_id": id_, "state": "success", **said, "url": url}, "msg": "success"})
+            return self.reply(200, {"code": 200, "data": {"task_id": id_, "state": "success", **said, "id": f"{id_}_0", "url": url, "cover_url": cover}, "msg": "success"})
         gone = bool(self.s.faults.get("gone"))
         self.reply(200, {"code": 0, "data": {"task_id": id_, "status": "success", "progress": 100, "input": {"model_version": job["what"]["model"]}, **said, **self.s.faults.get("priced", {"cost_amount": "0.50", "currency": "USD"} if said else {}),
-                                             "files_expired": gone, "files_expire_at": "2027-01-05T00:00:00Z", **({} if gone else {"output": {"model_url": url}})}})
+                                             "files_expired": gone, "files_expire_at": "2027-01-05T00:00:00Z", **({} if gone else {"output": {"model_url": url, "rendered_image_url": cover}})}})

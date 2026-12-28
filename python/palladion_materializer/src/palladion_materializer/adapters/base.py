@@ -109,6 +109,7 @@ class Call:
     spec: Mapping[str, Any]
     rendition: Mapping[str, Any]
     inputs: tuple[Input, ...] = ()
+    signs: tuple[dict, ...] = ()  # local provenance; not part of what a service is sent
 
     @property
     def provider(self) -> str:
@@ -122,14 +123,14 @@ class Call:
         return {
             "client_request_id": self.client_request_id, "kind": self.kind, "tier": self.tier,
             "spec": dict(self.spec), "rendition": dict(self.rendition),
-            "inputs": [i.as_json() for i in self.inputs],
+            "inputs": [i.as_json() for i in self.inputs], **({"signs": list(self.signs)} if self.signs else {}),
         }
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "Call":
         return cls(
             d["client_request_id"], d["kind"], d["tier"], d["spec"], d["rendition"],
-            tuple(Input.from_json(i) for i in d["inputs"]),
+            tuple(Input.from_json(i) for i in d["inputs"]), tuple(d.get("signs", ())),
         )
 
 
