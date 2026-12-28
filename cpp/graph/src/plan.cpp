@@ -1585,12 +1585,15 @@ void PlanMemo::compare(const Plan& held, const GraphShape& shape, const Resolved
   {
     std::lock_guard<std::mutex> l(m_);
     const auto by = by_.find(&held);
-    if (by == by_.end() || by->second == &registry) return;
-    by->second = &registry, ++compared_;
+    const std::weak_ptr<const RegistrySnapshot> now = registry.weak_from_this();
+    if (by == by_.end() || !(by->second.owner_before(now) || now.owner_before(by->second))) return;  // one that is gone is no other's
   }
   const Lowered again = lower(shape, preset, registry);
   if (!again.plan || !(*again.plan == held))
     throw std::logic_error("the plan's memo: two registries of one content hash lower a graph differently (Executable::plan_reads)");
+  std::lock_guard<std::mutex> l(m_);
+  ++compared_;
+  if (const auto by = by_.find(&held); by != by_.end()) by->second = registry.weak_from_this();
 }
 
 void PlanMemo::asked(const Plan* plan) {
@@ -1601,7 +1604,11 @@ void PlanMemo::let_go() {
     const auto it = std::ranges::min_element(plans_, {}, [&](const auto& p) { return asked_.at(p.second.get()); });
     const Plan* gone = it->second.get();
     nodes_ -= gone->nodes.size(), asked_.erase(gone), by_.erase(gone);
-    std::erase_if(ordered_, [&](const auto& o) { return o.second.plan.get() == gone; });
+    std::erase_if(ordered_, [&](const auto& o) {
+      if (o.second.plan.get() != gone) return false;
+      built_ -= o.second.canonical->shape.nodes.size();
+      return true;
+    });
     plans_.erase(it);
   }
 }
@@ -1625,7 +1632,7 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
   if (!out.plan) return out;
   last_ = {key, out.plan};
   const auto [it, fresh] = plans_.emplace(key, out.plan);
-  if (fresh) nodes_ += out.plan->nodes.size(), by_[out.plan.get()] = &registry;
+  if (fresh) nodes_ += out.plan->nodes.size(), by_[out.plan.get()] = registry.weak_from_this();
   out.plan = it->second;  // another thread's, where that was first
   asked(it->second.get()), let_go();
   return out;
@@ -1647,7 +1654,10 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
-    if (!most_ || asked_.contains(out.plan.get())) ordered_.emplace(key, out);  // not of one that others have pushed out meanwhile
+    if (!most_ || asked_.contains(out.plan.get())) {  // not of one that others have pushed out meanwhile
+      if (most_ && built_ > most_) ordered_.clear(), built_ = 0;
+      if (ordered_.emplace(key, out).second) built_ += out.canonical->shape.nodes.size();
+    }
   }
   return out;
 }
