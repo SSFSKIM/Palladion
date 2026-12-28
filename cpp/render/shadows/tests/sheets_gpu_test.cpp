@@ -365,7 +365,7 @@ TEST_F(Sheets, WithoutShadowsShowWhatTheirPathsDo) {
 TEST_F(Sheets, HaveTheShadowsThatAMeshHas) {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 3, .25}}};
   like_a_mesh({.bars = column}, "column", .1, .003);
-  like_a_mesh({.lamps = {{{.5, .6, 0}, 4, .3}}, .bars = column}, "wide lamp", .5, .015);
+  like_a_mesh({.lamps = {{{.5, .6, 0}, 4, .3}}, .bars = column}, "wide lamp", .5, .013);
   like_a_mesh({.bars = column, .turn = .9}, "turned", .25, .005);
   like_a_mesh({.lamps = {{{.5, .6, 0}, 3}, {{-.3, -.8, 0}, 2, .05}}, .bars = column}, "two lamps", .1, .002);
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -381,7 +381,7 @@ TEST_F(Sheets, HaveTheLightThatSurfacesSendOn) {
     s.sent = 0;
     const Apart without = apart(card, draw(s, Room::Card, true, name + "-without"));
     std::printf("[sheets] %s: %d codes at most, %.3f in the mean; without that light %.3f\n", name.c_str(), off.most, off.mean, without.mean);
-    EXPECT_LE(off.mean, .5) << name;
+    EXPECT_LE(off.mean, .15) << name;
     EXPECT_GT(without.mean, 10) << name;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
