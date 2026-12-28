@@ -312,7 +312,7 @@ static bool fades(const Node& n) { return !n.inputs[Port::Kept].empty(); }
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks * (form_of(n) == Form::Key ? 1 : 2) + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_here(s, fades(n)).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks * (form_of(n) == Form::Key ? 2 : 3) + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_here(s, fades(n)).bytes() : 0);
 }
 
 namespace {
@@ -604,13 +604,15 @@ static std::vector<std::uint8_t> plain_of(const scene::Scene3& s) {
   if (std::ranges::find(out, 0) == out.end()) out.clear();
   return out;
 }
-static std::shared_ptr<const rays::Casters> casters_of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes, std::span<const std::uint8_t> only) {
-  return rays::Casters::of(d, steps, kMoments, {.veils = true, .only = only, .bytes = bytes});
+static std::shared_ptr<const rays::Casters> casters_of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                                                      const std::function<double(const ir::Hash&)>& reach, std::span<const std::uint8_t> only) {
+  return rays::Casters::of(d, steps, kMoments, {.veils = true, .only = only, .bytes = bytes, .reach = reach});
 }
 
-Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes, bool fades) {
+Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                    const std::function<double(const ir::Hash&)>& reach, bool fades) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return casters_of(d, steps, bytes, only); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return casters_of(d, steps, bytes, reach, only); };
   // As taken_here has it.
   const auto asked = [fades](const scene::Scene3& s) { return fades ? std::vector<std::uint8_t>{} : plain_of(s); };
   Casting out;
@@ -628,12 +630,13 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   if (out.still)
     for (const scene::KeyView& k : a.keys) {
       const std::vector<std::uint8_t> there = asked(*k.seen->scene3);
-      out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.veils = true, .only = there, .bytes = bytes}));
+      out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.veils = true, .only = there, .bytes = bytes, .reach = reach}));
     }
   return out;
 }
 
-Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset, const std::function<std::size_t(const ir::Hash&)>& bytes, bool fades) {
+Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset, const std::function<std::size_t(const ir::Hash&)>& bytes,
+            const std::function<double(const ir::Hash&)>& reach, bool fades) {
   if (!d || !d->around) throw std::invalid_argument("sky: a frame that no light from all round falls on");
   const scene::Around& a = *d->around;
   if (a.still.size() != d->scene3->draw_count || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
@@ -641,11 +644,11 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   const auto& settings = *preset.table.settings;
   l.settings_ = settings, l.divide_ = divide_of(preset, kKeyLight), l.by_ = kNowBy * divide_of(preset, kSkyNow), l.beside_ = !preset.group(kRecord).empty();
   l.fades_ = fades;
-  Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes, fades);
+  Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes, reach, fades);
   l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d, l.mirrored_ = l.all_;
   if (!l.all_) return l;
-  if (fades && opacity::asked(*l.all_)) l.mirrored_ = casters_of(d, U(scene::scene3_steps(*d)), bytes, plain_of(*d->scene3));
+  if (fades && opacity::asked(*l.all_)) l.mirrored_ = casters_of(d, U(scene::scene3_steps(*d)), bytes, reach, plain_of(*d->scene3));
   if (scene::scene3_steps(*d) > kMoments)
     throw std::invalid_argument("sky: a shutter of " + std::to_string(scene::scene3_steps(*d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
   for (std::size_t k = 0; k < c.keys.size(); ++k) l.keys_.push_back({a.keys[k].seen, std::move(c.keys[k]), {}, {}, {}, {}, {}});

@@ -4641,6 +4641,7 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
   p.geometry = {NodeGeometry::Kind::Shape, hash};
+  e_.shapes = true;
   // At rest, for who asks before an instant is worked out.
   std::vector<double> row(out.rig->program.size);
   std::ranges::copy(out.rig->program.numbers, row.begin());
@@ -5024,6 +5025,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
+bool SceneEvaluator::has_world() const { return impl_->in_world; }
 bool SceneEvaluator::Impl::draws_3d() const {
   if (sees_sky()) return true;
   for (std::size_t i = 0; i < nodes.size(); ++i)

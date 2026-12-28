@@ -12,6 +12,6 @@ struct RayAsks {
     uint pad;
     uint instances[8];   // of each scene of what is translucent, how many come before its own as the lists count them; a node has one, or many_rays.slang's
 };
-static const uint kAsksWrite = 1u, kAsksRead = 2u, kNotAsked = ~0u;
+static const uint kAsksWrite = 1u, kAsksRead = 2u, kUnasked = ~0u;
 static const uint kAsksHead = 4u, kAsksNobody = 3u;
 static const uint kNoRoom = 1u << 31;  // in place of where words begin: there was no room for them; below it, by an asker's part, that its own were counted

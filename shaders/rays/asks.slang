@@ -49,7 +49,7 @@ uint wordsOfRay(bool make) {
         if (!make) return 0u;
         at = moreWords(2u * sRays);
         if (at == 0u) at = kNoRoom;
-        else for (uint k = 0u; k < sRays; ++k) sAsks->words[at + 2u * k] = 0u, sAsks->words[at + 2u * k + 1u] = kNotAsked;
+        else for (uint k = 0u; k < sRays; ++k) sAsks->words[at + 2u * k] = 0u, sAsks->words[at + 2u * k + 1u] = kUnasked;
         sAsks->words[named] = at;
     }
     return at == kNoRoom ? 0u : at + 2u * sRay;
@@ -85,7 +85,7 @@ void askedAll(Asking a, uint took, float last) {
 bool wasAsked(out uint took, out float last) {
     took = 0u, last = 0.0;
     const uint at = wordsOfRay(false);
-    if (at == 0u || sAsks->words[at + 1u] == kNotAsked) return false;
+    if (at == 0u || sAsks->words[at + 1u] == kUnasked) return false;
     took = min(sAsks->words[at], kTakesAll), last = asfloat(sAsks->words[at + 1u]);
     return true;
 }

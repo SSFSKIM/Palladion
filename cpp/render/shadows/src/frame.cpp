@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/render/light/lamps.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/view3d/view.h"
 
@@ -59,7 +60,12 @@ CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   const scene::LampValue& v = dark(l.value.at(step)) && lit != l.value.values.end() ? *lit : l.value.at(step);
   CastLamp out{};
   D3 x, y, away;
-  if (l.kind == schema::LightKind::Directional) {
+  if (l.window()) {
+    const D3 to = unit({v.direction[0], v.direction[1], v.direction[2]});
+    const light::Window w = light::window_of({float(to[0]), float(to[1]), float(to[2])}, l.width, l.height);
+    out.kind = 1, x = w.x, y = w.y, out.half_u = float(w.half_x), out.half_v = float(w.half_y);
+    for (int k = 0; k < 3; ++k) away[k] = -to[k], out.at[k] = float(light::kFarOff * to[k]);
+  } else if (l.kind == schema::LightKind::Directional) {
     const D3 to = unit({v.direction[0], v.direction[1], v.direction[2]});
     away = {-to[0], -to[1], -to[2]};
     x = unit(cross(away, std::abs(to[2]) < .999 ? D3{0, 0, 1} : D3{1, 0, 0}));

@@ -207,10 +207,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   return r.freeze();
 }
 
-std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base) {
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base, bool quick) {
   graph::Registry r(base);
   if (!base.kind(coverage2d::kCardsKind)) coverage2d::register_cards2d(r), prefer_coverage(r, coverage2d::kCardsKind);
-  world2d::register_planes2d(r);
+  world2d::register_planes2d(r, {.quick = quick});
   return r.freeze();
 }
 

@@ -26,7 +26,7 @@ import palladion.gpu.push;
 #include "../view3d/copied.slang"
 #include "parts.slang"
 #include "../rays/kept.slang"
-#include "../rays/nearest.slang"
+#include "../rays/past.slang"
 
 
 struct SkyPoint {
@@ -413,7 +413,7 @@ typedef Start Spot;
 Spot spotOf(uint2 p, Surface s) {
     // The view's own pixel has its middle where this one has, and is `by` times smaller.
     const float by = float(given()->by);
-    Spot o = startOf(given()->camera, float2(p) + (s.place + .5 * (by - 1.0)) / by, s, facing(s.normal, s.flat), given()->starts == 0u ? 0.0 : asfloat(surfaceDraw(after(given()) + given()->starts, s)));
+    Spot o = startOf(given()->camera, float2(p) + (s.place + .5 * (by - 1.0)) / by, s, facing(s.normal, s.flat), given()->starts == 0u ? leastOf(0.0, 0u) : leastOf(after(given()) + given()->starts, s));
     [ForceUnroll] for (uint k = 0; k < 4; ++k) o.within.corner[k] /= by;
     return o;
 }
@@ -1115,7 +1115,22 @@ Met meetInTwo(CastScene scene, uint which, float3 from, float3 way) {
 #endif
     return o;
 }
-Met meet(CastScene scene, uint which, float3 from, float3 way) {
+// From a surface with the side `flat` whose own thing is passed over near it.
+Met meetPast(CastScene scene, uint which, float3 from, float3 way, LeftDraw own, float3 flat) {
+    Met o;
+    const float end = farthest(), met = nearestPast<kSolid>(scene, from, way, end, given()->mask, own, flat).at, reach = given()->reach;
+    o.blocked = met >= 0.0, o.through = 1.0, o.far = o.near = o.blocked ? met : 1e9, o.fill = leaves(o.far, reach);
+#ifdef GLASS
+    // One that lets nothing by is a layer like the others.
+    Layers l = layersTo(scene, which, from, way, min(o.far, end), reach);
+    if (l.count != 0u) o.near = min(o.near, l.at[0]);
+    letPast(l, reach, o);
+    o.layers = l;
+#endif
+    return o;
+}
+Met meet(CastScene scene, uint which, float3 from, float3 way, LeftDraw own, float3 flat) {
+    if (own.is()) return meetPast(scene, which, from, way, own, flat);
     __target_switch {
     case metal: return meetInTwo(scene, which, from, way);
     default: return meetAtOnce(scene, which, from, way);
@@ -1123,18 +1138,18 @@ Met meet(CastScene scene, uint which, float3 from, float3 way) {
 }
 #ifdef GLASS
 // What stands in a way is what stands still there and what moves there: the layers of the one between those of the other.
-Met joinedOf(CastScene scene, Met still, Met moving, float3 from, float3 way) {
-    if (still.layers.count + moving.layers.count > 4u) return meet(scene, kAllOfThem, from, way);
+Met joinedOf(CastScene scene, Met still, Met moving, float3 from, float3 way, LeftDraw own, float3 flat) {
+    if (still.layers.count + moving.layers.count > 4u) return meet(scene, kAllOfThem, from, way, own, flat);
     Met o = still.far <= moving.far ? still : moving;
     o.near = min(still.near, moving.near), o.fill = leaves(o.far, given()->reach);
     for (uint k = 0; k < moving.layers.count; ++k) add(still.layers, moving.layers.at[k], moving.layers.take[k], given()->reach);
     letPast(still.layers, given()->reach, o);
     return o;
 }
-Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way) {
+Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way, LeftDraw own, float3 flat) {
     __target_switch {
-    case metal: return joinedOf(scene, still, moving, from, way);
-    default: return meet(scene, kAllOfThem, from, way);
+    case metal: return joinedOf(scene, still, moving, from, way, own, flat);
+    default: return meet(scene, kAllOfThem, from, way, own, flat);
     }
 }
 #endif
@@ -1162,16 +1177,16 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
     const float reach = given()->reach;
     o.sum.asked += band, o.sum.whole += 1.0;
     if (whose == Ask::Moved && !moving) {
-        const Met m = meet(g.moving, kWhatMoves, from, way);
+        const Met m = meet(g.moving, kWhatMoves, from, way, s.own, s.flat);
         if (!m.blocked && m.through >= 1.0) return;
         Met still;
         still.through = still.fill = 1.0, still.far = still.near = 1e9, still.blocked = false;
 #ifdef GLASS
         still.layers = noLayers();
 #endif
-        if ((given()->flags & kOpen) == 0u) still = meet(g.still, kWhatStands, from, way);
+        if ((given()->flags & kOpen) == 0u) still = meet(g.still, kWhatStands, from, way, s.own, s.flat);
 #ifdef GLASS
-        const Met both = joined(g.scene, still, m, from, way);
+        const Met both = joined(g.scene, still, m, from, way, s.own, s.flat);
 #else
         const Met both = still.far <= m.far ? still : m;
 #endif
@@ -1181,7 +1196,7 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         o.wide += float2(noSky() ? 0.0 : nearness(m.near), nearness(min(m.near, kNoMore * reach))), o.met += float2(noSky() ? 0.0 : 1.0, 1.0);
         return;
     }
-    const Met m = meet(g.scene, kAllOfThem, from, way);
+    const Met m = meet(g.scene, kAllOfThem, from, way, s.own, s.flat);
     o.sum.out += band * skyPast(m), o.sum.free += m.fill, o.sum.opens = plus(o.sum.opens, says, a.weight * (noSky() ? m.fill : skyPast(m)));
     if (m.near < 1e9) {
         o.wide += float2(noSky() ? 0.0 : nearness(m.near), m.near < kNoMore * reach ? nearness(m.near) : 0.0);

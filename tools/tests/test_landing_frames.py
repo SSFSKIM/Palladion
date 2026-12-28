@@ -11,6 +11,7 @@ import pytest
 
 LANDING = Path(__file__).resolve().parents[2] / "tests/landing"
 sys.path.insert(0, str(LANDING))
+import films  # noqa: E402
 import pictures  # noqa: E402
 
 W, H = 192, 108
@@ -237,3 +238,15 @@ def test_what_the_set_knows_of_a_scene_is_told_where_it_changed(tmp_path, run):
     run(landing(tmp_path / "a"), landing(tmp_path / "b", shift=1))
     text = (tmp_path / "out/report.md").read_text()
     assert "Known of moved: it flips by itself" in text and "it never changes" not in text
+
+
+def test_a_word_for_a_slow_film_holds_for_the_landing_that_brings_it(tmp_path):
+    before, now = tmp_path / "before", tmp_path / "now"
+    for at in (before, now):
+        (at / "perf/c11").mkdir(parents=True)
+    (now / films.WORDS).write_text('"wide/1/music" = "mirrored light"\n"wide/1/food" = "edges"\n"wide/1/astronomy" = "a sky"\n')
+    assert len(films.words(before, now)) == 3  # the landing before had no such file
+    (before / films.WORDS).write_text('"wide/1/food" = "edges"\n"wide/1/astronomy" = "lamps"\n')
+    assert films.words(before, now) == {"wide/1/music": "mirrored light", "wide/1/astronomy": "a sky"}
+    said = films.command(before, now, tmp_path / "out", "a lot")
+    assert said[-6:] == ["--lot", "a lot", "--explained", "wide/1/music=mirrored light", "--explained", "wide/1/astronomy=a sky"]

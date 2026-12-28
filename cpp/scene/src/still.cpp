@@ -192,6 +192,13 @@ StillTimes StillFinder::find_link(std::uint32_t node, std::uint32_t scaled) {
   return out;
 }
 
+StillTimes StillFinder::find_own(std::uint32_t node, std::uint32_t scaled) {
+  link_ = true;
+  StillTimes out = find({&node, 1}, node, scaled);
+  link_ = false;
+  return out;
+}
+
 StillTimes StillFinder::find_layer(std::span<const std::uint32_t> nodes, std::uint32_t layer) {
   space_ = layer, scaled_ = eval::kWorldFrame, alone_ = true;
   return found(nodes);

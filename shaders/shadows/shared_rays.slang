@@ -27,6 +27,7 @@
 import palladion.gpu.push;
 #include "../tier1/half16.slang"
 #include "trace.slang"
+#include "arrives.slang"
 
 struct Push<Lights, Edges> {
     ShadowFrame* frame;
@@ -260,7 +261,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
         bool through = false;
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
-            float3 light = 1.0, width = 0.0;
+            float3 light = s.lit ? kNotAsked : 1.0, width = 0.0;
             if (s.lit) {
                 const Spot spot = spotOf(f, id.xy, s);
                 const uint mine = lightsOf(f, s.triangle);
@@ -272,7 +273,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                     // All but a sliver of the lamp is under the horizon: it gives nothing that shows, and to look closer
                     // there would cost a quarter more rays of their own.
                     if (o.sent <= 0.0) continue;
-                    light[j] = o.arrived / o.sent;
+                    light[j] = shareSaid(o.arrived / o.sent);
                     width[j] = o.width;
                     if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
                 }
@@ -314,7 +315,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
                 asking(askerOf(p, s.index), j, f->lamps, 0u, 1u);
                 ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o, light[j] > 0.0);
                 if (o.sent <= 0.0) continue;
-                if (o.width > 0.0) light[j] = o.arrived / o.sent, width[j] = o.width;
+                if (o.width > 0.0) light[j] = shareSaid(o.arrived / o.sent), width[j] = o.width;
                 if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
             }
             if (writes()) continue;
@@ -375,7 +376,7 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
                 if (sent <= 0.0) continue;
                 by[j] = past / sent;
                 if (light[j] > 0.0 && hit > 0.0) width[j] = edgeOf(l, hit, far);
-                light[j] *= by[j];
+                if (by[j] < 1.0) light[j] = shareSaid(light[j] * by[j]);
                 if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
             }
             keepLight(p, s.index, packLight(light)), keepWidth(p, s.index, width);
@@ -473,7 +474,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             const uint asks = lamps & lightsOf(f, s.triangle);
             const float3 light0 = lightOf(ownLight(p, s.index));
             const float3 width0 = widthOf(k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
-            float3 light = 1.0, width = 0.0, weight = kUnknown;
+            float3 light = kNotAsked, width = 0.0, weight = kUnknown;
             const float3 lets = letsPast(p, s.index, some);
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
@@ -508,7 +509,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                 } else
 #endif
                 for (uint t = 1; t < rays; ++t) asking(askerOf(p, s.index), j, f->lamps, t, kEach), ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
-                if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
+                if (o.sent > 0.0) light[j] = shareSaid(o.arrived / o.sent * lets[j]), weight[j] = o.sent / float(rays);
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
             if (writes()) continue;
@@ -809,7 +810,7 @@ void ownRays<let behind : bool>() {
             if (asked == asks && o.arrived == 0.0) asked = all;  // nothing for the glass to take from
             if (asked < all) continue;
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
-            light[j] = o.sent > 0.0 ? o.arrived / o.sent * lets[j] : 1.0;
+            light[j] = o.sent > 0.0 ? shareSaid(o.arrived / o.sent * lets[j]) : kNotAsked;
             left &= left - 1u, j = firstbitlow(left), asked = 0u, o = {}, by = {};
             if (left != 0u) continue;
         }
@@ -874,7 +875,7 @@ void gather<let down : bool>(uint group, uint2 lane) {
                 sum += lightOf(down ? keptBetween(q, near) : keptLight(q, near)) * f;
                 all += f;
             }
-            result = packLight(select(shared, sum / all, lightOf(kept)), goes);
+            result = packLight(select(shared && !notAsked(kept), shareSaid(sum / all), lightOf(kept)), goes);
         }
         if (down) keepLight(p, index, result);
         else keepBetween(p, index, result);

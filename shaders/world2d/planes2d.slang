@@ -1,5 +1,5 @@
 // engine.planes2d: all that lies in one plane, laid on one another as light on the frame's pixels, from the back
-// (world_layout.h, PLANE_WORDS; docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "In the engine"). Each layer comes from
+// (world_layout.h, WORLD_PLANE_WORDS; docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "In the engine"). Each layer comes from
 // engine.cards2d, drawn through the plane's map with one cell for a pixel.
 #include "../../cpp/render/world2d/include/palladion/render/world2d/world_layout.h"
 #include "../coverage2d/coverage2d_arith.slang"

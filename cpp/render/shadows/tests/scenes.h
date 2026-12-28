@@ -44,6 +44,12 @@ inline scene::Lamp sun(scene::Vec3 to, float angle, float lux = 3) {
   l.value.values = {{to, {}, {1, 1, 1}, lux}};
   return l;
 }
+/// A window far away, `wide` by `high` radians.
+inline scene::Lamp window(scene::Vec3 to, float wide, float high) {
+  scene::Lamp l = sun(to, wide);
+  l.width = wide, l.height = high;
+  return l;
+}
 /// A panel at `height` over the origin that shines down.
 inline scene::Lamp panel(float height, float width, float depth, float x = 0) {
   scene::Lamp l;

@@ -89,16 +89,18 @@ struct Casting {
   std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
   bool moves = false;
   std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
-  /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
+  /// `bytes`, `reach`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
   /// `fades`: with what a package's shader fades (scene::shader_fades), which only a device can say that has asked it (opacity/kept.h).
-  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes, bool fades = false);
+  static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                    const std::function<double(const ir::Hash&)>& reach = {}, bool fades = false);
 };
 
 class Lit {
  public:
-  /// Of a frame with an Around. `bytes`, `fades`: Casting's; the latter where the registry has opacity::kKept. Without it such things take
+  /// Of a frame with an Around. `bytes`, `reach`, `fades`: Casting's; the last where the registry has opacity::kKept. Without it such things take
   /// nothing of this light.
-  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes, bool fades = false);
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes,
+                const std::function<double(const ir::Hash&)>& reach = {}, bool fades = false);
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.

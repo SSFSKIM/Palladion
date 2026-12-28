@@ -23,7 +23,7 @@
 // changes with the grouping: a mesh is met through the same corners and the same transform. Small formula surfaces that one
 // node evaluates (exprnodes/groups.h) are together too, and built together as they are evaluated: the opaque ones, and of
 // those that are translucent such as follow one another in the draws, for whose hits the sum above holds. What a lamp stands in
-// (scene::Lamp::stands_in) is with no other.
+// (scene::Lamp::stands_in) is with no other, and neither is land to the horizon (Choice::reach).
 //
 // Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
 // engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index. Where
@@ -208,6 +208,9 @@ struct Casters {
     std::span<const std::uint8_t> only{};
     std::span<const Drawn> drawn{};  // by draw where it is not empty: rays meet it so
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
+    /// How far a mesh's corners are from its own origin along any axis: a thing that reaches to the horizon is with no other
+    /// (view3d::kFarReaching). Without it none does.
+    std::function<double(const ir::Hash&)> reach{};
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.

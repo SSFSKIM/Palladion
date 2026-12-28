@@ -1022,11 +1022,12 @@ Slots chosen(uint2 lamps, Skin skin, out uint steps) {
     }
     [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (name[k] != 0u) o.names[k / 3u] |= name[k] << (10u * (k % 3u)), o.many = k + 1u;
     if (any(o.rest != 0u)) o.many = kSlots;
-    // It knows of no light but these, so it takes half of theirs for what is there; and where they are asked not at all it is all of it.
+    // It knows of no light but these, so it takes half of theirs for what is there. Each is asked by one ray at the least: what arrives of a weak one
+    // shows where the strong ones are hidden, and to take it for all is a point of light on every thin thing in the dark.
     float some = 0.0;
     steps = 0u;
-    [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (name[k] != 0u) steps |= stepsFor(needOf(weigh[k], .5 * all), 5u) << (3u * k), some += weigh[k];
-    if (any(o.rest != 0u)) steps |= stepsFor(needOf(all - some, .5 * all), 5u) << (3u * kLastSlot);
+    [ForceUnroll] for (uint k = 0; k < kLastSlot; ++k) if (name[k] != 0u) steps |= max(stepsFor(needOf(weigh[k], .5 * all), 5u), 1u) << (3u * k), some += weigh[k];
+    if (any(o.rest != 0u)) steps |= max(stepsFor(needOf(all - some, .5 * all), 5u), 1u) << (3u * kLastSlot);
     return o;
 }
 uint keptHeft(int2 p, uint index) { return index == kFirstSurface ? DescriptorHandle<RWTexture2D<uint>>(g.heft).Load(p) : roomFor(index) ? spareOf(index)[2] : 0u; }
