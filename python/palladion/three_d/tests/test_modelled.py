@@ -1,0 +1,255 @@
+"""Solids made of other solids, reliefs, wear, sweeps and land: the measures that were asked for, on the meshes that come out."""
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.ir import builder
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.three_d import forms
+
+pytestmark = pytest.mark.skipif(builder.compiled("skin") is None, reason="forms are worked out by the SDK's compiled part")
+
+
+def mesh(m) -> tuple:
+    points, triangles, normals = m.node.mesh
+    size = [float(v) for v in m.node.scale]
+    return points.reshape(-1, 3) * size, triangles.reshape(-1, 3).astype(np.int64), normals.reshape(-1, 3)
+
+
+def volume(m) -> float:
+    p, t, _ = mesh(m)
+    a, b, c = (p[t[:, k]] for k in range(3))
+    return float((a * np.cross(b, c)).sum() / 6)
+
+
+def open_edges(m) -> int:
+    p, t, _ = mesh(m)
+    _, same = np.unique(np.round(p, 9), axis=0, return_inverse=True)
+    e = np.concatenate([same.ravel()[t[:, k]] for k in ([0, 1], [1, 2], [2, 0])])
+    e = np.sort(e[e[:, 0] != e[:, 1]], 1)
+    return int((np.unique(e, axis=0, return_counts=True)[1] % 2).sum())
+
+
+def turned_over(m) -> float:
+    """The share of its triangles that face away from their normals."""
+    p, t, n = mesh(m)
+    a, b, c = (p[t[:, k]] for k in range(3))
+    return float(((np.cross(b - a, c - a) * n[t].mean(1)).sum(1) < 0).mean())
+
+
+BALL = 4 / 3 * math.pi
+ONE = {
+    "two balls": (lambda: P.Union(P.Sphere(radius=1), P.Sphere((1, 0, 0), 1)), 2 * BALL - math.pi * 5 / 12),
+    "a hole": (lambda: P.Difference(P.Box(2, 2, 1), P.Cylinder(.5, 3)), 4 - math.pi / 4),
+    "what two have": (lambda: P.Intersection(P.Sphere(radius=1), P.Sphere((1, 0, 0), 1)), math.pi * 5 / 12),
+    "a rounded box": (lambda: P.Rounded(P.Box(1, 1, 1), .2), .6**3 + 6 * .36 * .2 + 3 * math.pi * .04 * .6 + BALL * .008),
+    "a tube": (lambda: P.Tube([(0, 0, 0), (2, 0, 0)], .3), 2 * math.pi * .09 + BALL * .027),
+    "a beam along a way": (lambda: P.Extrusion(P.Square(.2), along=[(0, 0, 0), (1, 0, 0), (1, 2, 0)]), 3 * .04),
+    "a ring along a circle": (lambda: P.Extrusion(P.Circle(.1), along=P.Circle(1)), 2 * math.pi**2 * .01),
+    "a cone along a way": (lambda: P.Extrusion(P.Circle(.3), along=[(0, 0, 0), (0, 0, 1)], size=lambda s: 1 - s), math.pi * .03),
+    "a rounded cylinder": (lambda: P.Cylinder(.5, 1, bevel=.5), BALL * .125),
+}
+
+
+@pytest.mark.parametrize("name", ONE)
+def test_it_is_closed_and_as_large_as_it_should_be(name):
+    make, right = ONE[name]
+    m = make()
+    assert volume(m) == pytest.approx(right, rel=5e-3)
+    assert open_edges(m) == 0 and turned_over(m) < 1e-3
+    assert m.closed
+
+
+def test_a_seam_has_the_radius_that_was_asked_for():
+    corner = P.Union(P.Box(2, 2, 1).move_to((0, 0, -.5)), P.Box(1, 2, 2).move_to((-.5, 0, 0)), inner_radius=.2)
+    x = np.linspace(.001, .19, 40)
+    # On the diagonal of the corner an arc of .2 lies .2 (sqrt 2 - 1) from it.
+    away, _ = corner._form.at(np.stack([x, 0 * x, x], 1), False)
+    assert np.interp(0, away, x) * math.sqrt(2) == pytest.approx(.2 * (math.sqrt(2) - 1), rel=.1)
+
+
+def test_a_sharp_edge_stays_one():
+    p, _, _ = mesh(P.Difference(P.Box(2, 2, 2), P.Box(1, 1, 3)))
+    corner = np.linalg.norm(p - np.array([.5, .5, 1]), axis=1).min()
+    assert corner < 1e-6
+
+
+def test_what_goes_in_is_taken_as_it_stands():
+    ball = P.Sphere(radius=.5).shift((3, 0, 0)).scale(2)
+    both = P.Union(ball, P.Sphere((3, 0, 1), .5))
+    ball.shift((5, 0, 0))
+    assert np.allclose(both.get_center(), (3, 0, .25), atol=.02)
+    once_more = P.Difference(both.shift((0, 1, 0)), P.Box(9, 9, 2).move_to((3, 1, -1)))
+    assert np.allclose(once_more.get_center(), (3, 1, .75), atol=.02)
+
+
+def test_a_union_keeps_the_colours_of_its_parts_and_a_cut_shows_the_inside():
+    both = P.Union(P.Sphere((-1, 0, 0), .5, color="#ff0000"), P.Sphere((1, 0, 0), .5, color="#0000ff"))
+    p, _, _ = mesh(both)
+    colour = np.asarray(both.node.colors).reshape(len(p), -1)
+    assert np.allclose(colour[p[:, 0] < 0][:, :3], (1, 0, 0), atol=1e-3) and np.allclose(colour[p[:, 0] > 0][:, :3], (0, 0, 1), atol=1e-3)
+    melon = P.Difference(P.Sphere(radius=1, color="#00ff00", inside="#ff0000"), P.Box(2, 2, 2).move_to((1, 0, 0)))
+    p, _, _ = mesh(melon)
+    colour = np.asarray(melon.node.colors).reshape(len(p), -1)
+    assert np.allclose(colour[np.linalg.norm(p, axis=1) < .9][:, :3], (1, 0, 0), atol=1e-3)
+    assert np.allclose(colour[p[:, 0] < -.1][:, :3], (0, 1, 0), atol=1e-3)
+
+
+def test_the_words_are_still_those_of_flat_shapes():
+    with pytest.raises(TypeError):
+        P.Union(P.Sphere(), P.Circle())
+
+
+def test_nothing_left_says_so():
+    with pytest.raises(DiagnosticError, match="nothing is left"):
+        P.Intersection(P.Sphere(radius=1), P.Sphere((5, 0, 0), 1))
+    with pytest.raises(DiagnosticError, match="thick"):
+        P.Rounded(P.Box(1, 1, .1), .2)
+
+
+def test_a_relief_goes_as_far_as_its_function_says():
+    m = P.Relief(P.Sphere(radius=1), lambda r: .1 * (r.normal[:, 2] > 2) + .05)
+    assert np.linalg.norm(mesh(m)[0], axis=1) == pytest.approx(1.05, abs=2e-3)
+    seen = {}
+    P.Relief(P.Sphere(radius=1), lambda r: seen.update(place=r.place.shape, chance=(r.chance.min(), r.chance.max())) or 0 * r.chance)
+    assert seen["place"][1] == 3 and 0 <= seen["chance"][0] < .01 and .99 < seen["chance"][1] < 1
+
+
+@pytest.mark.parametrize("kind", ("rock", "stone", "clay", "plaster", "hammered", "bark", "cracked", "concrete", "wood"))
+def test_every_relief_leaves_a_body(kind):
+    m = P.Relief(P.Cylinder(.5, 1), kind, finest=.02, seed=4)
+    assert open_edges(m) == 0 and turned_over(m) < .01
+    assert (mesh(m)[0] != mesh(P.Relief(P.Cylinder(.5, 1), kind, finest=.02, seed=5))[0][:1]).any()
+    assert np.array_equal(mesh(m)[0], mesh(P.Relief(P.Cylinder(.5, 1), kind, finest=.02, seed=4))[0])
+
+
+def test_wear_reads_edges_and_hollows():
+    m = P.Weathered(P.Union(P.Box(1, 1, .3, bevel=.02), P.Cylinder(.2, .5, bevel=.02).move_to((0, 0, .3))), "bronze")
+    p, _, _ = mesh(m)
+    edge, hollow, open_ = np.asarray(m.node.colors).reshape(len(p), -1).T[:3]
+    r = np.hypot(p[:, 0], p[:, 1])
+    rim = (np.abs(r - .19) < .012) & (p[:, 2] > .53)
+    foot, flat = (np.abs(r - .2) < .01) & (np.abs(p[:, 2] - .16) < .01), (r > .33) & (np.abs(p[:, :2]).max(1) < .4) & (p[:, 2] > .149)
+    assert edge[rim].mean() > .25 and hollow[foot].mean() > .4
+    assert edge[flat].max() < .05 and hollow[flat].max() < .05 and open_[flat].min() > open_[foot].mean()
+
+
+# -- along a way -----------------------------------------------------------------------------------------------------------------
+def test_a_shape_goes_along_a_way_as_one_sees_it_who_goes_there():
+    flag = [(0, 0), (.3, 0), (.3, .1), (.1, .1), (.1, .5), (0, .5)]  # an L that stands up, its foot to the right
+    p, _, _ = mesh(m := P.Extrusion(flag, along=[(0, 0, 0), (0, 4, 0)]))
+    p = p + np.array(m.get_center(), float) - (p.min(0) + p.max(0)) / 2
+    assert np.allclose(p.min(0), (0, 0, 0), atol=1e-9) and np.allclose(p.max(0), (.3, 4, .5), atol=1e-9)
+
+
+def test_a_corner_is_mitred():
+    m = P.Extrusion([(-.1, -.1), (.1, -.1), (.1, .1), (-.1, .1)], along=[(0, 0, 0), (2, 0, 0), (2, 2, 0)])
+    p, _, _ = mesh(m)
+    p = p + np.array(m.get_center(), float) - (p.min(0) + p.max(0)) / 2
+    for corner in ((2.1, -.1, .1), (1.9, .1, .1)):
+        assert np.linalg.norm(p - corner, axis=1).min() < 1e-9
+    assert len(p) == 2 * 4 + 4 * 9  # two ends, and four rings of the four corners' sides
+
+
+def test_a_turn_a_size_and_an_up():
+    m = P.Extrusion(P.Rectangle(width=.4, height=.02), along=[(0, 0, 0), (0, 0, 3)], turn=(0, P.PI / 2), size=(1, .5))
+    p, _, _ = mesh(m)
+    top = p[p[:, 2] > p[:, 2].max() - 1e-9]
+    wide = np.ptp(p[p[:, 2] < p[:, 2].min() + 1e-9], 0)
+    assert np.allclose(sorted(np.ptp(top, 0)[:2]), (.01, .2), atol=1e-6) and np.allclose(sorted(wide[:2]), (.02, .4), atol=1e-6)
+    assert np.argmax(np.ptp(top, 0)) != np.argmax(wide)
+    road = P.Extrusion([(-.4, 0), (.4, 0), (.4, .05), (-.4, .05)], along=[(3 * math.cos(t), 3 * math.sin(t), .3 * t) for t in np.linspace(0, 12, 60)], up=P.OUT)
+    _, t, n = mesh(road)
+    assert (np.abs(n[:, 2]) > .99).sum() > 100  # its top faces up all the way
+
+
+def test_what_a_way_refuses():
+    with pytest.raises(DiagnosticError, match="more sharply"):
+        P.Extrusion(P.Circle(1), along=[(0, 0, 0), (.3, .1, 0), (.4, .4, 0)])
+    with pytest.raises(DiagnosticError, match="in place of a depth"):
+        P.Extrusion(P.Circle(1), 2, along=[(0, 0, 0), (1, 0, 0)])
+    with pytest.raises(DiagnosticError, match="go with along="):
+        P.Extrusion(P.Circle(1), 2, size=.5)
+
+
+# -- rounded round things --------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("make", (lambda: P.Cylinder(.5, 1.2, bevel=.1), lambda: P.Cone(.5, 1, bevel=.04)))
+def test_a_bevel_of_a_round_thing_is_exact(make):
+    m = make()
+    p, _, _ = mesh(m)
+    assert max(abs(float(m._deep(*q))) for q in p[::37].tolist()) < 1e-12
+    assert open_edges(m) == 0 and turned_over(m) == 0
+    low, high = p.min(0), p.max(0)
+    assert np.allclose((m.get_width(), m.get_height()), (high - low)[:2], atol=2e-3)
+
+
+def test_a_bevel_too_large():
+    with pytest.raises(DiagnosticError, match="at most"):
+        P.Cylinder(.5, .3, bevel=.2)
+    with pytest.raises(DiagnosticError, match="at most"):
+        P.Cone(.5, 1, bevel=.4)
+
+
+# -- noise -----------------------------------------------------------------------------------------------------------------------
+def test_noise_is_the_shaders():
+    """`rises` of shaders/package/palladion/shader.slang, at one place, by hand."""
+    def rises(seed, at, octaves):
+        whole, apart = 0xffffffff, (0x9e3779b1, 0x85ebca77, 0xc2b2ae3d)
+        at, out, share, start = np.array(at, float), 0.0, .85, seed * 0x85ebca6b + 0x6a09e667
+        for k in range(octaves):
+            cell = np.floor(at)
+            t = at - cell
+            w = t**3 * (t * (t * 6 - 15) + 10)
+            for c in range(8):
+                far = [c >> i & 1 for i in range(3)]
+                h = (start + k * 0x9e3779b9) & whole
+                for i in range(3):
+                    h ^= ((int(cell[i]) + far[i]) * apart[i]) & whole
+                h ^= h >> 15
+                h = h * 0x2c1b3c6d & whole
+                h ^= h >> 15
+                leans = [(h >> 10 * i & 1023) * 2 / 1023 - 1 for i in range(3)]
+                out += share * math.prod(w[i] if far[i] else 1 - w[i] for i in range(3)) * sum(leans[i] * (t[i] - far[i]) for i in range(3))
+            at, share = at * 2, share / 2
+        return out
+
+    places = np.random.default_rng(1).normal(size=(50, 3)) * 9
+    assert np.allclose(P.noise(places, .7, octaves=5, seed=9) / 2, [rises(9, q / .7, 5) for q in places], atol=1e-12)
+
+
+# -- land ------------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("kind", ("mountains", "hills", "canyon", "dunes", "island"))
+def test_land(kind):
+    land = P.Terrain(200, 120, 30, kind, finest=2, seed=2)
+    p, t, n = mesh(land)
+    assert np.allclose(np.ptp(p, 0)[:2], (200, 120)) and p[:, 2].max() == pytest.approx(30) and (kind == "island" or p[:, 2].min() == pytest.approx(0))
+    assert turned_over(land) == 0 and (n[:, 2] > 0).all()
+    q = p[len(p) // 3]
+    assert land(q[0], q[1]) == pytest.approx(q[2]) and np.allclose(land.point_at(q[0], q[1]), q)
+    assert np.array_equal(p, mesh(P.Terrain(200, 120, 30, kind, finest=2, seed=2))[0])
+
+
+def test_water_finds_its_way_out_of_the_mountains():
+    from palladion.three_d.terrain import shaped
+
+    _, made = shaped("mountains", 1, 1, .2, 200, .7, 3)
+    h = made["height"][1:-1, 1:-1]
+    around = np.stack([np.roll(made["height"], (i, j), (0, 1))[1:-1, 1:-1] for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    assert (h < around.min(0)).mean() < .01  # hardly a hollow
+
+
+def test_ground_of_ones_own():
+    land = P.Terrain(100, 100, ground=lambda x, y: .1 * x + 5, rain=0, finest=1)
+    assert land(20, 3) == pytest.approx(7, abs=.05)
+    worked = P.Terrain(100, 100, ground=lambda x, y: 20 * np.exp(-(x**2 + y**2) / 600), rain=.6, finest=1)
+    assert worked(0, 0) < 20 and np.asarray(worked([0, 5], [0, 5])).shape == (2,)
+
+
+def test_a_form_from_nothing_but_points():
+    ball = P.Sphere(radius=1)
+    p, t, n = ball.node.mesh[0].reshape(-1, 3), ball.node.mesh[1].reshape(-1, 3), ball.node.mesh[2].reshape(-1, 3)
+    away, out = forms.of_triangles(p, n, t).at(np.array([[2.0, 0, 0], [.5, 0, 0]]))
+    assert np.allclose(away, (1, -.5), atol=2e-3) and np.allclose(out, (1, 0, 0), atol=2e-2)

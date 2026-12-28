@@ -51,7 +51,7 @@ def masks(form: Form, places: np.ndarray, normals: np.ndarray, size: float) -> t
     is from places just inside of it and just outside, at several distances: on a flat one they are as far as they were put."""
     n = len(places)
     edge, hollow, open_, all_ = np.zeros(n), np.zeros(n), np.zeros(n), 0.0
-    for far, much in ((.010, 1.0), (.028, .75)):
+    for far, much in ((.010, 1.0), (.026, .85), (.055, .6)):
         h = far * size
         away, out = form.at(places - h * normals)
         thin = (out * normals).sum(1) < -.2  # a thin sheet: what is near there is its other side

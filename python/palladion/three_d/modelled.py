@@ -37,6 +37,15 @@ def _plain(m) -> tuple | None:
     return None if any(is_expr(v) for v in c) else tuple(float(v) for v in c[:3])
 
 
+def _inside(thing) -> np.ndarray | None:
+    """The colour that a solid was said to have inside, `inside=`."""
+    c = _surfaces(thing)[0]._style.get("cut_color")
+    try:
+        return None if c is None else np.array(_color(c), float)[:3]
+    except TypeError:
+        return None
+
+
 def _look(thing, look: dict) -> dict:
     """What `look` leaves unsaid of colour, roughness and the like, as the first solid of `thing` has it."""
     from .materials import worn_material
@@ -105,8 +114,19 @@ class Union(_Modelled):
 
 class Difference(_Modelled):
     def __init__(self, solid, *tools, bevel: float = 0, finest: float | None = None, **look):
-        self._shape(forms.without(forms.form_of(solid, "P.Difference(...)"), [forms.form_of(t, "P.Difference(...)") for t in tools],
-                                  _radius(bevel, "P.Difference(bevel)")), finest, _look(solid, look))
+        body, cuts = forms.form_of(solid, "P.Difference(...)"), [forms.form_of(t, "P.Difference(...)") for t in tools]
+        look, r = _look(solid, look), _radius(bevel, "P.Difference(bevel)")
+        inside, colours = _inside(solid), None
+        if inside is not None and look.keys().isdisjoint({"color_by", "vertex_colors", "material"}) and "color" in look:
+            skin, look = np.array(_color(look["color"]), float)[:3], {k: v for k, v in look.items() if k != "color"}
+
+            def colours(points, step):  # the skin where it was, and what it is made of where something was cut out
+                deep = np.clip((-body.at(points, False)[0] - .3 * step) / max(.3 * r, .5 * step), 0, 1)[:, None]
+                return skin * (1 - deep) + inside * deep
+
+        self._shape(forms.without(body, cuts, r), finest, look, colours=colours)
+        if inside is not None and "inside" not in look:
+            self.inside = tuple(inside)
 
 
 class Intersection(_Modelled):

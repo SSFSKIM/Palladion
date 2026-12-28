@@ -466,9 +466,11 @@ def noise(places, size=1.0, kind: str = "soft", *, octaves: int = 4, roughness: 
     metres: for a relief of your own, a terrain, the lie of a coat. `size` as three numbers stretches it along the axes, for a
     grain. `octaves`, each twice as fine as the one before it and `roughness` times as strong, add what is smaller.
 
-    The kinds: "soft", hills and hollows from -1 to 1. "ridges", sharp crests, and "billows", round heads with clefts between
+    The kinds: "soft", hills and hollows from about -1 to 1. "ridges", sharp crests, and "billows", round heads with clefts between
     them, from 0 to 1. "cells", how far it is to the nearest of points strewn about, 0 at one: dimples, scales. "cracks", how far
-    to the border between two such cells, 0 on it. "pieces", one number for all of a cell, 0 to 1."""
+    to the border between two such cells, 0 on it. "pieces", one number for all of a cell, 0 to 1.
+
+    A shader's `noise` is the soft one: `2.0 * noise(seed, at.own / size, 0.0, octaves) - 1.0` gives the same numbers, for a colour that follows a relief."""
     if kind not in KINDS:
         raise ValueError(f"P.noise(kind={kind!r}): one of {', '.join(map(repr, KINDS))}")
     p = np.asarray(places, float)

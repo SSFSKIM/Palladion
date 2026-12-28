@@ -45,25 +45,32 @@ Cell hashed(std::uint32_t seed, std::uint32_t number, std::int64_t x, std::int64
 }
 double unit(std::uint32_t v) { return double(v >> 8) * 0x1p-24; }
 
-/// Perlin's, 1985, with the fade of 2002; about -1 to 1.
-double soft(std::uint32_t seed, std::uint32_t number, const Point& p) {
-  std::array<std::int64_t, 3> cell;
+/// Perlin's, 1985, with the fade of 2002; about -1 to 1. Number for number what a shader's `noise` is made of (`rises`,
+/// shaders/package/palladion/shader.slang), so that a relief and a colour laid by it fall on one another.
+double soft(std::uint32_t seed, std::uint32_t octave, const Point& p) {
+  constexpr std::array<std::uint32_t, 3> kApart{0x9e3779b1u, 0x85ebca77u, 0xc2b2ae3du};
+  const std::uint32_t own = seed * 0x85ebca6bu + 0x6a09e667u + octave * 0x9e3779b9u;
+  std::array<std::uint32_t, 3> low;
   Point t, w;
   for (std::size_t c = 0; c < 3; ++c) {
     const double f = std::floor(p[c]);
-    cell[c] = std::int64_t(f), t[c] = p[c] - f;
+    low[c] = std::uint32_t(std::int64_t(f)) * kApart[c], t[c] = p[c] - f;
     w[c] = t[c] * t[c] * t[c] * (t[c] * (t[c] * 6 - 15) + 10);
   }
   double sum = 0;
   for (int k = 0; k < 8; ++k) {
-    const int i = k & 1, j = k >> 1 & 1, l = k >> 2;
-    const Cell h = hashed(seed, number, cell[0] + i, cell[1] + j, cell[2] + l);
-    // A direction even over the ball, so that no axis shows.
-    const double up = 2 * unit(h.x) - 1, turn = 2 * std::numbers::pi * unit(h.y), flat = std::sqrt(std::max(0.0, 1 - up * up));
-    const double slope = flat * std::cos(turn) * (t[0] - i) + flat * std::sin(turn) * (t[1] - j) + up * (t[2] - l);
-    sum += slope * (i ? w[0] : 1 - w[0]) * (j ? w[1] : 1 - w[1]) * (l ? w[2] : 1 - w[2]);
+    std::uint32_t h = own;
+    double rise = 0, share = 1;
+    for (std::size_t c = 0; c < 3; ++c) h ^= low[c] + (k >> c & 1 ? kApart[c] : 0);
+    h ^= h >> 15, h *= 0x2c1b3c6du, h ^= h >> 15;
+    for (std::size_t c = 0; c < 3; ++c) {
+      const bool far = k >> c & 1;
+      rise += (double(h >> 10 * c & 1023) * (2.0 / 1023) - 1) * (t[c] - (far ? 1 : 0));
+      share *= far ? w[c] : 1 - w[c];
+    }
+    sum += rise * share;
   }
-  return std::clamp(1.7 * sum, -1.0, 1.0);
+  return 1.7 * sum;
 }
 
 struct Strewn {
@@ -126,7 +133,8 @@ double noise(const NoiseOf& of, Point p) {
       case NoiseKind::kPieces: here = strewn(of.seed, k, p, false).number; break;
     }
     sum += share * here, all += share, share *= of.share;
-    p = p * 2.0 + Point{17.31, -9.72, 5.43};  // so that the cells of two octaves don't lie on one another
+    p = p * 2.0;
+    if (of.kind != NoiseKind::kSoft) p = p + Point{17.31, -9.72, 5.43};  // so that the cells of two octaves don't lie on one another
   }
   return of.kind == NoiseKind::kSoft ? sum : sum / all;
 }

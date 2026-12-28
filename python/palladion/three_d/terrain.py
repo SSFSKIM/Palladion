@@ -106,7 +106,7 @@ def _start(kind: str, land: _Land, seed: int, k: _Kind) -> tuple[np.ndarray, np.
         # Its river goes from side to side, and one comes to it from the back.
         way, other = land.y + 2.2 * by[1] + .05, land.x + 2.6 * by[0] - .12
         river = np.minimum(_over(0, .09, np.abs(way) + .01), np.where(way > 0, _over(0, .07, np.abs(other) + .012 + .10 * _over(.1, .5, way)), 1))
-        return flat * (.28 + .72 * river), np.zeros(flat.shape)
+        return flat * (.02 + .98 * river), np.zeros(flat.shape)
     if kind == "hills":
         return .5 + .5 * land.noise(.42, "soft", by, octaves=5, roughness=.42, seed=seed + 3), np.zeros(land.x.shape)
     raise AssertionError(kind)
@@ -170,6 +170,10 @@ def shaped(kind: str, wide: float, deep: float, high: float, cells: int, rain: f
             h, soil = land.of(lambda *a: compiled("ground_rain")(*a, drops, max(40, cells // 8), .25, .25, 1.2, seed + 9), h, soil)
         steep = np.full(h.shape, tan * 1.1) if not k.bed else np.full(h.shape, tan * 6)
         h, soil = land.of(lambda *a: compiled("ground_slides")(*a, steep, 8), h, soil)
+    if ground is None:  # as high as it was asked to be, from its lowest to its highest, or from the sea
+        low = 0 if kind == "island" else h.min()
+        k = high / max(h.max() - low, 1e-12)
+        h, soil = (h - low) * k, soil * k
     flow = np.frombuffer(compiled("ground_drains")(land.nx, land.ny, land.cell, np.ascontiguousarray(h.ravel()))).reshape(h.shape)
     return land, dict(height=h, soil=soil, cut=np.maximum(before - h, 0), flow=flow)
 
@@ -190,15 +194,16 @@ def _open(land: _Land, h: np.ndarray) -> np.ndarray:
 
 
 class Terrain(Mesh):
-    """`P.Terrain(400, 400, 90)`: land 400 m by 400, 90 from its lowest to its highest, about the origin. Its ridges, valleys and river beds come from
+    """`P.Terrain(400, 400, 90)`: land 400 m by 400, 90 from its lowest place, at z = 0, to its highest, about the origin. Its ridges, valleys and river beds come from
     water that ran down it, so that they hang together, as no noise does.
 
     `kind`: "mountains"; "hills"; "canyon", a high plain of hard and soft layers cut by rivers; "dunes", whose wind blows along x; "island", which has the
-    sea at z = 0. `rain`, 0 to 1, is how long the water has worked: young and rough, or old, all valleys. `seed` is another land of the kind.
+    sea at z = 0 and its shore below it. `rain`, 0 to 1, is how long the water has worked: young and rough, or old, all valleys. `seed` is another land of the kind.
     `ground` gives the large forms yourself, and the water works on them: a function of x and y in metres, two arrays, that gives the height, or
     an array of heights, its first row the front.
 
-    `land.height_at(x, y)` is how high it lies at a place, `land.point_at(x, y)` that point, one or arrays of them; `P.Rows.on(land, ...)` strews things over it.
+    `land(x, y)` is how high it lies at a place, `land.point_at(x, y)` that point, of numbers or of arrays, where a thing stands:
+    `tree.move_to(land.point_at(20, -5), aligned_edge=P.IN)`; `P.Rows.on(land, ...)` strews many over it.
     What lies on it follows how steep it is, how high, and where water ran: its rock, scree, soil, grass and snow are the fields of its `material`
     (`land.material.animate.set(snow=.3)`), and `color=` or a `material=` of your own replaces them all. `finest` is the size of a cell in metres,
     without it a five hundredth of the longer side; the stones in the foreground are not in it: strew some."""
@@ -261,7 +266,7 @@ class Terrain(Mesh):
         look = dict(vertex_colors=_encoded(masks), material=material) if material is not None else dict(color=color, roughness=roughness) | look
         Mesh.__init__(self, np.stack([land.x * long, land.y * long, h * long], -1).reshape(-1, 3), faces, normals=normals.reshape(-1, 3), closed=False, **look)
 
-    def height_at(self, x, y):
+    def __call__(self, x, y):
         """How high it lies at x and y, numbers or arrays, as it was made; at its side where they are beyond it."""
         (x0, y0), cell, h = self._land
         u, v = np.clip((np.asarray(x, float) - x0) / cell, 0, h.shape[1] - 1.000001), np.clip((np.asarray(y, float) - y0) / cell, 0, h.shape[0] - 1.000001)
@@ -272,7 +277,7 @@ class Terrain(Mesh):
 
     def point_at(self, x, y):
         """The point of the ground at x and y."""
-        return np.stack(np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), self.height_at(x, y)), -1)
+        return np.stack(np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), self(x, y)), -1)
 
 
 _LOOK = dict(shore="#d8c49a", sands=0.0, rippled=0.0)
