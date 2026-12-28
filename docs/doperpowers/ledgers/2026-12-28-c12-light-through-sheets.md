@@ -29,7 +29,7 @@ No time was measured: neither a frame's, nor a pipeline's compile time.
 
 ## Next steps, in this order
 
-1. Build `c12/sheets-55` and run `pld_render_sheets_gpu_test` and the Python tests of `test_translucent.py`.
+1. Build `c12/sheets-55` ([build.sh](2026-12-28-c12-light-through-sheets/build.sh), then [look.sh](2026-12-28-c12-light-through-sheets/look.sh), which runs `pld_render_sheets_gpu_test` and draws the shots), and run the Python tests of `test_translucent.py`.
 2. Draw the seven trial shots of [trials.py](2026-12-28-c12-light-through-sheets/trials.py) (a painted window from inside, the same with black walls, a lampshade, leaves against the sun, a tree's shadow on a curtain and through it on the floor, a painted cloth under one lamp and under four). Each as a film has it, with `PASSED=1024.0`, and by `pld-traced-frames`. The bar: no hue in a patch off by more than 3 codes, no edge visibly harder or softer than the reference.
 3. Times on an L4 with one lamp and four; the bar is one lamp's shadow pass for each lamp with a sheet before it. Compile times with an empty cache.
 4. Join 3d-light's proved head of the even part. Whoever joins second gives `behind` in many.slang all lamps for a sheet, with a test of a sheet under more than eight lamps and one behind it.
