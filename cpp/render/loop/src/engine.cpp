@@ -3893,7 +3893,10 @@ void Engine::doRecord(const Effect& e) {
     d.reject = so.verdict.reject;
     d.holdRefused = !holdRefused.empty();
     d.text = std::move(holdRefused);
-    for (const auto& [capacity, demand] : so.verdict.demands) d.demand = std::max(d.demand, demand);
+    for (const auto& [capacity, demand] : so.verdict.demands) {
+      d.demand = std::max(d.demand, demand);
+      d.anew |= !tr->inst->demands.contains(tr->inst->capacities[capacity]);
+    }
     {
       std::lock_guard l(tr->m);
       tr->again |= so.verdict.retry || so.verdict.reject;

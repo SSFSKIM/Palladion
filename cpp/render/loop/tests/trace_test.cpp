@@ -5581,8 +5581,8 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   }
 }
 
-// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
-// that one's stages too, so twice as often, and one that never fits ends by name then.
+// A frame may be drawn again once for each of its sizes, and eight times for those it had asked for (Config::retryLimit), here
+// all of one. One that shows another frame has that one's sizes too, so twice as often, and one that never fits ends by name then.
 TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
   struct Showing : JobSource {
     std::shared_ptr<ShotSource> of;
@@ -5594,7 +5594,7 @@ TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
     }
   };
   struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
-  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 9, 10, Failure::None}, Case{1, 11, 10, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 18, Failure::RetryLimit}}) {
     SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
     std::atomic<std::uint32_t> draws{0};
     ShotRig w;

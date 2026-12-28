@@ -335,6 +335,8 @@ enum class Mutation : std::uint8_t {
   GivenForgotten,            // a frame that doesn't make what it was given keeps the claim to it           -> claims
   GivenPastItsWalk,          // a frame is given what its walk has already passed without the store       -> walks
   AfterOneClean,             // a shot that had an overflow is trusted to fit again after one clean unit -> trust
+  RetryForNewSizeCounted,    // each size a frame finds too small for the first time brings it nearer its end -> progress
+  RetryNeverCounted,         // a frame that asks for one size again and again is never given up             -> progress
   RejectedReadAgain,         // a rejected generation still stands, and whoever is drawn again reads it  -> product
   LostTeachesAlone,          // a frame lost with what it read is taken for one rejected in its pack     -> lost
   LostCommits,               // a frame whose source was rejected is committed as it was drawn           -> clean
@@ -630,7 +632,7 @@ struct Event {
     Recorded,        // att, req; refusal (text: a BindNever's reason); value = recording id; flag: a Bind's ticket registered
     Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
                      // copies = the queued copies it carried
-    SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
+    SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand, anew
     RecordingDone,   // att, unit, round; outcome; errors; retry: a segment of it asked for one (the engine's, not read here)
     SerialFinal,     // serial; outcome; errors
     CountRead,       // value = the device's error count; tag = the core's processed-event count when read
@@ -681,6 +683,7 @@ struct Event {
   bool returning = false;  // Reclaimed: the layer still frees or makes something (idle memory it keeps is no return)
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
+  bool anew = false;  // SegmentDone, with retry: of a size that no earlier round of its attempt found too small
   // Admitted: nothing was asked for. Frames have needed more since this instance was sized, and it is made again.
   bool outgrown = false;
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
@@ -947,10 +950,10 @@ struct Config {
   std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
-  // Retries of one frame. A frame goes as far as the first of its stages that ran out of room, so a new scene may take one
-  // retry for each: a blurred frame with glass and a sky has eight (its rays' structures and surfaces, the shares and key
-  // views, the sky, the view; and the last four again for what its second view opens). A frame that shows others, as insets or
-  // in a passage, has the stages of each: so many for every one of them (Event::pictures).
+  // Retries of one frame for sizes it had already asked for. It goes as far as the first of its stages that ran out of room,
+  // so each retry may find the next stage's size too small, as many as its picture has: one that finds a size for the first
+  // time isn't counted (Event::anew), and a frame has only so many sizes. What is counted is a size that grows and grows. A
+  // frame that shows others, as insets or in a passage, has the sizes of each: so many for every one of them (Event::pictures).
   std::uint32_t retryLimit = 8;
   bool transferQueue = false;       // a committed copy goes at once in a submission of its own
   // keep_clean_pack_segments (S7): a serial that is not Completed and has no counted incident (a pack's rejection)
@@ -1254,7 +1257,7 @@ class Core {
     std::uint32_t segsDone = 0;
     Outcome outcome = Outcome::Completed;
     std::uint64_t errors = 0;
-    bool retry = false, reject = false;
+    bool retry = false, reject = false, anew = false;
     std::string holdRefused;  // its output's readback hold was refused in the hook: which, by name
     std::uint64_t demand = 0;
     std::uint64_t countBefore = 0;
