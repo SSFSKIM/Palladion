@@ -170,7 +170,7 @@ class SkinLoader final : public loop::ResidentLoader {
     const auto take = [&](U part, Bytes words) { p.head[part] = U(p.words), p.words += words; };
     Bytes moves = 0;
     for (U k = 0; s.stages() && k < s.stages()->size(); ++k) {
-      if (const auto* q = s.stages()->Get(k)->keys()) moves += q->points()->size();
+      if (const auto* q = s.stages()->Get(k)->keys(); q && q->points()) moves += q->points()->size();  // none: its keys move no point of this mesh
       if (const auto* j = s.stages()->Get(k)->joints()) p.joints = j;
     }
     p.head[0] = p.joints && p.joints->turns() ? sizeof(eval::JointTurn) / 4 : 12;

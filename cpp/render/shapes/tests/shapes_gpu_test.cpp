@@ -395,24 +395,24 @@ TEST_F(ShapesOnTheGpu, WhatARigBends) {
 }
 
 // Keys and joints on the card, against the processor's: bones that bend in pieces, joints blended as matrices and as turns, keys that
-// are off, points that no key carries and points that nothing pulls.
+// are off, points that no key carries and points that nothing pulls, and keys that carry no point at all.
 TEST_F(ShapesOnTheGpu, KeysAndJointsBendASkin) {
   const U n = 14, joints = 6, keys = 5;
   const Mesh m = grid(n, n);
   std::mt19937 rng(5);
   std::uniform_real_distribution<float> u(-1, 1);
   Stand s;
-  for (const int form : {0, 1, 2, 3}) {  // matrices, turns, keys alone, nothing at all
+  for (const int form : {0, 1, 2, 3, 4}) {  // matrices, turns, keys alone, nothing at all, keys that move nothing
     SCOPED_TRACE(form);
     schema::SkinDataT skin;
     for (U i = 0; i < m.points; ++i) skin.rest.insert(skin.rest.end(), {float(i % (n + 1)) / n, float(i / (n + 1)) / n, .2f * u(rng)});
     if (form < 2) skin.boxes.assign(6 * joints, 0);
-    if (form < 3) {
+    if (form != 3) {
       auto k = std::make_unique<schema::SkinStageT>();
       k->keys = std::make_unique<schema::SkinKeysT>();
       k->keys->first = 1, k->keys->begins = {0};
       for (U key = 0; key < keys; ++key) {
-        for (U i = key; i < m.points; i += 2 + key) k->keys->points.push_back(i), k->keys->moves.insert(k->keys->moves.end(), {.1f * u(rng), .1f * u(rng), .1f * u(rng)});
+        for (U i = key; form < 4 && i < m.points; i += 2 + key) k->keys->points.push_back(i), k->keys->moves.insert(k->keys->moves.end(), {.1f * u(rng), .1f * u(rng), .1f * u(rng)});
         k->keys->begins.push_back(U(k->keys->points.size()));
       }
       skin.stages.push_back(std::move(k));
