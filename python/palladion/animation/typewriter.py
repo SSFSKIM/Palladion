@@ -370,7 +370,7 @@ class _Way:
         self.lines, self.over, self.a_bar = sorted({float(y) for y in at[:, 4]}), _MIDDLE * letters[0]._em(), a_bar
         self.leftward = leftward.any()  # after a letter written from the right the cursor is on its left
         way = np.concatenate([leftward[:1], leftward])
-        self.table = X.SampledTable(0, len(letters), np.stack([across, up, way][:2 + self.leftward], axis=1).astype(float))
+        self.table = X.lookup(0, len(letters), np.stack([across, up, way][:2 + self.leftward], axis=1).astype(float))
 
     def away(self, follows: bool):
         """`k -> ` how far from where the animation finds it the cursor is after `k` letters. `follows`: the text moves meanwhile."""

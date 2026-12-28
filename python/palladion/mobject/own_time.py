@@ -836,7 +836,7 @@ class _Film:
                 mean = (pace(first) + 4 * pace(middle) + pace(last, side)) / 6  # Simpson's rule
                 table.append(table[-1] + mean * (step * second - (lag(last, side) - lag(first))))
             shown = table[-1]
-            out.append((a, X.sampled(X.SampledTable(a * second, b * second, table), now)))
+            out.append((a, X.sampled(X.lookup(a * second, b * second, table), now)))
         return out
 
     # -- when its parts are there -----------------------------------------------------------------------------------------

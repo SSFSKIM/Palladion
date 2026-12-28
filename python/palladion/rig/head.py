@@ -301,7 +301,7 @@ class Acting(Sees):
             u = t - at
             down = np.maximum(down, _smooth((u + .08) / .08) * (1 - _smooth((u - .04) / .16)))
             at += .28 if rng.random() < .12 else rng.gamma(4.0, .95) / max(much, .05) + .6
-        return by_itself(X.sampled(X.SampledTable(0.0, long, down[:, None]), X.mod(X.time(), long), 0), 0.0)
+        return by_itself(X.sampled(X.lookup(0.0, long, down[:, None]), X.mod(X.time(), long), 0), 0.0)
 
     def _has(self, control) -> bool:
         """The first shape of a feature has what the others leave, and whether its lids are steady is of one look. It has no joints, of which its `rest` says

@@ -102,7 +102,7 @@ def _there(table, k: int):
     if not any(seen):
         return None
     at = X.floor(table.read("value") * (FLICKS_PER_SECOND / table.step) + 1e-6)
-    return X.sampled(X.SampledTable(0, len(seen) - 1, np.array(seen, float)), at)
+    return X.sampled(X.lookup(0, len(seen) - 1, np.array(seen, float)), at)
 
 
 class Copies(Owner):

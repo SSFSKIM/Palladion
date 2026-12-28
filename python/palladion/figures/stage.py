@@ -2612,7 +2612,7 @@ def _table(seed: int) -> X.SampledTable:
     for at in looks.blinks(seed, long - 1):
         down = np.maximum(down, looks.blink(t, at))
     x, y = darting([d for d in darts(seed, long) if d[0] < long - .5] + [(long - .2, 0.0, 0.0)], t)
-    return X.SampledTable(0.0, long, np.stack([down, x, y], 1))
+    return X.lookup(0.0, long, np.stack([down, x, y], 1))
 
 
 def _unrest(seed: int) -> list:

@@ -15,7 +15,7 @@ import numpy as np
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies, Lines
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import _EVAL, MOMENTS, STOPS, Expr, Op, _Eval
+from palladion.expr import _EVAL, MOMENTS, STOPS, Expr, Op, _Eval, sampled_values
 from palladion.ir import schema_fb as fb
 
 KEY = "palladion.default_light."
@@ -477,8 +477,7 @@ class _Start(_Eval):
             elif x.op == Op.LoopIndex:
                 got[id(x)] = np.arange(e.index, dtype=float)
             elif x.op == Op.Sampled:
-                t, at = x.owner, got[id(x.args[0])]
-                got[id(x)] = np.interp(at, np.linspace(t.domain_min, t.domain_max, len(t._values)), t._values[:, x.index])
+                got[id(x)] = sampled_values(x.owner, x.index, got[id(x.args[0])])
             elif x.op in _AT_ONCE:
                 got[id(x)] = _AT_ONCE[x.op](*(got[id(a)] for a in x.args))
             else:
@@ -928,20 +927,6 @@ _OF_ARRAYS = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: 
 _ONE_BY_ONE = {Op.Pow, Op.Sin, Op.Cos, Op.Tan, Op.Asin, Op.Acos, Op.Atan, Op.Atan2, Op.Sinh, Op.Cosh, Op.Tanh, Op.Exp, Op.Log, Op.Mod}
 
 
-def _sampled_at(t, c: int, x: np.ndarray) -> np.ndarray:
-    """`expr._sampled_value` at each of `x`."""
-    v, last = t._values[:, c], np.float64(len(t._values) - 1)
-    lo, hi = np.float64(t.domain_min), np.float64(t.domain_max)
-    inside = (x > lo) & (x < hi)
-    s = (np.where(inside, x, lo) - lo) / (hi - lo) * last
-    whole = np.minimum(np.floor(s), last - 1)
-    i = whole.astype(np.int64)
-    a, b = v[i], v[i + 1]
-    r, least, most = a + (s - whole) * (b - a), np.where(b < a, b, a), np.where(b > a, b, a)
-    r = np.where(least > r, least, r)
-    return np.where(inside, np.where(most < r, most, r), np.where(np.isfinite(x), np.where(x <= lo, v[0], v[-1]), np.nan))
-
-
 def _at_points(roots, u: np.ndarray, v: np.ndarray) -> np.ndarray:
     """What `_AtPoint` gives of each of `roots` at each of the points (u, v), a row for each point: all points at once, and what
     does not depend on the point once."""
@@ -984,7 +969,7 @@ def _at_points(roots, u: np.ndarray, v: np.ndarray) -> np.ndarray:
             rule = _EVAL[x.op]
             got[id(x)] = np.array([rule(*a) for a in zip(*np.broadcast_arrays(u, *map(of, x.args))[1:], strict=True)])
         elif x.op == Op.Sampled:
-            got[id(x)] = _sampled_at(x.owner, x.index, of(x.args[0]))
+            got[id(x)] = sampled_values(x.owner, x.index, of(x.args[0]))
         elif x.op == Op.Field:
             *place, seconds = map(of, x.args)
             got[id(x)] = x.owner.table.values(x.owner.column, place, seconds)[..., x.owner.component]

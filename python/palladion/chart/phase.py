@@ -22,7 +22,7 @@ def track(values, phase):
         return values[0]
     span = 1 << (len(values) - 2).bit_length()
     knots = [*values] + [values[-1]] * (span + 1 - len(values))
-    return X.sampled(X.SampledTable(0, span, knots), phase)
+    return X.sampled(X.lookup(0, span, knots), phase)
 
 
 class PhasedChart(KeyedGroup):

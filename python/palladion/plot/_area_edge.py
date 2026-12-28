@@ -548,7 +548,7 @@ class _Frames(_Moments):
             play = _Over([j / count, *rows[-1], j * dt, dt, start / FLICKS_PER_SECOND + j * dt], {})
             rows.append([float(play.value(e, None)) for e in steps])
         try:
-            table = X.SampledTable(start / FLICKS_PER_SECOND, max(end, start + frame) / FLICKS_PER_SECOND,
+            table = X.lookup(start / FLICKS_PER_SECOND, max(end, start + frame) / FLICKS_PER_SECOND,
                                    rows if count else rows * 2)
         except ValueError as e:
             raise Unread(str(e)) from None

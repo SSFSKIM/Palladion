@@ -485,7 +485,7 @@ class Act(Animation):
             jumps, rest = apart[i]
             if self._table is None and rest is not None:
                 at = np.linspace(0, self._whole, math.ceil(self._whole * RATE) + 1)
-                self.__dict__["_table"] = X.SampledTable(0.0, self._whole, np.stack([0.0 * at if r is None else r(at) for _, r in apart], axis=1))
+                self.__dict__["_table"] = X.lookup(0.0, self._whole, np.stack([0.0 * at if r is None else r(at) for _, r in apart], axis=1))
             v = switched(t, *jumps) if jumps else 0.0
             return v if rest is None else X.sampled(self._table, t, i) + v
 
@@ -759,7 +759,7 @@ class Walk(Animation):
     def changes(self) -> list[Change]:
         rig, out = self.mobjects[0], []
         if self._table is None:
-            self.__dict__["_table"] = X.SampledTable(0.0, 1.0, np.stack(list(self._rows.values()), axis=1))
+            self.__dict__["_table"] = X.lookup(0.0, 1.0, np.stack(list(self._rows.values()), axis=1))
         after = self._after()
         for i, n in enumerate(self._moving):
             out.append(Change(rig._step(n).node, "value", lambda p, cur, i=i: (X.sampled(self._table, self.alpha(p), i), 0.0),

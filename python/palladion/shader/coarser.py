@@ -82,6 +82,7 @@ def _field(field: Field, made: SampledField) -> Field:
     if made.step:
         new._stand(field.time)
     new._axes, new._places, new._whole = field._axes, (None,) * len(made.axes), frozenset()
+    new._between = {c.name: c.between for c in made.columns}
     return new
 
 

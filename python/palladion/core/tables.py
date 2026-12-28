@@ -28,7 +28,8 @@ ROW, NUMBER = 0xFFFFFFFE, 0xFFFFFFFF  # in place of a component: the row itself,
 class Column:
     """A value of each row: `values`, rows by width; `formula`, an expression a component; or, with neither, of the samples.
     `rate`: the sampled column of its change per second. `maker`: the Shader node whose texture it is, its numbers held from
-    `least` to `greatest`, one a component."""
+    `least` to `greatest`, one a component. `between`: of a grid's numbers, what they are from place to place, "straight" or
+    "curve" (`expr.BETWEEN`); a "whole" one is the nearest place's by its kind."""
 
     name: str
     kind: str
@@ -39,6 +40,7 @@ class Column:
     maker: Node | None = None
     least: tuple[float, ...] | None = None
     greatest: tuple[float, ...] | None = None
+    between: str = "straight"
 
 
 @dataclass(frozen=True, eq=False)
@@ -440,7 +442,7 @@ def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
         name = emitter.string(c.name)
         formula = None if c.formula is None else emitter.expr_ref(c.formula)
         values = None if c.values is None else data(c.values)
-        between = None if c.maker is None else [b.CreateNumpyVector(np.asarray(v, np.float64)) for v in (c.least, c.greatest)]
+        bounds = None if c.maker is None else [b.CreateNumpyVector(np.asarray(v, np.float64)) for v in (c.least, c.greatest)]
         fb.ColumnStart(b)
         fb.ColumnAddName(b, name)
         fb.ColumnAddKind(b, KINDS[c.kind])
@@ -453,10 +455,12 @@ def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
             fb.ColumnAddFormula(b, formula)
         if c.maker is not None:
             fb.ColumnAddMaker(b, emitter.node_index[id(c.maker)])
-            fb.ColumnAddLeast(b, between[0])
-            fb.ColumnAddGreatest(b, between[1])
+            fb.ColumnAddLeast(b, bounds[0])
+            fb.ColumnAddGreatest(b, bounds[1])
         if c.rate is not None:
             fb.ColumnAddRate(b, names.index(c.rate))
+        if c.between != "straight":
+            fb.ColumnAddBetween(b, X.BETWEEN[c.between])
         columns.append(fb.ColumnEnd(b))
     samples = []
     for s in n.samples:

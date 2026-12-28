@@ -51,9 +51,11 @@ def test_every_op_has_a_row_with_its_four_rules() -> None:
         assert row["rules"]["decide"] == ("decision" in row["flags"]), name
 
 
-# A sampled function of two components over [-1, 2], uneven, for the Sampled rows.
-TABLE = E.SampledTable(-1.0, 2.0, [[0.0, 5.0], [1.0, -2.0], [-0.5, 0.25], [3.0, 3.0], [0.1, -7.0], [2.5, 1e-3],
-                                   [1e10, -1e-10]])
+# A sampled function of two components over [-1, 2], uneven, for the Sampled rows; and by each of what it may be between samples.
+SAMPLES = [[0.0, 5.0], [1.0, -2.0], [-0.5, 0.25], [3.0, 3.0], [0.1, -7.0], [2.5, 1e-3], [1e10, -1e-10]]
+TABLE = E.SampledTable(-1.0, 2.0, SAMPLES)
+TABLES = [TABLE, E.SampledTable(-1.0, 2.0, SAMPLES, corners=True), E.SampledTable(-1.0, 2.0, SAMPLES, smooth=False),
+          E.SampledTable(-1.0, 2.0, SAMPLES[:2]), E.SampledTable(-1.0, 2.0, SAMPLES[:3])]
 
 
 def traced_ops() -> dict[int, E.Expr]:
@@ -234,10 +236,10 @@ def test_sampled_constants_agree_with_the_cpp_evaluator_bit_for_bit(tmp_path: Pa
         xs += [knot, math.nextafter(knot, -math.inf), math.nextafter(knot, math.inf)]
     xs += list(np.random.default_rng(20261207).uniform(lo - 0.5, hi + 0.5, 300))
     x = E.param(0)
-    exprs = [E.sampled(TABLE, x, c) for c in range(TABLE.dims)]
+    exprs = [E.sampled(t, x, c) for t in TABLES for c in range(t.dims)]
     got = evaluate(exprs, [(v,) for v in xs], tmp_path)
     for i, v in enumerate(xs):
-        want = np.array([float(E.sampled(TABLE, v, c)) for c in range(TABLE.dims)])
+        want = np.array([float(E.sampled(t, v, c)) for t in TABLES for c in range(t.dims)])
         agree(got[i], want, True, f"sampled at {v!r}")
     # A bare graph refuses a Sampled node it is given no table for.
     g = E.Graph()

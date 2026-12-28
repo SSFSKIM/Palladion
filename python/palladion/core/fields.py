@@ -47,8 +47,8 @@ class FieldColumn:
         return self.field.columns[self.index].width
 
     def at(self, *place, component: int = 0, moment=None) -> X.Expr:
-        """A component of the column at a place, a number or an expression for each axis in its units, for a formula: mixed
-        between the grid's places and between its samples. `moment`: seconds along the samples; left out, the field's own
+        """A component of the column at a place, a number or an expression for each axis in its units, for a formula: between the
+        grid's places as the column says, and mixed between its samples. `moment`: seconds along the samples; left out, the field's own
         `value`, so that it slows down or stands still where that does."""
         return self._leaf(place, component, moment)
 
@@ -112,9 +112,20 @@ class SampledField(tables.Table):
                              f"not {' by '.join(map(str, np.shape(values)))}")
         return a.reshape(-1, a.shape[-1])
 
-    def constant(self, name: str, values, kind: str = "number") -> tables.Column:
+    def _with(self, c: tables.Column) -> tables.Column:
+        if c.between not in ("straight", "curve") or c.between == "curve" and (c.kind != "number" or c.maker is not None):
+            raise ValueError(f"column {c.name!r}: from place to place it is \"straight\", or as a number that no shader makes a \"curve\"; the nearest "
+                             f"place's is one of the kind \"whole\"; not {c.between!r} of the kind {c.kind!r}")
+        return super()._with(c)
+
+    def constant(self, name: str, values, kind: str = "number", between: str = "straight") -> tables.Column:
         """A column that never changes: an array with a number or a vector for each place."""
-        return super().constant(name, self._flat(values, None, 0, f"column {name!r}"), kind)
+        values = tables._frozen(self._flat(values, None, 0, f"column {name!r}"), None, f"column {name!r}")
+        return self._with(tables.Column(name, kind, values.shape[1], values=values, between=between))
+
+    def sampled(self, name: str, width: int = 1, kind: str = "number", rate: str | None = None, between: str = "straight") -> tables.Column:
+        """A column whose values `sample` gives."""
+        return self._with(tables.Column(name, kind, int(width), rate=rate, between=between))
 
     def made(self, name: str, maker, least, greatest, kind: str = "number") -> tables.Column:
         """A column that a Shader makes for each frame that needs it: `maker` makes a texture whose size is the grid's, texel
@@ -142,9 +153,10 @@ class SampledField(tables.Table):
             raise ValueError(f"the field has no column {name!r}: it has {', '.join(c.name for c in self.columns) or 'none'}")
         return FieldColumn(self, name)
 
-    def sums(self, name: str, widths: np.ndarray) -> FieldColumn:
-        """Of a field of one axis: the integral of the column `name` from the first place to each, in doubles, the places
-        `widths` apart, as a column of its own that is made when it is first asked for."""
+    def sums(self, name: str, cells) -> FieldColumn:
+        """Of a field of one axis: the integral of the column `name` from the first place to each, in doubles, as a column of its
+        own that is made when it is first asked for. `cells(a)`: of samples by places by width, the integral over each of the
+        cells between two places."""
         own = name + SUMS
         if all(c.name != own for c in self.columns):
             c = self.columns[self.column(name).index]
@@ -152,7 +164,7 @@ class SampledField(tables.Table):
             def run(a: np.ndarray, count: int) -> np.ndarray:
                 a = a.reshape(count, -1, c.width).astype(float)
                 out = np.zeros_like(a)
-                np.cumsum((a[:, 1:] + a[:, :-1]) / 2 * widths[:, None], axis=1, out=out[:, 1:])
+                np.cumsum(cells(a), axis=1, out=out[:, 1:])
                 return tables._frozen(out.reshape(-1, c.width), c.width, own)
 
             self.columns = (*self.columns, tables.Column(own, "number", c.width, values=None if c.values is None else run(c.values, 1)))
@@ -189,6 +201,17 @@ class SampledField(tables.Table):
             share, k = np.where(k >= samples - 1, 0.0, share), np.minimum(k, samples - 1)
         starts = np.cumsum([0, *(s.count for s in self.samples)])
 
+        def through(load, q):
+            """Along the first axis, then the second, then the third, the curve through the samples (common.fbs SamplesBetween)."""
+            low = [np.floor(p) for p in q]
+            at = [[_within(a, i + j) for j in (-1, 0, 1, 2)] for a, i in zip(self.axes, low, strict=True)]
+            r = [load([at[a][n >> 2 * a & 3] for a in range(len(q))]) for n in range(1 << 2 * len(q))]
+            for axis, p, i, (s, t, u, w) in zip(self.axes, q, low, at, strict=True):
+                # Past an end that is held there is no sample, and the slope is that of the one step inside.
+                m, n = ((np.maximum(y - x, 1) if axis.past == "edge" else np.full_like(x, 2))[..., None] for x, y in ((s, u), (t, w)))
+                r = [X.curve(b, c, (c - a) / m, (d - b) / n, (p - i)[..., None]) for a, b, c, d in zip(*(iter(r),) * 4, strict=True)]
+            return r[0]
+
         def mixed(c, k, q):
             def load(at):
                 row = np.zeros(k.shape, np.int64)
@@ -209,6 +232,8 @@ class SampledField(tables.Table):
 
             if c.kind == "whole":
                 return load([_within(a, np.floor(p + 0.5)) for a, p in zip(self.axes, q, strict=True)])
+            if c.between == "curve":
+                return through(load, [np.clip(p, 0, a.count - 1) if a.past == "edge" else p for a, p in zip(self.axes, q, strict=True)])
             low = [np.floor(p) for p in q]
             way = [(p - at)[..., None] for p, at in zip(q, low, strict=True)]
             ends = [(_within(a, at), _within(a, at + 1)) for a, at in zip(self.axes, low, strict=True)]

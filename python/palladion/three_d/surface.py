@@ -116,7 +116,7 @@ def _on_folds(components, ranges, faces: tuple[int, int]) -> tuple[int, int]:
             continue
         seen.add(id(e))
         stack.extend(e.args)
-        if e.op != X.Op.Sampled or not e.owner.corners or (line := _line(e.args[0], known)) is None or bool(line[1]) == bool(line[2]):
+        if e.op != X.Op.Sampled or e.owner.between != "straight" or (line := _line(e.args[0], known)) is None or bool(line[1]) == bool(line[2]):
             continue
         way = 0 if line[1] else 1
         (low, high), table = ranges[way], e.owner

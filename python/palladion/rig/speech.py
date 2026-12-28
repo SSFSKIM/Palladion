@@ -270,7 +270,7 @@ class Says(Animation):
 
     def changes(self) -> list[Change]:
         rows = self._rows()
-        table, long = X.SampledTable(0.0, (len(rows) - 1) / Spoken.RATE, rows), self.length[1]
+        table, long = X.lookup(0.0, (len(rows) - 1) / Spoken.RATE, rows), self.length[1]
         return [Change(v.node, "value", lambda p, cur, i=i: (X.sampled(table, self.alpha(p) * long, i), 0.0), destination=(0.0, 0.0)) for i, v in enumerate(self._values)]
 
 

@@ -489,9 +489,14 @@ def read(target) -> Expr:
     return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
 
 
-def sampled_function_bytes(domain_min: float, domain_max: float, values, corners: bool = False) -> bytes:
+#: What samples are between two of them, stated on the samples (common.fbs SamplesBetween), by the name that a table and a
+#: grid's column have it by.
+BETWEEN = {"straight": 0, "curve": 1, "nearest": 2}
+
+
+def sampled_function_bytes(domain_min: float, domain_max: float, values, between: str = "straight") -> bytes:
     """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
-    float64, sample-major. The one builder of that resource (a SampledCurve's and a
+    float64, sample-major, and what they are `between` two of them. The one builder of that resource (a SampledCurve's and a
     SampledTable's), so equal samples are one resource whatever wrote them."""
     from palladion.ir import schema_fb as fb
     from palladion.ir.builder import builder
@@ -507,8 +512,8 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values, corners
     fb.SampledFunctionAddDomainMax(rb, float(domain_max))
     fb.SampledFunctionAddDims(rb, vals.shape[1])
     fb.SampledFunctionAddValues(rb, vec)
-    if corners:
-        fb.SampledFunctionAddCorners(rb, True)
+    if between != "straight":
+        fb.SampledFunctionAddBetween(rb, BETWEEN[between])
     rb.Finish(fb.SampledFunctionEnd(rb))
     return bytes(rb.Output())
 
@@ -529,19 +534,26 @@ class SampledTable:
     content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
     package stores, so equal tables are one node and one resource.
 
-    A surface that reads it along `u` or `v` runs straight from sample to sample, and is lit as
-    smooth across them. `corners=True` says that it is folded there (a strip bent at each sample,
-    steps): each part between two samples is then lit by its own slope. It changes nothing but
-    that light: every value read is the same.
+    Between two samples it is a curve that goes through both and has no corner at either: what is
+    read, a place, a number, a surface along `u` and `v` with its light, is as smooth as what the
+    samples are taken from. Beside a sudden step it goes past the samples, by up to .074 of the step.
+    `corners=True` says that they are folds (a strip bent at each sample, a sum paid in steps, a mask of
+    0 and 1): straight from one to the next, and never past them. `smooth=False` is a class: the
+    nearest sample's value. It belongs to the table, and whoever reads it gets the same.
 
     `source=` says where the samples are from, a name or a `P.Source`, and `unit=` what they are in ("ppm"): the storyboard
     lists both (`palladion/claims.py`), and nothing drawn depends on them.
 
     Read with `sampled(table, x, component)`."""
 
-    __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
+    __slots__ = ("domain_min", "domain_max", "dims", "between", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, source=None, unit=None) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, smooth: bool = True, source=None,
+                 unit=None) -> None:
+        if corners and not smooth:
+            raise ValueError("SampledTable(corners=True, smooth=False): between two samples it is straight, `corners=True`, or the nearest "
+                             "one's value, `smooth=False`: say one of the two")
+        between = "straight" if corners else "curve" if smooth else "nearest"
         if (axes := max(np.size(domain_min), np.size(domain_max))) > 1 or np.ndim(values) > 2:
             _refuse_grid(domain_min, domain_max, axes if axes > 1 else np.ndim(values))
         lo, hi = float(domain_min), float(domain_max)
@@ -559,10 +571,10 @@ class SampledTable:
                     raise ValueError("a sampled function's samples are finite")
                 if not np.isfinite(np.diff(vals, axis=0)).all():
                     raise ValueError("a sampled function's neighbouring samples have a finite difference")
-        data = sampled_function_bytes(lo, hi, vals, bool(corners))
+        data = sampled_function_bytes(lo, hi, vals, between)
         # Read where the package's bytes hold them, which no one can make writable: written first, they are the last there.
         vals = np.frombuffer(data, "<f8", offset=len(data) - vals.nbytes).reshape(vals.shape)
-        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("between", between), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
         if source is not None or unit is not None:
@@ -593,16 +605,23 @@ class SampledTable:
                 f"{self._digest.hex()[:12]})")
 
 
+def lookup(domain_min: float, domain_max: float, values) -> SampledTable:
+    """A table that the SDK makes for itself (what lies where, sums, a way's lengths, a motion worked out before): straight
+    between its samples, so that nothing read of it lies past them, and what an author gave no samples of has no curve."""
+    return SampledTable(domain_min, domain_max, values, corners=True)
+
+
 def sampled(table: SampledTable, x, component: int = 0) -> Expr:
-    """Component `component` of `table` at `x`: linear between samples, held at the
+    """Component `component` of `table` at `x`: between two samples what the table says (a curve
+    through them, straight with `corners`, or the nearest), held at the
     nearest end outside the domain, NaN at a NaN or infinite `x` (ExprIR's Sampled).
     A sample comes back exactly only at the domain's two ends: at an interior sample's
     own argument the rounded position may fall just below it, giving the left segment
     at a fraction just under 1, so a caller that needs the sample itself reads the
     table, not this. Its binding
     time is `x`'s. A parametric surface may read it anywhere: at one place for the whole
-    surface (a moment, a tracker's value) or along `u` and `v`, where the surface is lit as
-    smooth over the samples unless the table has `corners`."""
+    surface (a moment, a tracker's value) or along `u` and `v`, where the light follows the
+    table as it is read."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
     try:
@@ -1194,8 +1213,43 @@ def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
     f = s - fi
     i = int(fi)
     a, b = v[i, c], v[i + 1, c]
+    if t.between == "nearest":
+        return a if f < 0.5 else b
+    if t.between == "curve" and f == 1:
+        return b
+    if t.between == "curve":
+        return curve(a, b, b - a if i == 0 else (b - v[i - 1, c]) / 2, b - a if i == n - 2 else (v[i + 2, c] - a) / 2, f)
     r = a + f * (b - a)
     return min(max(r, min(a, b)), max(a, b))
+
+
+def curve(a, b, m, n, f):
+    """Between the samples `a` and `b`, a share `f` of the way, the cubic whose slopes there are `m` and `n` a step, op for op as
+    the engine works it out (common.fbs SamplesBetween.Curve). Numbers, arrays or expressions."""
+    d = b - a
+    return a + f * (m + f * (3.0 * d - 2.0 * m - n + f * (m + n - 2.0 * d)))
+
+
+def sampled_values(t: SampledTable, c: int, x) -> np.ndarray:
+    """`_sampled_value` at each of the numbers `x`."""
+    x = np.asarray(x, np.float64)
+    v, last = t._values[:, c], np.float64(len(t._values) - 1)
+    lo, hi = np.float64(t.domain_min), np.float64(t.domain_max)
+    inside = (x > lo) & (x < hi)
+    s = (np.where(inside, x, lo) - lo) / (hi - lo) * last
+    whole = np.minimum(np.floor(s), last - 1)
+    i, f = whole.astype(np.int64), s - whole
+    a, b = v[i], v[i + 1]
+    if t.between == "nearest":
+        r = np.where(f < 0.5, a, b)
+    elif t.between == "curve":
+        r = np.where(f == 1, b, curve(a, b, np.where(i == 0, b - a, (b - v[np.maximum(i - 1, 0)]) / 2),
+                                      np.where(i == len(v) - 2, b - a, (v[np.minimum(i + 2, len(v) - 1)] - a) / 2), f))
+    else:
+        r, least, most = a + f * (b - a), np.where(b < a, b, a), np.where(b > a, b, a)
+        r = np.where(least > r, least, r)
+        r = np.where(most < r, most, r)
+    return np.where(inside, r, np.where(np.isfinite(x), np.where(x <= lo, v[0], v[-1]), np.nan))
 
 
 def _evaluate(e: Expr) -> float:

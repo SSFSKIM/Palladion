@@ -282,7 +282,7 @@ class Head(Acting):
         return (x + at[0], y + at[1]) if not isinstance(lean, X.Expr) and lean == 0 else (c * x - s * y + at[0], s * x + c * y + at[1])
 
     def _nearness(self, row: np.ndarray, yaw):
-        return X.sampled(X.SampledTable(-math.pi, math.pi, row[:, None]), yaw, 0) if isinstance(yaw, X.Expr) else float(np.interp(yaw, ROUND, row))
+        return X.sampled(X.lookup(-math.pi, math.pi, row[:, None]), yaw, 0) if isinstance(yaw, X.Expr) else float(np.interp(yaw, ROUND, row))
 
     def _goes_over(self, yaw) -> None:
         """Which change of view the head is in, and how far that is: twice its number, and 0 to 1 from the view before it to the one after; -1 in none.

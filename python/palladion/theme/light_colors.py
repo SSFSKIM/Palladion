@@ -40,7 +40,7 @@ def _curves() -> np.ndarray:
 def _table(low: float, high: float, values):
     from palladion import expr as X
 
-    return X.SampledTable(low, high, values)
+    return X.lookup(low, high, values)
 
 
 @functools.cache

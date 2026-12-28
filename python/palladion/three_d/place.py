@@ -124,7 +124,7 @@ def up_at(azimuth, elevation, home):
 def to_come() -> X.SampledTable:
     """What stands in for the table that the build finds which way is up by (`core.nodes.Upright`): nobody else's is equal
     to it."""
-    return X.SampledTable(-1.0, 0.0, [[-1.0] * 3, [1.0] * 3])
+    return X.lookup(-1.0, 0.0, [[-1.0] * 3, [1.0] * 3])
 
 
 def lean_to_come(azimuth, elevation):
@@ -286,8 +286,7 @@ def over_time(values, times: np.ndarray | None, moved: set, box=None, given=None
         elif e.op == Op.Time and times is not None:
             out = times
         elif e.op == Op.Sampled and e.owner != to_come():
-            t, x = e.owner, at(e.args[0])
-            out = np.interp(x, np.linspace(t.domain_min, t.domain_max, len(t.values)), t.values[:, e.index])
+            out = X.sampled_values(e.owner, e.index, at(e.args[0]))
         elif given is not None and e.op == Op.Read and e.owner.channel == "property" and id(e.owner.node) in given:
             out = given[id(e.owner.node)]
         elif e.op == Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker) and (

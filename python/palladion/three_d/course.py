@@ -263,7 +263,7 @@ class Course:
             else:
                 along = self._even(m, s, looks)
                 at = np.linspace(0, 1, len(along))
-                there = tuple(X.sampled(X.SampledTable(0, 1, along), own, k) for k in range(3)) if is_expr(own) else tuple(
+                there = tuple(X.sampled(X.lookup(0, 1, along), own, k) for k in range(3)) if is_expr(own) else tuple(
                     float(np.interp(own, at, along[:, k])) for k in range(3))
                 n = replace(n, place=there if ways is None else tuple(X.where(X.eq(own, 0.0), p, v) for p, v in zip(n.place, there)))
             by = tuple(map(L.sub, n.place, s.stands))
@@ -383,7 +383,7 @@ class Course:
         up = L.over_the_top(v, home, start.upright, end.upright)
         if up is None:
             return replace(n, lean=0.0), 0.0
-        lean = L.lean(X.sampled(X.SampledTable(0, 1, up), own), n.azimuth, n.elevation)
+        lean = L.lean(X.sampled(X.lookup(0, 1, up), own), n.azimuth, n.elevation)
         return replace(n, lean=lean), L.lean(float(up[0]), still.azimuth, still.elevation)
 
     def _way(self, m, a: np.ndarray, b: np.ndarray, share: np.ndarray) -> np.ndarray:
@@ -442,7 +442,7 @@ class Course:
                 lean = first = 0.0
                 if up is not None:
                     first = L.lean(float(up[0]), still.azimuth, still.elevation)
-                    lean = L.lean(X.sampled(X.SampledTable(0, 1, up), m._share("progress")), n.azimuth, n.elevation)
+                    lean = L.lean(X.sampled(X.lookup(0, 1, up), m._share("progress")), n.azimuth, n.elevation)
         return replace(n, lean=add(lean, mul(X.smoothstep(own, over=(0.9, 1.0)), L.wrapped(L.sub(there, lean))))), first
 
     def _up_then(self, there: Pose, when: float, way, home: float) -> float:
@@ -460,7 +460,7 @@ class Course:
             return otherwise if found == () else 0.0
         times, up = found
         last = max(1, int(np.flatnonzero(np.append(True, np.diff(up) != 0))[-1]))
-        return L.lean(X.sampled(X.SampledTable(0, times[last], up[:last + 1]), X.time()), n.azimuth, n.elevation)
+        return L.lean(X.sampled(X.lookup(0, times[last], up[:last + 1]), X.time()), n.azimuth, n.elevation)
 
     def _up_over_time(self, there: Pose, unknown=None):
         """(the moments of the film, the azimuth that says which way is up at each), None where that is the place's own, and

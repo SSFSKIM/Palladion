@@ -43,7 +43,7 @@ class ModelMotion(ManimAnimation):
     def __init__(self, model, name: str, curves, *, times, run_time, rate_func=linear, **kwargs):
         super().__init__(model, run_time=run_time, rate_func=rate_func, **kwargs)
         self.motion, self.times = name, times
-        self._curves = [(c, X.SampledTable(0.0, len(c.samples) - 1.0, c.samples)) for c in curves]
+        self._curves = [(c, X.lookup(0.0, len(c.samples) - 1.0, c.samples)) for c in curves]
 
     def _value(self, curve, table):
         knots = curve.knots

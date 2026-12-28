@@ -31,7 +31,7 @@ def build():
                  font_size=26, color="#bdbdbd").move_to((0, -3.22, 0)), network, rule)
     for v, center in nodes.items():
         ring = P.Circle(radius=.46, color="#e76624", stroke_width=4, key=f"ring.{v}").move_to(center)
-        alpha = X.sampled(X.SampledTable(0, 2, [float(v in group) for group in odd]), network.phase.value)
+        alpha = X.sampled(X.SampledTable(0, 2, [float(v in group) for group in odd], corners=True), network.phase.value)
         ring.node.opacity = alpha
         ring.node.visible = X.where(alpha > 0., 1., 0.)
         s.add(ring)

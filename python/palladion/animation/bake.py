@@ -2213,14 +2213,14 @@ def _instant(compiler, node, prop: str, value: tuple, iv, site) -> None:
 def _playback(values: tuple):
     """The step that reads `values` (one per frame from the clip's first) at
     j = floor(elapsed / dt + 0.5), exactly: the table padded to 2^m + 1 samples over [0, 2^m]."""
-    from palladion.expr import SampledTable, floor, sampled
+    from palladion.expr import floor, lookup, sampled
 
     n = len(values) - 1
     m = max(1, math.ceil(math.log2(n))) if n > 1 else 1
     while (1 << m) < n:
         m += 1
     rows = list(values) + [values[-1]] * ((1 << m) + 1 - len(values))
-    table = SampledTable(0.0, float(1 << m), np.asarray(rows, dtype=np.float64))
+    table = lookup(0.0, float(1 << m), np.asarray(rows, dtype=np.float64))
     dims = len(values[0])
 
     def step(s):

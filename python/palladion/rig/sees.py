@@ -158,7 +158,7 @@ class Sees(Posed):
 def _at_once(builder, share: float):
     """How far eyes have gone at a progress of the play, that take such a `share` of it."""
     ahead = np.maximum.accumulate([float(builder.alpha(p)) for p in np.linspace(1, 0, 241)])[::-1]
-    table = X.SampledTable(0.0, 1.0, ahead[:, None]) if np.ptp(ahead) > 0 else None
+    table = X.lookup(0.0, 1.0, ahead[:, None]) if np.ptp(ahead) > 0 else None
 
     def goes(p):
         far, there = float(ahead[0]) if table is None else X.sampled(table, p, 0), looks.smooth(p / share)

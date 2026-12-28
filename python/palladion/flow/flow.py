@@ -621,14 +621,14 @@ class Course:
         t = self.tracks[k]
         if t.way.formula is not None:
             return lambda u: tuple(map(X.lift, t.way.formula(u)))
-        table = X.SampledTable(0, 1, t.place)
+        table = X.lookup(0, 1, t.place)
         return lambda u: tuple(X.sampled(table, u, d) for d in range(3))
 
     def _halved(self, k: int, u) -> Expr:
         """Half the width at a share of the samples, as it is now."""
         t = self.tracks[k]
-        share, far = (X.sampled(X.SampledTable(0, 1, v), u) for v in (t.share, t.distance))
-        place = [X.sampled(X.SampledTable(0, 1, t.first.there), u, d) for d in range(3)] if t.way.formula is None else self._made_at(t, self._sample(k)(u))
+        share, far = (X.sampled(X.lookup(0, 1, v), u) for v in (t.share, t.distance))
+        place = [X.sampled(X.lookup(0, 1, t.first.there), u, d) for d in range(3)] if t.way.formula is None else self._made_at(t, self._sample(k)(u))
         return X.substitute((self.half,), {_SHARE: share, _DISTANCE: far, **{_PLACE + d: X.lift(place[d]) for d in range(3)}})[0]
 
     @staticmethod
@@ -642,9 +642,9 @@ class Course:
         """How much slower it goes there than at the start."""
         t = self.tracks[k]
         if not self.wide:
-            return X.sampled(X.SampledTable(0, 1, t.slow), u) if np.ptp(t.slow) else float(t.slow[0])
+            return X.sampled(X.lookup(0, 1, t.slow), u) if np.ptp(t.slow) else float(t.slow[0])
         ratio = self._halved(k, u) / self._halved(k, X.const(0.0))
-        by = X.sampled(X.SampledTable(0, 1, t.apart), u) if np.ptp(t.apart) else float(t.apart[0])
+        by = X.sampled(X.lookup(0, 1, t.apart), u) if np.ptp(t.apart) else float(t.apart[0])
         return by * (ratio if self.flat else ratio * ratio)
 
     @staticmethod

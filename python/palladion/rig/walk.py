@@ -680,7 +680,7 @@ class Walk(Limbs):
             self._names = {n: float(v[0]) for n, v in rows.items() if np.ptp(v) < 1e-12}
             moving = [n for n in rows if n not in self._names]
             self._names |= {n: i for i, n in enumerate(moving)}
-            self._made = X.SampledTable(0.0, self.end, np.stack([rows[n] for n in moving], axis=1))
+            self._made = X.lookup(0.0, self.end, np.stack([rows[n] for n in moving], axis=1))
         return self._made
 
     def seconds(self, part: int | None = None) -> float:

@@ -41,6 +41,8 @@ def test_a_table_is_immutable_and_its_identity_is_its_content() -> None:
         warnings.simplefilter("ignore", DeprecationWarning)
         d.values.shape = (2, 3)  # reshapes a view, not the table
     assert d.values.shape == (3, 2) and float(E.sampled(d, 0.5)) == 1.0
+    folded, near = (E.SampledTable(0.0, 2.0, [0.0, 1.0, 4.0], **kw) for kw in (dict(corners=True), dict(smooth=False)))
+    assert len({table(), folded, near}) == 3 and folded == E.lookup(0.0, 2.0, [0.0, 1.0, 4.0])
 
 
 @pytest.mark.parametrize("make", [
@@ -78,7 +80,9 @@ def test_the_constant_evaluator_holds_the_ends() -> None:
     assert float(E.sampled(t, 2.0)) == 4.0 and float(E.sampled(t, up(2.0))) == 4.0
     assert 0.0 <= float(E.sampled(t, up(0.0))) < 1e-15
     assert 4.0 - 1e-14 < float(E.sampled(t, down(2.0))) <= 4.0
-    assert float(E.sampled(t, 1.5)) == 2.5
+    assert float(E.sampled(t, 1.5)) == 2.5 - (3 - 2) / 8  # its slope is 2 in the middle, and 3 at the end, that of the last step
+    folded, near = E.lookup(0.0, 2.0, t.values), E.SampledTable(0.0, 2.0, t.values, smooth=False)
+    assert float(E.sampled(folded, 1.5)) == 2.5 and [float(E.sampled(near, x)) for x in (1.49, 1.5)] == [1.0, 4.0]
     assert math.isnan(float(E.sampled(t, math.nan)))
     assert math.isnan(float(E.sampled(t, math.inf))) and math.isnan(float(E.sampled(t, -math.inf)))
 
@@ -113,10 +117,23 @@ def test_a_sampled_curve_stores_the_bytes_it_stored_before() -> None:
         assert E.sampled_function_bytes(n.x_range[0], n.x_range[1], n.values) == before(n)
 
 
-def test_corners_are_part_of_a_table() -> None:
-    smooth, folded = (E.SampledTable(0, 1, [0, 1, 0], corners=c) for c in (False, True))
-    assert smooth != folded and folded.corners and not smooth.corners
-    assert smooth.resource_bytes() == E.SampledTable(0, 1, [0, 1, 0]).resource_bytes() == E.sampled_function_bytes(0, 1, [0, 1, 0])
+def test_what_lies_between_the_samples_is_part_of_a_table() -> None:
+    given = {"curve": {}, "straight": dict(corners=True), "nearest": dict(smooth=False)}
+    for how, kw in given.items():
+        t = E.SampledTable(0, 1, [0, 1, 0], **kw)
+        assert t.between == how and t.resource_bytes() == E.sampled_function_bytes(0, 1, [0, 1, 0], how)
+    assert E.lookup(0, 1, [0, 1, 0]).resource_bytes() == E.sampled_function_bytes(0, 1, [0, 1, 0])  # and as a plotted function's
+    with pytest.raises(ValueError, match="say one of the two"):
+        E.SampledTable(0, 1, [0, 1, 0], corners=True, smooth=False)
+
+
+def test_a_table_read_at_many_places_at_once_is_what_it_is_at_each() -> None:
+    rng = np.random.default_rng(3)
+    for n in (2, 3, 9):
+        for kw in ({}, dict(corners=True), dict(smooth=False)):
+            t = E.SampledTable(-1.0, 2.0, rng.normal(size=(n, 2)), **kw)
+            x = np.r_[rng.uniform(-2, 3, 200), np.linspace(-1, 2, n), math.inf, math.nan]
+            np.testing.assert_array_equal(E.sampled_values(t, 1, x), [float(E.sampled(t, v, 1)) for v in x])
 
 
 @pytest.mark.parametrize(("given", "says"), [

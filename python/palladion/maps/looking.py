@@ -246,7 +246,7 @@ def followed(way) -> tuple:
     rows = [(beyond(np.clip(s + near, -1, 2)) * weight).sum(1) / weight.sum() for s in t]
     out = []
     for row in np.transpose(rows):
-        table = X.SampledTable(0.0, 1.0, row.tolist())
+        table = X.lookup(0.0, 1.0, row.tolist())
         out.append(lambda r, row=row, table=table: np.interp(r, t, row) if not isinstance(r, X.Expr) else X.sampled(table, r))
     return tuple(out)
 

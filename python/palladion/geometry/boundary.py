@@ -69,7 +69,7 @@ def _of(colors: list, which) -> tuple:
     """Colour `which` of `colors`, a whole number."""
     if len(colors) == 1:
         return tuple(colors[0])
-    table = X.SampledTable(0, len(colors) - 1, np.array([tuple(c)[:3] for c in colors], dtype=float))
+    table = X.lookup(0, len(colors) - 1, np.array([tuple(c)[:3] for c in colors], dtype=float))
     return tuple(X.sampled(table, which, k) for k in range(3))
 
 

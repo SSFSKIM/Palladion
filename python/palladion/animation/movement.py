@@ -272,7 +272,7 @@ class _Walk(MoveAlongPath):
         rate = self.rate_func
 
         def along(way):
-            table = X.SampledTable(0.0, 1.0, way.tolist())
+            table = X.lookup(0.0, 1.0, way.tolist())
             return lambda p, cur: (X.sampled(table, X.clip(rate(p), 0.0, 1.0)), *cur[1:])
 
         return [Change(tracker.node, "value", along(way)) for tracker, way in zip(self._walker.at, self._ways, strict=False)]

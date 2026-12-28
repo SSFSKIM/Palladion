@@ -12,7 +12,7 @@ from palladion import claims
 from palladion import expr as X
 from palladion.core.tables import NUMBER, ROW, Table
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import Expr, SampledTable, Type, call_site
+from palladion.expr import Expr, Type, call_site, lookup
 from palladion.mobject.samples import AlongSamples
 from palladion.mobject.values import as_point, point
 from palladion.theme.colors import Color, LiveColor, ManimColor
@@ -91,7 +91,7 @@ def _told(table: Table, column: int, component: int, at) -> Expr | float:
     if c.values is not None:
         if not isinstance(at, Expr):
             return float(c.values[at, component])
-        return float(c.values[0, component]) if table.rows == 1 else X.sampled(SampledTable(0, table.rows - 1, c.values), at, component)
+        return float(c.values[0, component]) if table.rows == 1 else X.sampled(lookup(0, table.rows - 1, c.values), at, component)
     if c.formula is None:
         return _over_time(table, c, component, at)
     return _without_columns(X.substitute((c.formula[component],), {0: at, 1: _told(table, 0, NUMBER, at)})[0], table, at)
@@ -156,7 +156,7 @@ def _over_time(table: Table, c, component: int, at) -> Expr | float:
         i = np.minimum(t.astype(int), last - 1)
         t = t - i
         y = ((2 * t**3 - 3 * t**2 + 1) * y[i] + (t**3 - 2 * t**2 + t) * d[i] + (3 * t**2 - 2 * t**3) * y[i + 1] + (t**3 - t**2) * d[i + 1])
-    return X.sampled(SampledTable(0, last, y), x)
+    return X.sampled(lookup(0, last, y), x)
 
 
 class Row:

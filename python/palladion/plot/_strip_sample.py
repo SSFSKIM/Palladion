@@ -101,8 +101,8 @@ def _interpolator(pieces, sx, sy, spacing=None):
             if t[0] == t[-1]:
                 return float(vs[0])
             if spacing is not None:
-                return X.SampledTable(0, len(t) - 1, np.column_stack((t, vs)))
-            return X.SampledTable(t[0], t[-1], vs)
+                return X.lookup(0, len(t) - 1, np.column_stack((t, vs)))
+            return X.lookup(t[0], t[-1], vs)
 
         return [(lo, hi, table(t, vs)) for t, vs, lo, hi in pieces]
 
@@ -270,7 +270,7 @@ def _moving_chord(segs, x: Expr, uniform) -> tuple:
     for xs, ys, lo, hi in reversed(segs):
         m = len(xs) - 1
         rows = np.repeat(np.column_stack((xs[:-1], xs[1:], ys[:-1], ys[1:])), 2, axis=0)
-        table = X.SampledTable(0, 2 * m - 1, rows)
+        table = X.lookup(0, 2 * m - 1, rows)
 
         def seg(i, c, table=table):
             return X.sampled(table, 2 * i + .5, c)

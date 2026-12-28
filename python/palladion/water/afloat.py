@@ -78,7 +78,7 @@ class Waves:
         n = len(self.rows)
         some = n if most is None else min(n, most)
         k = np.maximum(np.hypot(self.rows[:, 0], self.rows[:, 1]), 1e-9)
-        table = X.SampledTable(0.0, n - 1.0, np.column_stack([self.rows, self.chop / k]))
+        table = X.lookup(0.0, n - 1.0, np.column_stack([self.rows, self.chop / k]))
 
         def wave(i, *so_far):
             kx, ky, w, chop = (X.sampled(table, i, c) for c in (0, 1, 2, self.rows.shape[1]))

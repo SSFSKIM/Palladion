@@ -65,7 +65,7 @@ def table(seed: int) -> X.SampledTable:
             else:
                 u = np.clip((t - s - (span := BACK if n[0] == came else SETS)[0]) / (span[1] - span[0]), 0.0, 1.0)
                 out[n] += LIFT * 16 * (u * (1 - u)) ** 2
-    return X.SampledTable(0.0, LONG, np.stack([out[n] for n in NAMES], 1))
+    return X.lookup(0.0, LONG, np.stack([out[n] for n in NAMES], 1))
 
 
 def stands(t, seed: int, names=NAMES) -> dict:

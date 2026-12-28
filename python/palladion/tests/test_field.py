@@ -46,8 +46,10 @@ def refuses(*says: str, code: str = "FIELD_INVALID"):
 def test_a_map_is_read_in_its_own_units_and_closes_on_itself():
     relief = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x")
     assert relief(0, 45) == 45 + 1000 and isinstance(relief(0, 45), float)
-    assert relief(12.25, 0) == pytest.approx(.75 * HEIGHTS[90, 192] + .25 * HEIGHTS[90, 193])
-    assert relief(179.5, 0) == pytest.approx((HEIGHTS[90, 359] + HEIGHTS[90, 0]) / 2) == relief(-180.5, 0)
+    folded = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x", corners=True)
+    assert folded(12.25, 0) == pytest.approx(.75 * HEIGHTS[90, 192] + .25 * HEIGHTS[90, 193])
+    assert folded(179.5, 0) == pytest.approx((HEIGHTS[90, 359] + HEIGHTS[90, 0]) / 2) == folded(-180.5, 0)
+    assert relief(179.5, 0) == relief(-180.5, 0) == pytest.approx(1000 * np.cos(np.radians(179.5)), abs=1e-4)  # the curve that it was taken from
     assert relief(0, 500) == relief(0, 90)
     u, v = np.meshgrid(np.linspace(-300, 300, 7), np.linspace(-90, 90, 5))
     got = relief(u, v)
@@ -72,12 +74,73 @@ def test_the_axes_are_those_of_the_array_in_its_own_order_and_a_read_is_by_x_y_z
 def test_places_that_are_not_even_are_followed_from_one_to_the_next():
     level = np.array([1000., 925, 850, 700, 500, 300, 250, 200, 100])
     heat = np.stack([level * 2, level + 1], axis=-1)
-    f = P.Field(heat, z=level)
+    f = P.Field(heat, z=level, corners=True)
     np.testing.assert_allclose(f(np.array([1000, 925, 600., 100, 5000, 0])),
                                [[2000, 1001], [1850, 926], [1200, 601], [200, 101], [2000, 1001], [200, 101]])
     clock = np.array([0., 1, 3, 7, 12])  # one round is 24: its last sample is 12 before the first
-    round_ = P.Field(clock[:-1] ** 2, x=np.append(clock[:-1], 24), wrap="x")
+    round_ = P.Field(clock[:-1] ** 2, x=np.append(clock[:-1], 24), wrap="x", corners=True)
     np.testing.assert_allclose(round_(np.array([2., 7, 15.5, 24, 26, -8.5])), [5, 49, 24.5, 0, 5, 24.5])
+
+
+def test_between_places_a_curve_has_the_slope_that_the_samples_on_both_sides_have():
+    v = np.array([0., 1, 4, 9, 16])
+    f = P.Field(v, x=(0, 4))
+    assert [f(x) for x in (0, 1, 2, 4, -3, 9)] == [0, 1, 4, 16, 0, 16] and f(1.5) == 2.25  # what the samples are taken from
+    assert f(.5) == .5 - (2 - 1) / 8 and f(3.5) == 12.5 - (7 - 6) / 8  # at an end the slope is that of the one step inside
+    step = P.Field([0., 0, 1, 1], x=(0, 3))
+    x = np.linspace(0, 3, 3001)
+    assert step(x).max() == pytest.approx(1 + 2 / 27, abs=1e-6) and step(x).min() == pytest.approx(-2 / 27, abs=1e-6)
+    folded = P.Field([0., 0, 1, 1], x=(0, 3), corners=True)
+    assert folded(x).max() == 1 and folded(1.25) == .25
+    ring = P.Field(np.sin(np.arange(12) * np.pi / 6), x=(0, 12), wrap="x")
+    np.testing.assert_allclose(ring(x * 4), np.sin(x * 4 * np.pi / 6), atol=5e-3)
+    assert ring(11.5) == ring(-.5) == pytest.approx(-ring(.5), abs=1e-14)
+    assert P.Field([3., 5], x=(0, 1))(.25) == 3.5 and P.Field([3.], x=[0])(7) == 3  # one step is straight, one sample even
+    tilted = P.Field(np.add.outer(2 * np.arange(4.), 5 * np.arange(5.)), y=(0, 3), x=(0, 4))
+    assert tilted(1.3, 2.6) == pytest.approx(5 * 1.3 + 2 * 2.6)
+
+
+@pytest.mark.parametrize("wrap", [None, "x"])
+@pytest.mark.parametrize("way", [1, -1])
+def test_a_curve_through_places_that_are_not_even_has_their_own_distances(wrap, way):
+    at = way * np.array([2, 2.5, 4, 7, 7.25, 8, 8.5, 9])
+    v = np.random.default_rng(5).normal(size=len(at) - (wrap is not None))
+    f = P.Field(v, x=at, wrap=wrap)
+    own, period = at[:len(v)], at[-1] - at[0]
+    np.testing.assert_allclose(f(own), v, atol=1e-14)
+    a = np.r_[own[-1] - period, own, own[0] + period] if wrap else np.r_[own[0], own, own[-1]]
+    b = np.r_[v[-1], v, v[0]] if wrap else np.r_[v[0], v, v[-1]]
+    slope = (b[2:] - b[:-2]) / (a[2:] - a[:-2])
+    e = way * 1e-6
+    inside = slice(None) if wrap else slice(1, -1)
+    for side in (e, -e):  # as steep on the one side of a sample as on the other
+        np.testing.assert_allclose((f(own + side)[inside] - v[inside]) / side, slope[inside], atol=1e-4)
+    assert P.Field(own, x=own)(5.5 * way) == pytest.approx(5.5 * way)  # what is even in its places stays even
+    even = P.Field(np.arange(8.) ** 2 + np.sin(np.arange(8)), x=(0, 7))
+    listed = P.Field(np.arange(8.) ** 2 + np.sin(np.arange(8)), x=[0, 1, 2, 3, 4, 5, 6, 7 + 1e-4])
+    np.testing.assert_allclose(listed(np.linspace(0, 7, 50)), even(np.linspace(0, 7, 50)), atol=2e-3)
+
+
+def test_what_goes_straight_from_place_to_place_says_corners():
+    at, h, k = dict(x=(0, 3)), np.array([0., 0, 1, 1]), np.array([0, 0, 1, 1])
+    said = lambda *a, **kw: P.Field(*a, **at, **kw)._between  # noqa: E731
+    assert said(h) == {"value": "curve"} and said(h, corners=True) == {"value": "straight"} and said(h, smooth=False) == {"value": "nearest"}
+    assert said(h > 0) == {"value": "nearest"} and said(h > 0, corners=True) == {"value": "straight"}
+    both = dict(h=h, k=k, tint=[P.RED] * 4)
+    assert said(both, corners={"h": True}) == {"h": "straight", "k": "curve", "tint": "straight"}
+    assert said(both, corners=True, smooth={"k": False}) == {"h": "straight", "k": "nearest", "tint": "straight"}  # the word for one goes first
+    assert said(dict(h=h, k=k), corners={"h": True}, smooth=False) == {"h": "straight", "k": "nearest"}
+    gas = P.Field.from_samples(1, dict(h=np.stack([h, h]), velocity=np.zeros((2, 4))), corners=True, **at)
+    assert gas._between == {"h": "straight", "velocity": "straight"} and gas["h"](1.25, at=.5) == .25
+    f = P.Field(both, smooth={"k": False}, **at)
+    assert [(c.kind, c.between) for c in f.node.columns] == [("number", "curve"), ("whole", "straight"), ("color", "straight")]
+    for kw in (dict(corners=True, smooth=False), dict(corners={"value": True}, smooth={"value": False})):
+        with refuses("straight from place to place, and to be the nearest place's", "Say one of the two"):
+            P.Field(h, **at, **kw)
+    with refuses("corners=.*True or False", r"corners=\{\"use\": True\}"):
+        P.Field(h, corners="x", **at)
+    with refuses("'use' is none of its columns, h and k"):
+        P.Field(dict(h=h, k=k), corners={"use": True}, **at)
 
 
 def test_single_precision_places_are_as_even_as_they_were_meant():
@@ -90,7 +153,7 @@ def test_whole_numbers_are_numbers_and_what_is_a_class_is_said():
     """Heights come in whole metres, and an array's dtype says nothing of what it counts."""
     at = dict(y=(0, 1), x=(0, 1))
     for dtype in (np.int16, np.uint8, np.int64):
-        assert P.Field(np.array([[0, 10], [20, 250]], dtype), **at)(.5, .5) == 70
+        assert P.Field(np.array([[0, 10], [20, 250]], dtype), **at)(.5, .5) == 70  # one step each way is straight
     assert P.Field([0, 10, 20], x=(0, 2))(.5) == 5
     use = P.Field(np.array([[3, 1], [2, 3]]), smooth=False, **at)
     assert use(.4, .6) == 2 and isinstance(use(.4, .6), int) and use(np.array([.4, .6]), .4).tolist() == [3, 1]
@@ -164,19 +227,20 @@ def random_grid(r: random.Random, rng) -> SampledField:
     moments, flow = r.choice([1, 2, 5]), r.random() < .5
     f = SampledField(*axes, step=r.choice([29_400_000, 23_543_520, 705_600_000]), flow="flow" if flow else None)
     dtype = lambda: r.choice([np.float16, np.float32, np.float64])  # noqa: E731
-    for k, (kind, width) in enumerate([("number", r.randint(1, 4)), ("color", 3), ("color", 4), ("light", 3), ("light", 4),
+    curved = lambda: r.choice(["curve", "curve", "straight"])  # noqa: E731
+    for k, (kind, width) in enumerate([("number", r.randint(1, 4)), ("number", 1), ("color", 3), ("color", 4), ("light", 3), ("light", 4),
                                        ("whole", r.randint(1, 4))]):
         values = rng.uniform(0, 1, (*f.shape, width)).astype(dtype())
         if kind == "light" and width == 4:
             values[rng.random(f.shape) < .5] = 0
-        f.constant(f"still {k}", (9 * values).round() if kind == "whole" else values, kind)
+        f.constant(f"still {k}", (9 * values).round() if kind == "whole" else values, kind, curved() if kind == "number" else "straight")
     moved = {"a": ("number", 2), "light": ("light", 4), "whole": ("whole", 1)}
     if flow:
         moved["flow"] = ("number", len(axes))
     else:
         moved["rate"] = ("number", 2)
     for name, (kind, width) in moved.items():
-        f.sampled(name, width, kind, "rate" if name == "a" and not flow else None)
+        f.sampled(name, width, kind, "rate" if name == "a" and not flow else None, curved() if kind == "number" else "straight")
     for _ in range(r.randint(1, 2)):
         given = {n: rng.uniform(-3, 3, (moments, *f.shape, w)).astype(dtype()) for n, (_, w) in moved.items()}
         given["light"][..., 3] = given["light"][..., 3].clip(0)  # an alpha, 0 at half the places
@@ -213,6 +277,7 @@ def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):
     shape = [r.randint(2, 6) for _ in names]
     axes = {n: tuple(rng.uniform(-9, 9, 2)) for n in names}
     wrap = [n for n in names if r.random() < .4]
+    corners = r.random() < .3
     clock = P.ValueTracker(.3)
     data = dict(heat=rng.normal(size=(5, *shape)), kind=rng.integers(0, 9, (5, *shape)))
     if r.random() < .6:
@@ -220,7 +285,7 @@ def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", F.FieldWarning)  # that 12 moments a second are few for such a velocity
         gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None,
-                                   smooth={"kind": False}, **axes)
+                                   smooth={"kind": False}, corners=corners, **axes)
     s = P.Scene(fps=8)
     s.add(P.Dot([gas.time, 0, 0]))
     places = rng.uniform(-12, 12, (6, len(names)))
@@ -245,6 +310,29 @@ def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):
         asked = [(grid, n, t, places) for n in data]
         for (_, n, *_), want in zip(asked, engine(pld_ir, tmp_path, scene, asked), strict=True):
             np.testing.assert_allclose(np.asarray(row[n]).reshape(want.shape), want, rtol=1e-12, atol=1e-12, err_msg=n)
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_a_read_that_goes_with_the_film_is_the_scripts_at_that_place(seed, pld_ir, tmp_path):  # noqa: F811
+    """A formula over the time, on grids of one axis to three, at places even and not, still and over time; and a table's."""
+    r, rng = random.Random(seed), np.random.default_rng(seed)
+    s, wanted, t = P.Scene(fps=8), [], np.arange(9) / 8
+    for k in range(4):
+        names = r.choice(["x", "y", "yx", "xy", "zyx"]) if seed % 2 else r.choice(["x", "yx"])
+        shape, wrap, axes = [r.randint(2, 7) for _ in names], [n for n in names if r.random() < .4], {}
+        for n, m in zip(names, shape):
+            places = np.cumsum(rng.uniform(.2, 3, m + (n in wrap))) * r.choice([-1, 1])
+            axes[n] = places if r.random() < .5 and len(names) < 3 else (places[0], places[-1])
+        how = r.choice([{}, {}, dict(corners=True)])
+        still = P.Field(rng.normal(size=shape), wrap=wrap or None, **axes, **how)
+        gas = P.Field.from_samples(3, rng.normal(size=(4, *shape)), wrap=wrap or None, **axes, **how)
+        way = [(a, b) for a, b in rng.uniform(-9, 9, (len(names), 2))]
+        table = X.SampledTable(.1, .8, rng.normal(size=r.randint(2, 6)), **r.choice([{}, dict(corners=True), dict(smooth=False)]))
+        s.add(P.Dot([still(*(a + b * P.time() for a, b in way)), gas.live(*(a + b * P.time() for a, b in way)), X.sampled(table, P.time())], key=f"dot {k}"))
+        wanted.append(np.stack([still(*(a + b * t for a, b in way)), gas(*(a + b * t for a, b in way), at=t), X.sampled_values(table, 0, t)], -1))
+    s.wait(1.125)
+    for got, want in zip(dots_of(pld_ir, tmp_path, s, 4), wanted):
+        np.testing.assert_allclose(got[:9], want, atol=1e-11)
 
 
 def s_time_of(s) -> float:
@@ -287,10 +375,11 @@ GRIDS = {"even": dict(x=(2, 9)), "down": dict(x=(9, 2)), "round": dict(x=(2, 9),
          "uneven down": dict(x=[9, 8.5, 8, 7.25, 7, 4, 2.5, 2]), "uneven round": dict(x=[2, 2.5, 4, 7, 7.25, 8, 8.5, 8.75, 9], wrap="x")}
 
 
+@pytest.mark.parametrize("corners", [False, True])
 @pytest.mark.parametrize("name", GRIDS)
-def test_a_mean_is_that_of_all_that_lies_between(name):
+def test_a_mean_is_that_of_all_that_lies_between(name, corners):
     rng = np.random.default_rng(7)
-    f = P.Field(rng.normal(size=8), **GRIDS[name])
+    f = P.Field(rng.normal(size=8), corners=corners, **GRIDS[name])
     a, b = rng.uniform(-9, 20, (2, 12))
     a, b = np.append(a, [3, 2, 9, -5, 12, 5]), np.append(b, [3.1, 9, 2, -4, 15, 5 + 1e-13])
     got = f.mean(a, b)
@@ -300,7 +389,7 @@ def test_a_mean_is_that_of_all_that_lies_between(name):
     x = np.append(rng.uniform(-9, 20, 40), [2, 9, 4, 7.25])
     np.testing.assert_allclose(f.mean(x, x), f(x), atol=1e-12)
     np.testing.assert_allclose(f.mean(x - 1e-9, x + 1e-9), f(x), atol=1e-7)  # and nothing jumps on the way there
-    one = P.Field(rng.normal(size=(8, 3)), **GRIDS[name])
+    one = P.Field(rng.normal(size=(8, 3)), corners=corners, **GRIDS[name])
     np.testing.assert_allclose(one.mean(3, 8.2), fine(one, 3, 8.2), atol=2e-5)
     np.testing.assert_array_equal(f(x, width=.3), f.mean(x - .15, x + .15))  # the mean about a place
     np.testing.assert_allclose(f(3.5, width=[0, 1, 4]), [f(3.5), f.mean(3, 4), f.mean(1.5, 5.5)], atol=1e-12)
@@ -309,7 +398,7 @@ def test_a_mean_is_that_of_all_that_lies_between(name):
 
 def test_a_mean_of_many_numbers_is_as_near_as_a_doubles():
     v = np.exp(-np.random.default_rng(0).uniform(0, 30, 648_000))
-    f = P.Field(v, x=(0, len(v) - 1))
+    f = P.Field(v, x=(0, len(v) - 1), corners=True)
     i = np.random.default_rng(1).integers(0, len(v) - 2, 500)
     np.testing.assert_allclose(f.mean(i, i + 1), (v[i] + v[i + 1]) / 2, atol=1e-12)
 
@@ -774,13 +863,13 @@ def test_uneven_places_are_looked_up_in_a_formula_as_at_numbers():
     for axis, places, wrap in ((level, [2000, 1000, 960., 925, 700, 512, 100, 50], None),
                                (np.array([0., 1, 3, 7, 24]), [-30, -1, 0, .5, 1, 2, 5, 7, 20, 24, 26, 999], "z"),
                                (np.array([24., 7, 3, 1, 0]), [-30, 0, .5, 2, 7, 20, 24, 26], "z")):
-        g = P.Field(np.zeros(len(axis) - (wrap is not None)), z=axis, wrap=wrap)
+        g = P.Field(np.zeros(len(axis) - (wrap is not None)), z=axis, wrap=wrap, corners=True)
         got = []
         for p in places:
             e = g(X.where(X.time() < -1, 0, p))
             got.append(F.at_base(e.args[0], "").item())
         n = len(axis) - (wrap is not None)
-        want = [F.where_along(g, 0, np.float64(p)) for p in places]
+        want = [F._index(g._places[0], np.float64(p), wrap is not None) for p in places]
         np.testing.assert_allclose(np.mod(got, n) if wrap else got, np.mod(want, n) if wrap else want, atol=1e-9)
 
 

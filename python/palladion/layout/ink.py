@@ -19,7 +19,7 @@ from palladion import expr as X
 from palladion.core import ExprPath, SampledCurve
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core.nodes import FromCurrent
-from palladion.expr import Expr
+from palladion.expr import Expr, sampled_values
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject.frame import frame_of
 from palladion.mobject.membership import to_scene
@@ -279,8 +279,7 @@ class _Over(X._Eval):
 
 
 def _sampled(e, x):
-    t = e.owner
-    return np.interp(x, np.linspace(t.domain_min, t.domain_max, len(t.values)), t.values[:, e.index])
+    return sampled_values(e.owner, e.index, x)
 
 
 def _of_a_field(e, *place):

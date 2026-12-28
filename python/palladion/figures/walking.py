@@ -827,7 +827,7 @@ class Walk(Animation):
         moved = np.stack([way.rows.get(("place", k), zero) for k in "xyz"], 1) @ A.T
         steps = {n: v for n, v in way.rows.items() if n[0] != "place"}
         columns = [*moved.T, way.rows.get(("place", "turn"), zero), *steps.values()]
-        table = X.SampledTable(0.0, 1.0, np.stack(columns, axis=1))
+        table = X.lookup(0.0, 1.0, np.stack(columns, axis=1))
         at = lambda p, i: X.sampled(table, self.alpha(p), i)  # noqa: E731
         out = [Change(node, "translation", lambda p, cur: tuple(cur[i] + at(p, i) for i in range(3))), Change(node, "angle", lambda p, cur: (cur[0] + at(p, 3),))]
         for i, n in enumerate(steps):

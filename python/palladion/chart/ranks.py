@@ -12,7 +12,7 @@ def placement(key, routes, phase):
         if table is None:
             pose = (0., 0., 0.)
         else:
-            layout = X.SampledTable(i, i + 1, table)
+            layout = X.lookup(i, i + 1, table)
             pose = tuple(X.sampled(layout, phase, j) for j in range(layout.dims))
         result = pose if result is None else tuple(X.where(phase >= i, a, b) for a, b in zip(pose, result))
     return result

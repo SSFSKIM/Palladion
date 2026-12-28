@@ -649,7 +649,7 @@ def _along_its_way(film: _Film, k: int, own: int, walk, rests, tries, costs) -> 
         by = np.where(held[:, None], by, smooth)
     film.offsets[k] = lambda row: np.array([np.interp(row[own], grid, by[:, c]) for c in (0, 1)])
     (node, prop, c), store = film.keys[own], plan.follow[k].by
-    table = X.SampledTable(low, high, by + plan.off[k])
+    table = X.lookup(low, high, by + plan.off[k])
     store.value = tuple(X.sampled(table, node.read(prop, c), i) for i in (0, 1))
     spots = np.array([i.curves[k].at for i in walk])
     return [_box_mark(plan, k, spots + by), Mark(walk[0].curves[k].name, spots, walk[0].curves[k].reach)]

@@ -18,7 +18,7 @@ from .scale import axis
 def _sample(knots, t):
     if len(knots) == 1:
         return knots[0]
-    return X.sampled(X.SampledTable(0, len(knots) - 1, knots), t)
+    return X.sampled(X.lookup(0, len(knots) - 1, knots), t)
 
 
 class RankedBars(PhasedChart):
