@@ -66,7 +66,10 @@ def place(h) -> list:
 
     its = []
     for x in (x for x in h.get_family() if x.node is not None):
-        p = np.ravel(np.asarray(x._own_points(), object)).tolist()
+        try:
+            p = np.ravel(np.asarray(x._own_points(), object)).tolist()
+        except TypeError:  # copies that a function or samples put where they are have no place together
+            p = []
         its += p or [_world(x, 4 * col + row) for row in range(3) for col in range(4)]
     return [float(v) if isinstance(v, (int, float)) else None for v in its]
 
