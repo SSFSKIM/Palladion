@@ -107,7 +107,7 @@ class Sparks(SpaceHandle):
     `bursts` is the share of them that end in a small star, as those of steel with much carbon in it do and most of a sparkler's: 0 for
     stainless steel, a welder, a fire.
 
-    `rate` is how many are born a second. It may follow a value, `rate=600*pressed.value`, with `most=600` the most that this ever
+    `rate` is how many are born a second, 1,000 unless said. It may follow a value, `rate=600*pressed.value`, with `most=600` the most that this ever
     is. Or `count` says how many a blow throws, all at once. `begins` and `ends` say when the first and the last are born: a moment
     of the script (`hit.end`, a word of the narration) or seconds. Those in the air fly on. What is on the scene from its start and
     has no `begins` has been going on before it; what comes on later begins then.
@@ -155,6 +155,8 @@ class Sparks(SpaceHandle):
         if opacity is not None:
             node.opacity = opacity
         self._formulas(turn, share)
+        self._said = dict(at=at, direction=direction, spread=spread, speed=speed, rate=rate, count=count, lasts=lasts, size=size, falls=falls,
+                          air=air, floor=floor, bursts=bursts, begins=begins, ends=ends, most=most, seed=seed)
 
     # -- how many, and when --------------------------------------------------------------------------------------------------------
     def _many(self, rate, count, most) -> tuple:
@@ -166,7 +168,7 @@ class Sparks(SpaceHandle):
             if isinstance(count, bool) or not isinstance(count, (int, np.integer)) or not 1 <= count <= _MOST:
                 _refuse(f"Sparks(count={count!r}): how many a blow throws, a whole number from 1 to {_MOST}")
             return int(count), None, None
-        said, share = fold(300 if rate is None else rate), None
+        said, share = fold(1000 if rate is None else rate), None
         if is_expr(said):
             if most is None:
                 _refuse("Sparks(rate=...) follows a value, and how many there may be at once has to be known", "Say the most that it ever is, "
@@ -314,6 +316,10 @@ class Sparks(SpaceHandle):
     def _points(self) -> np.ndarray:
         return np.zeros((0, 3))
 
+    def _middle(self) -> tuple:
+        """Where a label's leader ends: where they fly from."""
+        return tuple(map(fold, self._place))
+
     @property
     def strength(self):
         """How bright they are: 1 as they are made, 0 not at all. It is animated as a place is: `sparks.animate.set(strength=2)`."""
@@ -326,6 +332,26 @@ class Sparks(SpaceHandle):
     def _refuse_of_a_line(self, name: str, value) -> None:
         if name != "stroke_color":
             super()._refuse_of_a_line(name, value)
+
+
+def _held(name: str) -> property:
+    """A word of the constructor: it is read, and set there alone."""
+    def said(self):
+        return self._said[name]
+
+    def refuse(self, value):
+        _refuse(f"Sparks.{name} is said where they are made and holds for the whole film", {
+            "rate": "Let the rate follow a value there, `P.Sparks(rate=600*pressed.value, most=600)`, and animate that.",
+            "at": "Let the place follow a value or a thing there, `P.Sparks(tip)`, and move that; `sparks.shift(...)` moves the whole with all that is "
+                  "in the air.",
+            "direction": "Let the direction follow a value there, and animate that."}.get(
+                name, f"Say `P.Sparks({name}=...)`; other sparks beside these may differ from them."))
+
+    return property(said, refuse, doc=f"`{name}=` as it was said where they were made.")
+
+
+for _name in ("at", "direction", "spread", "speed", "rate", "count", "lasts", "size", "falls", "air", "floor", "bursts", "begins", "ends", "most", "seed"):
+    setattr(Sparks, _name, _held(_name))
 
 
 def _height(floor) -> float | None:

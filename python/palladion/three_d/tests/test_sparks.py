@@ -342,6 +342,17 @@ def test_what_it_cannot_be_is_named(words, says):
         P.Sparks(**words)
 
 
+def test_what_is_said_as_they_are_made_is_read_and_not_set():
+    s, sparks = P.Scene(fps=10), P.Sparks((0, 0, 1), P.RIGHT, rate=50, floor=0)
+    assert sparks.rate == 50 and sparks.at == (0, 0, 1) and sparks.copy().floor == 0
+    s.add(sparks)
+    for change in (lambda: sparks.set(rate=60), lambda: s.play(sparks.animate.set(rate=60))):
+        with pytest.raises(DiagnosticError, match="rate is said where they are made.*most="):
+            change()
+    with pytest.raises(DiagnosticError, match="floor is said where they are made.*beside these"):
+        sparks.floor = 1
+
+
 def test_a_colour_is_what_they_cool_to_and_no_drawing_becomes_of_them():
     s = P.Sparks(color=P.RED)
     assert s.get_color() == P.RED and srgb_to_linear(P.RED)[0] > 0
