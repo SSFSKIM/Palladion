@@ -137,6 +137,8 @@ struct FrameData final {
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const CardFrames pictures;
+  /// The pictures of cards that stand in light, null without one. A frame drawn step by step draws such a card by its paths.
+  const CardPictures* sheets() const { return pictures.at(0) && !pictures.at(0)->sheets.empty() ? pictures.at(0) : nullptr; }
   const std::uint32_t picture_chunks;  // reserve the same numbers for the copies at every step
   const std::shared_ptr<const Residence> residence;
   const std::shared_ptr<const DrawSet> set;

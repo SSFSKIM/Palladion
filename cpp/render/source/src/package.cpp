@@ -863,7 +863,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
   const bool apple = preset.table.device_class == schema::DeviceClass::apple_tile;  // where engine.lit3d alone asks what lies in the air
-  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || (apple && view3d::asks_air(*description)))) {
+  // Cards that stand in light are read as pictures too, by a sharp frame's lit view and over a shutter's two, where no light or mist is in its air.
+  const bool sheets = roots.cards && !roots.ids && layers_ && description->scene3 && registry_->kind(shadows::kSheetCells) && !preset.group(shadows::kSheetCells).empty() && !preset.group(coverage2d::kCardsKind).empty() &&
+                      (scene::moving_steps(*description) == 1 || (two && !preset.group(shadows::kSweptCells).empty())) && description->scene3->densities.empty() &&
+                      std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.domain == schema::RadiometricDomain::SceneReferred && !c.content->draws.empty(); });
+  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || sheets || (apple && view3d::asks_air(*description)))) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
@@ -1031,7 +1035,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
     if (roots.cards && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
       pictures = view3d::card_frames(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views, store_.get(),
-                                       [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });
+                                       [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; },
+                                       sheets && roots.lit);
+    if (const auto* p = pictures.at(0); p && !p->sheets.empty() && !casters.empty())  // a frame drawn step by step has none
+      roots.sheets = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& cards, graph::NodeRef seen, std::uint32_t step, bool whole) {
+        return shadows::add_sheet_light(b, *description, *pictures.at(0), cards, seen, add_casters(b), step, whole);
+      };
+    if (const auto* p = pictures.at(0); p && !p->swept.empty())
+      roots.swept = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& cards, std::uint32_t light) {
+        return shadows::add_swept_light(b, *description, *pictures.at(0), cards, casters.empty() ? std::vector<shadows::CastScenes>{} : add_casters(b), 0, light);
+      };
     pictures.inputs(roots, card_parts, drawn);
     if (description->scene3) roots.cards_in_views = view3d::cards_in_views(*description->scene3, pictures.at(0));
     if (outlines_ && !preset.group(coverage2d::kSoftKind).empty() && (!description->overlay.empty() || world.world)) {

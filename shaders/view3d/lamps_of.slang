@@ -1,6 +1,7 @@
 // The lamps of a view that engine.lit3d draws, for whatever shades a surface of it: an opaque one from its pixels'
 // surfaces (lit.slang), a transparent one or a card where it is drawn (lit_through.slang), which gets all of their light.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "surfaces.slang"
 #ifdef VIEW_LAYERS
 #include "light/layers.slang"
@@ -49,6 +50,16 @@ struct LitMirror {
     uint room, pad0, pad1, pad2;
 };
 
+// The sheets of a view's cards that stand in light (sheet.slang), by their records, and the places at which their light was asked:
+// of each node of lamps the shares there. Without any all of the light arrives.
+struct SheetShares { uint* cells; uint* pixels; };
+struct LitSheets {
+    uint64_t sheets;  // Sheet*
+    uint64_t pixels;  // LightPlaces*
+    SheetShares shares[8];
+    uint room, pad;   // places of `pixels` that all of those have
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -68,6 +79,7 @@ struct Lit {
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
+    LitSheets sheets;
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {

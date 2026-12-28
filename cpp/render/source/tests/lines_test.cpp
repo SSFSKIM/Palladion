@@ -428,7 +428,11 @@ std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnap
 
 class LinesOnTheGpu : public ::testing::Test {
  protected:
-  static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
+  static void SetUpTestSuite() {
+    gpu::DeviceOptions options = gpu::testkit::options();
+    options.rays = true;  // for shadows
+    device = gpu::testkit::open(options).release();
+  }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device && std::getenv("PLD_LINES_EXACT")) return;  // the exact pictures ask for none
@@ -827,6 +831,122 @@ TEST_F(LinesOnTheGpu, AmongCards) {
       EXPECT_LT(o.mean, 6);
       EXPECT_NEAR(o.light, 0, .05);
     }
+}
+/// A card that stands in the scene's light lies before lines as it does before the ground: of the ground's colour they are not seen through it,
+/// neither in what it shows nor in how the look takes its light.
+TEST_F(LinesOnTheGpu, BehindACardInTheLight) {
+  if (!device) GTEST_SKIP() << "no device";
+  for (const U steps : {1u, 8u}) {
+    Shot s = among_cards(false, steps), bare;
+    s.ground = {.13, .13, .13}, s.lamp = {4, 4};
+    for (Panel& p : s.panels) p.paper = true;
+    for (Strand& l : s.strands) {  // twice as far away, behind every card
+      l.colour = s.ground;
+      for (auto* at : {&l.from, &l.to})
+        for (D3& p : *at) p = {2 * p[0], 2 * p[1], 2 * p[2] - kEye};
+    }
+    bare = s, bare.strands.clear();
+    Shot empty = bare;
+    empty.panels.clear();
+    std::vector<std::uint8_t> with, without, none;
+    ASSERT_NO_FATAL_FAILURE(draw(s, with, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(bare, without, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(empty, none, nullptr, steps > 1));
+    ASSERT_TRUE(with.size() == without.size() && none.size() == with.size());
+    double sum = 0, most = 0, cards = 0;
+    for (std::size_t i = 0; i < with.size(); ++i) {
+      const double off = std::fabs(double(with[i]) - without[i]);
+      sum += off, most = std::max(most, off), cards += std::abs(int(without[i]) - int(none[i])) > 20;
+    }
+    std::printf("lit cards before lines of the ground's colour, %u steps: %.0f codes at most, %.3f in the mean; the cards are %.2f of the picture\n", steps, most, sum / double(with.size()), cards / double(with.size()));
+    EXPECT_GT(cards / double(with.size()), .2);
+    EXPECT_LE(sum / double(with.size()), .2);
+    EXPECT_LE(most, 10);  // at the edge of a card that goes by: a line's light is one for each quarter of the shutter
+  }
+}
+/// A card in the light is read as a picture in a frame with lines too, sharp or blurred: it has the shadow that falls on it.
+TEST_F(LinesOnTheGpu, OverACardWithAShadow) {
+  if (!device) GTEST_SKIP() << "no device";
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  for (const U steps : {1u, 8u}) {
+    Shot s;
+    s.steps = steps, s.lamp = {4, 4};
+    const auto put = [&](double x0, double y0, double x1, double y1, double z, bool paper) {
+      const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+      s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = paper ? D3{.6, .6, .6} : D3{.02, .02, .02}, .goes = steps > 1 && !paper ? D3{0, .05, 0} : D3{}, .lit = !paper, .card = paper, .paper = paper});
+    };
+    put(20, 10, 140, 80, 9, true);
+    put(110, 20, 128, 70, 7, false);  // it shades the card from 104 on, left of itself
+    Shot lined = s;
+    lined.strands = {curl(s.shape, 45, 45, 18, 40, 2, 2.5, 8)};
+    std::vector<std::uint8_t> with, without;
+    ASSERT_NO_FATAL_FAILURE(draw(lined, with, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(s, without, nullptr, steps > 1));
+    ASSERT_EQ(with.size(), without.size());
+    const U channels = U(with.size() / (std::size_t(s.shape.width) * s.shape.height));
+    const auto mean = [&](const std::vector<std::uint8_t>& of, U x0, U x1) {
+      double sum = 0;
+      for (U y = 30; y < 60; ++y)
+        for (U x = x0; x < x1; ++x) sum += of[(y * s.shape.width + x) * channels + 1];
+      return sum / (30. * (x1 - x0));
+    };
+    std::printf("a card in the light, %u steps: %.1f in the light and %.1f in the shadow without lines, %.1f and %.1f with\n", steps, mean(without, 76, 90), mean(without, 105, 108), mean(with, 76, 90), mean(with, 105, 108));
+    EXPECT_GT(mean(without, 76, 90), mean(without, 105, 108) + 30);
+    EXPECT_NEAR(mean(with, 76, 90), mean(without, 76, 90), .5);
+    EXPECT_NEAR(mean(with, 105, 108), mean(without, 105, 108), .5);
+    EXPECT_GT(std::fabs(mean(with, 30, 60) - mean(without, 30, 60)), 5);  // there are lines
+  }
+}
+/// What a card in the light lets through of a line that is light goes through the look as it does where the pixel has a list: a pane that
+/// nobody sees makes no difference.
+TEST_F(LinesOnTheGpu, ThroughABlackCardInTheLight) {
+  if (!device) GTEST_SKIP() << "no device";
+  Shot s;
+  s.lamp = {4, 4};
+  const auto put = [&](double x0, double y0, double x1, double y1, double z, double alpha, bool paper) {
+    const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+    s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = {0, 0, 0}, .alpha = alpha, .card = paper, .paper = paper});
+  };
+  put(20, 10, 140, 80, 8, .5, true);
+  s.strands = {{.from = {seen_at(s.shape, 5, 45, 9), seen_at(s.shape, 155, 45, 9)}, .px = 16, .colour = {4, 3, 2}, .light = true}};
+  Shot listed = s;
+  std::swap(s, listed), put(-5, -5, 165, 95, 6, .02, false), std::swap(s, listed);
+  std::vector<std::uint8_t> one, other;
+  ASSERT_NO_FATAL_FAILURE(draw(s, one));
+  ASSERT_NO_FATAL_FAILURE(draw(listed, other));
+  ASSERT_EQ(one.size(), other.size());
+  const std::size_t at = (45 * s.shape.width + 80) * (one.size() / (std::size_t(s.shape.width) * s.shape.height));
+  std::printf("a line through a black card in the light: %d %d %d, with a list %d %d %d\n", one[at], one[at + 1], one[at + 2], other[at], other[at + 1], other[at + 2]);
+  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(one[at + c], other[at + c], 5);
+  EXPECT_GT(one[at], 60);
+}
+/// A bright card that dark lines hide sends no glow round the lens.
+TEST_F(LinesOnTheGpu, HideTheGlowOfACard) {
+  if (!device) GTEST_SKIP() << "no device";
+  for (const bool paper : {false, true}) {
+    Shot s;
+    s.steps = 8, s.bloom = .5, s.lamp = {400, 400}, s.ground = {.02, .02, .02};
+    const D3 a = seen_at(s.shape, 60, 55, 9), b = seen_at(s.shape, 100, 55, 9), d = seen_at(s.shape, 60, 35, 9);
+    for (U k = 0; k < 5; ++k) {
+      Strand l{.px = 12, .colour = {.02, .02, .02}};
+      l.from = {seen_at(s.shape, 40, 25 + 10. * k, 7), seen_at(s.shape, 120, 25 + 10. * k, 7)}, l.to = moved(l.from, [](D3 p) { return p + D3{.05, 0, 0}; });
+      s.strands.push_back(l);
+    }
+    std::vector<std::uint8_t> bare, hidden, open;
+    ASSERT_NO_FATAL_FAILURE(draw(s, bare, nullptr, true));
+    s.panels = {{.at = a, .u = b - a, .v = d - a, .colour = {.99, .99, .99}, .card = true, .paper = paper}};
+    ASSERT_NO_FATAL_FAILURE(draw(s, hidden, nullptr, true));
+    s.strands.resize(1);
+    ASSERT_NO_FATAL_FAILURE(draw(s, open, nullptr, true));
+    const auto apart = [&](const std::vector<std::uint8_t>& of) {
+      double sum = 0;
+      for (std::size_t i = 0; i < of.size(); ++i) sum += std::fabs(double(of[i]) - bare[i]);
+      return sum / double(of.size());
+    };
+    std::printf("%s card behind dark lines: %.2f of 255 from none, and %.2f where one line is left\n", paper ? "a lit" : "an ink", apart(hidden), apart(open));
+    EXPECT_GT(apart(open), 5);
+    EXPECT_LT(apart(hidden), .3);
+  }
 }
 /// The light of lines goes round the lens as it comes through the cards before them: two views and eight say the same.
 TEST_F(LinesOnTheGpu, AmongCardsWithAGlow) {

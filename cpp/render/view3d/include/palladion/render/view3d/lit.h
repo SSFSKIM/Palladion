@@ -13,6 +13,9 @@
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
+// Beside the pictures of cards, engine.view3d's, it has one port more, the last: of the frame's cards that stand in light and are
+// read as pictures (CardPictures::sheets) the products of cpp/render/shadows' add_sheet_light, or nothing, and all light arrives.
+//
 // Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions. All the light arrives
 // at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
 #pragma once
@@ -22,6 +25,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"
@@ -115,6 +119,22 @@ inline constexpr bool kManyDrawn = false;
 #else
 inline constexpr bool kManyDrawn = true;
 #endif
+
+/// Places that are told their light, whoever has them, and what they are told (cpp/render/shadows, engine.placed_light).
+inline constexpr char kLightPlacesForm[] = "light_places.v1", kPlacedLightForm[] = "placed_light.v1";
+/// The most that one list has: its readers count them in 24 bits and in whole groups of 64.
+inline constexpr std::uint32_t kMostAsked = (1u << 24) - 64;
+/// For how many a node that answers for a list has room: for as many as frames needed, and never for fewer than `expected`, so that one
+/// that says exactly how long its list is always holds all of it.
+std::uint64_t room_for_places(const graph::SizeContext&, std::uint64_t expected);
+/// What that light makes of matte paper at places of sheets (shaders/view3d/sheet_table.slang's paperRecord), 16 bytes a place: for a
+/// frame with a shutter, whose picture then asks no lamp for its cards. `shares`: the places' shares by share_nodes, or none: all of the
+/// light arrives. `light`: the step whose lamps shine. `expected` as add_placed_light's.
+inline constexpr char kSheetPaper[] = "engine.sheet_light.paper", kSheetPaperForm[] = "sheet_paper.v1";
+graph::NodeRef add_sheet_paper(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef places, std::span<const graph::NodeRef> shares, std::uint32_t light, std::uint32_t expected);
+void register_sheet_paper(graph::Registry&);
+/// The three forms, for whoever names one: they are there whatever the registry has to make them with.
+void ensure_place_forms(graph::Registry&);
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);

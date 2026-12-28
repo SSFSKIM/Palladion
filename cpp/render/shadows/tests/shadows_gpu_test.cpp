@@ -1100,6 +1100,8 @@ TEST(PlacedLight, IsTheSameWhateverItsNumber) {
   const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
   std::vector<LightPlace> places;
   for (U k = 0; k < 3000; ++k) places.push_back(at(u(-1.6f, 1.6f), u(-.9f, .9f), 0));
+  // And pieces of a sheet at a moment, a twentieth wide, each with a number of its own (light_place.slang).
+  for (U k = 0; k < 3000; ++k) places.push_back({{u(-1.6f, 1.6f), u(-.9f, .9f), .01f}, octahedral({0, 0, 1}), std::bit_cast<float>(k), 0xff000000u | k % 8, {0x2a66, 0x2a660000}});
   std::map<U, std::vector<float>> first;
   std::vector<U> order(places.size());
   for (U k = 0; k < order.size(); ++k) order[k] = k;
