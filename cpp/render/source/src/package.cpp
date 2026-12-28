@@ -15,6 +15,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
+#include "palladion/media/pictures.h"
 #include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -173,9 +174,18 @@ static Brought whole(Brought made, const std::shared_ptr<const scene::OpenedScen
   return out;
 }
 
+// As OpenedScene::packages.
+static std::vector<const ir::Container*> containers_of(const scene::OpenedScene& scene) {
+  std::vector<const ir::Container*> out{&scene.container()};
+  for (const auto& v : scene.views())
+    for (const ir::Container* c : containers_of(*v.scene))
+      if (std::ranges::find(out, c) == out.end()) out.push_back(c);
+  return out;
+}
+
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead,
                            std::shared_ptr<const ir::PictureSource> videos)
-    : scene(std::move(opened)), footage(std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
+    : scene(std::move(opened)), footage(scene ? media::openPictures(containers_of(*scene), made.blobs, std::move(videos)) : std::move(videos)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
       brought(whole(std::move(made), scene)), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
@@ -280,6 +290,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
   if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   if (!still && !two->scene3->densities.empty() && view3d::has_lines(*two)) return nullptr;  // nor do lines ask what is in the air before them
+  // Nor do cards that are read as pictures: they are drawn from their paths then, which these can't be.
+  if (!still && !two->scene3->densities.empty() && std::ranges::any_of(two->scene3->cards, [](const scene::Card& c) { return view3d::only_as_picture(c.content->draws, c.content->groups); })) return nullptr;
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light

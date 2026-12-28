@@ -625,7 +625,7 @@ struct Solids {
   struct Tile {
     float least, most, farthest;
     U veiled;
-    float lean;
+    float lean, jump;
   };
   struct Asked {
     U word;
@@ -764,7 +764,8 @@ class LinesOnTheGpu : public ::testing::Test {
     const char* only = std::getenv("PLD_LINES_ONLY");
     std::vector<std::uint8_t> got[2];
     double exposure = 1;
-    const auto wanted = [&](bool views) { return s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
+    // Lines ask nothing of the air yet, which is laid over two views: a frame with both takes its steps (package.cpp).
+    const auto wanted = [&](bool views) { return views && s.mist > 0 ? false : s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
     for (const bool views : {false, true})
       if (wanted(views)) draw(s, got[views], &exposure, views);
     if (::testing::Test::HasFatalFailure()) return worst;

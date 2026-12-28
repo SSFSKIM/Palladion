@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import shutil
 import struct
@@ -21,6 +23,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import set_measure_provider
 from palladion.mobject.picture import _File, _found, _read, _size
 from palladion.mobject.svg import SvgWarning, cubics
+from palladion.shader.tests.test_effects import Wire
 from palladion.three_d.tests.gltf_maker import png
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -211,6 +214,91 @@ def test_the_pixels_of_a_file_are_read_when_they_are_asked_for_and_once(tmp_path
     assert P.ImageMobject(many[0], crop=(0, 1, 9, 2)).get_pixel_array().flags.owndata
     assert np.array_equal(other.get_pixel_array(), np.dstack([255 - many[0][:, :, :3], many[0][:, :, 3]]))
     assert len(asked) == 5 and np.array_equal(unseen.get_pixel_array(), many[4]) and len(asked) == 6
+
+
+def pictures_of(scene) -> tuple[Wire, list, list]:
+    """A scene's wire, its images that are files, as (digest, width, height, left, top, opaque), and those that are pixels."""
+    w = Wire(scene)
+    held = sorted({w.table(i, fb.ImagePaint).Data().Index() for i, n in enumerate(w.nodes) if n.KindType() == fb.NodeKind.ImagePaint})
+    images = [fb.ImageData.GetRootAs(w.wire.resources[k][1]) for k in held]
+    files = [(i.File().BytesAsNumpy().tobytes().hex(), i.Width(), i.Height(), i.Left(), i.Top(), i.Opaque()) for i in images if i.File() is not None]
+    return w, files, [i for i in images if i.File() is None]
+
+
+def test_the_package_names_a_pictures_file_where_that_is_smaller(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "store"))
+    asked = []
+    vector = TypesetToolProvider._vector
+    monkeypatch.setattr(TypesetToolProvider, "_vector", lambda self, name, *a: (asked.append(name), vector(self, name, *a))[1])
+    whole = np.zeros((300, 400, 4), np.uint8)
+    whole[150:250, 100:180] = 200, 90, 30, 255
+    (tmp_path / "one.png").write_bytes(file := png(whole))
+    (tmp_path / "full.png").write_bytes(full := png(np.full((64, 64, 4), 255, np.uint8)))
+    one, filled = P.ImageMobject(tmp_path / "one.png", height=3), P.ImageMobject(tmp_path / "full.png")
+    crop, turned = P.ImageMobject(tmp_path / "one.png", crop=(90, 140, 128, 128)), P.ImageMobject(tmp_path / "one.png", invert=True)
+    scene = P.Scene()
+    scene.add(one, filled, crop, turned, one.copy().fade_to(P.RED, .5))
+    w, files, raw = pictures_of(scene)
+    names = {hashlib.sha256(d).hexdigest(): (d, n) for d, n in ((file, "one.png"), (full, "full.png"))}
+    of_one, of_full = names
+    # Only what is painted, and a little about it, in whole blocks; where it lies in the file.
+    assert sorted(files) == sorted([(of_one, 160, 160, 64, 128, False), (of_full, 64, 64, 0, 0, True), (of_one, 96, 128, 90, 140, False)])
+    (raw,) = raw  # no file has its colours turned over
+    assert raw.PixelsLength() == 4 * raw.Width() * raw.Height()
+    before = len(asked)
+    assert np.array_equal(one.get_pixel_array(), whole) and len(asked) <= before + 1
+    # Each file once in the package's table and in the store, whole, and named as the script names it.
+    package = fb.ScenePackage.GetRootAs(w.wire.ir)
+    blobs = [package.Blobs(i) for i in range(package.BlobsLength())]
+    said = {b.Digest().BytesAsNumpy().tobytes().hex(): b for b in blobs if b.Role() == b"picture"}
+    assert said.keys() == names.keys()
+    for digest, (data, name) in names.items():
+        assert said[digest].Size() == len(data) and said[digest].Name().decode().endswith(name)
+        blob = tmp_path / "store" / "sha256" / digest[:2] / digest
+        assert blob.read_bytes() == data and blob.stat().st_mode & 0o777 == 0o444
+    # What is written to the script's file later is another picture; the package keeps the one that it was made of.
+    (tmp_path / "one.png").write_bytes(b"\0" * len(file))
+    assert (tmp_path / "store" / "sha256" / of_one[:2] / of_one).read_bytes() == file
+
+
+def test_a_picture_within_a_drawing_is_a_file_too(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "store"))
+    whole = np.zeros((128, 128, 4), np.uint8)
+    whole[:, :64] = 200, 90, 30, 255
+    of = f"data:image/png;base64,{base64.b64encode(file := png(whole)).decode()}"
+    (tmp_path / "two.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">' + "".join(
+        f'<image x="{x}" width="10" height="10" href="{of}"/>' for x in (0, 10)) + "</svg>")
+    drawing, scene = P.SVGMobject(tmp_path / "two.svg", height=3), P.Scene()
+    scene.add(drawing, drawing.copy())
+    w, files, raw = pictures_of(scene)
+    digest = hashlib.sha256(file).hexdigest()
+    assert files == [(digest, 128, 128, 0, 0, False)] and not raw
+    package = fb.ScenePackage.GetRootAs(w.wire.ir)
+    said = [b for b in map(package.Blobs, range(package.BlobsLength())) if b.Role() == b"picture"]
+    assert len(said) == 1 and said[0].Size() == len(file) and said[0].Name().decode().startswith("a picture in ") and said[0].Name().endswith(b"two.svg")
+    assert (tmp_path / "store" / "sha256" / digest[:2] / digest).read_bytes() == file
+
+
+def test_the_parts_of_a_sheet_have_one_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "store"))
+    sheet = np.random.default_rng(3).integers(0, 256, (128, 256, 4), np.uint8)  # what no compression makes smaller
+    sheet[:, :, 3] = 255
+    (tmp_path / "sheet.png").write_bytes(png(sheet))
+    scene = P.Scene()  # one part of it, shown twice: its pixels are less than the file
+    scene.add(*[P.ImageMobject(tmp_path / "sheet.png", crop=(0, 0, 64, 64)) for _ in range(2)])
+    _, files, raw = pictures_of(scene)
+    assert not files and all(i.PixelsAsNumpy().tobytes() == sheet[:64, :64].tobytes() for i in raw)
+    sheet[64:] = 9, 9, 9, 255
+    (tmp_path / "sheet.png").write_bytes(data := png(sheet))
+    asked = []
+    vector = TypesetToolProvider._vector
+    monkeypatch.setattr(TypesetToolProvider, "_vector", lambda self, name, *a: (asked.append(name), vector(self, name, *a))[1])
+    monkeypatch.setattr("palladion.results._AT_ONCE", 1)
+    scene = P.Scene()  # all of them are more
+    scene.add(*[P.ImageMobject(tmp_path / "sheet.png", crop=(64 * (k % 4), 64 * (k // 4), 64, 64)) for k in range(8)])
+    _, files, raw = pictures_of(scene)
+    assert len(asked) == 1  # though what may be decoded at a time is less than the sheet
+    assert not raw and {f[3:5] for f in files} == {(64 * (k % 4), 64 * (k // 4)) for k in range(8)} and {f[0] for f in files} == {hashlib.sha256(data).hexdigest()}
 
 
 def test_several_threads_may_ask_for_the_same_pixels(tmp_path) -> None:

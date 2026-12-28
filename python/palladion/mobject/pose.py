@@ -142,8 +142,7 @@ def _standing(h) -> list:
 
     state = plain_reads.HOOK[0]
     drawn = {} if state is None else state.drawn
-    slots = getattr(state, "_occupants", None)
-    root = h if slots is None or id(h) in drawn and drawn[id(h)].whole else slots.view(h)
+    root = h if state is None or id(h) in drawn and drawn[id(h)].whole else state.stands(h)
     carriers, out, seen, stack = {id(m) for m in root._carriers()}, [], set(), [root]
     while stack:
         m = stack.pop()
@@ -512,7 +511,7 @@ def _on_what_stands(real, targets, compiler) -> tuple:
     known, leads, at, stack = {id(m): t for m, t in targets}, {}, {}, [(real, None, None)]
     while stack:
         m, lead, unit = stack.pop()
-        target = known.get(id(m if compiler is None else compiler.lens._origin(m)))
+        target = known.get(id(m if compiler is None else compiler.lens.origin(m)))
         if isinstance(target, _Unit):
             unit = target
         if unit is not None and id(m.node) in unit.drawn.own:  # (with no film yet its drawing is what the script's state moves)
@@ -541,7 +540,8 @@ def _own_now(state, m) -> Own | None:
 
     if _above(m.node) is not None:
         return None
-    x, drawn = next(((x, d) for x in above(m) if (d := state.drawn.get(id(x))) is not None and id(m.node) in d.own), (m, None))
+    x, drawn = max(((x, d) for x in above(m, state.facts.members) if (d := state.drawn.get(id(x))) is not None and id(m.node) in d.own),
+                   key=lambda x: x[1].by, default=(m, None))  # by the last play that drew it, or a group it is in
     lost = state.unknown.get(id(x))
     if lost is not None and (lost.reads is None or lost.fields and lost.fields.keys() & set(PLACING)):
         return None
@@ -552,8 +552,10 @@ def _own_now(state, m) -> Own | None:
     if is_live(*(v for p in PLACING for v in at[p])):
         return None
     (S, b), own = _affine(at), drawn and drawn.own[id(m.node)]
-    if drawn is None or own is None:
-        return None if drawn is not None else Own(S, b)
+    if drawn is None:
+        return Own(S, b)
+    if own is None or is_live(*(v for p in PLACING for v in drawn.at[0][p])):
+        return None
     T, c = _affine(drawn.at[0])
     L = S @ np.linalg.inv(T)
     return Own(L @ own.linear, L @ (own.place - c) + b, tuple((L @ A, by) for A, by in own.ways))
