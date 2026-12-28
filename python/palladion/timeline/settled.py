@@ -30,7 +30,7 @@ from palladion.core.properties import LINEAR, UNPLACED
 from palladion.mobject.form import DEEP, TILTED, by_hand, stands
 from palladion.mobject.frame import Frame, add, affine_vector, inverse, leans, linear_of, matmul3, mul, numbers
 from palladion.mobject.lowering import _chain, _owner_attr, hand_of
-from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
+from palladion.mobject.membership import HELD, owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.turn_to import place_of
 from palladion.mobject.typeset import Typeset
@@ -306,10 +306,10 @@ def _put(node, prop, value) -> None:
 
 
 class Cut:
-    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time."""
+    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time, by the `rate` that something gives it."""
 
-    def __init__(self, state, leaf, writing, at: float = 1.):
-        self.writing, self.held, self.at = writing, leaf.held, at
+    def __init__(self, state, leaf, writing, at: float = 1., rate=None):
+        self.writing, self.held, self.at, self.rate = writing, leaf.held, at, rate
         self.state, self.item = state, leaf.item
         play = state._play
         self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
@@ -545,10 +545,9 @@ class Cut:
             return stands(self.state.state(h).node)
 
         own, above = stand(form.node), [stand(n) for n in _chain(form.node)]
-        if form.above and (hand := hand_of(form.node)) is not None:
-            above.append(by_hand(self._lies(hand)))
-        form.general = not form.short or bool(form.own & own) or any(form.above & x for x in above)
-        form.flat = form.flat and not (own | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
+        held = frozenset() if (hand := hand_of(form.node)) is None or not (form.above or form.flat) else by_hand(self._lies(hand))
+        form.general = not form.short or bool(form.own & own) or any(form.above & x for x in (*above, held))
+        form.flat = form.flat and not (own | held | (frozenset() if form.card else frozenset().union(*above))) & {TILTED, DEEP}
 
     def _lies(self, hand) -> list:
         """How what a hand has in its group `hand` lies as this starts, which the compile is told too."""
@@ -609,8 +608,15 @@ class Cut:
         from .compile import resumes_binding
         from .script_state import _contributors
 
+        if HELD[0]:
+            from palladion.rig.together import told
+
+            with self.state.as_it_begins(self):
+                vars(self.item)["_goes_with"] = told(getattr(self.item, "mobjects", ()))  # for the compile too
         # Lower a private recording, never installing it on the score.
         item = copy.copy(self.item)
+        if self.rate is not None:
+            vars(item)["rate_func"] = self.rate
         if isinstance(item, AnimationBuilder):
             # _decide proved the chain ends at full progress, including
             # when a wrapper changed its rate. On its way it is asked for beside another (`together`).

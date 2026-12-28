@@ -48,7 +48,8 @@ def trace(picture, *, height: float | None = None, width: float | None = None, c
     makes thin dark shapes areas too, `lines=True` strokes; without it the look of the picture decides. `tolerance` is how
     far a curve may be from what is drawn, in the picture's pixels: more of it gives fewer points. `ground="white"` is the
     paper's colour, which goes where it reaches the picture's edge. `crop=(x, y, width, height)`, in pixels from the upper left, takes that much
-    as if it were the whole picture: one drawing of a sheet.
+    as if it were the whole picture: one drawing of a sheet. The boxes of `parts` and `at_pixel` count in the whole sheet's pixels all the same,
+    as you read them off it.
 
     `parts={"arm": (x, y, width, height)}` puts what lies in a box into a layer of that name, `head["arm"]`; later ones lie
     over earlier ones. With `labels="head-parts.png"`, a picture of the same size painted flat, a part is a colour of it:

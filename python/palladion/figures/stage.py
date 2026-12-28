@@ -32,7 +32,7 @@ from palladion.mobject.values import fold, point
 from palladion.rig import breath, feels, holding, looks, people
 from palladion.rig.holding import Hands
 from palladion.expr import call_site
-from palladion.rig.misses import LATER, SEEN, ReachWarning
+from palladion.rig.misses import LATER, SEEN, ReachWarning, Short
 from palladion.rig.pose import Pose, Way
 from palladion.rig.posed import Posable
 from palladion.rig.reads import NONE3, _script, as_it_begins, at_one_line, current_value, now, on_stage, once, write
@@ -517,7 +517,7 @@ class Figure(Hands, Posable, SpaceHandle):
             out.append((turn @ ((low + high) / 2), turn, (high - low) / 2))
         told = {id(m) for thing in self._itself._off for m in thing.get_family()}
         for thing in takes:
-            if (its := holding.held(thing)) is not None and its.hands and its.who_now() or (half := Goal(thing).across()) is None or not any(half):
+            if (its := holding.held(thing)) is not None and its.had_now() or (half := Goal(thing).across()) is None or not any(half):
                 continue
             at, half = np.asarray(goal_now(Goal(thing)), float), np.asarray(half, float)
             A, b = self._stands_at()
@@ -1094,7 +1094,7 @@ class Figure(Hands, Posable, SpaceHandle):
                         at = F._goes(S, F.chains[hand].limb.bones[-1], F.chains[hand].end)[0] if hand in F.chains else S.matrix(F.card.side(F.card.body["hand"], hand.split(" ")[0]))[0, :3, 3]
                         offs.append(float(np.linalg.norm(at - np.asarray(wants[hand], float)[0])))
                 if offs and min(offs) > SEEN * long:
-                    out[hand, t] = min(offs) * size, long * size
+                    out[hand, t] = Short(min(offs) * size, long * size)
         return out
 
     def _hand_in(self, S, hand: str) -> np.ndarray:
@@ -2283,7 +2283,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _beside(self, thing, own, there, reach: float, has: bool = False, mine: str = ""):
         """The skin of what stands near a thing that nobody has in a hand, in the figure's own space: the table that it is on, a wall behind it. None of that, None. By a thing that somebody has, that one's hand, unless this one `has` it or it is `mine`."""
-        if not has and (its := holding.held(thing)) is not None and its.hands and (who := its.who_now()):
+        if not has and (its := holding.held(thing)) is not None and (who := its.had_now()):
             f, hand = its.hands[who - 1][0](), its.hands[who - 1][1]
             if isinstance(f, Figure) and not f._puts(hand):  # what has it on
                 return None if (tris := f._skin_round(f._part(hand), reach * float(np.linalg.norm(self._stands_at()[0][:, 0])))) is None else own(tris)
@@ -2307,7 +2307,7 @@ class Figure(Hands, Posable, SpaceHandle):
         family = {id(m) for h in (() if thing is None else (thing, thing if state is None else state.state(thing))) for m in h.get_family()}
         for h in on_stage(self._itself.node):
             for m in () if isinstance(h, Figure) else h.get_family():
-                if id(m) in family or isinstance(m, Figure) or m.node is None or (of := holding.held(m)) is not None and of.hands and of.who_now():
+                if id(m) in family or isinstance(m, Figure) or m.node is None or (of := holding.held(m)) is not None and of.had_now():
                     continue
                 if (tris := once((id(m), "skin"), lambda m=m: skin.of_one(m))) is not None:
                     yield m, tris
@@ -2884,7 +2884,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 if not isinstance(of, Follows):
                     continue
                 by = holding.held(of.of) if held and hasattr(of.of, "get_center") and not isinstance(of.of, Part) else None
-                for f in [of.of.figure] if isinstance(of.of, Part) else [f for ref, _ in by.hands if (f := ref()) is not None] if by is not None else ():
+                for f in [of.of.figure] if isinstance(of.of, Part) else holding.figures_by(by) if by is not None else ():
                     if id(f._me) not in seen:
                         seen.add(id(f._me))
                         stack += [g.at for g in _goals(f._said)]
@@ -3652,14 +3652,21 @@ def _own_ways(it) -> np.ndarray:
     return turn if np.abs(turn.T @ turn - np.eye(3)).max() < 1e-3 else np.eye(3)
 
 
-def _lies_so(it) -> tuple:
-    """The turn and size, and the place, of something of the scene at this line of the script."""
+def _own_so(it) -> tuple:
+    """As `_lies_so`, but for what it is in."""
     from palladion.mobject.frame import Frame
-    from palladion.mobject.membership import _PROBE, _affine, scene_affine
+    from palladion.mobject.membership import _PROBE, _affine
 
     state = _script()
     (a, off), = Frame((it if state is None else state.state(it)).node).map_groups([(_PROBE.copy(), NONE3)])
-    A, b = (now(v, "how a thing lies") for v in _affine(a, off))  # one that goes by a value, as that is here
+    return tuple(now(v, "how a thing lies") for v in _affine(a, off))  # one that goes by a value, as that is here
+
+
+def _lies_so(it) -> tuple:
+    """The turn and size, and the place, of something of the scene at this line of the script."""
+    from palladion.mobject.membership import scene_affine
+
+    A, b = _own_so(it)
     if (above := scene_affine(it)) is not None:
         M, t = (now(v, "how a thing lies") for v in above)
         A, b = M @ A, M @ b + t
