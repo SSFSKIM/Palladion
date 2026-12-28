@@ -554,7 +554,8 @@ void csTakeRestDrawn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { uint
 // and a rim in steps. So its light is taken out of the view, down to the mean of what lies about it, by 4 x 4 pixels, and each pixel that the disc of
 // these comes to asks for them by themselves: how long it lies in the disc while the shutter is open, and what stands before them on its line there.
 // Small is what is so beside its disc: something as wide as that is met by enough of the places, and has parts that hide one another.
-static const float kBrighter = 2.5, kMoreThan = 4.0, kLeastLamp = 0.5;  // times the mean about it, and so much more for all of it; and at least so bright (1 is what most looks show as nearly white)
+static const float2 kBrighter = float2(4.0, 2.5), kMoreThan = float2(8.0, 4.0);  // times the mean about it, and so much more for all of it; and the same of what is hidden, of whose mean less is known
+static const float kLeastLamp = 0.5;  // and at least so bright (1 is what most looks show as nearly white)
 Lamp* lampAt(uint k) { return (Lamp*)(refs()->lamps + 1) + k; }
 LampSum* sumAt(uint k) { return (LampSum*)lampAt(lens()->room.x) + k; }
 uint2* lampsIn() { const uint2 n = tilesOfView(); return (uint2*)(refs()->shine + n.x * n.y); }  // of each tile of the view: its first lamp, and how many
@@ -562,6 +563,9 @@ uint* overLamps() { const uint2 n = tilesOfView(); return (uint*)(lampsIn() + n.
 uint* lampsOfTiles() { return (uint*)(refs()->lampTiles + 1); }
 uint* tilesWithLamps() { const uint2 n = tilesOfPicture(); return lampsOfTiles() + n.x * n.y; }
 uint2* lampEntries() { const uint2 n = tilesOfPicture(); return (uint2*)(lampsOfTiles() + 2u * n.x * n.y); }
+static const float kStreak = 6.0;
+uint sideOf(float disc) { return disc > 48.0 ? 16u : disc > 20.0 ? 8u : 4u; }  // how wide a cell is of whose light one lamp is made, px
+float wayOfLamp(Lamp x) { return length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]); }
 groupshared float4 sharedLamps[2][256];  // of the near part and of the far one: what is taken out, and its disc
 groupshared float sharedMean;
 groupshared float3 sharedRow[16];
@@ -640,8 +644,8 @@ float meanHidden(int2 tile, float disc) {
 float lampOf(float4 light, float share, float disc, float2 at, float wide, bool hidden) {
     const float y = dot(light.rgb, kLuminance) / max(share, 1e-3);
     if (share <= kNone || abs(disc) < kSoft || y <= kLeastLamp) return 0.0;
-    const float mean = max(hidden ? meanHidden(int2(at / float(kTile)), disc) : lerp(meanAbout(at, disc, wide), wide, saturate(y - 1.0)), 0.02), times = y / mean;  // of what is brighter than white each place shows
-    return max(1.0 - lerp(kBrighter, 1.0, saturate((times - kBrighter) / kMoreThan)) / times, 0.0) * smoothstep(kSoft, 4.0, abs(disc));
+    const float mean = max(hidden ? meanHidden(int2(at / float(kTile)), disc) : lerp(meanAbout(at, disc, wide), wide, saturate(y - 1.0)), 0.02), times = y / mean, least = hidden ? kBrighter.y : kBrighter.x, more = hidden ? kMoreThan.y : kMoreThan.x;  // of what is brighter than white each place shows
+    return max(1.0 - lerp(least, 1.0, saturate((times - least) / more)) / times, 0.0) * smoothstep(kSoft, 4.0, abs(disc));
 }
 KERNEL
 [numthreads(16, 16, 1)]
@@ -678,7 +682,7 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
     GroupMemoryBarrierWithGroupSync();
     // The larger the disc, the more of what lies side by side is one lamp: its rim is as soft as the lamp is wide.
     uint2 wide = 4u;  // of the one part, and of the other
-    for (uint e = 0; e < 2u; ++e) { const float low = asfloat(sharedLow[e]); if (sharedLow[e] != ~0u && asfloat(sharedHigh[e]) < 1.25 * low) wide[e] = low > 48.0 ? 16u : low > 20.0 ? 8u : 4u; }
+    for (uint e = 0; e < 2u; ++e) { const float low = asfloat(sharedLow[e]); if (sharedLow[e] != ~0u && asfloat(sharedHigh[e]) < 1.25 * low) wide[e] = sideOf(low); }
     const uint part = k >> 4u;
     const uint2 cell = uint2(k & 3u, k >> 2u & 3u) * wide[part & 1u];
     bool has_ = false;
@@ -703,8 +707,9 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
             const float2 in_ = at - float2(group.xy * 16u);
             const float half_ = sqrt(1.5 * max(square / much - dot(in_, in_), 0.0) + 0.25);  // of a square as wide
             const float over_ = 1.0 / (kPi * disc * disc);
-            // What a pixel gets of it alone is seen beside what is there.
-            if (much * over_ > 0.01 * (mean + 0.05)) {
+            // What a pixel gets of it alone is seen beside what is there. Of a cell that is small because the tile holds other discs too it is asked by as much less.
+            const float part_ = min(float(side) / float(sideOf(abs(disc))), 1.0);
+            if (much * over_ > 0.01 * (mean + 0.05) * part_ * part_) {
                 const uint2 sets = r->sets[from];
                 const uint set = part == 0u ? sets.x : sets.y;
                 const float deep = deepOf(disc);
@@ -723,8 +728,10 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
                 }
                 const float2 margin = float(lens()->margin), first_ = clamp((low - x.reach - margin) / 16.0, 0.0, float2(tilesOfPicture())), last_ = clamp((high + x.reach - margin) / 16.0, -1.0, float2(tilesOfPicture()) - 1.0);
                 const int2 span = max(int2(floor(last_)) - int2(floor(first_)) + 1, 0);
-                InterlockedOr(sharedKept, 1u << k);
-                if (all(span > 0)) { InterlockedAdd(sharedMany, 1u, slot); has_ = true; its = x; }  // else its disc doesn't come to the picture, and no place has to look for it
+                // What goes over many of its discs is a streak, which so few moments don't make: that is the places' still.
+                const bool streak = wayOfLamp(x) > kStreak * max(abs(disc), 1.0);
+                if (!streak) InterlockedOr(sharedKept, 1u << k);
+                if (!streak && all(span > 0)) { InterlockedAdd(sharedMany, 1u, slot); has_ = true; its = x; }  // else its disc doesn't come to the picture, and no place has to look for it
             }
         }
     }
@@ -748,6 +755,7 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
 }
 // Nearer than this, px of disc, stands what may hide some of it: not what it lies on.
 float untilOf(Lamp x) { return x.disc[1] + max(0.5 + 0.06 * abs(x.disc[1]), x.before + 0.4); }
+float bowOf(Lamp x) { return 0.125 * length(x.at[0] - 2.0 * x.at[1] + x.at[2]); }  // how far its way lies beside the two straight ones between its three places
 float2 onSegment(float2 a, float2 b, float2 p) { const float2 d = b - a; return a + d * saturate(dot(p - a, d) / max(dot(d, d), 1e-6)); }
 // The lines from a square of the view to a lamp of the disc `c`, px: the square's middle and half of it, and the same of where the lamp is.
 struct ToLamp {
@@ -827,7 +835,7 @@ float lightOfLamp(Lamp x) { return dot(x.light, kLuminance); }
 // Whether two are of one lamp, or lie so near each other that their discs are one with a rim as soft as both are wide.
 bool beside(Lamp a, Lamp b) {
     const float disc = abs(a.disc[1]);
-    if (abs(a.disc[1] - b.disc[1]) > 0.04 * disc + 0.3 || distance(a.at[1], b.at[1]) > min(a.half_ + b.half_ + 3.0, clamp(0.25 * disc, 4.0, 12.0))) return false;
+    if (abs(a.disc[1] - b.disc[1]) > 0.04 * disc + 0.3 || distance(a.at[1], b.at[1]) > min(a.half_ + b.half_ + 3.0, min(0.25 * disc, 12.0))) return false;
     return distance(a.at[0] - a.at[1], b.at[0] - b.at[1]) < 1.5 && distance(a.at[2] - a.at[1], b.at[2] - b.at[1]) < 1.5;
 }
 bool stronger(Lamp a, Lamp b) {
@@ -902,16 +910,16 @@ void csLampTiles(uint3 i : SV_DispatchThreadID) {
         [ForceUnroll] for (uint e = 0; e < 3u; ++e) { x.at[e] += aside; x.reach = max(x.reach, abs(x.disc[e]) + x.half_ + 0.5); }
         *lampAt(i.x) = x;
     }
-    const float margin = float(lens()->margin);
+    const float margin = float(lens()->margin), bow = bowOf(x);
     const int2 tiles_ = int2(tilesOfPicture());
-    const int2 low = clamp(int2(floor((min(min(x.at[0], x.at[1]), x.at[2]) - x.reach - margin) / 16.0)), int2(0), tiles_);
-    const int2 high = clamp(int2(floor((max(max(x.at[0], x.at[1]), x.at[2]) + x.reach - margin) / 16.0)), int2(-1), tiles_ - 1);
+    const int2 low = clamp(int2(floor((min(min(x.at[0], x.at[1]), x.at[2]) - x.reach - bow - margin) / 16.0)), int2(0), tiles_);
+    const int2 high = clamp(int2(floor((max(max(x.at[0], x.at[1]), x.at[2]) + x.reach + bow - margin) / 16.0)), int2(-1), tiles_ - 1);
     uint* heads = lampsOfTiles();
     uint2* nodes = lampEntries();
     [loop] for (int y = low.y; y <= high.y; ++y) [loop] for (int c = low.x; c <= high.x; ++c) {
         const float2 middle = (float2(c, y) + 0.5) * 16.0 + margin;
         const float2 a = abs(onSegment(x.at[0], x.at[1], middle) - middle), b = abs(onSegment(x.at[1], x.at[2], middle) - middle);
-        if (min(length(max(a - 8.0, 0.0)), length(max(b - 8.0, 0.0))) > x.reach) continue;
+        if (min(length(max(a - 8.0, 0.0)), length(max(b - 8.0, 0.0))) > x.reach + bow) continue;
         const uint tile = uint(y * tiles_.x + c);
         uint node, before;
         InterlockedAdd(to_->used, 1u, node);
@@ -2506,11 +2514,10 @@ float farthestOf(Come* come, uint poses, float until) {
     for (uint j = 0; j < poses; ++j) if (come->its[j].first > until) most = min(most, come->its[j].last);
     return max(most - 1.0, until);
 }
-float wayOfLamp(Lamp x) { return length(x.at[0] - x.at[1]) + length(x.at[2] - x.at[1]); }
 uint momentsOf(float before, float way) { return before < 1.0 ? 1u : clamp(uint(ceil(max(before, way) / 3.0)), 1u, kMoments); }
 void lampAtMoment(Lamp x, float t, out float2 at, out float c) {
     const float on = 2.0 * t;
-    at = on < 1.0 ? lerp(x.at[0], x.at[1], on) : lerp(x.at[1], x.at[2], on - 1.0);
+    at = x.at[1] + onWay(x.at[0] - x.at[1], x.at[2] - x.at[1], on - 1.0);
     c = on < 1.0 ? lerp(x.disc[0], x.disc[1], on) : lerp(x.disc[1], x.disc[2], on - 1.0);
 }
 // Whether a lamp is open to a square of the view at the k-th moment, or, `hides`, hidden from all of it.
