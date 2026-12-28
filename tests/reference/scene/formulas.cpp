@@ -322,7 +322,7 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
 double curve_slope(std::array<double, 2> before, std::array<double, 2> after) {
   const bool left = std::isfinite(before[0]), right = std::isfinite(after[0]);
   if (!left && !right) return 0;
-  const auto bound = [](const std::array<double, 2>& own, double other) { return own[1] * other < 0 && std::isfinite(own[1]) ? std::max(std::fabs(own[0]), std::fabs(own[1])) : std::fabs(own[0]); };
+  const auto bound = [](const std::array<double, 2>& own, double other) { return (own[1] < 0 && other > 0 && std::isfinite(own[1])) || (own[1] > 0 && other < 0 && std::isfinite(own[1])) ? std::max(std::fabs(own[0]), std::fabs(own[1])) : std::fabs(own[0]); };
   if (!left) return after[0];  // the bound of its own side never holds it
   if (!right) return before[0];
   const double most = 3 * std::min(bound(before, after[0]), bound(after, before[0]));
