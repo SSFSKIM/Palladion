@@ -125,6 +125,7 @@ LoopGpu& loop_gpu() {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
+  g.frames_limit = g.device->frameBudget().limit();
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
@@ -156,17 +157,18 @@ std::string overlay_of(const W::RenderSettings* s) {
 }
 
 // How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame on
-// Vulkan. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
+// Vulkan, and on a Mac as the mean of eight pictures. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
 // kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
 // one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
   if (all_light(s)) return {};  // every sample has a moment of its own
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
-  if (s && s->shutter_angle()) return {.two_views = true};
-  const bool film = what == LoopRequest::For::Video && finished(s);
-  return {.two_views = film, .only_3d = film};
+  if ((s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
+  const bool views = device.deviceClass() == gpu::DeviceClass::VulkanCore;
+  if (s && s->shutter_angle()) return {.two_views = views};
+  const bool film = what == LoopRequest::For::Video && blurred_unasked(s);
+  return {.two_views = film && views, .only_3d = film};
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
@@ -183,7 +185,7 @@ bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 // `world`: which layers in the world its nodes draw. `all_light`: with those of all the light, and none of the other two.
 // `layers`: with those of the kept pictures of what stands still (keeps_layers).
-// `quick`: without those of what polished surfaces mirror (quick_light). Every drawing of a request has the same one.
+// `quick`: without those of what polished surfaces mirror, and with fewer looks a pixel at planes that meet (quick_light). Every drawing of a request has the same one.
 Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool two_views, World world, bool all_light, bool quick) {
   if (all_light && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays; this Mac draws the picture without --light all");
@@ -202,7 +204,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool tw
     d.two_views = two_views;
     d.registry = all_light ? source::add_all_light(*base->registry)
                  : steps ? source::add_two_views(*steps->registry)
-                 : world == World::Planes ? source::add_planes(*base->registry)
+                 : world == World::Planes ? source::add_planes(*base->registry, quick)
                  : world == World::Upright ? source::add_world(*base->registry)
                  : two_views ? source::add_two_views(*base->registry)
                  : source::add_kept_layers(*base->registry);
@@ -447,8 +449,11 @@ void Running::refuse_failure(loop::JobId id) const {
   // Another renderer would find no more room.
   if (const std::string words = crowded_.gave_up(); failure == loop::Failure::OthersHold && !words.empty())
     throw JobError("gave up waiting for memory: " + words + ". Ask again once they have ended.");
-  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id))
-    throw LoopRefusal(engine.failureText(id));
+  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id)) {
+    LoopRefusal said(engine.failureText(id));
+    engine.read([&](const loop::Core& c) { said.needs = c.failureNeeds(id); });
+    throw said;
+  }
   throw JobError(engine.failureText(id));
 }
 
@@ -480,7 +485,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   if (const std::uint32_t steps = settings ? settings->shutter_steps() : 0; what == For::Video && steps)
     in_steps->plainly({"`--shutter-steps " + std::to_string(steps) + "` asks for them",
                        g.device->deviceClass() == gpu::DeviceClass::VulkanCore ? "Without a number of steps the engine blurs from two pictures wherever it can." : "", {}});
-  else if (what == For::Video && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
+  else if (what == For::Video && g.device->deviceClass() != gpu::DeviceClass::VulkanCore && !blurred_unasked(settings))  // of that the job says so before it begins
     in_steps->plainly({"a Mac has no quicker way yet", "`--shutter-steps 1` makes a sharp video to look at meanwhile.", {}});
   lap("preset");
 }
@@ -592,10 +597,40 @@ SavedShaders& saved_shaders() {
   return all;
 }
 
+namespace {
+// Lowers what the frames may take while a request draws layers in a world. The copies its lens makes lie in blocks of memory
+// (cpp/gpu/vulkan/device_vk.cpp, TexBlock) that no budget counts whole: idle beside them were up to .9 GB in the films looked
+// at, more above 1080p than up to it. These are the most seen and a margin, not a bound, for there is none; where the limit is
+// small few frames are under way, and a quarter of it is the most that goes. A pool for
+// products' memory in the GPU layer's core, charged by what it holds, takes this and the blocks out. From before the request's
+// first frame to its end, so that no frame of a film has less than the one before it, but for a request beside it that
+// lowers it by more.
+std::shared_ptr<void> lower_frames(LoopGpu& g, std::uint32_t width, std::uint32_t height) {
+  if (g.device->facts().backend != gpu::Backend::Vulkan) return {};
+  const std::uint64_t by = std::uint64_t(width) * height <= 1920 * 1080 ? 1000ull << 20 : 1500ull << 20;
+  const auto set = [&g] {
+    const std::uint64_t less = g.lowered.empty() ? 0 : *g.lowered.rbegin();
+    g.device->frameBudget().setLimit(g.frames_limit - std::min(less, g.frames_limit / 4));
+  };
+  {  // not held below: where that fails, it runs what undoes this
+    const std::lock_guard l(g.m);
+    g.lowered.insert(by);
+    set();
+  }
+  return std::shared_ptr<void>(&g, [by, set](void* p) {
+    LoopGpu& of = *static_cast<LoopGpu*>(p);
+    const std::lock_guard l2(of.m);
+    of.lowered.erase(of.lowered.find(by));
+    set();
+  });
+}
+}  // namespace
+
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
   const World world = !brought.world || blur.kept == source::Kept::None || light ? World::None : brought.planes ? World::Planes : World::Upright;
   const bool own = world != World::None;
+  if (own && !lowered_) lowered_ = lower_frames(g, preset->table.settings->output_width, preset->table.settings->output_height);
   out.pipelines = pipelines(world);
   lap("pipelines");
   const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
@@ -728,7 +763,24 @@ std::uint32_t LoopRequest::begun() const {
   // frame pool: from there on the driver makes and frees chunks for each. It goes once the frames of a queue use one
   // scratch in turn (N4's plan, "Open rows").
   constexpr std::uint32_t kBlurred = 4;
-  return how.two_views && (!how.only_3d || draws_3d_) ? kBlurred : 0;
+  return (how.two_views || how.only_3d) && (!how.only_3d || draws_3d_) ? kBlurred : 0;
+}
+
+std::uint32_t LoopRequest::steps() const { return how.two_views ? 1 : std::max(1u, preset->table.settings->shutter_steps); }
+
+std::string LoopRequest::less(std::uint64_t needs) const {
+  const double most = double(g.device->frameBudget().limit()), all = double(needs);
+  // By pixels: a Mac's frames of eight steps need .8 GB at 1080p and 4.9 at 4K. Fewer steps save little, since one is drawn after another.
+  const std::uint32_t w = preset->table.settings->output_width, h = preset->table.settings->output_height;
+  std::string out;
+  for (const std::uint32_t side : {1440u, 1080u, 720u, 540u, 360u}) {
+    const double by = double(side) / std::min(w, h);
+    if (by >= 1 || all * by * by > .95 * most) continue;
+    const auto even = [&](std::uint32_t n) { return std::to_string(2 * std::uint32_t(std::lround(n * by / 2))); };
+    out = "--size " + even(w) + "x" + even(h) + " should have room for it";
+    break;
+  }
+  return out;
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
@@ -759,6 +811,11 @@ std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::
 }
 
 ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
+  // The registry that names a request's epoch holds no world, and without rays nothing that quick light leaves out of it.
+  if (quick) {
+    const std::string text = name.hex() + " quick light";
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+  }
   if (!light) return name;
   const std::string text = name.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(light.codes)) + " or by samples " + std::to_string(light.samples);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
