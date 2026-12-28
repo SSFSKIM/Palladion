@@ -246,6 +246,9 @@ struct EngineOptions {
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
   // Tests only: true gives the first try of that position no room in any pool whose size is learned, so it overflows.
   std::function<bool(std::uint32_t pos)> startSmall;
+  // Tests only: told on the completion thread that what a unit of that position made is about to be thrown away. Nobody
+  // knows it before this returns.
+  std::function<void(std::uint32_t pos)> onReject;
   // Tests only: true refuses that unit's preparation before it asks its frame for anything.
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
@@ -314,6 +317,8 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // Where a frame of the job waits for memory that other programs hold (Config::othersForNs).
+  std::optional<Core::OthersWait> othersWait(JobId job) const;
   // How much of what a description makes for later (graph::Form::for_later) is there to go on from, `now`: how many products were
   // made, each from the one before, up to the last one that is stored and trusted; 0: none is. A store lets the older ones of a chain
   // go first, so a description that ends before those that are left finds none. `ever`: how far the chain was asked for so far, by any
@@ -604,6 +609,7 @@ class Engine {
   // last one, one of them takes no master's task but a submit. A pool of one keeps none back.
   std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
   std::uint32_t edits_ = 0;     // live edit jobs
+  std::uint64_t dueNs_ = 0;  // Core::dueNs after the last step; the scheduler's own
   std::chrono::steady_clock::time_point keptUntil_{};
   bool keptForEdits() const;
   bool masterMayRun() const;

@@ -18,6 +18,7 @@
 #include "loop_seam.h"
 #include "saved_shaders.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/gpu/export.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
@@ -426,6 +427,15 @@ void Running::wait() {
 }
 
 void Running::look() {
+  std::optional<Crowded::Wait> wait;
+  for (const loop::JobId id : jobs_)
+    if (const auto w = wait ? std::nullopt : engine.othersWait(id)) {
+      wait = {w->refused, w->room.others, w->room.card,
+              std::chrono::duration_cast<std::chrono::seconds>(std::chrono::nanoseconds(loop::Config{}.othersForNs))};
+    }
+  const auto who = [&] { return holders(gpu::exportFacts(*by_.g.device).deviceUuid); };
+  if (const auto what = crowded_.look(wait, who, std::chrono::steady_clock::now())) by_.note(*what);
+  if (wait) return;  // the other's words say less of the same
   const gpu::Budget& frames = by_.g.device->frameBudget();
   if (const auto what = squeeze_.look(frames.limit(), frames.bound(), frames.used(), std::chrono::steady_clock::now())) by_.note(*what);
 }
@@ -439,6 +449,9 @@ void Running::refuse_failure(loop::JobId id) const {
   if (!id) id = jobs_.back();
   const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
+  // Another renderer would find no more room.
+  if (const std::string words = crowded_.gave_up(); failure == loop::Failure::OthersHold && !words.empty())
+    throw JobError("gave up waiting for memory: " + words + ". Ask again once they have ended.");
   if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id)) {
     LoopRefusal said(engine.failureText(id));
     engine.read([&](const loop::Core& c) { said.needs = c.failureNeeds(id); });
@@ -600,7 +613,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("formulas");
@@ -624,7 +637,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the package's own %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("shaders");
@@ -641,7 +654,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the tables' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("tables");
