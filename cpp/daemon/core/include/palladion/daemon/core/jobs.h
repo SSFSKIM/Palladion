@@ -58,8 +58,8 @@ struct Roots {
 class Session;
 
 // Who waits for a job's worker while the job runs: a job that does not give way or a client in the middle of an
-// edit, or only jobs that do give way.
-enum class Waiting { Nobody, PatientJob, Edit };
+// edit, or only jobs that do give way. Gone: the job's own client hung up, so nobody waits for the job itself.
+enum class Waiting { Nobody, PatientJob, Edit, Gone };
 
 struct JobRequest {
   std::string_view job;

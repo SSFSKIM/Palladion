@@ -21,6 +21,8 @@ adapter only talks to its provider and says what a reply means:
   ``Found`` (job ids), ``NotCreated`` (proof), or ``None`` (nothing known). An
   adapter whose provider has no such path returns ``None`` (class ``"none"``).
 - ``reserve_estimate(call) -> Cost``: what to reserve, at the catalogue rate.
+- ``lacks(model) -> str | None``, which an adapter needn't have: why this model can't be had there now, in the words of
+  whoever has to change that. Asked when a call is about to be made, before anything is reserved.
 - ``capabilities() -> {(provider, model): ModelSpec}``: what each model accepts
   (registered into ``formats``' table for validation) and how it behaves.
 """
@@ -41,6 +43,7 @@ RECOVERY_NONE = "none"
 class Cost:
     amount: str  # a decimal string
     unit: str
+    listed: bool = False  # by the provider's list: the finished call never said what it took, and what it gave isn't kept back for that
 
     def as_json(self) -> dict:
         return {"amount": self.amount, "unit": self.unit}
@@ -56,6 +59,8 @@ class ModelSpec:
     # concurrency slot this long after it was sent, and a run waits this long on a job.
     max_processing_s: int | None = None
     poll_interval_s: float | None = None  # how often a running job is polled (the provider's pace)
+    # Whether a call waits until the job's id of the one before it is written down: where a lost job can be told from others only by when it began.
+    one_by_one: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,6 +109,7 @@ class Call:
     spec: Mapping[str, Any]
     rendition: Mapping[str, Any]
     inputs: tuple[Input, ...] = ()
+    signs: tuple[dict, ...] = ()  # local provenance; not part of what a service is sent
 
     @property
     def provider(self) -> str:
@@ -117,14 +123,14 @@ class Call:
         return {
             "client_request_id": self.client_request_id, "kind": self.kind, "tier": self.tier,
             "spec": dict(self.spec), "rendition": dict(self.rendition),
-            "inputs": [i.as_json() for i in self.inputs],
+            "inputs": [i.as_json() for i in self.inputs], **({"signs": list(self.signs)} if self.signs else {}),
         }
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "Call":
         return cls(
             d["client_request_id"], d["kind"], d["tier"], d["spec"], d["rendition"],
-            tuple(Input.from_json(i) for i in d["inputs"]),
+            tuple(Input.from_json(i) for i in d["inputs"]), tuple(d.get("signs", ())),
         )
 
 
@@ -220,6 +226,9 @@ class Unusable(Exception):
 
 
 UNUSABLE = "unusable"  # provider_ids marker of an attempt whose delivery was ruled unusable
+CONTESTED = "contested"  # provider_ids marker, on an unknown outcome: its own job, by its reply or by what the provider keeps, which another attempt holds
+COST = "cost"  # provider_ids marker of an attempt whose cost is ``LISTED``; it goes into the lock entry and the receipt with them
+LISTED = "the listed price, not measured"
 
 
 class OutcomeUnknown(Exception):
@@ -227,6 +236,9 @@ class OutcomeUnknown(Exception):
 
 
 class Adapter(Protocol):
+    """An adapter may have two more for a call that ``recover`` can't find: ``lost(view) -> str``, what a person does about it; and ``named(job, view) -> ids``,
+    those of a job that a person found at the provider (``ValueError`` where it knows none, or knows it for another call's)."""
+
     provider: str
     account: str  # the ledger's spend account: the configured label, else a key fingerprint
     account_label: str | None  # the configured "<provider>:<label>", the only form a lock entry carries
