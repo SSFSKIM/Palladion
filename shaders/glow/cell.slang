@@ -28,6 +28,9 @@ float3 facing(Piece p) { return cross(corner(p, 1) - corner(p, 0), corner(p, 2) 
 uint halves(float a, float b) { return f2h(a) | f2h(b) << 16; }
 float2 wholes(uint x) { return unpackHalf2(x); }
 
+// What stands nearer to a cell than so many of its sides, of its own body, is in what the cell sends by direction; what stands further off is found by the
+// rays that ask for the cell, and throws a shadow as sharp as it is. (Of other bodies, half a side.)
+static const float kClose = 4;
 static const uint kWays = 8, kDirections = 64;
 float2 octaOf(float3 d) { d /= abs(d.x) + abs(d.y) + abs(d.z); if (d.z < 0) d.xy = (1 - abs(d.yx)) * select(d.xy < 0, float2(-1), float2(1)); return d.xy * .5 + .5; }
 float3 octa(float2 u) { u = 2 * u - 1; float3 o = float3(u, 1 - abs(u.x) - abs(u.y)); if (o.z < 0) o.xy = (1 - abs(o.yx)) * select(o.xy < 0, float2(-1), float2(1)); return normalize(o); }

@@ -85,7 +85,6 @@ static const uint K = 0, S = 1, More = 2, Whole = 3, Way = 4, Asked = 5, Seen = 
 static const float kOpen = .15;       // a cell is taken whole where its size is under this part of how far off it is
 static const float kCorners = .35;    // over this, a leaf's pieces are summed up corner by corner
 static const float kAstride = 2.5;    // a cell that the place's horizon cuts counts as so much nearer
-static const float kClose = 4;        // sides of a cell: nearer than this rays look at the body itself, too
 static const float kFair = .05, kFairMost = 4, kFairLeast = 3;  // what gives little may be told more roughly
 static const float kSmooth = .12;     // a cell is far where a tile is under this part of the way to it
 static const float kReach = .2, kWidest = 24, kBend = .1, kSure = 1, kDense = 20, kLeast = 3, kAlike = .6;
@@ -613,8 +612,10 @@ float2 sent(Pick a, Spot s, out float far, out bool under, out float3 color) {
     const uint body = g.view->owners[2 * whose + 1];
     const float gl = dot(s.flat, d);
     const float3 e = gl > 0 ? d : normalize(d - s.flat * (gl - 1e-4));
-    // What stands against the body is in its maps, and so is what the body hides of itself; close by a ray looks for both.
-    float hit = meets(from, e, 255 & ~body, 0, far - (near > 0 ? .0002 * far : .5 * side));
+    // What stands against the body is in its maps, and so is what of the body itself stands near the cell; close by a ray looks for both.
+    const float apart = far - kClose * side;
+    float hit = near <= 0 && apart > 0 ? meets(from, e, 255, 0, apart) : 1e30;
+    if (hit > 1e29) hit = meets(from, e, 255 & ~body, near <= 0 ? max(apart, 0) : 0, far - (near > 0 ? .0002 * far : .5 * side));
     float open = hit < 1e29 ? 0 : 1;
     if (open > 0 && near > 0) {
         const float self = meets(from, e, body, 0, far * .9998 - s.off);

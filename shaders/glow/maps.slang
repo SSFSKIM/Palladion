@@ -107,7 +107,7 @@ void csMaps(uint3 group: SV_GroupID, uint d: SV_GroupIndex) {
             if (dot(up, to) < .02) to = mid;
             const float3 at = (corner(x, 0) + corner(x, 1) + corner(x, 2)) * (1.0 / 3.0), from = at + up * (lift + 4e-7 * max(max(abs(at.x), abs(at.y)), abs(at.z)));
             if (meets(from, to, 255 & ~body.mask, lift, body.side / 2) < 1e29) continue;
-            const float hit = meets(from, to, body.mask, lift, 1e6);
+            const float hit = meets(from, to, body.mask, lift, kClose * body.side);
             if (hit < 1e29) back += 1, far += hit, behind[behinds++] = packed(at, low, size);
             else open += 1, places += at - root, out_[outs++] = packed(at, low, size);
         }

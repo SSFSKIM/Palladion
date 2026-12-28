@@ -217,6 +217,8 @@ TEST(GlowMaps, WhatLiesAgainstItTakesLightAndWhatItHidesOfItselfIsToldApart) {
   EXPECT_LT(sends[0], .01f);
   EXPECT_GT(sends[3], .85f);
   EXPECT_NEAR(hidden / sends[3], .5f, .06f);
+  // Further off than four of its cells' sides the rays of the picture find it.
+  EXPECT_GT(up(glowing(both, std::vector{resting(.0625f, 7, {-1, -1, 0})}, {})).first[0], .9f);
 }
 
 TEST(GlowMaps, TheRunningSumsLeadToPlacesOnTheBody) {

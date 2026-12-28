@@ -272,7 +272,7 @@ Glowing glowing(std::span<const Triangle> triangles, std::span<const abi::Body> 
         if (dot(n, to) < .02f) to = mid;
         const V from = middle(p) + n * lift;
         if (world.meets(from, to, lift, near, [&](U t) { return (mask[t] & body.mask) == 0; }) < 1e29f) continue;
-        const float hit = world.meets(from, to, lift, 1e30f, [&](U t) { return (mask[t] & body.mask) != 0; });
+        const float hit = world.meets(from, to, lift, 4 * body.side, [&](U t) { return (mask[t] & body.mask) != 0; });
         if (hit < 1e29f) back += 1, far += hit, behind.push_back(from); else open += 1, out_there.push_back(from);
       }
       const auto& from = out_there.empty() ? behind : out_there;
