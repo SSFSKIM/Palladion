@@ -2,10 +2,11 @@
 Of a head that is drawn turned it is the edge on the far side, a cheek, a face from the side; on the near one its ear stands before the edge. Where such a
 head comes back round to us, that cheek comes in with the face.
 
-**An ear at the edge is beyond it.** The face goes on before it from the temple to the jaw, and as the head turns away to that side the ear goes in behind
-the cheek, as wide as it is, and no part of it is left on that. Where a head is drawn in one, ear and all, the ear is what stands out between two
-notches, one above it and one below. A painting folds there, face over ear (`Ear.behind`), in an outline that comes in to the face's own (`Ear.flat`); an ear
-that is a drawing by itself behind the head goes whole (`Ear.out`); what is one shape with the head and no painting can but get narrower.
+**An ear at the edge is beyond it.** The face goes on before it from the temple to the jaw, and as the head turns away to that side the ear goes in
+behind the cheek, as wide as it is, and no part of it is left on that. Where a head is drawn in one, ear and all, the ear is what stands out between
+two notches, one above it and one below, and so where it is laid over the head by itself, however far out. A painting folds there, face over ear
+(`Ear.behind`), in an outline that comes in to the face's own (`Ear.flat`); an ear that is a drawing by itself behind the head goes whole (`Ear.out`);
+what is one shape with the head and no painting can but get narrower.
 
 **Under its hair a head goes with that**, where no other view of it takes over (`Edge._under`): hair lies farther out than the edge it is drawn over."""
 
@@ -18,7 +19,7 @@ import numpy as np
 
 from .form import Form
 from .light import covered
-from .meets import SQUARES, Lies, Painted, Smooth, _colour, _squares
+from .meets import SQUARES, Lies, Painted, Smooth, _colour, _squares, looks
 from .skin import _step
 
 #: How high ears are, in halves of the head's height from its middle, and how deep a notch is at the least that one has above and below, in halves of its width.
@@ -29,6 +30,8 @@ EARS, NOTCH = (-.72, .5), .012
 ROUNDS = .45
 #: So many squares within the edge it has none, so that the line along the edge stays as smooth as it is drawn.
 STILL_AT = 2
+#: What lies no farther over a head than this is on its skin, and all else is hair.
+NEAR = 1.1
 #: A view as near as this to straight on, from before or behind, has both ears at its edge.
 STRAIGHT = .4
 #: How far to either side a chin goes over into the jaw, in halves of the head's width, and how high it is, in halves of the head's height below its middle.
@@ -38,6 +41,8 @@ UNDER, LOCK = .15, .12
 #: The same outside of the hair, of a face from the side; how high over the middle a head is skull, and no cheek, in halves of its height; and how far
 #: round it still stays under the hair, in radians.
 FORE, SKULL, GOES = .4, .3, .42
+#: How large an ear is at the most, in halves of the head's width and height, and how far from the skin's its colour, of what lies as far out as hair.
+LARGE, FAIR = (.8, 1.0), .1
 #: Within how much of an ear's width it all goes behind the cheek: the fold.
 STEP = .12
 
@@ -86,16 +91,13 @@ class Edge:
     """Of all that is drawn on a head itself: `deep(points)`, how much of the depth of its form a place has, 0 at its edge and beyond, and how
     much more as the head comes round to us, and how far it is from the edge; and its `ears`, by side."""
 
-    def __init__(self, them: Sequence[tuple], form: Form, over: Sequence[tuple] = ()):
+    def __init__(self, them: Sequence[tuple], form: Form, over: Sequence[tuple] = (), beside: Sequence[tuple] = ()):
         """`them`: each a path, its outline in the view's coordinates, and the map of its own into those. `over`: of the hair before the head,
-        how far over it that is drawn, and the same."""
+        how far over it that is drawn, and the same. `beside`: of what else is laid over it, the same again, where it may be an ear."""
         from scipy import ndimage
 
-        low, cell, size = _squares(np.concatenate([shape.points for _, shape, *_ in them]), 2 * SQUARES)
-        y, x = np.mgrid[:size[1], :size[0]] + .5
-        at = np.stack([low[0] + x * cell, low[1] + y * cell], -1).reshape(-1, 2)
+        low, cell, size, at, on = _on_squares(them)
         there = seen = hair = np.zeros((size[1], size[0]))
-        on = lambda it: it.on(STILL, lambda: (at, np.ones(len(at), bool)), low, cell, size)[..., 3]  # noqa: E731
         for _, h, shape, M, t in over:
             hair = np.maximum(hair, on(Painted(h, shape, (M, t))))
         for h, shape, M, t in them:
@@ -107,11 +109,18 @@ class Edge:
         inside, seen = (ndimage.binary_fill_holes(v > .5) for v in (there, seen))
         self.ears: dict[int, Ear] = {}
         turned = math.sin(form.view[0])
+        by_itself = None
         for side in (-1, 1) if abs(turned) < math.sin(STRAIGHT) else ():
             if (ear := _ear(seen, side, form, low, cell)) is not None:
                 self.ears[side] = ear
                 past = ear.past(at).reshape(inside.shape)
                 inside, seen, there = inside & (past <= 0), seen & (past <= 0), np.minimum(there, np.clip(.5 - past / cell, 0, 1))
+            elif beside:  # the edge of the head goes on under one that is laid over it
+                if by_itself is None:
+                    low_, cell_, _, _, on_ = _on_squares(whole := [*them, *beside])
+                    by_itself = ndimage.binary_fill_holes(np.max([on_(Painted(h, shape, (M, t))) for h, shape, M, t in whole], axis=0) > .5), low_, cell_
+                if (ear := _ear(by_itself[0], side, form, *by_itself[1:])) is not None:
+                    self.ears[side] = ear
         a = float(form.radii[0])
         # Round it a cell of nothing, or what touches the picture's border would have no edge there. How far a place is from the edge is told by how much of the nearest
         # square outside is covered: in whole squares it goes up and down along the edge, and an outline that bends by that is cut into hundreds of pieces.
@@ -176,6 +185,26 @@ class Edge:
 
     def __deepcopy__(self, memo) -> "Edge":
         return self  # it never changes
+
+
+def may_be_ears(them: Sequence[tuple], skin, form: Form) -> list[tuple]:
+    """Which of the drawings that are laid over a head may be its ears: `them`, how far over it, the path, its outline and the map of that. What lies on the skin is no
+    larger than one, what lies as far out as hair has the colour of the skin besides, the path `skin`."""
+    small = [a for a in them if (np.ptp(a[2].points, axis=0) < np.multiply(LARGE, form.radii[:2])).all()]
+    return [a[1:] for a in small if a[0] <= NEAR or fair(a[1], skin)]
+
+
+def fair(h, skin) -> bool:
+    """Whether a path has the colour of the skin."""
+    return bool(np.abs(np.subtract(looks(h), looks(skin))).max() < FAIR)
+
+
+def _on_squares(them: Sequence[tuple]) -> tuple:
+    """The squares that paths lie on, from where on, how large, how many aside and up, and their middles, and by which one finds how much of each something `Painted` covers."""
+    low, cell, size = _squares(np.concatenate([shape.points for _, shape, *_ in them]), 2 * SQUARES)
+    y, x = np.mgrid[:size[1], :size[0]] + .5
+    at = np.stack([low[0] + x * cell, low[1] + y * cell], -1).reshape(-1, 2)
+    return low, cell, size, at, lambda it: it.on(STILL, lambda: (at, np.ones(len(at), bool)), low, cell, size)[..., 3]
 
 
 #: What lies as it is drawn.

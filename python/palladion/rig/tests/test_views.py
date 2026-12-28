@@ -163,6 +163,33 @@ def test_an_open_mouth_hangs_straight_down_in_three_quarters(by) -> None:
     assert .3 < np.interp(p[p[:, 1].argmin(), 0], (lips.min(), lips.max()), (0, 1)) < .75
 
 
+@pytest.mark.parametrize("locks", [False, True], ids=["bald", "with hair"])
+@pytest.mark.parametrize("over", [1, 1.05, 1.2])
+def test_a_far_ear_goes_in_behind_the_cheek_however_far_out_it_is_laid(over, locks) -> None:
+    """Drawn over the head it stood out where the next view has none, and as far out as hair it went back to a root of its own, across the face."""
+    ear = lambda x, w, **kw: P.Ellipse(width=2 * w, height=3 * w, **kw).move_to((x, 0, 0))  # noqa: E731
+    hair = [(1.05 * math.cos(a), k * math.sin(a), 0) for k, way in ((1.4, 1), (.9, -1)) for a in np.linspace(.2, PI - .2, 24)[::way]]
+    drawn = []
+    for yaw, at in ((0, (-1.02, 1.02)), (.8, (-.62,)), (1.57, (-.1,))):
+        f = view(yaw)
+        if locks:
+            f.add(P.Polygon(*hair, **COLOUR), over=1.2)
+        for x in at:
+            f.add(ear(x, .16, fill_color="#eab38a", fill_opacity=1, stroke_width=0), ear(x, .1, stroke_color="#3a1c10", stroke_width=2, fill_opacity=0), over=over)
+        drawn.append(f)
+    h = P.Head(*drawn)
+    met = min(m[0] for m in h._met if m[0] > 0)
+    h.set(turn=met - 1e-3)._settle()
+    front = h.views[0]
+    of = {id(a[0]): lies(a[0]) for them in front._as.art.values() for a in them}
+    skin = of[id(front._art[front._on_skin][0][0])]
+    small = [p for p in of.values() if np.ptp(p[:, 1]) < .6]
+    far = sorted(small, key=lambda p: -p[:, 0].mean())[:2]  # the ear and its ring
+    out = skin[skin[:, 0] > .3]
+    out = out[out[:, 1].argsort()]
+    assert len(small) == 4 and all(np.abs(p[:, 0] - np.interp(p[:, 1], out[:, 1], out[:, 0])).max() < .03 and np.abs(p[:, 1]).max() < .3 for p in far)
+
+
 # -- whatever it was in before ---------------------------------------------------------------------------------------------------------------------------------------------
 
 

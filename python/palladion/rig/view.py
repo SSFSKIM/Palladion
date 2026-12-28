@@ -28,7 +28,7 @@ from palladion.mobject.vmobject import VMobject
 from palladion.timeline.presence import _read_targets
 
 from .bend import Bendable, four_of, widths_cut
-from .edge import Edge
+from .edge import Edge, may_be_ears
 from .ending import CAME, ENDS, Ending, ended, ending
 from .face import LOWER, OPENING, OPENS, Run
 from .form import Form, Turn, _none
@@ -84,7 +84,8 @@ class Own:
                 drawings.setdefault(drawn.part, []).append((h, drawn, M, t))
         # All of a drawing counts or nothing, as all of it goes one way.
         if them := [a for of in drawings.values() if stand is None or not face._is_body(np.concatenate([drawn.points for _, drawn, *_ in of])) for a in of]:
-            self.edge = Edge(them, self.form, face._hair() if alone else ())
+            hair, skin_ = face._hair(), max(them, key=lambda a: float(np.prod(np.ptp(a[1].points, axis=0))))[0]
+            self.edge = Edge(them, self.form, hair if alone else (), may_be_ears(hair, skin_, self.form))
             self._sit(face._in_sight, edged := self.form.edged(self.edge.deep))
         else:
             edged = self.form.edged(lambda q: np.broadcast_to((1.0, 0.0), (len(q), 2)))

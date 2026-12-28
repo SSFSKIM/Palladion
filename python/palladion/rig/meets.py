@@ -173,6 +173,10 @@ class Toward:
         one bends there, the two are one however the head is held."""
         self.alike[nth] = same, (to - other.there(same)) @ np.linalg.inv(its.M).T
 
+    def comes(self, nth: int, points: np.ndarray, its: Lies, other: Lies, to: np.ndarray, between: Met, way: int) -> None:
+        """Has the `nth` path, which has these `points`, be at the places `to` of the head where the two change, whatever the other drawing has there."""
+        self.alike[nth] = _found(its, other, 2 * to - its.there(points))  # half of the way is gone then
+
     def at(self, points: np.ndarray, same: np.ndarray, left: np.ndarray) -> np.ndarray:
         """The weights of points of which it is known which places of the other are the `same`, and what is `left` between the two (`_found`)."""
         its = self.other.weights(same)
@@ -191,8 +195,8 @@ class Returning:
 
     ear = flat = None
 
-    def __init__(self, own: Lies, mine: Toward, its: Toward):
-        self.own, self.mine, self.its = own, mine, its
+    def __init__(self, own: Lies, mine: Toward, its: Toward, skins: Sequence[Lies]):
+        self.own, self.mine, self.its, self.skins = own, mine, its, tuple(skins)
         self.alone: dict[int, tuple] = {}  # of paths that are drawn by themselves, each about a root of its own (`put`)
         self.goes: set[int] = set()
         self.halfway = own.moved / 2, np.concatenate([np.eye(2) / 2, own.moved / 2, mine.halfway[1][2:], its.halfway[1][2:]])
@@ -219,6 +223,10 @@ class Returning:
             return rows(verbs, points, self)
         mine, its = self.alone[nth]
         return self._with(points, self.mine.at(points, *mine), self.its.at(points, *its))
+
+    def comes(self, nth: int, points: np.ndarray, its: Lies, other: Lies, to: np.ndarray, between: Met, way: int) -> None:
+        """As of `Toward`."""
+        self.alone[nth] = tuple(_found(its, skin, p) for skin, p in zip(self.skins, _on_both(between, way, to, None)))
 
     def put(self, nth: int, points: np.ndarray, skins: Sequence[Lies], between: Met, way: int, within: tuple[np.ndarray, float]) -> None:
         """Has the `nth` path of the hair be so much smaller where the two views change, about its root."""
@@ -297,7 +305,7 @@ def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, h
 def returning(own: Lies, skins: Sequence[Lies], between: Met, way: int, about: np.ndarray, within: tuple[np.ndarray, float] | None = None) -> Returning:
     """How hair goes back onto the head: `skins`, how that of its view lies and that of the other; the rest as of `toward`."""
     low, cell, size, p = _told(about)
-    return Returning(own, *(_led(own, skin, p, to, low, cell, size) for skin, to in zip(skins, _on_both(between, way, between.half(own.there(p), way), within))))
+    return Returning(own, *(_led(own, skin, p, to, low, cell, size) for skin, to in zip(skins, _on_both(between, way, between.half(own.there(p), way), within))), skins)
 
 
 def _on_both(between: Met, way: int, half: np.ndarray, within: tuple[np.ndarray, float] | None) -> tuple[np.ndarray, np.ndarray]:
