@@ -63,7 +63,7 @@ Made made(GraphBuilder& b, const scene::FrameDescription& d, const std::vector<I
       if (at == all.size()) all.push_back(Input::of(*casters[k][sheer]));
       which[sheer] |= U(at + 1) << 4 * k;
     }
-  return {{Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d.scene3).hash), Value::f32(d.around->reach), Value::u32(which[0]), Value::u32(which[1])},
+  return {{Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d.scene3).hash), Value::f32(d.around->sky ? d.around->reach : -d.around->reach), Value::u32(which[0]), Value::u32(which[1])},
           {formulas, {Input::of(surfaces)}, {}, {}, scene ? std::vector{Input::of(*scene)} : std::vector<Input>{}, scenes[0], scenes[1], materials, rays::met::add_looks(b, *d.scene3)}};
 }
 
@@ -119,7 +119,7 @@ void put(const CpuContext& c, MirrorFrame f, std::byte* to, bool whole) {
   f.mask = moments_of(step, U(scene::scene3_steps(d)), whole || n.params[kWhole].u != 0);
   const U steps = U(scene::scene3_steps(d));
   f.alone = 1u << std::min((2 * step + 1) * rays::kMoments / (2 * steps), rays::kMoments - 1);
-  f.reach = n.params[kReach].f[0];
+  f.reach = std::abs(n.params[kReach].f[0]);
   f.lit = sizeof f / 4, f.lamps = view.view3d.lights, f.glints = U((sizeof f + view3d::lit_step::glints_at(view)) / 4), f.lights = view3d::lit_step::reach_at(view) ? U((sizeof f + view3d::lit_step::reach_at(view)) / 4) : 0;
   if (at.sets) {
     f.sets = U(at.sets / 4);

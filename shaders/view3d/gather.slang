@@ -77,7 +77,7 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
         if (h.far < 1e6) sent += leaving(h, from, to, lobed ? v.s.width : 1.0, least, moment, u);
         // What a way that got out stands for: the more of them there are the less of the sky each.
         const float part = sqrt(by / (3.14159265 * float(total)));
-        const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * h.through;
+        const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * skyThrough(h);
         o.matte += light * (cosine * by), o.ways += cosine * by, o.close += cosine * by / clamp(h.far, 1e-4, 1e9);
         const uint k = arrivedCell(mul(v.axes, to));
         o.way[k] += light * by, o.all[k] += by;

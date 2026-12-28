@@ -15,6 +15,9 @@
 static const float kShutFill = .5;
 float leastFor(uint rays) { return .4 * sqrt(min(sqrt(1024.0 / float(max(rays, 1u))), 1.0)); }  // from a thousand on less and less
 
+// How much of the sky comes along a way to what is matte: all of one that casts no shadow, whatever stands there.
+float skyThrough(Hit h) { return g.frame->open != 0u ? 1.0 : h.through; }
+
 // Of what lights a thing, one lamp drawn by how much it gives, and whether that arrives.
 float3 lampsLeaving(Met m, Lobe lobe, uint draw, float least, uint moment, inout Numbers u) {
     const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, draw) : uint2(~0u);
@@ -70,7 +73,7 @@ float3 leaving(Hit h, float3 from, float3 way, float width, float least, uint mo
         }
         next *= 1.0 - m.shut;
         from = m.from, way = to, h = hitOf(from, way, moment, glossy ? m.s.width : .3);
-        light += part * next * ((glossy ? skyAlong(seen, way, width, 1.0) : skyAlong(c, way)) * h.through + (measured ? seen.fill.rgb * (step == 0u ? (1.0 - kShutFill) * h.through : 0.0) : c.fill.rgb * h.fill));
+        light += part * next * ((glossy ? skyAlong(seen, way, width, 1.0) * h.through : skyAlong(c, way) * skyThrough(h)) + (measured ? seen.fill.rgb * (step == 0u ? (1.0 - kShutFill) * h.through : 0.0) : c.fill.rgb * h.fill));
         if (h.far >= 1e6) break;
         next *= h.before;
         const float stays = min(max(next.r, max(next.g, next.b)), 1.0);

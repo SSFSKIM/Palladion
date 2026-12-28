@@ -128,7 +128,7 @@ void put(const CpuContext& c, U rays) {
   id_step::upload(c);
   const Node& n = *c.nodes[0];
   sends::MirrorFrame f{};
-  f.first = rays, f.grid = gather_cell(c.height);
+  f.first = rays, f.grid = gather_cell(c.height), f.open = n.params[sends::kReach].f[0] < 0;
   if (by_pixel(n)) f.room = U(c.sizes.output_bytes[0][0] / view3d::kArrivedSeenBytes - A(c.width) * c.height);
   sends::put(c, f, c.stream[Values].data(), n.params[kWhole].u != 0);
 }
