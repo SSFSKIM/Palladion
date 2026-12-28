@@ -912,11 +912,6 @@
       "size": 755714
     },
     {
-      "name": "disc_method%pictures.png",
-      "blob": "sha256:dee79f32ba63ea808c0205a398b3126483b500c3b4bd0e8fefdcae6a335851ef",
-      "size": 8433591
-    },
-    {
       "name": "light_in_lumps%art%far0.png",
       "blob": "sha256:eb11a1bad2af621ad7b1f21c56ba017f7a7a2795466cd148c2226cb857d71317",
       "size": 1904836
@@ -1245,6 +1240,11 @@
       "name": "disc_method-stacks-integral.wav",
       "blob": "sha256:b48f4729d671de046676d273ffceadbe2e51bad6499de771d64506ed109a4280",
       "size": 715590
+    },
+    {
+      "name": "disc_method%pictures.png",
+      "blob": "sha256:955c03adefb3493c7ff8b99a18e2418aee8e0c70ea143e0a3db7a794dc55f37c",
+      "size": 8881157
     }
   ]
 }
