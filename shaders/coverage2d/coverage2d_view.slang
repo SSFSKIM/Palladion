@@ -24,11 +24,14 @@ float4 viewCubic(float f) {
 }
 float4 viewBetween(float4 v[4], float4 by) { return clamp(by.x * v[0] + by.y * v[1] + by.z * v[2] + by.w * v[3], min(v[1], v[2]), max(v[1], v[2])); }
 
-// `products`: before the first of them, the pictures' handles, the first one last.
+// `products`: before the first of them, the pictures' handles, the first one last. To one of them the way is back by a constant and
+// on by a number: back by a number itself, Metal's compiler read other memory in this kernel and every view was black.
+static const uint kBeforeViews = 1u << 20;
 uint4 viewAt(uint* table, uint64_t* products, Row row, float2 pixel) {
     uint4* place = (uint4*)(table + row.at());
     const uint4 turn = place[0], more = place[1], rest = place[2];
-    const Texture2D<float4> picture = *(DescriptorHandle<Texture2D<float4>>*)(uint64_t(products) - 8ul * uint64_t(rest[VIEW_INDEX - 8] + 1u));
+    uint64_t* handles = (uint64_t*)(uint64_t(products) - 8ul * uint64_t(kBeforeViews));
+    const Texture2D<float4> picture = *(DescriptorHandle<Texture2D<float4>>*)(handles + (kBeforeViews - 1u - rest[VIEW_INDEX - 8]));
     const float4 t = asfloat(turn);
     const float2 at = (t.xy * pixel.x + t.zw * pixel.y) + asfloat(more.xy);
     const int2 size = int2(more.zw);

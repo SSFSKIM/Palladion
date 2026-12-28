@@ -28,6 +28,25 @@ TEST(ExactClips, NumbersAreWhatTheTagsSay) {
   EXPECT_ANY_THROW(colours(even(8, 51, 128, 128), {.transfer = 17}));
 }
 
+TEST(ExactClips, RedGreenAndBlueAsTheyAre) {
+  // H.273's matrix of 0: green, blue and red in the three planes.
+  const ClipFrame f{.width = 1, .height = 1, .bits = 12, .half_across = false, .half_down = false, .y = {4095}, .cb = {819}, .cr = {0}, .alpha = {}};
+  const auto v = colours(f, {.matrix = 0, .full = true});
+  EXPECT_NEAR(v[0], 0, 1e-12); EXPECT_NEAR(v[1], 1, 1e-12); EXPECT_NEAR(v[2], 0.2, 1e-12);
+  EXPECT_NEAR(brightness(f, {.matrix = 0, .full = true})[0], 0.7152 + 0.0722 * 0.2, 1e-12);
+  const ClipFrame grey{.width = 1, .height = 1, .half_across = false, .half_down = false, .y = {51}, .cb = {}, .cr = {}, .alpha = {}};
+  for (const double x : colours(grey, {.matrix = 0, .full = true})) EXPECT_NEAR(x, 0.2, 1e-12);
+  EXPECT_THROW(colours(even(8, 51, 128, 128), {.matrix = 0}), Refused);
+}
+
+TEST(ExactClips, WhatIsMultipliedByItsAlphaIsDivided) {
+  const auto v = colours(even(8, 51, 128, 128), {.full = true}, {0.5, 1, 0, 0.1});
+  EXPECT_NEAR(v[0], 0.4, 1e-12); EXPECT_NEAR(v[3], 0.2, 1e-12); EXPECT_EQ(v[6], 0); EXPECT_EQ(v[9], 1);  // held to white
+  // A matte's brightness goes by its own range, whatever its curve and its colours are.
+  EXPECT_NEAR(brightness(even(10, 64 + 219, 700, 300), {.transfer = 16, .matrix = 9})[0], 0.25, 1e-12);
+  EXPECT_EQ(brightness(even(8, 8, 128, 128), {})[0], 0);
+}
+
 TEST(ExactClips, ChromaLiesWhereItsSamplesSit) {
   ClipFrame f{.width = 4, .height = 4, .y = std::vector<std::uint16_t>(16, 126), .cb = std::vector<std::uint16_t>(4, 128), .cr = {128, 156, 128, 156}};
   const auto red = [&](unsigned at, std::size_t x, std::size_t y) { return (colours(f, {.matrix = 1, .chroma_at = at})[(y * 4 + x) * 3] - 110 / 219.0) / (2 * 0.7874 * 28 / 224); };

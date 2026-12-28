@@ -181,14 +181,7 @@ void gasMeans(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     write(P.upOld, flowing(b.up, to), s);
 }
 
-/// P.c, bits: 1 a new brick's flow from the level above; 2 its stuff from there too; 4 the step has another length; 8 the way
-/// since the stuff was carried begins anew.
-[shader("compute")]
-[numthreads(8, 8, 8)]
-void gasBorn(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
-    const uint slot = min(G.list[P.start + gid.x], G.pool - 1);
-    const int3 x = int3(l);
-    const Brick b = G.bricks[slot];
+void born(uint slot, Brick b, int3 x) {
     if ((P.c & 2) != 0) {
         const float2 s = b.up == NONE ? float2(0) : coarserStuff(b, x, P.b);
         const uint k = 2 * at(slot, x);
@@ -205,4 +198,13 @@ void gasBorn(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
         write(P.flip, cell, m);
     }
     if ((P.c & 9) != 0) G.flow[3 * cell] = 0, G.flow[3 * cell + 1] = 0, G.flow[3 * cell + 2] = 0;
+}
+/// P.c, bits: 1 a new brick's flow from the level above; 2 its stuff from there too; 4 the step has another length; 8 the way
+/// since the stuff was carried begins anew. Two cells a thread: a Mac's cards take no 512 threads in a group.
+[shader("compute")]
+[numthreads(8, 8, 4)]
+void gasBorn(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
+    const uint slot = min(G.list[P.start + gid.x], G.pool - 1);
+    const Brick b = G.bricks[slot];
+    for (int half = 0; half < 8; half += 4) born(slot, b, int3(l) + int3(0, 0, half));
 }
