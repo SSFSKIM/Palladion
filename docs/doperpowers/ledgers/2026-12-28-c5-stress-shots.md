@@ -19,7 +19,7 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 
 | Fault or gap | Where it was seen | Owner | Stands |
 |---|---|---|---|
-| Blur of a covered arm ends in square steps of 16 pixels | hands, 4.08 s | incremental-animation | mended on `c12/sleeve-tiles` d567d94214, offered to the 55th after its tests |
+| A sleeve that comes out from cover has a wide smear, cut off in steps of 16 pixels | hands, 4.08 s | incremental-animation | open. The smear itself is false: of 64 moments drawn one by one the sleeve hardly leaves its shape. `c12/sleeve-tiles` takes only the steps away, so it isn't used; for a final film now `--shutter-steps 8`, at 3 to 8 times the time |
 | Pupils, the look that throws the head round, the way to the ear over the eye, elbows before the face | hands | PC-characters-3d | mended on `pc/lies-on` 431c02402b; the film on it is in the line |
 | Seams at the neck and wrists, ragged ends of sleeves and hair | hands, linen | people by words | a second make with one closed skin |
 | The camera's finish oversaturates warm skin by lamp light | hands | `C4` | a gentler grade in work; until then `finish` stays low in such shots |
@@ -40,5 +40,5 @@ A shot is built so that `--light all`, the engine's own path tracer, takes the s
 1. Judge the two films of the hands on 431c02402b against `pc/gives` in four points: both arms hang at 2.6 s of the scene of three; the dial is free from 0 to 2.3 s; the eyes let go as the hand sets out at 3.65 and the head is still by 4.05; the hand comes up outside the cheek. Write to PC-characters-3d.
 2. Judge the second of wind: flicker of far leaves and of the small sun spots on the path. Then the whole move of the camera, crowns that flutter, someone who walks towards us and brushes a fern, drops that fall from it.
 3. Put linen and night on their owners' next heads: same moments, same path-traced pictures.
-4. Build a tree of `p3/liquids` with `c12/sleeve-tiles` and `p3/wakes`, which merge without a conflict, and run the table.
+4. Build a tree of `p3/liquids` and run the table.
 5. Put the second make of the people, the lens and the new shelves into the hands, and draw it once more, for the last time.
