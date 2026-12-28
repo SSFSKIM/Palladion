@@ -267,12 +267,10 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
     walk.begin(ray.near * ray.unit);
     Along sofar = Along();
     float last = ray.near;
-    [loop] for (uint n = 0u; n < kPieces; ++n) {
-        Piece next = piece[0];
-        [ForceUnroll] for (uint k = 1u; k < kPieces; ++k)
-            if (k == n) next = piece[k];
-        if (!(next.to > last)) continue;
-        sofar = sofar.over(next.is), last = next.to;
+    // Unrolled, so that a piece is let go of as it is met: all of them beside all of the walk are more than a thread has registers for.
+    [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
+        if (!(piece[k].to > last)) continue;
+        sofar = sofar.over(piece[k].is), last = piece[k].to;
         if (last >= stop) sofar = whole;
         walk.met(last * ray.unit, grownOf(sofar));
     }
