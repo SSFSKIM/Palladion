@@ -596,7 +596,19 @@ The trial after it takes 4 to 6 ms, 21 for the march (before: 9 to 27). An Intel
 - **A first picture doesn't wait for Metal's text on Linux.** It is a request of its own; the build of a package that stays waits for it and tells its faults (`BuildRequest.drawn_here`).
 - The examined kernel in space holds the author's code once, not twice, and no walk; the engine's modules for things in space are loaded as the compiler starts; its memory lies in large pages, so that a fork costs 4 ms and not 12.
 
-**The code of a finished film is the same as that of a preview**: there is one level. The card's compiler makes one function of the two parts, as it does of whatever SPIR-V it is given. The pictures of all seven kinds of joined kernels equal those of kernels compiled whole, byte for byte, and those from before this. @@GPU@@
+**The code of a finished film is the same as that of a preview**: there is one level. The card's compiler makes one function of the two parts, as it does of whatever SPIR-V it is given. The pictures of all seven kinds of joined kernels equal those of kernels compiled whole, byte for byte, and those of things in space the ones from before all of this. The pass's time on an L4 that others used too, 1080p, the least of eight runs, in ms:
+
+| | Before the walk was put apart | Whole | Joined |
+|---|---|---|---|
+| A paint | | 0.252 | 0.271 |
+| A surface's material | | 1.274 | 1.274 |
+| Painted marks, their lights' places | | 24.06 | 24.11 |
+| A matter | | 1.126 | 1.099 |
+| A formula along a ray | 1.180 | 1.205 | 1.212 |
+| A march of noise | 26.45 | 27.21 | 25.79 |
+| Mist | 14.25 | 14.47 | 14.36 |
+
+A march's runs differ by more than its row does. A paint's 0.02 ms and a formula's 0.03 ms are there each time.
 
 **What is left**, in the order of what it would bring:
 
