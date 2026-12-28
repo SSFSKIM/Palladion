@@ -291,7 +291,7 @@ class Person:
         side = lambda z, far=.45: S[(np.abs(S[:, 2] - z) < .015) & (S[:, 0] > 0) & (S[:, 0] < far * (H["upperleg01.L"][0] * 4))][:, 0].max()  # noqa: E731
         hipz = float(H["upperleg01.L"][2])
         num = lambda v: "[" + ", ".join(f'"{x}"' if isinstance(x, str) else f"{float(x):.4g}" for x in v) + "]"  # noqa: E731
-        rows = [f"# {self.name}: made by tools/people from MakeHuman's body and its artists' packs (CC0 but where the pack says otherwise).",
+        rows = [f"# {self.name}: made by tools/people from " + self.__dict__.get("made", "MakeHuman's body and its artists' packs (CC0 but where the pack says otherwise)."),
                 'sides = ["L", "R"]', 'key_sides = ["Left", "Right"]', f"face_middle = {num([0, eye[1] + .03, (eye[2] + mouth) / 2 + .01])}",
                 'clear = ["cornea.L", "cornea.R"]', *(["inside = " + json.dumps(list(inside))] if inside else []), 'breath = ["spine02 turn.x -.025", "clavicle.* ~turn.y -.03"]', "", "[body]", 'hips = "root"',
                 'chest = [["spine05", 0.15], ["spine03", 0.25], ["spine02", 0.3], ["spine01", 0.3]]', 'neck = [["neck01", 0.5], ["neck02", 0.5]]', 'head = [["neck01", 0.12], ["neck02", 0.13], ["neck03", 0.15], ["head", 0.6]]',

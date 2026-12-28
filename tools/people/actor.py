@@ -954,7 +954,7 @@ def main():
     meshes["figure"] = sewn.lined(meshes["figure"], kinds, p.state, say)
     write_figure(a.out, meshes, names, ups, OURS(heads))
     np.savez_compressed(a.out / f"{a.out.name}.under.npz", **p.under)
-    p.name = a.out.name
+    p.name, p.made = a.out.name, "words: pictures by FLUX.2-klein, meshes by Pixal3D and TRELLIS.2, the face's colours by PRISM; body, teeth and tongue MakeHuman's (CC0)."
     (a.out / f"{a.out.name}.card.toml").write_text(p.card(surface, inside=["teeth_base", "teeth_row", "tongue01"]))
     say("written", a.out)
     np.savez(a.out / "joints.npz", names=names, at=OURS(heads), up=[-1 if u is None else u for u in ups])

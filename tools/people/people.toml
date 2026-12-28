@@ -1,0 +1,130 @@
+# The seventeen people of the study, for `figure.py`: draw, look, make. The ages and builds are those that their bodies were made with.
+
+[girl]
+face = "a seven-year-old girl with a round face, many freckles on the nose and cheeks, hazel eyes, a small upturned nose, and reddish hair parted in the middle in two braids that hang behind the shoulders"
+wear = "a red and white striped shirt with long sleeves, blue denim dungarees, brown leather shoes"
+age = 7
+man = false
+height = 1.22
+
+[fisherman]
+face = "an old fisherman of about seventy with a deeply weathered, sun-tanned, wrinkled face, pale blue eyes, bushy grey eyebrows, a broad nose, and a short, neatly trimmed white beard; short white hair combed back"
+wear = "a navy knitted cap, a yellow oilskin coat to above the knee, navy trousers, black rubber boots"
+age = 74
+man = true
+height = 1.76
+weight = 0.6
+
+[astronaut]
+face = "a woman of about forty with a calm, intelligent face, brown eyes, light olive skin, fine lines round the eyes, and short dark hair brushed back from the forehead"
+wear = "a white space suit with a metal neck ring, white boots"
+age = 41
+man = false
+height = 1.70
+
+[stout]
+face = "a stout gentleman of about forty-five with a round red-cheeked face, double chin, small bright eyes, thinning brown hair combed flat, and a large, well-groomed handlebar moustache"
+wear = "a cream and red striped boating blazer, a white shirt, a bow tie, white trousers, brown shoes"
+age = 44
+man = true
+height = 1.62
+weight = 0.95
+
+[lanky]
+face = "a very thin gentleman of about forty with a long narrow face, high cheekbones, long thin nose, melancholy eyes, clean-shaven, dark hair with a precise side parting"
+wear = "a dark green tweed jacket, tweed knickerbockers, long grey socks, brown shoes"
+age = 35
+man = true
+height = 1.92
+weight = 0.15
+
+[young]
+face = "a cheerful young man of about twenty with a fresh open face, a slightly snub nose, green eyes, clean-shaven, and thick curly chestnut hair"
+wear = "a white cricket jumper with a blue stripe, light blue striped trousers, white shoes"
+age = 27
+man = true
+height = 1.80
+
+[nurse]
+face = "a young Black woman of about twenty-eight with a warm open face, large dark brown eyes, full lips, and black curly hair gathered in a round bun on top of her head"
+wear = "teal medical scrubs with short sleeves, bare forearms, a wristwatch, white trainers"
+age = 28
+man = false
+height = 1.68
+
+[boy]
+face = "a nine-year-old boy with messy black hair, light brown skin, a small nose, dark eyes and a gap-toothed look, no glasses"
+wear = "a yellow T-shirt with short sleeves, green shorts to the knee, bare arms and bare shins, white socks and red canvas shoes"
+age = 9
+man = true
+height = 1.32
+
+[queen]
+face = "an elderly queen of about seventy-five with fine wrinkles, clear grey eyes, a thin mouth, a straight nose, and white hair pinned up under a small gold crown"
+wear = "a long dark red velvet gown with long sleeves and a high lace collar, its skirt reaching to the ground, no gloves"
+age = 75
+man = false
+height = 1.62
+
+[one-patient]
+face = "a woman of about twenty-eight, pale, with a broad calm forehead, straight dark brows, large grey-green eyes with tired shadows under them, a firm closed mouth, and copper-red hair pinned up in a loose knot at the nape, her ears and neck free"
+wear = "an ivory linen hospital chemise of the 1880s with a wide plain neckline and close sleeves that end at the elbow, her forearms bare, tucked into a long plain skirt of faded madder-red wool that falls to the ankles, black laced ankle boots, no jewellery"
+age = 28
+man = false
+height = 1.64
+weight = 0.3
+
+[one-professor]
+face = "a famous Paris physician of about sixty, heavy and sure of himself, clean-shaven, with a broad pale face, a strong nose, deep-set dark eyes, a thin wide mouth turned down at the corners, and iron-grey hair combed straight back from a high forehead to the collar"
+wear = "a black wool frock coat of the 1880s, buttoned, that ends at the knee, a white shirt with a stiff high collar, a black silk cravat, charcoal trousers, polished black shoes"
+age = 60
+man = true
+height = 1.8
+weight = 0.75
+
+[one-gentleman]
+face = "a gentleman of about forty who attends medical lectures, a narrow pale face, a neat short dark beard and moustache, attentive brown eyes, dark hair flat to the head with a side parting"
+wear = "a black wool frock coat of the 1880s over a dark grey waistcoat, a white shirt with a stiff wing collar, a narrow black tie, dark grey trousers, black shoes"
+age = 40
+man = true
+height = 1.74
+weight = 0.4
+
+[two-mother]
+face = "a Carthaginian noblewoman of about thirty-two, warm olive skin, a strong straight nose, dark brown almond eyes under thick dark brows, a wide soft mouth, faint shadows of a sleepless night under her eyes, black hair in one thick braid that is pinned close round her head, small gold hoops in her ears"
+wear = "an ankle-length dress of heavy linen in deep murex purple, close at the shoulders, with narrow sleeves to the elbow and a thin gold border at neck and hem, a broad belt of dark leather, one plain bronze bracelet, flat leather sandals"
+age = 32
+man = false
+height = 1.66
+weight = 0.35
+
+[two-boy]
+face = "her son, a Carthaginian boy of seven, warm olive skin, round cheeks, large dark brown eyes under straight dark brows, ears that stand out a little, short thick curly black hair"
+wear = "a plain cream linen tunic to the knees with short sleeves and a cord for a belt, a short saffron-yellow wool cape that lies close on the shoulders and ends above the elbows, a small blue glass bead on a string round his neck, flat leather sandals"
+age = 7
+man = true
+height = 1.2
+weight = 0.35
+
+[two-roman]
+face = "a Roman centurion of about forty-five, weathered tanned skin, clean-shaven, a broken nose, deep lines beside the mouth, tired grey eyes, cropped hair going grey; a father himself, and not a cruel man"
+wear = "a round bronze helmet with narrow cheek guards that leave the face free and a short upright plume of dark red horsehair, a shirt of dull iron mail to the thighs over a dark red wool tunic with short sleeves, a broad leather belt, a rust-red wool cloak that hangs straight down his back, bare forearms, bronze greaves, heavy leather sandals"
+age = 45
+man = true
+height = 1.8
+weight = 0.6
+
+[three-girl]
+face = "a girl of seven with a round face, full cheeks red from the cold, warm light-brown skin, large dark brown eyes, strong dark eyebrows, a small snub nose and a wide mouth; black hair with a short uneven fringe and two short thick plaits that stick out to the sides below her ears, no hat"
+wear = "a brick-red wool duffle coat with a hood and wooden toggles that ends at the hips, mustard-yellow knitted gloves, dark blue corduroy trousers, brown lace-up winter boots"
+age = 7
+man = false
+height = 1.2
+
+[three-gent]
+face = "an enormous, dignified gentleman of seventy with a broad face, heavy jowls, a big nose, a thick white walrus moustache, bushy white eyebrows, pale skin and small kind grey eyes with bags under them; bald on top, with a ring of short white hair from ear to ear, no hat"
+wear = "a thick charcoal-grey double-breasted wool jacket that ends at the hips, buttoned up to a white collar and a burgundy bow tie, wide dark grey pinstriped trousers, large black leather shoes, bare hands"
+age = 70
+man = true
+height = 1.88
+weight = 0.95
