@@ -89,6 +89,7 @@ static const float kCorners = .35;    // over this, a leaf's pieces are summed u
 static const float kAstride = 2.5;    // a cell that the place's horizon cuts counts as so much nearer
 static const float kTurned = .8;      // a tile's normals that agree less than this part in two
 static const float kFair = .05, kFairMost = 4, kFairLeast = 3;  // what gives little may be told more roughly
+static const float kHere = .5;        // and for one place of a tile no cell is larger than this part of its way
 static const float kSmooth = .12;     // a cell is far where a tile is under this part of the way to it
 static const float kReach = .2, kWidest = 24, kBend = .1, kSure = 1, kDense = 20, kLeast = 3, kAlike = .6;
 
@@ -272,6 +273,36 @@ float3 sends(uint number, Lit k, float3 at, out float3 way, out float3 d) {
     const float3 cd = float3(x.x * d.x + y.y * d.y + z.x * d.z, y.y * d.x + x.y * d.y + z.y * d.z, z.x * d.x + z.y * d.y + y.x * d.z) * (size * size);
     way = (d * clamp(1 + (7.5 * dot(d, cd) / d2 - 1.5 * size * size) / d2, .4, 1.6) - 3 * cd / d2) / (d2 * dist);
     return sent.rgb * (grey(gives) * min(faces / max(sent.w, 1e-20), 1) / 3.14159265);
+}
+// Whether a cell of the tile's cut is too coarse for this place of it: the cut goes by all that lies in the tile, and only so fine as there is room for.
+bool tooCoarse(uint number, Walk k, float3 at) {
+    if (isLeaf(number)) return false;
+    const float3 d = midOf(k) - at;
+    return k.size * k.size > kHere * kHere * dot(d, d);
+}
+// The same as part, of what is below it where it is too coarse.
+Part partHere(uint number, float3 at, float3 n) {
+    const View v = *g.view;
+    if (!tooCoarse(number, v.walk[number], at)) return part(number, v.lit[number], at, n);
+    Part o = {};
+    uint open[32];
+    uint many = 1, left = 64;
+    open[0] = number;
+    while (many > 0) {
+        const uint i = open[--many];
+        const Walk k = v.walk[i];
+        const uint below = isPair(i) ? 2 : k.many;
+        if (tooCoarse(i, k, at) && below <= left && many + below <= 32) {
+            left -= below;
+            for (uint j = 0; j < below; ++j) open[many++] = isPair(i) && j == 1 ? k.many : k.from + j;
+            continue;
+        }
+        const Part p = part(i, v.lit[i], at, n);
+        o.m += p.m, o.c += p.c, o.out += p.out * p.c, o.close += p.close * p.c, o.far += p.far * p.c, o.to += p.to * p.c;
+    }
+    const float by = 1 / max(o.c, 1e-30);
+    o.out *= by, o.close *= by, o.far *= by, o.to *= by;
+    return o;
 }
 // Adds a cell's part to the sum of ways and of their products, for how wide the light is spread as a place sees it.
 void spreads(Lit q, Part p, inout float3 way, inout float3 w0, inout float3 w1) {
@@ -675,6 +706,12 @@ struct Pick { uint cell; float u, weight; };
 // What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by. `color`: of what it goes to, which of a
 // large cell is one thing of several, by what each sends: as light of a grey of 1.
 float2 sent(Pick a, Spot s, out float far, out bool under, out float3 color) {
+    while (isPair(a.cell)) {
+        const Walk k = g.view->walk[a.cell];
+        if (!tooCoarse(a.cell, k, s.at)) break;
+        const float x = brings(k.from, s.at, s.normal) + 1e-20, share = x / (x + brings(k.many, s.at, s.normal) + 1e-20);
+        if (a.u < share) a.cell = k.from, a.u /= share; else a.cell = k.many, a.u = min((a.u - share) / max(1 - share, 1e-6), .999999);
+    }
     const Lit q = g.view->lit[a.cell];
     const float dist = length(midOf(q) - s.at), near = nearOf(a.cell, q.map, dist);
     const float3 from = s.at + s.flat * s.off;
@@ -736,7 +773,7 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first, bool
         if ((e.gives < 0 || !so) && !whole) c[k] = brings(e.cell, s.at, s.normal);
         else if (e.gives < 0 || !so) {
             const Lit q = v.lit[e.cell];
-            const Part p = part(e.cell, q, s.at, s.normal);
+            const Part p = partHere(e.cell, s.at, s.normal);
             c[k] = p.c, near += p.c, o.m += p.m;
             if (first) spreads(q, p, way, w0, w1);
         }
@@ -762,7 +799,7 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first, bool
         const float t = frac(r0 + turned(id));
         if (t >= want) continue;
         const uint i = v.listed[l.x + k].cell;
-        const Part p = part(i, v.lit[i], s.at, s.normal);
+        const Part p = partHere(i, s.at, s.normal);
         const float weight = p.c / (gives * min(want, 1) * (want > 1 ? ceil(want - t) : 1));
         const float u = r1 + turned(id + 7);
         for (uint r = 0; float(r) + t < want && picks < 24; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight; pick[picks++] = a; }
