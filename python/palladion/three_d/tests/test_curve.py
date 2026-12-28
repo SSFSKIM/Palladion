@@ -264,3 +264,14 @@ def test_a_curve_wears_an_image_and_is_drawn_on_in_it():
         assert [m.kind for m in curve.node.maps] == ["color"]
     through._in_stretches()
     assert all(part.maps == through.node.maps and part.uvs is not None for part in through.node.children if part.KIND == through.node.KIND)
+
+
+def test_drawing_on_a_shader_tube_does_not_add_an_incompatible_layer():
+    from palladion.shader.tests.test_materials import marble
+
+    wire = P.Curve3D([(0, 0, 0), (1, 0, 0)], thickness=.1, material=marble())
+    scene = P.Scene()
+    scene.play(P.Create(wire))
+    scene.to_wire()
+    for part in [wire._rest, *(p for _, _, p in wire._stretches)]:
+        assert part.shader is not None and not {"coat", "coat_roughness", "sheen", "sheen_roughness"}.intersection(part.stated_properties())
