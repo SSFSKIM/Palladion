@@ -165,7 +165,7 @@ One node, `engine.world_light`, makes **a light picture for each lit run**, on t
 | *together* | *2.9* | *5.0* |
 | all covers made anew; what rests keeps its own | .84 | .82 |
 | the room's drawn world by day, every blurred copy made | 10.6 | 30.7 |
-| the same, lit | 14.4 | 36.9 |
+| the same, lit | 14.4, added up | 36.9 |
 
 (The first figures given out, 5.1 and 11.1 ms, were of a lamp that stood half a unit too near the viewer by a fault, since mended: the bench then shaded the cat and more of the floor.)
 
