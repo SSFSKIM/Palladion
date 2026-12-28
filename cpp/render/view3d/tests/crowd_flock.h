@@ -88,6 +88,9 @@ struct Shot {
   // Each row is this much higher from 3/8 or 5/8 of the shutter on; 0: none. Of a leap between two of the three steps that it is known at
   // a frame can only take that it is in the middle between them, where these are.
   double leap = 0;
+  bool one_sided = false, turned = false;        // they are seen from their front alone; and stand in a space that a mirror has turned over
+  float specular = 1;                            // of what is `matte`
+  bool other = false;                            // what they give off is by a picture of its own, half of which lets light through itself
   U ticks() const { return leap != 0 ? 200 : 1; }  // steps of the table
   U width = 160, height = 96;
   U moments = 12, places = 3;                    // of the truth, in a slice and a side of a pixel
@@ -167,7 +170,7 @@ struct Flocked {
   std::shared_ptr<const RowTables> tables;
   U table = 0;
   std::shared_ptr<const RowAsk> ask, kept;
-  ir::Hash square, image;
+  ir::Hash square, image, other;
 
   Flocked(const Shot& s, Meshes& meshes) {
     const double half_h = std::tan(double(kFov) / 2), half_w = half_h * s.width / s.height;
@@ -196,6 +199,10 @@ struct Flocked {
     square = keep(fb);
     im.Finish(S::CreateImageDataDirect(im, s.picture.side, s.picture.side, &s.picture.px));
     image = keep(im);
+    const Picture glow = made(64, [](double x, double y) { return D4{.5 + .5 * x, .6, .5 - .5 * y, x > 0 ? 1. : .3}; });
+    flatbuffers::FlatBufferBuilder of;
+    of.Finish(S::CreateImageDataDirect(of, glow.side, glow.side, &glow.px));
+    other = keep(of);
   }
   /// The draws of `s`, those that are shown and those that are light; where they stand is said by the rows alone.
   std::vector<scene::Draw3> draws(const Shot& s, std::span<const float> when) const {
@@ -209,7 +216,7 @@ struct Flocked {
       if (!(which ? s.light : s.shown)) continue;
       scene::Draw3& d = out.emplace_back();
       d.mesh = square;
-      scene::Pose p{scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+      scene::Pose p{scene::Mat4{s.turned ? -1.f : 1.f, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
       for (int j = 0; j < 3; ++j) p.at[j] = ask->placing->origin[j] + s.stand[j] + (which && s.shown ? kBeside[j] : 0);
       for (std::size_t k = 0; k < at.size(); ++k) d.model.push_back(p);
       auto copied = std::make_shared<scene::Copied>();
@@ -220,12 +227,12 @@ struct Flocked {
       d.domain = which ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred;
       d.material = {{1, 1, 1, float(s.opacity)}, 0, 1, {}};
       if (which) d.material = {{0, 0, 0, float(s.opacity)}, 0, 1, {float(s.gives * kGives[0]), float(s.gives * kGives[1]), float(s.gives * kGives[2])}};
-      d.translucent = d.double_sided = true;
+      d.translucent = true, d.double_sided = !s.one_sided;
       scene::SurfaceMap m;
       m.kind = S::SurfaceMapKind::Color, m.alpha = true, m.image = image, m.to_image = {1, 0, 0, -1, 0, 1};
       d.maps.push_back(m);
-      if (which) m.kind = S::SurfaceMapKind::Emission, m.alpha = false, d.maps.push_back(m);
-      if (which && s.matte) d.material = {{1, 1, 1, float(s.opacity)}, .3f, .4f, {}}, copied->own[0] = 0, d.maps.resize(1);
+      if (which) m.kind = S::SurfaceMapKind::Emission, m.alpha = false, m.image = s.other ? other : image, d.maps.push_back(m);
+      if (which && s.matte) d.material = {{1, 1, 1, float(s.opacity)}, .3f, .4f, {}}, d.material.specular = s.specular, copied->own[0] = 0, d.maps.resize(1);
       if (s.opaque || (s.mixed && which)) d.translucent = false, d.maps.clear(), d.material.base_color[3] = 1;
       d.entity = U(10 + which);
     }

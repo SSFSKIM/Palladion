@@ -307,7 +307,12 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   using M = schema::SurfaceMapKind;
   if (scene::shows_sky(d)) return {pictures::Kind::Light, 0};
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
-  if (d.apart()) return {pictures::Kind::Laid, std::uint8_t(0)};  // crowd.h takes those with a colour and what they give off alone
+  // crowd.h takes those with a colour and what they give off alone. What shows through is as the colour's image says: of another image
+  // of what it gives off nothing is left out.
+  if (d.apart() && (m.kind == M::Color || std::ranges::any_of(d.maps, [&](const scene::SurfaceMap& c) {
+        return c.kind == M::Color && c.image == m.image && c.to_image == m.to_image && c.wrap_u == m.wrap_u && c.wrap_v == m.wrap_v && c.pixelated == m.pixelated && c.uv_set == m.uv_set;
+      })))
+    return {pictures::Kind::Laid, std::uint8_t(0)};
   return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
 // `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read

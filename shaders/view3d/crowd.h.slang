@@ -60,9 +60,12 @@ struct CrowdWear {                     // what the copies of a draw show
     float most, soft;                  // of the picture that says how much shows: the largest, and the texels under which it has nothing finer
     uint flags;                        // the look's, and kCrowd...
     uint draw;                         // its number in the scene
+    float specular;                    // Look's: how much of a sheen it has, 1 at most and as a rule
+    uint pad[3];
     DescriptorHandle<Texture2D<float4>> picture, glow;
     DescriptorHandle<SamplerState> read, readGlow;
 };
+static const uint kCrowdMirrored = 1u << 25;  // what leads from its rows' places to the scene turns left into right
 static const uint kCrowdOpaque = 1u << 27;  // nothing shows through it: it is seen where it is the nearest (crowd_cards.slang), if it is small
 static const uint kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;  // it has one, another for what it gives off, the same
 struct CrowdPose {                     // of a draw at a pose

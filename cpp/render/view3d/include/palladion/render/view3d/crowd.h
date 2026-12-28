@@ -83,7 +83,7 @@ constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return 
 namespace abi {
 // crowd.h.slang's.
 inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 12, kCrowdGrids = 5, kCrowdLightHead = 4, kCrowdLightEach = 3;
-inline constexpr std::uint32_t kCrowdOpaque = 1u << 27, kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
+inline constexpr std::uint32_t kCrowdMirrored = 1u << 25, kCrowdOpaque = 1u << 27, kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
 inline constexpr std::uint32_t kHoldsLight = 1, kHoldsShown = 2, kHoldsSecond = 4;
 struct CrowdHead {
   std::uint32_t draws, rows, slices, poses;
@@ -118,9 +118,11 @@ struct CrowdWear {
   float u[4], v[4], u2[4], v2[4];
   float most, soft;
   std::uint32_t flags, draw;
+  float specular;
+  std::uint32_t pad[3];
   std::uint64_t picture, glow, read, read_glow;
 };
-static_assert(sizeof(CrowdWear) == 112);
+static_assert(sizeof(CrowdWear) == 128);
 struct CrowdDraw {
   std::uint64_t which, matrices, values;
   std::uint32_t which_stride, matrix_stride;
@@ -219,9 +221,14 @@ graph::NodeRef add_crowd_asks(graph::GraphBuilder&, const scene::FrameDescriptio
 CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView&,
                      std::optional<CrowdBehind> behind, bool parted, const CrowdShares& shares = {});
 bool has_crowd(const scene::FrameDescription&);
+/// Whether the camera or something in 3D moves while the shutter is open, as the crowd takes it: with it alone there are opaque copies
+/// in a crowd. The light may change without that.
+bool crowd_moves(const scene::FrameDescription&);
 
 /// The list's form alone, for engine.copies, which reads it.
 void ensure_crowd_list_form(graph::Registry&);
+/// And all of them, for who reads what the crowd leaves.
+void ensure_crowd_forms(graph::Registry&);
 /// The kinds and the forms; after register_surfaces_kind.
 void register_crowd_kinds(graph::Registry&);
 /// Their implementations, for Vulkan alone; after shadows::register_shadows, or none reads what arrives.

@@ -14,6 +14,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lines_tiles.h"
 #include "palladion/render/view3d/shutter.h"
@@ -28,7 +29,7 @@ namespace {
 using namespace graph;
 using U = std::uint32_t;
 
-enum Port : U { View, Wide, Glass, Overlay, Motion, Pictures, Lined };
+enum Port : U { View, Wide, Glass, Overlay, Motion, Pictures, Lined, CrowdList, CrowdSlabs, CrowdLow };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 enum Own : U { Row, Sums, Away, Cards /* moment_step::kAsks, where cards are read as pictures */ };
 enum Param : U { Level, Exposure, Veils, LookOf };
@@ -46,10 +47,16 @@ struct Params {
   std::uint64_t ow = 0, s = 0, edge = 0, glass_near = 0, glass_ow = 0, glass_s = 0, glass_edge = 0, motion = 0, glass_motion = 0, near = 0, away = 0, glass_light = 0, glass_display = 0;
   float range = 0;
   U pad = 0;
-  std::uint64_t lines_at = 0, cards = 0;
-  LinedRef lines;  // which that says the address of
+  std::uint64_t lines_at = 0, cards = 0, crowd_at = 0;
+  LinedRef lines;  // which that says the address of,
+  struct {         // and that: crowd_film.slang's CrowdSlabs
+    std::uint64_t head = 0;
+    U flags = 0, pad = 0;
+    std::uint64_t low = 0, light = 0, second = 0, under = 0, under_second = 0;
+  } crowd;
 };
-static_assert(sizeof(Params) == 360 && offsetof(Params, lines) == 232);
+static_assert(sizeof(Params) == 424 && offsetof(Params, lines) == 240 && offsetof(Params, crowd) == 368);
+constexpr U kCrowdLowThere = 1, kCrowdParted = 2;  // crowd_film.slang's
 struct Push {
   std::uint64_t params = 0;
   U row0 = 0, rows = 0;
@@ -73,13 +80,22 @@ moment_step::Shape shape_of(const void* frame) {
 
 bool present(const NodeShape& n, U port) { return n.inputs.at(port).at(0).from != InputShape::From::Absent; }
 
+// Of the crowd's slabs, by their form: whether there is a second one of each, and whether there are some behind what lets them through.
+std::pair<bool, bool> slabs_of(const std::string& form) {
+  for (const bool more : {false, true})
+    for (const bool parted : {false, true})
+      if (form == crowd_form(more, parted)) return {more, parted};
+  throw std::logic_error("engine.finish.source3d reads no slabs of the form " + form);
+}
+bool slab_there(std::span<const UseTemplate> uses, U k) { return std::ranges::find(uses, SlotRef::input(CrowdSlabs, 0, k), &UseTemplate::slot) != uses.end(); }
+
 // `two`: whether the registry has what makes a picture of two views.
 Implementation implementation(bool two) {
   Implementation i;
   i.kind = kGlowLight;
   i.id = "view3d.glow";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm}}};
+  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}, {coverage2d::kLayerForm}, {kLinesDrawnForm}, {kCrowdListForm}, {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
   for (const char* entry : {"csGlowLight", "csGlowLightVeil", "csGlowMoved", "csGlowMovedVeil", "csGlowMovedCards", "csGlowMovedCardsVeil", "csGlowClear", "csGlowCollect"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.glow.") + entry});
@@ -144,6 +160,12 @@ Implementation implementation(bool two) {
       p.uses.push_back({SlotRef::own(Away), gpu::Access::Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(Sums), gpu::Access::ReadWrite, gpu::kStageCompute});
       for (U k = 0; k < n.inputs[Lined].size() * kLinePictures; ++k) p.uses.push_back({SlotRef::input(Lined, std::int32_t(k / kLinePictures), k % kLinePictures), gpu::Access::Read, gpu::kStageCompute});
+      if (const auto& slabs = n.inputs[CrowdSlabs]; !slabs.empty()) {
+        p.uses.push_back({SlotRef::input(CrowdList, 0, CrowdListHead), gpu::Access::Read, gpu::kStageCompute});
+        const auto [more, parted] = slabs_of(slabs[0].form);
+        for (U k = 0; k < (1u + more) * (1u + parted); ++k) p.uses.push_back({SlotRef::input(CrowdSlabs, 0, k), gpu::Access::Read, gpu::kStageCompute});
+        if (!n.inputs[CrowdLow].empty()) p.uses.push_back({SlotRef::input(CrowdLow), gpu::Access::Read, gpu::kStageCompute});
+      }
       if (cards) card_uses(p);
       f.passes.push_back(std::move(p));
       f.passes.push_back(pass("glow collect", "glow.cells", 100));
@@ -257,6 +279,15 @@ Implementation implementation(bool two) {
     if (pass == Light && moves && !n.inputs[Lined].empty()) {
       p.lines = lined_ref(lined_of(*f.description), [&](U, U) { return handle(); });  // in the order that the pass names them
     }
+    if (pass == Light && moves && !n.inputs[CrowdSlabs].empty()) {
+      const auto& head = Crowd::of_frame(c.frame).head;
+      const bool parted = slab_there(c.tmpl.uses, (head.holds & abi::kHoldsSecond) ? 2 : 1);
+      p.crowd.head = e->address(c.uses[use++][0]), p.crowd.light = handle();
+      if (head.holds & abi::kHoldsSecond) p.crowd.second = handle();
+      if (parted) p.crowd.under = handle(), p.crowd.flags |= kCrowdParted;
+      if (parted && (head.holds & abi::kHoldsSecond)) p.crowd.under_second = handle();
+      if (!n.inputs[CrowdLow].empty()) p.crowd.low = handle(), p.crowd.flags |= kCrowdLowThere;
+    }
     if (cards && pass == Light) p.cards = by.address(card(1));
     else if (use < c.uses.size()) p.records = e->address(c.uses[use][0]);
     const std::string_view shown = ir::shown_by(f.settings.view_transform, f.description->view->look);
@@ -269,6 +300,7 @@ Implementation implementation(bool two) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return e->end();
     if (p.lines.pictures) p.lines_at = row.address + offsetof(Params, lines);
+    if (p.crowd.head) p.crowd_at = row.address + offsetof(Params, crowd);
     std::memcpy(row.bytes.data(), &p, sizeof p);
     const U across = groups(c.width, 4), down = groups(c.height, 4);
     Push push{row.address, 0, down};
@@ -309,7 +341,12 @@ void register_glow_light(Registry& r, bool with_cards) {
   motion.name = "motion", motion.optional = true;
   PortDecl cards = r.kind("engine.view3d")->inputs.at(1);  // that `wide` is without
   lined.name = "lined", lined.list = true;
-  k.inputs = {view, wide, glass, overlay, motion, cards, lined};
+  PortDecl list, slabs, low;
+  list.name = "crowd_list", list.list = true, list.domain = Domain::Data, list.structure = Structure::Records;
+  slabs.name = "crowd", slabs.list = true, slabs.domain = Domain::Data;
+  low.name = "crowd_low", low.list = true, low.domain = Domain::Data;
+  k.inputs = {view, wide, glass, overlay, motion, cards, lined, list, slabs, low};
+  ensure_crowd_forms(r);
   coverage2d::ensure_layer_form(r);
   k.params.push_back(composite->params.at(2));  // the look
   require(r.add_kind(std::move(k), &error));
@@ -318,7 +355,7 @@ void register_glow_light(Registry& r, bool with_cards) {
 }
 
 NodeRef add_glow_light(GraphBuilder& b, const Seen& seen, const loop::Finish& f, schema::Look look) {
-  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils()), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}, seen.cards, seen.lined});
+  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils()), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}, seen.cards, seen.lined, seen.crowd_list, seen.crowd, seen.crowd_low});
 }
 
 }  // namespace palladion::render::view3d

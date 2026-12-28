@@ -31,13 +31,14 @@ struct ComesToCopy : IArriving {
         const uint j = (place - 1u) % 3u;
         return float(gPush.of->shares[(place - 1u) / 3u][2u * copy + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
     }
+    bool own(out float3 normal) { normal = 0.0; return false; }  // none leans
     Round around(Lit* lit, float up) { return allArrives(up); }  // what stands round it is not asked of the sky
     float4 mirrored(Lit* lit) { return 0.0; }
 }
 float largest(float3 v) { return max(max(v.x, v.y), max(v.z, 0.0)); }
 
 // What its colour is times to be the light that it sends as it stands so, and what it sends besides.
-void lightOf(Leaf l, float* look, float3 colour, uint thing, ComesToCopy comes, out float3 by, out float3 beside) {
+void lightOf(Leaf l, float* look, float3 colour, uint thing, float specular, ComesToCopy comes, out float3 by, out float3 beside) {
     CrowdHead* head = gPush.head;
     const float3 middle = l.corner + 0.5 * (l.across + l.up);
     float3 n = cross(l.across, l.up);
@@ -49,8 +50,8 @@ void lightOf(Leaf l, float* look, float3 colour, uint thing, ComesToCopy comes, 
     else n = float3(0, 0, 1);
     StepUniforms* step = gPush.of->step;
     const float3 toEye = step->camPos.w > 0.5 ? normalize(step->camPos.xyz - world) : step->camBack.xyz;
-    beside = litLight(litBy(), metalRough(0.0, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes);
-    by = (litLight(litBy(), metalRough(colour, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes) - beside) / colour;
+    beside = litLight(litBy(), metalRough(0.0, look[7], look[11], 0.0, world, n, toEye, specular), n, step->env.rgb, 1.0, thing, comes);
+    by = (litLight(litBy(), metalRough(colour, look[7], look[11], 0.0, world, n, toEye, specular), n, step->env.rgb, 1.0, thing, comes) - beside) / colour;
 }
 Leaf between(Leaf a, Leaf b, float f) {
     const Leaf l = { lerp(a.corner, b.corner, f), lerp(a.across, b.across, f), lerp(a.up, b.up, f) };
@@ -99,7 +100,7 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
             [loop] for (uint n = 0; n <= head.slices * parts; ++n) {
                 const uint k = min(n / parts, head.slices - 1u);
                 float3 one, more;
-                lightOf(between(leafAt(gPush.copies, head.poses, at, k), leafAfter(gPush.copies, head.poses, at, k), float(n - k * parts) / float(parts)), look, colour, thing, comes, one, more);
+                lightOf(between(leafAt(gPush.copies, head.poses, at, k), leafAfter(gPush.copies, head.poses, at, k), float(n - k * parts) / float(parts)), look, colour, thing, wear->specular, comes, one, more);
                 most = max(most, sent(to + kCrowdLightEach * n, one, apart ? more : more + gives, tint));
             }
         }
@@ -121,7 +122,7 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
             const float f = float(j) / float(parts);
             const Leaf l = between(a, b, f);
             float3 one, more;
-            lightOf(l, look, colour, thing, comes, one, more);
+            lightOf(l, look, colour, thing, wear->specular, comes, one, more);
             // By how large it is in the picture then: what flashes up as it is seen from its edge is a thin line.
             const float mine = areaOf(l), late = same ? f : mine * areaOf(a) >= 0.0 ? 0.0 : 1.0, large = abs(mine) + 1e-12;
             by[k] += (1.0 - late) * large * one, beside[k] += (1.0 - late) * large * more, weight[k] += (1.0 - late) * large;

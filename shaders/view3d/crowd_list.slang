@@ -1,5 +1,5 @@
 // Which copies of flat pictures a frame shows, how each is drawn, in what order, and where it is within the shutter (cpp's
-// crowd.h). Its passes: crowdKeys, 64 rows of one draw a group; crowdRoom and crowdPieces, which cut the large ones; the sort
+// crowd.h). Its passes: crowdKeys, 64 rows of one draw a group; crowdRoom, crowdCuts, crowdBegins and crowdPieces, which cut the large ones; the sort
 // (crowd_sort.slang); crowdWrite, 64 copies a group; crowdArguments.
 #include "scene_types.slang"
 #include "crowd.h.slang"
@@ -17,6 +17,7 @@ struct Push {
     uint* ranks;        // of each row that is seen, which of them it is,
     uint* seen;         // and of each of those a place in `copies` that has it
     uint* taken;        // of each unit a bit for each row: it is opaque and in the list, and the view leaves it out
+    uint2* cuts;        // of each unit, in x, how many pieces its rows are cut into, and then where they begin; of each row, in y, how many it is
     uint base, end;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
@@ -139,9 +140,10 @@ void keyOfRow(uint3 group, uint3 thread) {
             shift = max(shift, abs(at[c] - first[c]));
             lo = min(lo, at[c]), hi = max(hi, at[c]);
         }
-        if (k != head.poses / 2) continue;
         const float2 a = at[1] - at[0], b = at[2] - at[0];
-        size = min(length(a) / max(wear.u.w, 1.0), length(b) / max(wear.v.w, 1.0)), area = abs(a.x * b.y - a.y * b.x);
+        area = max(area, abs(a.x * b.y - a.y * b.x));  // one may come up from nothing, or be seen from its edge for a moment
+        if (k != head.poses / 2) continue;
+        size = min(length(a) / max(wear.u.w, 1.0), length(b) / max(wear.v.w, 1.0));
         longest = max(length(a), length(b)), deep = abs(l.across.z) + abs(l.up.z);
     }
     if (!finite) return;
@@ -156,8 +158,10 @@ void keyOfRow(uint3 group, uint3 thread) {
     }
     const Leaf middle = leafOf(d, row, head.poses / 2, leap);
     if ((wear.flags & kCrowdOneSided) != 0) {  // corners that run on as the author's do from its front
-        const float3 n = cross(middle.across, middle.up);
-        if (!(dot(n, middle.corner) < 0)) return;
+        const Stands s = stands(d, row, d.rowSteps / 2);
+        const bool turned = ((wear.flags & kCrowdMirrored) != 0) != (dot(cross(s.x, s.y), s.z) < 0.0);
+        const float front = -dot(cross(middle.across, middle.up), middle.corner);
+        if (!((turned ? -front : front) > 0.0)) return;
     }
     const float most = saturate(look.base.w) * wear.most;
     if (!(most * area > 1e-6)) return;
@@ -198,21 +202,15 @@ void count(bool coarse) {
 void crowdRoom(uint3 id : SV_DispatchThreadID) {
     if (id.x < gPush.head->room) gPush.pairs[gPush.head->rows + id.x] = { kCrowdNone, 0u };
 }
-// Cuts those that are to be cut into their pieces: a row's own pair names none then.
-[numthreads(64, 1, 1)]
-void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
-    const uint unit = gPush.base + group.y * kFold + group.x;
-    if (unit >= gPush.end) return;
-    CrowdPair* own = gPush.pairs + 64 * unit + thread.x;
-    if (own->key == kCrowdNone || (own->row & kPiece) == 0) return;
-    own->row &= ~kPiece;
+// Cuts those that are to be cut into their pieces, and says how many those are. Their places go by the rows, and not by which thread comes
+// first: of two that are as far away the sort leaves them in the order that they have. So all are counted before any is written. `write`:
+// from `at` on.
+uint cut<let write : bool>(uint unit, CrowdPair own, uint at) {
     const CrowdHead head = *gPush.head;
-    const bool coarse = (own->key & kCoarseKey) != 0;
+    const bool coarse = (own.key & kCoarseKey) != 0;
     const uint grid = crowdGrid(gPush.head);
-    if (grid == kCrowdGrids) return count(coarse);
-    own->key = kCrowdNone;
     const CrowdDraw d = draws()[drawOfUnit(unit)];
-    const uint row = own->row - 64 * d.firstUnit, slices = coarse ? 1 : head.slices, last = head.poses - 1, leap = leapOf(d, row);
+    const uint row = own.row - 64 * d.firstUnit, slices = coarse ? 1 : head.slices, last = head.poses - 1, leap = leapOf(d, row);
     const float reach = 0.7 * (coarse ? float(head.coarse) : 1.0), side = float(crowdCell(grid, coarse));
     Swept way[kCrowdPoses - 1];
     float2 lo = 1e30, hi = -1e30;
@@ -230,25 +228,82 @@ void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const Leaf middle = leafOf(d, row, head.poses / 2, leap);
     const float3 n = cross(middle.across, middle.up);
     const float by = dot(n, middle.corner);
+    uint made = 0;
     for (uint y = from.y; y < until.y; ++y)
         for (uint x = from.x; x < until.x; ++x) {
             const float2 corner = side * float2(x, y);
             bool any = false;
             for (uint k = 0; k < slices; ++k) any = any || reaches(way[k], corner, side);
             if (!any) continue;
-            uint at;
-            InterlockedAdd(found()->pieces, 1u, at);
-            if (at >= head.room) return;  // the count before was of no fewer
+            const uint to = at + made++;
+            if (!write) continue;
+            if (to >= head.room) return made;  // the count before was of no fewer
             float key = max(middle.corner.z + 0.5 * (middle.across.z + middle.up.z), head.near);
             if (by != 0) {
                 static const float kLeast = 1e-7;
                 const float w = dot(n, float3((corner + 0.5 * side - head.middle) / head.focal, 1)) / by;
                 key = w >= kLeast ? 1 / w : (2 - w / kLeast) / kLeast;
             }
-            gPush.pieces[at] = uint2(own->row, cellWord(uint2(x, y)));
-            gPush.pairs[head.rows + at] = { keyOf(key, coarse), kPiece | at };
+            gPush.pieces[to] = uint2(own.row, cellWord(uint2(x, y)));
+            gPush.pairs[head.rows + to] = { keyOf(key, coarse), kPiece | to };
             count(coarse);
         }
+    return made;
+}
+bool toCut(uint unit, uint thread, out CrowdPair own) {
+    own = { kCrowdNone, 0u };
+    if (unit >= gPush.end) return false;
+    own = gPush.pairs[64 * unit + thread];
+    if (own.key == kCrowdNone || (own.row & kPiece) == 0) return false;
+    own.row &= ~kPiece;
+    return crowdGrid(gPush.head) != kCrowdGrids;
+}
+groupshared uint gCuts;
+[numthreads(64, 1, 1)]
+void crowdCuts(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    if (thread.x == 0) gCuts = 0;
+    GroupMemoryBarrierWithGroupSync();
+    const uint unit = gPush.base + group.y * kFold + group.x;
+    CrowdPair own;
+    uint n = 0;
+    if (toCut(unit, thread.x, own)) n = cut<false>(unit, own, 0);
+    InterlockedAdd(gCuts, n);
+    GroupMemoryBarrierWithGroupSync();
+    if (unit >= gPush.end) return;
+    gPush.cuts[64 * unit + thread.x].y = n;
+    if (thread.x == 0) gPush.cuts[unit].x = gCuts;
+}
+// Where the pieces of each unit begin: after all of those before it.
+groupshared uint gUnits[256];
+[numthreads(256, 1, 1)]
+void crowdBegins(uint3 thread : SV_GroupThreadID) {
+    const uint n = gPush.head->units, each = (n + 255) / 256, from = min(thread.x * each, n), until = min(from + each, n);
+    uint sum = 0;
+    for (uint k = from; k < until; ++k) sum += gPush.cuts[k].x;
+    gUnits[thread.x] = sum;
+    GroupMemoryBarrierWithGroupSync();
+    uint before = 0;
+    for (uint t = 0; t < thread.x; ++t) before += gUnits[t];
+    if (thread.x == 255) found()->pieces = before + sum;
+    for (uint k = from; k < until; ++k) {
+        const uint its = gPush.cuts[k].x;
+        gPush.cuts[k].x = before, before += its;
+    }
+}
+[numthreads(64, 1, 1)]
+void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint unit = gPush.base + group.y * kFold + group.x;
+    if (unit >= gPush.end) return;
+    CrowdPair* pair = gPush.pairs + 64 * unit + thread.x;
+    if (pair->key == kCrowdNone || (pair->row & kPiece) == 0) return;
+    CrowdPair own;
+    const bool cuts = toCut(unit, thread.x, own);
+    pair->row = own.row;
+    if (!cuts) return count((own.key & kCoarseKey) != 0);  // there is room on no grid: it stays whole
+    pair->key = kCrowdNone;  // its pieces are in its place
+    uint at = gPush.cuts[unit].x;
+    for (uint t = 0; t < thread.x; ++t) at += gPush.cuts[64 * unit + t].y;
+    cut<true>(unit, own, at);
 }
 
 [numthreads(64, 1, 1)]

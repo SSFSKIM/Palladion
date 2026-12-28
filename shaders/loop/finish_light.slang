@@ -42,6 +42,7 @@ struct LightParams {
     uint pad;
     LinedRef* lines;                                   // the lines, which are in none of the views; or null
     Cards* cards;                                      // csGlowMovedCards': those that are read as pictures, which no view has
+    uint64_t crowd;                                    // CrowdSlabs: the copies of flat pictures that no view has; or 0
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -62,6 +63,7 @@ float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposu
 float exposureOfLook() { return gLight.exposure; }
 #include "../regions/compose_step.slang"
 #include "../view3d/draw_code.slang"
+#include "../view3d/crowd_film.slang"
 #include "../regions/overlay_lamp.slang"
 
 // compose_step.slang's closeRun of one step, exposed, with the other look: `all`, and `seen`, what of it is the view's, as much as
@@ -90,8 +92,23 @@ float3 bareOf(Places p, float4 q) {
     return sum;
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-// `least`: what is under it need not be known. `lines`: laid over it, if there are any.
-Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
+// What a pixel has of the frame's copies of flat pictures over the shutter: before what lets them through, and behind that, as it shows
+// through it; and what such a layer shows itself, for that the latter hide nothing of.
+struct CrowdHere { Film before, behind; Parts pane; bool any, parted; };
+static const CrowdHere kNoCrowd = { { float4(0), float4(0), 1.0, 0.0, 0.0 }, { float4(0), float4(0), 1.0, 0.0, 0.0 }, { float4(0), float4(0) }, false, false };
+Parts crowdOn(CrowdHere here, Parts p) {
+    if (here.parted) {
+        const float4 ow = clamp(here.pane.ow, float4(0.0), max(p.ow, 0.0));
+        const float3 s = clamp(here.pane.s.xyz, float3(0.0), max(p.s.xyz, 0.0));
+        const float its = min(lightLuminance(s) * p.ow.w + lightLuminance(p.s.xyz - s) * ow.w, p.s.w);  // of C, which goes by both together
+        const Parts rest = { p.ow - ow, float4(p.s.xyz - s, p.s.w - its) };
+        p = lay(here.behind, rest);
+        p.ow += ow, p.s += float4(s, its);
+    }
+    return lay(here.before, p);
+}
+// `least`: what is under it need not be known. `lines`, `crowd`: laid over it, if there are any.
+Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, CrowdHere crowd) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
     Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0 };
@@ -117,6 +134,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
             linesLaid(lines, O, W, S, C);
             places.at[j] = { float4(O, W), float4(S, C) };
         }
+    if (crowd.any)
+        for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) places.at[j] = crowdOn(crowd, places.at[j]);
     const float2 bright = mostOf(places, shares);
     // What can't glow is most of a frame.
     if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= least && all(ov.o == 0.0)) return to;
@@ -133,8 +152,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
     return to;
 }
 
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
-    Light to = composed(at, xy, inFrame, least, lines);
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines, CrowdHere crowd) {
+    Light to = composed(at, xy, inFrame, least, lines, crowd);
     // The overlay's own lamps, by how much of the pixel they cover.
     if (!inFrame || (gLight.flags & ABOVE) == 0u || to.plain || !(most(to.all) > (1.0 / 128.0) * gLight.exposure)) return to;
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16));
@@ -143,7 +162,7 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least, LinedHere lines) {
     to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
     return to;
 }
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0); }
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) { return lightAt(at, xy, inFrame, least, (LinedHere)0, kNoCrowd); }
 
 // Paper is no lamp: what is drawn, or shown without a look, glows from white on, and only lit things from a lower level. Else the
 // light of a white page would lie as a haze over the black words on it.
@@ -268,6 +287,46 @@ bool hidden(float2 to, float f, float near, bool behindLayer) {
     return behindLayer && layerHides(at, f, near) && layerHides(at - f * gLight.glassMotion.Load(int3(int2(floor(at)), 0)), f, near);
 }
 
+// Of the slabs the mean over the shutter, as the picture takes it. The coarse layer's copies all lie before what lets them through, as far as
+// they are nearer than what is solid there in the view: they are large and soft.
+CrowdHere crowdAt(int2 p) {
+    CrowdHere here = kNoCrowd;
+    CrowdSlabs* of = (CrowdSlabs*)gLight.crowd;
+    if (of == nullptr) return here;
+    CrowdHead* head = of->head;
+    const uint holds = head->holds, slices = min(head->slices, 4u);
+    const bool still = head->poses < 2u, parted = (of->flags & kCrowdParted) != 0u;
+    here.before = here.behind = kNothingYet;
+    [loop] for (uint i = 0; i < slices; ++i) {
+        const int3 on = int3(p + int2(head->size * uint2(i % head->beside.x, i / head->beside.x)), 0);
+        float4 second = float4(0);
+        if ((holds & kHoldsSecond) != 0u) second = of->second.Load(on);
+        gather(here.before, filmOf(of->light.Load(on), second, holds, still, head), 1.0 / float(slices));
+        if (!parted) continue;
+        second = float4(0);
+        if ((holds & kHoldsSecond) != 0u) second = of->underSecond.Load(on);
+        gather(here.behind, filmOf(of->under.Load(on), second, holds, still, head), 1.0 / float(slices));
+    }
+    const int3 on = int3(p + int(gLight.margin), 0);
+    if ((of->flags & kCrowdLow) != 0u) {
+        const float near = solidAt(float2(on.xy) + 0.5).x;
+        here.before = lay(here.before, filmOf(crowdLow(head, of->low, float2(p) + 0.5, near > 0.0 ? 1.0 / near : 1e30), float4(0), holds & ~kHoldsSecond, still, head));
+    }
+    here.parted = parted && (here.behind.through < 1.0 || any(here.behind.s.xyz > 0.0) || any(here.behind.ow.xyz > 0.0));
+    if (here.parted && (gLight.flags & GLASS_MOVES) != 0u && gLight.glassNear.Load(on).x > 0.0) {
+        const float4 lit = gLight.glassLight.Load(on);
+        float3 shown = float3(0.0);
+        if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(on).xyz;
+        here.pane = { float4(shown, lit.w), float4(lit.xyz, 0.0) };
+        const float open = max(through(on), 0.0);
+        here.behind.ow *= open, here.behind.s *= open;
+    }
+    here.any = here.parted || here.before.through < 1.0 || any(here.before.s.xyz > 0.0) || any(here.before.ow.xyz > 0.0);
+    return here;
+}
+// The most that a channel of theirs shows.
+float mostOf(CrowdHere here) { return LOOK_MOST * (most(here.before.s.xyz) + most(here.behind.s.xyz)) + most(here.before.ow.xyz) + most(here.behind.ow.xyz); }
+
 // The cards at a pixel of the frame at a moment of the shutter, 0 to 1, that lie before what is `near` (0: all): their light,
 // and what they let through of what is behind them. Compare depths at the source in the first view, read coverage
 // at the pixel to which the light has moved.
@@ -363,14 +422,20 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         CardBits bits = CardBits(gLight.cards, uint2(corner));
         shows = bits.more();
     }
-    if (!shows && dark(corner, leastOf<VEIL>())) return;
+    // In a dark place there may still be a copy that glows, which is asked of each pixel.
+    const bool dim = !shows && dark(corner, leastOf<VEIL>());
+    if (dim && gLight.crowd == 0u) return;
     const bool layered = (gLight.flags & GLASS_MOVES) != 0u;
     Glowing still, solid, layer, stillVeil, solidVeil, layerVeil;
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u);
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
         if (any(on < 0) || any(on >= view)) continue;
-        const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), leastOf<VEIL>());
+        const bool inFrame = all(xy >= 0) && all(xy < extent);
+        CrowdHere crowd = kNoCrowd;
+        if (inFrame) crowd = crowdAt(xy);
+        if (dim && mostOf(crowd) * gLight.exposure <= leastOf<VEIL>()) continue;
+        const Light light = lightAt(uint2(on), uint2(xy), inFrame, leastOf<VEIL>());
         // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
             // They are shown without a look, as paper is. A veil's light begins at white wherever the bloom's does.
@@ -395,22 +460,23 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
-        // goes on without it.
-        if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) {
-            LinedHere lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
-            if (lines.any) {
-                if (layered) {  // what lies behind the transparent layer hides nothing of its light
+        // goes on without it. So are the copies', which are in no frame with lines.
+        if ((gLight.lines != nullptr || crowd.any) && inFrame) {
+            LinedHere lines = (LinedHere)0;
+            if (gLight.lines != nullptr) lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
+            if (lines.any || crowd.any) {
+                if (layered && lines.any) {  // what lies behind the transparent layer hides nothing of its light
                     const float behind = behindOf(lines);
                     const float4 lit = gLight.glassLight.Load(int3(on, 0));
                     float3 shown = float3(0.0);
                     if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(int3(on, 0)).xyz;
                     lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
                 }
-                if (cards) {
+                if (cards && lines.any) {
                     const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, float2(xy), 1.0 / awayOf(lines)).w;
                     [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
                 }
-                const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines);
+                const Light lined = lightAt(uint2(on), uint2(xy), true, leastOf<VEIL>(), lines, crowd);
                 const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
                 still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));
                 glow = min(glow, whole);

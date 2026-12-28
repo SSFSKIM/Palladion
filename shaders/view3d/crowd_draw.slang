@@ -56,12 +56,21 @@ struct Varying {
 float3x3 back(Leaf l) {
     const float3 a = cross(l.up, l.corner), b = cross(l.corner, l.across), c = cross(l.across, l.up);
     float volume = dot(l.across, a);
-    const float least = 1e-3 * length(c) * length(l.corner);  // seen from its edge
+    const float least = max(1e-3 * length(c) * length(l.corner), 1e-30);  // seen from its edge
     if (abs(volume) < least) volume = volume < 0 ? -least : least;
     const float3x3 m = float3x3(a / volume, b / volume, c / volume);
     float3x3 o;
     [ForceUnroll] for (uint i = 0; i < 3; ++i) o[i] = float3(m[i].xy / gPush.head->focal, m[i].z - dot(m[i].xy, gPush.head->middle) / gPush.head->focal);
     return o;
+}
+
+// One that comes up from nothing, or goes, is a thousandth of its size as it does.
+Leaf notNothing(Leaf l, Leaf other) {
+    const float3 n = cross(l.across, l.up);
+    if (dot(n, n) > 0.0) return l;
+    l.corner += 0.5 * (l.across + l.up - 1e-3 * (other.across + other.up));
+    l.across = 1e-3 * other.across, l.up = 1e-3 * other.up;
+    return l;
 }
 
 [shader("vertex")]
@@ -78,7 +87,8 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     // Of the coarse layer's levels the k-th holds the copies from k N / kCrowdLevels on (crowdArguments).
     if (coarse) for (const uint n = found()->coarse; (o.what.y + 1) * n / kCrowdLevels <= i - found()->fine;) ++o.what.y;
     const uint last = head->poses - 1, p0 = coarse ? 0 : min(instance, last), p1 = coarse ? last : min(instance + 1, last);
-    const Leaf from = leafAt(gPush.copies, head->poses, i, p0), to = p1 == p0 + 1 ? leafAfter(gPush.copies, head->poses, i, p0) : leafAt(gPush.copies, head->poses, i, p1);
+    Leaf from = leafAt(gPush.copies, head->poses, i, p0), to = p1 == p0 + 1 ? leafAfter(gPush.copies, head->poses, i, p0) : leafAt(gPush.copies, head->poses, i, p1);
+    from = notNothing(from, to), to = notNothing(to, from);
     if ((gPush.flags & kNearest) != 0) {
         const float side = max(dot(from.across, from.across), dot(from.up, from.up)) * head->focal * head->focal;
         if (o.tint.w * wears()[o.what.x].most < kWeight || side < kLeast * kLeast * from.corner.z * from.corner.z) return o;

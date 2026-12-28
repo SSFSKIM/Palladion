@@ -218,10 +218,13 @@ void put_rows(float (*to)[4], const M4& m) {
 // Beside one another, in about the picture's shape.
 std::array<U, 2> beside(U n) { return n == 1 ? std::array{1u, 1u} : n == 4 ? std::array{2u, 2u} : std::array{4u, 4u}; }
 
-// A still frame may name its camera three times (scene::middle_of_still).
-bool moves(const scene::FrameDescription& d) {
-  const scene::EyeBetween eye(d.view->steps);
-  return eye.moves() || eye.zooms() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->steps > 1; }));
+// Whether what leads from the rows' places to the scene turns left into right.
+bool turns_over(const scene::Draw3& d) {
+  const auto volume = [](const auto& m) {
+    return dot(P3{m[0], m[1], m[2]}, cross(P3{m[4], m[5], m[6]}, P3{m[8], m[9], m[10]}));
+  };
+  const auto& below = d.copied->below;
+  return (volume(scene::Between(d.model[0], d.model[0]).at(4)) < 0) != (!below.empty() && volume(below[0]) < 0);
 }
 constexpr bool takes_low(const scene::Draw3& d) { return d.apart() && d.flat->soft > 0; }
 
@@ -277,6 +280,12 @@ std::shared_ptr<const scene::FlatPicture> FlatPictures::of(const scene::Draw3& d
   return out;
 }
 
+// A still frame may name its camera three times (scene::middle_of_still).
+bool crowd_moves(const scene::FrameDescription& d) {
+  const scene::EyeBetween eye(d.view->steps);
+  return eye.moves() || eye.zooms() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->steps > 1; }));
+}
+
 bool has_crowd(const scene::FrameDescription& d) {
   return d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->crowd; });
 }
@@ -292,7 +301,7 @@ CrowdPlan CrowdPlan::of(const scene::FrameDescription& d, U width, U height, boo
         (draw.domain == schema::RadiometricDomain::DisplayReferred ? shown : light) = true;
         p.low = p.low || takes_low(draw);
       }
-  const bool moving = moves(d);
+  const bool moving = crowd_moves(d);
   p.more = p.light = light, p.shown = shown;
   p.low = p.low && light != shown;  // the layer has room for one kind
   p.slices = moving ? abi::kCrowdPoses - 1 : 1;
@@ -399,11 +408,11 @@ Cost texels(Bytes each) {
 // ---- engine.crowd.list
 namespace list {
 enum Slot : U { Initial, Poses, Draws, Pairs, Pairs2, Table, Sums, Pieces, Ranks, Slots };
-enum Pass : U { Initialize, Keys, Room, Cut, FirstSort };
+enum Pass : U { Initialize, Keys, Room, Cuts, Begins, Cut, FirstSort };
 enum Sorting : U { Count, Blocks, Before, Move, Sorts };
 constexpr U kRounds = 4, Records = FirstSort + kRounds * Sorts, Arguments = Records + 1;
 struct Push {
-  Bytes head, poses, draws, pairs, copies, pieces, ranks, seen, taken;
+  Bytes head, poses, draws, pairs, copies, pieces, ranks, seen, taken, cuts;
   U base, end;
 };
 struct SortPush {
@@ -444,7 +453,10 @@ Fragment plan(const NodeShape& node) {
   }
   pass("crowd.keys", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, Write), own(Ranks, Write), out(CrowdListTaken, Write)}), "units", 60'000'000);
   pass("crowd.room", {out(CrowdListHead, Read), own(Pairs, Write)}, nullptr, 0);
-  pass("crowd.pieces", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, ReadWrite), own(Pieces, Write)}), "units", 60'000'000);
+  // What is counted lies where the sort has nothing yet.
+  pass("crowd.cuts", with_rows({out(CrowdListHead, Read), own(Poses, Read), own(Draws, Read), own(Pairs, Read), own(Pairs2, Write)}), "units", 60'000'000);
+  pass("crowd.begins", {out(CrowdListHead, ReadWrite), own(Pairs2, ReadWrite)}, nullptr, 0);
+  pass("crowd.pieces", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, ReadWrite), own(Pieces, Write), own(Pairs2, Read)}), "units", 60'000'000);
   for (U round = 0; round < kRounds; ++round) {
     const U from = round % 2 ? Pairs2 : Pairs, to = round % 2 ? Pairs : Pairs2;
     pass("crowd.count", {own(from, Read), own(Table, Write)}, nullptr, 0);
@@ -454,7 +466,7 @@ Fragment plan(const NodeShape& node) {
   }
   pass("crowd.write", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Pairs, Read), own(Pieces, Read), own(Ranks, Read), out(CrowdListCopies, Write), out(CrowdListSeen, Write)}), "records", 60'000'000);
   pass("crowd.arguments", {out(CrowdListHead, ReadWrite), own(Pairs, Read)}, nullptr, 0);
-  f.passes[Keys].table = f.passes[Cut].table = f.passes[Records].table = Draws;
+  f.passes[Keys].table = f.passes[Cuts].table = f.passes[Cut].table = f.passes[Records].table = Draws;
   return f;
 }
 
@@ -489,8 +501,8 @@ void upload(const CpuContext& c) {
     const scene::Draw3& draw = f.source->scene3->draw(d.scene);
     abi::CrowdWear w{};
     w.flags = look_of(draw).meta[0] & 0xFFFu;
-    if (!draw.double_sided) w.flags |= abi::kCrowdOneSided;
-    w.draw = d.scene;
+    if (!draw.double_sided) w.flags |= abi::kCrowdOneSided | (turns_over(draw) ? abi::kCrowdMirrored : 0u);
+    w.draw = d.scene, w.specular = 1 + look_of(draw).params[3];
     if (!draw.apart()) w.flags |= abi::kCrowdOpaque;
     w.most = draw.flat->most, w.soft = all.head.coarse ? draw.flat->soft : 0;
     ir::Hash shown{};
@@ -541,10 +553,10 @@ void record(RecordContext& c) {
     return e->end();
   }
   Push push{address(SlotRef::output(Port::Main, CrowdListHead)), address(SlotRef::own(Poses)), 0, address(SlotRef::own(Pairs)), address(SlotRef::output(Port::Main, CrowdListCopies)), address(SlotRef::own(Pieces)), address(SlotRef::own(Ranks)),
-            address(SlotRef::output(Port::Main, CrowdListSeen)), address(SlotRef::output(Port::Main, CrowdListTaken)), U(c.chunk.begin), U(c.chunk.end)};
-  if (pass == Arguments || pass == Room) {
+            address(SlotRef::output(Port::Main, CrowdListSeen)), address(SlotRef::output(Port::Main, CrowdListTaken)), address(SlotRef::own(Pairs2)), U(c.chunk.begin), U(c.chunk.end)};
+  if (pass == Arguments || pass == Room || pass == Begins) {
     const U n = pass == Room ? all.head.room / kRows : 1;
-    if (n) e->dispatch(c.pipelines[pass == Room ? 7 : 2], &push, sizeof push, n);
+    if (n) e->dispatch(c.pipelines[pass == Room ? 7 : pass == Begins ? 10 : 2], &push, sizeof push, n);
     return e->end();
   }
   const TableRow row = c.table(*e);
@@ -567,7 +579,7 @@ void record(RecordContext& c) {
   }
   push.draws = row.address;
   const U count = all.head.units ? push.end - push.base : 0;
-  if (count) e->dispatch(c.pipelines[pass == Keys ? 0 : pass == Cut ? 8 : 1], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
+  if (count) e->dispatch(c.pipelines[pass == Keys ? 0 : pass == Cut ? 8 : pass == Cuts ? 9 : 1], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
   e->end();
 }
 }  // namespace list
@@ -828,11 +840,10 @@ void ensure_crowd_list_form(Registry& r) {
   require(r.add_form({kCrowdListForm, {bytes("head", 16), bytes("copies", 4), bytes("seen", 4), bytes("taken", 8)}, ""}, &error), error);
 }
 
-void register_crowd_kinds(Registry& r) {
-  if (r.kind(kCrowdList)) return;
-  ensure_crowd_list_form(r), ensure_solids_forms(r);
+void ensure_crowd_forms(Registry& r) {
+  if (r.form(kCrowdLightForm)) return;
+  ensure_crowd_list_form(r);
   std::string error;
-  rows::ensure_form(r);
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
   const auto texture = [](const char* name, U more) { return Component{name, gpu::SlotKind::Texture, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexCopySrc | more}; };
   require(r.add_form({kCrowdLightForm, {bytes("light", 4)}, ""}, &error), error);
@@ -855,6 +866,13 @@ void register_crowd_kinds(Registry& r) {
       if (both && parted) parts.push_back(texture("under_shown", gpu::kTexStorage));
       require(r.add_form({cards_form(both, parted), std::move(parts), ""}, &error), error);
     }
+}
+
+void register_crowd_kinds(Registry& r) {
+  if (r.kind(kCrowdList)) return;
+  ensure_crowd_forms(r), ensure_solids_forms(r);
+  std::string error;
+  rows::ensure_form(r);
   const auto param = [](std::string name, ParamType type, bool shape = false) {
     ParamDecl p;
     p.name = std::move(name), p.type = type, p.shape = shape;
@@ -924,7 +942,7 @@ void register_crowd(Registry& r) {
     i.exec.modules = {shaders::crowd_list(), shaders::crowd_sort()};
     for (const char* entry : {"crowdKeys", "crowdWrite", "crowdArguments"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
     for (const char* entry : {"sortCount", "sortBlocks", "sortBefore", "sortMove"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[1], entry, std::string("crowd.") + entry});
-    for (const char* entry : {"crowdRoom", "crowdPieces"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
+    for (const char* entry : {"crowdRoom", "crowdPieces", "crowdCuts", "crowdBegins"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
     i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return list::plan(nodes.front()); };
     i.exec.sizes = list::sizes;
     i.exec.outputs = [](const SizeContext& c) {
