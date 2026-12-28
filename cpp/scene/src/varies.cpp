@@ -539,6 +539,9 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
         for (const std::uint32_t s : ever_)
           if (e_.order[s].node == m.paint->footage && e_.order[s].kind == Kind::Property && e_.order[s].property == P::SampleTime) stack.push_back(s);
       }
+    if (const eval::NodePrep& p = e_.nodes[nodes[n]]; p.shader_lets_through)  // what the shader that fades it goes by: another value is as good as another shape
+      for (const std::uint32_t s : ever_)
+        if (e_.order[s].kind == Kind::Property && ((e_.order[s].node == nodes[n] && e_.order[s].property == P::BaseColor) || std::ranges::binary_search(p.shader_values, e_.order[s].node))) stack.push_back(s);
     if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
       stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     found.clear();

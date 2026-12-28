@@ -450,7 +450,7 @@ void add_members(Registry& r, bool worn) {
 std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.times) + "." + std::to_string(q.steps) + "." + std::to_string(q.least) + "." + std::to_string(q.seen); }
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
-  if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
+  if (!all_at_ || !mirrored_) return std::nullopt;  // with nothing in the way the closed form is all
   bool some = false;
   // What is alone has only itself to mirror, which shows on a metal; a graph's surface or a solid by itself pays for no rays.
   U things = 0;
@@ -484,19 +484,20 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   const Params params{Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(which[0]), Value::u32(which[1])};
   const std::vector<Input> rows = rays::met::add_looks(b, *d_->scene3);
   std::vector<Input> told;
+  if (!mirrored_at_) mirrored_at_ = mirrored_ == all_ ? *all_at_ : rays::add_scene(b, *mirrored_);
   const auto rays_of_it = [&](bool shared) {
     // Its rays are lit as the view has it where that says how much arrives. One for other frames to read is made of the scene alone:
     // each of those would else have to know what arrives in this one.
     Params record = params;
     record.push_back(Value::u32(0));
-    std::vector<std::vector<Input>> reads{formulas, {Input::of(surfaces)}, shared ? std::vector<Input>{} : shares, shared ? std::vector<Input>{} : std::vector{Input::of(around)}, of(all_at_), scenes[0], scenes[1], materials, rows};
+    std::vector<std::vector<Input>> reads{formulas, {Input::of(surfaces)}, shared ? std::vector<Input>{} : shares, shared ? std::vector<Input>{} : std::vector{Input::of(around)}, of(mirrored_at_), scenes[0], scenes[1], materials, rows};
     return shared ? b.add(kRecord, std::move(record), std::move(reads), kRecordPlace) : b.add(kMirrorRays, std::move(record), std::move(reads));
   };
   if (!record_) record_ = {rays_of_it(beside_), step};
   // Another view of the frame has moved by a part of the shutter, and what moves fast mirrors something else in it: it sends rays of its own too.
   else if (record_->second != step) told.push_back(Input::of(rays_of_it(false)));
   told.push_back(Input::of(record_->first));
-  return b.add(kSkyMirror, params, {formulas, {Input::of(surfaces)}, shares, {Input::of(around)}, of(all_at_), scenes[0], scenes[1], materials, rows, std::move(told), {}});
+  return b.add(kSkyMirror, params, {formulas, {Input::of(surfaces)}, shares, {Input::of(around)}, of(mirrored_at_), scenes[0], scenes[1], materials, rows, std::move(told), {}});
 }
 
 void register_mirror(Registry& r) {

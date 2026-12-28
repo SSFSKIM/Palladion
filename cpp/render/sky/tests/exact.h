@@ -6,6 +6,7 @@
 #include <string>
 
 #include "../src/frame.h"
+#include "palladion/render/opacity/kept.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -30,14 +31,14 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
   Implementation i;
   i.kind = kSkyLight, i.id = exact_group(rays);
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}}};
+  i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {opacity::kKeptForm}, {kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}}};
   auto& x = i.exec;
   x.modules = {check::check(), check::check_glass()};
   for (const auto& m : x.modules) x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csExact", "sky_light.exact"});
   x.plan = [turns](std::span<const NodeShape>, const PlanContext& pc) {
     Fragment f;
     f.cpu = true;
-    f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"work"}};
+    f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"work"}, {"given", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
     for (U t = 0; t < turns; ++t) {
       PassTemplate p;
       p.name = "sky_light.exact." + std::to_string(t);
@@ -47,6 +48,7 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
       use(SlotRef::input(1, 0), Read), use(SlotRef::own(3), t ? ReadWrite : Write);
       if (t + 1 == turns)
         for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) use(SlotRef::output(Port::Main, part), Write);
+      use(SlotRef::own(4), Read), p.table = 4;
       rays::parts::tell(p, pc.device_class, rays::parts::Over::Whole);
       f.passes.push_back(std::move(p));
     }
@@ -56,7 +58,7 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
   x.outputs = [room](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{0, 0, 0, room(c) * view3d::kAroundBytes}}; };
   x.sizes = [room, turns](const SizeContext& c) {
     Sizes s;
-    s.slots = {frame_bytes(*c.nodes[0], *regions::FrameContext::from(c.frame).producers.view), 64, 64, 128 * room(c)};
+    s.slots = {frame_bytes(*c.nodes[0], *regions::FrameContext::from(c.frame).producers.view), 64, 64, 128 * room(c), 16};
     // Not what it takes, which no bound of a Mac's lets by at more than a few hundred lines.
     for (U t = 0; t < turns; ++t) rays::parts::count(s, "sky_light.exact." + std::to_string(t), 1, rays::parts::kPixel);
     return s;
@@ -70,6 +72,12 @@ inline void register_exact(graph::Registry& r, std::uint32_t rays) {
     ExactPush p{};
     p.frame = address(Values), p.k = handle(K), p.s = handle(S), p.more = handle(More), p.others = address(Others), p.scene = handle(Scene), p.work = address(Work);
     if (c.template_index + 1 == turns) p.light = handle(Light), p.a = handle(OpenA), p.b = handle(OpenB), p.rest = address(Rest);
+    if (c.nodes[0]->params[0].hash != ir::Hash{}) {  // around.slang's Given
+      const TableRow row = c.table(*e);
+      const std::uint64_t given[2] = {p.frame, 0};
+      if (!row.bytes.empty()) std::memcpy(row.bytes.data(), given, sizeof given);
+      p.frame = row.address;
+    }
     // Some rows at a time: a dispatch that takes a second takes the card from everyone.
     const U rows = std::max((1u << 22) / (128 * std::max(c.width, 1u)), 8u) / 8 * 8;
     for (U row = 0; row < c.height; row += rows) {

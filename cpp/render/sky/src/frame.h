@@ -46,7 +46,9 @@ static_assert(sizeof(Frame) == 160 + 384 + 4096 + 8192);
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
 /// What moves at a step, as boxes in the frame's space, no more than kBoxes: past that, those near one another in one.
-std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step);
+std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step, bool fades);
+/// Whether a draw is in this light's way. `fades`: Lit::of's.
+bool stands_here(const scene::Draw3&, bool fades);
 /// A key view as a frame reads it, `width` by `height`.
 KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
 KeyPlace place_of(const view3d::SurfaceCamera&);
@@ -56,7 +58,7 @@ view3d::SurfaceCamera every(std::uint32_t by, view3d::SurfaceCamera, std::uint32
 /// surface's sums exactly.
 void put_points(Frame&);
 /// What everything translucent that is in the way at a step the view is described at lies within; nothing where none is.
-void put_glass(const view3d::FrameData&, Frame&);
+void put_glass(const view3d::FrameData&, bool fades, Frame&);
 /// The bytes of a node's first slot.
 std::size_t frame_bytes(const graph::Node&, const view3d::FrameData&);
 /// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.

@@ -563,6 +563,9 @@ void each_call(const scene::FrameDescription& d, F&& f) {
     f(c);
   };
   for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
+  if (d.around)  // what fades a thing at another time (scene::KeyView)
+    for (const scene::KeyView& k : d.around->keys)
+      for (const auto& c : scene::material_calls(*k.seen->scene3)) visit(visit, c);
   for (const auto& c : scene::space_calls(*d.scene3)) visit(visit, c);
   for (const auto& c : scene::paint_calls(d)) visit(visit, c);
   for (const auto& c : d.effects) visit(visit, c);

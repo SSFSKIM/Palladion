@@ -31,6 +31,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/opacity/kept.h"
 #include "palladion/render/opacity/rounds.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/pictures/map.h"
@@ -808,7 +809,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!roots.samples && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
-      lit = sky::Lit::of(description, preset, mesh_bytes);
+      lit = sky::Lit::of(description, preset, mesh_bytes, registry_->kind(opacity::kKept) != nullptr);
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }
@@ -1002,8 +1003,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return of.scene3 && std::ranges::any_of(of.scene3->runs, [](const auto& p) { return p.run->formula && std::ranges::any_of(p.run->draws, [](const auto& d) { return d.kernel.texture_count > 0; }); });
   };
   bool fields = reads_fields(*description);
-  if (description->around)
-    for (const scene::KeyView& k : description->around->keys) fields = fields || reads_fields(*k.seen);
+  if (description->around)  // whose light from all round asks the shaders too that fade something there
+    for (const scene::KeyView& k : description->around->keys) fields = fields || reads_fields(*k.seen) || opacity::worn(*k.seen->scene3);
   // Formulas may read stored fields where the package has no shader.
   static const auto kNoShaders = std::make_shared<const package::Package>();
   const auto shaders = brought.shaders || !fields ? brought.shaders : kNoShaders;

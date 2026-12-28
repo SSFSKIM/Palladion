@@ -16,7 +16,8 @@
 //   1  the triangle, by its place in the draw
 //   2  how much the triangle's second and third corner count there, 16 bits each
 //   3  the instance, by its place in the structure that the ray was asked of (InstanceIndex)
-//   4  the draw's look, 16 bits, and from bit 16 on how wide the ray is there, in metres, a half
+//   4  the draw's look, 16 bits, and from bit 16 on how wide the ray is there, in metres, a half; or less than 0: no one ray is meant,
+//      but what comes from all round in front (opacity/kept.slang), as wide as so much of the triangle's sides, and `way` says nothing
 //   5  the way of the ray, octahedral, 14 bits an axis, and from bit 28 on its moment of the shutter, 0 to 7
 struct OpacityAsk {
     uint word;
@@ -78,7 +79,7 @@ void askOpacity(OpacityAsks* a, uint asked, OpacityAsk e) {
     uint* to = (uint*)a + (list.x + kOpacityAskWords * n);
     const uint2 corner = uint2(saturate(e.corner) * 65535.0 + 0.5);
     to[0] = e.word, to[1] = e.triangle, to[2] = corner.x | corner.y << 16, to[3] = e.instance;
-    to[4] = (asked & 0xffffu) - 1u | halfOfWide(clamp(e.wide, 0.0, 65504.0)) << 16;
+    to[4] = (asked & 0xffffu) - 1u | halfOfWide(clamp(e.wide, -65504.0, 65504.0)) << 16;
     to[5] = wordOfWay(e.way) | (e.moment & 7u) << 28;
 }
 OpacityAsk readOpacityAsk(uint* from) {

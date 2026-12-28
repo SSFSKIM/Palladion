@@ -59,7 +59,9 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
 // So many times over at most: a surface is then asked about what covers a thousandth of its half sphere (around.slang, kFelt).
 constexpr float kMostFelt = 100;
 
-std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t step) {
+bool stands_here(const scene::Draw3& d, bool fades) { return rays::Casters::blocks(d) && (fades || !scene::shader_fades(d)); }
+
+std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t step, bool fades) {
   struct Thing {
     D3 middle;
     std::array<D3, 3> half;  // its box's half axes
@@ -72,7 +74,7 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
     const scene::Draw3& w = d.scene3->draw(b.draw);
-    if (!rays::Casters::blocks(w) || scene::shader_fades(w)) continue;
+    if (!stands_here(w, fades)) continue;
     const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), d.scene3->origin);
     Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
     for (int a = 0; a < 3; ++a) {
@@ -228,13 +230,13 @@ void put_points(Frame& f) {
   std::ranges::copy(all, f.point);
 }
 
-void put_glass(const view3d::FrameData& view, Frame& f) {
+void put_glass(const view3d::FrameData& view, bool fades, Frame& f) {
   constexpr double kFar = 1e30;
   std::ranges::fill(f.glass_lo, float(kFar)), std::ranges::fill(f.glass_hi, float(-kFar));
   const scene::Scene3& s = *view.source->scene3;
   for (std::uint32_t i = 0; i < s.draw_count; ++i) {
     const scene::Draw3& d = s.draw(i);
-    if ((!d.translucent && !scene::has_holes(d)) || !rays::Casters::blocks(d) || scene::shader_fades(d)) continue;
+    if ((!d.translucent && !scene::has_holes(d)) || !stands_here(d, fades)) continue;
     regions::Box local;  // of a formula surface's reach the CPU knows nothing
     local.lo.fill(float(-kFar)), local.hi.fill(float(kFar));
     if (d.kind == scene::Draw3::Kind::Mesh) local = view.mesh(i).bounds;

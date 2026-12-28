@@ -35,6 +35,7 @@ struct Halves : ISurfaceMaterial {
 )";
 
 enum class How { None, Said, Shader };
+enum class By { Panel, Ball, Sky };  // a sun with a panel; or with a ball, by which a frame's lamps are asked as many are (view3d::many_lamps); or a sky and a fill
 struct Film : eval::test::Rows {
   std::uint32_t sheet(std::uint32_t parent, std::vector<double> at, std::vector<double> half) {
     S::MeshResourceT m;
@@ -62,9 +63,10 @@ struct Film : eval::test::Rows {
     pkg->composition->nodes[n]->kind.AsSurface()->shader = s;
     if (own) faint(n, 1);
   }
-  // `ball`: in place of the panel, by which a frame's lamps are asked as many are (view3d::many_lamps).
-  std::shared_ptr<const scene::OpenedScene> open(How how, bool ball = false) {
+  std::shared_ptr<const scene::OpenedScene> open(How how, By by) {
     base(camera(), P::Translation, constant({0, 0, 4}));
+    if (by == By::Sky) return sky(how);
+    const bool ball = by == By::Ball;
     // From far to the right and above, down to the middle of the picture; the sheets hang half-way, where the camera doesn't look.
     const double turn = std::atan2(5., 3.);
     const auto slants = [&](std::uint32_t n) { base(n, P::Rotation, constant({0, std::sin(turn / 2), 0, std::cos(turn / 2)})); };
@@ -94,6 +96,32 @@ struct Film : eval::test::Rows {
     S::NodeKindUnion u;
     u.Set(std::move(c));
     if (how != How::None) halves(how, group(add(std::move(u), 0, "Copies")), {0, 0, 0}, .12, .9, .5, b.column(reads(rows, 1)));
+    return opened();
+  }
+  // The sheets hang low beside the picture, one that flies past and copies among them, and a bar is behind them.
+  std::shared_ptr<const scene::OpenedScene> sky(How how) {
+    const auto above = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
+    base(above, P::LightColor, constant({.4, .6, 1})), base(above, P::HorizonColor, constant({.7, .8, 1})), base(above, P::GroundColor, constant({.3, .3, .3}));
+    base(above, P::Illuminance, constant({2})), base(fill, P::Illuminance, constant({.6}));
+    base(sheet(0, {0, 0, 0}, {12, 12, 1}), P::BaseColor, constant({.6, .6, .6}));
+    t().root = frames(kFrames);
+    halves(how, 0, {3.85, -.95, .5}, .9, .85, .3);
+    halves(how, 0, {4.0, -.5, .42}, .8, .25, .6);
+    const auto flies = group();
+    base(flies, P::Translation, expr({b.constant(0).id, (b.time() * 4. - .5).id, b.constant(0).id}));
+    halves(how, flies, {3.65, .3, .75}, .6, .7, .4);
+    sheet(0, {4.2, 0, .9}, {.1, 2, 1});
+    const auto rows = table(kRows);
+    const E k = b.param(0);
+    formula(rows, "place", {3.6 + 0.35 * cos(k * 2.4 + b.time() * 3.0), 0.9 + 0.5 * sin(k * 1.7), 0.25 + 0.01 * k}, Kind::Place), formula(rows, "share", {0.2 + 0.06 * k});
+    S::CopiesT c;
+    c.table = rows, c.place = 0;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    if (how != How::None) halves(how, group(add(std::move(u), 0, "Copies")), {0, 0, 0}, .2, .9, .5, b.column(reads(rows, 1)));
+    return opened();
+  }
+  std::shared_ptr<const scene::OpenedScene> opened() {
     ir::Diagnostics d;
     std::shared_ptr<const scene::OpenedScene> out;
     if (auto package = daemon::jobs::build_package(wire(), d)) out = scene::OpenedScene::open(std::move(package->file), d);
@@ -102,9 +130,9 @@ struct Film : eval::test::Rows {
   }
 };
 
-class ShadedFrames : public ::testing::TestWithParam<bool> {};
+class ShadedFrames : public ::testing::TestWithParam<By> {};
 TEST_P(ShadedFrames, TheShadowsOfWhatAShaderFadesAreThoseOfWhatIsAsFaint) {
-  if (GetParam() && !kLit) GTEST_SKIP() << "balls are Vulkan's";
+  if (GetParam() == By::Ball && !kLit) GTEST_SKIP() << "balls are Vulkan's";
   const auto shaded = Film().open(How::Shader, GetParam()), said = Film().open(How::Said, GetParam()), none = Film().open(How::None, GetParam());
   ASSERT_TRUE(shaded && said && none);
   std::vector<std::int64_t> all;
@@ -162,14 +190,14 @@ TEST_P(ShadedFrames, TheShadowsOfWhatAShaderFadesAreThoseOfWhatIsAsFaint) {
       double far, mean, shade, shades;
       apart(asked[f], told[f], far, mean), apart(told[f], bare[f], shade, shades);
       std::fprintf(stderr, "[shaded] frame %zu: %.4f %% of the pixels are apart, %.4f of 255 in the mean; the shadows are %.1f %% and %.2f\n", f, 100 * far, mean, 100 * shade, shades);
-      EXPECT_GT(shade, .05) << "the shadows aren't in the picture";
+      EXPECT_GT(shade, GetParam() == By::Sky ? .03 : .05) << "the shadows aren't in the picture";
       EXPECT_LT(far, .002) << "frame " << f << ", " << steps << " steps";
       EXPECT_LT(mean, .3) << "frame " << f << ", " << steps << " steps";
     }
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(Lamps, ShadedFrames, ::testing::Bool(), [](const auto& i) { return i.param ? "ABall" : "APanel"; });
+INSTANTIATE_TEST_SUITE_P(Lamps, ShadedFrames, ::testing::Values(By::Panel, By::Ball, By::Sky), [](const auto& i) { return i.param == By::Panel ? "APanel" : i.param == By::Ball ? "ABall" : "ASky"; });
 
 }  // namespace
 }  // namespace palladion::render::sky::test

@@ -22,6 +22,7 @@
 #include "palladion/render/loop/mix.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/opacity/kept.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/pictures/map.h"
 #include "palladion/render/rays/rays.h"
@@ -157,6 +158,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   materials::add_materials(r, shaders, reads_cards(base));
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   shadows::add_shaded(r, shaders, gpu::DeviceClass::VulkanCore);
+  opacity::add_kept(r, shaders, gpu::DeviceClass::VulkanCore);
   return r.freeze();
 }
 

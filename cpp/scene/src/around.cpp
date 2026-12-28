@@ -250,12 +250,16 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     if (!still[i]) return;
     Draw3 w = seen;
     const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
+    // A shader that fades it keeps all that it goes by.
+    const bool fades = shader_fades(seen);
     w.material = {};
+    if (fades && seen.shader->uses_base) w.material.base_color = seen.material.base_color;
     w.material.base_color[3] = alpha;
-    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.cut_shader = {}, w.cut_light.reset(), w.in_body.reset(), w.inside_of.reset(), w.skin = {};
+    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.cut_color.reset(), w.cut_shader = {}, w.cut_light.reset(), w.in_body.reset(), w.inside_of.reset();
+    if (!fades) w.vertex_colors = false, w.shader = {}, w.skin = {};
     // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
     std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
-    if (w.copied && w.copied->looks) {
+    if (w.copied && w.copied->looks && !fades) {
       auto alike = std::make_shared<Copied>(*w.copied);
       std::fill_n(alike->own.begin(), 4, eval::kNone), alike->params.clear();  // each one's opacity stays, by which light goes through
       if (alike->own[4] == eval::kNone) alike->looks = nullptr;

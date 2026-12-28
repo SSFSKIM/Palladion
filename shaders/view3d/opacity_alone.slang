@@ -77,7 +77,7 @@ uint64_t sourced(uint64_t* sources, uint64_t at, uint of) { return of == 0u ? at
 
 // `sources`: the addresses of what is made for the frame.
 public OpacityPlace opacityPlace(uint* asks, uint64_t* sources, uint code, uint n, uint reads) {
-    const OpacityAsk e = readOpacityAsk(entryOf(asks, code, n));
+    OpacityAsk e = readOpacityAsk(entryOf(asks, code, n));
     OpacityFrame* frame = (OpacityFrame*)(asks + ((OpacityAsks*)asks)->frame);
     OpacityLook* look = (OpacityLook*)(asks + frame->looks) + e.look;
     const uint step = frame->step[e.moment];
@@ -114,6 +114,10 @@ public OpacityPlace opacityPlace(uint* asks, uint64_t* sources, uint code, uint 
     const float3 w = float3(1.0 - e.corner.x - e.corner.y, e.corner);
     const float3 b = place.way(t.pb - t.pa), c = place.way(t.pc - t.pa), across = cross(b, c) * place.side;
     const float area = max(dot(across, across), 1e-30);
+    if (e.wide < 0.0) {  // from all round: as from the way whose slant is about the mean of all of them, by how much each brings
+        e.way = across * (-0.6 / sqrt(area)) - b * (0.8 / max(length(b), 1e-30));
+        e.wide *= -sqrt(sqrt(area));
+    }
     MaterialPoint at = {};
     const float3 here = place.point(t.point(w));
     at.own = t.point(w);
