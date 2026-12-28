@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <deque>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -50,6 +52,7 @@
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/mesh.h"
+#include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/meter.h"
@@ -237,7 +240,7 @@ std::array<std::uint32_t, 5> RecordSets::around(std::int64_t frame) const {
 }
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
-    : scene_(std::move(scene)), worker_(scene_, options), all_light_(options.all_light) {
+    : scene_(std::move(scene)), worker_(scene_, options), spreads_(std::make_shared<MeshSpreads>()), all_light_(options.all_light) {
   if (!scene_ || scene_->views().empty()) return;
   views_ = std::make_shared<Views>();
   for (const auto& v : scene_->views()) {
@@ -288,6 +291,55 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
   return out;
 }
 
+// Until one view follows the poses along the arc, a large fast turn can tear or miss the sweep altogether. For
+// shallower turns the two smooth, nearly straight streaks are preferable to eight separated pictures. Use the
+// same half-shutter span in an eight-step description as in one of two moments: the graph decides again there.
+static InSteps::Why long_turn(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height,
+                              const regions::ResourceFn& resources, MeshSpreads& meshes) {
+  constexpr double least = std::numbers::pi / 3 - 1e-6;  // 60 degrees, allowing for the poses' float rounding
+  if (!d.scene3 || !d.view) return {};
+  const auto bends = [](double angle, double radius) { return radius * (1 - std::cos(angle / 2)) >= 8; };
+  const auto told = [](const char* what) { return InSteps::Why{std::string(what) + " turns by more than a third of a circle while the shutter is open", "A slower turn is quick, and so is a small thing's.", {}}; };
+  const auto& camera = d.view->steps;
+  if (camera.size() > 1) {
+    const auto a = (camera.size() - 1) / 4;
+    const double angle = scene::Between(scene::Pose(camera[a].view_from_world), scene::Pose(camera[a + camera.size() / 2].view_from_world)).turn() / 2;
+    if (angle >= least && bends(angle, std::hypot(width, height) / 2)) return told("the camera");
+  }
+  for (const auto& placed : d.scene3->runs) {
+    if (placed.run->steps == 1) continue;
+    for (const auto& w : placed.run->draws) {
+      if (w.kind != scene::Draw3::Kind::Mesh || w.copied || w.model.size() < 2) continue;
+      const auto a = (w.model.size() - 1) / 4, b = a + w.model.size() / 2;
+      if (w.model[a].turn == w.model[b].turn) continue;
+      const double angle = scene::Between(w.model[a], w.model[b]).turn() / 2;
+      if (angle < least) continue;
+      const auto box = meshes.of(w.mesh, 0, resources);
+      for (const auto step : {a, b}) {
+        const auto m = view3d::ClipOf(d, width, height, std::uint32_t(step))(w.model[step]);
+        if (m[15] <= 0) continue;
+        const double x = m[12] / m[15], y = m[13] / m[15];
+        double radius = 0;
+        for (unsigned corner = 0; corner < 8; ++corner) {
+          const auto row = [&](unsigned k) {
+            double v = m[12 + k];
+            for (unsigned axis = 0; axis < 3; ++axis) v += m[axis * 4 + k] * ((corner >> axis & 1u) ? box.hi : box.lo)[axis];
+            return v;
+          };
+          const double z = row(3);
+          if (z > 0) radius = std::max(radius, std::hypot((row(0) / z - x) * width, (row(1) / z - y) * height) / 2);
+        }
+        if ((std::abs(x) - 1) * width > 2 * radius || (std::abs(y) - 1) * height > 2 * radius) continue;
+        if (!bends(angle, radius)) continue;
+        InSteps::Why out = told("something large");
+        out.things.push_back({"", w.entity});
+        return out;
+      }
+    }
+  }
+  return {};
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
@@ -310,6 +362,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
       }))
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
+  if (!still && !blur.middle && !long_turn(*two, blur.size[0], blur.size[1], resources_of(scene_), *spreads_).why.empty()) return nullptr;
   if (!still && !blur.lit && view3d::has_lines(*two)) return nullptr;  // engine.shutter alone draws none
   // Copies have two placed meshes for motion, but no interpolated place in the middle view.
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
@@ -805,7 +858,7 @@ static InSteps::Why why_cut(const scene::FrameDescription& d) {
 
 // Why a frame that could be drawn from two views is drawn at each step of its shutter, to its author. What stops falling back goes from here
 // with its condition.
-static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height) {
+static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height, const InSteps::Why& turn) {
   using enum view3d::ShutterRefuses;
   switch (view3d::shutter_refuses(d, width, height)) {
     case Air: {
@@ -824,6 +877,7 @@ static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t
     case Nothing: break;
   }
   if (InSteps::Why cut = why_cut(d); !cut.why.empty()) return cut;
+  if (!turn.why.empty()) return turn;
   // One view would do if the 2D rested (graph::views_of).
   if (scene::moving_steps(d) == 1 && d.overlay.size() > 1)
     return {"a light changes while flat drawing over the 3D changes too", "A frame in which only the one or the other changes is quick.", {}};
@@ -932,7 +986,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Only the wide views carry the tiles of newly uncovered surfaces, even when no visible point moves.
   const bool sliding = scene::cutters_slide(*description);
   const bool cut_steps = sliding && (description->scene3->cut_steps != scene::Scene3::CutSteps::None || !registry_->kind(view3d::kShutterLookup));
-  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps;
+  const InSteps::Why turn = roots.two_views && !layers_only && scene::moving_steps(*description) > 3
+      ? long_turn(*description, settings.output_width, settings.output_height, resources, *spreads_) : InSteps::Why{};
+  const bool by_two = turn.why.empty() && view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps;
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
   const bool airy = description->scene3 && !description->scene3->densities.empty();
   if ((airy || view3d::has_lines(*description)) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws neither
@@ -1257,7 +1313,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.wide = {};
   }
   if (in_steps_ && frame && !layers_only && description->scene3 && (has_3d(*description) || scene::lit(*description->scene3)) && !roots_.ids && !roots_.sums && scene::scene3_steps(*description) > 2 && graph::views_of(*description, roots) == graph::Views::Each)
-    if (const InSteps::Why why = roots_.two_views ? why_in_steps(*description, settings.output_width, settings.output_height) : in_steps_->plain(); !why.why.empty())
+    if (const InSteps::Why why = roots_.two_views ? why_in_steps(*description, settings.output_width, settings.output_height, turn) : in_steps_->plain(); !why.why.empty())
       in_steps_->add(why, scene::scene3_steps(*description), *frame);
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
