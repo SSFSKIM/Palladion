@@ -365,13 +365,9 @@ int main(int argc, char** argv) try {
       if (!cups.empty()) cups[0].to = way[0](k / 24.);
       char name[32];
       std::snprintf(name, sizeof name, "/%05u.ppm", k);
-<<<<<<< HEAD
-      picture(l.heap.is, dir + name, g, cups, balls, floor, view, int(o["W"]));
-=======
       if (scene == "splash") balls = {{0, 0, double(way[0](k / 24.)[11]), l.shapes[0].size[0]}};
-      picture(dir + name, g, cups, balls, floor, view, int(o["W"]));
+      picture(l.heap.is, dir + name, g, cups, balls, floor, view, int(o["W"]));
       if (scene == "splash") maps(dir + name, *solver, s, l);
->>>>>>> p3/wakes
     }
   }
   std::printf("%s: %.2f s a second of film\n", d->facts().adapter.c_str(), stepped / l.steps * 24);
