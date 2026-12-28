@@ -3,13 +3,15 @@ it, so that it takes its stand-in's place. What is clean and within the limits k
 
 from __future__ import annotations
 
+from copy import deepcopy
 from importlib.metadata import version
 from typing import Any, Mapping
 
 import numpy as np
 
 from . import Job, NotMade, clean, likeness, matter, meshopt, stand, thin
-from .glb import Glb, Unread
+from .bake import opened, written
+from .glb import Glb, Unread, shown
 
 _AXIS = {"x": 0, "y": 2, "z": 1}  # the engine's axes in glTF's
 DEFAULTS: dict[str, Any] = {"turned": "0", "level": "none", "faced": False, "faces": True, "holes": "0.02", "shells": True,
@@ -22,8 +24,8 @@ def make(job: Job) -> dict:
     try:
         g = Glb.read(job.input("mesh"))
         named(g, job.form)
-        found = pictured(g, job) | within(g, job.form["limits"], ask) | placed(g, job.form, ask)
-        g.compact()
+        found = pictured(g, job) | within(g, job.form["limits"], ask, drawable=True) | _glass(g) | placed(g, job.form, ask)
+        g.compact(job.signs)
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
     (job.out / "thing.glb").write_bytes(g.bytes())
@@ -53,14 +55,91 @@ def pictured(g: Glb, job: Job, living: bool = False) -> dict[str, str]:
     first (``matter.mended``), since what a picture shows of a metal is the room."""
     if not any(r == "picture" for r, _ in job.inputs) or thin.meant(g, thin.pieces(g)):
         return {}
-    return matter.mended(g, living) | likeness.over(g, job.input("picture").read_bytes())
+    unlit = [p.read_bytes() for p in job.all("unlit")]
+    return matter.mended(g, living) | likeness.over(g, job.input("picture").read_bytes(), *unlit)
 
 
-def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False) -> dict[str, str]:
+def _glass(g: Glb) -> dict[str, str]:
+    """The engine draws a clear pane by opacity, not refraction. Keep the normal-incidence reflection of a dielectric,
+    and any coverage the artist gave it. A map of transmission or a cutout needs more than a single opacity."""
+    name = "KHR_materials_transmission"
+    count = 0
+    for m in g.doc.get("materials", ()):
+        ext = m.get("extensions", {})
+        if name not in ext:
+            continue
+        glass = ext.pop(name)
+        if not ext:
+            del m["extensions"]
+        amount = glass.get("transmissionFactor", 0)
+        if not amount:
+            continue
+        mode = m.get("alphaMode", "OPAQUE")
+        if "transmissionTexture" in glass or mode == "MASK" or "KHR_materials_volume" in ext:
+            raise NotMade(f"{m.get('name', 'a material')} has transmission that a single opacity can't show; export it with glass by opacity instead")
+        pbr = m.setdefault("pbrMetallicRoughness", {})
+        *rgb, alpha = pbr.get("baseColorFactor", (1, 1, 1, 1))
+        if mode == "OPAQUE" and (use := pbr.get("baseColorTexture")):
+            # Its alpha (also a baked vertex alpha) had no effect. Other materials may read the very same file with it.
+            tex = g.doc["textures"][use["index"]]
+            if (source := shown(tex)) is None:
+                raise NotMade("the glass has a colour picture that cannot be read; export it as PNG")
+            pixels = opened(g.picture(source))
+            if pixels.shape[2] == 4:
+                g.doc["images"].append({"bufferView": g.hold(written(pixels[..., :3])), "mimeType": "image/png"})
+                g.doc["textures"].append({**{k: v for k, v in tex.items() if k != "extensions"}, "source": len(g.doc["images"]) - 1})
+                use["index"] = len(g.doc["textures"]) - 1
+        ior = ext.get("KHR_materials_ior", {}).get("ior", 1.5)
+        reflection = ((ior - 1) / (ior + 1)) ** 2
+        pbr["baseColorFactor"] = [*rgb, (alpha if mode == "BLEND" else 1) * (1 - amount * (1 - reflection))]
+        m["alphaMode"] = "BLEND"
+        count += 1
+    for key in ("extensionsUsed", "extensionsRequired"):
+        if name in g.doc.get(key, ()):
+            g.doc[key].remove(name)
+            if not g.doc[key]:
+                del g.doc[key]
+    return {"glass": f"{count} by opacity, without refraction"} if count else {}
+
+
+def _tints(g: Glb, its: list[thin.Piece]) -> set[int | None]:
+    """A colour common to all points multiplies the material (often just white). Where it varies, the baker
+    multiplies the base picture instead: give all pieces of that material a single new layout, even below the limit."""
+    bake = set()
+    for p in its:
+        q = p.drawn.primitive
+        at = q["attributes"]
+        if any(k.startswith("COLOR_") and k != "COLOR_0" for k in at):
+            raise NotMade(f"{p.drawn.part} has several sets of vertex colours; export it with just one")
+        if "COLOR_0" not in at:
+            continue
+        tint = g.table(at["COLOR_0"])
+        if not (tint == tint[0]).all():
+            bake.add(p.material)
+            continue
+        del at["COLOR_0"]
+        if (tint[0] == 1).all():
+            continue
+        materials = g.doc.setdefault("materials", [])
+        material = deepcopy(materials[p.material]) if p.material is not None else {}
+        pbr = material.setdefault("pbrMetallicRoughness", {})
+        rgba = np.ones(4)
+        rgba[:tint.shape[1]] = tint[0]
+        pbr["baseColorFactor"] = (rgba * pbr.get("baseColorFactor", (1, 1, 1, 1))).tolist()
+        q["material"] = len(materials)
+        materials.append(material)
+    for m in bake:
+        if why := thin.meant(g, [p for p in its if p.material == m], tint=True):
+            raise NotMade(f"can't bake the vertex colours: {why}; export it with those colours in its base picture")
+    return bake
+
+
+def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False, *, apart: frozenset[str] = frozenset(),
+           drawable: bool = False) -> dict[str, str]:
     """Mends the mesh and brings it within ``limits`` (``triangles``, ``picture``); one that is somebody's work (``thin.meant``) isn't
     mended, and keeps its layout. ``living``: see ``matter.mended``."""
     its = thin.pieces(g)
-    if why := thin.meant(g, its):
+    if why := ("it has parts that move on their own" if apart else thin.meant(g, its)):
         ask = {**ask, "layout": "own", "faces": False, "holes": "0", "shells": False, "specks": "0"}
     said = {} if why else matter.mended(g, living)
     names = list(dict.fromkeys(p.drawn.part for p in its))
@@ -87,11 +166,12 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bo
         raise NotMade(f"{count} triangles, and the limit is {most}; it was asked not to be thinned")
     # A hole that is closed wears nothing yet, and a new layout gives it something. All that wears a material gets it, or none.
     holed = {p.material for p, c in zip(its, patch) if c.any()}
-    own = [ask["layout"] == "own" or not (many or p.material in holed) for p in its]
+    bake = _tints(g, its) if drawable else set()
+    own = [p.material not in bake and (ask["layout"] == "own" or not (many or p.material in holed)) for p in its]
     for i, p in enumerate(its):
         if own[i] and len(new[i]) and (len(new[i]) != len(p.drawn.faces) or turned[i].any() or patch[i].any()):
             its[i], new[i] = thin.mended(g, p, new[i], turned[i])
-    got, strayed = thin.fewer(g, its, new, own, most) if many else (new, 0.0)
+    got, strayed = thin.fewer(g, its, new, own, most, apart) if many else (new, 0.0)
     anew: dict[int | None, list[int]] = {}
     for i, p in enumerate(its):
         if not len(got[i]):  # left out below

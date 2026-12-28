@@ -24,6 +24,7 @@ def _hub(place: str, repository: str, commit: str, path: str, size: int, sha256:
 
 
 _KLEIN = "5b4408e59397a4a37ccb46afe426d8ed86379441"
+_MARIGOLD = "c72066eab6d5d3b8d862a29a67b6d8cdc4d63941"
 _PIXAL = "18e1dedea2294d98e81a74897e6e760fb268ac07"
 _TRELLIS = "430a9d09b2416687018c8fe8edced2ad4858a439"
 _SKIN = "79736cad0fd84de384d5eede659b4ebd24effe33"
@@ -42,6 +43,19 @@ FILES = {
         "models/vae/flux2-vae.safetensors", "Comfy-Org/Flux-2-Klein-4B", "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
         "split_files/vae/flux2-vae.safetensors", 336211292,
         "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3", "Apache-2.0"),
+    # A model of pictures with what has learnt to take the light out of one, and a decoder of its own; its words were encoded once and for all.
+    "qwen-image-edit-2509": _hub(
+        "models/diffusion_models/qwen_image_edit_2509_int8_convrot.safetensors", "Comfy-Org/marigold-v2-0", _MARIGOLD,
+        "diffusion_models/qwen_image_edit_2509_int8_convrot.safetensors", 20499083752, "638402843782296122f42f2ff557a63a9535c4fbc3f6978308042c8d0f4012b4", "Apache-2.0"),
+    "marigold-v2-albedo": _hub(
+        "models/loras/marigold_v2_albedo.safetensors", "Comfy-Org/marigold-v2-0", _MARIGOLD,
+        "loras/marigold_v2_albedo.safetensors", 1703764632, "263ec11bb29625c5ec7b145ea2fbc9e8e7854ad4a229031e020e55d614e8e919", "Apache-2.0"),
+    "marigold-v2-albedo-vae": _hub(
+        "models/vae/marigold_v2_albedo_vae.safetensors", "Comfy-Org/marigold-v2-0", _MARIGOLD,
+        "vae/marigold_v2_albedo_vae.safetensors", 253806278, "91524d3ecafcbb25ceea3d7a76b09581eb27664fb1ba09996db3da2b1f91563f", "Apache-2.0"),
+    "marigold-v2-albedo-words": _hub(
+        "models/embeddings/marigold_v2_albedo_conditioning.safetensors", "Comfy-Org/marigold-v2-0", _MARIGOLD,
+        "embeddings/marigold_v2_albedo_conditioning.safetensors", 2573432, "f3d70cc7d4d37743e3f4da197b97a2d2847a8a172a50f86112642ecfa99834fd", "Apache-2.0"),
     "pixal3d": _hub(
         "models/diffusion_models/pixal3d_int8_convrot.safetensors", "Comfy-Org/Pixal3D", _PIXAL,
         "diffusion_models/pixal3d_int8_convrot.safetensors", 5584555824,
@@ -109,6 +123,7 @@ class Model(NamedTuple):
 
 MODELS = {
     "flux-2-klein-4b": Model("image", ("flux-2-klein-4b", "qwen3-4b", "flux2-vae"), "comfyui", 12, 600),
+    "marigold-v2-albedo": Model("image", ("qwen-image-edit-2509", "marigold-v2-albedo", "marigold-v2-albedo-vae", "marigold-v2-albedo-words"), "comfyui", 20, 600),
     "pixal3d": Model("mesh", ("pixal3d", "dino-v3-l", "trellis-2-shape", "trellis-2-texture", "birefnet"), "comfyui", 140, 1500),
     "skintokens": Model("skeleton", ("skintokens", "skintokens-vae", "qwen3-0.6b-shape", "qwen3-0.6b-saying"), "skintokens-code", 90, 3600),
 }
