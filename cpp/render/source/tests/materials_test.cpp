@@ -310,22 +310,23 @@ struct Board : IPaintedSurface {
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
 };
 // The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
-// Finer than any pixel, everywhere.
+// Finer than any pixel, everywhere; and as dear, by what the compiler can tell of it, as a march of so many steps.
 struct Grain : IPaintedSurface {
     struct Params { float none; };
     static const uint reads = 0u;
     static const uint lamps = 0u;
-    static float3 seen(float2 at) {
+    static float3 seen(float2 at, float none) {
+        for (uint k = 0u; k < 262144u && float(k) < none; ++k) at += 0.001 * sin(at.yx);
         const float2 c = floor(at * 900.0);
         return frac(sin(dot(c, float2(12.9898, 78.233))) * 43758.5453) < 0.5 ? 0.25 : 0.75;
     }
-    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(at.own.xy)); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(at.own.xy, p.none)); }
 };
 struct GrainOnce : IPaintedSurface {
     struct Params { float none; };
     static const uint reads = kAskedOnce;
     static const uint lamps = 0u;
-    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(Grain.seen(at.own.xy)); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(Grain.seen(at.own.xy, p.none)); }
 };
 struct Contours : IPaintedSurface {
     struct Params { float bands, line; };
@@ -1142,7 +1143,7 @@ TEST_F(Materials, AGrainFinerThanThePixelsIsAskedForLessInAFilm) {
   std::printf("[grain] asked once %.1f, in a film %.1f, in a still %.1f\n", rough(once), rough(film), rough(still));
   EXPECT_LT(rough(film), 0.95 * rough(once));
   EXPECT_LT(rough(still), 0.8 * rough(film));
-  EXPECT_EQ(grain("Grain", materials::Often::Film, 300'000), film);  // drawn in parts
+  EXPECT_EQ(grain("Grain", materials::Often::Film, 3'000'000), film);  // drawn in parts
 }
 
 TEST_F(Materials, APictureLiesUpright) {

@@ -149,7 +149,7 @@ void list(uint of, int2 p, uint k, Surface s, bool all, float4 here, float stren
     // Of those whose own two answers don't part, about half show nothing at the first four places, and that is all.
     ((Atomic<uint>*)(counts + (codes + kStrengths * code + how / 16u)))->add((of & kParts) != 0u ? 2u : 1u);
     uint* entry = g.points + (g.view->again + kAgainWords * (room * (codes + code) + place));
-    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how);
+    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how);
 }
 
 // How many places in all are given to the material `code`: those of its first answers, and what can be had for a part of a millisecond, `origin.y`:
@@ -192,7 +192,10 @@ void csPick(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     if (most == 0u) return;
     const uint place = ((Atomic<uint>*)(counts + code))->add(1u);
     uint* to = g.points + (g.view->again + kAgainWords * (room * code + place));
-    to[0] = from[0], to[1] = withPlaces(word, most), to[2] = from[2];
+    // Where there are too few places, one that a line may go by has the first four alone unless they show it, or the line is a strong one: one that is
+    // a quarter of a pixel wide meets them or the middle.
+    const bool all_ = (word & kSurelyParts) != 0u || float(strengthIn(word)) / 16.0 >= 2.0 * gFrom;
+    to[0] = from[0], to[1] = withPlaces(all_ ? word : withoutAll(word), most), to[2] = from[2];
     if (place % kAgainRun != 0u) return;
     const Twice twice = g.twice[code];
     const uint next = place / kAgainRun;
@@ -280,6 +283,6 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         if (!sure && bent < kBend) continue;
         // A line that no answer here has met is as strong as what was met of it near by.
         const float strength = !sure ? bent : k == 0u && line ? max(bent, float(gApart.load())) : max(bent, 24.0);
-        list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line && (g.asking & kBounded) == 0u), here, strength);  // a line a quarter of a pixel wide meets one of the first four
+        list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), here, strength);
     }
 }

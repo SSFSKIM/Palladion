@@ -186,6 +186,9 @@ public bool asksAll(uint word) { return (word >> 7 & 1u) != 0u; }
 // alone. How strongly an answer bends is told in half octaves from 4 codes on, in sixteenths; bends.slang counts them, and picks.
 public static const uint kStrengths = 12u;
 public uint strengthOf(float codes, float aside) { return uint(clamp(2.0 * log2(max(codes, 4.0) / 4.0) + aside, 0.0, float(kStrengths) - 0.05) * 16.0); }
+// Its own two answers part.
+public static const uint kSurelyParts = 1u << 10;
+public uint withoutAll(uint word) { return word & ~(1u << 7); }
 public uint withStrength(uint word, uint strength) { return word | strength << 16; }
 public uint strengthIn(uint word) { return word >> 16 & 255u; }
 // The most places that a point may have: 16, or 8 or 4.
