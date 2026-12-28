@@ -505,16 +505,31 @@ def test_all_the_light(tmp_path):
         fill.color, fill.illuminance = (1.0, 1.0, 1.0), 3.0
         return sheet(positions=[(300 * x, 300 * y, 0) for x, y, _ in SHEET["positions"]]), ceiling(), fill, camera()
 
-    _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5"))
-    assert np.allclose(picture, encoded(0.5 * 0.25 / 0.75), atol=0.012)
+    # Of light that surfaces sent on the author wants so much, as the caller says or as the strength of an automatic fill; the glow
+    # that comes straight stays. A package that says nothing of it is refused.
+    whole, once = 0.5 * 0.25 / 0.75, 0.5 * 0.25
+    for k in (0, 0.5):
+        _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5", "--fill-light", str(k)))
+        assert np.allclose(picture, encoded(once + k * (whole - once)), atol=0.012) and (record["fill_light"], record["fill_light_said_by"]) == (k, "the caller")
+    by_itself = Light(kind="fill", key="fill")
+    by_itself.illuminance = 0.5
+    _, picture, record = draw(tmp_path, content()[0], ceiling(), by_itself, camera(), options=("--light", "all", "--tolerance", "0.5"))
+    assert np.allclose(picture, encoded(once + 0.5 * (whole - once)), atol=0.012) and (record["fill_light"], record["fill_light_said_by"]) == (0.5, "the package")
+    run, _, _ = draw(tmp_path, *content(), options=("--light", "all"))
+    assert run.returncode == 3 and "--fill-light" in run.stderr
+    said = ("--light", "all", "--fill-light", "1")
+    _, picture, record = draw(tmp_path, *content(), options=(*said, "--tolerance", "0.5"))
+    assert np.allclose(picture, encoded(whole), atol=0.012)
+    _, dark, _ = draw(tmp_path, *content(), options=(*said, "--without", "glow"))
+    assert np.allclose(dark, 0, atol=1e-6)
     assert record["light"] == record["mirror"] == "all" and record["stated_fills_left_out"] == 1 and "fill_reach" not in record
     _, _, record = draw(tmp_path, *content())
     assert record["light"] == "page"
     run, _, _ = draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))
     assert run.returncode == 2
-    run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
+    run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=said)
     assert run.returncode == 3 and "mirrored-card" in run.stderr
-    _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all", "--cards-mirror", "--unchecked"))
+    _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=(*said, "--cards-mirror", "--unchecked"))
     assert record["cards"] == 1 and record["cards_mirror"]
 
 
@@ -953,7 +968,7 @@ P.run(scene)
     assert np.allclose(picture[1], encoded(np.array(want)), atol=2e-3), picture[1]
     assert record["shaders"]["types"] == "Stripes" and record["shaders"]["compiler"].startswith("slangc ") and len(record["shaders"]["module"]) == 64
     assert record["shaders"]["shared"] == ""
-    _, all_, _ = drawn("--light", "all", "--tolerance", "0.3")  # nothing stands beside it that could light it
+    _, all_, _ = drawn("--light", "all", "--fill-light", "1", "--tolerance", "0.3")  # nothing stands beside it that could light it
     assert np.allclose(all_, picture, atol=6e-3)
 
 
