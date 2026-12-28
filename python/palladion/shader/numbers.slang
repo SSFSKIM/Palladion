@@ -8,7 +8,7 @@ static const int kClasses = 8;    // each way, of a class
 // A column on one axis or two, and beside it how much of each sample is there.
 interface INumbers {
     float2 sample(int2 at, bool holes);  // the number and how much of it is there
-    bool inside(int2 at);                // whether the grid has it, or has it again
+    float3 read(float2 q, bool mask);    // number (or share shown), and its changes per step
     bool one();                          // of a single axis
     float2 size();                       // so many samples along each
     bool summed();                       // each number is by how much of it is there already, as in a coarser copy
@@ -22,7 +22,7 @@ struct Numbers2 : INumbers {
         const int2 i = around > 0 ? int2(at.x - around * int(floor(float(at.x) / float(around))), at.y) : at;
         return float2(numbers.sample(i), holes ? shown.sample(i) : 1.0);
     }
-    bool inside(int2 at) { return (!end.x || around > 0 || (at.x >= 0 && at.x < numbers.count.x)) && (!end.y || (at.y >= 0 && at.y < numbers.count.y)); }
+    float3 read(float2 q, bool mask) { return mask ? shown.reading(q, around) : numbers.reading(q, around); }
     bool one() { return false; }
     float2 size() { return float2(numbers.count); }
     bool summed() { return less; }
@@ -35,7 +35,7 @@ struct Numbers1 : INumbers {
     Field1<float> numbers, shown;
     bool end, less;
     float2 sample(int2 at, bool holes) { return float2(numbers.sample(at.x), holes ? shown.sample(at.x) : 1.0); }
-    bool inside(int2 at) { return !end || (at.x >= 0 && at.x < numbers.count); }
+    float3 read(float2 q, bool mask) { return float3(mask ? shown.reading(q.x) : numbers.reading(q.x), 0.0); }
     bool one() { return true; }
     float2 size() { return float2(float(numbers.count), 1.0); }
     bool summed() { return less; }
@@ -64,74 +64,11 @@ struct NumberColours {
     // Beside what lies where there is no number.
     float4 beside(float4 c, float there) { return c * there + float4(missing.rgb * missing.a, missing.a) * (1.0 - there); }
 
-    // How the numbers go through the middle one of three samples: as through a parabola, but no steeper than the flatter side
-    // bears. So beside flat land nothing swings below it, where a line would be drawn round nothing.
-    static float slope(float a, float b, float c) {
-        const float d = b - a, e = c - b, m = 0.5 * (d + e), most = 3.0 * min(abs(d), abs(e));
-        return d * e < 0.0 ? m : clamp(m, -most, most);
-    }
-    // Between the two middle ones of four at t: the number, and how it changes.
-    static float2 between(float4 v, float t) {
-        const float m = slope(v.x, v.y, v.z), n = slope(v.y, v.z, v.w), t2 = t * t, t3 = t2 * t;
-        return float2(v.y + (v.z - v.y) * (3.0 * t2 - 2.0 * t3) + m * (t3 - 2.0 * t2 + t) + n * (t3 - t2),
-                      (v.z - v.y) * (6.0 * t - 6.0 * t2) + m * (3.0 * t2 - 4.0 * t + 1.0) + n * (3.0 * t2 - 2.0 * t));
-    }
-    // Four in a row, of which `is` says those that are there: the others go on straight from them.
-    static float4 full(float4 v, bool4 is) {
-        if (!is.y && !is.z) v.y = v.z = is.x ? v.x : v.w;
-        else if (!is.y) v.y = is.w ? 2.0 * v.z - v.w : v.z;
-        else if (!is.z) v.z = is.x ? 2.0 * v.y - v.x : v.y;
-        if (!is.x) v.x = 2.0 * v.y - v.z;
-        if (!is.w) v.w = 2.0 * v.z - v.y;
-        return v;
-    }
-
-    // The number at a place and how it changes over one cell, by the cubics through the samples round it, and beside each how
-    // much of it is there.
-    static void cubic<N : INumbers>(N n, float2 q, bool holes, inout float2 v, inout float2 dx, inout float2 dy) {
-        const float2 low = floor(q), t = q - low;
-        const int2 at = int2(low);
-        const bool one = n.one();
-        float4 r = 0.0, rx = 0.0, s = 1.0, sx = 0.0;
-        bool4 is = bool4(false);
-        for (int j = 0; j < 4; ++j) {
-            if (one && j != 1) continue;
-            float4 row = 0.0, there = 1.0;
-            bool4 has = bool4(true);
-            for (int i = 0; i < 4; ++i) {
-                const int2 k = int2(at.x + i - 1, one ? 0 : at.y + j - 1);
-                const float2 got = n.sample(k, holes);
-                row[i] = got.x;
-                there[i] = got.y;
-                has[i] = got.y > 0.5 && n.inside(k);
-            }
-            const float2 a = between(full(row, has), t.x), b = between(there, t.x);
-            r[j] = a.x;
-            rx[j] = a.y;
-            s[j] = b.x;
-            sx[j] = b.y;
-            is[j] = any(has);
-        }
-        v = float2(r.y, s.y);
-        dx = float2(rx.y, sx.y);
-        dy = 0.0;
-        if (one) return;
-        const float2 a = between(full(r, is), t.y), b = between(s, t.y);
-        v = float2(a.x, b.x);
-        dy = float2(a.y, b.y);
-        dx = float2(between(full(rx, is), t.y).x, between(sx, t.y).x);
-    }
-
-    // Between four samples: the number by how much of it is there, and that; one that isn't there counts for nothing, whatever stands in its place.
-    static float2 weighed<N : INumbers>(N n, int2 at, bool holes) {
-        const float2 v = n.sample(at, holes);
-        return n.summed() ? v : float2(v.y > 0.0 ? v.x * v.y : 0.0, v.y);
-    }
-    static float2 mixed<N : INumbers>(N n, float2 at, bool holes) {
-        const float2 low = floor(at), t = at - low;
-        const int2 i = int2(low);
-        const float2 a = lerp(weighed(n, i, holes), weighed(n, i + int2(1, 0), holes), t.x);
-        return n.one() ? a : lerp(a, lerp(weighed(n, i + int2(0, 1), holes), weighed(n, i + int2(1, 1), holes), t.x), t.y);
+    // Coarser copies already carry the product. At full size form it only after reading both curves.
+    static float2 mixed<N : INumbers>(N n, float2 q, bool holes) {
+        const float v = n.read(q, false).x;
+        const float there = holes ? n.read(q, true).x : 1.0;
+        return float2(n.summed() ? v : v * there, there);
     }
 
     // So many looks along a side of a pixel that is `long` cells: one a cell, and two for how the numbers change.
@@ -162,10 +99,10 @@ struct NumberColours {
         }
         float2 v, dx, dy;  // how it changes to the next pixel
         if (far < 1.0) {
-            float2 a, b;
-            cubic(n, q, gaps, v, a, b);
-            dx = a * x.x + b * x.y;
-            dy = a * y.x + b * y.y;
+            const float3 a = n.read(q, false), b = gaps ? n.read(q, true) : float3(1.0, 0.0, 0.0);
+            v = float2(a.x, b.x);
+            dx = float2(dot(a.yz, x), dot(b.yz, x));
+            dy = float2(dot(a.yz, y), dot(b.yz, y));
         } else {
             // The finest of the grids in which as many looks as it covers cells are not too many, that none is passed over.
             N of = n;
