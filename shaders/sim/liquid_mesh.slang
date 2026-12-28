@@ -44,7 +44,9 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const bool within = p.free < .01;
     if (within && (!ropes() || at(0, 3, x, nearOf(0, x), G.steps, 3 * G.h) < -.45 * G.h)) return;
     const float R = 1.5 * G.h, L = (ropes() ? 2.5 : 1.5) * G.h;  // a thread of honey holds together further
-    if (P.a != 0) {
+    const uint mask = nearOf(0, x), w = G.steps;
+    const float wall_ = wallFar(mask, w, x);
+    if (P.a != 0 && wall_ > 3.5 * G.h) {  // beside a wall those behind it aren't about it, and the count wouldn't know
         const int3 c0 = int3(floor(x / G.h));
         const uint q0 = min(slotAt(0, 0, c0 >> 2), G.flows - 1);
         uint beside = 0;
@@ -56,9 +58,9 @@ void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         if (float(beside) > 12 * G.ppc) return;
     }
     const int3 lo = int3(floor((x - L) / G.h)), wide = int3(floor((x + L) / G.h)) - lo + 1;
-    const uint slot = min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1), mask = nearOf(0, x), w = G.steps, cells = wide.x * wide.y * wide.z;
+    const uint slot = min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1), cells = wide.x * wide.y * wide.z;
     const int3 base = place(bricks(0)[slot]) * 4;
-    const bool wall = mask != 0 && wallFar(mask, w, x) < L;
+    const bool wall = wall_ < L;
     int n = -1, many = -1, mass = 0, all = 0;
     int3 lean = 0, middle = 0, squares = 0, mixed_ = 0;
     [loop] for (uint k = 0; k < cells; k++) {

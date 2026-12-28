@@ -146,11 +146,14 @@ class _Stuff:
 
     @staticmethod
     def begin(scene) -> None:
+        def missing(thing):
+            if id(thing) in there or thing.node is not None and thing.node.parent is not None:
+                return []
+            return [thing] if thing.node is not None else [m for member in thing._placed_members() for m in missing(member)]
+
         there = {id(m) for m in reachable([*scene._handles, *scene._timeline_handles()])}
         for liquid in [m for m in reachable([*scene._handles, *scene._timeline_handles()]) if isinstance(m, Liquid)]:
-            for thing in liquid._stuff:
-                if id(thing) in there or thing.node is not None and thing.node.parent is not None:
-                    continue
+            for thing in [m for stuff in liquid._stuff for m in missing(stuff)]:  # of a group only what the script hasn't added
                 for n in _nodes(thing):
                     n.visible = 0.
                 there.add(id(thing))

@@ -247,38 +247,36 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             } else diag += open, rim = true;
         }
         if (P.a != 0) {
-            // How many of its reach's places no wall takes, and how many particles are there.
-            float full = 1;
+            // How many of its reach's places no wall takes, how many of those are in the surface, and how many particles are there.
+            float full = 1, in_ = 0;
             const uint how = G.cells[me];
-            if ((how & (NEAR | IN_WALL)) != 0) {
+            const bool near = (how & (NEAR | IN_WALL)) != 0;
+            if (near || rim) {
                 const float3 x = placeOf(4, place(b) * 4 + c);
-                const float3 from = (how & IN_WALL) != 0 ? outside(b.near, G.steps, x) : x;
+                const float3 from = near && (how & IN_WALL) != 0 ? outside(b.near, G.steps, x) : x;
                 full = 0;
                 [loop] for (int i = 0; i < 64; i++) {
                     const float3 e = (float3(un4(uint(i))) + .5) * .5 - 1;
-                    const float3 y = x + e * G.h;
-                    float d;
-                    const float3 z = outside(b.near, G.steps, y, d);
-                    if (d < -.25 * G.h || parted(b.near, G.steps, z, from)) continue;
-                    full += (1 - abs(e.x)) * (1 - abs(e.y)) * (1 - abs(e.z)) * saturate(.5 + d / (.5 * G.h));
+                    float part = (1 - abs(e.x)) * (1 - abs(e.y)) * (1 - abs(e.z));
+                    if (near) {
+                        float d;
+                        const float3 z = outside(b.near, G.steps, x + e * G.h, d);
+                        if (d < -.25 * G.h || parted(b.near, G.steps, z, from)) continue;
+                        part *= saturate(.5 + d / (.5 * G.h));
+                    }
+                    full += part;
+                    if (!rim) continue;
+                    const int3 n = 2 * c - 1 + un4(uint(i));
+                    const uint q = beside4(slot, n >> 1);
+                    if (q < G.flows) in_ += part * saturate(.5 - phi(0)[q * 512 + in8(n)] / (.5 * G.h));
                 }
-                full /= 8;  // what the 64 shares come to
+                full /= 8, in_ /= 8;  // what the 64 shares come to
             }
             const float there = float(G.mass[indexOf(4, slot, c)]) / (kOne * G.ppc);
             float off = clamp(there + (1 - full) - 1, -.5, .5);
-            if (rim) {
-                // Beside the surface it is to be as full as the surface says, or liquid without a particle would stand there still, as if frozen. A
-                // sheet that is drawn out is no fuller for that.
-                float in_ = 0;
-                [loop] for (int i = 0; i < 64; i++) {
-                    const int3 n = 2 * c - 1 + un4(uint(i));
-                    const uint q = beside4(slot, n >> 1);
-                    if (q >= G.flows) continue;
-                    const float3 e = abs((float3(un4(uint(i))) + .5) * .5 - 1);
-                    in_ += (1 - e.x) * (1 - e.y) * (1 - e.z) * saturate(.5 - phi(0)[q * 512 + in8(n)] / (.5 * G.h)) * saturate(.5 + G.solid[q * 512 + in8(n)] / (.5 * G.h));
-                }
-                off = max(off, 0) + clamp(there - in_ / 8, -.5, 0);
-            }
+            // Beside the surface it is to be as full as the surface says, or liquid without a particle would stand there still, as if frozen. A
+            // sheet that is drawn out is no fuller for that.
+            if (rim) off = max(off, 0) + clamp(there - in_, -.5, 0);
             rhs = off;
         }
         if (P.a != 0 || G.shut[slot] != 0) diag *= 1.001;  // a pool that has no surface may be pressed a hair together: else it has no answer

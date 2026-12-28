@@ -312,15 +312,18 @@ void lqCalm(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     if (abs(d[k]) > 1.5 * G.h || (fars(0)[k] & (IN_WALL | ALL_WALL)) != 0) return;
     float3 g = 0;
     for (int a = 0; a < 3; a++) {
+        // Two places on either side, as far as no wall is between.
         float v[2];
+        uint far = 0;
         for (int u = 0; u < 2; u++) {
-            int3 e = c;
-            e[a] += 4 * u - 2;
-            const int3 o = int3(e.x < 0 ? -1 : e.x > 7 ? 1 : 0, e.y < 0 ? -1 : e.y > 7 ? 1 : 0, e.z < 0 ? -1 : e.z > 7 ? 1 : 0) + 1;
-            const uint s = bricks(0)[slot].nb[o.x + 3 * o.y + 9 * o.z];
-            v[u] = s < G.flows ? d[s * 512 + in8(e)] : d[k];
+            uint i = k, next;
+            for (int n = 0; n < 2; n++) {
+                if (!joined(i / 512, un8(i % 512), a, 2 * u - 1, next)) break;
+                i = next, far++;
+            }
+            v[u] = d[i];
         }
-        g[a] = (v[1] - v[0]) / (2 * G.h);
+        g[a] = far == 0 ? 0 : (v[1] - v[0]) / (float(far) * .5 * G.h);
     }
     if (dot(g, g) > .64) G.work[k] = bends(slot, c, k, d);
 }

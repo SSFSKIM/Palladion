@@ -58,6 +58,10 @@ def test_what_is_liquid_as_a_whole_need_not_be_added_and_is_not_seen_then():
     s.add(P.Liquid(block := P.Box(1, 1, 1), whole=True), block)
     s.wait(1)
     assert Package(s).of("Bake") and block.node.visible != 0 and len(s._handles) == 2
+    s = P.Scene()  # of a group, what the script added itself is seen
+    s.add(P.Liquid(P.Group(seen := P.Box(1, 1, 1), other := P.Box(1, 1, 1).shift((3, 0, 0))), whole=True), seen)
+    s.wait(1)
+    assert Package(s).of("Bake") and seen.node.visible != 0 and other.node.visible == 0 and len(s._handles) == 3
 
 
 def test_it_comes_out_of_a_tap_that_is_opened_moved_and_turned():
