@@ -14,6 +14,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/regions/tile_list.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -33,7 +34,7 @@ constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlo
 // And where some see-through surfaces may part (ShutterData::parts), for apart.slang: the draws' motions with a bit for each that is shown as it is; the
 // fragments' own ways, where some have one; the pool's counter with the tiles that are kept, as they begin and as the host reads the first.
 enum Apart : U { Motions = kSlots, Ways, KeptAtFirst, Kept, KeptReport, kAll };
-constexpr U kKept = 7;  // the capacity, after glass_step's: words of the pool
+constexpr U kKeptWords = 7;  // the capacity, after glass_step's: words of the pool
 constexpr Address kKeptHead = sizeof(gpu::BumpCounterWords) + regions::tile_list::bytes(1, 0);
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
 enum Pass : U { Addresses, ClearHeads, InitPools, ClearTiles, ClearLight, ClearLayer, Build, InitKept, Parting, Keep, ReportKept, Route, Arguments, Layer, Resolve, Report, kPasses };
@@ -79,7 +80,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Memory;
   f.slots.insert(f.slots.end(), {{"layer"}, {"motions", Bytes, Stream}, {"ways"}, {"kept.initial", Bytes, Stream}, {"kept"}, {"kept.report", Bytes, Readback}});
   f.capacities = glass_step::capacities();
-  if (f.capacities.size() != kKept) throw std::logic_error("shutter glass: the capacities' numbers");
+  if (f.capacities.size() != kKeptWords) throw std::logic_error("shutter glass: the capacities' numbers");
   f.capacities.push_back("kept");
   f.judged = {{"glass pools", {kOwn(glass_step::Report)}}, {"kept", {KeptReport}}};
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
@@ -183,7 +184,7 @@ Address tiles_of(const SizeContext& c) { return Address(tiles(c.width)) * tiles(
 Address shown_at(const ShutterData& data, U view) { return motion_bytes(data, view); }
 // The pool behind the tiles' words in the product. A tile takes 256 words and three for each fragment, of which a pixel has 16 at most: kept_sheets.slang.
 constexpr Address kMostKept = 256 + 3 * 256 * 16;
-Address kept_words(const SizeContext& c) { return std::max<Address>(c.learned[kKept].value_or(Address(c.width) * c.height / 4), kMostKept); }
+Address kept_words(const SizeContext& c) { return std::max<Address>(c.learned[kKeptWords].value_or(Address(c.width) * c.height / 4), kMostKept); }
 Address kept_words(const Sizes& s, U width, U height) { return s.output_bytes[0][GlassSheets] / sizeof(U) - Address(tiles(width)) * tiles(height); }
 // ThroughWays in the build's table behind the meshes', then the draws' numbers and their ChangingShapes.
 constexpr Address ways_at(Address meshes) { return (meshes + 15) & ~Address(15); }
@@ -436,7 +437,7 @@ static void register_glass(Registry& r, bool materials) {
       if (words.empty() || words[0].size() < sizeof pool) return j;
       std::memcpy(&pool, words[0].data(), sizeof pool);
       constexpr auto form = gpu::BumpForm::Unguarded;
-      pool.overflowed(form) ? j.overflowed(kKept, pool.demand(form)) : j.needed(kKept, pool.demand(form));
+      pool.overflowed(form) ? j.overflowed(kKeptWords, pool.demand(form)) : j.needed(kKeptWords, pool.demand(form));
       return j;
     }
     return glass_step::judge(1, words.empty() ? std::span<const std::byte>{} : words[0], true);

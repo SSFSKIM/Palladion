@@ -1421,8 +1421,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   const auto margin_of = [&](double way) { return std::min(most_margin(f.height), tiles(U(std::min(way + 2, 65535.))) * kTile); };
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
-  const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
-  const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
+  const Part halves[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
+  const ViewPart own[kViews] = {{halves[0].step, halves[0].from, halves[0].to}, {halves[1].step, halves[1].from, halves[1].to}};
   std::vector<U> moving_glass;
   if (wide && views == 2) {
     const auto differs = [&](const auto& call) {
@@ -1464,7 +1464,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   }
   boxes.close();
   for (U k = 0; k < views; ++k) {
-    const Part& p = parts[k];
+    const Part& p = halves[k];
     if (views > 1) motions[k] = std::move(both[k]);
     const auto holds = [&](U draw) { return views == 1 ? !poses.draws[draw].count : still(motions[k][draw]); };
     const ClipOf clip(*f.source, f.width, f.height, p.step);
@@ -1537,7 +1537,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   // is known only on the GPU, or perspective makes this bound unsafe, open the whole second view.
   if (!moving_glass.empty()) {
     const U across = tiles(f.width + 2 * margin), down = tiles(f.height + 2 * margin);
-    const auto& p = parts[1];
+    const auto& p = halves[1];
     const ClipOf clip(*f.source, f.width, f.height, p.step);
     swept.resize((across * down + 31) / 32);
     for (U draw : moving_glass) {
