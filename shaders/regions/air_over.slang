@@ -2,12 +2,13 @@
 // and AIR_OVER), whose views say how near what a pixel shows is. The one place besides a sharp frame's resolve that asks airSum.
 //
 //   csAirTiles   what each tile of 16 px asks for (air_knots.slang): how often within the shutter, at how many distances, and whether its parts are told apart.
-//                Its word has no place yet: there it has how often, as a power of two
+//                Its word has no place yet: there it has how often, as a power of two, and AIR_NARROW
 //   csAirPlace   a place for the records of each that has something in its air, and the list of those
 //   csAirOver    the knots of their pixels
 #include "../view3d/air.slang"
 #include "../view3d/air_knots.slang"
 BodyAt* viewBodies(AirHead* air) { return (BodyAt*)((uint64_t*)g.bodies + air->bodies); }
+static const uint AIR_NARROW = 8u;  // something in the tile's air is no haze, and its light may lie within a hand's breadth of a lamp
 static const uint kAirQueue = 8u;  // words before the tiles: a dispatch's three, for how many records there is room, how many were asked for (each by 256)
 
 // Where a line of sight comes nearest to a layer's middle, in its own radii.
@@ -49,14 +50,14 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     uint* bits = airBits(middle) + words * tile;
     const float2 at = (float2(id.xy) + 0.5) * float(kSolidTile);
     float most = 1.0, least = 1e30;
-    bool there = false, hides = false, shines = false, wide = false;
+    bool there = false, hides = false, shines = false, wide = false, narrow = false;
     [loop] for (uint w = 0; w < words; ++w)
         [loop] for (uint left = bits[w]; left != 0u; left &= left - 1u) {
             const uint k = 32u * w + firstbitlow(left), kind = layer[k].kind;
             const AirNeed its = needs[k];
             float soft = its.soft;
             if ((kind & AIR_KIND) == AIR_HALO && its.way > soft) soft = max(soft, haloSoft(k, at, soft / max(layer[k].a, 1e-6)));
-            there = true, wide = wide || (kind & AIR_SHOWN) != 0u;
+            there = true, wide = wide || (kind & AIR_SHOWN) != 0u, narrow = narrow || (kind & AIR_KIND) != AIR_HAZE;
             most = max(most, its.way / soft), least = min(least, soft);
             if ((kind & AIR_KIND) == AIR_HAZE || its.way <= 1.0) continue;
             if ((kind & AIR_COVERS) != 0u) hides = true;
@@ -91,7 +92,7 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     const bool each = parts != 0u || fars != 0u || (word & kSees) != 0u;
     uint often = most <= 1.0 ? 0u : firstbithigh(uint(ceil(min(most, 4096.0))) - 1u) + 1u;  // as a power of two
     often = clamp(often, parts, firstbithigh(g.air->moments));
-    g.words[tile] = AIR_THERE | (each ? AIR_EACH : 0u) | parts << AIR_PARTS_AT | fars << AIR_FARS_AT | (wide ? AIR_WIDE : 0u) | (least >= 3.0 ? AIR_SMOOTH : 0u) | often << AIR_PLACE_AT;
+    g.words[tile] = AIR_THERE | (each ? AIR_EACH : 0u) | parts << AIR_PARTS_AT | fars << AIR_FARS_AT | (wide ? AIR_WIDE : 0u) | (least >= 3.0 ? AIR_SMOOTH : 0u) | (often | (narrow ? AIR_NARROW : 0u)) << AIR_PLACE_AT;
     if (fars != 0u && !still) g.other[tile] = ASKS_SOLID;
 }
 [shader("compute")]
@@ -163,7 +164,7 @@ bool nodesOff(uint first, uint cell, float exposed) {
 [numthreads(16, 16, 1)]
 void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread : SV_GroupIndex) {
     const uint2 size = g.p->size - 2u * g.p->margin;
-    const uint entry = g.queue[kAirQueue + gid.x], tile = entry & 0xffffffu, often = 1u << (entry >> 24u), across = (size.x + kSolidTile - 1u) / kSolidTile;
+    const uint entry = g.queue[kAirQueue + gid.x], tile = entry & 0xffffffu, often = 1u << (entry >> 24u & 7u), across = (size.x + kSolidTile - 1u) / kSolidTile;
     const uint word = g.words[tile];
     const uint2 corner = uint2(tile % across, tile / across) * kSolidTile, out = corner + lid.xy, xy = min(out, size - 1u) + g.p->margin;
     const uint kind = g.kinds[xy.y / kTile * g.p->tiles.x + xy.x / kTile];
@@ -191,10 +192,13 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
         if (fars != 1u) near.x = stands.most, near.w = stands.least;
     }
     const uint look = airMoment(g.air, 0u)->look, two = fars == 1u ? 1u : 2u;
+    const float same = (entry >> 24u & AIR_NARROW) != 0u ? 0.0005 : 0.003;  // what stands so near one of the tile's ends, by its distance, has that one's nodes
     bool smooth = (word & AIR_SMOOTH) != 0u;
     gNears[thread] = near.x;
     GroupMemoryBarrierWithGroupSync();
     AirKnot last = AirKnot();
+    float4 up = float4(near.x);  // how near is up to where the air is asked for each distance
+    float last_up = 0.0;
     // For each part of the shutter the tile's nodes first, and then the pixel's distances.
     [loop] for (uint turn = 0; turn < parts * (fars + 1u); ++turn) {
         const uint part = turn / (fars + 1u), far = turn % (fars + 1u);  // 0: the nodes, and else one more than the distance's number
@@ -218,9 +222,23 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
                 [loop] for (uint m = max(part * lasts, 1u) - 1u; m < min((part + 1u) * lasts + 1u, 8u); ++m) its = float2(max(its.x, moments[m]), min(its.y, moments[m]));
                 near = float4(stands.most, clamp(its, stands.least, stands.most), stands.least);
             }
-            n = near[far - 1u];
-            if (smooth) from = fars == 1u || abs(n - stands.most) <= 0.01 * stands.most ? 0u : abs(n - stands.least) <= 0.01 * stands.least ? kNodes : ~0u;
-            asks = shows && from == ~0u && (far == 1u || abs(n - last.near) > 0.01 * last.near);
+            // Those within a hundredth of one another are asked for once: the pixel's own in their middle, and an end of its tile there too. It is read at the pixel's own,
+            // so these never take what an end has: before a lamp's post a hundredth of the distance may hold a third of the light.
+            if (fars != 1u && far == 1u) {
+                const float2 own = still ? float2(near.x, near.w) : near.yz;
+                const bool one = own.x - own.y <= 0.01 * own.x;
+                up = one ? float4(0.5 * (own.x + own.y)) : near;
+                if (still && !one) {
+                    [ForceUnroll] for (uint i = 1u; i < 4u; ++i) up[i] = up[i - 1u] - near[i] <= 0.01 * up[i - 1u] ? up[i - 1u] : near[i];
+                } else if (!still) {
+                    up.x = near.x - own.x <= 0.01 * near.x ? up.y : near.x;
+                    up.w = own.y - near.w <= 0.01 * own.y ? up.z : near.w;
+                }
+            }
+            n = up[far - 1u];
+            if (smooth) from = fars == 1u || abs(n - stands.most) <= same * stands.most ? 0u : abs(n - stands.least) <= same * stands.least ? kNodes : ~0u;
+            asks = shows && from == ~0u && (far == 1u || n != last_up);
+            last_up = n;
         }
         AirKnot to = last;
         if (asks) {
@@ -247,7 +265,7 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
         }
         if (!shows) continue;
         if (from != ~0u) to = betweenNodes(from, lid.xy);
-        to.near = n, to.look = look, last = to;
+        to.near = near[far - 1u], to.look = look, last = to;
         const uint at = airPlace(word, lid.xy, part) + (far - 1u) * records;
         g.knots[at] = to.first();
         if (records == 2u) g.knots[at + 1u] = to.second();
