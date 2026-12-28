@@ -845,6 +845,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool effects = !description->effects.empty() && !roots.ids_alone;  // nor any frame filter
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+  const auto mesh_reach = [&](const ir::Hash& mesh) {
+    const MeshSpreads::Spread of = spreads_->of(mesh, 0, resources);
+    double out = 0;
+    for (std::size_t k = 0; k < 3; ++k) out = std::max({out, std::fabs(of.lo[k]), std::fabs(of.hi[k])});
+    return out;
+  };
   std::vector<rays::Scenes> casters;  // of each node of the lamps' shares
   std::vector<shadows::CastScenes> scenes;
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
@@ -874,7 +880,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (!roots.sums && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
-      lit = sky::Lit::of(description, preset, mesh_bytes);
+      lit = sky::Lit::of(description, preset, mesh_bytes, mesh_reach);
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }
@@ -897,7 +903,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
-      choice.bytes = mesh_bytes;
+      choice.bytes = mesh_bytes, choice.reach = mesh_reach;
       choice.between = two;  // each view asks at every moment; one of a step's own asks at that
       casters = shadows::scenes_of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
       if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();

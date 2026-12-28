@@ -1716,7 +1716,9 @@ table Light {
   kind:LightKind (id: 0);
   /// Directional: the whole width of its disc, in radians; the real sun's unless stated.
   angular_size:double = 0.0093 (id: 1);
-  width:double (id: 2);                 // Rectangle: metres
+  /// Rectangle: metres. Directional, both or neither: it is a window far away and not a disc, upright, and looks so many radians
+  /// wide and high; a renderer without lamps of a shape has the disc of angular_size.
+  width:double (id: 2);
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
   /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
@@ -3269,7 +3271,7 @@ struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; 
 /// A / o (a + b . n), what it gets with nothing near it; and a mirror's, a + b . the way it sees, times min(o / .4, 1) and as much of its
 /// lobe as is open, not over 2 - alpha times a + b . n.
 table SentLight {
-  places:[Vec3] (id: 0);         // in the world, at most 64
+  places:[Vec3] (id: 0);         // in the world, at most 1,024
   reaches:[float] (id: 1);       // of each, above 0
   lights:[SentLightKey] (id: 2);
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second

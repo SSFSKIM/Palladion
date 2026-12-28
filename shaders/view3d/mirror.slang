@@ -301,6 +301,7 @@ struct Asking {
     Round round;      // what the sky's node says there
     float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
     bool moves;       // in the shutter
+    LeftDraw own;
 };
 Asking askingOfOne(uint2 p, Surface f) {
     Asking o = (Asking)0;
@@ -346,7 +347,9 @@ Asking askingOfOne(uint2 p, Surface f) {
     const SurfaceCamera v = *camera();
     const float3 way = sight(v, float2(p) + f.place);
     sides(v, way, f.depth, f.flat, o.across, o.down);
-    o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, f.lift, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing])));
+    const Least begins = leastOf(g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing]), thing);
+    o.own = begins.own;
+    o.at = s.position + lifted(way, f.flat, rayBegins(v, s.position, f.depth, o.across, o.down, f.lift, begins.least));
     if (f.samples != 15u) o.across = o.down = 0.0;
     if (g.frame->open != 0u && round.opens.a.x >= .997 * kAllOpen && round.part.w >= .997) o.weight = 0.0;
     return o;
@@ -380,6 +383,18 @@ Hit litOf(float3 from, float3 way, uint moment, float width) {
         o.through = stands.through, o.fill = stands.fill;
     }
     return o;
+}
+// Of a ray that a surface with the side `flat` sends: its own thing is passed over near it, and `from` is where it goes on.
+Hit hitPast(inout float3 from, float3 way, uint moment, float width, LeftDraw own, float3 flat) {
+    float within = own.is() ? own.within(way, flat) : 0.0, before = 1.0;
+    Hit hit;
+    for (uint k = 0u;; ++k) {  // one call: each more is seconds of a pipeline's making
+        hit = hitOf(from, way, moment, width);
+        hit.before *= before, hit.through *= before, hit.fill *= before;
+        if (k == 8u || !own.is() || hit.far >= 1e6 || hit.draw != own.draw || hit.far > within) return hit;
+        const float on = hit.far * 1.000001 + 1e-4 * own.high;
+        from += way * on, within -= on, before = hit.before;
+    }
 }
 
 // The `n`th of the shutter's moments that the view shows, as the structure's bit.
@@ -936,7 +951,7 @@ Ray rayFor<let kReads : bool>(Asking v, Mirrors m, uint2 p, uint i, uint ticket,
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
     // met as near as that is asked for from the pixel's own place. (One call in a loop: each more is seconds of a pipeline's making.)
     for (uint n = 0u; n < 2u; ++n) {
-        from = n == 0u ? v.at + aside : v.at, hit = hitOf(from, way, moment, v.s.width);
+        from = n == 0u ? v.at + aside : v.at, hit = hitPast(from, way, moment, v.s.width, v.own, v.flat);
         if (hit.far * hit.far >= dot(aside, aside)) break;
     }
 #ifdef GLASS
@@ -1289,7 +1304,7 @@ bool sendOwn(Asking v, Mirrors m, uint2 p, uint k, uint which, out Sent o, out C
     const float2 place = float2(kPlaces[k & 7u]) / 16.0;
     const float3 aside = v.across * place.x + v.down * place.y;
     for (uint n = 0u; n < 2u; ++n) {
-        o.from = n == 0u ? v.at + aside : v.at, o.hit = hitOf(o.from, o.way, o.moment, v.s.width);
+        o.from = n == 0u ? v.at + aside : v.at, o.hit = hitPast(o.from, o.way, o.moment, v.s.width, v.own, v.flat);
         if (o.hit.far * o.hit.far >= dot(aside, aside)) break;
     }
     count = crossedOn(table()->scene, g.frame->reach, o.from, o.way, o.moment, v.s.width, which, o.hit, all);

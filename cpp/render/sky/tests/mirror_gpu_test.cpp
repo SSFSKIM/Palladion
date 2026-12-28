@@ -151,6 +151,37 @@ Picture picture(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>&
   for (std::size_t k = 0; k < std::min<std::size_t>(errors.size(), 3); ++k) std::printf("[mirror] %s\n", errors[k].text.c_str());
   return out;
 }
+/// Ground to the horizon, whose corners stand by floats that are worth millimetres, against a yard of the same: `ask` makes the picture of
+/// a scene. Slabs of 10, 3 and 1 cm that glow stand on it, before a grey sky. Of the picture below the yard's end: how many pixels show
+/// a slab's light on the yard's own ground, and how many are another colour on the wide one.
+struct OnWideLand {
+  std::uint32_t red = 0, other = 0, all = 0;
+};
+template <typename Ask>
+OnWideLand on_wide_land(double metal, double rough, V color, Ask ask, int by = 16) {
+  std::array<Picture, 2> shown;
+  for (const bool wide : {false, true}) {
+    Room room(false);
+    room.grey();
+    const double half = wide ? 6e4 : 30;
+    room.block({0, Room::kFloor - .5, -.8 * half}, {half, .5, half}, color, metal, rough);
+    for (int k = 0; k < 3; ++k) {
+      const double high = std::array{.1, .03, .01}[std::size_t(k)];
+      room.block({.7 * (k - 1), Room::kFloor + high / 2, 2.4}, {.25, high / 2, .25}, {.1, .1, .1}, 0, 1, {2, .3, .1});
+    }
+    const auto scene = room.open();
+    if (!scene) return {};
+    shown[wide] = ask(scene);
+  }
+  OnWideLand o;
+  if (shown[0].size() != std::size_t(kWide) * kHigh * 4 || shown[1].size() != shown[0].size()) return o;
+  for (std::size_t k = std::size_t(kHigh * 2 / 3) * kWide; k < std::size_t(kHigh) * kWide; ++k) {
+    int most = 0;
+    for (std::size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(int(shown[0][4 * k + c]) - shown[1][4 * k + c]));
+    ++o.all, o.other += most > by, o.red += shown[0][4 * k] > shown[0][4 * k + 2] + 12;
+  }
+  return o;
+}
 const std::string kMany = mirror_group(kMirrorQualities[3]);
 
 TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
@@ -581,6 +612,19 @@ TEST(MirrorGpu, TheSameBytesWhoeverDraws) {
     ASSERT_EQ(turned.failure + one.failure, "");
     for (std::size_t k = 0; k < frames.size(); ++k) EXPECT_EQ(turned.bytes[7 - k], all.bytes[k]) << k << (film ? " of a film" : "");
     EXPECT_EQ(one.bytes[0], all.bytes[5]);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Polished ground to the horizon mirrors what stands on it and the sky, and not its own triangles: by a pixel's own rays, and by those that
+// places share.
+TEST(MirrorGpu, WideLandDoesNotMirrorItself) {
+  PLD_MIRROR_OPEN(dev);
+  for (const double rough : {.05, .3}) {
+    const OnWideLand o = on_wide_land(1, rough, {.8, .8, .8}, [&](const auto& scene) { return picture(*dev, scene); });
+    std::printf("[mirror] 120 km of ground of roughness %.2f: of %u pixels %u show a slab or its mirror image, %u are another colour than on a yard\n", rough, o.all, o.red, o.other);
+    EXPECT_GT(o.red, 500u);
+    EXPECT_LE(o.other, o.all / 100);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "corpus.h"
+#include "rig_build.h"
 #include "program.h"
 
 namespace palladion::scene::test {
@@ -405,6 +406,251 @@ TEST(ScenePresence, TheBackgroundFollowsTheFillOfAPathThatIsNeverShown) {
       const auto at = w.describe(f, {1}, d);
       ASSERT_TRUE(at) << messages(d);
       EXPECT_NEAR(at->view->background[0], f == 0 ? 0.9 : f == 9 ? 0.1 : 0.58, 1e-6) << "frame " << f;
+    }
+  }
+}
+
+// -- Things in space: one that is hidden costs whether it shows and no more ------------------------------------------------
+
+/// The steps that a worker runs in each frame, in order, each frame of `steps` moments.
+std::vector<std::uint64_t> run_in(const std::shared_ptr<const OpenedScene>& o, std::int64_t frames, std::uint32_t steps) {
+  Worker w(o);
+  std::vector<std::uint64_t> out;
+  for (std::int64_t f = 0; f < frames; ++f) {
+    const std::uint64_t before = w.counts().steps_run;
+    ir::Diagnostics d;
+    EXPECT_TRUE(w.describe(f, {steps, 180}, d)) << messages(d);
+    out.push_back(w.counts().steps_run - before);
+  }
+  return out;
+}
+
+/// A mesh, a surface and a card with a square on it, below a group that is hidden over frames [6, 14): all of them move and change
+/// their looks by the clock, or by tweens that run while they are hidden. A mesh beside them stands, and changes its colour in the
+/// frame that shows them again, whose opening then is worked out by itself.
+TEST(ScenePresence, WhatIsHiddenInSpaceRunsNothing) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  s.light();
+  const E zero = s.b.constant(0), one = s.b.constant(1), t = s.b.time();
+  const auto beside = s.mesh(0), g = s.group(0);
+  s.tween(beside, P::BaseColor, span(14, 1), constant({1, 1, 1}), constant({0, 0, 1}));
+  const auto thing = s.mesh(g);
+  s.base(thing, P::Translation, expr({sin(t * 3.0).id, zero.id, zero.id}));
+  s.base(thing, P::Roughness, expr({(0.5 + 0.4 * sin(t * 9.0)).id}));
+  s.tween(thing, P::BaseColor, span(8, 4), constant({1, 0, 0}), constant({0, 1, 0}));
+  s.tween(thing, P::Opacity, span(9, 2), constant({1}), constant({0.5}));
+  const E u = s.b.param(0), v = s.b.param(1);
+  s.surface(g, u, v, u * v * sin(t * 5.0));
+  const auto card = s.group(g, S::Embedding::PlanarInWorld);
+  s.base(card, P::Translation, expr({zero.id, cos(t * 2.0).id, one.id}));
+  const auto on_card = square(s, card, 0, 0, false);
+  s.base(on_card, P::Translation, expr({sin(t * 4.0).id, zero.id, zero.id}));
+  s.tween(on_card, P::FillOpacity, span(7, 4), constant({1}), constant({0.25}));
+  s.tween(g, P::Visible, span(6, 0), constant({0}), constant({0}));
+  s.tween(g, P::Visible, span(14, 0), constant({1}), constant({1}));
+  span.finish(20);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  expect_same("hidden-in-space", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+  for (const std::uint32_t steps : {1u, 8u}) {
+    const auto run = run_in(o, 20, steps);
+    for (std::size_t f = 7; f < 14; ++f) EXPECT_EQ(run[f], 0u) << "frame " << f << " at " << steps;
+    for (const std::size_t f : {3u, 5u, 14u, 17u}) EXPECT_GE(run[f], 8u) << "frame " << f << " at " << steps;
+    for (std::int64_t f = 8; f < 14; ++f) EXPECT_TRUE(o->holds_between(7, f, {steps, 180})) << f << " at " << steps;
+  }
+}
+
+/// What is hidden is worked out where something that shows follows it: a mesh that stands where it does, a camera that looks
+/// from there, a square on a card that goes by its colour. And it comes into the frame in the middle of the shutter by the clock,
+/// though the frame opened without it.
+TEST(ScenePresence, WhatFollowsAHiddenThingFindsItWhereItIs) {
+  enum class By { Mesh, Camera, Card, Nothing };
+  for (const By by : {By::Mesh, By::Camera, By::Card, By::Nothing}) {
+    SCOPED_TRACE(int(by));
+    Package s;
+    Spans span{s, {}};
+    const E zero = s.b.constant(0), t = s.b.time();
+    const auto cam = s.camera();
+    s.light();
+    s.mesh(0);
+    const auto figure = s.group(0), hand = s.mesh(figure);
+    s.base(figure, P::Translation, expr({(t * 2.0).id, zero.id, zero.id}));
+    s.base(hand, P::Translation, expr({zero.id, sin(t * 6.0).id, zero.id}));
+    s.tween(hand, P::BaseColor, span(0, 12), constant({1, 0, 0}), constant({0, 1, 0}));
+    const double frame = eval::FrameGrid::seconds(s.frame);
+    const E shows = select(lt(s.b.constant(8.3 * frame), t), s.b.constant(1), s.b.constant(0));
+    s.base(figure, P::Visible, expr({shows.id}));
+    const auto at = [&](std::uint32_t k) { return read(s, hand, C::World, 12 + k, P::Translation); };
+    s.base(cam, P::Translation, by == By::Camera ? expr({at(0).id, at(1).id, (at(2) + 9.0).id}) : constant({0, 0, 9}));
+    if (by == By::Mesh) s.base(s.mesh(0), P::Translation, expr({at(0).id, at(1).id, at(2).id}));
+    if (by == By::Card) {
+      const auto n = square(s, s.group(0, S::Embedding::PlanarInWorld), 0, 0, false);
+      s.base(n, P::Translation, expr({read(s, hand, C::Property, 0, P::BaseColor).id, read(s, hand, C::Property, 1, P::BaseColor).id, zero.id}));
+    }
+    span.finish(12);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    expect_same("followed-though-hidden", *b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+    const auto run = run_in(o, 12, 8);
+    for (std::size_t f = 2; f < 8; ++f) EXPECT_EQ(run[f] == 0, by == By::Nothing) << "frame " << f << ": " << run[f];
+    for (std::size_t f = 8; f < 12; ++f) EXPECT_GT(run[f], 0u) << "frame " << f;
+  }
+}
+
+/// A figure in a group that is hidden over frames [6, 14), and what it holds, which stands by numbers read off its rig: neither is
+/// worked out meanwhile, though such a number is another at every instant. Where something that shows goes by one, the figure's
+/// numbers are, and what those go by, and its mesh is not: the time, or where something hidden with it is, which moves and keeps
+/// its shape.
+TEST(ScenePresence, AFigureThatIsHiddenIsNotPosed) {
+  for (const auto& [followed, beside] : {std::pair{false, false}, {true, false}, {false, true}, {true, true}}) {
+    SCOPED_TRACE(std::string(followed ? "followed" : "") + (beside ? " told where another is" : ""));
+    Package s;
+    Spans span{s, {}};
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.light();
+    s.mesh(0);
+    const auto figure = s.group(0);
+    const auto goes = s.mesh(figure);
+    s.tween(goes, P::Translation, span(1, 18), constant({0, 0, 0}), constant({2, 0, 0}));
+    const auto [rig, skin] = add_bent(s, 0.5 * (beside ? read(s, goes, C::AnchorBox, 0) : s.b.time()));
+    auto& nodes = s.pkg->composition->nodes;
+    nodes[rig]->parent = nodes[skin]->parent = std::int32_t(figure);
+    const auto by_it = [&](std::uint32_t n) { s.base(n, P::Translation, expr({rig_number(s, rig, 1).id, rig_number(s, rig, 2).id, rig_number(s, rig, 3).id})); };
+    by_it(s.mesh(figure));
+    if (followed) by_it(s.mesh(0));
+    s.tween(figure, P::Visible, span(6, 0), constant({0}), constant({0}));
+    s.tween(figure, P::Visible, span(14, 0), constant({1}), constant({1}));
+    span.finish(20);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    expect_same("a-hidden-figure", *b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+    for (const std::uint32_t steps : {1u, 8u}) {
+      const auto run = run_in(o, 20, steps);
+      for (std::size_t f = 7; f < 14; ++f) EXPECT_EQ(run[f] == 0, !followed) << "frame " << f << " at " << steps << ": " << run[f];
+      for (std::size_t f = 7; f < 14; ++f) EXPECT_LT(run[f], run[3]) << "frame " << f << " at " << steps;
+      EXPECT_GT(run[14], 0u);
+    }
+  }
+}
+
+/// What surfaces send on was measured of the whole scene, at some moments of it, and what is about to show changes it before it does: a
+/// frame in which nothing that shows moves may then have other light than the one before it, and other light at each of its steps.
+TEST(ScenePresence, LightGoesOnTowardsWhatIsAboutToShow) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  s.base(s.mesh(0), P::Scale, constant({6, 6, 1}));
+  const auto glows = s.mesh(0);
+  s.base(glows, P::Emission, constant({10, 5, 1}));
+  s.base(glows, P::Translation, constant({0, 0, 1}));
+  const auto comes = s.mesh(0);
+  s.base(comes, P::Translation, expr({sin(s.b.time() * 3.0).id, s.b.constant(0).id, s.b.constant(.5).id}));
+  s.base(comes, P::Scale, constant({3, 3, 1}));
+  shown(s, span, comes, 12, 24);
+  span.finish(30);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  expect_same("light-ahead", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+  int ahead = 0;  // frames without it whose light changes
+  Worker w(o);
+  std::shared_ptr<const FrameDescription> before;
+  for (std::int64_t f = 0; f < 30; ++f) {
+    ir::Diagnostics d;
+    const auto at = w.describe(f, {8, 180}, d), whole = w.describe_oracle(f, {8, 180});
+    ASSERT_TRUE(at && whole) << messages(d);
+    EXPECT_EQ(at->digest, whole->digest) << f;
+    if ((f < 12 || f >= 24) && at->scene3->sent.light.values.size() > 1) ++ahead;
+    if (before && o->holds_between(f - 1, f, {8, 180})) EXPECT_EQ(before->digest, at->digest) << f;
+    before = at;
+  }
+  EXPECT_GT(ahead, 0);
+}
+
+/// A lamp, a cutter and what stands round a lamp are asked whether they show or not: a cutter that is hidden cuts nothing, one of
+/// a body's two surfaces that is hidden is no part of it, and the copies of a hidden prototype are none, whatever they are placed by.
+TEST(ScenePresence, WhatActsOnOthersIsAskedEvenHidden) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const E zero = s.b.constant(0), t = s.b.time();
+  const auto lamp = s.light(0, S::LightKind::Ball);
+  s.base(lamp, P::Translation, expr({sin(t * 2.0).id, zero.id, s.b.constant(3).id}));
+  const auto first = s.mesh(0), second = s.mesh(0);
+  s.base(second, P::Translation, expr({zero.id, zero.id, sin(t * 3.0).id}));
+  S::NodeKindUnion k;
+  k.Set(S::CutterT{});
+  const auto cutter = s.add(std::move(k), 0, "HalfSpace");
+  s.base(cutter, P::Translation, expr({zero.id, cos(t * 3.0).id, zero.id}));
+  auto& nodes = s.pkg->composition->nodes;
+  for (const auto n : {first, second}) nodes[n]->cut_by = {cutter}, nodes[n]->kind.AsSurface()->double_sided = false;
+  nodes[first]->kind.AsSurface()->body = true;
+  nodes[second]->kind.AsSurface()->body_with = first;
+  for (const auto& [n, from, to] : {std::tuple{lamp, 2, 5}, {cutter, 4, 8}, {second, 7, 11}}) {
+    s.tween(n, P::Visible, span(from, 0), constant({0}), constant({0}));
+    s.tween(n, P::Visible, span(to, 0), constant({1}), constant({1}));
+  }
+  span.finish(14);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  expect_same("acts-hidden", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 14; ++f) {
+    ir::Diagnostics d;
+    const auto at = w.describe(f, {8, 180}, d);
+    ASSERT_TRUE(at) << messages(d);
+    EXPECT_EQ(at->scene3->lamps.size(), f >= 2 && f < 5 ? 0u : 1u) << f;
+    EXPECT_EQ(at->scene3->draw_count, f >= 7 && f < 11 ? 1u : 2u) << f;
+  }
+}
+
+/// Of so many things in space, each shown from a frame of its own on, that when each is needed takes too long to say, all are needed
+/// throughout: the pictures are the same, and what is known of the rest of the scene stays known.
+TEST(ScenePresence, SoManyThingsThatComeOneByOneAreAllNeeded) {
+  for (const std::int64_t many : {60, 3200}) {
+    Package s;
+    Spans span{s, {}};
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.light();
+    const E zero = s.b.constant(0), t = s.b.time();
+    std::uint32_t last = 0;
+    for (std::int64_t k = 0; k < many; ++k) {
+      last = s.mesh(0);
+      s.base(last, P::Translation, expr({sin(t * 3.0).id, zero.id, zero.id}));
+      s.base(last, P::Visible, constant({0}));
+      s.tween(last, P::Visible, span((k * 7919) % many, 0), constant({1}), constant({1}));
+    }
+    span.finish(many);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+    const auto& varies = *o->impl().varies;
+    EXPECT_EQ(varies.epochs(), many == 60 ? 61u : 1u);
+    EXPECT_EQ(varies.present_at(last, 0), (many - 1) * 7919 % many == 0);
+    Worker w(o);
+    for (const std::int64_t f : {many / 3, many / 3 + 1, many - 1}) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {}, d), whole = w.describe_oracle(f, {});
+      ASSERT_TRUE(at && whole) << messages(d);
+      EXPECT_EQ(at->scene3->draw_count, std::size_t(f + 1));
+      EXPECT_EQ(at->digest, whole->digest) << f;
     }
   }
 }
