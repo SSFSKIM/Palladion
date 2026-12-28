@@ -29,7 +29,8 @@ constexpr const char* kPassNames[] = {"expr.evaluate", "expr.fixup", "expr.flags
 
 // Pipelines, in the order Executable::pipelines declares them: the evaluate pass's are last (the interpreter, or the
 // package's kernels by structure).
-enum Pipe : std::uint32_t { kFixup, kFlags, kFolds, kEvaluate };  // and of a surface that is cut by the picture the one that places it before those
+enum Pipe : std::uint32_t { kFixup, kFlags, kFolds, kEvaluate };
+constexpr Pipe kPlace = kFolds;  // of a surface that is cut by the picture, which has no folds: what places it
 
 /// What an implementation's functions share.
 struct Impl {
@@ -275,8 +276,8 @@ void record(RecordContext& c, const Impl& im) {
     // From `at` on, the chunk's units that one pipeline evaluates: all of them, or those of the surfaces of one kernel.
     const std::uint32_t from = holds(at);
     std::uint32_t to = holds(until - 1) + 1;
-    const std::uint32_t evaluate = im.bends ? 0 : kEvaluate + (im.patches ? 1 : 0);
-    gpu::Pipeline* pipe = c.pipelines[pass == Pass::Fixup ? kFixup : pass == Pass::Flags ? kFlags : pass == Pass::Place ? kEvaluate : evaluate];
+    const std::uint32_t evaluate = im.bends ? 0 : kEvaluate;
+    gpu::Pipeline* pipe = c.pipelines[pass == Pass::Fixup ? kFixup : pass == Pass::Flags ? kFlags : pass == Pass::Place ? kPlace : evaluate];
     if (pass == Pass::Evaluate && im.evaluator == Evaluator::Kernel) {
       const std::uint32_t kernel = g->entries[from].surface->kernel;
       to = std::uint32_t(std::ranges::upper_bound(g->entries.begin() + from, g->entries.begin() + to, kernel, {},
