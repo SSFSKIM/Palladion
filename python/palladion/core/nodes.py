@@ -2880,7 +2880,7 @@ class SurfaceMark(Node):
     laid_on: tuple[LaidOn, ...] = ()  # of those that the moment doesn't say
     taken: tuple[TakenAlong, ...] = ()
     # What the words on images and qualities (three_d/images.py) ask of a surface: its picture's places are the mark's own.
-    mesh, uvs, sides_stated, color_by = None, (), True, None
+    mesh, uvs, sides_stated, color_by, clear = None, (), True, None, None
 
     def __init__(self, *children: Node, on=None, size=None, near: float = -math.inf, far: float = math.inf, full: float = math.pi / 3,
                  none: float = 4 * math.pi / 9, soft: float = 0.0, sticks: bool = True, sheer: bool = False, sides: str = "front", **kw):
