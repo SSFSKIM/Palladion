@@ -5,9 +5,11 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -38,6 +40,12 @@ struct Shaders {
     std::map<std::uint32_t, Made> made;  // by node, as at the last instant read
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<std::shared_ptr<const Numbers>, std::shared_ptr<const std::vector<double>>>> made_numbers;  // of a field's column: its texture as numbers
     std::map<ir::Hash, std::shared_ptr<const Numbers>> numbers;
+    /// What the readings of fields between their samples go by: by node, column, moment, component, and after how many places they begin again.
+    struct Between {
+      std::mutex making;
+      std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, unsigned, int>, Grid::Made> of;
+    };
+    std::shared_ptr<Between> between = std::make_shared<Between>();
   };
   const schema::ScenePackage& package;
   const std::vector<eval::EvaluatedNode>& nodes;  // as they stand while the shutter is open: what textures and grids hold
@@ -231,6 +239,15 @@ struct Shaders {
       out->now = [numbers = made_numbers(node, column)](std::size_t i) { return (*numbers)[i]; };
       return out;
     }
+    const auto way = [&](std::uint32_t which) {
+      switch (field.columns()->Get(which)->between()) {
+        case schema::SamplesBetween::Straight: return Grid::Way::Straight;
+        case schema::SamplesBetween::Curve: return Grid::Way::Curve;
+        case schema::SamplesBetween::Nearest: return Grid::Way::Nearest;
+      }
+      throw Refused("samples that are another thing between them than this renderer knows");
+    };
+    out->way = way(column);
     std::shared_ptr<const eval::RowTable>& table = kept.grids[node];
     if (!table) table = std::make_shared<const eval::RowTable>(field, resources_of(container));
     const auto of = [&](std::uint32_t which, std::uint32_t k) -> Grid::Of { return [table, v = table->sample(which, k)](std::size_t i) { return v[i]; }; };
@@ -240,8 +257,16 @@ struct Shaders {
     if (moment.share > 0 && !out->nearest) {
       out->next = of(column, moment.k + 1), out->share = moment.share, out->seconds = table->seconds(), out->between = Grid::Between::Mixed;
       const std::uint32_t change = field.flow() != UINT32_MAX ? field.flow() : c.rate();
-      if (change != UINT32_MAX) out->from = of(change, moment.k), out->to = of(change, moment.k + 1), out->between = field.flow() != UINT32_MAX ? Grid::Between::Followed : Grid::Between::Cubic;
+      if (change != UINT32_MAX) out->from = of(change, moment.k), out->to = of(change, moment.k + 1), out->between = field.flow() != UINT32_MAX ? Grid::Between::Followed : Grid::Between::Cubic, out->change_way = way(change);
     }
+    const std::uint32_t change = field.flow() != UINT32_MAX ? field.flow() : c.rate(), k = moment.k;
+    out->kept = [between = kept.between, node, column, change, k](unsigned which, unsigned component, int around, const std::function<Grid::Made()>& make) {
+      const std::lock_guard one(between->making);
+      if (between->of.size() >= 64) between->of.clear();  // of moments long gone; who reads one holds it
+      Grid::Made& made = between->of[{node, which < 2 ? column : change, k + which % 2, component, around}];
+      if (!made) made = make();
+      return made;
+    };
     return out;
   }
 
