@@ -14,10 +14,10 @@ fi
 # The second still: at the level given, whatever the system says; the rest between stills is 5 s, so each rule has acted.
 two still-normal 5 PLD_TRY_LEVEL=1; two still-warn250 5 PLD_TRY_LEVEL=2 PLD_TRY_WARN=250; two still-warn3000 5 PLD_TRY_LEVEL=2 PLD_TRY_WARN=3000
 two still-quick-warn3000 1 PLD_TRY_LEVEL=2 PLD_TRY_WARN=3000; two still-quick-warn250 1 PLD_TRY_LEVEL=2 PLD_TRY_WARN=250; two still-normal2 5 PLD_TRY_LEVEL=1
-F=60; one film-normal "glass" PLD_TRY_LEVEL=1; one film-warn "glass" PLD_TRY_LEVEL=2 PLD_TRY_WARN=250; F=12
+F=12; for r in 1 2; do one film-normal$r "glass cut" PLD_TRY_LEVEL=1; one film-warn$r "glass cut" PLD_TRY_LEVEL=2 PLD_TRY_WARN=250; done
 S="default figure globe footage glass cut"
 one some "$S" A=1; one some-scene "$S" PLD_TRY_SCENE=1; one some-idle "$S" PLD_TRY_IDLE_MS=2000
 one some-share "$S" PLD_MEMORY_BUDGET=6000000000; one some-queue "$S" PALLADION_GPU_QUEUE_MEMORY=1
-REST=3 F=60; one formula formula A=1; one formula-queue formula PALLADION_GPU_QUEUE_MEMORY=1
+REST=3; one formula formula A=1; one formula-queue formula PALLADION_GPU_QUEUE_MEMORY=1
 one glass-queue glass PALLADION_GPU_QUEUE_MEMORY=1; one glass-limit "glass" PLD_FRAME_LIMIT=3000000000
 echo "levers done"
