@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,8 @@ import palladion as pl
 from palladion.core import Light
 from palladion.core.lighting import _Start
 from palladion.expr import _evaluate
-from palladion.water import Sea, afloat, riding
+from palladion.timeline.tests.test_at_distance import pld_ir  # noqa: F401
+from palladion.water import Sea, afloat, riding, wakes
 from palladion.water import spectrum as W
 
 
@@ -284,6 +286,33 @@ def test_a_sea_kept_from_an_earlier_run_is_the_same_sea(tmp_path, monkeypatch) -
     monkeypatch.setattr(W, "squeezed", lambda *a, **k: pytest.fail("it was kept"))
     again = [wire(foam=foam) for foam in (1.0, .3)] + [wire(spectrum=mine, size=(60, 40))]
     assert first == anew and again == anew and len(set(anew)) == 3
+
+
+def test_what_goes_through_a_sea_makes_waves_by_its_own_size(monkeypatch):
+    told = []
+    made = wakes.Wakes.__init__
+    monkeypatch.setattr(wakes.Wakes, "__init__", lambda self, goers, *a: (told.extend((g.hull, g.much) for g in goers), made(self, goers, *a))[1])
+    sea = Sea(3, size=(60, 60))
+    boat = pl.Group(pl.Box(6, 2, 1), pl.Box(1, 1, 5).shift((0, 0, 2))).shift((2, 1, .1)).always.float_on(sea, draught=.4)
+    turned = pl.Box(4, 2, 1).rotate(math.pi / 2).shift((-9, 0, 0)).always.float_on(sea)
+    none, stone = pl.Box(1, 1, 1).always.float_on(sea, wake=0), pl.Sphere(radius=.2).shift((5 * pl.time(), 8, 3))
+    s = scene(sea, boat, turned, none, stone)
+    sea.feels(stone, wake=2)
+    s.to_wire()
+    assert len(told) == 3, "the largest first; what is to have no wake has none"
+    (hull, much), (across, _), (ball, twice) = told
+    assert hull.half == pytest.approx((3, 1), abs=1e-5) and much == 1, "the hull is what lies widest on the water, not the mast"
+    assert across.half == pytest.approx((1, 2), abs=1e-4)
+    assert ball.high - ball.low == pytest.approx(.4, abs=.01) and twice == 2
+
+
+@pytest.mark.parametrize("say, says", [
+    (lambda sea, x: x.always.float_on(sea, wake=-1), "how much of a wake"), (lambda sea, x: sea.feels(x, wake=0), "a number above 0"),
+    (lambda sea, x: sea.feels("whale"), "a thing of the scene"), (lambda sea, x: sea.feels(x.animate), "a thing of the scene"),
+])
+def test_a_wake_that_cannot_be_is_refused(say, says):
+    with pytest.raises((ValueError, TypeError), match=says):
+        say(Sea(3), pl.Box(1, 1, 1))
 
 
 def test_copies_ride_a_sea_by_formulas_of_their_rows():

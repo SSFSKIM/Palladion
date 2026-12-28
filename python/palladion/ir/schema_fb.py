@@ -709,6 +709,7 @@ class BakeSolver(object):
     ClothSolver = 1
     GasSolver = 2
     StiffSolver = 3
+    LiquidSolver = 4
 
 
 class BakeInput(object):
@@ -7627,8 +7628,31 @@ class ShapeSample(object):
             return obj
         return None
 
+    # Of a SampledMesh without a mesh, whose samples have faces of their own: an index into ScenePackage.blobs, whose file is a ShapeMesh
+    # (resources.fbs) of so many points, each a vertex, and triangles, one at least: where nothing is there, one without a size.
+    # ShapeSample
+    def Mesh(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # ShapeSample
+    def Count(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ShapeSample
+    def Triangles(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def ShapeSampleStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(7)
 
 def ShapeSampleAddPoints(builder, points):
     builder.PrependUint32Slot(0, points, 0)
@@ -7642,6 +7666,15 @@ def ShapeSampleAddHigh(builder, high):
 def ShapeSampleAddFastest(builder, fastest):
     builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(fastest), 0)
 
+def ShapeSampleAddMesh(builder, mesh):
+    builder.PrependUint32Slot(4, mesh, 4294967295)
+
+def ShapeSampleAddCount(builder, count):
+    builder.PrependUint32Slot(5, count, 0)
+
+def ShapeSampleAddTriangles(builder, triangles):
+    builder.PrependUint32Slot(6, triangles, 0)
+
 def ShapeSampleEnd(builder):
     return builder.EndObject()
 
@@ -7650,6 +7683,9 @@ def ShapeSampleEnd(builder):
 # A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
 # it lies along its samples is the node's SampleTime, which has to be there; before the first and
 # after the last it holds still. A frame reads the samples round its moments and no other.
+# Where each sample has faces of its own (a liquid, which parts and joins), no point of one is a point of the next: a frame shows
+# the sample that is nearest to the middle of its shutter, the earlier of two as near, each point as far along its speed as the time is
+# from there. `between` says nothing then.
 class SampledMesh(object):
     __slots__ = ['_tab']
 
@@ -11687,8 +11723,18 @@ class SampledField(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # SampledField
+    def Followed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Followed()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SampledFieldStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SampledFieldAddAxes(builder, axes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(axes), 0)
@@ -11714,7 +11760,91 @@ def SampledFieldAddSampleStep(builder, sampleStep):
 def SampledFieldAddFlow(builder, flow):
     builder.PrependUint32Slot(4, flow, 4294967295)
 
+def SampledFieldAddFollowed(builder, followed):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(followed), 0)
+
 def SampledFieldEnd(builder):
+    return builder.EndObject()
+
+
+
+# Numbers that say how something went over the film, for a shader that needs its past: where a hull has been, how fast a tone
+# changed. The units of the field's first axis are the film's seconds, from 0 in steps above 0; a second one, where there is one, goes
+# from thing to thing. Its columns are Constant Numbers: at the seconds of a place their components, column by column and for one
+# thing after another, are the Values of the Trackers `of`.
+#
+# The build works them out as soon as all that they follow is there, whatever moves it, and sets `made`. In the wire form
+# the first axis has one place and the columns hold a stand-in; the build puts there a place for every step to the film's end. No
+# expression reads such a field.
+class Followed(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Followed()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFollowed(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FollowedBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Followed
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Followed
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Followed
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Followed
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Followed
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # Followed
+    def Made(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def FollowedStart(builder):
+    builder.StartObject(2)
+
+def FollowedAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def FollowedStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def FollowedAddMade(builder, made):
+    builder.PrependBoolSlot(1, made, 0)
+
+def FollowedEnd(builder):
     return builder.EndObject()
 
 
@@ -12241,8 +12371,15 @@ class Vent(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.25
 
+    # Vent
+    def Patches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def VentStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def VentAddForm(builder, form):
     builder.PrependUint8Slot(0, form, 0)
@@ -12252,6 +12389,9 @@ def VentAddSize(builder, size):
 
 def VentAddUnrest(builder, unrest):
     builder.PrependFloat64Slot(2, unrest, 0.25)
+
+def VentAddPatches(builder, patches):
+    builder.PrependFloat64Slot(3, patches, 0.0)
 
 def VentEnd(builder):
     return builder.EndObject()
@@ -13019,6 +13159,525 @@ def GasSolverAddViscosity(builder, viscosity):
     builder.PrependFloat64Slot(10, viscosity, 0.000015)
 
 def GasSolverEnd(builder):
+    return builder.EndObject()
+
+
+
+# Water, oil, milk: what runs, falls, splashes and comes to rest level. It goes round what BakeBody names. What it gives is a Surface of a
+# SampledMesh whose samples have faces of their own, in the scene's space; it is closed, and reaches a hair into what it touches.
+class LiquidSolver(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LiquidSolver()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLiquidSolver(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LiquidSolverBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LiquidSolver
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LiquidSolver
+    def Cell(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidSolver
+    def Weight(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1000.0
+
+    # LiquidSolver
+    def Tension(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidSolver
+    def Fills(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = LiquidFill()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LiquidSolver
+    def FillsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LiquidSolver
+    def FillsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # LiquidSolver
+    def Wets(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.7
+
+    # LiquidSolver
+    def Thick(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidSolver
+    def Sea(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = LiquidSea()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LiquidSolver
+    def Heap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = HeapStuff()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def LiquidSolverStart(builder):
+    builder.StartObject(8)
+
+def LiquidSolverAddCell(builder, cell):
+    builder.PrependFloat64Slot(0, cell, 0.0)
+
+def LiquidSolverAddWeight(builder, weight):
+    builder.PrependFloat64Slot(1, weight, 1000.0)
+
+def LiquidSolverAddTension(builder, tension):
+    builder.PrependFloat64Slot(2, tension, 0.0)
+
+def LiquidSolverAddFills(builder, fills):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(fills), 0)
+
+def LiquidSolverStartFillsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LiquidSolverAddWets(builder, wets):
+    builder.PrependFloat64Slot(4, wets, 0.7)
+
+def LiquidSolverAddThick(builder, thick):
+    builder.PrependFloat64Slot(5, thick, 0.0)
+
+def LiquidSolverAddSea(builder, sea):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(sea), 0)
+
+def LiquidSolverAddHeap(builder, heap):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(heap), 0)
+
+def LiquidSolverEnd(builder):
+    return builder.EndObject()
+
+
+
+# What keeps its shape until too much is asked of it, and then flows. It bears shear up to friction (pressure + pull) + cohesion, tension up to `pull`
+# and pressure up to `cap`, beyond which it gets smaller for good. Pascals.
+class HeapStuff(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = HeapStuff()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsHeapStuff(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def HeapStuffBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # HeapStuff
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # HeapStuff
+    def Friction(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.6
+
+    # HeapStuff
+    def Cohesion(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Pull(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Cap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Hard(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Brittle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Lump(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # HeapStuff
+    def Rough(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.6
+
+    # HeapStuff
+    def Clings(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def HeapStuffStart(builder):
+    builder.StartObject(9)
+
+def HeapStuffAddFriction(builder, friction):
+    builder.PrependFloat64Slot(0, friction, 0.6)
+
+def HeapStuffAddCohesion(builder, cohesion):
+    builder.PrependFloat64Slot(1, cohesion, 0.0)
+
+def HeapStuffAddPull(builder, pull):
+    builder.PrependFloat64Slot(2, pull, 0.0)
+
+def HeapStuffAddCap(builder, cap):
+    builder.PrependFloat64Slot(3, cap, 0.0)
+
+def HeapStuffAddHard(builder, hard):
+    builder.PrependFloat64Slot(4, hard, 0.0)
+
+def HeapStuffAddBrittle(builder, brittle):
+    builder.PrependFloat64Slot(5, brittle, 0.0)
+
+def HeapStuffAddLump(builder, lump):
+    builder.PrependFloat64Slot(6, lump, 0.0)
+
+def HeapStuffAddRough(builder, rough):
+    builder.PrependFloat64Slot(7, rough, 0.6)
+
+def HeapStuffAddClings(builder, clings):
+    builder.PrependFloat64Slot(8, clings, 0.0)
+
+def HeapStuffEnd(builder):
+    return builder.EndObject()
+
+
+
+# An open sea of which a box is worked out, whose sides and bottom go as the sea's waves do. What it gives is a Surface that is open where the
+# box ends, and `top`. Metres.
+class LiquidSea(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LiquidSea()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLiquidSea(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LiquidSeaBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LiquidSea
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LiquidSea
+    def Level(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidSea
+    def Depth(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 100000.0
+
+    # LiquidSea
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidSea
+    def Wide(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LiquidSea
+    def Waves(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LiquidSea
+    def Lots(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # LiquidSea
+    def LotsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # LiquidSea
+    def LotsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LiquidSea
+    def LotsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
+    # LiquidSea
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # LiquidSea
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # LiquidSea
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LiquidSea
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
+    # A SampledField, Bake.gives' second: over the cells of the box, an axis for x and one for y, both Repeat, so that a cell lies at its number in
+    # the scene; one Sampled Number column 3 wide: how high above the level the water stands there, how much of the place foam covers, and how young that is.
+    # LiquidSea
+    def Top(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def LiquidSeaStart(builder):
+    builder.StartObject(8)
+
+def LiquidSeaAddLevel(builder, level):
+    builder.PrependFloat64Slot(0, level, 0.0)
+
+def LiquidSeaAddDepth(builder, depth):
+    builder.PrependFloat64Slot(1, depth, 100000.0)
+
+def LiquidSeaAddHigh(builder, high):
+    builder.PrependFloat64Slot(2, high, 0.0)
+
+def LiquidSeaAddWide(builder, wide):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(wide), 0)
+
+def LiquidSeaAddWaves(builder, waves):
+    builder.PrependStructSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(waves), 0)
+
+def LiquidSeaAddLots(builder, lots):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(lots), 0)
+
+def LiquidSeaStartLotsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LiquidSeaAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def LiquidSeaStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LiquidSeaAddTop(builder, top):
+    builder.PrependUint32Slot(7, top, 4294967295)
+
+def LiquidSeaEnd(builder):
+    return builder.EndObject()
+
+
+
+class LiquidFill(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LiquidFill()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLiquidFill(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LiquidFillBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LiquidFill
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LiquidFill
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # LiquidFill
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # LiquidFill
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LiquidFill
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # LiquidFill
+    def Whole(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # LiquidFill
+    def Litres(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidFill
+    def Level(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def LiquidFillStart(builder):
+    builder.StartObject(4)
+
+def LiquidFillAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def LiquidFillStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LiquidFillAddWhole(builder, whole):
+    builder.PrependBoolSlot(1, whole, 0)
+
+def LiquidFillAddLitres(builder, litres):
+    builder.PrependFloat64Slot(2, litres, 0.0)
+
+def LiquidFillAddLevel(builder, level):
+    builder.PrependFloat64Slot(3, level, 0.0)
+
+def LiquidFillEnd(builder):
     return builder.EndObject()
 
 
@@ -21732,8 +22391,43 @@ class ShapeMesh(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         return o == 0
 
+    # ShapeMesh
+    def Bare(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Per vertex x, y, z: where the pattern that a material makes of places lies on it, so that it goes along with stuff that flows. Empty: where the vertex is.
+    # ShapeMesh
+    def Owns(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # ShapeMesh
+    def OwnsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # ShapeMesh
+    def OwnsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ShapeMesh
+    def OwnsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
 def ShapeMeshStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(9)
 
 def ShapeMeshAddPoints(builder, points):
     builder.PrependUint32Slot(0, points, 0)
@@ -21772,6 +22466,15 @@ def ShapeMeshAddColors(builder, colors):
     builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(colors), 0)
 
 def ShapeMeshStartColorsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ShapeMeshAddBare(builder, bare):
+    builder.PrependBoolSlot(7, bare, 0)
+
+def ShapeMeshAddOwns(builder, owns):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(owns), 0)
+
+def ShapeMeshStartOwnsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def ShapeMeshEnd(builder):

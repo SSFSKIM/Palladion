@@ -58,9 +58,9 @@ struct Solids final {
   struct One {
     std::uint32_t draw = 0, triangles = 0;
     float ior = 1, depth = 1;  // of a body whose record states none, its mean thickness as it stands
-    std::uint32_t rank = 0;    // where several hold a place that of the highest counts: the smaller by its box, the later of two alike
+    std::uint32_t rank = 0;    // where several hold a place that of the highest counts: what flows (scene::Shape::slides) gives way to all else, whose skins are true where its own is only near; then the smaller by its box, the later of two alike
     /// Rays meet it a hair smaller than it is, some hundredths of a millimetre: where it stands on a table, face on face, there is then air between the
-    /// two, and which of them comes first is not left to rounding.
+    /// two, and which of them comes first is not left to rounding. What flows wets what it lies on, and is met as it is.
     rays::Casters::Drawn drawn{};
   };
   std::vector<One> all;   // by their draws

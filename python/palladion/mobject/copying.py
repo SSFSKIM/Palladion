@@ -245,7 +245,7 @@ def _name(memo: dict) -> None:
                 n._palladion_lamps = tuple((a, memo.get(id(b), b)) for a, b in now)
             if (laid := n.__dict__.get("laid_as")) is not None:
                 n.laid_as = laid.under(memo, n, SHADOW[0] > 0)
-            for simulated in ("cloth", "smoke", "piece"):
+            for simulated in ("cloth", "smoke", "liquid", "piece"):
                 if (about := n.__dict__.get(simulated)) is not None:
                     setattr(n, simulated, bakes.among(about, memo))
             for name in n.NAMES:

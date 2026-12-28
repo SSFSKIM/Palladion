@@ -12,6 +12,8 @@ from .curve import Curve3D
 from .cutting import HalfSpace
 from .frames import frame_of
 from .joints import Hinge, Tether
+from .heap import Heap
+from .liquid import Liquid
 from .loose import Loose
 from .marks import Mark
 from .mesh import Mesh
@@ -25,9 +27,10 @@ from .smoke import Smoke
 from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Extrusion, Line3D, Prism, SolidOfRevolution, Sphere, Torus
 from .sparks import Sparks
 from .surface import ParametricSurface, SurfaceLines
+from .tap import Tap
 
 __all__ = ["Camera", "frame_of", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "HalfSpace", "Mark", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
-           "Icosahedron", "ConvexHull3D", "Copies", "Cloud", "Clouds", "Puffs", "ClearSky", "SkyPicture", "Halo", "Haze", "LightCone", "LightShaft", "PointSource",
-           "Sparks", "ShaderVolume", "Clear", "measured_exposure", "Cloth", "Fabric", "Wind", "Smoke",
+           "Icosahedron", "ConvexHull3D", "Copies", "Cloud", "Clouds", "Puffs", "ClearSky", "SkyPicture", "Halo", "Haze", "LightCone", "LightShaft",
+           "PointSource", "Sparks", "ShaderVolume", "Clear", "measured_exposure", "Cloth", "Fabric", "Wind", "Smoke", "Liquid", "Heap", "Tap",
            "Loose", "Shards", "Hinge", "Tether", "Rope"]

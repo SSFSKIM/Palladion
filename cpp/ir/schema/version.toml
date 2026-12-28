@@ -137,5 +137,11 @@
 #     And clear solids: Surface.clear (ClearBody).
 #     And a window far away: Light.width and Light.height of a Directional, in radians.
 #     A line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
+#     Liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
+#     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
+#     And how values went over the film, as a field over its seconds: SampledField.followed (Followed).
+#     And a part of an open sea: LiquidSolver.sea (LiquidSea).
+#     And smoke that comes out in patches: Vent.patches.
+#     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
 version = 87
 fingerprint = "48acfcbbbe88343d7f0260c9fcfe66532d9ed95b7d6b6ce723f3688970d7a414"

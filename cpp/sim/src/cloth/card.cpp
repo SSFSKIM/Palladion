@@ -1,6 +1,7 @@
 #include "card.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -37,6 +38,26 @@ std::shared_ptr<gpu::ResidentRange> resident(gpu::Device& device, const std::vec
   return range;
 }
 
+void Pipelines::all() {
+  const bool each = std::getenv("PLD_SIM_EACH") != nullptr;  // as Card has it
+  std::atomic<std::size_t> next = 0;
+  const auto work = [&] {
+    for (std::size_t i; (i = next++) < asked_.size();) {
+      const auto from = std::chrono::steady_clock::now();
+      const Asked& a = asked_[i];
+      *a.into = device_.computePipeline({a.module, a.entry, std::string("sim.") + a.entry});
+      if (each) std::fprintf(stderr, "sim.%s: made in %.2f s\n", a.entry, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+    }
+  };
+  std::vector<std::thread> beside;
+  for (std::size_t n = std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency()), 16, asked_.size()}); n > 1; --n) beside.emplace_back(work);
+  work();
+  for (std::thread& t : beside) t.join();
+  for (const Asked& a : asked_)
+    if (!*a.into) throw std::runtime_error("the card made no pipeline of the kernel " + std::string(a.entry) + " (" + whose_ + ")");
+  asked_.clear();
+}
+
 Card::Card(gpu::Device& device, Sizes sizes, std::shared_ptr<gpu::ResidentRange> constant) : device_(device), sizes_(sizes), constant_(std::move(constant)) { admit(); }
 
 void Card::wait_all() {
@@ -45,7 +66,7 @@ void Card::wait_all() {
 }
 
 Card::~Card() {
-  for (const auto& [kernel, ms] : longest_) std::fprintf(stderr, "%s: %.1f ms at most\n", kernel.c_str(), ms);
+  for (const auto& [kernel, t] : took_) std::fprintf(stderr, "%s: %.2f ms at most, %.2f at least, %.0f in all %u\n", kernel.c_str(), t.most, t.least, t.all, t.n);
   std::unique_lock lock(done_->m);
   done_->cv.wait(lock, [&] { return done_->under_way == 0; });
   lock.unlock();
@@ -82,8 +103,9 @@ void Card::run(const std::shared_ptr<gpu::Pipeline>& kernel, std::span<const std
   if (!each_ || back) return;
   const auto from = std::chrono::steady_clock::now();
   wait_all();
-  double& most = longest_[kernel->label()];
-  most = std::max(most, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+  Took& t = took_[kernel->label()];
+  t.most = std::max(t.most, ms), t.least = std::min(t.least, ms), t.all += ms, ++t.n;
 }
 void Card::fill(std::uint64_t at, std::uint64_t bytes, std::uint32_t value) {
   Pass p;

@@ -2215,7 +2215,7 @@ class PresenceMixin:
         shader that a surface is made of is one.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
-        from palladion.core import Inside, Shader, Tracker
+        from palladion.core import Inside, Shader, Tracker, bakes
         from palladion.core.fields import SampledField
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
@@ -2231,7 +2231,7 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
-        stack += [m for f in fields for m in f.makers()]
+        stack += [m for f in fields for m in (*f.makers(), *f.follows)] + bakes.goes_by(self.core.root)
         seen, others, trackers = set(), [], []
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
@@ -2262,9 +2262,9 @@ class PresenceMixin:
                 brought, read = _bring_tables(self.core.root, (), top)
                 for x in (top, *brought):
                     stack.extend(r.node for r in _reads_in_scene(x, ()))
-                stack.extend(m for f in read if isinstance(f, SampledField) for m in f.makers())
+                stack.extend(m for f in read if isinstance(f, SampledField) for m in (*f.makers(), *f.follows))
                 if isinstance(top, (Shader, SampledField, Inside)):
-                    stack.extend(top.makers())
+                    stack.extend((*top.makers(), *getattr(top, "follows", ())))
         from palladion.animation.updaters import refuse_idle
 
         refuse_idle(self, [*trackers, *others])
@@ -2678,7 +2678,9 @@ def _changes(target, memo: dict) -> bool:
 
 def _materials(nodes) -> list:
     """The shaders that surfaces among `nodes` are made of, and what their bodies are inside, that draw things in space and that paths are painted with, the scales
-    that colour surfaces, and what a camera's roll is found by (`Upright`)."""
+    that colour surfaces, what a camera's roll is found by (`Upright`) and what fields follow over the film."""
+    from palladion.core.fields import SampledField
+
     out = []
     for n in nodes:
         if isinstance(n, Surface):
@@ -2687,6 +2689,8 @@ def _materials(nodes) -> list:
             out.append(n.shader)
         elif isinstance(n, Camera) and n.upright is not None:
             out += n.upright.nodes()
+        elif isinstance(n, SampledField):
+            out += n.follows
         out += [u.node for u in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None))
                 if u is not None and isinstance(u.node, Shader)]
     return [x for x in out if x is not None]
