@@ -664,6 +664,8 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     return comes;
 }
 
+#include "leaving.slang"
+
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
 // as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
 // finds the sky where that is open, and of a fill what the nearness of things leaves.

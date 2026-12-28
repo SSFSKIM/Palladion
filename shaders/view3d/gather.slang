@@ -71,7 +71,7 @@ Arrived nearBy(Asker v, uint count, uint first, uint seed) {
         const float wide = lobed ? v.s.width : .5;
         const Hit h = hitOf(from, to, moment, wide);
         float3 sent = c.fill.rgb * h.fill, tint;
-        if (h.far < 1e6) sent += sentBy(h, from, to, wide, 1.0, moment, u, tint);
+        if (h.far < 1e6) sent += STUDY(10) ? leaving(h, from, to, lobed ? v.s.width : 1.0, leastFor(count), moment, u) : sentBy(h, from, to, wide, 1.0, moment, u, tint);
         // What a way that got out stands for: the more of them there are the less of the sky each.
         const float part = sqrt(by / (3.14159265 * float(count)));
         const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * h.through;
