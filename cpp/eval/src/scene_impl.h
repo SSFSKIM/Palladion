@@ -75,6 +75,7 @@ inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::Prope
 struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
+  std::shared_ptr<const RowTables> rows;   // where it reads rows of tables
   bool reads = false;                      // it reads another node (C3 AD6)
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
@@ -300,6 +301,7 @@ struct KernelInfo {
   /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
   bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
+  std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
@@ -308,6 +310,8 @@ inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
 /// And, asked for, the outputs of KernelInfo::values.
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads, std::vector<double>* tables = nullptr);
+/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid.
+void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads, std::vector<double>& out);
 
 class FormulaTable;  // formulas.h
 
@@ -361,6 +365,13 @@ struct PaintPrep {
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
   };
+  struct Sheet {
+    std::uint32_t node = 0, from = 0, to = 0;
+    std::int32_t common = -1;
+    bool apart = false;
+    std::vector<std::uint32_t> layers;  // as a LightPrep's
+  };
+  std::optional<Sheet> stands;
   /// What shades a FormPaint, but for its user.
   struct CasterPrep {
     std::uint32_t node = 0, form = 0xFFFFFFFFu;  // 0xFFFFFFFF: that of its fill as it is drawn
@@ -370,7 +381,14 @@ struct PaintPrep {
     bool apart = false, placed = false;  // as a LightPrep's, and as below
     std::vector<std::uint32_t> layers;   // as a LightPrep's
     bool filled = false;                 // its fill's opacity counts
-    bool lies = false;                   // on `ground`
+    bool lies = false;                   // on `ground`; a picture's, over each place
+    std::shared_ptr<const PaintPrep> picture;  // in place of a form, a SoftPicture of `node`
+    std::optional<Sheet> stands;
+    std::vector<std::shared_ptr<const PaintPrep>> softer;
+    bool shadow = false;
+    double height = 0, far = 0;
+    bool inverse = false;
+    std::uint32_t lamp = 0xFFFFFFFFu;    // 0xFFFFFFFF: every one
   };
   std::vector<CasterPrep> casters;
   std::shared_ptr<const Ground> ground;  // where one of them lies on it
@@ -690,6 +708,7 @@ struct NodePrep : SourcePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {
     std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
@@ -874,12 +893,17 @@ struct NodePrep : SourcePrep {
   bool uses_paint() const {
     return !shader_values.empty() || shader >= 0 || inside >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
-  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
+  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it and the pictures
+  /// that shade it too.
   template <class F>
   void each_paint(F&& f) const {
     const auto of = [&](const PaintPrep& use) {
       f(use);
       if (use.base) f(*use.base);
+      for (const PaintPrep::CasterPrep& c : use.casters) {
+        if (c.picture) f(*c.picture);
+        for (const auto& by : c.softer) f(*by);
+      }
     };
     if (fill_paint) of(*fill_paint);
     if (stroke_paint) of(*stroke_paint);
@@ -1041,6 +1065,11 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       if (sheets) return;
       for (const std::uint32_t l : prep.layers) values(l, Ids(stands));
     };
+    const auto sheet = [&](const PaintPrep::Sheet& s) {
+      points(s.node);
+      lies(s.node, s);
+    };
+    if (use.stands) sheet(*use.stands);
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
@@ -1053,8 +1082,15 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       constexpr S::PropertyId choice[] = {S::PropertyId::Choice}, fill[] = {S::PropertyId::FillOpacity};
       lies(c.node, c);
+      if (c.common == std::int32_t(c.node)) place(c.node);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
+      if (c.stands) sheet(*c.stands);
+      if (c.picture) {
+        each_taken(nodes, user, *c.picture, values, points, place);
+        for (const auto& by : c.softer) each_taken(nodes, user, *by, values, points, place);
+        continue;
+      }
       if (c.filled) values(c.node, Ids(fill));
       if (c.lies) points(use.ground->form);
       if (c.pieces) points(c.form);
@@ -1374,7 +1410,8 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
-  std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
+  bool copies = false;                    // a package with copies or lines in space, or a cloud of points
+  std::shared_ptr<const RowTables> rows;  // of one, or of one in which a formula reads a row
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
@@ -1394,6 +1431,7 @@ struct SceneEvaluator::Impl {
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels, and skins whose faces are divided with their meshes
+  std::map<ir::Hash, std::uint32_t> picture_files;        // the resources of pictures that are files, by ir::picture_file_name
   std::map<ir::Hash, OpenedSkin> skins;                   // by the package's
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   bool blends = false;  // some node's blend is not Normal
@@ -1563,6 +1601,7 @@ struct SceneEvaluator::Impl {
   bool in_world = false, planes = false;  // some entry stands in the world, and some on a plane there
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
+  std::vector<std::uint32_t> layer_run;  // steps_of(layer_steps): positions in `order`
   double frame_distance = 20;  // package.fbs Camera.frame_distance
   /// How entry `entry` of layer `layer` is laid out; computed when first asked.
   const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;
@@ -1606,11 +1645,11 @@ struct SceneEvaluator::Impl {
     std::array<double, 3> at;
     double unit = 1;
   };
-  /// How `caster`'s space lies in that of `part`, `under` as a lamp_in's: its map, and how high its origin stands over it.
-  /// NaN as there.
+  /// How `caster`'s space lies in that of `part`, `under` as a lamp_in's: its map, and how high its origin stands over it;
+  /// and what a unit of the space that it stands in, its parent's, is there. NaN as there.
   struct CasterIn {
     std::array<double, 6> place{};
-    double height = 0;
+    double height = 0, unit = 1;
   };
   CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
   /// The two, each in its space of `under`, or, without them, as `lying` has it.
@@ -1729,7 +1768,7 @@ struct SceneEvaluator::Impl {
   std::size_t runs_kept() const { return 8 + walkers.load(std::memory_order_relaxed); }
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   /// `domain`: the one as whose nodes see it, at its own time `t`.
-  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0) const;
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0, double told = 1) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
   void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
 

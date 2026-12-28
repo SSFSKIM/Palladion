@@ -13,6 +13,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/bodies.h"
@@ -79,10 +80,11 @@ template <class Context>
 view3d::BodyArea area_of(const Context& c) {
   const view3d::FrameData& f = view_of(c.frame);
   const Node& n = *c.nodes.front();
-  auto all = view3d::body_areas(*f.source, picture_of(f), n.params[Step].u);
-  if (n.params[Set].u >= all.size() || !all[n.params[Set].u].shader || n.params[Of].hash != scene::density_hash(*f.source->scene3, *all[n.params[Set].u].shader))
+  const auto areas = view3d::body_areas(*f.source, picture_of(f), n.params[Step].u);
+  const auto& all = *areas;
+  if (n.params[Set].u >= all.size() || !all[n.params[Set].u].drawn() || n.params[Of].hash != scene::density_hash(*f.source->scene3, f.source->scene3->densities[all[n.params[Set].u].shader]))
     throw std::invalid_argument("what a shader draws in space is not the frame's");
-  return std::move(all[n.params[Set].u]);
+  return all[n.params[Set].u];
 }
 constexpr Bytes listed(std::size_t tiles) { return (tiles + kPerRow - 1) / kPerRow * kPerRow * sizeof(U); }
 constexpr Bytes aligned(Bytes v) { return (v + 15) & ~Bytes(15); }
@@ -117,7 +119,7 @@ void cpu(const CpuContext& c) {
   const view3d::FrameData& f = view_of(c.frame);
   const Node& n = *c.nodes.front();
   const view3d::BodyArea a = area_of(c);
-  const scene::Density& of = *a.shader;
+  const scene::Density& of = f.source->scene3->densities[a.shader];
   const U step = n.params[Step].u;
   const view3d::AirSight e = view3d::walk_sight(*f.source, picture_of(f), a);
   Head h{};
@@ -204,7 +206,7 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
   Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1)};
   Implementation i;
   i.kind = view3d::kSpace, i.id = "space.rays", i.classes = {cls};
-  std::vector<std::string> texels;
+  std::vector<std::string> texels{pictures::kMapForm};
   for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
   i.forms = {view3d::kBodiesForm, "", {texels}};
   for (std::size_t k = 0; k < package->shaders().size(); ++k) {

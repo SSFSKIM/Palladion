@@ -430,7 +430,6 @@ uint taken(inout uint2 left) {
 [numthreads(kLanes, 1, 1)]
 void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint entry = gid.y * kEdgeRow + gid.x, count = g.read->count;
-    if (entry == 0u && lane == 0u) g.counts->crowded = count;
     if (entry >= count) return;
     const uint where = pixelsOf(g.read)[entry];
     const int2 p = int2(where & 0xffffu, where >> 16u);
@@ -480,10 +479,7 @@ void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (many || groupLeave != 0u) {  // it stays as its samples have it
-        if (lane == 0u && many) InterlockedAdd(g.counts->cut, 1u);
-        return;
-    }
+    if (many || groupLeave != 0u) return;  // it stays as its samples have it
     // Whose they are: where depths are the same, what a sample sees is in front, and of two such the later drawn.
     for (uint i = lane; i < named; i += kLanes) {
         const uint its = groupNamed[i];

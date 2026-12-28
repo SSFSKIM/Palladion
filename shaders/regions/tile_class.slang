@@ -27,17 +27,19 @@ static const uint kOverCards = 1u << 29u;  // cards lie over all that the views 
 static const uint kOpened = 1u << 31u;    // what lies under the nearest surfaces is drawn there
 uint kindIn(uint word) { return word >> kKindAt & 0xfu; }
 
-// px that a thing may move over the whole shutter in a tile that is copied, and px between two motions that count as one.
+// What an eye can't tell, by the picture's shorter side, as px of one that is 1080 high: how far a thing may move over the whole shutter in a tile
+// that is copied, and how far two motions may be apart that count as one.
 static const float kHolds = 0.125, kAlike = 1.0;
-// The longest way over the whole shutter, px, that one read goes along: it takes each column of texels on the way.
+// The longest way over the whole shutter, px of the picture itself, that one read goes along: it takes each column of texels on the way.
 static const float kFarthest = 500.0;
 // Whether one view is enough for a tile: kHeld, kOne or 0. Of all that its reads meet in it at every moment of the shutter:
-// the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge.
-uint enoughIn(float longest, float apart, bool leaves, bool changing = false) {
+// the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge. `unit`: the
+// picture's px in one of those (shutter_push.slang's).
+uint enoughIn(float longest, float apart, bool leaves, bool changing = false, float unit = 1.0) {
     // A surface can change its paint or turn towards a lamp without travelling on screen.
     if (changing) return 0u;
-    if (longest < kHolds) return kHeld;
-    return !leaves && apart < kAlike && longest <= kFarthest ? kOne : 0u;
+    if (longest < kHolds * unit) return kHeld;
+    return !leaves && apart < kAlike * unit && longest <= kFarthest ? kOne : 0u;
 }
 // The kind of a tile by its word so far. Asked only where one view is not enough: that nothing moves after all, and, with a
 // second view, that each has one motion there, whose reads stay inside it.
@@ -57,6 +59,13 @@ uint withCards(uint kind, uint cards) {
     if (cards == 4u) return AMONG_STILL;
     if (cards == 0u) return kind;
     return kind == ALONG ? PLAIN : kind == ALONG_GLASS ? GLASS : kind;
+}
+// The same word in a frame with something in its air, whether what is read has to be seen through that one by one (AIR_EACH, view3d/air_knots.slang). A read along
+// the way does so column by column. Not where something transparent moves too, whose pixels are whole: there it is read moment by moment, as close together as for
+// the places of a pixel, since a thin thing that is alone in its moment shows as often as it is read.
+uint inAir(uint word, bool each) {
+    if (!each || kindIn(word) != ALONG_GLASS) return word;
+    return (word & ~(0xfu << kKindAt | 0xffu)) | GLASS << kKindAt | min(4u * (word & 0xffu), 255u);
 }
 // Its list, and so its kernel: the kinds once more for the tiles that no overlay has anything in at any moment. A kernel that
 // merely contains the code for an overlay takes 1.4 to 1.9 times as long (L4) where there is none. A tile with cards is never

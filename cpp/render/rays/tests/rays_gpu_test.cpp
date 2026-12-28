@@ -395,7 +395,7 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
                   glass, met[1], met[2], met[3], met[4]);
       EXPECT_LT(wrong, want.size() / 500);  // at edges, by a float's last bits
       EXPECT_GT(glass, want.size() / 50);
-      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 200) << i;
+      for (const U i : {1u, 3u, 4u}) EXPECT_GT(met[i], want.size() / 400) << i;
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

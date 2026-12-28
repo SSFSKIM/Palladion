@@ -4,6 +4,9 @@
 # neither takes no number (the schema owner rules). Set `fingerprint` to what the
 # failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
 # schema flatc builds from the schema files.
+# A landing takes one number, the next after main's. Its heads share it: each adds its lines under it, takes ids that no
+# other head has (a table's follow one another without a gap, or flatc refuses it), and the fingerprint is made again at
+# every join.
 # 36: ExprOp.RuntimeInput, RuntimeInputSlot and ScenePackage.runtime_inputs are gone
 #     (the ids after each close up); StepClip.step is no baked_sink.
 # 37: NarrationClip holds the spoken text, its words with their times, and whether those
@@ -112,5 +115,19 @@
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
-version = 85
-fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"
+# 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
+#     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+#     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
+#     softer and shadow.
+#     And simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
+#     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
+#     And smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver,
+#     Vent with Heat and Outward, and BakeVent.
+#     And stiff things: StiffSolver in BakeSolver with its StiffThing and StiffJoint, a BakeBody's friction and bounce, runs that go
+#     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
+#     (no new fields).
+#     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
+#     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
+version = 86
+fingerprint = "a955c68e89f4f076536cb230b8768b604769210570ffda19d4035e7d455b9954"

@@ -1,6 +1,7 @@
 // The shadows of clouds (engine.clouds.shade, engine.lamp_shares.clouds, engine.many_lamps.clouds) on a GPU, against lines through the clouds themselves.
 #include <cstdlib>
 #include <fstream>
+#include <random>
 
 #include "../../view3d/src/cloud_record.h"
 #include "palladion/render/view3d/cloud_shade.h"
@@ -36,6 +37,7 @@ struct Push {
   A look, seen;
   U row, had;
   A shares[2], tables[2], k, s, form, mood, noise, linear;
+  U alone_room[2];
 };
 static_assert(sizeof(Push) == check::push::check_clouds::gCheckClouds::size);
 constexpr char kCheckClouds[] = "check.clouds";
@@ -120,7 +122,10 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
     p.tables[0] = p.tables[1] = p.look;  // where there are none; no null pointer may be pushed
     for (U k = 0; k <= p.had; ++k) {
       p.shares[k] = e->handle(c.uses[6 + k * (many ? 2 : 1)][0]);
-      if (many) p.tables[k] = e->address(c.uses[7 + 2 * k][0]);
+      if (!many) continue;
+      p.tables[k] = e->address(c.uses[7 + 2 * k][0]);
+      const A bytes = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + 7 + 2 * k].slot].bytes;
+      p.alone_room[k] = U((bytes - view3d::ManyPlaces::of(c.width, c.height).alone) / view3d::kManyAloneBytes);
     }
     p.form = e->handle(c.uses[4][0]), p.mood = e->handle(c.uses[4][1]), p.noise = e->handle(c.uses[5][0]), p.linear = view_of(c.frame).smooth();
     for (; p.row < c.height; p.row += 8) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, 1);
@@ -254,9 +259,33 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
   for (int k = 0; k < 144; ++k) posts.push_back({{float(k % 16) * 1.5f - 11, float(k / 16) * 1.5f - 6, .5f}, {.2f, .2f, .5f}});
   shots["a weak ball"] = {posts, {puff(1, {0, 0, 4})}, {ball({3, 0, 12}, .4f), real({-.3f, .4f, 1})}, 14, {}, true};
   shots["a weak ball"].lamps[0].value.values[0].strength = 12;
+  // One cloud at three places and in three sizes, each as thick for it, has one picture of a sun; and one that is turned has its own.
+  shots["alike"] = {{kLand}, {puff(20, {-50, 10, 40}), puff(20, {40, -20, 60}), puff(20, {10, 30, 90}), puff(20, {-10, -30, 30})}, {real({.3f, .2f, 1})}, 160};
+  for (int k = 1; k < 4; ++k) {
+    const double size[]{1, .6, 1.3, 1};
+    shots["alike"].puffs[k].scale = {size[k], size[k], size[k]}, shots["alike"].puffs[k].amount /= float(size[k]);
+  }
+  shots["alike"].puffs[3].turn = .8;
+  // A sky of them, more than there were pictures for: the ground is told of all.
+  Shot& sky = shots["a sky"] = {{kLand}, {}, {real({.4f, .1f, 1}), real({-.5f, .3f, 1}, .02f)}, 1000};
+  std::mt19937 lot(7);
+  const auto any = [&](double low, double high) { return std::uniform_real_distribution<>(low, high)(lot); };
+  for (int k = 0; k < 700; ++k) {
+    Puff p = puff(20, {any(-900, 900), any(-520, 520), any(60, 160)});
+    const double size = .4 + .8 * std::pow(any(0, 1), 3);
+    p.scale = {size, size, size}, p.amount /= float(size), p.turn = k % 5;
+    sky.puffs.push_back(p);
+  }
   const char* out = std::getenv("PLD_CLOUD_SHADOWS");  // where pictures of them go
   for (const auto& [name, shot] : shots) {
-    ASSERT_NO_FATAL_FAILURE(shaded(w, describe(shot), shot.solids)) << name;
+    const auto d = describe(shot);
+    if (name == "alike" || name == "a sky") {
+      const auto all = view3d::cloud_shades(*d, 0);
+      EXPECT_EQ(all->casts.size(), shot.puffs.size() * shot.lamps.size()) << name;
+      EXPECT_EQ(all->maps.size(), name == "alike" ? 2 : 10) << name;
+    }
+    w.ask->exact = name == "a sky" ? 12 : 48;
+    ASSERT_NO_FATAL_FAILURE(shaded(w, d, shot.solids)) << name;
     ASSERT_EQ(w.seen.size(), std::size_t(w.ask->width) * w.ask->height);
     const std::size_t lamps = shot.lamps.size();
     double mean = 0, worst = 0, in = 0;
@@ -271,7 +300,24 @@ TEST(CloudShadowsGpu, AShadowIsWhatTheCloudLetsBy) {
     std::printf("[clouds' shadows] %-15s %.4f off on the mean, 99 in 100 %.4f, %.3f at most; %.0f pixels in shade\n", name.c_str(), mean / double(off.size()), off[off.size() * 99 / 100], worst, in);
     EXPECT_GT(in, 2000) << name;
     EXPECT_LT(mean / double(off.size()), .01) << name;
-    EXPECT_LT(off[off.size() * 99 / 100], .08) << name;
+    // Where shade lies on a sixth of the picture and on a third of it, and not on a fifteenth, more of it is edges.
+    EXPECT_LT(off[off.size() * 99 / 100], name == "alike" || name == "a sky" ? .13 : .08) << name;
+    if (name == "alike") {  // a picture for each, since each is turned by a hair: the same shade
+      const auto shared = w.seen;
+      Shot apart = shot;
+      for (std::size_t k = 0; k < apart.puffs.size(); ++k) apart.puffs[k].turn += .0004 * double(k);
+      const auto each = describe(apart);
+      EXPECT_EQ(view3d::cloud_shades(*each, 0)->maps.size(), apart.puffs.size());
+      ASSERT_NO_FATAL_FAILURE(shaded(w, each, false));
+      double sum = 0, most = 0;
+      for (std::size_t k = 0; k < shared.size(); ++k) {
+        const double e = std::abs(double(w.seen[k].arrives[0]) - shared[k].arrives[0]);
+        sum += e, most = std::max(most, e);
+      }
+      std::printf("[clouds' shadows] with a picture for each   %.5f apart on the mean, %.3f at most\n", sum / double(shared.size()), most);
+      EXPECT_LT(sum / double(shared.size()), .0005);
+      EXPECT_LT(most, .06);
+    }
     if (out) {
       std::ofstream file(std::string(out) + "/" + name + ".pgm", std::ios::binary);
       file << "P5\n" << w.ask->width << " " << w.ask->height * 3 << "\n255\n";

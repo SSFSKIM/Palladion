@@ -1,6 +1,16 @@
 // What a pixel of a stored view keeps, from its four samples' words. Every resolve ends here: pixels.slang's one thread a
 // pixel, a list's four, and a long list's group.
 #pragma once
+#if !defined(VIEW_GLASS) || defined(VIEW_GIVEN)
+#include "palladion/tile_light.slang"
+// The most that one of a pixel's samples can show, or its light as one: the word of its tile has no less.
+float brightOf(uint4 words[4], float3 shown, float3 lit) {
+    float bright = brightOf(shown, lit);
+    [ForceUnroll] for (uint s = 0; s < 4; ++s)
+        bright = max(bright, brightOf(float3(unpackHalf2(words[s].x), unpackHalf2(words[s].y).x), float3(unpackHalf2(words[s].z), unpackHalf2(words[s].w).x)));
+    return bright;
+}
+#endif
 #ifdef VIEW_GLASS
 #include "glass_pixel.slang"
 #else
@@ -90,8 +100,19 @@ struct WordsInAir : AirSamples {
         }
     }
 };
+// In a view that is looked up for a frame whose shutter is open the light stays as it leaves things (AirHead::bare), and the pixel keeps how near they are for
+// whoever lays the air over it then: one over each sample's distance, 0 where there is nothing.
+static bool gBare = false;
+static float4 gNear = float4(0);
 void wordsInAir(int2 p, inout uint4 words[4], float line = 0.0) {
     AirHead* air = viewAir();
+#ifdef VIEW_LIT
+    if (air->bare != 0u) {
+        gBare = true;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) gNear[i] = litAlong[i] > 0.0 ? 1.0 / litAlong[i] : 0.0;
+        return;
+    }
+#endif
     if (air->layers == 0u) return;
     float4 s;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
@@ -170,7 +191,9 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 }
 #endif
 
-void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again) {
+// `bright`: brightOf of all that the pixel keeps.
+void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again, float bright) {
+    raiseLight(gRes.store, uint2(p), gScene.step[0].size.x, bright);
     gRes.outOW.Store(p, ow);
     // Beside the light its C, less, where there is one. No frame of engine.shutter has such a pixel, and a view of light
     // alone has the coverage for that there (regions/shutter.slang).
@@ -195,6 +218,7 @@ void storeAreas(uint4 words[4], uint4 fifth, uint edge, int2 p, uint front) {
     float sent = 0.0, all = 0.0;
     uint4 first = uint4(0);
     bool differ = false;
+    float bright = 0.0;
     [ForceUnroll] for (uint k = 0; k < 5; ++k) {
         uint4 w = fifth;
         float share = its.fifth;
@@ -202,6 +226,7 @@ void storeAreas(uint4 words[4], uint4 fifth, uint edge, int2 p, uint front) {
         if (!(share > 0.0)) continue;
         if (all == 0.0) first = w;
         differ = differ || any(w != first);
+        bright = max(bright, brightOf(float3(unpackHalf2(w.x), unpackHalf2(w.y).x), float3(unpackHalf2(w.z), unpackHalf2(w.w).x)));
         const float2 last = unpackHalf2(w.w);
         ow += share * float4(unpackHalf2(w.x), unpackHalf2(w.y)), sm += share * float3(unpackHalf2(w.z), last.x), sent += share * last.y;
         all += share;
@@ -215,7 +240,7 @@ void storeAreas(uint4 words[4], uint4 fifth, uint edge, int2 p, uint front) {
         const float2 last = unpackHalf2(first.w);
         ow = float4(unpackHalf2(first.x), unpackHalf2(first.y)), sm = float3(unpackHalf2(first.z), last.x), sent = last.y;
     }
-    storeEnd(p, ow, sm, sent, differ ? edge : 0u, front, true);
+    storeEnd(p, ow, sm, sent, differ ? edge : 0u, front, true, bright);
 }
 #endif
 
@@ -226,7 +251,9 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
     uint edge = 0;
+    float bright = brightOf(ow.rgb, sm);
     if (differ) {
+        bright = max(bright, brightOf(words, ow.rgb, sm));
         uint base = 0;
 #ifdef VIEW_IDS
         // Its own record again, if it has one.
@@ -241,10 +268,22 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
             edge = base / 16 + 1;
         }
     }
+#if defined(VIEW_IDS) && defined(VIEW_AIR) && defined(VIEW_LIT)
+    if (gBare) {
+        if (edge != 0u)
+            [ForceUnroll] for (uint s = 0; s < 4; ++s) gRes.store[16u * (edge - 1u) + 4u * s + 3u] = (words[s].w & 0xffffu) | packHalf2(gNear[s], 0.0) << 16u;
+        gRes.outOW.Store(p, ow);
+        gRes.outS.Store(p, float4(sm, dot(gNear, float4(0.25))));
+        gRes.outEdge.Store(p, edge);
+        raiseLight(gRes.store, uint2(p), gScene.step[0].size.x, bright);
+        if (gRes.entities != nullptr) ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+        return;
+    }
+#endif
     // The C of its samples (regions/compose_step.slang), where they keep one.
     float sent = 0.0;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * unpackHalf2(words[s].w).y;
-    storeEnd(p, ow, sm, sent, edge, front, again);
+    storeEnd(p, ow, sm, sent, edge, front, again, bright);
 }
 #endif
 // A list's walk at a sample: what it starts from, and each of its layers from the front.

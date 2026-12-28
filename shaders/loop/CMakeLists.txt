@@ -28,13 +28,18 @@ pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop:
 pld_gpu_shader_library(pld_loop_neighbours_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES neighbours_check.slang)
 
 # The finish (cpp/render/loop/include/palladion/render/loop/finish.h): what it spreads, its grain, the picture it makes, and
-# the output kinds' kernels over that picture where they make it themselves.
+# the output kinds' kernels over that picture where they make it themselves, or compose it too (finished_*).
 pld_gpu_shader_library(pld_loop_finish_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
   SOURCES finish_spread.slang finish_veil.slang finish_grain.slang finish_store.slang finish_outputs.slang
-  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
+          finished_bytes.slang finished_squares.slang finished_planes.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common" "${_pld_regions_gen}")
+add_dependencies(pld_loop_finish_shaders pld_motion_shaders)
 
-# What bloom and halation start from in a frame with 3D, from the composite's own views (cpp/render/view3d's glow.h).
-pld_gpu_shader_library(pld_loop_light_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES finish_light.slang
+# What bloom and halation start from in a frame with 3D, from the composite's own views (cpp/render/view3d's glow.h), and in one that moves with something in its air.
+set(_light_gen "${CMAKE_CURRENT_BINARY_DIR}/gen")
+file(RELATIVE_PATH _light_impl "${_light_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/finish_light.slang")
+file(CONFIGURE OUTPUT "${_light_gen}/finish_light_aired.slang" CONTENT "#define AIRED\n#include \"${_light_impl}\"\n")
+pld_gpu_shader_library(pld_loop_light_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES finish_light.slang "${_light_gen}/finish_light_aired.slang"
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")
 
 # A frame's light before a look and how far away it stands, for `--measure-exposure` (cpp/render/view3d's meter.h).

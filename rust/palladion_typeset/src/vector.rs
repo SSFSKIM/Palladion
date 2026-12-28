@@ -2,11 +2,12 @@
 //! library, and because text in an SVG is set in this library's faces too. No call unwinds into C.
 use std::ffi::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use kurbo::{BezPath, PathEl, Point};
 use palladion_vector::shape::{self, FillRule, Join, Op, Region, ShapeError};
 use palladion_vector::svg::parts::{Size, parts};
+use palladion_vector::svg::pixels::decode_into;
 use palladion_vector::svg::{FACES as SVG_FACES, Fonts};
 use palladion_vector::trace::{self, Colors, Where};
 
@@ -181,10 +182,29 @@ pub unsafe extern "C" fn pld_vector_import_svg(
             _ => return Err((PLD_VEC_ERR_INVALID, format!("a width of {width} and a height of {height}: give one of them, above 0"))),
         };
         let made = parts(file, &FONTS, size).map_err(|e| (PLD_VEC_ERR_UNREADABLE, e.0))?;
-        Ok([made.json.into_bytes(), made.verbs, le(&made.points)].into_iter().chain(made.images).collect())
+        let files = made.files.into_iter().map(Arc::unwrap_or_clone);
+        Ok([made.json.into_bytes(), made.verbs, le(&made.points)].into_iter().chain(made.images).chain(files).collect())
     };
     // SAFETY: the caller's promise about `out`.
     unsafe { answered(out, call) }
+}
+
+/// # Safety
+/// `file` points to `len` bytes and `to` to `room` writable ones, for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pld_vector_read_picture(
+    file: *const u8, len: usize, left: u32, top: u32, width: u32, height: u32, to: *mut u8, room: usize,
+) -> i32 {
+    if file.is_null() || to.is_null() {
+        return PLD_VEC_ERR_INVALID;
+    }
+    // SAFETY: the caller's promise.
+    let (file, to) = unsafe { (std::slice::from_raw_parts(file, len), std::slice::from_raw_parts_mut(to, room)) };
+    match catch_unwind(AssertUnwindSafe(|| decode_into(file, [left, top, width, height], to))) {
+        Ok(true) => PLD_VEC_OK,
+        Ok(false) => PLD_VEC_ERR_UNREADABLE,
+        Err(_) => PLD_VEC_ERR_INTERNAL,
+    }
 }
 
 /// A path from `PathData`'s verbs and points.

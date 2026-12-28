@@ -266,7 +266,10 @@ TEST_F(Edges, TheirLightIsTheAreasToWhoeverReadsIt) {
     Things t;
     t.domain = S::RadiometricDomain::SceneReferred;
     t.eye();
-    const auto glows = [&](U n, double light) { t.base(n, P::Emission, constant({light, light, light})); };
+    const auto glows = [&](U n, double light) {
+      t.base(n, P::Emission, constant({light, light, light}));
+      t.pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;  // or the ground's light would change beside the sheet
+    };
     const auto sheet = [&](const std::array<Point, 4>& p, double z, double opacity = 1) {
       const Three a = at(p[0][0], p[0][1], z);
       return t.sheet(a, between(a, at(p[1][0], p[1][1], z)), between(a, at(p[2][0], p[2][1], z)), {0, 0, 0}, opacity);
@@ -365,6 +368,47 @@ TEST_F(Edges, TheSameBytesWhoeverDraws) {
       }
     }
   }
+}
+
+// The one view of a frame that moves holds its light as it leaves things where something is in the air, and how near they are where a clean view has
+// other things to say: its edges are cleaned as those of a view without air. The camera goes by, so that all that lies in the ground's plane goes as one,
+// and is read of the view as that has it.
+TEST_F(Edges, AViewWithoutItsAirHasThemToo) {
+  std::vector<Picture> clear, thin, samples;
+  const auto drawn = [&](bool air, float contrast, std::vector<Picture>& out) {
+    Things t;
+    t.domain = S::RadiometricDomain::SceneReferred;
+    const U eye = t.camera();
+    t.base(eye, P::ExposureEv100, constant({0}));
+    t.base(t.light(), P::Illuminance, constant({4}));
+    t.sheet({-12, -8, 0}, {24, 0, 0}, {0, 16, 0}, {.03, .03, .05});
+    for (int k = 0; k < 12; ++k) t.sheet({-3.5 + 2.4 * (k % 3), 2 - 1.1 * (k / 3), .004}, {2, .1 * (k % 5) + .03, 0}, {.2, .02 * (1 + k % 4), 0}, {.9, .5 + .03 * k, .9 - .03 * k});
+    if (air) {  // so little that nobody sees it
+      const U haze = t.density(S::DensityKind::Haze, true);
+      t.base(haze, P::Strength, constant({1e-9})), t.base(haze, P::LightColor, constant({.5, .5, .5}));
+    }
+    const U all = t.frames(4);
+    t.t().root = all;
+    t.tween(eye, P::Translation, all, constant({0, 0, 9}), constant({.4, .1, 9}));  // about 4 px within the shutter
+    draw(t.open(), tk::options(), {.width = 640, .height = 360, .steps = 8, .film = true, .one_view = true, .edges = contrast}, {1}, out, true);
+  };
+  ASSERT_NO_FATAL_FAILURE(drawn(false, 16, clear));
+  if (IsSkipped()) return;
+  ASSERT_NO_FATAL_FAILURE(drawn(true, 16, thin));
+  ASSERT_NO_FATAL_FAILURE(drawn(true, 0, samples));
+  keep(clear.at(0), "view.clear"), keep(thin.at(0), "view.thin"), keep(samples.at(0), "view.samples");
+  const auto apart = [](const Picture& a, const Picture& b) {
+    std::array<std::size_t, 2> n{};  // by more than 2 of 255, and at the most
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      const std::size_t by = std::size_t(std::abs(int(a[i]) - int(b[i])));
+      n[0] += by > 2, n[1] = std::max(n[1], by);
+    }
+    return n;
+  };
+  const auto air = apart(clear.at(0), thin.at(0)), edges = apart(samples.at(0), thin.at(0));
+  std::printf("[edges] a view without its air: %zu values off by more than 2 of 255 from one that has none, at most %zu; by its samples %zu, at most %zu\n", air[0], air[1], edges[0], edges[1]);
+  EXPECT_EQ(air[0], 0u);
+  EXPECT_GT(edges[0], 300u);
 }
 
 // A card that hides them, over many outlines that cross its border: a pixel wholly under it shows it alone, one beside it what

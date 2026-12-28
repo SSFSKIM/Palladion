@@ -60,6 +60,8 @@ Module in_air(const Module& plain) {
       {view_shaded_tail_32(), view_shaded_tail_32_air()}, {view_shaded_tail_128(), view_shaded_tail_128_air()},
       {view_shaded_tail_512(), view_shaded_tail_512_air()}, {view_shaded_tail_4096(), view_shaded_tail_4096_air()},
       {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_air()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_air()},
+      {view_given_lists(), view_given_lists_air()}, {view_given_tail_32(), view_given_tail_32_air()}, {view_given_tail_128(), view_given_tail_128_air()},
+      {view_given_tail_512(), view_given_tail_512_air()}, {view_given_tail_4096(), view_given_tail_4096_air()},
       // The air is asked by one kernel for any lamps, which leaves no pixel to another.
       {view_lit_suns(), view_lit_air()}, {view_opaque_lit_suns(), view_opaque_lit_air()}, {view_lit_around_suns(), view_lit_around_air()},
       {view_opaque_lit_around_suns(), view_opaque_lit_around_air()},

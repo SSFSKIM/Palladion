@@ -143,13 +143,14 @@ enable_testing()
 # --test-dir, a gate job): a test with no TIMEOUT of its own is given this one, at the end of the
 # configure. ctest names a test it ends ("***Timeout"). Sized from the gate's records (the K0
 # report's "Test bounds"): the slowest test seen without a bound of its own took 119 s in the
-# release build and 400 s in the sanitize build, so the defaults are about five times those. One that
+# release build and 400 s in the sanitize build, so the defaults were about five times those; at the
+# 53rd landing some take 370 to 510 s on the slowest machines, which 600 s left no room for. One that
 # runs on a GPU (label gpu, by which gpu-smoke chooses them) has 1800 s in every build: with the
 # driver's cache empty, its first lit pipelines alone take 9 to 11 minutes on an L4. A
 # test that legitimately needs longer sets its own TIMEOUT, with the reason beside it. ctest's
 # --timeout does not lengthen a TIMEOUT; this cache variable does, for a build directory.
 set(PALLADION_TEST_TIMEOUT "" CACHE STRING
-    "Seconds a test without a TIMEOUT of its own may run (empty: 600, or 1800 on a GPU and in the sanitize build)")
+    "Seconds a test without a TIMEOUT of its own may run (empty: 1200, or 1800 on a GPU and in the sanitize build)")
 if(NOT PALLADION_TEST_TIMEOUT STREQUAL "" AND NOT PALLADION_TEST_TIMEOUT MATCHES "^[1-9][0-9]*$")
   # ctest takes a TIMEOUT of 0 as none at all.
   message(FATAL_ERROR "PALLADION_TEST_TIMEOUT is '${PALLADION_TEST_TIMEOUT}': a whole number of seconds above 0, or empty")
@@ -165,7 +166,7 @@ function(_pld_default_test_timeouts dir)
       elseif(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE OR "gpu" IN_LIST labels)
         set(bound 1800)
       else()
-        set(bound 600)
+        set(bound 1200)
       endif()
       set_tests_properties(${test} DIRECTORY "${dir}" PROPERTIES TIMEOUT ${bound})
     endif()
@@ -262,6 +263,22 @@ function(pld_test name)
   endif()
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES LABELS "${A_LABELS}")
+endfunction()
+
+# The most memory of its own that a test holds, in GB, in the release build and in the sanitizer's:
+# pld_test_memory(name GB SANITIZED_GB), for one that holds 2 or more in either. GitHub's runners have 16 GB, and one that runs
+# out is ended with "received a shutdown signal": no test fails, and no log is left. So of the tests that hold 2 one runs at a
+# time, and one of 8 or more beside nothing at all. The gate prints what fills a hosted runner every 15 s (`gate: memory:`),
+# which names the next one.
+function(pld_test_memory name gb sanitized)
+  if(PALLADION_SANITIZE)
+    set(gb ${sanitized})
+  endif()
+  if(gb GREATER_EQUAL 8)
+    set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE)
+  elseif(gb GREATER_EQUAL 2)
+    set_tests_properties(${name} PROPERTIES RESOURCE_LOCK memory)
+  endif()
 endfunction()
 
 # Paths a source of this directory is to know, as string literals: pld_source_paths(tests/x_test.cpp NAME=path...).

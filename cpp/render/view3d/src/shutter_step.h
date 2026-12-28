@@ -54,7 +54,7 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
-  float apart_on_screen, slow, unused[2];
+  float apart_on_screen, slow, unit, unused;
 };
 inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
@@ -292,6 +292,7 @@ void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0, bool lined = false);
-const char* lookup_id(bool shapes, bool middle, bool one);  // `one`: of kOneViewGiven
+// `middle`: from one view there; `aired`: for frames with something in their air (air_over.h).
+graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0, bool aired = false);
+std::string lookup_id(bool shapes, bool middle, bool one, bool aired);  // `one`: of kOneViewGiven
 }  // namespace palladion::render::view3d

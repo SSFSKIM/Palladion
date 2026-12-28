@@ -32,13 +32,13 @@ from palladion.theme.default import current_theme
 from . import baseline
 from . import manim_math as mm
 from . import at_line, plain_reads, turn_to
-from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
+from .frame import Placed, add, affine_vector, inverse, is_live, less, mul, taken_in, turned
 from .membership import (held, item_group, item_group_above, keeps_shape, looking, member_read, members_now, owner_of,
                          reachable, reading, scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
-from .together import Followers, _reads_another, standing
+from .together import Followers, _reads_another, follows, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
@@ -46,6 +46,7 @@ from .cuts import is_cutter
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
+_FLIPS = [0]  # calls of `flip` under way
 
 # Set while a placement follows something at each instant: under `always`, or where what it
 # places against varies (a `.live` view's box, a point that follows a value). There a handle
@@ -553,6 +554,8 @@ class Placement:
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         if call is None and self._is_alone():
             self._shift_own(total)
+            if is_live(*total):
+                follows(self, (self,))
             return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
@@ -575,6 +578,8 @@ class Placement:
             else:
                 v = m._shift_in(total) if along is None else along.shift(m, m._shift_in(total))
                 note_edit(m, partial(m._shift_own, v), v)
+        if along is not None and is_live(*total):
+            follows(self, carriers)
         return self
 
     def _put(self, v) -> Placement:
@@ -632,6 +637,8 @@ class Placement:
             self._affine_own(func, L, about)
             if L is not None and not _handle.is_view(self):
                 turn_to.note(self, L)
+            if is_live(*about, *(() if L is None else L.flat)):
+                follows(self, (self,))
             return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
@@ -658,6 +665,8 @@ class Placement:
                     note_edit(m, partial(m._shift_own, edit), edit)
         if edits is not None and L is not None:
             turn_to.note(self, L)
+        if edits is not None and is_live(*about, *(() if L is None else L.flat)):
+            follows(self, carriers)
         return self
 
     @plain_scale
@@ -671,6 +680,11 @@ class Placement:
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
         a, axis_ = _value(angle, "rotate"), _direction(axis)
+        if (axis_[0] or axis_[1]) and not _FLIPS[0] and not vars(vars(self).get("_real", self)).keys().isdisjoint(("_stands", "_restood")):
+            from . import planes
+
+            if planes.is_card(self):
+                return planes.rotate(self, a, axis_, about_point, about_edge)
         if is_expr(a):
             if _IN_CALL and CALL.get() is not None:
                 raise TypeError(f"rotate by {a._shown()} inside an updater: there a value is the frame's number, read as "
@@ -709,7 +723,11 @@ class Placement:
         return turn_to.turn(self, turn, about_point, about_edge)
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
-        return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
+        _FLIPS[0] += 1  # of the drawing itself, at a distance too
+        try:
+            return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
+        finally:
+            _FLIPS[0] -= 1
 
     def stretch(self, factor, dim: int, *, about_point=None, about_edge=None) -> Placement:
         f = _value(factor, "stretch")

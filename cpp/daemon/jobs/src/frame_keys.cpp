@@ -18,6 +18,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
@@ -124,13 +125,14 @@ void PlannedFrames::tell(std::size_t frame, const Shown& shown, std::span<const 
 void PlannedFrames::name(std::size_t frame) {
   if (!told(frame)) return;
   Near near{};
-  if (shown_[frame].beside)
+  if (shown_[frame].beside) {
+    const auto from = graph::frames_beside(std::int64_t(frame), std::int64_t(keys_.size()), jumps_);
     for (std::size_t k = 0; k < near.size(); ++k) {
-      const std::int64_t at = std::int64_t(frame) + graph::kRecordOffsets[k];
-      if (at < 0 || at >= std::int64_t(keys_.size())) continue;
-      if (!told(std::size_t(at))) return;
-      near[k] = &shown_[std::size_t(at)];
+      if (from[k] == graph::kNoFrame) continue;
+      if (!told(std::size_t(from[k]))) return;
+      near[k] = &shown_[std::size_t(from[k])];
     }
+  }
   std::uint8_t was = kUnknown;
   if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
   keys_[frame] = named(shown_[frame], near, std::int64_t(frame));
@@ -256,11 +258,11 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   if (!out || std::ranges::none_of(*out, &Shown::beside)) return out;
   std::map<std::int64_t, Shown> shown;
   for (std::size_t i = 0; i < frames.size(); ++i) shown.emplace(frames[i], (*out)[i]);
-  const auto inside = [&](std::int64_t frame) { return frame >= 0 && frame < scene->duration(); };
   std::set<std::int64_t> read;
   for (std::size_t i = 0; i < frames.size(); ++i)
-    for (const std::int32_t o : graph::kRecordOffsets)
-      if ((*out)[i].beside && inside(frames[i] + o) && !shown.contains(frames[i] + o)) read.insert(frames[i] + o);
+    if ((*out)[i].beside)
+      for (const std::int64_t at : render::source::frames_beside(*scene, frames[i]))
+        if (at != graph::kNoFrame && !shown.contains(at)) read.insert(at);
   if (!read.empty()) {
     const std::vector<std::int64_t> more(read.begin(), read.end());
     eval::LooseCurves theirs;  // of frames that nobody asked for
@@ -270,8 +272,11 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   }
   for (std::size_t i = 0; i < frames.size(); ++i) {
     Near near{};
-    for (std::size_t k = 0; k < near.size(); ++k)
-      if ((*out)[i].beside && inside(frames[i] + graph::kRecordOffsets[k])) near[k] = &shown.at(frames[i] + graph::kRecordOffsets[k]);
+    if ((*out)[i].beside) {
+      const auto from = render::source::frames_beside(*scene, frames[i]);
+      for (std::size_t k = 0; k < near.size(); ++k)
+        if (from[k] != graph::kNoFrame) near[k] = &shown.at(from[k]);
+    }
     (*out)[i].key = named(shown.at(frames[i]), near, frames[i]);
   }
   return out;
@@ -340,7 +345,7 @@ std::shared_ptr<PlannedFrames> begun(const ir::Hash& package, const Opener& open
     if (auto plan = p.find(package, blur)) return plan;
   }
   const std::shared_ptr<const scene::OpenedScene> scene = open();
-  auto plan = std::make_shared<PlannedFrames>(std::size_t(scene->duration()), render::source::brought_by(scene));
+  auto plan = std::make_shared<PlannedFrames>(std::size_t(scene->duration()), render::source::brought_by(scene), eval::jumps(*scene->container().package()));
   std::lock_guard lock(p.m);
   if (auto other = p.find(package, blur)) return other;
   p.kept.insert(p.kept.begin(), {package, blur, std::move(plan)});
@@ -567,16 +572,27 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
                    package.evaluator().draws_3d() || views_show_3d(package.container())};
   out.opens_lens = package.evaluator().draws_3d() && opens_lens(scene);
+  out.pictures = media::pictureFiles(package.container());
   eval::each_shot(package.container(), [&](const ir::Container& shot) {
     out.opens_lens = out.opens_lens || opens_lens(*shot.package());
+    for (media::PictureFile& f : media::pictureFiles(shot)) out.pictures.push_back(std::move(f));
     if (!out.wears.empty()) return;
     out.wears = wears_a_shader(*shot.package());
     if (!out.wears.empty()) out.wears = "in another scene that a view shows, " + out.wears;
   });
+  const auto jumps = eval::jumps(scene);
+  out.jumps.assign(jumps.begin(), jumps.end());
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   if (out.loop_only.empty() && out.opens_lens) out.loop_only = kOpensLens;
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
+  if (const auto* nodes = scene.composition() ? scene.composition()->nodes() : nullptr)
+    for (const schema::Node* n : *nodes)
+      if (const schema::Bake* b = n->kind_as_Bake()) {
+        const std::string called = n->type_name() ? n->type_name()->str() : "a simulation";
+        if (b->draft() && out.draft.empty()) out.draft = called;
+        if (b->done() <= b->steps() && out.unfinished.empty()) out.unfinished = called + " is worked out to sample " + std::to_string(b->done()) + " of " + std::to_string(b->steps() + 1);
+      }
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

@@ -211,9 +211,14 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids_behind", "#define VIEW_IDS\n#define VIEW_UNDER\n#define VIEW_BEHIND\n" + (here / "ids.slang").read_text())
     for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "traced", "traced_show", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares", "lens_mirrors"):
         emit(name, (here / f"{name}.slang").read_text())
+    for name in ("tile_copies", "tile_draws", "crowd_tiles.h", "copy_values", "copy_finish", "row_stands.h"):
+        emit(name, (here / f"{name}.slang").read_text())
+    for name, base in (("find_tiles", "find_materials"), ("merge_tiles", "merge_places"), ("gather_tiles", "gather_painted")):
+        emit(name, "#define VIEW_PAINTED\n#define VIEW_TILES\n" + (here / f"{base}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
     emit("gather_painted", "#define VIEW_PAINTED\n" + (here / "gather_painted.slang").read_text())
+    emit("bends", (here / "bends.slang").read_text())
     emit("merge_places", (here / "merge_places.slang").read_text())
     emit("merge_through", "#define VIEW_THROUGH\n" + (here / "merge_places.slang").read_text())
     emit("gather_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "gather_painted.slang").read_text())
@@ -406,8 +411,10 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards_metal", ids + whole + "#define VIEW_CARDS\n#define VIEW_CARD_ROWS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
+    emit("air_knots", replace((here / "air_knots.slang").read_text(), '#include "../tier1/half16.slang"\n#include "../common/', '#include "half16.slang"\n#include "'))
     emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
-    emit("developed", (here / "developed.slang").read_text())
+    for name in ("developed", "air_meets"):
+        emit(name, replace((here / f"{name}.slang").read_text(), '#include "../common/', '#include "'))
     for name in ("its_own", "lines_laid", "lines_over"):
         emit(name, (here / f"{name}.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
@@ -426,6 +433,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("surface_image", replace((here / "surface_image.slang").read_text(), f'"{turning}"', '"turning.slang"'))
     layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
     emit("layer_layout", layout.read_text())
+    emit("layer_cell", (here / "../coverage2d/layer_cell.slang").read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
                                      '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
     for name in ("card_cells", "card_picture", "moment_cards", "card_moments"):
@@ -486,6 +494,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    for name in ("lists", "tail_32", "tail_128", "tail_512", "tail_4096"):  # and that lays the air over the view's solid things (glass_pixel.slang)
+        emit(f"view_given_{name}_air", "#define GLASS_AIR\n" + (out / f"view_given_{name}.slang").read_text())
     # The rays along what surfaces mirror (mirror.slang): where some wear a package's shader, with glass in the way, and with
     # images on what mirrors.
     for materials in ("", "_materials"):

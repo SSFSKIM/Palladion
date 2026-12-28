@@ -32,6 +32,7 @@
 #include "../common/palladion/tile_list.slang"
 #include "poses.slang"
 #include "../common/palladion/disc.slang"
+#include "palladion/tile_light.slang"
 #include "draw_code.slang"
 #include "surfaces.slang"
 #include "../regions/area_record.slang"
@@ -136,7 +137,7 @@ static const uint kLamps = 8192u, kLampTiles = 262144u;
     DescriptorHandle<FLOAT4> glass, glassDisplay; DescriptorHandle<FLOAT2> glassNear; DescriptorHandle<FLOAT4> wholeOw, wholeS; \
     DescriptorHandle<FLOAT4> pane, paneDiscs; DescriptorHandle<UINT2> paneSets; DescriptorHandle<FLOAT4> paneBounds; \
     DescriptorHandle<FLOAT4> tint, turn0, turn1, paneTint, paneTurn0, paneTurn1; DescriptorHandle<FLOAT2> when, paneWhen, motion; \
-    DescriptorHandle<SamplerState> between; DescriptorHandle<FLOAT4> glow; float2* shine; Lamps* lamps; LampTiles* lampTiles; DescriptorHandle<UINT2> shown; \
+    DescriptorHandle<SamplerState> between; DescriptorHandle<FLOAT4> glow; float2* shine; Lamps* lamps; LampTiles* lampTiles; DescriptorHandle<UINT2> shown; uint* outStore; \
     uint64_t air, bodies; DescriptorHandle<FLOAT4> airOne0, airOne1, air0, air1; }
 // `rest`: engine.surfaces' records of the view; `store`: of its light, four samples each; k2 to light2: of what lies behind its nearest
 // surfaces, where that is there; `first`: the picture's tiles before their neighbours were asked, and `tiles` then; `queue`:
@@ -2427,6 +2428,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         copied(i.xy, ow, light);
         light.rgb += o.rgb;
         if ((r->panes & 1u) == 0u || r->glassNear.Load(int3(i.xy + p->margin, 0)).y == 0.0) ow.rgb += gap;
+        raiseLight(written()->outStore, i.xy, p->picture.x, brightOf(ow.rgb, light.rgb));
         written()->outS.Store(i.xy, light); written()->outOw.Store(i.xy, ow); written()->outEdge.Store(i.xy, 0u);
         return;
     }
@@ -2434,6 +2436,8 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
     // Its light is sent by surfaces that cover all of a place, or by something transparent that covers a share of it (place_picture.slang's C).
     const float sent = dot(o.rgb, kLuminance) - thin;
     written()->outS.Store(i.xy, float4(o.rgb, sent > 0.0 && lit < 0.9999 ? -sent : lit));
-    written()->outOw.Store(i.xy, float4(p->background.rgb * (1.0 - there) + shown.rgb + gap * gaps, lit));
+    const float3 drawnThere = p->background.rgb * (1.0 - there) + shown.rgb + gap * gaps;
+    raiseLight(written()->outStore, i.xy, p->picture.x, brightOf(drawnThere, o.rgb));
+    written()->outOw.Store(i.xy, float4(drawnThere, lit));
     written()->outEdge.Store(i.xy, 0u);
 }

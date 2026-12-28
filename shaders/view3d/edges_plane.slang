@@ -24,12 +24,12 @@ struct TriangleRead {
 };
 // Of a formula's surface: both triangles of a cell begin at its lower left corner (expr_interp.slang). The first has the lower and the right
 // side, the second the upper and the left one, and between them is the way to the upper right corner: a triangle's first side where the
-// domain runs that way round, and else its last.
-uint3 besideInCells(uint id, uint own, EdgeRing ring, bool slanting) {
-    const uint cell = own >> 1u, x = cell % ring.across;
-    const bool first = (own & 1u) == 0u;
+// domain runs that way round, and else its last. (Not by the corners' numbers: beside a fold a cell has other ones, abi.h.)
+uint3 besideInCells(uint id, uint own, EdgeRing ring) {
+    const uint cell = own >> 1u, x = cell % ring.across, cells = ring.cells >> 1u;
+    const bool first = (own & 1u) == 0u, slanting = first == ((ring.cells & 1u) != 0u);
     const uint across = first ? id + 1u : id - 1u;
-    const uint row = first ? (cell >= ring.across ? id + 1u - 2u * ring.across : id) : (cell + ring.across < ring.cells ? id - 1u + 2u * ring.across : id);
+    const uint row = first ? (cell >= ring.across ? id + 1u - 2u * ring.across : id) : (cell + ring.across < cells ? id - 1u + 2u * ring.across : id);
     const uint column = first ? (x + 1u < ring.across ? id + 3u : id) : (x > 0u ? id - 3u : id);
     // Of the two that aren't slanting the middle one is the right side or the upper one.
     const uint middle = first ? column : row, other = first ? row : column;
@@ -54,7 +54,7 @@ TriangleRead readOf(uint id) {
     }
     [ForceUnroll] for (uint k = 0; k < 3; ++k) r.p[k] = words3(mesh.vertices + 6u * at[k]);
     r.place = placedAt(run.places + (c.place - run.first), g.shaded->step);
-    if (uint64_t(ring.sides) == 0u) r.beside = besideInCells(id, r.n.own, ring, at.y - at.x == ring.across + 2u);
+    if (uint64_t(ring.sides) == 0u) r.beside = besideInCells(id, r.n.own, ring);
     else [ForceUnroll] for (uint k = 0; k < 3; ++k) r.beside[k] = sides[k] < kRingEnd ? r.n.first + sides[k] : acrossEnd(g.frame, ring, sides[k] & ~kRingEnd, id);
     return r;
 }

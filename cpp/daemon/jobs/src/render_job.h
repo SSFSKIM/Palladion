@@ -18,6 +18,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/daemon/core/jobs.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/jobs/jobs.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/ir/diagnostics.h"
@@ -26,6 +27,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "bake_progress.h"
 #include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -53,9 +55,11 @@ struct Gpu {
 // (gpu.h, DeviceOptions::pipelineCache): ${XDG_CACHE_HOME:-~/.cache}/palladion/pipelines, made here. "" where there is none,
 // and on a Mac, whose system keeps a program's by itself.
 std::string kept_pipelines();
-// Takes away the files below it that were longest not used, once they are more than `most` bytes in all, down to three
-// quarters of that. How many went.
-std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
+// Where the files below it are more than `most` bytes in all, takes away those longest not used, down to three quarters of that. How
+// many went. One counts as used where a process makes its pipeline, so this is for after a daemon has made its own. What was not used
+// for long is otherwise kept, since whoever comes back to it would wait for minutes: only a "vulkan-" folder, which no build of now
+// reads (palladion/gpu/kept_pipeline.h), loses what nobody used for as long as `unused`.
+std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most, std::chrono::hours unused);
 
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
@@ -137,6 +141,8 @@ const T& request(const JobRequest& q) {
                    ": the client's source tree and the daemon come from different builds");
   return r;
 }
+
+void register_bake_job(JobRegistry& registry);
 
 fs::path resolve(const JobRequest& q, const flatbuffers::String* p, const char* what);
 flatbuffers::Offset<W::Outcome> outcome(flatbuffers::FlatBufferBuilder& fbb, bool ok, const ir::Diagnostics& d);

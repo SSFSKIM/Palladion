@@ -17,6 +17,8 @@ struct EdgeFrame {
     float perspective;  // its
     float exposure;     // the finish's, by which the look sees the light (graph::look_param)
     float peak;         // the brightest that the display shows, in multiples of white
+    uint bare;          // the view leaves the air out: where C would be is how near its things are (resolve_pixel.slang)
+    uint width;         // of the view, px
     float2 disc;        // of a view that a lens looks through: a thing's disc in px is disc.x depth + disc.y. Else 0 and 0
     bool lens() { return disc.x != 0.0; }
 };
@@ -24,7 +26,8 @@ struct EdgeFrame {
 struct EdgeRing {
     uint* sides;   // three for each, by number in the mesh; or kRingEnd and which of the mesh's ends it is. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all. Of a mesh: with which others it stands, and one, or 0; and which of those it is
+    uint cells;    // so many in all, twice, and one more where the domain runs backwards (the triangles' corners the other way round).
+                   // Of a mesh: with which others it stands, and one, or 0; and which of those it is
 };
 static const uint kRingEnd = 1u << 31u;
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
@@ -68,9 +71,7 @@ uint listed(EdgeList* list, uint more, uint per) {
 struct EdgeCounts {
     uint asked;    // the longest list of pixels,
     uint room;     // where there is room for so many;
-    uint crowded;  // of them, those with more triangles than one thread keeps,
-    uint cut;      // and those with more than a group does: they stay as their samples have them
-    uint pad[4];
+    uint pad[6];
 };
 
 // For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words. Then the open

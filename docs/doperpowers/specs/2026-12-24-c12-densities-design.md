@@ -71,16 +71,18 @@ What a renderer that sums by small steps has to draw (written 2026-12-25 for `ex
 
 ### Under motion blur
 
-Until the shutter's one view stands (the 3D picture's design, section 4), a frame with something in its air takes a view for every step of the shutter, each seen through the air as it is at that step. That is exact, and dear.
+The open shutter is drawn from two views (the 3D picture's design, section 4): what stands in the picture at a quarter and at three quarters of it, between which each pixel finds what every moment shows it. **The views hold light as it leaves things, without the air.** The air is laid over afterwards, by how near the thing is that a read has found and by the moment it is found for. So a post that goes by a wall of its own colour has its edge where the haze between the two says, at every moment, and a pane or a post that passes through a cone of light cuts it where it stands then.
 
-In the one view, a pixel looks for the thing that each moment shows it. What is stored of things is their own light, without the air. The air is asked afterwards, for the distance at which the thing was found and for that moment:
+*How it is worked out* (`shaders/regions/air_over.slang`, `cpp/render/view3d/src/air_over.cpp`):
 
-- **Moments in a row that find one thing are asked together**, at the middle of their time, as often as what lies there passes by its own width while they last. An even haze before a thing that keeps its distance asks once.
-- **Each of a pixel's samples has its own distance** at an edge. A pixel that is half a dark cube and half a bright sky far behind it would be given one distance for both, and an outline would show round every solid thing in a haze.
-- **A tile whose air changes is never copied** from the sharp picture. One bit for each tile says so.
-- Cards at moments ask directly: each is drawn at each moment anyway.
+- **What each tile needs** (`engine.air.tiles`, tiles of 16 px). Nothing, where nothing is in its air: then none of the rest runs there and its kernels carry none of it. Else how often the air is asked while the shutter is open: as often as what lies there goes by more than its own softness, so an even haze is asked once and a ball of light, whose rim is steep, eight times on a way of its radius. Whether distances are told apart: four, where what stands nearest and farthest in the tile would show the air by a different amount at any of eight moments, else one. And whether parts of the shutter are told apart: quarters, or eighths where the air changes within a few px of an edge that moves too.
+- **What the air does at them** (`engine.air.over`): for a pixel, a distance and a part of the shutter the mean of the light that the air sends, of what it lets through, and of what it shows as it is, as *knots* that a read lies between. A knot also says in how much of its time light of both kinds meets there (scene light before what is shown as it is), since that can't be told from two means.
+- **Who lays it on.** Where parts or distances are told apart, each read of a view takes the knot of its own nearness and moment (the kernels `.aired`). Everywhere else the air goes over the sum, once a pixel. A tile in whose air all goes as one, and one where everything stands, are read as they are without air.
+- **How often clouds are asked:** a cloud is walked for each of eight steps, by a walk that the frames share where nothing moved.
 
-The same work once stood in the lookup between two views, which now goes (commit 961dcbeec0: the air at moments, how often a tile asks, `SHUTTER_AIR` in `shaders/regions/shutter.slang`): within 0.55 to 1.3 of 255 RMS of 64 steps, about what the lookup itself was off by without air.
+*Measured* (`air_shutter_gpu_test`, 13 scenes of 640 x 360 with things that move by edges of the tiles, against 64 steps): .03 to .4 of 255 rms, and as near as the same scene without its air is in two views. Before, a frame with anything in its air took eight steps: .05 to .6, and its worst tile up to 6 codes where ours has 2.
+
+*Limits of this first form.* What is seen through glass has the air of its view's own instant, so a small light that crosses behind a pane stands there twice instead of drawing its way. A card that isn't read as a picture is drawn at its moments with the air of its instant, and in a frame with air no card is read as a picture.
 
 ## Bodies that are marched: clouds, gas, an author's shader in space
 

@@ -8,6 +8,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/lines.h"
@@ -189,7 +190,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
       const eval::RowPlan& plan = out->works[d.values]->ask->plan;
       const rows::Layout l = rows::layout_of(*out->works[d.values]);
       for (const scene::Copied::Param& p : draw.copied->params)
-        out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width});
+        out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width | (p.bare ? abi::kBareParam : 0)});
     }
     if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count);
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
@@ -252,9 +253,9 @@ void register_copies_kind(Registry& r) {
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("copies: " + error);
 }
 
-std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, kLinesForm, kCopiesForm}; }
+std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, kLinesForm, pictures::kMapForm, kCopiesForm}; }
 void ensure_surface_forms(Registry& r) {
-  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), ensure_lines_form(r), ensure_bodies_form(r);
+  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), ensure_lines_form(r), ensure_bodies_form(r), pictures::ensure_map_form(r);
   if (r.form(kCopiesForm)) return;
   Component bytes;
   bytes.name = "copies";

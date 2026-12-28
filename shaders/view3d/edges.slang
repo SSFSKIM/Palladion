@@ -47,5 +47,8 @@ uint4 recordWords(uint edge, uint s) { return *(uint4*)(g.store + 16u * (edge - 
 uint4 storedWords(int2 p, uint s) {
     const uint edge = g.edge.Load(int3(p, 0));
     if (edge != 0u) return recordWords(edge, s);
-    return wordsOfPixel(g.ow.Load(int3(p, 0)), g.s.Load(int3(p, 0)));
+    const float4 light = g.s.Load(int3(p, 0));
+    uint4 words = wordsOfPixel(g.ow.Load(int3(p, 0)), light);
+    if (g.frame->bare != 0u) words.w |= packHalf2(0.0, light.w);  // its things are as near
+    return words;
 }
