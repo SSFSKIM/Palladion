@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import numpy
 
+from . import skin
 from . import turns as T
 
 #: How many times a second an act is looked at.
@@ -34,7 +35,7 @@ class InTheWayWarning(UserWarning):
 
 def pieces(tris) -> list:
     """The triangles of a solid by the pieces that hang together by their corners, the largest first."""
-    _, ids = numpy.unique(numpy.round(tris.reshape(-1, 3), 5), axis=0, return_inverse=True)
+    _, ids = numpy.unique(skin._as_one(numpy.round(tris.reshape(-1, 3) * 1e5).astype(numpy.int64)), return_inverse=True)
     ids = ids.reshape(-1, 3)
     root = numpy.arange(ids.max() + 1)
     while True:  # each corner is called by the least of those it hangs together with
