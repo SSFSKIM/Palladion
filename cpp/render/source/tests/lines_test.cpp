@@ -1651,6 +1651,35 @@ TEST_F(LinesOnTheGpu, OfLightBehindLitGlassBeforeOneThatIsShown) {
   EXPECT_LE(most, 2);
 }
 
+/// The mist before a drawn line behind glass shows through the pane only as much as the line does.
+TEST_F(LinesOnTheGpu, InMistBehindLitGlass) {
+  Shot s;
+  s.steps = 8, s.mist = .10;
+  const auto panel = [&](double z, D3 colour, double alpha) {
+    const D3 a = seen_at(s.shape, 10, 85, z);
+    s.panels.push_back({.at = a, .u = seen_at(s.shape, 135, 85, z) - a, .v = seen_at(s.shape, 10, 5, z) - a, .colour = colour, .alpha = alpha, .lit = true});
+  };
+  panel(12, {.4, .4, .4}, 1), panel(6, {.20, .28, .32}, .5);
+  for (double y : {30., 60.})
+    s.strands.push_back({.from = {seen_at(s.shape, 5, y, 9), seen_at(s.shape, 155, y, 9)}, .px = 8, .colour = y == 30 ? D3{} : D3{1, 1, 1}});
+  // Something else moves, so the shutter stays open on the lines at rest.
+  Strand l{.from = {seen_at(s.shape, 145, 20, 10), seen_at(s.shape, 145, 70, 10)}};
+  l.to = moved(l.from, [](D3 p) { return p + D3{.3, 0, 0}; });
+  s.strands.push_back(l);
+  std::vector<std::uint8_t> steps, views;
+  ASSERT_NO_FATAL_FAILURE(draw(s, steps));
+  ASSERT_NO_FATAL_FAILURE(draw(s, views, nullptr, true));
+  int most = 0;
+  for (U x = 20; x < 125; ++x)
+    for (U y : {29u, 30u, 59u, 60u})
+      for (U c = 0; c < 3; ++c) {
+        const std::size_t i = (std::size_t(y) * s.shape.width + x) * (steps.size() / (std::size_t(s.shape.width) * s.shape.height)) + c;
+        most = std::max(most, std::abs(int(steps[i]) - int(views[i])));
+      }
+  std::printf("mist behind lit glass        most %d\n", most);
+  EXPECT_LE(most, 3);
+}
+
 /// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.
 TEST_F(LinesOnTheGpu, UnderWhatIsThereForAPartOfTheShutter) {
   Shot s;
