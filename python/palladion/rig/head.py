@@ -1233,20 +1233,26 @@ def _drawn(m: Mobject) -> tuple[Drawn, ...]:
         pieces = cubics(verbs, pts @ M.T + at)
         verbs = np.concatenate([np.r_[_V.MoveTo, np.full(len(c), _V.CubicTo), [_V.Close] * shut] for c, shut in pieces]).astype(np.uint8)
         points = np.concatenate([np.r_[c[:1, 0], c[:, 1:].reshape(-1, 2)] for c, _ in pieces])
-        out.append(Drawn(verbs, points, _numbers(h, "fill_color"), *_numbers(h, "fill_opacity"), _line(h)))
+        out.append(Drawn(verbs, points, _painted(h, "fill_color"), *_painted(h, "fill_opacity"), _line(h)))
     return tuple(out)
 
 
 def _line(h: Mobject) -> Line | None:
     """The line along a path, None where it has none."""
-    (wide,), (drawn,) = (_numbers(h, name) for name in ("stroke_width", "stroke_opacity"))
-    wide *= float(line_scale(owner_of(h)))
-    return Line(_numbers(h, "stroke_color"), wide, drawn, h.node.cap, h.node.join) if wide * drawn > 0 else None
+    (wide,), (drawn,) = (_painted(h, name) for name in ("stroke_width", "stroke_opacity"))
+    wide = fold(wide * float(line_scale(owner_of(h))))
+    return Line(_painted(h, "stroke_color"), wide, drawn, h.node.cap, h.node.join) if _some(wide) and _some(drawn) else None
 
 
-def _numbers(h: Mobject, name: str) -> tuple[float, ...]:
+def _painted(h: Mobject, name: str) -> tuple:
+    """How a path is painted: numbers, or the values that they follow."""
     v = h.node.base(name)
-    return tuple(float(fold(x)) for x in (v if isinstance(v, tuple) else (v,)))
+    return tuple(x if isinstance(x, X.Expr) else float(x) for x in map(fold, v if isinstance(v, tuple) else (v,)))
+
+
+def _some(v) -> bool:
+    """Whether there is any of it, now or, where it follows a value, at some time."""
+    return isinstance(v, X.Expr) or v > 0
 
 
 def _ink(ink, eyes) -> Ink:
@@ -1260,11 +1266,11 @@ def _ink(ink, eyes) -> Ink:
     drawn = next((e for e in eyes.values() if isinstance(e, Mobject)), None)
     if drawn is not None:  # as the eye is painted that it takes the place of
         paths = sorted(outlines(drawn), key=lambda h: -h.width * h.height)
-        filled = [_numbers(h, "fill_opacity")[0] > 0 for h in paths]
+        filled = [_some(_painted(h, "fill_opacity")[0]) for h in paths]
         if len(paths) > 1:
-            said = {"iris": _numbers(paths[1], "fill_color" if filled[1] else "stroke_color")} | said
+            said = {"iris": _painted(paths[1], "fill_color" if filled[1] else "stroke_color")} | said
             if filled[0]:
-                said = {"white": _numbers(paths[0], "fill_color")} | said
+                said = {"white": _painted(paths[0], "fill_color")} | said
     return replace(out, **{k: v if isinstance(v, (int, float, Paint)) or v is None else tuple(_one_color("ink", v))[:3] for k, v in said.items()})
 
 

@@ -20,18 +20,28 @@ from .sheet import _picture as picture_of
 CORNER, STEPS = .6, 12
 
 
+#: How unlike two parts may be that are one in two views (`pairs`): how far apart they are, in `near`, squared, and to that how far their colours are, in a tenth of all there is, squared, and no
+#: more than `COLOUR`. What is of the very same colour may be farther off than what is not, and of two that are as near the one of the same colour is it.
+UNLIKE, COLOUR = 3.0, 2.0
+
+
 def pairs(mine: Sequence, theirs: Sequence, near: float) -> dict[int, tuple]:
-    """The parts that two views both draw by themselves: about as large, in about one colour, and no farther from each other than `near` where the views change. Of
+    """The parts that two views both draw by themselves: about as large, in about one colour, and about `near` to each other where the views change (`UNLIKE`). Of
     several that are alike all are as near to theirs together as they can be, so that the petals of a flower keep their order. `mine`, `theirs`: the paths of the two
     that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie, and which of theirs that is."""
     from scipy.optimize import linear_sum_assignment
 
     a, b = ({k: Part.of(*them[k]) for k in small(them)} for them in (mine, theirs))
-    alike = lambda p, q: (p.looks[3] == q.looks[3] and p.closed == q.closed and np.abs(np.subtract(p.looks, q.looks)).max() < .3  # noqa: E731
-                          and .3 < q.size / max(p.size, 1e-9) < 3.4)
-    far = np.array([[min(float(((p.middle - q.middle) ** 2).sum()), near ** 2) if alike(p, q) else near ** 2 for q in b.values()] for p in a.values()]).reshape(len(a), len(b))
+
+    def unlike(p: Part, q: Part) -> float:
+        colour = np.abs(np.subtract(p.looks, q.looks)).max()
+        if p.looks[3] != q.looks[3] or p.closed != q.closed or colour >= .3 or not .3 < q.size / max(p.size, 1e-9) < 3.4:
+            return UNLIKE
+        return min(float(((p.middle - q.middle) ** 2).sum()) / near ** 2 + min((colour / .1) ** 2, COLOUR), UNLIKE)
+
+    far = np.array([[unlike(p, q) for q in b.values()] for p in a.values()]).reshape(len(a), len(b))
     i, j = list(a), list(b)
-    return {i[k]: (a[i[k]], b[j[m]], j[m]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < near ** 2}
+    return {i[k]: (a[i[k]], b[j[m]], j[m]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < UNLIKE}
 
 
 def _walked(curves: np.ndarray, steps: int = STEPS) -> np.ndarray:
