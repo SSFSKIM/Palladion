@@ -91,8 +91,9 @@ The 20 words were drawn by seed 20261224 and marked on waveforms and spectrogram
 - [ ] Shown to the owner on 2026-12-24.
 - [ ] Its landing with the gate job `films` (#917), in the 52nd. With the 51st's engine (a294acd576) the job passes on an L4 in 33 s, every compared picture as stored. On the mini the whole job last ran with the 49th's (105 s).
 - [x] (2026-12-27) (b), `Light comes in lumps`: 7 min 7 s, 1080p, by one author who had the public guide, in the style the owner chose, scenes in painterly light and explanations in refined motion design. The first complete draft (6 min 12 s) was kept on 2026-12-26 before any review tool ran. Three strangers watched it in turn (78, 84 and 28 faults); `C8` has the draft and the finished cut with their lists. The owner: "frame rate I guess is structural, film overall looks good."
-- [ ] Its 4K master, on the 52nd; into `films/` with a gate job entry, for the 53rd; its table row (`films/tools/sync.py`).
-- [ ] (c), `What a Curve Can Hold` (7 min 40 s): its draft was kept on 2026-12-26 before lint and `--strict` ran; voice (about 2,450 credits) and both generated shots are bought; two strangers' lists are answered. Its 1080p cut is being drawn on 2026-12-27; then the owner, the 4K master and `films/` as for (b).
+- [x] (2026-12-28) Its last cut: 7 min 10 s, new sounds, 4K and 1080p, on the 52nd's engine.
+- [x] (2026-12-28) (c), `What a Curve Can Hold`: 8 min 2 s, 1080p. Its draft was kept on 2026-12-26 before lint and `--strict` ran; two strangers' lists and three rounds of listening are answered. Shown to the owner on 2026-12-28; the verdict is open.
+- [ ] Both films in `films/` with their gate job entries, for the 55th (`c10/films-heavy`); their table rows (`films/tools/sync.py`). Not seen on Metal yet.
 - [ ] `M2b`: by the owner's ruling of 2026-12-27 its topic is cinematic 2D, 3D and effects, no lesson. What (b) taught for it: painted figures on held drawings are accepted, and smooth motion between paintings isn't good enough yet (the owner, 2026-12-28); sounds are real ones, heard by a listening model from the first draft on.
 - [x] (2026-12-24) `palladion-materializer run film.py` buys a whole film's speech (#878, on `main` with the 49th).
 - Findings so far, and where each stands: [the ledger](../ledgers/2026-12-23-p1-c10-findings.md).
