@@ -51,7 +51,7 @@ The question, from [the design](../specs/2026-12-24-c12-3d-picture-design.md) (s
 | `hub_gear` 1593 to 1595 | 46.4 | 46.2 | 48.6 (.78) |
 | `life_and_the_body` 198 to 200 | | 49.1 | 56.3 (4.5) |
 
-So a film that doesn't ask for it pays nothing that can be measured, blurred ones included (`classroom` 21.22 and 21.23, `gearbox` 37.7 and 36.7), and its frames are the same bytes in the 16 scenes compared at 960x540. What `areas` takes past its passes is mostly the opaque surfaces drawn anew (below).
+So a film that doesn't ask for it pays nothing that can be measured, blurred ones included (`classroom` 21.22 and 21.23, `gearbox` 37.7 and 36.7), and its frames are the same bytes as before the head in 18 scenes at 960x540, sharp and blurred. What `areas` takes past its passes is mostly the opaque surfaces drawn anew (below).
 
 **Limits.** Films with motion blur are drawn from two views by samples, whatever is asked for. A pixel in which an image cuts holes into a surface, which the near plane cuts, or which a card fills, stays as its samples have it. The two findings that its review left are on issue #2. On a Mac the word changes nothing.
 
