@@ -56,7 +56,7 @@ struct ResidentKeyHash {
 // What a content takes on the device, and to load. Every field is a deterministic function of the key: none is measured.
 struct ResidentLayout {
   std::uint64_t bytes = 0;                 // exact size of the one range; a texture's is gpu::textureBytes(texture)
-  std::array<std::byte, 64> metadata{};    // the client's: index offset, counts, bounds
+  std::array<std::byte, 128> metadata{};   // the client's: index offset, counts, bounds
   gpu::TextureDesc texture{};              // with a format, what is there is this texture and no range of bytes
   // About how long write() takes on an idle core beyond copying the bytes: a picture's decode, say. It only decides how a
   // set is shared out among the loop's threads (Config::loadNs), so a rough figure serves, and 0 is right for a copy.

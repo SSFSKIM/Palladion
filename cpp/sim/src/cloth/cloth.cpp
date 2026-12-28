@@ -295,16 +295,22 @@ struct Kernels {
   std::shared_ptr<gpu::Pipeline> move, rebase, bodies, swing, pins, feel, boxes, crowd, pairs, args, find, touch, remember, recall, span, lumps, folded, far, store, pack, touch_both, move_both;
 };
 Kernels kernels_on(gpu::Device& d) {
-  const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
-    auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
-    if (!p) throw std::runtime_error(std::string("the card made no pipeline of the cloth's kernel ") + entry);
-    return p;
-  };
   using namespace shaders;
-  return {make(cloth_step(), "clothMove"),   make(cloth_slow(), "clothRebase"), make(cloth_slow(), "clothBodies"), make(cloth_slow(), "clothSwing"), make(cloth_slow(), "clothPins"),     make(cloth_slow(), "clothFeel"),   make(cloth_touch(), "clothBoxes"), make(cloth_slow(), "clothCrowd"),
-          make(cloth_touch(), "clothPairs"), make(cloth_touch(), "clothArgs"),  make(cloth_touch(), "clothFind"),    make(cloth_touch(), "clothTouch"), make(cloth_touch(), "clothRemember"),
-          make(cloth_touch(), "clothRecall"), make(cloth_touch(), "clothSpan"), make(cloth_touch(), "clothLumps"),  make(cloth_touch(), "clothFolded"), make(cloth_pack(), "clothFar"),   make(cloth_pack(), "clothStore"),    make(cloth_pack(), "clothPack"),
-          make(cloth_touch(), "clothTouchBoth"), make(cloth_step(), "clothMoveBoth")};
+  Kernels k;
+  Pipelines make(d, "cloth");
+  make(k.move, cloth_step(), "clothMove");
+  make(k.rebase, cloth_slow(), "clothRebase"), make(k.bodies, cloth_slow(), "clothBodies"), make(k.swing, cloth_slow(), "clothSwing");
+  make(k.pins, cloth_slow(), "clothPins"), make(k.feel, cloth_slow(), "clothFeel");
+  make(k.boxes, cloth_touch(), "clothBoxes");
+  make(k.crowd, cloth_slow(), "clothCrowd");
+  make(k.pairs, cloth_touch(), "clothPairs"), make(k.args, cloth_touch(), "clothArgs"), make(k.find, cloth_touch(), "clothFind");
+  make(k.touch, cloth_touch(), "clothTouch"), make(k.remember, cloth_touch(), "clothRemember"), make(k.recall, cloth_touch(), "clothRecall");
+  make(k.span, cloth_touch(), "clothSpan"), make(k.lumps, cloth_touch(), "clothLumps"), make(k.folded, cloth_touch(), "clothFolded");
+  make(k.far, cloth_pack(), "clothFar"), make(k.store, cloth_pack(), "clothStore"), make(k.pack, cloth_pack(), "clothPack");
+  make(k.touch_both, cloth_touch(), "clothTouchBoth");
+  make(k.move_both, cloth_step(), "clothMoveBoth");
+  make.all();
+  return k;
 }
 
 // How a step is cut, which hangs on how the last ones went.

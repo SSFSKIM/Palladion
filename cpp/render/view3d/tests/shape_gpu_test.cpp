@@ -14,7 +14,7 @@ struct Face {
   U indices[3]{0, 1, 2};
 };
 
-void edge(bool ways) {
+void edge(bool ways, bool jump = false) {
   using namespace gpu;
   using enum Access;
   PLD_GPU_OPEN(dev, testkit::options());
@@ -27,6 +27,13 @@ void edge(bool ways) {
   auto& clip = f.ends.clip;
   clip[0] = .5f, clip[5] = -.5f, clip[10] = clip[13] = clip[15] = 1, clip[12] = -1;
   for (auto& e : f.ends.end) e[0][0] = e[1][1] = e[2][3] = e[3][2] = 1;
+  if (jump) {
+    // The pose jumps just before the view, then travels 2 px in two steps. The jump is not
+    // the speed of the surface through the shutter's second half.
+    std::memcpy(f.to, f.now, sizeof f.to);
+    f.ends.end[0][0][3] = -160;
+    f.ends.end[1][0][3] = 2;
+  }
 
   auto draw = dev->renderPipeline(shape_pipeline(ways));
   auto load = battery::Kernels(*dev).compute(battery::msaa(), "csLoadColor");
@@ -54,7 +61,7 @@ void edge(bool ways) {
       auto* e = l.render(pass, {targets, ways ? 3u : 2u});
       if (!e) return false;
       const Address a = e->address(0), now = a + offsetof(Face, now);
-      const ShapePush push{a, now, now, a + offsetof(Face, to), a + offsetof(Face, indices), 1, 1, 0, 0, 0};
+      const ShapePush push{a, now, now, a + offsetof(Face, to), a + offsetof(Face, indices), jump ? 4.f / 3 : 1.f, 1, 0, 0, 0, jump ? 1u : 0u};
       e->draw(draw.get(), &push, sizeof push, 3);
       e->end();
     } else {
@@ -83,11 +90,13 @@ void edge(bool ways) {
   if (ways) {
     for (U j = 0; j < 4; ++j) EXPECT_NEAR(sample[j], 0, .001);
     for (U j = 0; j < 2; ++j) EXPECT_NEAR(mark[j], 1, .001);
-  } else EXPECT_LE(std::hypot(sample[0], sample[1]), .125f);
+  } else if (jump) EXPECT_NEAR(sample[0], 4, .01);
+  else EXPECT_LE(std::hypot(sample[0], sample[1]), .125f);
   EXPECT_TRUE(testkit::noErrors(*dev));
 }
 TEST(ShutterShape, TheMotionOfAGrazingFaceIsBoundedByItsCorners) { edge(false); }
 TEST(ShutterShape, AStillEdgeStaysPutAtBothEnds) { edge(true); }
+TEST(ShutterShape, AChangeOfPoseDoesNotSweepThroughTheSpaceBetween) { edge(false, true); }
 // A point five pixels from the pivot. In each view its triangle covers the centre of pixel (1,1).
 // The two views must not get the same chord: each turns through its own half of the shutter.
 TEST(ShutterShape, TurningCopiesFollowTheSameArcAsAnOrdinaryMesh) {
@@ -102,7 +111,7 @@ TEST(ShutterShape, TurningCopiesFollowTheSameArcAsAnOrdinaryMesh) {
   struct FaceOfCopy {
     DrawEnds ends{};
     abi::Place places[2]{};
-    abi::Mesh mesh{};
+    ShapeMesh mesh{};
     abi::Chunk chunk{};
     float points[3][6]{{2, -3, .5f}, {8, -3, .5f}, {5, 3, .5f}};
     U indices[3]{0, 1, 2};
@@ -140,7 +149,7 @@ TEST(ShutterShape, TurningCopiesFollowTheSameArcAsAnOrdinaryMesh) {
           auto* e = l.render(pass, targets);
           if (!e) return false;
           const Address a = e->address(0), first = a + offsetof(FaceOfCopy, places);
-          f.mesh = {a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, indices)};
+          f.mesh = {a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, indices)};
           std::memcpy(e->stream(0).data(), &f, sizeof f);
           const ShapeCopiesPush push{a, a + offsetof(FaceOfCopy, chunk), a + offsetof(FaceOfCopy, mesh),
                                      first + view * sizeof(abi::Place), first, first + sizeof(abi::Place), 0, 1, 1, 0, view ? -.5f : .5f, 0};

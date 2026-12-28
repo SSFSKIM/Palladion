@@ -105,14 +105,36 @@ def settle(compiler) -> None:
             if (w := moments.settled(v)) is not v:
                 setattr(node, name, w)
         moments.reader = node
-        if isinstance(node, Table):  # an `ago` in a formula of a row stays, and the writer refuses it: what a row was is not known here
+        if isinstance(node, Table):  # an `ago` of what a row has stays, and the writer refuses it: what a row was is not known here
             node.columns = tuple(c if not c.formula else replace(c, formula=tuple(
-                e if X.holds(e, X.AT, X.DRAWN) else moments.settled(e) for e in c.formula)) for c in node.columns)
+                e if X.holds(e, X.DRAWN) or _was_a_rows(e) else moments.settled(e) for e in c.formula)) for c in node.columns)
         for clip in node.clips():
             fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
             new = moments.settled(fields, clip)
             if new is not fields:
                 clip.start, clip.end, clip.rate, clip.expr, clip.spring = new
+
+
+def history(compiler, value, reader):
+    """`value`, as the node `reader` sees it, as an expression of the time alone, whatever it follows written out."""
+    moments = _Moments(compiler)
+    moments.reader = reader
+    return moments.at(X.lift(value), _When(X.time()))
+
+
+def _was_a_rows(e) -> bool:
+    """Whether an `ago` in `e` is of a value that another column gives; how long ago it was may be one."""
+    if not X.holds(e, X.AT):
+        return False
+    seen, stack = set(), [e]
+    while stack:
+        x = stack.pop()
+        if id(x) not in seen:
+            seen.add(id(x))
+            if x.op == X.AT and X.holds(x.args[0], Op.Column):
+                return True
+            stack.extend(x.args)
+    return False
 
 
 _TIMES = "shown_frame", "own_time"

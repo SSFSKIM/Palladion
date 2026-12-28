@@ -60,7 +60,9 @@ Cost once(Device& d, Pipeline& reader, Route route, const std::vector<uint32_t>&
     uint64_t pinned = 0;
     const auto fill = [&](std::span<std::byte> to) {
         if (to.size() != bytes) return ADD_FAILURE() << name(route) << ": " << to.size() << " bytes to write, not " << bytes, void();
+        const auto t = Clock::now();
         std::memcpy(to.data(), source.data(), bytes);
+        out.write = ms(t, Clock::now());
     };
     const auto begin = Clock::now();
     if (route == Route::Staged) {
@@ -68,7 +70,6 @@ Cost once(Device& d, Pipeline& reader, Route route, const std::vector<uint32_t>&
         auto staged = d.stage(range);
         fill(staged->bytes());
         if (!staged->commit()) return ADD_FAILURE() << "staging: " << staged->refusal(), out;
-        out.write = ms(begin, Clock::now());
     }
     RunOptions o;
     o.last = &done;
@@ -91,10 +92,7 @@ Cost once(Device& d, Pipeline& reader, Route route, const std::vector<uint32_t>&
         },
         check ? std::vector<uint32_t>{O} : std::vector<uint32_t>{}, o,
         [&](Frame& f) {
-            if (range) return;
-            const auto t = Clock::now();
-            fill(f.stream(g.slots[S].key, bytes).bytes);
-            out.write = ms(t, Clock::now());
+            if (!range) fill(f.stream(g.slots[S].key, bytes).bytes);
         });
     out.wall = ms(begin, Clock::now());
     out.gpu = done.gpuEndNs > done.gpuStartNs ? double(done.gpuEndNs - done.gpuStartNs) / 1e6 : 0;
@@ -103,9 +101,9 @@ Cost once(Device& d, Pipeline& reader, Route route, const std::vector<uint32_t>&
     return out;
 }
 
-std::vector<uint32_t> sourceOf(uint64_t bytes) {
+std::vector<uint32_t> sourceOf(uint64_t bytes, uint32_t salt = 7) {
     std::vector<uint32_t> s(bytes / 4);
-    for (uint32_t i = 0; i < s.size(); ++i) s[i] = i * 2654435761u + 7;
+    for (uint32_t i = 0; i < s.size(); ++i) s[i] = i * 2654435761u + salt;
     return s;
 }
 
@@ -114,19 +112,20 @@ TEST(UploadCostShape, EveryRouteBringsTheKernelTheSameWords) {
     Kernels k(*d);
     auto reader = k.compute(shaders::upload(), "csReadRows");
     ASSERT_TRUE(reader);
-    const std::vector<uint32_t> source = sourceOf(uint64_t(1) << 20);
-    const uint32_t rows = uint32_t(source.size() / 64);
-    for (uint32_t turns : {1u, 3u}) {
-        std::vector<uint32_t> want(rows);
-        for (uint32_t r = 0; r < rows; ++r)
-            for (uint32_t t = 0; t < turns; ++t)
-                for (uint32_t w = 0; w < 64; ++w) want[r] += source[(r + t * 4099) % rows * 64 + w] * (2 * w + 1) + t;
+    uint32_t salt = 0;
+    for (uint32_t turns : {1u, 3u})
         for (Route route : kRoutes) {
+            // Words of its own for each submission: the layer lends it memory that the one before it filled.
+            const std::vector<uint32_t> source = sourceOf(uint64_t(1) << 20, ++salt);
+            const uint32_t rows = uint32_t(source.size() / 64);
+            std::vector<uint32_t> want(rows);
+            for (uint32_t r = 0; r < rows; ++r)
+                for (uint32_t t = 0; t < turns; ++t)
+                    for (uint32_t w = 0; w < 64; ++w) want[r] += source[(r + t * 4099) % rows * 64 + w] * (2 * w + 1) + t;
             const Cost c = once(*d, *reader, route, source, turns, true);
             ASSERT_TRUE(c.ok) << name(route);
             if (testkit::runsKernels(*d)) EXPECT_TRUE(c.read == want) << name(route) << ", read " << turns << " times";
         }
-    }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

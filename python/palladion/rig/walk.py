@@ -44,6 +44,8 @@ SHIFT = .7
 HANGS = .30
 #: How much farther apart the feet of a figure stand that is seen from the side: nearer, and its two legs are one thick one.
 ASIDE = 1.8
+#: How far the body goes over the foot that carries it with a step to the side, in legs.
+ASIDE_SWAYS = .085
 #: How far a hip goes back as the shoulders are turned by a radian, in legs: the hips turn half as far, the other way.
 HIPS = HALF / 2
 
@@ -70,6 +72,7 @@ class Gait:
     arms: float = -.10  #: where they swing about: an arm goes farther back than forwards, and before him the elbow leads
     elbow: float = .22  #: the bend the elbows keep
     flex: float = .34  #: how much more they bend in front
+    hang: float = HANGS  #: how far an open hand hangs from a level forearm
     drag: float = .13  #: how much later the elbow comes than the shoulder, and the hand than the elbow
     twist: float = .30  #: the shoulders' turn about the back; the hips turn half as far the other way
     uneven: float = .12  #: how much more the left arm swings than the right one, which bends more: no two arms do quite the same
@@ -82,6 +85,18 @@ class Gait:
         """The same walk said louder (above 1) or quieter: every swing, lift and slant `by` times as large."""
         grown = {n: by * getattr(self, n) for n in ("lift", "bounce", "lean", "rock", "curve", "head", "nod", "swing", "flex", "twist", "toes_up")}
         return replace(self, **grown, toes_off=min(by * self.toes_off, 1.35), stride=self.stride * by ** .35, drag=self.drag * by ** .5)
+
+    def backward(self) -> "Gait":
+        """The same manner of one who walks backward and sees no ground there: short steps with bent knees, the toes feel for it and come down first and the heel after, and it is the heel that leaves it last; the trunk stays before the hips.
+        A foot that leaves by its heel is no longer for that, as one on its toes is: with longer steps or straighter legs the hips would sink over it and spring up as it goes."""
+        return replace(self, stride=.6 * self.stride, pace=.92 * self.pace, crouch=self.crouch + .03, lift=.7 * self.lift, toes_up=-.38 - .1 * max(self.toes_up, 0), toes_off=-.16,
+                       lean=abs(self.lean) + .05, swing=.45 * self.swing, twist=.5 * self.twist, flex=.6 * self.flex, bounce=.8 * self.bounce)
+
+    def aside(self) -> "Gait":
+        """The same manner of one who faces us and goes to the side: the nearer foot goes out, half as far, and the other comes beside it. What goes to and fro in a walk is not seen from there:
+        the feet come up a little, flat, the arms hardly leave the body, and the trunk goes from one foot over the other."""
+        return replace(self, stride=.5 * self.stride, pace=1.2 * self.pace, double=min(max(self.double, .12), .4), lift=.6 * self.lift, toes_up=.08, toes_off=.16, lean=0.0, curve=0.0, head=0.0, nod=0.0,
+                       bounce=.9 * self.bounce, swing=.45 * self.swing, arms=0.0, elbow=0.0, twist=0.0)
 
 
 NATURAL = Gait()
@@ -97,7 +112,7 @@ GAITS: dict[str, Gait] = {
     "tired": Gait(stride=.50, pace=1.25, double=.34, lift=.05, toes_up=.12, toes_off=.55, bounce=.075, low=.28, crouch=.045, lean=.13,
                   rock=.05, curve=.42, head=.30, nod=.09, swing=.20, arms=.10, elbow=.10, flex=.12, drag=.24, twist=.16),
     "sneaky": Gait(stride=.66, pace=1.05, double=.10, lift=.34, toes_up=-.30, toes_off=1.0, bounce=.05, low=.30, crouch=.17, lean=.30,
-                   rock=.07, curve=.34, head=-.30, nod=.04, swing=.30, arms=.55, elbow=1.25, flex=.30, drag=.10, twist=.30),
+                   rock=.07, curve=.34, head=-.30, nod=.04, swing=.16, arms=-.15, elbow=2.05, flex=.25, hang=.70, drag=.10, twist=.22, uneven=.34),
     "happy": Gait(stride=.72, pace=2.1, double=.12, lift=.22, toes_up=.55, toes_off=1.1, bounce=.115, low=.24, lean=.02, rock=.05,
                   curve=-.08, head=-.06, nod=.07, swing=.70, elbow=.20, flex=.36, drag=.17, twist=.44, arms=-.06),
     "strut": Gait(stride=.76, pace=1.65, lift=.17, toes_up=.50, bounce=.075, lean=-.08, rock=.05, curve=-.12, head=-.02, nod=.06, swing=.66, arms=-.02,
@@ -122,6 +137,44 @@ GAITS: dict[str, Gait] = {
 def _smooth(u):
     u = np.clip(u, 0, 1)
     return u * u * (3 - 2 * u)
+
+
+def blurred(v, wide):
+    """A row of numbers, each the mean of those about it, weighed by a bell so many rows wide."""
+    n = max(int(3 * wide), 1)
+    bell = np.exp(-.5 * (np.arange(-n, n + 1) / max(wide, 1e-6)) ** 2)
+    return np.convolve(np.pad(v, n, mode="edge"), bell / bell.sum(), "valid")
+
+
+def in_time(q, s, t, keeps: tuple, steps: int, ready: float, a_step: float) -> tuple:
+    """The seconds at which its steps come, for one that is to be so far at so many seconds (`keeps`: how far, and when), from those `t` at which it would take them by itself: from its first step
+    to its last those of the way, before and after its own; and how long it waits first. `s`: how far it is at each of `q`."""
+    far, times = keeps
+    edge = .35 * float(s[-1]) / max(steps, 1)
+    inside = (s > edge) & (s < s[-1] - edge)
+    if inside.sum() < 4:
+        return t, max(float(np.interp(.5 * s[-1], far, times)) - float(np.interp(.5 * s[-1], np.maximum.accumulate(s), t)) - ready, 0.0)
+    want, own = np.interp(s, far * float(s[-1]) / far[-1], times), np.gradient(t)
+    pace = np.where(inside, np.clip(np.gradient(want), .45 * own, 2.5 * own), own)
+    pace = blurred(pace, .25 * a_step)
+    out = np.r_[0.0, np.cumsum((pace[1:] + pace[:-1]) / 2)]
+    first = float((want - out)[inside].mean()) - ready
+    if first < 0:  # it has no time to wait: its first steps are quick ones
+        out = out + first * _smooth(q / 2.5)
+        first = 0.0
+    return out, first
+
+
+def aside_steps(how: Sequence[Gait], leg: float, by: float) -> tuple[list, list]:
+    """The steps to the side by which one goes so far who faces us, in one manner or in several, one after the other: where they fall, and the gait of each. Every second one closes the feet."""
+    from .paces import over  # which is made of this module
+
+    long = [g.aside().stride for g in how]
+    n = max(round(k := abs(by) / (leg * sum(long) / len(long))), math.ceil(k / LONGEST - 1e-9), 1)
+    gaits = [over(how, (k + .5) / (2 * n)).aside() for k in range(2 * n)]
+    wide = np.array([1 + .09 * math.cos(2.4 * k) for k in range(n)])  # no two are quite alike
+    gaits = [g.but(lift=g.lift * float(wide[k // 2]) ** 2) for k, g in enumerate(gaits)]
+    return np.repeat(by * np.cumsum(wide) / wide.sum(), 2).tolist(), gaits
 
 
 def _through(x, y, at, slopes=None):
@@ -190,10 +243,10 @@ class _Swing(NamedTuple):
 class _Part:
     """From standing to standing: steps to `falls`, or the weight's way from one stance to another. Along its own q."""
 
-    def __init__(self, walk: "Walk", falls: np.ndarray, gaits: tuple[Gait, ...], first: str, facing: int, a: _Stood, b: _Stood):
-        self.walk, self.falls, self.gaits, self.first, self.facing, self.a, self.b = walk, falls, gaits, first, facing, a, b
+    def __init__(self, walk: "Walk", falls: np.ndarray, gaits: tuple[Gait, ...], first: str, facing: int, a: _Stood, b: _Stood, aside: bool = False):
+        self.walk, self.falls, self.gaits, self.first, self.facing, self.a, self.b, self.aside = walk, falls, gaits, first, facing, a, b, aside
         self.steps = n = len(falls) - 1
-        self.closed = n + 1.0
+        self.closed = float(n) if aside else n + 1.0  # the last step to the side has closed them already
         self.end = self.closed + (SETTLE if n else SETTLED)
         self.way = 1 if falls[-1] >= falls[0] else -1
         self.swings = tuple(self._swings(side) for side in (0, 1))
@@ -214,7 +267,7 @@ class _Part:
                 return ()
             return (self._swing(side, .12 if early else .55, .50 if early else .95, .1, a, b, .5, 0.0, .05 * L, 1.0),)
         step = np.abs(np.diff(self.falls)).mean()
-        for k in (k for k in range(1, n + 2) if self._lands(side, k)):
+        for k in (k for k in range(1, round(self.closed) + 1) if self._lands(side, k)):
             g, b = self.gaits[min(k, n) - 1], self._at(side, k)
             far = min(abs(b.x - a.x) / max(2 * step, 1e-9), 1.0)  # the first swing and the last are shorter
             much, off = .35 + .65 * far, k - 1 + max(g.double, -.45)
@@ -264,7 +317,7 @@ class _Part:
         for s in self.swings[side]:
             before = (q >= s.off - s.took) & (q < s.off)
             roll[before] = np.minimum(roll[before], 0) + s.leave * _smooth((q[before] - s.off + s.took) / s.took) ** 1.2
-            toes[before] = -roll[before]
+            toes[before] = np.maximum(-roll[before], 0)
             up = (q >= s.off) & (q < s.on)
             u = (q[up] - s.off) / (s.on - s.off)
             x[up], y[up] = self._way(s, u)
@@ -272,11 +325,11 @@ class _Part:
             # A foot first folds away behind, then opens towards the ground.
             roll[up] = _through([0, .22, .62, .86, 1], [s.leave, s.leave * s.behind, s.leave * .12, s.land, s.land], u)
             air[up] = np.minimum(q[up] - s.off, s.on - q[up])
-            toes[up] = _through([0, .3, .8, 1], [-s.leave, .3 * s.leave, .5 * s.land, .3 * s.land], u)
+            toes[up] = _through([0, .3, .8, 1], [max(-s.leave, 0), .3 * min(s.leave, 0), .5 * s.land, .3 * s.land if s.leave <= 0 else -s.land], u)
             after = q >= s.on
             x[after], y[after], tilt[after] = s.b
-            roll[after] = s.land * np.clip(1 - (q[after] - s.on) / .2, 0, 1) ** 2
-            toes[after] = .3 * roll[after]
+            roll[after] = s.land * np.clip(1 - (q[after] - s.on) / (.2 if s.leave <= 0 else .5), 0, 1) ** 2  # who goes backward lets himself down onto the heel
+            toes[after] = .3 * roll[after] if s.leave <= 0 else -roll[after]
         # The sole turns about the heel while the toes are up and about the ball while the heel is. In the air it goes from
         # the one to the other with its pitch, smoothly.
         ball, over = self.walk.ball  # which is as high over the ground as the joint of the toes, where there is one
@@ -304,6 +357,8 @@ class _Part:
         if not self.steps:
             return _through([0.0, 1.15], [a, b], q)
         # A runner's foot lands nearer to under the body, which is over it halfway through.
+        if self.aside:  # the last step has closed the feet
+            return _through(np.r_[np.arange(self.steps + 1.0), self.closed + .9], np.r_[a, (values[:-1] + values[1:]) / 2, b], q)
         knots = np.r_[0.0, np.arange(1, self.steps + 1) - [max(-g.double, 0) / 2 for g in self.gaits], self.closed, self.closed + .9]
         far = b - values[-1]
         slopes = np.r_[0.0, np.diff(values), .6 * far / .9 if far * (values[-1] - values[-2]) > 0 else 0.0, 0.0]
@@ -330,6 +385,10 @@ class _Part:
         # and all, and there is no slack; the feet are held all the while.
         slack = (_smooth(q / .3) if a.drawn else 1.0 + 0 * q) * (_smooth((self.end - q) / .4) if b.drawn else 1.0)
         hips = [stood(a.hips[i], b.hips[i]) for i in (0, 1)]
+        if self.aside:  # the weight is over the foot that stays before the other leaves, and its hip is the higher one
+            over = self.way * manner * np.cos(math.pi * (q - 1.45))  # -1 over the foot behind, 1 over the one that went out
+            out["x"] = x = x + ASIDE_SWAYS * L * over
+            hips = [h + np.sign(walk.of.side[walk.legs[i][2]]) * .3 * ASIDE_SWAYS * L * over for i, h in enumerate(hips)]
         tops, feet = [], []
         for side, (hip, _, foot) in enumerate(walk.legs):
             fx, fy, pitch, air, toes = self._foot(side, q)
@@ -350,7 +409,8 @@ class _Part:
             # And the knees go to the side it walks to: of a leg drawn nearly straight before it bends, so that none snaps through.
             nearly = abs(walk.of.drawn_turn(walk.legs[i][2])) < .15
             go, stop = _smooth(q / (.08 if a.drawn and nearly else .3)), _smooth((self.closed + .1 - q) / .3)
-            out[f"{name} knee"] = np.where(q < self.closed / 2, a.knees[i] + (w - a.knees[i]) * go, b.knees[i] + (w - b.knees[i]) * stop) if n else \
+            to = .25 * walk.of.side[walk.legs[i][2]] if self.aside else w  # of one who faces us they come towards us, and a little out
+            out[f"{name} knee"] = np.where(q < self.closed / 2, a.knees[i] + (to - a.knees[i]) * go, b.knees[i] + (to - b.knees[i]) * stop) if n else \
                 stood(a.knees[i], b.knees[i])
             out[f"{name} hip"] = hips[i]
             out[f"{name} foot x"], out[f"{name} foot y"], out[f"{name} foot turn"], out[f"{name} toes"] = feet[i]
@@ -367,7 +427,15 @@ class _Part:
             out[f"{name} elbow"] = w * (held_on * g.elbow * (2 - more) + g.flex * (2 - more) * rest * (.5 + .5 * sign * w * to_fro(late)))
             # The hand trails behind the forearm on the way, and one that isn't closed hangs from it as it comes up.
             up = np.sin(np.clip(w * (out[f"{name} arm"] + out[f"{name} elbow"]), 0, .5 * math.pi))
-            out[f"{name} hand"] = sign * .4 * g.swing * rest * to_fro(.35 + 1.5 * late) - w * rest * (1 - g.fist) * HANGS * up
+            out[f"{name} hand"] = sign * .4 * g.swing * rest * to_fro(.35 + 1.5 * late) - w * rest * (1 - g.fist) * g.hang * up
+        if self.aside:  # the trunk is over the foot that stays, then over the one that went out, the shoulders against the hips, and the arms leave the body as the feet part
+            out["lean"], out["curve"] = -1.2 * g.rock * over, 2.0 * g.rock * over
+            for name, arm in zip(SIDES, walk.arms):
+                side, late, more = walk.of.side[arm[2]], .2 + .22 * (name == "left"), 1 + (1.3 if name == "left" else -1.3) * g.uneven
+                gone = lambda by: math.pi * np.clip(q - by, 0, n)  # noqa: E731  its own way through the steps, so much later
+                out[f"{name} arm"] = side * g.swing * more * (.5 - .5 * np.cos(gone(late)))
+                out[f"{name} elbow"] = -side * .7 * g.swing * (.5 - .5 * np.cos(gone(late + .3)))
+                out[f"{name} hand"] = -side * .35 * g.swing * np.sin(gone(late + .2))
         out["fist"] = g.fist * walks * _smooth(2 * q) * _smooth(2 * (self.closed + .2 - q))
         out["head"] = -w * (held_on * g.head + manner * g.nod * np.cos(step - .75 * math.pi))
         out["neck"] = w * manner * g.rock * np.cos(step - .55 * math.pi)  # the upper back goes the other way after the lower one
@@ -501,7 +569,7 @@ class Walk(Limbs):
     are where these have them.
 
     `legs`, `arms` and `back` as in `Limbs`. `facing`: the side the figure looks to, "left" or "right", when it isn't the way it goes; a figure drawn from the side looks to
-    that side, and walks backwards to the other."""
+    that side, and walks backwards to the other. Or "us": it goes to the side by the steps of `aside_steps`."""
 
     def __init__(self, of: Skeleton, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = USUAL, *,
                  falls: Sequence[float] | None = None, stand: Stance | None = None, begins: Stance | None | type(...) = ...,
@@ -558,14 +626,21 @@ class Walk(Limbs):
             raise ValueError("gait: one, or one a step, and there is none")
         if not (ends is None or isinstance(ends, Stance)):
             raise ValueError(f"stand: a `Stance`, or None for the figure as it was drawn, not {ends!r}")
-        if facing not in (None, *SIDES):
-            raise ValueError(f'facing: a figure looks to the "left" or to the "right", not {facing!r}')
+        if facing not in (None, *SIDES, "us"):
+            raise ValueError(f'facing: a figure looks to the "left", to the "right" or at "us", not {facing!r}')
         if by is not None and not math.isfinite(by):
             raise ValueError(f"a walk goes a distance that is a number, not {by!r}")
         if first not in (None, *SIDES):
             raise ValueError(f"first: a figure begins with its left foot or its right one, not {first!r}")
         if (by is None) == (falls is None):
             raise ValueError("a walk is given a distance, or where its steps fall")
+        if aside := facing == "us":
+            if self.of.profile:
+                raise ValueError('facing="us": this figure is drawn from the side')
+            facing = None
+            if falls is None:
+                falls, gaits = aside_steps(gaits, self.leg, by)
+            first = SIDES[self.of.side[self.legs[0][2]] != (1 if falls[-1] >= 0 else -1)]  # the foot on the side it goes to
         as_many = falls is None and len(gaits) == 1  # steps as it takes at the gait's stride
         if falls is None:
             if as_many:
@@ -594,7 +669,7 @@ class Walk(Limbs):
         first = first or SIDES[a.on == "left"]
         last = first if len(gaits) % 2 else SIDES[first == "left"]
         b = self._stood(ends, start + float(falls[-1]), last, facing)
-        self._add(_Part(self, start + falls, tuple(gaits), first, facing, a, b), ends)
+        self._add(_Part(self, start + falls, tuple(gaits), first, facing, a, b, aside), ends)
 
     # -- the ground, and a figure that stands on it ----------------------------------------
     def _heights(self, side: int, x, facing: int) -> np.ndarray:

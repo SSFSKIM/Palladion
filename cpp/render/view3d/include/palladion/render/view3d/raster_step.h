@@ -32,8 +32,11 @@ inline constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = fa
 struct Pipelines {
   gpu::Pipeline *whole, *cut, *images;
   // Of draws whose faces the pass leaves out (PassEncoder::cull), so that no fragment asks which it is of: a GPU that finds
-  // the nearest surface before it shades can do so only where no fragment is discarded. Null: the fragments ask.
+  // the nearest surface before it shades can do so only where no fragment is discarded.
   gpu::Pipeline *facing = nullptr, *facing_images = nullptr;
+  // Whether the form has these two; else the fragments ask. A null pointer doesn't say so: of a set that is still being made,
+  // a recorder gets null for each pipeline that its frame doesn't use (graph's instance.cpp), and has to choose as it did before.
+  bool leaves_out = false;
 };
 
 /// Each context is the form's own, its first node the view's.

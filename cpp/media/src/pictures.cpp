@@ -26,7 +26,6 @@ namespace palladion::media {
 namespace {
 
 using Pixels = std::shared_ptr<const std::vector<uint8_t>>;
-constexpr size_t kKept = size_t(512) << 20;  // some frames' pictures at 4K, and the next ones
 // How many are read ahead, and side by side: a PNG of 4K takes a processor 90 ms, and so many frames want one in each.
 size_t ahead() { return std::clamp<size_t>(std::thread::hardware_concurrency() / 2, 1, 8); }
 
@@ -97,9 +96,10 @@ std::runtime_error of(const std::string& said, const std::string& why) {
 
 class Pictures final : public ir::PictureSource {
 public:
-    Pictures(std::span<const ir::Container* const> packages, std::shared_ptr<const ir::Blobs> blobs, std::shared_ptr<const ir::PictureSource> others)
-        : blobs_(std::move(blobs)), others_(std::move(others)) {
+    Pictures(std::span<const ir::Container* const> packages, std::shared_ptr<const ir::Blobs> blobs, std::shared_ptr<const ir::PictureSource> others, size_t most)
+        : blobs_(std::move(blobs)), others_(std::move(others)), most_(most) {
         for (const ir::Container* package : packages) add(*package);
+        begun_.resize(turn_.size()), read_.resize(turn_.size());
     }
     ~Pictures() override {
         std::unique_lock lock(mutex_);
@@ -174,8 +174,11 @@ private:
             std::lock_guard lock(mutex_);
             if (const auto it = kept_.find(sha256); it == kept_.end()) {
                 mine = begin(sha256);
+                read_[file.at] = true;
             } else {
+                read_[file.at] = it->second.ahead;
                 order_.splice(order_.begin(), order_, it->second.used);
+                if (std::exchange(it->second.ahead, false)) ahead_ -= file.read.bytes();
                 if (const auto next = std::ranges::find(next_, sha256, &Reading::sha256); next != next_.end()) mine = std::move(*next), next_.erase(next);
             }
             there = kept_.at(sha256).pixels;
@@ -187,7 +190,7 @@ private:
 
     Reading begin(const ir::Hash& sha256) const {  // under the lock
         Reading r{sha256, {}};
-        order_.push_front(sha256);
+        order_.push_front(sha256), begun_[files_.at(sha256).at] = true;
         kept_[sha256] = {r.made.get_future().share(), order_.begin()};
         return r;
     }
@@ -206,14 +209,18 @@ private:
 
     // Under the lock. The paintings of an animation are shown in the order in which the package has them: where the one before `at` was asked for
     // too, the next ones are read on threads of their own, so that a new one in each frame doesn't keep the frame waiting. Who asks for one that
-    // no thread has begun reads it itself.
+    // no thread has begun reads it itself. When an animation comes round, what is drawn of its paintings mostly lies with whoever draws them, so
+    // those that were read once are read ahead again only where two in a row had to be. And no more than half of what is kept here lies there
+    // unasked, or they would push out one another.
     void readAhead(size_t at) const {
         if (!at || !kept_.contains(turn_[at - 1])) return;
-        size_t bytes = 0;
+        const bool again = read_[at] && read_[at - 1];
         for (size_t k = at + 1; k < turn_.size() && k <= at + ahead(); ++k) {
-            bytes += files_.at(turn_[k]).read.bytes();
-            if (bytes > kKept / 2) break;
-            if (!kept_.contains(turn_[k])) next_.push_back(begin(turn_[k]));
+            if (kept_.contains(turn_[k]) || (begun_[k] && !again)) continue;
+            const size_t bytes = files_.at(turn_[k]).read.bytes();
+            if (ahead_ + bytes > most_ / 2) break;
+            next_.push_back(begin(turn_[k]));
+            kept_.at(turn_[k]).ahead = true, ahead_ += bytes;
         }
         while (readers_.size() < std::min(next_.size(), ahead())) readers_.emplace_back([this] { readers(); });
         if (!next_.empty()) some_.notify_all();
@@ -236,10 +243,11 @@ private:
         std::vector<std::shared_future<Pixels>> gone;  // freed outside the lock
         std::lock_guard lock(mutex_);
         kept_.at(sha256).bytes = bytes, held_ += bytes;
-        for (auto at = order_.end(); held_ > kKept && at != order_.begin();) {
+        for (auto at = order_.end(); held_ > most_ && at != order_.begin();) {
             const auto old = kept_.find(*--at);
             if (!old->second.bytes || old->first == sha256) continue;
             held_ -= old->second.bytes;
+            if (old->second.ahead) ahead_ -= old->second.bytes;
             gone.push_back(std::move(old->second.pixels));
             kept_.erase(old), at = order_.erase(at);
         }
@@ -247,18 +255,22 @@ private:
 
     const std::shared_ptr<const ir::Blobs> blobs_;
     const std::shared_ptr<const ir::PictureSource> others_;
+    const size_t most_;
     std::map<ir::Hash, File> files_;        // by their digests
     std::vector<ir::Hash> turn_;            // the files, in the order of the nodes that show them
     std::map<ir::Hash, Picture> pictures_;  // by their names
     struct Kept {
         std::shared_future<Pixels> pixels;
         std::list<ir::Hash>::iterator used;
-        size_t bytes = 0;  // 0: not read yet
+        size_t bytes = 0;    // 0: not read yet
+        bool ahead = false;  // nobody has asked for it yet
     };
     mutable std::mutex mutex_;
     mutable std::map<ir::Hash, Kept> kept_;
     mutable std::list<ir::Hash> order_;  // the last asked for first
-    mutable size_t held_ = 0;
+    mutable size_t held_ = 0, ahead_ = 0;  // by all; by those that nobody has asked for yet
+    // By turn_: whether it was ever read; and whether it had to be for who asked for it last.
+    mutable std::vector<bool> begun_, read_;
     mutable std::deque<Reading> next_;  // begun by none yet
     mutable std::condition_variable some_;
     mutable std::vector<std::thread> readers_;
@@ -267,13 +279,16 @@ private:
 
 class UsualBlobs final : public ir::Blobs {
 public:
-    Held open(const ir::Hash& sha256, bool whole) const override {
+    Held open(const ir::Hash& sha256, bool) const override {
         const std::string hex = sha256.hex();
         const std::filesystem::path path = root_ / "sha256" / hex.substr(0, 2) / hex;
         std::ifstream f(path, std::ios::binary);
         if (!f) throw std::runtime_error("LOCK_BLOB_MISSING: blob sha256:" + hex + " is not in the store at " + root_.string());
-        if (!whole) return {};
-        auto bytes = std::make_shared<std::vector<uint8_t>>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        f.seekg(0, std::ios::end);
+        auto bytes = std::make_shared<std::vector<uint8_t>>(size_t(std::max<std::streamoff>(f.tellg(), 0)));
+        f.seekg(0);
+        if (!f.read(reinterpret_cast<char*>(bytes->data()), std::streamsize(bytes->size())))
+            throw std::runtime_error("LOCK_BLOB_MISSING: blob sha256:" + hex + " could not be read from the store at " + root_.string());
         return {*bytes, bytes};
     }
 
@@ -304,8 +319,8 @@ std::vector<PictureFile> pictureFiles(const ir::Container& package) {
     return out;
 }
 
-std::shared_ptr<const ir::PictureSource> openPictures(std::span<const ir::Container* const> packages, std::shared_ptr<const ir::Blobs> blobs, std::shared_ptr<const ir::PictureSource> others) {
-    auto out = std::make_shared<Pictures>(packages, std::move(blobs), others);
+std::shared_ptr<const ir::PictureSource> openPictures(std::span<const ir::Container* const> packages, std::shared_ptr<const ir::Blobs> blobs, std::shared_ptr<const ir::PictureSource> others, size_t most) {
+    auto out = std::make_shared<Pictures>(packages, std::move(blobs), others, most);
     return out->empty() ? others : out;
 }
 

@@ -2,7 +2,8 @@
 // says what they are; package.fbs Copies who asks). A Data-stage node of its own. A cross-lane contract: its terms enter the
 // kind's hash.
 //
-//   One parameter, a value: `rows`, RowWork::hash, all that decides the result. No input port, no ids.
+//   A value `rows`, RowWork::hash, all that decides the result; `textured` when it reads fields, and on the `fields` port
+//   those made in the frame, each once. No ids.
 //   Output, form rows.v1, 32-bit words, in layout_of's places: where copies are to be placed, for each step a matrix of 3
 //   rows of 4 for every row of the table (from the copied thing's space to the Copies', counted from Placing::origin), then
 //   for each step a word a row, which child it is, kNoCopy for none; else the values that were asked for, one after another,
@@ -26,28 +27,19 @@
 #include <vector>
 
 #include "palladion/eval/tables.h"
+#include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/render/loop/residency.h"
+#include "palladion/render/rows/form.h"
+#include "palladion/render/rows/layout.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::rows {
 
-inline constexpr char kKind[] = "engine.rows", kForm[] = "rows.v1", kImplementation[] = "rows", kGroup[] = "rows";
-inline constexpr std::uint32_t kNoCopy = 0xFFFFFFFFu, kMatrixWords = 12;
-
-/// Where a result lies in its product, in words.
-struct Layout {
-  std::uint32_t steps = 1, rows = 0;
-  std::uint64_t matrices = 0, which = 0;  // of placed copies
-  std::vector<std::uint64_t> kept;        // of each value that was asked for
-  std::uint64_t words = 0;
-  std::uint64_t matrices_of(std::uint32_t step) const { return matrices + std::uint64_t(step < steps ? step : steps - 1) * rows * kMatrixWords; }
-  std::uint64_t which_of(std::uint32_t step) const { return which + std::uint64_t(step < steps ? step : steps - 1) * rows; }
-};
-Layout layout_of(const eval::RowWork& work);
+inline constexpr char kKind[] = "engine.rows", kImplementation[] = "rows", kGroup[] = "rows";
 
 /// The formulas of a package's tables that its copies read, each lowered once as it is opened.
 class Package {
@@ -56,6 +48,11 @@ class Package {
     std::shared_ptr<const expr::Lowered> lowered;
     std::uint32_t structure = 0;  // its place in this package's structures(), which orders what is dispatched together
     std::uint64_t operations = 0;
+    // Its constants and, from word `headers` on, the headers of the sampled functions it reads (expr/columns.h), whose samples
+    // these are, one copy for all of the package's formulas.
+    std::vector<std::uint32_t> constants;
+    std::uint32_t headers = 0;
+    std::vector<std::shared_ptr<const std::vector<std::uint32_t>>> functions;
     std::string error;            // it cannot be lowered: a node that needs it refuses by this
   };
   static std::shared_ptr<const Package> open(std::span<const std::shared_ptr<const eval::RowAsk>> asks);
@@ -106,10 +103,11 @@ struct FrameData {
 std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s);
 std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::Scene3& s);
 
+/// One node, after whatever makes the fields it reads.
+graph::NodeRef add(graph::GraphBuilder& b, const eval::RowWork& w);
+
 /// Declares the kind and its form. Throws std::logic_error when the registry refuses.
 void register_kind(graph::Registry& r);
-/// The form alone, for kinds that read it, where it is not declared yet.
-void ensure_form(graph::Registry& r);
 /// Its implementation for a package, by the package hook: every package, also one without tables, has one. The number of
 /// kernels added.
 std::size_t add_rows(graph::Registry& r, std::shared_ptr<const Package> package);

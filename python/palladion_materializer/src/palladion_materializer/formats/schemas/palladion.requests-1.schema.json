@@ -46,6 +46,8 @@
           "type": "array"
         },
         "front": {"const": "-y"},
+        "hooves": {"description": "Whether a four-legged creature goes on hooves, as no mesh says: it lies down otherwise than one on paws.", "type": "boolean"},
+        "lands": {"const": false, "description": "Only flies, with two wings; no legs to animate."},
         "limits": {
           "additionalProperties": false,
           "properties": {
@@ -92,9 +94,7 @@
         {
           "if": {
             "properties": {
-              "kind": {
-                "enum": ["image", "video"]
-              }
+              "kind": {"const": "video"}
             }
           },
           "then": {
@@ -244,6 +244,7 @@
     "request": {
       "oneOf": [
         {"$ref": "#/$defs/speech_request"},
+        {"$ref": "#/$defs/sound_request"},
         {"$ref": "#/$defs/generation_request"},
         {"$ref": "#/$defs/made_request"}
       ]
@@ -253,6 +254,53 @@
     },
     "scalar": {
       "type": ["string", "integer", "boolean", "null"]
+    },
+    "sound_request": {
+      "additionalProperties": false,
+      "description": "An effect, a room's sound or a piece of music, from words. The library also checks that parts are as long together as duration_ms says.",
+      "properties": {
+        "attempt_cap": {"minimum": 1, "type": "integer"},
+        "conditioning": {"maxItems": 0, "type": "array"},
+        "id": {"$ref": "#/$defs/asset_id"},
+        "kind": {"const": "sound"},
+        "origin": {"$ref": "#/$defs/origin"},
+        "spec": {
+          "allOf": [
+            {"$ref": "#/$defs/spec_base"},
+            {
+              "oneOf": [
+                {
+                  "required": ["prompt"]
+                },
+                {
+                  "required": ["parts"]
+                }
+              ],
+              "properties": {
+                "duration_ms": {"description": "How long it is to be: the scene is laid out by this, whatever comes.", "minimum": 1, "type": "integer"},
+                "parts": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "duration_ms": {"minimum": 1, "type": "integer"},
+                      "lyrics": {"minLength": 1, "type": "string"},
+                      "words": {"minLength": 1, "type": "string"}
+                    },
+                    "required": ["words", "duration_ms"],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "prompt": {"minLength": 1, "type": "string"}
+              },
+              "required": ["duration_ms"]
+            }
+          ]
+        },
+        "takes": {"description": "How many candidates to choose from.", "maximum": 16, "minimum": 1, "type": "integer"}
+      },
+      "required": ["id", "kind", "spec"],
+      "type": "object"
     },
     "source": {
       "oneOf": [

@@ -1,0 +1,39 @@
+{
+  "approval": {"at": "2026-12-26T11:54:55Z", "blob": "sha256:44c67ca14f82f4f0661eb1b0f5a6a43ccf170d96cf2e678599a5cabc9b3e4973", "by": "policy:speech-auto"},
+  "blob": "sha256:44c67ca14f82f4f0661eb1b0f5a6a43ccf170d96cf2e678599a5cabc9b3e4973",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1212426600, "sample_rate": 24000, "samples": 41239},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-3d981049a5671d7556d32bcbe2ac591e",
+    "cost": {"amount": "11", "unit": "credits"},
+    "delivered_at": "2026-12-26T11:54:54Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:9bf03ce758c2ceee193e0bda7a17c23db3da5afe0c299678016ee05bbd8050ea",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "C4T9TOaTwMK7fwFnL9nP", "request-id": "dTR4ocTmJyRfvYf8tRM6"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "There is no lump big enough.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:9bf03ce758c2ceee193e0bda7a17c23db3da5afe0c299678016ee05bbd8050ea",
+  "size": 82522,
+  "speech": {
+    "alignment_blob": "sha256:a6b92e4f8aaa0b64e5bf2a7a718dfb01e29272bbee8d5e933b94becbc1dda05d",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 5, "t0": 0, "t1": 172166400, "w": "There"},
+      {"c0": 6, "c1": 8, "t0": 204624000, "t1": 262483200, "w": "is"},
+      {"c0": 9, "c1": 11, "t0": 303408000, "t1": 368323200, "w": "no"},
+      {"c0": 12, "c1": 16, "t0": 426182400, "t1": 573652800, "w": "lump"},
+      {"c0": 17, "c1": 20, "t0": 622339200, "t1": 728884800, "w": "big"},
+      {"c0": 21, "c1": 28, "t0": 762048000, "t1": 958204800, "w": "enough."}
+    ]
+  },
+  "tier": "final"
+}

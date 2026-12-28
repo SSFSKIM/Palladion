@@ -94,6 +94,7 @@ Child start(Compiler& compiler, std::uint32_t id, std::string body, int tries) {
     ::setpgid(0, 0);  // with the child it makes for Metal
     ::close(fd[0]);
     ::close(kSocket);
+    answer_goes_to(fd[1]);
     const rlimit most = {rlim_t(seconds_allowed()), rlim_t(seconds_allowed()) + 2};
     ::setrlimit(RLIMIT_CPU, &most);
     const rlimit no_core = {0, 0};
@@ -151,8 +152,14 @@ int main(int argc, char** argv) {
   };
   for (;;) {
     while (!waiting.empty() && running.size() < side_by_side) {
-      running.push_back(start(*compiler, waiting.front().first, std::move(waiting.front().second), 1));
-      waiting.erase(waiting.begin());
+      // What a picture may be waiting for before Metal's text, which a package that is kept waits for.
+      const auto first = [](const auto& w) {
+        const auto* c = flatbuffers::GetRoot<wire::Request>(w.second.data())->compile();
+        return !c || c->spirv();
+      };
+      const auto next = std::ranges::find_if(waiting, first), at = next == waiting.end() ? waiting.begin() : next;
+      running.push_back(start(*compiler, at->first, std::move(at->second), 1));
+      waiting.erase(at);
       if (running.back().pid < 0) end(1);
     }
     std::vector<pollfd> polled = {{kSocket, POLLIN, 0}};

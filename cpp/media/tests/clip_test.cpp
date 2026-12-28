@@ -5,6 +5,8 @@
 
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <thread>
 
 #include <stdlib.h>
@@ -55,6 +57,56 @@ const std::vector<std::string> kFfv1 = {"-c:v", "ffv1"};
 
 }  // namespace
 
+TEST_F(Clip, ADevicesDecoderReadsLargePicturesWhoseCodecSaysEverySample) {
+    ClipFile c;
+    c.width = 3840, c.height = 2160, c.codec = "hevc";
+    const auto of = [](ClipFile f) { return ClipCursor::decoderOf(f) == ClipCursor::Decoder::Device; };
+    EXPECT_TRUE(of(c));
+    ClipFile hd = c, prores = c, wide = c;
+    hd.width = 1920, hd.height = 1080, prores.codec = "prores", wide.halfDown = false;
+    EXPECT_FALSE(of(hd)); EXPECT_FALSE(of(prores)); EXPECT_FALSE(of(wide));
+}
+
+// What the device cannot get through, the processor reads on from there. (A frame that the processor's decoder leaves out, too, moves
+// those after it up by one, until one is asked for by itself.)
+TEST_F(Clip, ADamagedFileIsReadAlikeByTheDevicesDecoder) {
+    const std::string file = (dir / "large.mp4").string();
+#if defined(__APPLE__)
+    const std::string encoder = "h264_videotoolbox";
+#else
+    const std::string encoder = "h264_nvenc";
+#endif
+    const RunResult made = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                      "color=s=320x180:r=30,format=yuv420p,geq=lum='16+4*N+mod(X*Y,3)':cb=128:cr=128", "-frames:v", "50",
+                                                      "-c:v", encoder, "-b:v", "8M", "-g", "10", "-bf", "0", file});
+    if (made.status != 0) GTEST_SKIP() << "no encoder of the device's here: " << made.err;
+    const RunResult packets = run(pinnedTool("ffprobe"), {"-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pos,size", "-of", "csv=p=0", file});
+    std::istringstream lines(packets.out);
+    std::vector<std::pair<long, long>> all;
+    for (std::string line; std::getline(lines, line);) {
+        long size = 0, at = 0;
+        if (std::sscanf(line.c_str(), "%ld,%ld", &size, &at) == 2) all.push_back({at, size});
+    }
+    ASSERT_EQ(all.size(), 50u);
+    for (const size_t n : {23, 24}) {  // the inside of two frames between key frames
+        std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+        f.seekp(all[n].first + 4);
+        f << std::string(size_t(all[n].second) - 4, '\xff');
+    }
+    std::string error;
+    const auto c = openClip(file, &error);
+    ASSERT_TRUE(c) << error;
+    ClipCursor device(*c, pinnedTool("ffmpeg"), ClipCursor::Decoder::Device);
+    ClipFrame f;
+    for (int64_t n = 0; n < 50; ++n) {
+        if (!device.read(n, &f, &error)) break;  // the processor's own way with a damaged file, which may end short
+        if (n < 23) ASSERT_NEAR(luma(f, 0, 0), 16 + 4 * n, 3) << n;
+    }
+    // Asked for by itself, one after the damage is itself again.
+    ASSERT_TRUE(device.read(35, &f, &error)) << error;
+    EXPECT_NEAR(luma(f, 0, 0), 16 + 4 * 35, 3);
+}
+
 TEST_F(Clip, EveryFrameIsItselfInAnyOrder) {
     std::string error;
     const std::optional<ClipFile> c = openClip(kH264, &error);
@@ -72,6 +124,15 @@ TEST_F(Clip, EveryFrameIsItselfInAnyOrder) {
     EXPECT_EQ(at(f.planes.cb, 8, 0, 0), 90); EXPECT_EQ(at(f.planes.cr, 8, 16, 8), 160);
     EXPECT_FALSE(f.planes.alpha.at);
     EXPECT_EQ(f.size, c->frameBytes());
+    // The same by the machine's own decoder, which this one may not have, or not for so small a picture.
+    ClipCursor device(*c, pinnedTool("ffmpeg"), ClipCursor::Decoder::Device);
+    ClipFrame g;
+    for (const int64_t n : {0, 1, 2, 90, 30, 149}) {
+        ASSERT_TRUE(device.read(n, &g, &error)) << error;
+        ASSERT_TRUE(cursor.read(n, &f, &error)) << error;
+        ASSERT_EQ(std::memcmp(f.bytes.get(), g.bytes.get(), f.size), 0) << n;
+    }
+    EXPECT_FALSE(device.read(150, &g, &error));
     const ClipFrame held = f;
     for (const int64_t n : {0, 149, 1, 20, 19, 21, 60, 61, 107, 40, 40, 148, 149}) {
         ASSERT_TRUE(cursor.read(n, &f, &error)) << error;

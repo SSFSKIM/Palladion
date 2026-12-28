@@ -172,7 +172,7 @@ class Table(KeyedGroup):
         entries, sides = [m for row in table for m in row], self._sides()
         rooms = [as_large(m, sides[k % len(sides)]) for k, m in enumerate(entries)]
         if self.even_rows:
-            self._row_height = max(r.height for r in rooms)
+            self._row_height = max(r._picture_height() for r in rooms)
             rooms = [self._as_large(r) for r in rooms]
         at = [r.get_center() for r in rooms]
         help_table = VGroup(*rooms)

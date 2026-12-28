@@ -35,7 +35,7 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
   const auto all = [&](const auto& values) {
     for (double v : values) h = mix(h, v);
   };
-  all(g.color), all(g.place), all(g.from), all(g.to), all(g.sigma);
+  all(g.color), all(g.place), all(g.from), all(g.to), all(g.sigma), all(g.growth.by), all(g.growth.horizon);
   h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2 |
                              std::uint64_t(g.wrap_u) << 3 | std::uint64_t(g.wrap_v) << 5);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
@@ -78,6 +78,8 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
     for (const auto& given : n.paints->shader)  // what a shader makes of them is not known, so any other number is another look
       for (double v : given) h = mix(h, v);
   }
+  if (n.geometry.bent)
+    for (float v : *n.geometry.bent) h = mix(h, double(v));
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);
   } else {
@@ -147,7 +149,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       children[std::size_t(up)].push_back(i);
     if (in_part[i] || fades[i]) acts.push_back(i);
     if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light ||
-        nodes[i]->kind_type() == S::NodeKind::Cutter)
+        nodes[i]->kind_type() == S::NodeKind::Cutter || nodes[i]->kind_type() == S::NodeKind::SurfaceMark)
       view.push_back(i);
   }
 
@@ -222,7 +224,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         continue;
       }
       if (!flat(x)) {
-        if (x.geometry.kind == K::Kernel)
+        if (x.geometry.kind == K::Kernel || x.geometry.kind == K::Shape)
           for (double v : evaluator.surface_inputs(i, s)) h = mix(h, v);
         out[i] = mix(h, seen_from) | 1;
         continue;

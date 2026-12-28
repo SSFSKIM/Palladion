@@ -1,0 +1,57 @@
+{
+  "approval": {"at": "2026-12-26T19:19:07Z", "blob": "sha256:7f80c7254b92857c4f16fe1aa9cc38f1edd42ec1c9a2feac118deabf24a225ed", "by": "policy:speech-auto"},
+  "blob": "sha256:7f80c7254b92857c4f16fe1aa9cc38f1edd42ec1c9a2feac118deabf24a225ed",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 5406718800, "sample_rate": 24000, "samples": 183902},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-26eb71f18cde67c16ed4d82e69e2658a",
+    "cost": {"amount": "48", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:07Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:f7c8069bb9a72ca4700c461448ec3c06c3e82f00916277061ba975c2dff00df6",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "1BhqyPFWFB0E6u7Gzzcz", "request-id": "9Z6Z5rhBiYHnDGIDzclW"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Look at the hands. They hardly move. It is the clay that moves: every turn of the wheel brings the whole wall past them.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:f7c8069bb9a72ca4700c461448ec3c06c3e82f00916277061ba975c2dff00df6",
+  "size": 367848,
+  "speech": {
+    "alignment_blob": "sha256:9f5e91159468184d0c5e6147fb5dd109f827f1d31c22a1d601c31cd0cf5fbc0a",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 155937600, "w": "Look"},
+      {"c0": 5, "c1": 7, "t0": 179928000, "t1": 220852800, "w": "at"},
+      {"c0": 8, "c1": 11, "t0": 237787200, "t1": 286473600, "w": "the"},
+      {"c0": 12, "c1": 18, "t0": 335865600, "t1": 647035200, "w": "hands."},
+      {"c0": 19, "c1": 23, "t0": 819201600, "t1": 934214400, "w": "They"},
+      {"c0": 24, "c1": 30, "t0": 975139200, "t1": 1171296000, "w": "hardly"},
+      {"c0": 31, "c1": 36, "t0": 1220688000, "t1": 1531857600, "w": "move."},
+      {"c0": 37, "c1": 39, "t0": 1843027200, "t1": 1941811200, "w": "It"},
+      {"c0": 40, "c1": 42, "t0": 1974268800, "t1": 2031422400, "w": "is"},
+      {"c0": 43, "c1": 46, "t0": 2072347200, "t1": 2121739200, "w": "the"},
+      {"c0": 47, "c1": 51, "t0": 2162664000, "t1": 2351059200, "w": "clay"},
+      {"c0": 52, "c1": 56, "t0": 2391984000, "t1": 2482300800, "w": "that"},
+      {"c0": 57, "c1": 63, "t0": 2523225600, "t1": 2793470400, "w": "moves:"},
+      {"c0": 64, "c1": 69, "t0": 2965636800, "t1": 3178728000, "w": "every"},
+      {"c0": 70, "c1": 74, "t0": 3219652800, "t1": 3391819200, "w": "turn"},
+      {"c0": 75, "c1": 77, "t0": 3415809600, "t1": 3448972800, "w": "of"},
+      {"c0": 78, "c1": 81, "t0": 3481430400, "t1": 3530822400, "w": "the"},
+      {"c0": 82, "c1": 87, "t0": 3563280000, "t1": 3809534400, "w": "wheel"},
+      {"c0": 88, "c1": 94, "t0": 3957004800, "t1": 4177857600, "w": "brings"},
+      {"c0": 95, "c1": 98, "t0": 4211020800, "t1": 4268174400, "w": "the"},
+      {"c0": 99, "c1": 104, "t0": 4300632000, "t1": 4489027200, "w": "whole"},
+      {"c0": 105, "c1": 109, "t0": 4513723200, "t1": 4710585600, "w": "wall"},
+      {"c0": 110, "c1": 114, "t0": 4767739200, "t1": 4988592000, "w": "past"},
+      {"c0": 115, "c1": 120, "t0": 5013288000, "t1": 5144529600, "w": "them."}
+    ]
+  },
+  "tier": "final"
+}

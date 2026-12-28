@@ -144,16 +144,27 @@ def test_one_flies_through_the_places_and_beats_its_wings(pld_ir, tmp_path):  # 
     values(s, tmp_path, pld_ir)
 
 
-def walks_and_flies():
+def walks_and_flies(*, body_feet=False, **flight):
     bones = {"body": (0, 0, .5), "left wing": ("body", (.1, 0, .6)), "right wing": ("body", (-.1, 0, .6)), "head": ("body", (0, -.2, .8))}
     parts, limbs = {"body": P.Sphere((0, 0, .5), .15), "head": P.Sphere((0, -.2, .8), .08)}, {}
     for s, x in (("left", 1), ("right", -1)):
         bones |= {f"{s} thigh": ("body", (.08 * x, 0, .45)), f"{s} shin": (f"{s} thigh", (.08 * x, .06, .24)), f"{s} toe": (f"{s} shin", (.08 * x, 0, .02))}
         parts |= {f"{s} wing": P.Box(.8, .3, .02).move_to((.5 * x, .05, .6)), f"{s} toe": P.Box(.06, .1, .03).move_to((.08 * x, -.03, .015))}
         limbs[f"{s} foot"] = {"bones": (f"{s} thigh", f"{s} shin", f"{s} toe"), "stands": True, "bends": "back"}
-    return P.Figure.made("stork", bones, parts=parts, limbs=limbs, sides=["left", "right"], body={"hips": "body", "head": "head"}, always=["* wing ~turn.y 1.4"],
+    body = {"hips": "body", "head": "head"}
+    if body_feet:
+        limbs, body = {}, {**body, "leg": "* thigh", "shin": "* shin", "foot": "* toe"}
+    return P.Figure.made("stork", bones, parts=parts, limbs=limbs, sides=["left", "right"], body=body, always=["* wing ~turn.y 1.4"],
                          own={"opens": ["* wing ~turn.y -1.4"], "flaps": ["* wing ~turn.y -.6"], "level": ["body turn.x .3"]},
-                         goes={"flies": {"opens": "opens", "with": "level", "pace": 3, "beats": {"flaps": {"seconds": .4}}}})
+                         goes={"flies": {"opens": "opens", "with": "level", "pace": 3, "beats": {"flaps": {"seconds": .4}}, **flight}})
+
+
+def test_a_flyer_pushes_off_with_feet_named_in_its_body():
+    way = P.Walk(walks_and_flies(body_feet=True, strokes=True), by=5, flies=True)._way
+    for foot in ("left foot", "right foot"):
+        toes = way.rows[foot, "nod"]
+        assert toes.min() < -.3 and toes.max() > .05
+        assert np.allclose(toes[[0, -1]], 0)
 
 
 def test_one_that_walks_flies_where_its_way_goes_up(pld_ir, tmp_path):  # noqa: F811
@@ -361,3 +372,22 @@ def test_moods_come_one_after_the_other():
     way = half(spring(), "tired", "happy")[1]
     tops = [way.rows["place", "z"][(way.times > a) & (way.times < b)].max() for a, b in way.leaps]
     assert tops[0] == pytest.approx(.1, abs=.01) and tops[-1] == pytest.approx(.3, abs=.01) and (np.diff(tops) > -1e-3).all()
+
+
+def test_only_one_that_never_lands_refuses_to():
+    kite = bird().shift((0, 0, 1))  # its card says `flies = true` alone, as cards did before any could say that it never lands
+    for how in (dict(lands=True), dict(flies=False), dict(flies=True), {}):
+        assert P.Walk(kite.copy(), by=2, **how)._way.far[0][1] == pytest.approx(-2)
+    with pytest.raises(ValueError, match="only one that walks and flies"):
+        P.Walk(kite.copy(), by=2, lands=False)
+    assert P.Act(kite, {0: {"hips": {"at": (0, 0, .4)}}, 1: {"hips": {"at": None}}})
+    swift = bird(lands=False).shift((0, 0, 1))
+    P.Walk(swift.copy(), by=2), P.Walk(swift.copy(), by=2, lands=False)
+    for how in (dict(lands=True), dict(flies=False)):
+        with pytest.raises(ValueError, match="cannot land"):
+            P.Walk(swift.copy(), by=2, **how)
+    for at in ((0, 0, .4), None):
+        with pytest.raises(ValueError, match="cannot land, walk or sit"):
+            P.Act(swift, {0: {"hips": {"at": at}}})
+    with pytest.raises(ValueError, match="flies = true"):
+        P.Walk(bird(flies=False, lands=False), by=2)

@@ -8,8 +8,10 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/render/light/lamps.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/cutting.h"
 
 namespace palladion::render::shadows {
 namespace {
@@ -27,15 +29,6 @@ void put(float (&to)[3], const D3& v) {
   for (int k = 0; k < 3; ++k) to[k] = float(v[k]);
 }
 
-// The unit square onto the disc of radius 1, area for area, neighbours staying so (Shirley and Chiu).
-void onto_disc(float (&p)[2]) {
-  const double x = p[0], y = p[1];
-  if (x == 0 && y == 0) return;
-  constexpr double kQuarter = std::numbers::pi / 4;
-  const bool wide = std::abs(x) > std::abs(y);
-  const double r = wide ? x : y, turn = wide ? kQuarter * (y / x) : 2 * kQuarter - kQuarter * (x / y);
-  p[0] = float(r * std::cos(turn)), p[1] = float(r * std::sin(turn));
-}
 
 }  // namespace
 
@@ -59,7 +52,12 @@ CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   const scene::LampValue& v = dark(l.value.at(step)) && lit != l.value.values.end() ? *lit : l.value.at(step);
   CastLamp out{};
   D3 x, y, away;
-  if (l.kind == schema::LightKind::Directional) {
+  if (l.window()) {
+    const D3 to = unit({v.direction[0], v.direction[1], v.direction[2]});
+    const light::Window w = light::window_of({float(to[0]), float(to[1]), float(to[2])}, l.width, l.height);
+    out.kind = 1, x = w.x, y = w.y, out.half_u = float(w.half_x), out.half_v = float(w.half_y);
+    for (int k = 0; k < 3; ++k) away[k] = -to[k], out.at[k] = float(light::kFarOff * to[k]);
+  } else if (l.kind == schema::LightKind::Directional) {
     const D3 to = unit({v.direction[0], v.direction[1], v.direction[2]});
     away = {-to[0], -to[1], -to[2]};
     x = unit(cross(away, std::abs(to[2]) < .999 ? D3{0, 0, 1} : D3{1, 0, 0}));
@@ -123,17 +121,13 @@ void put_insides(std::span<const std::array<std::uint32_t, 2>> of, std::byte* to
 }
 
 void put_points(Frame& f) {
-  for (std::uint32_t k = 0; k < kPoints; ++k) {
-    const std::uint32_t(&p)[5] = kPoints4[k];
-    const auto part = [&](int i) { return float(double(p[i]) / (1 << 24)); };
-    CastPoint c{};
-    c.lamp[0] = 2 * part(0) - 1, c.lamp[1] = 2 * part(1) - 1;
-    c.pixel[0] = part(2) - .5f, c.pixel[1] = part(3) - .5f;
-    c.moment = part(4);
-    f.point[1][k] = c;
-    onto_disc(c.lamp);
-    f.point[0][k] = c;
-  }
+  const auto part = [](auto v) { return float(double(v) / (1 << 24)); };
+  for (std::uint32_t table = 0; table < 2; ++table)
+    for (std::uint32_t k = 0; k < kPoints; ++k) {
+      const std::uint32_t(&p)[5] = kPoints4[k];
+      const std::int32_t(&on)[2] = kOnLamp[table][k];
+      f.point[table][k] = {{part(on[0]), part(on[1])}, {part(p[2]) - .5f, part(p[3]) - .5f}, part(p[4]), {}};
+    }
 }
 
 void put_glass(const rays::FrameData* data, Frame& f) {
@@ -143,7 +137,7 @@ void put_glass(const rays::FrameData* data, Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, rays::Casters::blocks);
+  return view3d::takes_of(s, rays::Casters::blocks, true);
 }
 
 namespace {
@@ -185,16 +179,19 @@ constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16
 
 Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   Movers out;
+  out.any = out.cuts = scene::cutters_slide(d);
   for (const auto& [run, first] : d.scene3->runs)
     for (std::uint32_t k = 0; run->steps > 1 && k < run->draws.size(); ++k) {
       const scene::Draw3& w = run->draws[k];
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
       const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
       if (w.copied) {
-        if (scene::rows_move(w) || by_place) out.any = out.copies = true;
+        if (scene::rows_move(w) || scene::shape_changes(w) || by_place) out.any = out.copies = true;
         continue;
       }
-      const bool by_shape = scene::shape_changes(w);
+      // A section has another mesh at another moment. Carrying its point by the visibility matrix would
+      // trace from the cutter's origin for every moment in which this particular mesh is flattened.
+      const bool by_shape = w.cap_on.has_value() || scene::shape_changes(w);
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
       out.any |= by_place || by_shape;
@@ -202,17 +199,33 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   return out;
 }
 
+void put_rows(const scene::FrameDescription& d, const Movers& m, std::uint32_t step, std::byte* to) {
+  for (const std::uint32_t i : m.draws) {
+    const scene::Draw3& w = d.scene3->draw(i);
+    const rays::Places places(w, d.scene3->middle);
+    for (std::uint32_t k = 0; k < kMoments; ++k) {
+      float rows[3][4];
+      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);
+      std::memcpy(to, rows, sizeof rows), to += sizeof rows;
+    }
+  }
+}
+
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks) {
-  return taken.bytes() + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) + (m.copies ? sizeof(view3d::abi::CopiedPlaces) : 0) : 0);
+  return taken.bytes(m.cuts ? kMoments : 1) + (m.any ? 16 + 48 * kMoments * m.draws.size() + aligned(4 * chunks) + (m.copies ? sizeof(view3d::abi::CopiedPlaces) : 0) : 0);
 }
 
 std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData* view, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
                       std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame& f, std::byte* base) {
-  taken.put(view, step, base, sizeof(Frame));
-  f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
+  const std::uint32_t steps = std::uint32_t(scene::scene3_steps(d));
+  std::uint32_t then[kMoments];
+  if (m.cuts || m.copies)
+    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
+  if (m.cuts && !taken.cuts.empty()) f.sheer |= 6;  // moves; each ray reads its own cutter
+  taken.put(view, step, base, sizeof(Frame), m.cuts ? std::span<const std::uint32_t>(then) : std::span<const std::uint32_t>{});
+  f.moves = std::uint32_t(sizeof(Frame) + taken.bytes(m.cuts ? kMoments : 1));
   if (!m.any) return taken.bytes();
   std::byte* to = base + f.moves;
-  const std::uint32_t steps = std::uint32_t(scene::scene3_steps(d));
   // The moment that shows the view's step, or the one next to it of a shutter of more steps than moments.
   std::uint32_t shown = 0;
   for (std::uint32_t k = 1; k < kMoments; ++k)
@@ -223,23 +236,13 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   std::vector<std::uint32_t> place(d.scene3->draw_count + 1);  // the last: every copy's
   if (m.copies) place.back() = 1u << 30;
   for (const std::uint32_t i : m.shapes) place[i] = 1u << 31;
-  for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
-    const scene::Draw3& w = d.scene3->draw(m.draws[mover]);
-    place[m.draws[mover]] = mover + 1;
-    const rays::Places places(w, d.scene3->middle);
-    for (std::uint32_t k = 0; k < kMoments; ++k) {
-      float rows[3][4];
-      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);
-      std::memcpy(to, rows, sizeof rows), to += sizeof rows;
-    }
-  }
+  for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) place[m.draws[mover]] = mover + 1;
+  put_rows(d, m, step, to), to += 48 * kMoments * m.draws.size();
   std::vector<std::uint32_t> of(chunks.begin(), chunks.end());  // the first is not a chunk's
   for (std::size_t k = 1; k < of.size(); ++k) of[k] = of[k] < place.size() ? place[of[k]] : 0;
   std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);
   if (m.copies) {
-    std::uint32_t then[kMoments];
-    for (std::uint32_t k = 0; k < kMoments; ++k) then[k] = rays::moment_step(k, steps);
-    const auto places = copies->seen_at(step, then);
+    const auto places = copies->seen_at(step, then, steps == 2);
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());
@@ -305,7 +308,9 @@ bool copies_moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from
 void put_carries(const scene::Scene3& s, std::uint32_t step, std::uint32_t from, std::byte* to) {
   s.each_draw([&](std::uint32_t, const scene::Draw3& d) {
     float rows[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};  // one that has no way back asks for itself
-    if (!d.copied && moves(d, step, from)) carry(seen_from(at_step(d, step), s.origin), seen_from(at_step(d, from), s.origin), rows);
+    // A cap need not have a corresponding triangle (or even a mesh) in the other view.
+    // Compare at this point in space instead of collapsing the whole plane onto the cutter's origin.
+    if (!d.copied && !d.cap_on && moves(d, step, from)) carry(seen_from(at_step(d, step), s.origin), seen_from(at_step(d, from), s.origin), rows);
     std::memcpy(to, rows, sizeof rows), to += sizeof rows;
   });
 }

@@ -144,6 +144,8 @@ struct Painter : IPaintedSurface {
         good = good && near(light.unshaded.y, p.less / 3.14159265, 0.01 * white);
         const float mirrors = dot(light.highlight, float3(0.2126, 0.7152, 0.0722)) / white;
         good = good && mirrors > 0.0 && near(light.shine.value, mirrors, 1e-3 + 0.01 * mirrors);
+        // Its place's own ways stand before the light in what it is told.
+        good = good && dot(at.ownX, at.ownX) > 0.0 && dot(at.ownY, at.ownY) > 0.0;
         return good ? shown(p.ink) : shown(float3(1.0, 0.0, 1.0));
     }
 };
@@ -311,6 +313,41 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// Tells whether its pattern lies where its mesh says (AMaterialsPatternGoesAlongWithWhatFlows), and whether the ways across a pixel go along there: as a
+// surface's, and as a painted one's, whose points are written down before it is asked.
+bool carried(MaterialPoint at) {
+    const float3 x = float3(1.2, 1.6, 0.0), y = float3(-1.6, 1.2, 0.5);
+    const float3 own = float3(7.0, -3.0, 1.0) + x * at.uv.x + y * at.uv.y, ownX = x * at.uvX.x + y * at.uvX.y, ownY = x * at.uvY.x + y * at.uvY.y;
+    return length(at.own - own) < 1e-3 && length(at.ownX - ownX) < 0.01 * length(ownX) && length(at.ownY - ownY) < 0.01 * length(ownY);
+}
+struct Carried : ISurfaceMaterial {
+    struct Params { float3 base; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) { return carried(at) ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0); }
+};
+struct CarriedPaint : IPaintedSurface {
+    struct Params { float3 base; };
+    static const uint reads = kReadsUv;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(carried(at) ? p.base : float3(1.0, 0.0, 1.0)); }
+};
+struct AnyPaint : IPaintedSurface {
+    struct Params { float3 base; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.base); }
+};
+// Tells whether the hills' points at rest are where their u and v say, and change to the next pixel as those do, to `near` of it.
+struct AtRest : ISurfaceMaterial {
+    struct Params { float3 base; float near; float high; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) {
+        const float off = 1e-4 + p.near * (length(at.ownX) + length(at.ownY)) * at.steps;  // of the whole pixel, wherever in it it is asked
+        bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3 + off) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < p.high + off;
+        good = good && all(abs(at.uvX * 4.0 - at.ownX.xy) < off) && all(abs(at.uvY * 4.0 - at.ownY.xy) < off);
+        return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
+    }
+};
 // Rings, squares and thin lines with hard edges; and what each pixel shows of them, worked out here at 256 places of it.
 struct Board : IPaintedSurface {
     struct Params { float rings, cells, line; };
@@ -325,6 +362,16 @@ struct Board : IPaintedSurface {
         return c;
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
+};
+// A control for repeated points: ask for a fitted quantity with a zero coefficient so the engine writes the
+// whole point. Unlike a materialPlace the first word then names the destination even at a second surface.
+struct BoardWritten : IPaintedSurface {
+    struct Params { float rings, cells, line, zero; };
+    static const uint reads = 0u, lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Board.Params q = { p.rings, p.cells, p.line };
+        return shown(Board.seen(q, at.own.xy) + p.zero * light.together.value);
+    }
 };
 // The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
 struct Contours : IPaintedSurface {
@@ -1109,6 +1156,16 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
   }
 }
 
+TEST_F(Materials, RepeatedPaintAtACardEdgeReachesItsOwnSurface) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  Values values = {{"rings", {5.3}}, {"cells", {6.7}}, {"line", {0.08}}};
+  Pictures compact, written;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, compact));
+  values.emplace_back("zero", std::vector<double>{0});
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardWritten", values, +none)}, written));
+  EXPECT_EQ(compact, written);  // include the multisurface pixels which the comparison to a dense reference excludes
+}
+
 TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
   const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
   // Compared well inside the two surfaces: at their borders the exact one looks past them.
@@ -1368,6 +1425,18 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
   };
 }
 
+// A cap that gets a new mesh every step must not ask for the light at the cutter's origin, where
+// its visibility matrix puts it while another mesh is showing. A shader sees the body, not the cutter.
+TEST_F(Materials, ASlidingSectionKeepsItsLightAndItsBodysMaterial) {
+  if (device->deviceClass() != gpu::DeviceClass::VulkanCore || !device->facts().rays.enabled) GTEST_SKIP();
+  Pictures steps, colour, matter;
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Colours, true)}, steps));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Colours, true), .two_views = true}, colour));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Matter, true), .two_views = true}, matter));
+  expect_alike(colour, matter);
+  EXPECT_LT(off(steps.at(0), colour.at(0)).second, 3.);
+}
+
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
     SCOPED_TRACE(moves ? "moving" : "still");
@@ -1418,7 +1487,12 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
     for (const auto& [name, one] : {std::pair{"glows, told", &told}, std::pair{"glows, carved", &carved}}) {
       SCOPED_TRACE(name);
-      expect_alike(inside, *one);
+      // They are sent the same light but for the ten bits that a shader's colour is handed on in, by which it may be told at other places.
+      for (std::size_t k = 0; k < inside.size(); ++k) {
+        const auto [most, many] = apart(inside.at(k), one->at(k));
+        EXPECT_LT(most, 24) << "frame " << k;
+        EXPECT_LT(many, inside.at(k).size() / 100) << "frame " << k;
+      }
     }
     // A colour that nobody states is the mean of the skin's.
     Pictures tinted, left;
@@ -1839,12 +1913,33 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 }
 
 // Between two samples that are bent the other way each and have values on both sides of what the shader looks for.
-TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
+TEST_F(Materials, AMaterialIsToldTheColourTheValueAndThePatternsPlaceOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
-  const auto dress = [&](const std::string& type) {
-    return [=](eval::test::Package& s, U, U card) {
+  // The hills are a formula's: on the grid that they have, on one 5 times as fine, or cut by the picture.
+  enum class Grid { Stated, Fine, Cut };
+  const auto dress = [&](const std::string& type, bool bent, Grid grid = Grid::Stated, double at = .5) {
+    return [=](eval::test::Package& s, U hills, U card) {
       constexpr U kCells = 8;
+      // How far a triangle may be from the hills at rest. By the picture that is a quarter of a pixel, of which this small one has
+      // few, and more where no triangle is smaller than four of them.
+      const double kHigh = grid == Grid::Cut ? 0.03 : 0.01;
+      auto& formula = *s.pkg->composition->nodes[hills]->kind.AsSurface()->source.AsParametricSurface();
+      if (grid == Grid::Fine) formula.u_samples = formula.v_samples = 201;  // (with hundreds of triangles in a pixel an outline has dark dots)
+      if (grid == Grid::Cut) formula.u_patches = formula.v_patches = 1;
+      // Where a point is at rest, and what lies on it there, is what the material is told, wherever the bend takes it.
+      for (const U n : {hills, card})
+        if (const auto x = s.b.param(0), y = s.b.param(1), z = s.b.param(2); bent) {
+          auto& to = s.pkg->composition->nodes[n]->kind.AsSurface()->bend = std::make_unique<schema::ExprRefT>();
+          to->outputs = {(x + eval::sin(y * 2.0) * 0.2).id, (y * 0.9).id, (z + eval::sin(x * 2.0) * 0.3).id};
+        }
+      const U at_rest = s.shader(At::SurfaceMaterial, type == "Same" ? "Same" : "AtRest", kLook);
+      s.shader_value(at_rest, "base", {0.5, 0.3, 0.3});
+      if (type == "Same") s.shader_value(at_rest, "metal", {0}), s.shader_value(at_rest, "rough", {0.6});
+      // What doesn't bend follows from the pixel's plane, which is the mean of several triangles' where it shows them; u and v
+      // are of one of them.
+      else s.shader_value(at_rest, "near", {bent ? 0.01 : 0.3}), s.shader_value(at_rest, "high", {kHigh});
+      s.pkg->composition->nodes[hills]->kind.AsSurface()->shader = at_rest;
       st::Mesh mesh = st::grid(kCells, kCells);
       schema::SampledMeshT of;
       for (const double way : {-1., 1.}) {
@@ -1856,6 +1951,12 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
           k.values.insert(k.values.end(), {3 * x - y + way, 100});  // and one that nothing reads
           if (way < 0)
             for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) mesh.colors.push_back(float(c));
+          if (way < 0) {
+            mesh.uvs.insert(mesh.uvs.end(), {float(x), float(y)});
+            // Where a mesh says itself where its pattern lies, a material is told that and not where it is at rest.
+            if (type.starts_with("Carried"))
+              for (const double c : {7 + 1.2 * x - 1.6 * y, -3 + 1.6 * x + 1.2 * y, 1 + .5 * y}) mesh.owns.push_back(float(c));
+          }
         }
         auto raw = st::block(k);
         const std::uint64_t bytes = raw.size();
@@ -1878,17 +1979,59 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       of.sample_step = eval::kFlicksPerSecond, of.between = schema::ShapeBetween::Mixed;
       auto& surface = *s.pkg->composition->nodes[card]->kind.AsSurface();
       surface.source.Set(std::move(of));
-      s.base(card, P::SampleTime, constant({.5}));
+      s.base(card, P::SampleTime, constant({at}));
       const U shader = s.shader(At::SurfaceMaterial, type, kLook);
       s.shader_value(shader, "base", {0.2, 0.5, 0.3});
       if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
       surface.shader = shader;
     };
   };
-  Pictures told, same;
-  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
-  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
+  Pictures straight, told, same, fine;
+  for (const bool bent : {false, true}) {
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices", bent), .blobs = blobs}, told));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", bent), .blobs = blobs}, same));
+    expect_alike(told, same);
+    if (bent) EXPECT_NE(same, straight);
+    straight = std::move(same);
+  }
+  // Where a ray meets what is bent the shader is told the same.
+  if (device->facts().rays.enabled) {
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices", true), .blobs = blobs, .sums = 7}, told));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", true), .blobs = blobs, .sums = 7}, same));
+    const auto [mean, root] = off(told.at(0), same.at(0));
+    std::printf("[asked] what is bent: %.3f codes in the mean, %.3f rms\n", mean, root);
+    EXPECT_LT(std::abs(mean), .1);
+    EXPECT_LT(root, 1.5);
+  }
+  // As told where the hills are cut by the picture, whose triangles are as near to where they are at rest as to where they go.
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices", true, Grid::Cut), .blobs = blobs}, told));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", true, Grid::Cut), .blobs = blobs}, same));
   expect_alike(told, same);
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", true, Grid::Fine), .blobs = blobs}, fine));
+  ASSERT_EQ(told.size(), fine.size());
+  for (std::size_t k = 0; k < told.size(); ++k) {
+    double sum = 0;
+    std::size_t far = 0;
+    for (std::size_t i = 0; i < told[k].size(); ++i) {
+      const int by = std::abs(int(told[k][i]) - int(fine[k][i]));
+      sum += by, far += by > 40;
+    }
+    std::fprintf(stderr, "[bent, by the picture] frame %zu: off by %.4f of 255 in the mean, %zu of %zu numbers by more than 40\n", k, sum / double(told[k].size()), far, told[k].size());
+    EXPECT_LT(sum / double(told[k].size()), .15) << k;
+    EXPECT_LT(far, told[k].size() / 2000) << k;
+  }
+  Pictures carried, painted, paint;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", true), .blobs = blobs}, same));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Carried", true), .blobs = blobs}, carried));
+  expect_alike(carried, same);
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("CarriedPaint", true), .blobs = blobs}, painted));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("AnyPaint", true), .blobs = blobs}, paint));
+  expect_alike(painted, paint);
+  // With all the light, too, where the first sample is no longer what is seen: rays' structure of it is refitted from that one.
+  if (!device->facts().rays.enabled) return;
+  Pictures followed;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", false, Grid::Stated, 1), .blobs = blobs, .sums = 1}, followed));
+  EXPECT_GT(*std::ranges::max_element(followed.at(0)) - *std::ranges::min_element(followed.at(0)), 60);
 }
 
 // ---- What lets light through -------------------------------------------------------------------------------------------

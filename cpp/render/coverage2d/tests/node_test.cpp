@@ -9,14 +9,17 @@
 
 #include "../../view3d/tests/store.h"
 #include "../src/front_cost.h"
+#include "../src/wide.h"
 #include "chunk_work.h"
 #include "groups_fixture.h"
+#include "palladion/scene/rest.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 
@@ -45,6 +48,115 @@ Frame frame(std::vector<std::vector<scene::Draw2>> steps, float w = 160, float h
 }
 regions::ResourceFn nothing() {
   return [](const ir::Hash&) { return std::span<const uint8_t>{}; };
+}
+
+
+TEST(CoverageNode, TheGatherBudgetCountsBothTheWalkAndItsDepth) {
+  // A packed room with 32x32 opaque leaves per wall and one sky. No
+  // shader or CPU integral runs for the case that would trip the watchdog.
+  auto budget=[](uint32_t walls, uint32_t sites, uint64_t ps, uint64_t groups=65535) {
+    auto field=std::make_shared<WideField>();
+    auto rows=std::make_shared<std::vector<WideRow>>(1+6*walls);
+    rows->front()={float(walls),float(rows->size()),float(rows->size()+4),0};
+    for(uint32_t i=0;i<walls;++i) (*rows)[6*(i+1)]={0,6*1024,0,0};
+    field->room=rows;
+    field->most.assign(walls,1024);
+    field->header={0,0,0,0,0,0,4,sites};
+    field->input.resize(13+sites+walls);
+    field->input[1].w=float(13+sites);
+    PaintTable table;
+    table.wide_words=1;
+    table.wide.push_back({field,0,0,0,sites});
+    graph::Sizes s;
+    parts::gather_counts(s.counts,table);
+    graph::Fragment fragment;
+    return parts::size_gathers({.nodes={},.fragment=fragment,.dispatch_limit=groups,.dispatch_bound_ps=ps},std::move(s));
+  };
+  auto many=budget(100,1,0);
+  EXPECT_NE(many.error.find("one light probe"),std::string::npos) << many.error;
+  auto one=budget(1,1,0), several=budget(1,12000,0);
+  ASSERT_TRUE(one.error.empty()) << one.error;
+  ASSERT_TRUE(several.error.empty()) << several.error;
+  EXPECT_EQ(one.tiles,1u);
+  EXPECT_GT(several.tiles,1u);
+  auto shorter=budget(1,12000,4'000'000'000);
+  EXPECT_TRUE(shorter.error.empty()) << shorter.error;
+  EXPECT_GT(shorter.tiles,several.tiles);
+  EXPECT_GE(budget(1,4097,0,1).tiles,129u);
+  EXPECT_FALSE(budget(1,1,1000).error.empty());
+}
+
+TEST(CoverageNode, MovingOneReceiverLeavesTheOtherOnTheCard) {
+  auto dev=gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  const auto reg=registry();
+  graph::LocalResolver store(*dev,dev->derivedBudget());
+  store.policy=[](const auto& ask){return ask.label.starts_with("coverage2d.field.") ? graph::Answer::Publish : graph::Answer::Keep;};
+  store.own_unit=[](const auto&){return false;};
+  const auto make=[&](float at, double intensity) {
+    auto room=std::make_shared<scene::WideRoom>();
+    room->skies.push_back({{0,1,0,intensity,.2,.4}});
+    scene::FormPiece plane;
+    plane.shape=scene::FormPiece::Shape::Plane;
+    plane.from={0.,0.,1.,0.};
+    scene::FormUse f;
+    f.form=scene::make_form(0,{plane});
+    f.surface=std::make_shared<const scene::FormSurface>(scene::FormSurface{scene::PaintKind::Solid,{1,1,1,1}});
+    f.wide=std::make_shared<const scene::WideUse>(scene::WideUse{room,{1,0,0,1,0,0},{0,0,0,1},{}});
+    auto a=square(10,{1,0,0,1,-25,0},{1,1,1,1},1);
+    a.paint=scene::PaintKind::Form;
+    a.form=scene::make_form_use(std::move(f));
+    auto b=a;
+    b.transform[4]=at;
+    b.entity=2;
+    return frame({{a,b}});
+  };
+  // Force more than one range on both paths, including a cut in the
+  // middle of the second inline field. The trace checks accumulations
+  // and the pass declaration's dispatch cap without running a kernel.
+  for (const bool shared : {false, true}) {
+    NodeFrame f(*dev,reg,make(25,.1),nothing(),{160,96},1,Tuning{{"dispatch_limit",4}},
+                nullptr,{},true,LightSteps::Cpu,nullptr,{},false,false,shared);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in=graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(),1u);
+    EXPECT_GT(node_passes(in.instance->units[0],shared ? "coverage2d.gather" : "coverage2d.places").size(),2u);
+    const auto recorded=record_unit(f,*in.instance,0);
+    EXPECT_TRUE(recorded.error.empty()) << recorded.error;
+  }
+  for (auto [x,power,expected]:std::array<std::tuple<float,double,size_t>,4>{{{25,.1,2},{25,.1,0},{26,.1,1},{26,.2,2}}}) {
+    NodeFrame f(*dev,reg,make(x,power),nothing(),{160,96});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    // Check the bytes consumed by the front passes, not the host table
+    // from which they were copied. Two distinct products require two
+    // live offsets in the places allocation, even on a full cache hit.
+    const auto& upload=f.data->front(f.d->overlay[0]->hash,*f.context)->upload;
+    ASSERT_TRUE(upload) << upload.refusal;
+    const auto& paint=upload.paints;
+    ASSERT_EQ(paint.wide.size(),2u);
+    ASSERT_EQ(paint.forms.size(),2u);
+    for (size_t k=0;k<2;++k) {
+      const auto word=paint.forms[k]+FORM_WIDE-upload.draws.size()*sizeof(bin::Draw)/4;
+      const auto offset=upload.tables.at(word);
+      ASSERT_EQ(offset,1+paint.wide[k].output);
+      ASSERT_LE(size_t(offset-1)+8,paint.places.size()*PICTURE_WORDS+paint.probe_words);
+    }
+    f.ic.resolver=&store;
+    const auto in=graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(),1u);
+    EXPECT_EQ(node_passes(in.instance->units[0],"coverage2d.gather").size(),expected);
+    auto done=record_unit(f,*in.instance,0);
+    ASSERT_TRUE(done.error.empty()) << done.error;
+    gpu::Serial last=0;
+    for (uint32_t i=0;i<in.instance->units[0].graph.segments.size();++i) {
+      const gpu::SegmentRef segment{done.recording,i};
+      last=dev->submit({&segment,1});
+      ASSERT_NE(last,0u);
+    }
+    ASSERT_EQ(dev->wait(last).outcome,gpu::Outcome::Completed);
+    done.frame->release();
+  }
 }
 
 TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {
@@ -818,6 +930,64 @@ TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
   ASSERT_TRUE(reads[0].layers);
   EXPECT_GT(reads[0].layers->parts(), 0u);
   EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
+}
+
+// The pictures of cards that are drawn for every frame lie in resident memory from the second frame on that has them: not one that comes for one frame, nor one without room.
+TEST(CoverageNode, ThePicturesOfDrawnCardsThatStandLieInResidentMemory) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  view3d::TestStore residents(*dev);
+  PicturesSeen seen;
+  const auto spot = scene::make_picture_content({square(200, {1, 0, 0, 1, 0, 0}, {1, .5f, .2f, 1}, 0)});
+  const auto cards = [&](std::vector<double> blurs) {
+    std::vector<DrawnCard> all;
+    std::vector<DrawnCards::Input> laid;
+    for (const double by : blurs) {
+      scene::Draw2 blurred = square(200, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 0);
+      scene::paint_with(blurred, scene::make_soft_picture(spot, {by, by}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
+      DrawnCard& c = all.emplace_back();
+      c.content = scene::make_picture_content({blurred}), c.to = {1, 0, 0, -1, 320, 200};
+      c.place = drawn_place({-100, -100, 100, 100}, c.to, 640, 400);
+      laid.push_back(DrawnCards::lay(c, coverage2d::testing::scene_images));
+      EXPECT_TRUE(laid.back().upload) << laid.back().upload.refusal;
+    }
+    return std::make_shared<DrawnCards>(std::move(all), std::move(laid));
+  };
+  // By card, how many of its pictures lie there, and whether the frame carries words of its own.
+  const auto after = [&](std::vector<double> blurs, uint64_t room) {
+    const auto frame = cards(std::move(blurs));
+    DrawnCards::keep_pictures({&frame, 1}, residents, seen, room);
+    std::vector<std::pair<size_t, bool>> out;
+    for (const auto& in : frame->laid()) {
+      const auto& of = in.upload.paints.sources;
+      EXPECT_FALSE(of.empty());
+      out.push_back({size_t(std::ranges::count_if(of, [](const auto& s) { return s.resident.has_value(); })), in.upload.paints.own_words != 0});
+    }
+    EXPECT_EQ(frame->residents() != nullptr, std::ranges::any_of(out, [](const auto& o) { return o.first > 0; }));
+    return out;
+  };
+  using Out = std::vector<std::pair<size_t, bool>>;
+  constexpr uint64_t kRoom = uint64_t(1) << 30;
+  EXPECT_EQ(after({9, 12}, kRoom), (Out{{0, true}, {0, true}}));
+  EXPECT_EQ(after({9, 15}, kRoom), (Out{{1, false}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, 100), (Out{{0, true}, {0, true}}));
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{1, false}, {1, false}}));
+  DrawnCards::keep_pictures({}, residents, seen, kRoom);  // a frame without any
+  EXPECT_EQ(after({9, 18}, kRoom), (Out{{0, true}, {0, true}}));
+  // What comes beside them has none of theirs written again.
+  const auto lie = [&](const std::vector<double>& blurs) {
+    std::set<ir::Hash> out;
+    for (int frames = 2; frames--;) {
+      const auto frame = cards(blurs);
+      DrawnCards::keep_pictures({&frame, 1}, residents, seen, kRoom);
+      for (uint32_t i = 0; frame->residents() && i < frame->residents()->size(); ++i) out.insert(frame->residents()->key(i).content);
+    }
+    return out;
+  };
+  const auto two = lie({9, 12}), three = lie({15, 9, 12});
+  EXPECT_EQ(two.size(), 2u);
+  EXPECT_EQ(three.size(), 3u);
+  EXPECT_TRUE(std::ranges::includes(three, two));
 }
 
 // What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.

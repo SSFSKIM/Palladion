@@ -1,18 +1,20 @@
 """A made asset as whoever approves it sees it: twelve pictures drawn by the engine, on one page.
 
-`python3 -m palladion.assets.sheet FILE --body person --out DIR` writes `DIR/sheet.storyboard.1.png`. FILE is a GLB, or the folder of an asset of
-several files. A thing and what has no bones are seen from all around and near; a person or a creature acts besides, which is where a body that was
+`python3 -m palladion.assets.sheet FILE --body person --out DIR` writes `DIR/sheet.storyboard.1.png`. FILE is a GLB, the folder of an asset of
+several files, or a figure's. A thing and what has no bones are seen from all around and near; a person or a creature acts besides, which is where a body that was
 made by a model fails: hands that close, knees that bend, lids that shut."""
 
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import tomllib
 from pathlib import Path
 
 import palladion as P
 from palladion.assets import Asset
+from palladion.figures import going
 
 D = P.DEGREES
 EVERY = 2  # seconds from picture to picture: a pose is there long before its own
@@ -34,13 +36,16 @@ class _Candidate(Asset):
 def scene_of(file: str | Path, body: str | None = None) -> P.Scene:
     """The scene whose pictures at 0, 2, 4 … seconds are the sheet."""
     at = Path(file)
-    main = next((p for kind in ("*.glb", "*.gltf") for p in sorted(at.glob(kind))), None) if at.is_dir() else at
+    figure = at.is_dir() and any(at.glob("*.rig.json"))
+    main = at if figure else next((p for kind in ("*.glb", "*.gltf") for p in sorted(at.glob(kind))), None) if at.is_dir() else at
     if main is None:
         raise SystemExit(f"{file}: no GLB in it")
-    beside = {str(p.relative_to(at)): p for p in at.rglob("*") if p.is_file()} if at.is_dir() else {}
+    beside = {str(p.relative_to(at)): p for p in at.rglob("*") if p.is_file()} if at.is_dir() and not figure else {}
     scene = P.Scene(fps=12, theme=P.Theme(pixel_width=1080, pixel_height=1080), background="#6d7075")
     scene.add(P.Mobject(_fill()))
-    if body is None:
+    if figure:
+        _figure(scene, P.Figure(str(at), alive=0, blinking=0), body or "creature")
+    elif body is None:
         _thing(scene, P.Model(_Candidate(main, beside)))
     else:
         from .figures import _made
@@ -77,7 +82,8 @@ def _thing(scene, it) -> None:
     middle = tuple((a + b) / 2 for a, b in zip(low, high))
     size = max(float(b - a) for a, b in zip(low, high))
     _lamps(scene, 1.6 * size, middle)
-    whole = dict(look_at=middle, distance=3.3 * size, fov=20 * D, elevation=12 * D)
+    across = max(size, .82 * math.dist(low, high))  # a crate reaches further at its corners than along any edge
+    whole = dict(look_at=middle, distance=3.3 * across, fov=20 * D, elevation=12 * D)
     near = whole | dict(distance=2.0 * size)
     shots = [whole | dict(azimuth=a * D) for a in AROUND] + [
         whole | dict(azimuth=-90 * D, elevation=80 * D), whole | dict(azimuth=-90 * D, elevation=-60 * D),
@@ -91,7 +97,10 @@ def _figure(scene, it, body: str) -> None:
     x, y, _ = middle = tuple(float(a + b) / 2 for a, b in zip(low, high))
     size, ground = max(float(b - a) for a, b in zip(low, high)), float(low[2])
     _lamps(scene, 1.4 * size, middle)
-    scene.add(P.Box(12 * size, 12 * size, .02 * size, color="#7a7d82", roughness=.9).move_to((x, y, ground - .01 * size)), it)
+    aloft = going.never_lands(it.plain)
+    if not aloft:  # the floor would cut off the downstroke
+        scene.add(P.Box(12 * size, 12 * size, .02 * size, color="#7a7d82", roughness=.9).move_to((x, y, ground - .01 * size)))
+    scene.add(it)
     whole = dict(look_at=middle, distance=3.3 * size, fov=20 * D, elevation=8 * D)
     face = dict(look_at=it["head"], fov=20 * D, elevation=3 * D, distance=(.9 if body == "person" else 1.5) * size)
     acts, shots = {}, []
@@ -133,10 +142,10 @@ def _figure(scene, it, body: str) -> None:
         cell(face, -90, {"head": {"turn": .5, "nod": .15}}, {"head": {"turn": 0, "nod": 0}})
         if winged := "wings open" in known.get("its own words", ()):  # shut and near, open, and at both ends of a stroke
             high, wide = float(high[2]) - ground, dict(look_at=(x, y, middle[2] + .15 * size), distance=3.6 * size, fov=20 * D)
-            cell(dict(look_at=(x, y, ground + .55 * high), fov=20 * D, distance=2.9 * high, elevation=10 * D), -20)
+            cell(dict(look_at=(x, y, ground + .55 * high), fov=20 * D, distance=2.9 * high, elevation=10 * D), -20, {"wings open": 0} if aloft else None)
             cell(wide | dict(elevation=40 * D), -70, {"wings open": 1})
             cell(wide | dict(elevation=3 * D), -130, {"flaps": .9, "in flight": 1})
-            cell(wide | dict(elevation=35 * D), 50, {"flaps": -.8, "wings bent": -.4}, {"wings open": 0, "flaps": 0, "wings bent": 0, "in flight": 0})
+            cell(wide | dict(elevation=35 * D), 50, {"flaps": -.8, "wings bent": -.4}, {"wings open": 1 if aloft else 0, "flaps": 0, "wings bent": 0, "in flight": 1 if aloft else 0})
         else:
             cell(whole, -40, {"head": {"turn": -.4, "nod": -.4}}, {"head": {"turn": 0, "nod": 0}})
         for word in () if winged else known.get("its own words", [])[:3]:
@@ -144,7 +153,7 @@ def _figure(scene, it, body: str) -> None:
     stands = EVERY * len(shots) - 1.1
     walks = "left foot" in known.get("hands and feet", ()) or any(limb.limb.stands for limb in it.plain.chains.values())
     scene.play(P.Wait(stands), P.Act(it, acts), *plays, *_shots(scene, shots))
-    if walks:  # two shots of where it is then: the camera stays where a part of a figure was, and doesn't follow it
+    if walks or aloft:  # two shots of where it is then: the camera stays where a part of a figure was, and doesn't follow it
         far, long, view = 2.1 * size, 3.9, scene.camera
         one, two = (whole | dict(look_at=(x, y - far * (EVERY * k + 1.1) / long, middle[2]), azimuth=a * D) for k, a in ((0, -30), (1, -150)))
         view.set(**one)
@@ -153,7 +162,7 @@ def _figure(scene, it, body: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python3 -m palladion.assets.sheet", description=__doc__.splitlines()[0])
-    p.add_argument("file", help="a GLB, or the folder of an asset of several files")
+    p.add_argument("file", help="a GLB, the folder of an asset of several files, or a figure's")
     p.add_argument("--body", help="how it acts: person, or a creature's body; a thing doesn't")
     p.add_argument("--out", required=True)
     told = p.parse_args(argv)

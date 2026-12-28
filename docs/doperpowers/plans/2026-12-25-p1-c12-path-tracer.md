@@ -159,6 +159,57 @@ L4 at 1.3 to 1.8 GHz and 56 to 70 W, L40S at 2.4 GHz and 212 W; the same bytes o
 
 **Seen in stills of scenes that weren't tuned on**: `plate`'s sand shows single grains, since a shader's pattern is asked at a sample's width and not at a pixel's; `music`'s strings throw their shadows on the felt and the hammers stand in the lacquer, and the teal and green that the ordinary light's stand-ins leave there are gone.
 
+**What an author says of a scene's light holds in all the light** (agreed with `C9`, the exact renderer and the lit page, 2026-12-28). `fill_light=k` multiplies once what a surface sends on to a matte place; lamps, glow, the sky seen straight and what a mirror shows are not scaled, and a package that says nothing has 1. A sky always has its shadows. Things with `casts_shadows=False`, things that keep their own colours, and cards keep neither a lamp's nor the sky's light off. `lights_others` counts on every surface. Things under a shutter leave the light of every moment they stand in (up to eight a frame), changing shapes included.
+
+**How true the stated error is** (2026-12-28, 960x540, pictures without screen effects, against 8,192 samples of the same place; an L4 beside others). "Off" is the line that one place in a thousand passes, and beside it the whole picture's:
+
+| | asked for | stated | off | whole | samples |
+|---|---|---|---|---|---|
+| container_port 700 | 3 codes | 2.7 | 3.5 | 2.3 | 369 |
+| drawn_and_strange 200 | 3 codes | 3.0 | 3.8 | 1.9 | 418 |
+| music 157 | 3 codes | 3.1 | 3.5 | 1.9 | 870 |
+| music 250 | 3 codes | 3.1 | 3.8 | 2.0 | 850 |
+| music 400 | 3 codes | 3.7 | 3.4 | 1.5 | 296 |
+| the same five | 64 samples | 5.9 to 13.5 | 6.3 to 13.7 | 2.2 to 5.7 | 80 to 96 |
+
+So a stated error is 10 to 25 % too low where few samples settle a picture, and never far off. *Tried and dropped:* telling the error from two rows of samples that know nothing of one another. It said the same (2.8 to 3.1), took 7 to 13 % more samples for it, and at equal samples was no nearer to the truth, since each row alone lies less evenly than both together.
+
+**Where the samples go** (share of all samples by what is still uncertain; the same films; `c12/where-samples-go`):
+
+| | music 157 / 250 / 400 | drawn_and_strange 20 / 200 | container_port 700 |
+|---|---|---|---|
+| what the first surface mirrors | 66 / 26 / 42 % | 5 / 5 % | 17 % |
+| lamps on the first surface | 16 / 68 / 40 % | 14 / 23 % | 2 % |
+| lamps' light sent on once to a matte place | 11 / 4 / 11 % | 7 / 10 % | 6 % |
+| sky and glow on a matte place | 1 / 0 / 3 % | 19 / 18 % | 45 % |
+| what comes to a matte place from further off | 4 / 1 / 1 % | 48 / 41 % | 28 % |
+| thrown on by a mirror | 4 / 1 / 3 % | 7 / 4 % | 2 % |
+
+Two things take most of it, and they are different ones: scenes of polished things pay for mirrored lamps and mirrored things, outdoor and matte scenes for light that is sent on. The first asks for lamps' mirrored light in closed form with few mirrored rays, the second for light that is worked out at a film's keys and read by its frames. Both are needed; neither alone shortens every film.
+
+**Quiet lamps and thin highlights** (2026-12-28, `c12/quiet-lamps`). *What a lamp brings* is weighed over sixteen ways to it, half to places on the lamp and half as the surface sends light, and one of them, each as likely as what it brings, is asked what is in it. Ways on look for no lamp any more. The picture is the same (8,192 samples each, five frames of three films: means within .005 codes, places within the two pictures' own chance), and at 3 codes music needs half the samples (850 → 513, 870 → 435, 296 → 185 a pixel), the rabbit and the port as many as before. *A highlight thinner than a quarter of a pixel* is held to white before it is averaged with the dark beside it, as the page has it (I4): a quarter's samples on such places are summed apart, told by the light that no chance is in, and the quarter is shown as the mean of the two parts' looks. Music's strings at 480x270 against the exact picture: 12.7 codes RMS before, 3.6 after. What is held is a glint of a *place*. A pane, which a sample meets or passes by chance, is at the same places as what is behind it: what is seen through something see-through is never held (C9 found the gearbox's pane without the lamp that it mirrors). And what reaches a place while the shutter is open is averaged as light first, so a highlight that passes over it is a streak: a sample that has met a glint looks at its place at another moment, and is one of a glint if there is one as well. The stated error goes by the same: the two parts' own chance, and that of how many samples fall on each. A thin bright line that is seen in a mirror, or through a pane, is still averaged first. The glow round a picture's highlights reads what is shown, so it gets less light from such a line than it did.
+
+**What is left, and what was tried for a tenth of the time** (2026-12-28 and 29). With lamps quiet the error still falls with the root of the samples. Of a sample's variance 36, 6 and 22 % in music's three frames, 19 % in the rabbit and none in the port lie in the place itself; the rest is chance of what follows. So no better way to draw samples alone reaches ten times, and neighbours were asked to share what arrives: the lamps' shadows, the light that comes to a matte surface and the light it mirrors, each as a ratio to what is known without chance of a surface, over a neighbourhood of up to 62 pixels that knows place, normal and roughness and stops where the ratio differs by more than chance. All of it offline, on sums told whole. The figures, how they were checked and what was dropped: [the ledger](../ledgers/2026-12-28-3d-path-sample-budget.md) (branch `scratch/light-fine` until it lands).
+
+| 1080p on an L4, 3 codes in the mean over places of 8 x 8 | paths today | shared | seconds today | shared |
+|---|---|---|---|---|
+| container_port 700 | 181 | 20 | 6.2 | .6 |
+| music 157 / 250 / 400 | 250 / 301 / 83 | 98 / 175 / 49 | 7.8 / 9.9 / 2.5 | 3.0 / 5.6 / 1.4 |
+| drawn_and_strange 200 | 174 | 145 | 8.6 | 7.1 |
+
+(A path a pixel costs 25 ms a frame in music, 29 in the port, 42 in the rabbit. The passes that share aren't in the times; some 50 ms, a guess.) Four frames in a row don't pump: the mean error of a place changes less from frame to frame than unshared at the same paths.
+
+*What decided against more:* cheap looks at the first surface would help the piano only if they were hundreds. With its base known exactly music 250 needs 48 paths, with 64 real looks 170: where in a pixel, and when in the shutter, a thin bright string is met is the chance, and 64 looks don't settle it. Sharing by the surface that is seen in a mirror brings nothing over sharing along the mirror. Two ways on from one look need 1.6 times the paths for a fifth less time a path. In fur even a fit of the exact light over 7 x 7 pixels, told the normal, the depth in the coat, the lamps' shadow and the hair's colour, is off by 3 codes.
+
+**Next, after the pause of 29 December, in this order:**
+1. `c12/more-moments`: what crosses the picture while the shutter is open is a streak and not eight copies. Right to look at (#1249, joined with quiet lamps). The frame it is for, 170 of the strange film, takes 59.9 s where it took 40.9 on the same L4: 1.24 times the samples, each 1.18 times as long. Find first what that .18 is; it isn't the processor's description of a sum.
+2. Sharing as an option by its own name for scenes that are mostly matte, never standing in for `--light all`: the unbiased picture beside it, its stated error by samples that the fit hasn't seen, places where that doesn't come down left unshared, judged first on sign_street with shadows and the desk's coloured shadows (C9's conditions). Weights compare small patches of a ratio less their chance; angle by roughness for what is mirrored, wide angles and a thick coat for matte light.
+3. *The light of a thin thing over its whole width in the pixel*, a primitive that the ordinary light reads as well: strings here, wires, spokes and bevels there. It is what looks don't settle, and the same cure is wanted where such a line is seen in a mirror or through a pane, or is about a pixel wide (music 250 at 480x270 is 13 codes too bright in blue on its strings, 1.6 at 1080p).
+4. *Light kept in a body's cells*, read by both too: fur, as the coat of strands (`c12/fine-things`) keeps its lamps' shade.
+5. Lamps in closed form as the base: with `c5/surface-layers` they agree with the weighed ones within .3 to 1.2 codes in the mean over places.
+6. Fewer, larger sums a frame: a sum costs the processor some 100 ms on an L40S.
+7. The lit front of a thing that passes fast is 2 codes dark (turning_metal 17).
+
 ## Step two: the study's form on the same kernels
 
 Four mirrored rays a pixel in one sharp view, lamps in closed form, matte light kept in cells and key views, a denoiser: a third of a second a frame at 1080p on an L4 for polished metal, by the study's own kernels.

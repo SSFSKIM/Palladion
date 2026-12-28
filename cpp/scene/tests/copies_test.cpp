@@ -2,6 +2,7 @@
 // frame's is another's, and that what stands still is shared.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -12,8 +13,11 @@
 #include "corpus.h"
 #include "hand_glyphs.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/watch.h"
 #include "palladion/scene/compose.h"
+#include "palladion/scene/shaders.h"
 #include "program.h"
+#include "reeds_build.h"
 #include "table_build.h"
 
 namespace palladion::scene::test {
@@ -93,6 +97,47 @@ TEST(SceneCopies, AFrameHoldsThePrototypesOnceAndWhatDecidesTheRows) {
   EXPECT_EQ(a.copied->own[1], eval::kNone);
   EXPECT_FALSE(b.copied->looks);
   EXPECT_TRUE(d->scene3->runs[0].run->copied);
+}
+
+// Copies that bend by their rows: which form each has, and what the bend reads of the rows at each step.
+TEST(SceneCopies, WhatBendsByItsRowSaysItsFormsAndTheRowsNumbers) {
+  std::vector<ir::Hash> keys;
+  for (const int k : {0, 1, 2, 3}) {
+    eval::test::Reeds s;
+    if (k == 1) s.of(s.table).columns[1]->data = std::make_unique<S::ResourceRef>(s.ref(eval::test::numbers({.5f, 2, .5f, 4, 2})));
+    if (k == 2) s.of(s.table).columns[1]->data = std::make_unique<S::ResourceRef>(s.ref(eval::test::numbers({.5f, 2, 2, 3, .5f})));
+    if (k == 3) s.formula(s.table, "sway", {s.b.time() + s.b.param(0)}), s.bend(s.b.column(s.reads(s.table, 1)) * s.b.column(s.reads(s.table, 2)));
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    EXPECT_EQ(o->row_asks().size(), 2u);
+    Worker w(o);
+    const auto d = described(w, 7, 4);
+    ASSERT_TRUE(d);
+    EXPECT_FALSE(validate_description(*d, 4).has_errors()) << messages(validate_description(*d, 4));
+    ASSERT_EQ(d->scene3->draw_count, 1u);
+    const Draw3& draw = d->scene3->draw(0);
+    ASSERT_EQ(draw.kind, Draw3::Kind::Shape);
+    ASSERT_TRUE(draw.copied && draw.shape->forms && draw.shape->told);
+    EXPECT_EQ(forms_of(*draw.shape), k == 3 ? 5u : 3u);
+    EXPECT_EQ(draw.shape->told->steps, k == 3 ? 4u : 1u);
+    EXPECT_EQ(shape_steps(*draw.shape), k == 3 ? 4u : 1u);
+    EXPECT_EQ(shape_changes(draw), k == 3);
+    EXPECT_EQ(draw.shape->told->ask, draw.shape->forms->values);
+    // The frames after it, which take from this one what stands still.
+    for (const std::int64_t frame : {8, 9}) {
+      const auto next = described(w, frame, 4);
+      ASSERT_TRUE(next);
+      const auto &now = *next->scene3->draw(0).shape->told, &then = *draw.shape->told;
+      EXPECT_EQ(now.hash == then.hash, k != 3) << frame;
+      EXPECT_EQ(next->digest == d->digest, k != 3) << frame;
+    }
+    EXPECT_EQ(draw.shape->bend.leaf_count, 0u);  // the time is in the rows' numbers, not in the bend
+    keys.push_back(d->digest);
+  }
+  for (std::size_t a = 0; a < keys.size(); ++a)
+    for (std::size_t b = 0; b < a; ++b) EXPECT_NE(keys[a], keys[b]) << a << " " << b;
 }
 
 // What a run of loose things gives: a node that is no copy goes by one row of the table, while nothing else about it changes.
@@ -202,6 +247,76 @@ TEST(SceneCopies, WhereATableStandsIsFollowedToWhatItPlaces) {
     EXPECT_EQ(o->runs(0, 30, {}).front().length, 6) << other;  // up to where the line begins
     expect_same("a table taken along its samples", *built);
   }
+}
+
+TEST(SceneCopies, AFieldAloneCanMoveTheCopiesAndItsMakerMustBeFiniteAtEveryStep) {
+  for (const bool invalid : {false, true}) {
+    eval::test::Rows s;
+    s.camera();
+    const auto f = s.made_grid();
+    const auto input = s.shader_value(s.grid_of(f).columns[0]->maker, "moment", {0});
+    s.pkg->composition->nodes[input]->properties.clear();
+    const auto t = s.b.time(), zero = s.b.constant(0);
+    // Only between frame starts. A bad value encoded as 0 would otherwise look like a held step.
+    const auto at = t * 60;
+    const auto moment = invalid ? select(lt(s.b.constant(.1), abs(at - floor(at + .5))), zero / zero, zero) : t;
+    s.base(input, P::ShaderElement, expr({moment.id, zero.id, zero.id, zero.id}));
+    const auto table = s.table(3);
+    s.formula(table, "place", {s.b.param(0), zero, s.b.field(nullptr, s.reads(f, 0), std::array{s.b.param(0), zero})}, Kind::Place);
+    S::CopiesT c;
+    c.table = table, c.place = 0;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto node = s.add(std::move(k), 0, "Copies");
+    s.mesh(node);
+    const auto built = eval::test::build(s, [](ir::PackageBuild& pb) {
+      eval::test::add_shaders(pb, {{"Maker", {eval::test::shader_field("moment", S::ShaderFieldType::Float)}}});
+    });
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    const auto& e = o->evaluator();
+    if (!invalid) {
+      EXPECT_NE(e.copied_rows(node, e.evaluate(0)), e.copied_rows(node, e.evaluate(e.grid().frame_start(1))));
+      EXPECT_GT(eval::watch_scene(*built->container).moved.at(1), 0);
+      continue;
+    }
+    ir::Diagnostics d;
+    Worker w(o);
+    EXPECT_TRUE(w.describe(3, {}, d)) << messages(d);
+    EXPECT_FALSE(w.describe(3, {3, 180}, d));
+    EXPECT_NE(messages(d).find("shader"), std::string::npos) << messages(d);
+  }
+}
+
+TEST(SceneCopies, AShaderWhoseNumbersComeFromAMadeFieldGetsATrialInItsRange) {
+  Field s;
+  const auto f = s.made_grid();
+  const auto zero = s.b.constant(0);
+  s.formula(s.rocks, "amount", {s.b.field(nullptr, s.reads(f, 0), std::array{s.b.param(0), zero})});
+  const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone");
+  s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = stone;
+  const auto v = s.shader_value(stone, "amount", {0});
+  s.pkg->composition->nodes[v]->properties.clear();
+  s.base(v, P::ShaderElement, expr({(s.b.column(s.reads(s.rocks, 3)) + 2).id, zero.id, zero.id, zero.id}));
+  const auto built = eval::test::build(s, [](ir::PackageBuild& pb) {
+    eval::test::add_shaders(pb, {{"Maker", {}}, {"Stone", {eval::test::shader_field("amount", S::ShaderFieldType::Float)}}});
+  });
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  ir::Diagnostics d;
+  const auto calls = shader_calls(o->evaluator(), d);
+  ASSERT_TRUE(calls) << messages(d);
+  std::size_t tried = 0;
+  for (const auto& [c, _] : *calls)
+    if (c->point == S::ShaderPoint::SurfaceMaterial) {
+      ++tried;
+      const float amount = std::bit_cast<float>(c->values.at(0));
+      EXPECT_GE(amount, 2.25f);
+      EXPECT_LE(amount, 2.75f);
+    }
+  EXPECT_GT(tried, 0u);
 }
 
 TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {

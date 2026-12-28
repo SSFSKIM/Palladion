@@ -69,11 +69,11 @@ def test_of_a_group_and_of_a_part_that_was_turned_in_it() -> None:
 
 def test_in_space() -> None:
     b = P.Box(1, 2, 3).rotate(1, axis=P.RIGHT).rotate(2, axis=P.UP).turn_to(0)
-    np.testing.assert_allclose((b.width, b.height, b.depth), (1, 2, 3), atol=1e-9)
+    np.testing.assert_allclose((b.width, b.depth, b.height), (1, 2, 3), atol=1e-9)
     b.turn_to(turn(x=P.UP, z=P.OUT))
-    np.testing.assert_allclose((b.width, b.height, b.depth), (2, 1, 3), atol=1e-9)
+    np.testing.assert_allclose((b.width, b.depth, b.height), (2, 1, 3), atol=1e-9)
     b.turn_to(np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]]))  # its y stands
-    np.testing.assert_allclose((b.width, b.height, b.depth), (1, 3, 2), atol=1e-9)
+    np.testing.assert_allclose((b.width, b.depth, b.height), (1, 3, 2), atol=1e-9)
 
 
 def test_a_line_put_on_two_points_is_turned_by_that() -> None:
@@ -263,10 +263,10 @@ def test_a_solid_and_a_drawing_turn_in_space_and_back() -> None:
     b, q = P.Box(1, 2, 3), P.Square().rotate(40 * D, axis=P.RIGHT)
     s.add(b, q)
     s.play(b.animate.turn_to(turn(x=P.UP, z=P.OUT)), q.animate.turn_to(turn(90 * D, P.RIGHT)))
-    np.testing.assert_allclose((b.width, b.height, b.depth), (2, 1, 3), atol=1e-9)
+    np.testing.assert_allclose((b.width, b.depth, b.height), (2, 1, 3), atol=1e-9)
     np.testing.assert_allclose((q.width, q.height, q.depth), (2, 0, 2), atol=1e-9)
     s.play(b.animate.turn_to(0), q.animate.turn_to(0))
-    np.testing.assert_allclose((b.width, b.height, b.depth), (1, 2, 3), atol=1e-9)
+    np.testing.assert_allclose((b.width, b.depth, b.height), (1, 2, 3), atol=1e-9)
     np.testing.assert_allclose((q.width, q.height, q.depth), (2, 2, 0), atol=1e-9)
     s.to_wire()
 
@@ -346,7 +346,7 @@ def test_always_in_space() -> None:
     s.add(b)
     b.always.turn_to(turn(v.value, P.RIGHT))
     s.play(v.animate.set_value(90 * D))
-    np.testing.assert_allclose((b.width, b.height, b.depth), (1, 3, 2), atol=1e-9)
+    np.testing.assert_allclose((b.width, b.depth, b.height), (1, 3, 2), atol=1e-9)
     s.to_wire()
 
 

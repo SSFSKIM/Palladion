@@ -14,13 +14,12 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/today.h"
 #include "palladion/ir/look.h"
-#include "palladion/render/exprnodes/form.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/materials/asked.h"
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
-#include "palladion/render/shapes/groups.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -61,18 +60,22 @@ struct Moment {
   float overhead[4], horizon[4], ground[4], mirrored[3][4];
   float near, far;
   U lamps, bit;  // the shutter's moment that a structure knows it by
+  U later;       // from the number of a mesh that is made for the frame to that of the same at this moment (id_step::Later)
+  float sends;
+  U none[2];
+  view3d::GlintLight::Picture picture;
 };
-static_assert(sizeof(Moment) == 176);
+static_assert(sizeof(Moment) == 272);
 struct Frame {
   U seed, lamps, lobes, takes, things, has, reach, casting, steps;
   float cell;
-  U none[2];
+  U still, says;
   float background[4];
   Moment moment[rays::kMoments];
 };
-static_assert(sizeof(Frame) == 64 + 8 * 176);
+static_assert(sizeof(Frame) == 64 + 8 * 272);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
-constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
+constexpr A kQuarters = 64, kLights = 96, kSquare = 8;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
 constexpr A kWork = 16 + 16 * kMostRounds + 4 * kBins;
 struct Push {
@@ -100,7 +103,8 @@ static_assert(sizeof(LearnPush) == shaders::push::traced_learn::g::size);
 struct ShowPush {
   A light, shown, squares, places, store, state, told, ow, s, edge;
   U width, height;
-  float background[4];
+  float background[3];
+  U look;
 };
 static_assert(sizeof(ShowPush) == shaders::push::traced_show::g::size && sizeof(ShowPush) <= gpu::kPushBytes);
 static_assert(sizeof(State) == 32);
@@ -137,6 +141,10 @@ const view3d::FrameData& view_of(const void* frame) {
   return *view;
 }
 std::vector<U> steps_of(const scene::FrameDescription& d) { return rays::moment_steps(U(scene::scene3_steps(d))); }
+// Those of them at which the kernel finds what is made for the frame: none where it has one shape for all.
+std::vector<U> shape_steps(const view3d::FrameData& view) {
+  return std::ranges::any_of(view.view3d.list->surfaces, [](const auto& s) { return s.steps() > 1; }) ? steps_of(*view.source) : std::vector<U>{};
+}
 
 // Which lamps light what and what is in their way, in light/reach.slang's form; none where every one has to do with all. What a lamp
 // stands in is not in its way.
@@ -177,8 +185,21 @@ std::vector<U> casting_of(const rays::Casters& c, U draws) {
 
 // Where what follows a Frame begins, in bytes.
 struct Places {
-  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`: 0 for none
+  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, casting = 0, says = 0, things = 0, bytes = 0;  // `takes`, `reach`, `casting`, `says`: 0 for none
 };
+// Whether a thing keeps light out, a lamp's and the sky's (rays::Casters).
+bool keeps_out(const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows; }
+// Whether light comes from behind such a one.
+bool past_things(const scene::Scene3& s) {
+  bool some = false;
+  if (!s.sky.dark()) s.each_draw([&](U, const scene::Draw3& d) { some = some || !keeps_out(d); });
+  return some;
+}
+bool says_some(const scene::Scene3& s) {
+  bool some = past_things(s);
+  s.each_draw([&](U, const scene::Draw3& d) { some = some || d.material.throws != 1; });
+  return some;
+}
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
   const auto& s = *view.source->scene3;
@@ -187,6 +208,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U)), p.casting = p.bytes, p.bytes = even(p.bytes + 2 * sizeof(U) * s.draw_count);
+  if (says_some(s)) p.says = p.bytes, p.bytes = even(p.bytes + sizeof(float) * s.draw_count);
   p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
@@ -264,17 +286,18 @@ Fragment plan(std::span<const NodeShape> nodes, const materials::Asked* asked) {
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
   const Node& n = *c.nodes[0];
-  return {{pixels * kQuarters, n.params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kSquare, places_of(c.width, c.height) * kPlace, told_bytes(n.params[kPart].u + 1), kLearned}};
+  return {{pixels * kLights, n.params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kSquare, places_of(c.width, c.height) * kPlace, told_bytes(n.params[kPart].u + 1), kLearned}};
 }
 Sizes sizes(const SizeContext& c, const materials::Asked* asked) {
   const Sizes view = id_step::sizes(c);
   Sizes s;
   s.error = view.error;
   if (!s.error.empty()) return s;
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(*c.nodes[0], view_of(c.frame)).bytes, sizeof(A) * std::max<std::size_t>(c.nodes[0]->inputs[Rows].size(), 1),
-             places_of(c.width, c.height) * (kInPieces + kMore) + kPieces * kMore, kPieces * 64 * (kSquare + (c.nodes[0]->params[kShown].u ? 2 : 1) * kQuarters), kWork};
+  const A later = id_step::later_bytes(view_of(c.frame), shape_steps(view_of(c.frame)).size());
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses] + later, view.slots[view3d::raster_step::kMeshes] + later, places(*c.nodes[0], view_of(c.frame)).bytes, sizeof(A) * std::max<std::size_t>(c.nodes[0]->inputs[Rows].size(), 1),
+             places_of(c.width, c.height) * (kInPieces + kMore) + kPieces * kMore, kPieces * 64 * (kSquare + kLights + (c.nodes[0]->params[kShown].u ? kQuarters : 0)), kWork};
   if (c.dispatch_limit && std::max<A>((std::max(c.width, c.height) + 7) / 8, (places_of(c.width, c.height) + 63) / 64) > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
-  else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
+  else if (c.slot_bytes_limit && A(c.width) * c.height * kLights > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
   else if (asked && c.nodes[0]->params[kRounds].u != rounds(c.width, c.height)) s.error = "all the light: the graph was made for a picture of another size";
   else if (asked && rounds(c.width, c.height) > kMostRounds) s.error = "all the light: a larger picture than the rounds cover in which shaders are asked";
   else if (asked) asked->sizes(c, room_of(c.width, c.height), s);
@@ -302,10 +325,12 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   const auto casting = view3d::casting_lamps(s);
   std::vector<std::byte> one(view3d::lit_step::bytes(view));
   std::vector<view3d::SurfaceCamera> cameras;
+  std::vector<view3d::GlintLight::Picture> pictures(steps.size());
   for (std::size_t k = 0; k < steps.size(); ++k) {
     view3d::lit_step::put(view, steps[k], std::min(steps[k], view.view3d.steps3d - 1), c.width, one.data());
     cameras.emplace_back();
     std::memcpy(&cameras.back(), one.data(), sizeof(view3d::SurfaceCamera));
+    if (s.picture && !view.view3d.glints.empty()) std::memcpy(&pictures[k], one.data() + view3d::lit_step::glints_at(view) + offsetof(view3d::GlintLight, picture), sizeof pictures[k]);
     for (U l = 0; l < f.lamps; ++l) {
       light::LampRecord lamp;
       std::memcpy(&lamp, one.data() + sizeof(view3d::SurfaceCamera) + l * sizeof lamp, sizeof lamp);
@@ -315,12 +340,16 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   }
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
   f.steps = U(steps.size());  // each has as many of the samples, however many of the moments show it
+  const id_step::Later later = id_step::later(view);
+  f.still = shape_steps(view).empty() ? ~0u : later.still;
   for (U k = 0; k < f.steps; ++k) {
     const U step = steps[k];
     Moment& moment = f.moment[k];
     U m = 0;
     while (rays::moment_step(m, all) != step) ++m;
-    moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
+    moment.camera = cameras[k], moment.picture = pictures[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
+    moment.later = later.first + k * later.each - later.still;
+    moment.sends = s.sends;
     const auto& sky = s.sky.at(step);
     const std::array<std::array<float, 3>, 3> matte{sky.overhead, sky.horizon, sky.ground};
     for (std::size_t i = 0; i < 3; ++i)
@@ -341,6 +370,13 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   if (const auto& opaque = regions::FrameContext::from(c.frame).producers.rays->scenes; at.casting && !n.inputs[Casters].empty()) {
     const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);
     std::memcpy(to + at.casting, casting.data(), casting.size() * sizeof(U)), f.casting = U(at.casting / 4);
+  }
+  if (at.says) {
+    f.says = U(at.says / 4);
+    s.each_draw([&](U i, const scene::Draw3& d) {
+      const float says = std::copysign(d.material.throws, keeps_out(d) ? 1.f : -1.f);
+      std::memcpy(to + at.says + sizeof says * std::size_t(i), &says, sizeof says);
+    });
   }
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.rays->scenes.at(0));
@@ -378,7 +414,7 @@ void record(RecordContext& c, const materials::Asked* asked) {
   if (pass == Clear) return void(c.list.fill(c.pass, 0, kWork, 0));
   const bool images = !view_of(c.frame).view3d.images.empty();
   const auto pipelines = asked ? c.pipelines : view3d::images_step::of_frame(c, images);
-  if (pass == WriteAddresses) return id_step::record_addresses(c, pipelines[0]);
+  if (pass == WriteAddresses) return id_step::record_addresses(c, pipelines[0], false, false, shape_steps(view_of(c.frame)));
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const auto own = [&](U slot) { return address_of(c, *e, SlotRef::own(slot)); };
@@ -446,7 +482,7 @@ void record_show(RecordContext& c) {
   const Node& n = *c.nodes[0];
   const auto in = [&](U part) { return address_of(c, *e, SlotRef::input(0, 0, part)); };
   const auto out = [&](U part, bool handle = true) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part), handle); };
-  ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}};
+  ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}, n.params[3].u};
   std::memcpy(p.background, n.params[0].f.data(), 3 * sizeof(float));
   if (c.template_index == 1) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   else e->dispatch(c.pipelines[1], &p, sizeof p, U((told_bytes(n.params[2].u) / 4 + 63) / 64));
@@ -457,7 +493,7 @@ void record_show(RecordContext& c) {
 
 U rounds(U width, U height) { return U((most_groups(width, height) + kRoundOf - 1) / kRoundOf); }
 U at_once(U width, U height, A limit) {
-  const A sum = A(width) * height * (2 * kQuarters + kSquare) + places_of(width, height) * kPlace + kLearned;
+  const A sum = A(width) * height * (kLights + kQuarters + kSquare) + places_of(width, height) * kPlace + kLearned;
   return U(std::clamp<A>(limit / 4 * 3 / sum, 1, 3) - 1);  // the rest is for the scene's structures; two keep the card busy: a part is long
 }
 A told_bytes(U sums) { return sizeof(State) + sizeof(State::After) * A(sums); }
@@ -487,16 +523,16 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!s.densities.empty(), "light or mist in the air");
   has(!s.lines.empty(), "lines or points in space");
   has(!d.world.empty(), "layers in the world");
-  has(s.picture.has_value(), "a sky that is a picture");
+  has(s.picture && s.picture->seen, "a sky that is a picture and is seen");
   has(scene::shows_views(s), "a view that a surface shows");  // its picture is made in the frame, and the sums read the package's alone
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   if (const char* why = materials::Asked::refusal(s)) what.push_back(why);
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
-  has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
+  has(some([](const scene::Draw3& w) { return !w.marks.empty(); }), "something painted onto a surface (Mark)");
+  has(some([](const scene::Draw3& w) { return w.clear.has_value(); }), "a clear solid");
   has(some([](const scene::Draw3& w) { return w.copied && w.copied->own[4] != eval::kNone; }), "copies that have an opacity of their own");
   has(some([](const scene::Draw3& w) { return w.vertex_colors && w.translucent; }), "a see-through surface with a colour at each corner");  // whose opacity no ray asks
-  has(some([](const scene::Draw3& w) { return w.material.throws != 1; }), "a glow that lights other things more or less than it shines");
   has(scene::cutters_slide(d), "a cut that moves through a thing while the shutter is open");  // rays know of one place of it
   has(d.overlay.size() > 1 && steps_of(d).size() > 1, "drawings that move over 3D that moves, while the shutter is open");  // one view stands under all of the overlay's steps
   if (what.empty()) return "";
@@ -510,7 +546,7 @@ Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, std::
   const U steps = U(scene::scene3_steps(*d));
   rays::Casters::Choice choice;
   choice.bytes = std::move(mesh_bytes);
-  if (shadows::casts(*d)) out.casters = rays::Scenes::of(d, steps, choice);
+  if (shadows::casts(*d) || past_things(*d->scene3)) out.casters = rays::Scenes::of(d, steps, choice);
   choice.seen = true;
   out.seen = rays::Casters::of(d, steps, rays::kMoments, choice);
   return out;
@@ -528,7 +564,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const U steps = U(scene::scene3_steps(d));
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
-  const std::vector<Input> rows = rays::met::add_looks(b, *d.scene3);
+  const std::vector<Input> rows = rays::met::add_looks(b, d);
   schema::Look look = schema::Look::Film;
   for (const ir::Look& l : ir::kLooks)
     if (l.view_transform == ir::shown_by(view_transform, d.view->look)) look = l.id;
@@ -541,7 +577,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
     if (asks) params.push_back(Value::u32(rounds(size[0], size[1]))), inputs.push_back(textures);
     before = {Input::of(b.add(asks ? kLightSumMaterials : kLightSum, std::move(params), std::move(inputs)))};
   }
-  return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown), Value::u32(sums)}, {before});
+  return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown), Value::u32(sums), Value::u32(U(look))}, {before});
 }
 
 void register_traced(Registry& r) {
@@ -555,7 +591,7 @@ void register_traced(Registry& r) {
     return p;
   };
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
-  Form form{kSumForm, {bytes("light", kQuarters), bytes("shown", kQuarters), bytes("squares", kSquare), bytes("places", 4), bytes("state", 4), bytes("learned", 4)}, ""};
+  Form form{kSumForm, {bytes("light", kLights), bytes("shown", kQuarters), bytes("squares", kSquare), bytes("places", 4), bytes("state", 4), bytes("learned", 4)}, ""};
   form.for_later = true;
   require(r.add_form(std::move(form), &error));
   Raster raster;
@@ -585,7 +621,7 @@ void register_traced(Registry& r) {
   of.name = "sum";
   of.list = true;
   show.inputs = {of};
-  show.params = {param("background", ParamType::F32, 3), param("shown", ParamType::Bool), param("sums", ParamType::U32)};
+  show.params = {param("background", ParamType::F32, 3), param("shown", ParamType::Bool), param("sums", ParamType::U32), param("look", ParamType::U32)};
   show.output = view->output;
   require(r.add_kind(std::move(show), &error));
 
@@ -596,7 +632,7 @@ void register_traced(Registry& r) {
     i.kind = kLightSum, i.id = "traced.paths";
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm}, {kSumForm}}};
+    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm, shapes::kTableForm}, {kSumForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::traced(), shaders::traced_glass(), shaders::traced_sums(), shaders::traced_learn()};
     x.pipelines = {addresses};

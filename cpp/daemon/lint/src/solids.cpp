@@ -42,15 +42,19 @@ Shape::Shape(std::span<const double> points, std::span<const std::uint32_t> corn
   for (std::size_t i = 0; i < std::min<std::size_t>(n, 512); ++i) few_.push_back(point(std::uint32_t(i * n / std::min<std::size_t>(n, 512))));
 }
 
-Shape::Shape(std::uint32_t across, std::uint32_t along, std::function<V3(std::uint32_t, std::uint32_t)> point)
-    : across_(across), along_(along), make_(std::move(point)), serial_(next_serial()) {
+Shape::Shape(std::uint32_t across, std::uint32_t along, Points points)
+    : across_(across), along_(along), make_(std::move(points)), serial_(next_serial()) {
   constexpr std::uint32_t kFew = 24;
   const std::uint32_t nu = std::min(across, kFew), nv = std::min(along, kFew);
+  std::vector<Place> places;
   for (std::uint32_t a = 0; a < nu; ++a)
-    for (std::uint32_t b = 0; b < nv; ++b) {
-      few_.push_back(make_(nu < 2 ? 0 : a * (across - 1) / (nu - 1), nv < 2 ? 0 : b * (along - 1) / (nv - 1)));
-      if (const V3 p = few_.back(); std::isfinite(p.x + p.y + p.z)) box_.add(p);
-    }
+    for (std::uint32_t b = 0; b < nv; ++b) places.push_back({nu < 2 ? 0 : a * (across - 1) / (nu - 1), nv < 2 ? 0 : b * (along - 1) / (nv - 1)});
+  std::vector<double> at(3 * places.size());
+  make_(places, at);
+  for (std::size_t i = 0; i < places.size(); ++i) {
+    few_.push_back({at[3 * i], at[3 * i + 1], at[3 * i + 2]});
+    if (const V3 p = few_.back(); std::isfinite(p.x + p.y + p.z)) box_.add(p);
+  }
   if (box_.empty() || (nu == across && nv == along)) return;
   const double more = .03 * box_.across();
   box_.lo = box_.lo - V3{more, more, more}, box_.hi = box_.hi + V3{more, more, more};
@@ -59,14 +63,16 @@ Shape::Shape(std::uint32_t across, std::uint32_t along, std::function<V3(std::ui
 void Shape::whole() const {
   if (!make_) return;
   std::call_once(made_, [&] {
-    own_points_.reserve(3 * std::size_t(across_) * along_), own_corners_.reserve(6 * std::size_t(across_) * along_);
+    own_points_.resize(3 * std::size_t(across_) * along_), own_corners_.reserve(6 * std::size_t(across_) * along_);
+    std::vector<Place> places;
+    places.reserve(std::size_t(across_) * along_);
     for (std::uint32_t a = 0; a < across_; ++a)
       for (std::uint32_t b = 0; b < along_; ++b) {
-        const V3 p = make_(a, b);
-        own_points_.insert(own_points_.end(), {p.x, p.y, p.z});
+        places.push_back({a, b});
         const std::uint32_t k = a * along_ + b;
         if (a + 1 < across_ && b + 1 < along_) own_corners_.insert(own_corners_.end(), {k, k + along_, k + along_ + 1, k, k + along_ + 1, k + 1});
       }
+    make_(places, own_points_);
     points_ = own_points_, corners_ = own_corners_;
   });
 }
@@ -78,8 +84,15 @@ const Shape::Tree& Shape::tree() const {
     std::vector<Box3> boxes(n);
     std::vector<V3> middles(n);
     tree_.order.reserve(n);
+    const auto bare = [](const std::array<V3, 3>& t) {  // no more than what rounding leaves
+      const V3 x = t[1] - t[0], y = t[2] - t[0];
+      const double most = std::max(length(x), length(y));
+      return most <= 1e-14 * length(t[0]) || length(cross(x, y)) <= 1e-14 * most * most;
+    };
     for (std::uint32_t i = 0; i < n; ++i) {
-      for (const V3 p : triangle(i)) boxes[i].add(p);
+      const auto t = triangle(i);
+      if (bare(t)) continue;
+      for (const V3 p : t) boxes[i].add(p);
       const V3 m = (boxes[i].lo + boxes[i].hi) * .5;
       if (!std::isfinite(m.x + m.y + m.z)) continue;
       middles[i] = m;
@@ -97,7 +110,7 @@ const Shape::Tree& Shape::tree() const {
       tree_.nodes[at].box = box;
       const V3 e = spread.hi - spread.lo;
       const auto of = [axis = e.x > e.y ? (e.x > e.z ? 0 : 2) : (e.y > e.z ? 1 : 2)](V3 v) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
-      if (to - from <= 4 || !(of(e) > 0)) {
+      if (to - from <= 4) {
         tree_.nodes[at].first = from, tree_.nodes[at].count = to - from;
         return at;
       }
@@ -183,10 +196,11 @@ Solids::Solids(const ir::Container& package, const eval::SceneEvaluator& evaluat
     if (n.kind_type() == S::NodeKind::Camera && camera_ < 0) camera_ = std::int32_t(i);
     const auto* surface = n.kind_as_Surface();
     if (!surface || n.part() != S::Part::Content) continue;
+    if (copies_[i] >= 0 && evaluator.places_on_card(std::uint32_t(copies_[i]))) continue;  // no known solids for this sweep
     surfaces_.push_back(i);
     if (const auto* p = surface->source_as_ParametricSurface()) {
       const std::array<std::uint32_t, 3> out{p->x(), p->y(), p->z()};
-      if (auto made = eval::Program::compile(graph, out, 2, error)) formula_[i] = std::make_shared<const eval::Program>(std::move(*made));
+      if (auto made = eval::Program::compile(graph, out, 2, error)) formula_[i] = std::make_shared<const eval::RowFormula>(std::make_shared<const eval::Program>(std::move(*made)));
     }
   }
   if (copied) tables_ = eval::RowTables::open(*package.package(), graph, resources, error);
@@ -221,12 +235,14 @@ std::shared_ptr<const Shape> Solids::shape(std::uint32_t node, const eval::Evalu
     const auto& s = *composition_->nodes()->Get(node)->kind_as_Surface()->source_as_ParametricSurface();
     const std::uint32_t nu = s.u_samples(), nv = s.v_samples();
     const std::span<const double> its = evaluator_->reads_at(node, scene);
-    auto made = std::make_shared<const Shape>(nu, nv, [&s, nu, nv, program = formula_[node], reads = std::vector<double>(its.begin(), its.end()),
-                                                       seconds = eval::FrameGrid::seconds(evaluator_->time_of(node, scene))](std::uint32_t a, std::uint32_t b) {
-      const std::array<double, 2> uv{s.u_min() + (s.u_max() - s.u_min()) * a / std::max(1u, nu - 1), s.v_min() + (s.v_max() - s.v_min()) * b / std::max(1u, nv - 1)};
-      std::array<double, 3> out;
-      program->evaluate(eval::Point{seconds, uv, reads}, std::span<double>(out));
-      return V3{out[0], out[1], out[2]};
+    auto made = std::make_shared<const Shape>(nu, nv, [&s, nu, nv, formula = formula_[node], reads = std::vector<double>(its.begin(), its.end()),
+                                                       seconds = eval::FrameGrid::seconds(evaluator_->time_of(node, scene))](std::span<const Shape::Place> places, std::span<double> out) {
+      std::vector<double> uv(2 * places.size());
+      for (std::size_t i = 0; i < places.size(); ++i) {
+        uv[i] = s.u_min() + (s.u_max() - s.u_min()) * places[i].a / std::max(1u, nu - 1);
+        uv[places.size() + i] = s.v_min() + (s.v_max() - s.v_min()) * places[i].b / std::max(1u, nv - 1);
+      }
+      formula->run({uv.data(), nullptr, 2}, places.size(), seconds, reads, out);
     });
     const std::lock_guard lock(kept_->lock);
     // What one of them takes once its triangles are worked out, about; more than half a gigabyte is not kept.

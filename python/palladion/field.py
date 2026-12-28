@@ -509,8 +509,8 @@ class Field(AlongSamples):
     several columns `unit=dict(heat="K")`: the storyboard lists them, and nothing drawn depends on them.
 
     **As land in 3D** the formula of a surface reads it at each of its points, `P.ParametricSurface(lambda u, v: (u, v,
-    .01 * relief(u, v)), u_range=(-180, 180), v_range=(-90, 90))`. Where its colours go by the numbers, or things are to stand
-    on it, its heights go into a mesh; the rows that place copies can't read a field yet:
+    .01 * relief(u, v)), u_range=(-180, 180), v_range=(-90, 90))`. To stand copies on it, give their rows the same heights,
+    `P.Rows(x=xs, y=ys, place=lambda r: (r.x, r.y, .01 * relief(r.x, r.y)))`. To colour a mesh by its heights:
 
         x, y = np.meshgrid(np.linspace(-180, 180, 361), np.linspace(-90, 90, 181))
         at = np.arange(x.size).reshape(x.shape)

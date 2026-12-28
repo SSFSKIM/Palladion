@@ -52,6 +52,23 @@ def test_what_is_loose_goes_by_the_rows_of_a_table_from_where_it_was_put():
     assert body.Friction() == .5 and p.nodes[body.Node()].TypeName() == b"Box"
 
 
+def test_where_it_fell_no_line_of_the_script_knows():
+    scene, loose, ball, block = dropped(held=lambda ball, block: block)
+    assert ball.get_center()[2] == pytest.approx(1)
+    scene.play(block.animate.shift((0, 1, 0)), run_time=.5)
+    for read in (ball.get_center, loose.get_top, lambda: ball.copy().next_to(ball)):
+        with pytest.raises(DiagnosticError, match="is loose"):
+            read()
+    assert ball.get_color() is not None and block.get_center()[1] == pytest.approx(1)
+    loose.release(block)
+    scene.play(P.Wait(.5))
+    with pytest.raises(DiagnosticError, match="is loose"):
+        block.get_center()
+    follows = P.Sphere(radius=.02)
+    scene.add(follows)
+    scene.play(ball.animate.set_color("#ff0000"), follows.animate.next_to(ball, P.UP), run_time=.5)
+
+
 def test_what_is_held_is_moved_by_hand_until_it_is_let_go():
     scene, loose, ball, _ = dropped(held=lambda ball, block: ball)
     scene.play(ball.animate.shift((1, 0, 0)), run_time=1)
@@ -318,7 +335,7 @@ def test_one_run_has_one_cloth_yet():
     box = P.Box(.1, .1, .1)
     scene.add(P.Loose(box), *[P.Cloth(width=1, depth=1, spacing=.1, touches=box).shift((0, 0, 1 + k)) for k in range(2)])
     scene.play(P.Wait(1))
-    with pytest.raises(NotImplementedError, match="one cloth yet"):
+    with pytest.raises(NotImplementedError, match="one cloth or one liquid yet"):
         Package(scene)
     scene, boxes = P.Scene(fps=24), [P.Box(.1, .1, .1).shift((k, 0, 0)) for k in range(2)]
     scene.add(*[P.Loose(b) for b in boxes], P.Cloth(width=1, depth=1, spacing=.1, touches=boxes).shift((0, 0, 1)))

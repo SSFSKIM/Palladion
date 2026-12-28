@@ -65,6 +65,21 @@ def test_outlines_of_other_curves_are_matched_along_their_length() -> None:
         assert np.allclose(ends[1:, 0], ends[:-1, 3], atol=1e-9)  # it is one line still
 
 
+def test_a_path_that_is_another_s_turned_turns_there() -> None:
+    """A thumb beside the hand and across it: on its way it is as long and as wide as in both, where points that went straight would make a square of it."""
+    thumb = lambda turn, at, **kw: P.RoundedRectangle(width=.08, height=.3, corner_radius=.03, fill_opacity=1, stroke_width=0, **kw).rotate(turn).move_to((*at, 0))  # noqa: E731
+    d = Drawings({"open": P.VGroup(thumb(-.4, (.2, 0), key="thumb"), oval(.3, .5)), "shut": P.VGroup(thumb(1.3, (0, -.1)), oval(.3, .4)), "up": P.VGroup(thumb(0, (.25, .1)), oval(.3, .5))})
+    P.Scene(fps=FPS).add(d)
+    size = lambda p: np.linalg.eigvalsh(np.cov((p[:, :2] - p[:, :2].mean(0)).T)) ** .5  # noqa: E731
+    first = size(d[0][0]._bent.posed(d[0][0]))
+    for much in (0, .3, .5, .8, 1):
+        d.set(shut=much)
+        p = d[0][0]._bent.posed(d[0][0])
+        assert np.allclose(size(p), first, atol=1e-6) and np.allclose(p[:, :2].mean(0), (.2 * (1 - much), -.1 * much), atol=.002)
+    d.set(drawing="up")
+    assert d[0][0].get_height() == pytest.approx(.3, abs=1e-6)  # less far round its points go straight
+
+
 def test_drawings_that_do_not_pair_change_places(pld_ir, tmp_path) -> None:  # noqa: F811
     open_hand = P.VGroup(P.Square(1, key="palm"), P.Circle(radius=.2, key="thumb"))
     d = Drawings({"open": open_hand, "fist": P.Square(.8, key="fist"), "point": P.Triangle(key="point")})
@@ -319,10 +334,11 @@ def test_lines_that_swell_keep_their_widths_however_often_they_are_bent(pld_ir, 
         assert keys(s, tmp_path, pld_ir)
         for n in "ab":
             node = d[n].node
-            u = np.concatenate([[0], *((k + np.arange(1, 4) / 3) / node.pieces[0] for k in range(node.pieces[0]))])
-            ends = np.arange(0, len(u), 3)
-            assert len(node.widths) == len(u) == len(node.terms[0][0])
-            assert np.allclose(node.widths[ends], .2 + 2.4 * u[ends] * (1 - u[ends]), atol=1e-6)
+            ends, u = np.arange(0, 3 * node.pieces[0] + 1, 3), np.linspace(0, 1, 20001)
+            assert len(node.widths) == ends[-1] + 1 == len(node.terms[0][0])
+            down = 1.8 * u * (1 - u) ** 2 + 4.8 * u * u * (1 - u) + 2.2 * u ** 3  # how far down the line it is drawn as; it isn't cut evenly
+            u = np.interp(2 - node.terms[0][0][ends, 1], down, u)
+            assert np.allclose(node.widths[ends], .2 + 2.4 * u * (1 - u), atol=1e-5)
 
     s.add(d)
     swells()

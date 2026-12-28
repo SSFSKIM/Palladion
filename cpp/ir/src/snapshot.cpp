@@ -408,8 +408,9 @@ struct Checker {
     } else {
       if (ball && !zero_bits(l.angular_size())) fail(at(".angular_size"), other);
       if (!(l.angular_size() >= 0) || !std::isfinite(l.angular_size())) fail(at(".angular_size"), "not finite and at least 0");
-      if (!zero_bits(l.width())) fail(at(".width"), other);
-      if (!zero_bits(l.height())) fail(at(".height"), other);
+      const bool window = !ball && l.width() >= float(kLeastWindow) && l.width() <= float(kMostWindow) && l.height() >= float(kLeastWindow) && l.height() <= float(kMostWindow);
+      if (!window && !zero_bits(l.width())) fail(at(".width"), other);
+      if (!window && !zero_bits(l.height())) fail(at(".height"), other);
       if (l.two_sided()) fail(at(".two_sided"), other);
     }
     Within<LampValue> w;
@@ -497,7 +498,7 @@ struct Checker {
         for (const S::Vec3f* p : *s->places())
           if (!std::isfinite(p->x()) || !std::isfinite(p->y()) || !std::isfinite(p->z())) return fail(sent(".places"), "a place that is not finite");
         Within<SentValue> w;
-        w.values.assign(all / each, {});
+        w.values.assign(all / each, SentValue{std::vector<SentValue::Place>(places)});
         for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / (3 * SentValue::kNumbers)][i / SentValue::kNumbers % 3][i % SentValue::kNumbers] = s->values()->Get(flatbuffers::uoffset_t(i));
         within(sent, w, s->steps());
       }
@@ -611,7 +612,7 @@ struct Checker {
     };
     held(".bloom", f.bloom(), 0, 1), held(".bloom_from", f.bloom_from(), 0), held(".halation", f.halation(), 0), held(".glare", f.glare(), 0), held(".vignette", f.vignette(), 0);
     held(".contrast", f.contrast(), 0), held(".contrast_around", f.contrast_around(), std::numeric_limits<float>::min());
-    held(".saturation", f.saturation(), 0), held(".grain", f.grain(), 0), held(".exposure", f.exposure(), std::numeric_limits<float>::min());
+    held(".saturation", f.saturation(), 0), held(".contrast_color", f.contrast_color(), 0, 1), held(".grain", f.grain(), 0), held(".exposure", f.exposure(), std::numeric_limits<float>::min());
     bool tints = false;
     const auto tint = [&](const char* name, const S::Vec3f* v) {
       if (!present(at(name), v)) return;
@@ -622,6 +623,7 @@ struct Checker {
     const bool spreads = f.bloom() > 0 || f.halation() > 0, grain = f.grain() > 0;
     if (!spreads && f.bloom_from() != base.bloom_from) fail(at(".bloom_from"), "stated where nothing glows");
     if (f.contrast() == 1 && f.contrast_around() != base.contrast_around) fail(at(".contrast_around"), "stated without a contrast");
+    if (!(f.contrast() > 1 || f.saturation() > 1) && f.contrast_color() != base.contrast_color) fail(at(".contrast_color"), "stated where no contrast and no saturation is above 1");
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
     if (f.overlay_above() && !f.above_white()) fail(at(".overlay_above"), "stated where the picture may not pass white");
     const S::OverlayStep* s = f.fixed();
