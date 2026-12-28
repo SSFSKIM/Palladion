@@ -118,6 +118,7 @@ struct Lowered {
   std::uint32_t params = 1;                // 1 (curve), 2 (surface) or 3 (of a place); of rows none
   std::uint32_t tangents() const { return params < kMaxTangents ? params : kMaxTangents; }
   bool rows = false;                       // of the rows of a table (rows.h)
+  std::uint32_t formed = 0;                // of a place, in as many forms as rows of a table say: how many values of a row it reads (abi.h)
   std::uint32_t arguments = 0;             // of a formula of a place, how many numbers it is a formula of; else 0
   std::vector<Scope> scopes;               // scopes[0] is the top level
   /// Per graph node: Time and Read nodes, their leaf slot (their order
@@ -148,6 +149,7 @@ struct Lowered {
 /// domain parameters (1 to 3). Fails, naming the node, on an invalid graph, an output
 /// that is not F64 or depends on a loop variable outside its loop, a Param at or
 /// above `params`, or a Sampled node whose table is not bound or has more than 2^24 samples.
+/// A graph of three may have Column leaves without a row (Lowered::formed); a tape of such a one is refused.
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error);
 

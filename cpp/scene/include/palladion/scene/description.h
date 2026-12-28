@@ -48,7 +48,7 @@
 #include "palladion/ir/schema.h"
 #include "palladion/scene/frame_block.h"
 
-namespace palladion::eval { struct RowWork; }
+namespace palladion::eval { struct RowWork; struct RowForms; }
 
 namespace palladion::scene {
 
@@ -447,6 +447,15 @@ inline const ShaderUse* shader_of(const Draw2& d) { return d.shader ? d.shader.g
 /// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
 inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
+/// The triangles of a formula surface by the picture (render/patches): patches of 16 x 16 cells, and the table by which their
+/// points slide, in the words that shaders/exprnodes/patches.slang reads.
+struct Patches {
+  std::uint32_t count = 0;
+  std::uint32_t edges = 0;  // sides of patches that lie at the end of a range that closes on itself
+  std::vector<std::uint32_t> words;
+  Hash hash;
+};
+
 /// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
 struct FieldSample {
   Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
@@ -498,6 +507,12 @@ struct Kernel {
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
+  /// It asked for triangles by the picture, with so many of the coarsest patches along u and v; else noughts. `patches` are they,
+  /// once a camera and a picture's size have been said (render/patches), and the samples are theirs, 17 and 17 for each patch.
+  /// Until then, and for who doesn't draw such, the samples are an even grid's.
+  std::array<std::uint32_t, 2> bases{};
+  bool wide_cells = false;  // and its smallest cells may be twice as wide as a best picture's
+  std::shared_ptr<const Patches> patches;
   /// The ways that it is folded across, a bit each for u and v (eval::fold_axes): beside a fold its corners have a normal for
   /// each side (render/expr/abi.h). It follows from `kernel` and `outputs`, so no hash holds it, and no FrameSnapshot has it.
   std::uint32_t folds = 0;
@@ -537,6 +552,11 @@ struct Shape {
   /// Where its points go from there (package.fbs Surface.bend): a kernel of the place, whose leaves have steps of their own. No
   /// outputs: they stay.
   Kernel bend;
+  /// Of what is copied and bends by its copy's row: which form each row has, and at each step what is read of the rows for the forms of all
+  /// that is copied with it, the k-th Column of this bend's kernel being `uses[k]` of what `told` keeps. None: all copies have one form.
+  std::shared_ptr<const eval::RowForms> forms;
+  std::shared_ptr<const eval::RowWork> told;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> uses;  // the value, and which of its numbers
   /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
   /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
   /// rest, in place of `rest`.
@@ -548,9 +568,13 @@ struct Shape {
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };
 
+/// How many forms it has, each its own `vertices`.
+std::uint32_t forms_of(const Shape& s);
+/// At how many steps what the rows say for them is told, 1 where nothing is.
+std::uint32_t told_steps(const Shape& s);
 inline bool bent(const Shape& s) { return !s.bend.outputs.empty(); }
 /// At how many of the frame's steps its points are told: 1 where they are the same at them all.
-inline std::uint32_t shape_steps(const Shape& s) { return std::max(std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u); }
+std::uint32_t shape_steps(const Shape& s);
 
 struct Material {
   Vec4 base_color{};
@@ -623,6 +647,17 @@ struct SurfaceLines {
   Vec2 part{0, 1};             // the surface's shares of the u range that the lines are counted over
 };
 
+/// The inside of a clear solid (package.fbs ClearBody): light goes through its faces, bent, and takes on its colour by the way that it
+/// goes inside. The draw is then `translucent` and `glass`, whatever its opacity, which is base_color[3] and fades the whole
+/// thing; base_color's rgb is what white light has become after `depth`, and `roughness` that of its faces. It has no metal, no
+/// emission, no image and no shader.
+struct Clear {
+  float ior = 1.5f;   // from 1, air's (a bubble in another), to 4
+  float depth = 0;    // in units of the scene, over 0; 0: the body's own mean thickness, four times its volume over its area
+  bool thin = false;  // one sheet stands for a wall with two faces: it mirrors twice, bends nothing and holds no colour
+  bool operator==(const Clear&) const = default;
+};
+
 /// Where an object stands in the world at one shutter step: its matrix without the translation (those
 /// three are zero), and the translation in binary64. No camera is in it, so what stands still has the
 /// same one in every frame.
@@ -673,6 +708,8 @@ struct Copied {
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
+  std::uint32_t triangles = 0;  // of a mesh that keeps its points: how many it has. In no hash, which has the mesh's name
+  bool thins = false;  // far copies may be fewer and larger (package.fbs Copies)
 };
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
@@ -759,6 +796,7 @@ struct Draw3 {
   Hash skin{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
+  std::optional<Clear> clear;  // no FrameSnapshot holds one
   std::uint32_t entity = 0;
 };
 /// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
@@ -768,8 +806,17 @@ struct Draw3 {
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
+/// Whether light goes through a surface by what this image on it says.
+inline bool lets_light(const Draw3& d, const SurfaceMap& m) {
+  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha && d.translucent);
+}
 /// Whether what is painted there stops light that the pane lets by: paint, not what is sheer or multiplies.
 inline bool stops_light(const Draw3& d, const DrawMark& m) { return d.glass && !m.mark->sheer && !m.mark->multiplies && m.mark->opacity > 0; }
+/// Whether light that goes through it is bent; else a clear one is a film.
+inline bool bends(const Draw3& d) { return d.clear && !d.clear->thin; }
+/// The share that one face of a clear solid takes from light that comes from all sides: what it sends back, and half of what the body
+/// keeps, which has two; of a thin sheet, what the whole of it takes. For those who ask no ray through it.
+float clear_takes(const Draw3&);
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return !d.cut_by.empty() || std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });
@@ -799,7 +846,8 @@ struct Run3 {
   BlockArray<Draw3> draws;
   LeafStretch leaves;  // the draws' hashes
   std::uint32_t opaque = 0;  // the others are translucent
-  std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
+  std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still,
+  std::uint32_t places = 1;  // and those that it has places and shapes for: 1 where nothing but its shaders' numbers changes
   std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
   bool casts = false;        // whether a draw throws a shadow,
   bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
@@ -810,6 +858,7 @@ struct Run3 {
   bool images = false;       // or images on it, something painted onto it, lines, or a colour by numbers or colours of its own,
   bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),
   bool cut = false;          // or names a cutter,
+  bool clear = false;        // is a clear solid
   bool shaded = false;       // or a shader's material, or a body whose cut faces have one
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
@@ -1091,6 +1140,7 @@ struct Scene3 {
   std::vector<Lines> lines;
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
+  float air_exposure = 1;  // and the finish's exposure there, by which that look sees the light
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
   /// (moments.h, with_middle).
   bool middle = false;
@@ -1259,14 +1309,15 @@ struct ShaderCall {
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool uses_base = false;    // of a surface's: whether its code looks at the surface's own colour; follows from `program`. In no hash
   bool reads_depth = false;  // of a Matter: whether its code looks at how deep a place lies; likewise
+  bool without_place = false;  // of an AlongRay: whether its code looks at neither end of the ray (eval::kWithoutPlace); likewise
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
-/// What its formula surfaces read of fields, at whichever step, each once, in the order of the first that reads it.
-std::vector<FrameTexture> surface_fields(const Scene3&);
+/// What its formula surfaces and rows read of fields, at whichever step, each once, in the order of the first that reads it.
+std::vector<FrameTexture> kernel_fields(const Scene3&);
 /// And of what shaders draw in space.
 std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3&);
 struct FrameDescription;
@@ -1353,7 +1404,16 @@ struct FrameDescription {
   /// Of the views that its surfaces show, each once: set by who draws the frame, for one size of the output (render/source/views.h).
   /// Beside the sections, and in no hash.
   std::vector<ViewMap> maps;
+  /// How many pixels high its picture is, likewise set by who draws it, where copies that are small there may be drawn with fewer
+  /// triangles (has_coarser). 0: every copy has all of its mesh's. Beside the sections, and in no hash.
+  std::uint32_t picture_height = 0;
 };
+/// Whether copies of a draw may be coarser than its mesh, by lists over the mesh's own points (render/shapes/coarser.h): of a solid mesh that
+/// keeps its points, and has enough triangles for it to be worth while.
+inline constexpr std::uint32_t kCoarserFrom = 64;
+bool coarsens(const Draw3& d);
+/// Whether a frame has one, and a picture whose size says how coarse.
+bool has_coarser(const FrameDescription& d);
 /// Which of them a surface's image is. Throws std::invalid_argument where nobody has set it.
 std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);
 /// And a shader's texture (ShaderCall::Texture), by its name and whether it is taken as numbers.
@@ -1394,6 +1454,9 @@ bool shape_changes(const Draw3& d);
 std::size_t scene3_steps(const FrameDescription& d);
 /// The same without the light: 1 where the camera, the draws, the cards, the air and the lines all hold still.
 std::size_t moving_steps(const FrameDescription& d);
+/// The same of places and shapes alone: 1 where the camera and all things stand still, whatever their shaders' numbers do. What a view
+/// shows of which surface is then the same at every step.
+std::size_t placing_steps(const FrameDescription& d);
 /// And of the light alone. None where its lamps, sky and fill do not agree on the count, or a step names a value that is
 /// not there: neither a hash nor a picture can be made of it.
 std::optional<std::size_t> light_steps(const Scene3& s);

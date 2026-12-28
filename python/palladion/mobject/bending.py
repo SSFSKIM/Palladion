@@ -44,6 +44,8 @@ _SELF = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0))
 _FLAT = frozenset((fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph))
 _FAR = frozenset((fb.LightKind.Directional, fb.LightKind.Environment, fb.LightKind.Sky, fb.LightKind.Fill))  # they have no place
 _FINE = 64  # how many edges of a mesh's triangles reach across all that is bent, at least
+_SMOOTH = 16  # and of what is copied and bends by its row, at least: a turn of a radian is then half a pixel off in a thousand
+_ALL = 2_000_000  # the triangles that all copies of a table together may be cut into, where they bend by its rows
 
 
 class Bend(NamedTuple):
@@ -212,7 +214,12 @@ class BendMixin:
         A second line bends what the first has bent. `town.bent_by(None)` makes it straight again. `town.animate.bent_by(f)`
         goes there straight from how it stands, and `town.animate.bent_by(None)` back. For a bending that grows, let `f` read a
         tracker. Its size and place as the script reads them, `town.get_center()`, are the unbent thing's; what follows it in
-        the film, `view.label(words, at=ball)`, follows the bent one."""
+        the film, `view.label(words, at=ball)`, follows the bent one.
+
+        What is copied may bend by its row, each copy its own way (`P.Copies`). A mesh is divided for that as a thing by itself is, into
+        64 parts across, but all copies together into two million triangles at the most: beyond, into 32 or 16, and beyond that not
+        at all if you have divided it yourself, into four parts or more along what bends. A field of 60,000 reeds has the pieces that
+        their mesh was given: `P.Mesh` with as many rows of points as the nearest one needs to look round."""
         return bent_by(self, f, stiff)
 
 
@@ -406,6 +413,8 @@ class _Placing:
         self.spaces: dict = {}
         self.slopes: dict = {}
         self.fine: dict = {}
+        self._tables: dict | None = None  # by an act, the tables whose row it reads
+        self._surfaces: list = []  # those that bend, and the acts on each
         self.rest: dict[int, Node] = {}  # by a node, what stands where it would unbent
         self.formulas: list = []
         self.shapes: set[int] = set()  # and those that have their shape there too
@@ -437,7 +446,15 @@ class _Placing:
             if (own := self.on.get(id(n))) is not None:
                 acts = tuple(sorted({*acts, *own}))
             if isinstance(n, Copies) and n.lies_on:  # which go by what they lie on
+                for k in acts:
+                    reads = [e for e in _reads(self.acts[k].map) if e.op == Op.Column and not e.args]
+                    if reads:
+                        word = "r.on" if any(_chart_read(e) for e in reads) else "bent_by"
+                        _refuse(f"Copies inside Copies: {word} by an outer row cannot bend the inner copies that follow a host of their own. "
+                                "Give the outer Copies one mesh to bend, or place all the copies by one table", self.acts[k].site)
                 lying.append(n)
+                # The rows ride the host, but what stands at a row may itself be bent in the copy's space.
+                stack.extend((c, ()) for c in n.children)
                 continue
             if not acts:
                 stack.extend((c, ()) for c in n.children)
@@ -469,6 +486,9 @@ class _Placing:
                 if up is not None:
                     _refuse(f"bent_by: {n.type_name} is cut open (cut_by), and what is cut can't be bent yet: leave it out of the bend with "
                             "stiff=, or bend it whole", self.acts[acts[0]].site)
+                if n.clear is not None and not n.clear.thin:
+                    _refuse(f"bent_by: {n.type_name} is a clear solid (clear=), which can't be bent yet: leave it out of the bend with stiff=, "
+                            "so that it goes along", self.acts[acts[0]].site)
                 if getattr(n, "bent", None) is not None:
                     _refuse(f"bent_by: {n.type_name} is a figure's, which its rig bends, and nothing bends that further yet: name the figure "
                             "as stiff=, so that it goes along", self.acts[acts[0]].site)
@@ -487,7 +507,7 @@ class _Placing:
                 self.bends.setdefault(id(n.table), acts)
         for n, _ in riders:
             self._below(n)
-        self._across = self._extents(surfaces)
+        self._across, self._surfaces = self._extents(surfaces), surfaces
         self._others()
         self._tell()
         wrapped = [(n, rides, self._wrap(n, rides)) for n, rides in riders]
@@ -496,6 +516,14 @@ class _Placing:
         for n, acts in copies:
             self._copies(n, acts)
         self._ride(wrapped)
+        warned = set()
+        for n, acts in surfaces:
+            if n.shape is not None and (table := _laid_on(n)) is not None:
+                from palladion.three_d.lay import check_edges
+
+                site = self.acts[acts[0]].site
+                if site not in warned and check_edges(n, table, site):
+                    warned.add(site)
 
     def _below(self, n: Node) -> None:
         """What a thing that rides holds goes with it."""
@@ -723,15 +751,15 @@ class _Placing:
         """A mesh that keeps its shape as one of a single moment, whose triangles are small enough to bend."""
         if n.uvs2 is not None and any(m.uv_set for m in n.maps):
             _refuse(f"bent_by: {n.type_name} has an image that lies by a second set of coordinates, and what bends has one yet", n.site)
-        most = self._edge(n, acts)
+        most, many = self._edge(n, acts), self._by_row(acts)
         arrays = (*n.mesh, n.uvs, n.colors, n.values)
-        key = (*map(id, arrays), round(8 * math.log2(most)) if most > 0 else None)
+        key = (*map(id, arrays), round(8 * math.log2(most)) if most > 0 else None, many)
         got = self.fine.get(key)
         if got is None:
             points, corners, normals = (a.reshape(-1, 3) for a in n.mesh)
             more = [None if a is None else np.asarray(a, dtype=np.float64).reshape(len(points), -1)
                     for a in (normals if normals.size else None, n.uvs, n.colors, n.values)]
-            points, corners, (normals, uvs, colors, values) = meshes.divided(points, corners, more, most)
+            points, corners, (normals, uvs, colors, values) = _cut(points, corners, more, most, many)
             c = shapes.constant(points, corners, normals="flat" if normals is None else "given", crease=None, uvs=uvs, colors=colors)
             c.shares = None if normals is not None else c.shares
             moment = {"place": points, "values": [] if values is None else [values[:, 0]]}
@@ -760,6 +788,15 @@ class _Placing:
             n = n.parent
         across = min((a for k in acts if (a := self._across.get(k, 0.0)) > 0), default=0.0)
         return across / _FINE / size if size > 0 and across > 0 else math.inf
+
+    def _by_row(self, acts: tuple) -> int:
+        """Of what is copied for the rows of a table and bent by them, how many times each of its triangles is drawn, each time in
+        a form of its own, with those of the other surfaces that are; 0 of anything else."""
+        tables = lambda k: {id(e.owner.table): e.owner.table for e in _reads(self.acts[k].map) if e.op == Op.Column and not e.args}  # noqa: E731
+        if self._tables is None:
+            self._tables = {k: tables(k) for k in range(len(self.acts))}
+        mine = {i: t for k in acts for i, t in self._tables[k].items()}
+        return max((t.rows * sum(any(i in self._tables[k] for k in others) for _, others in self._surfaces) for i, t in mine.items()), default=0)
 
     def _extents(self, surfaces: list) -> dict[int, float]:
         """By an act, how far what it bends reaches when the film starts, across all of it."""
@@ -810,7 +847,33 @@ class _Placing:
             name = next(x for i in range(len(names) + 1) if (x := f"{word}, bent{f' {i + 1}' if i else ''}") not in names)
             table.formula(name, tuple(value), kind=word)
             by[word] = name
+        if n.lies_on:
+            for leaf in _below(n):
+                if isinstance(leaf, Surface) and _laid_on(leaf) is table:
+                    self._laid(n, leaf, by, to)
         n.by = by
+
+    def _laid(self, n, leaf, by, to):
+        """The row still carries its origin and turn (as its other children and anyone following it expect).
+        For a child laid by r.on, take every point through the same bend and undo the new row before drawing."""
+        from palladion.three_d.lay import _axes
+
+        def column(name, width):
+            return tuple(n.table.cell(name, j) for j in range(width))
+
+        size = column(by["size"], next(c.width for c in n.table.columns if c.name == by["size"]))
+        if len(size) == 1:
+            size *= 3
+        local = self._reach(leaf, n)
+        p = _at(local, leaf.bend)
+        axes = _axes(column(n.by["turn"], 4))
+        move = tuple(v*s for v, s in zip(p, size, strict=True))
+        at = tuple(v + _dot(r, move) for v, r in zip(column(n.by["place"], 3), zip(*axes, strict=True), strict=True))
+        bent = X.substitute(to, dict(enumerate(at)))
+        delta = tuple(v - o for v, o in zip(bent, column(by["place"], 3), strict=True))
+        back = _axes(column(by["turn"], 4))
+        carried = tuple(_dot(r, delta) / X.where(abs(s) > 0, s, 1.) for r, s in zip(back, size, strict=True))
+        leaf.bend = _at(_inverse(local), carried)
 
     def _ride(self, wrapped: list) -> None:
         together: dict = {}  # what is one thing: the nodes that one act names and one node holds
@@ -839,6 +902,34 @@ class _Placing:
             p = n.mesh[0].reshape(-1, 3)
             return tuple(((p.min(0) + p.max(0)) / 2).tolist())
         return tuple((n.read_box("points", i, frame=n) + n.read_box("points", i + 3, frame=n)) / 2 for i in range(3))
+
+
+def _cut(points, corners, more, most: float, many: int):
+    """A mesh in triangles that are small enough to bend. `many`: how often they are drawn, each time in another form, and then no
+    finer than that all of them together are few enough. Where that is too coarse to look smooth, the mesh stays as its author divided
+    it, unless he hasn't."""
+    if not many or most == math.inf:
+        return meshes.divided(points, corners, more, most)
+    fine = _FINE
+    while True:
+        got = meshes.divided(points, corners, more, most * _FINE / fine)
+        if len(got[1]) * many <= _ALL:
+            return got
+        if fine <= _SMOOTH:
+            break
+        fine //= 2
+    longest = np.linalg.norm(points[corners] - points[np.roll(corners, 1, axis=1)], axis=2).max(initial=0)
+    return meshes.divided(points, corners, more, math.inf) if longest < most * _FINE / 4 else got
+
+
+def _chart_read(e):
+    """Only r.on writes the private chart columns."""
+    return e.op == Op.Column and not e.args and e.owner.table.columns[e.owner.column].name.startswith("_lay ")
+
+
+def _laid_on(leaf):
+    """Which table's surface a bend follows."""
+    return next((e.owner.table for e in _reads(leaf.bend) if _chart_read(e)), None)
 
 
 def _reads(exprs) -> list:

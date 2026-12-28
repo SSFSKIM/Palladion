@@ -4,7 +4,7 @@
 //     kEvaluations count under Tape; a loop whose update is loop-invariant still runs its state moves and LoopEnd.
 //   The emitted kernel's `for` loops (Kernel): operations_of, state moves and loop control included, the same count.
 //   exprSeamCopy's scan of a step's seam words: kSeamScan, worst unit 64 x the step's seam words.
-// The other loops are bounded by constants the unit terms carry (exprFixup's ring of 8, seamPair's 3 neighbours,
+// The other loops are bounded by constants the unit terms carry (exprFixup's ring of 8 and the flags of at most 64 steps, seamPair's 3 neighbours,
 // exprSeamDecide's reduction over the 64 threads of its group), and the halving by which a workgroup finds its surface by
 // the logarithm of a node's surfaces. Counts saturate: none wraps to a cheap chunk.
 #include <gtest/gtest.h>

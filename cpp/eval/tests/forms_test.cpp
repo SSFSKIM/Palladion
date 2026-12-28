@@ -1,103 +1,163 @@
-// Noise and the skin of a body of triangles, against closed forms.
-#include "palladion/eval/forms.h"
-
+// Copies each of which bends by its own row (copies.h form_values, tables.h RowForms): which of them have one form together, what a
+// package may not state, and where they are.
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cmath>
-#include <random>
+#include <functional>
+#include <string>
 #include <vector>
 
-namespace palladion::eval {
+#include "../src/scene_impl.h"
+#include "palladion/eval/copies.h"
+#include "palladion/eval/tables.h"
+#include "reeds_build.h"
+
+namespace palladion::eval::test {
 namespace {
 
-std::vector<double> strewn(std::size_t count, double wide, unsigned seed) {
-  std::minstd_rand random(seed);
-  std::uniform_real_distribution<double> of(-wide, wide);
-  std::vector<double> out(3 * count);
-  for (double& v : out) v = of(random);
-  return out;
+using P = S::PropertyId;
+const NodePrep& of(const SceneEvaluator& e, std::uint32_t i) { return impl_of(e).nodes[i]; }
+
+TEST(CopiedForms, CopiesWhoseRowsSayTheSameHaveOne) {
+  Reeds s;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto& forms = of(*e, s.reed).forms;
+  ASSERT_TRUE(forms);
+  EXPECT_EQ(forms->count, 3u);
+  EXPECT_EQ(forms->rows, (std::vector<std::uint32_t>{0, 1, 3}));
+  EXPECT_EQ(forms->of_row, (std::vector<std::uint32_t>{0, 1, 0, 2, 1}));
+  EXPECT_EQ(of(*e, s.reed).form_uses, (std::vector<RowForms::Use>{{0, 0}}));
 }
 
-TEST(Noise, StaysWithinItsBoundsAndGoesUpAndDown) {
-  const std::vector<double> places = strewn(1'000'000, 50, 1);  // so many that some lie over 1 from every point
-  std::vector<double> out(places.size() / 3);
-  for (const NoiseKind kind : {NoiseKind::kSoft, NoiseKind::kRidges, NoiseKind::kBillows, NoiseKind::kCells, NoiseKind::kCracks, NoiseKind::kPieces}) {
-    noise({kind, 7, 1, .5}, places, out);
-    const auto [low, high] = std::ranges::minmax(out);
-    EXPECT_GE(low, kind == NoiseKind::kSoft ? -1.7 : -1e-12);
-    EXPECT_LE(high, kind == NoiseKind::kSoft ? 1.7 : 1);
-    EXPECT_GT(high - low, .5) << int(kind);
-  }
+// A form's number is the copy's, whichever of the things that are copied reads what.
+TEST(CopiedForms, AllThatIsCopiedTogetherHasTheSameNumbers) {
+  Reeds s;
+  s.constants(s.table, "side", Kind::Place, 3, {0, 1, 0, 0, 1, 0, 0, 2, 0, 0, 1, 0, 0, 1, 0});
+  const auto ear = sheet(s, s.reed, 1), still = sheet(s, s.reed, 1);
+  for (const auto i : {ear, still}) s.base(i, P::SampleTime, constant({0}));
+  auto& to = s.pkg->composition->nodes[ear]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
+  to->outputs = {s.b.param(0).id, s.b.param(1).id, (s.b.param(2) + s.b.column(s.reads(s.table, 2, 1)) * s.b.column(s.reads(s.table, 1))).id};
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const NodePrep &a = of(*e, s.reed), &b = of(*e, ear);
+  ASSERT_TRUE(a.forms);
+  EXPECT_EQ(a.forms, b.forms);
+  EXPECT_FALSE(of(*e, still).forms);
+  EXPECT_EQ(a.forms->of_row, (std::vector<std::uint32_t>{0, 1, 2, 3, 1}));  // the third is the first to the reed, and not to its ear
+  EXPECT_EQ(a.form_uses, (std::vector<RowForms::Use>{{0, 0}}));
+  EXPECT_EQ(b.form_uses, (std::vector<RowForms::Use>{{1, 1}, {0, 0}}));
 }
 
-TEST(Noise, HasNoStepBetweenItsCells) {
-  // From one side of a cell's border to the other, for the kinds that are continuous.
-  std::vector<double> before = strewn(5'000, 20, 2), after = before;
-  for (std::size_t k = 0; k < before.size(); k += 3) before[k] = std::round(before[k]) - 1e-9, after[k] = before[k] + 2e-9;
-  std::vector<double> a(before.size() / 3), b(a.size());
-  for (const NoiseKind kind : {NoiseKind::kSoft, NoiseKind::kRidges, NoiseKind::kBillows, NoiseKind::kCells, NoiseKind::kCracks}) {
-    noise({kind, 3, 3, .5}, before, a), noise({kind, 3, 3, .5}, after, b);
-    for (std::size_t k = 0; k < a.size(); ++k) ASSERT_NEAR(a[k], b[k], 1e-6) << int(kind);
-  }
-}
-
-TEST(Noise, TheSameWhateverTheThreadsAndOthersByTheSeed) {
-  const std::vector<double> places = strewn(20'000, 9, 3);
-  std::vector<double> all(places.size() / 3), one(all.size()), other(all.size());
-  noise({NoiseKind::kSoft, 1, 4, .5}, places, all);
-  for (std::size_t k = 0; k < one.size(); ++k) noise({NoiseKind::kSoft, 1, 4, .5}, std::span(places).subspan(3 * k, 3), std::span(one).subspan(k, 1));
-  EXPECT_EQ(all, one);
-  noise({NoiseKind::kSoft, 2, 4, .5}, places, other);
-  EXPECT_NE(all, other);
-}
-
-TEST(Skin, ABallOfTriangles) {
-  constexpr std::size_t kRound = 96, kUp = 48;
-  std::vector<double> points;
-  std::vector<std::uint32_t> triangles;
-  for (std::size_t i = 0; i <= kUp; ++i)
-    for (std::size_t j = 0; j <= kRound; ++j) {
-      const double a = M_PI * double(i) / kUp - M_PI / 2, b = 2 * M_PI * double(j) / kRound;
-      points.insert(points.end(), {std::cos(a) * std::cos(b), std::cos(a) * std::sin(b), std::sin(a)});
+TEST(CopiedForms, ANumberThatIsWorkedOutGivesEachCopyItsOwn) {
+  for (const bool number : {false, true}) {
+    Reeds s;
+    if (number)  // the row's own number, which no column of the table holds
+      s.bend(s.b.column(s.reads(s.table, 1), s.b.column(s.reads(s.table, 1)) - s.b.column(s.reads(s.table, 1))));
+    else {
+      s.formula(s.table, "sway", {s.b.time() + s.b.param(0)});
+      s.bend(s.b.column(s.reads(s.table, 1)) * s.b.column(s.reads(s.table, 2)));
     }
-  for (std::uint32_t i = 0; i < kUp; ++i)
-    for (std::uint32_t j = 0; j < kRound; ++j) {
-      const std::uint32_t p = i * (kRound + 1) + j, q = p + kRound + 1;
-      triangles.insert(triangles.end(), {p, p + 1, q + 1, p, q + 1, q});
-    }
-  const Skin skin(points, points, triangles);  // a ball's points are its normals
-  const std::vector<double> places = strewn(3'000, 1.5, 4);
-  std::vector<double> away(places.size() / 3), drawn(places.size()), straight(places.size());
-  skin.at(places, false, away, drawn);
-  skin.at(places, true, away, straight);
-  for (std::size_t k = 0; k < away.size(); ++k) {
-    const double* p = &places[3 * k];
-    const double far = std::hypot(p[0], p[1], p[2]);
-    ASSERT_NEAR(away[k], far - 1, 2e-3);
-    if (far < .2) continue;
-    ASSERT_GT((drawn[3 * k] * p[0] + drawn[3 * k + 1] * p[1] + drawn[3 * k + 2] * p[2]) / far, .999);
-    if (std::abs(away[k]) > .1) { ASSERT_GT((straight[3 * k] * p[0] + straight[3 * k + 1] * p[1] + straight[3 * k + 2] * p[2]) / far, .99); }
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto& forms = of(*e, s.reed).forms;
+    ASSERT_TRUE(forms);
+    EXPECT_EQ(forms->count, 5u);
+    EXPECT_TRUE(forms->rows.empty() && forms->of_row.empty());
+    EXPECT_EQ(of(*e, s.reed).form_uses.size(), number ? 1u : 2u);
   }
 }
 
-TEST(Forms, ATubeAlongAnArcIsOneOfARing) {
-  constexpr int kPieces = 24;
-  std::vector<double> way, places, away, out;
-  for (int k = 0; k <= kPieces; ++k) way.insert(way.end(), {std::cos(k * 0.1), std::sin(k * 0.1), 0, 0.3});
-  for (int k = 5; k < 200; ++k) {
-    const double turn = 0.1 + 0.0105 * k, round = 0.7 * k;
-    places.insert(places.end(), {std::cos(turn) * (1 + 0.35 * std::cos(round)), std::sin(turn) * (1 + 0.35 * std::cos(round)), 0.35 * std::sin(round)});
-  }
-  away.resize(places.size() / 3), out.resize(places.size());
-  tube(way, places, away, out);
-  for (int k = 0; k < int(away.size()); ++k) {
-    const double turn = 0.1 + 0.0105 * (k + 5), round = 0.7 * (k + 5);
-    EXPECT_NEAR(away[std::size_t(k)], 0.05, 1e-4);
-    const double same = out[3 * std::size_t(k)] * std::cos(turn) * std::cos(round) + out[3 * std::size_t(k) + 1] * std::sin(turn) * std::cos(round) + out[3 * std::size_t(k) + 2] * std::sin(round);
-    EXPECT_GT(same, 1 - 1e-4);
+TEST(CopiedForms, ABendThatReadsNoRowIsOfThemAll) {
+  Reeds s;
+  s.bend(s.b.constant(2));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_FALSE(of(*e, s.reed).forms);
+  EXPECT_TRUE(of(*e, s.reed).bend);
+  EXPECT_NEAR(e->evaluate(0).nodes[s.reed].local_bounds.max[0], 3, 1e-6);
+}
+
+// The box of what is copied holds every form; the copies' box is that round them all.
+TEST(CopiedForms, ABoxHoldsEveryForm) {
+  Reeds s;
+  const auto of_all = s.group();
+  auto r = std::make_unique<S::ReadT>();
+  r->node = s.copies, r->channel = S::ReadChannel::PointsBox, r->component = 3;
+  s.pkg->composition->reads.push_back(std::move(r));
+  s.base(of_all, P::Translation, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto at = e->evaluate(0);
+  EXPECT_NEAR(at.nodes[s.reed].local_bounds.max[0], 4, 1e-6);
+  EXPECT_GE(at.nodes[of_all][P::Translation][0], 7 - 1e-6);  // the row at x = 3 leans by 3
+  EXPECT_LE(at.nodes[of_all][P::Translation][0], 8 + 1e-6);
+}
+
+TEST(CopiedForms, WhatIsNotDrawnYetIsRefusedByName) {
+  struct Case {
+    const char* what;
+    std::function<void(Reeds&)> change;
+    const char* code = "NOT_DRAWN_YET";
+  };
+  const Case cases[] = {
+      {"asks a table for a row that it works out from the place of a point", [](Reeds& s) { s.bend(s.b.column(s.reads(s.table, 1), floor(s.b.param(1) * s.b.column(s.reads(s.table, 1))))); }},
+      {"reads 65 numbers of each copy's row", [](Reeds& s) {
+         E all = s.b.constant(0);
+         for (int k = 0; k < 65; ++k) {
+           s.constants(s.table, "c" + std::to_string(k), Kind::Number, 1, {1, 2, 3, 4, 5});
+           all = all + s.b.column(s.reads(s.table, 2 + std::uint32_t(k)));
+         }
+         s.bend(all);
+       }},
+      {"of the row of", [](Reeds& s) {
+         const auto other = s.Rows::table(1);
+         s.constants(other, "grey", Kind::Number, 1, {1});
+         s.bend(s.b.column(s.reads(other, 0)));
+       }, "COPIES_INVALID"},
+      {"and none is here: name the row", [](Reeds& s) {
+         const E lean = s.b.column(s.reads(s.table, 1));
+         const auto alone = sheet(s, 0, 1);
+         s.base(alone, P::SampleTime, constant({0}));
+         auto& to = s.pkg->composition->nodes[alone]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
+         to->outputs = {lean.id, s.b.param(1).id, s.b.param(2).id};
+       }, "TABLE_INVALID"},
+      {"is a formula's surface or posed by a rig", [](Reeds& s) {
+         S::ParametricSurfaceT p;
+         p.x = s.b.param(0).id, p.y = s.b.param(1).id, p.z = s.b.constant(0).id, p.u_max = p.v_max = 1, p.u_samples = p.v_samples = 4;
+         s.surface().source.Set(std::move(p));
+         std::erase_if(s.pkg->composition->nodes[s.reed]->properties, [](const auto& of) { return of->id == P::SampleTime; });
+       }},
+      {"something reads the box round all of the copies", [](Reeds& s) {
+         s.formula(s.table, "sway", {s.b.time() + s.b.param(0)});
+         s.bend(s.b.column(s.reads(s.table, 2)));
+         auto r = std::make_unique<S::ReadT>();
+         r->node = s.copies, r->channel = S::ReadChannel::PointsBox;
+         s.pkg->composition->reads.push_back(std::move(r));
+         s.base(s.group(), P::Translation, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id, s.b.constant(0).id}));
+       }, "EVAL_UNSUPPORTED"},
+  };
+  for (const Case& c : cases) {
+    Reeds s;
+    c.change(s);
+    ir::Diagnostics d;
+    const auto built = ir::build_package(s.wire(), d);
+    const auto open = built ? ir::parse_container(built->file, ir::Verify::Full, d) : std::nullopt;
+    EXPECT_FALSE(open && SceneEvaluator::create(*open, d)) << c.what;
+    EXPECT_NE(messages(d).find(c.what), std::string::npos) << c.what << ": " << messages(d);
+    EXPECT_NE(messages(d).find(c.code), std::string::npos) << c.what << ": " << messages(d);
   }
 }
 
 }  // namespace
-}  // namespace palladion::eval
+}  // namespace palladion::eval::test

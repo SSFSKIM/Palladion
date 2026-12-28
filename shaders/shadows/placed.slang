@@ -45,7 +45,7 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     Spot o = {};
     o.at = p.at, o.flat = o.normal = normalOf(p.normal);
     const float3 large = max(abs(p.at), abs(f->camera.origin));
-    o.off = kBits * max(large.x, max(large.y, large.z));
+    o.off = kPlaceBits * max(large.x, max(large.y, large.z));
     o.lift = o.normal * (p.clear + o.off);
     o.both = true;
 #ifdef MOVES
@@ -53,7 +53,9 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     o.only = kMoments;
     if (p.whose >= kCopied) {
         // Copies that all rest have no table of where they are (frame.cpp, put_after).
-        if (moves->z != 0u) o.mover = (copyAt(copies(), placesOf(f)->now, p.whose & ~kCopied)->word & kCopyMoves) != 0u ? p.whose : 0u;
+        const uint word = moves->z != 0u ? copyAt(copies(), placesOf(f)->now, p.whose & ~kCopied)->word : 0u;
+        if ((word & kCopyBends) != 0u) o.only = moves->y;
+        else o.mover = (word & kCopyMoves) != 0u ? p.whose : 0u;
     } else if (p.whose != 0u) {
         const uint word = ((uint*)(moves + 1u + 3u * kMoments * moves->x))[p.whose];
         if ((word >> 31) != 0u) o.only = moves->y;

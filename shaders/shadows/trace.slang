@@ -41,7 +41,7 @@ static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16
 // take a point of it from where this view shows it to where it is then, and by view3d::chunk_draws' chunks which of them a
 // surface is of, from 1, or 0. With the upper bit it is of a thing that changes its shape: which way its places go is not
 // here, so it is asked about as it stands where the view shows it, at the one moment that the uint4's y names. Where copies
-// move, theirs is kCopied, and CopiedPlaces lies as many bytes past the uint4 as its z says; the includer has `copies()`,
+// move or change their shape, theirs is kCopied, and CopiedPlaces lies as many bytes past the uint4 as its z says; the includer has `copies()`,
 // the product of engine.copies.
 //
 // MOVES: things move in the shutter, and what is asked for is the mean over it. A ray then is of its point's moment: it
@@ -67,6 +67,8 @@ struct ShadowFrame {
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does. In MANY its ManyThing says so
+    uint starts;    // bytes from here to view3d::chunk_starts' words, or 0: a pixel says it everywhere
+    uint pad0, pad1, pad2;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -82,9 +84,6 @@ CastLamp castLamp(ShadowFrame* f, uint moment, uint lamp) {
 #endif
 }
 
-// Of a coordinate, or a pixel's side: a ray begins as far off its surface as the greater of the two, or it would meet the
-// triangle it leaves. The first is eight of a float's last bits; the second is Surface::lift.
-static const float kBits = 8.0 / 8388608.0;
 static const uint kCopied = 1u << 30;
 #ifdef MOVES
 uint* copies();
@@ -98,6 +97,7 @@ struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
     float off;            // how far from the surface its rays begin: past what the bits of its place are worth
     float3 lift;          // and the way there
+    float past;           // and how far on its other side
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a leaf that light falls through
@@ -105,6 +105,8 @@ struct Spot {
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
     }
+    // Where the ray from there, `from`, begins, on that side of the surface.
+    float3 leaves(float3 from, float side) { return leaving(from, side, at, flat, normal, lift, past); }
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still; from kCopied on: a copy
     uint only;            // the one moment that all of its rays are of, or kMoments
@@ -123,15 +125,10 @@ bool answersLight(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
-    const float3 way = sight(c, px);
+    const Start from = startOf(c, px, s, answering(s), f->starts == 0u ? 0.0 : asfloat(surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->starts)), s)));
     Spot o;
-    o.at = c.origin + way * s.depth;
-    if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
-    o.flat = s.flat, o.normal = answering(s);
-    sides(c, way, s.depth, s.flat, o.across, o.down);
-    const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), s.lift * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
-    o.lift = lifted(way, s.flat, o.off), o.within = within(s);
+    o.at = from.at, o.flat = from.flat, o.normal = from.normal, o.off = from.off, o.lift = from.lift, o.past = from.past;
+    o.across = from.across, o.down = from.down, o.within = from.within;
     o.both = f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
@@ -139,7 +136,8 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     if (whose == kCopied) {
         CopiedPlaces* places = placesOf(f);
         const uint copy = copyOf(copies(), places, s.triangle);
-        whose = (copyAt(copies(), places->now, copy)->word & kCopyMoves) != 0u ? kCopied | copy : 0u;
+        const uint word = copyAt(copies(), places->now, copy)->word;
+        whose = (word & kCopyBends) != 0u ? 1u << 31 : (word & kCopyMoves) != 0u ? kCopied | copy : 0u;
     }
     const bool shapes = (whose >> 31) != 0u;
     o.mover = shapes ? 0u : whose, o.only = shapes ? moves->y : kMoments;
@@ -154,7 +152,7 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         float4 rows[3];
         if (s.mover >= kCopied) {
             CopiedPlaces* places = placesOf(f);
-            if (!copyCarried(copies(), places, s.mover & ~kCopied, places->then[moment], rows)) return s;
+            if (!copyCarried(copies(), places, s.mover & ~kCopied, moment, rows)) return s;
         } else {
             float4* at = (float4*)(uint64_t(f) + uint64_t(f->moves)) + 1u + 3u * (kMoments * (s.mover - 1u) + moment);
             rows[0] = at[0], rows[1] = at[1], rows[2] = at[2];
@@ -167,13 +165,14 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         const float3 flat = float3(dot(x, s.flat), dot(y, s.flat), dot(z, s.flat)) * side;
         const float3 normal = float3(dot(x, s.normal), dot(y, s.normal), dot(z, s.normal)) * side;
         if (dot(flat, flat) > 0.0) s.flat = normalize(flat), s.normal = normalize(normal);
-        s.lift = turned(rows, s.lift);
+        const float3 lift = turned(rows, s.lift);
+        s.past *= length(lift) / max(length(s.lift), 1e-30), s.lift = lift;
     }
 #endif
     return s;
 }
 
-// 1; or -1 for a surface that is asked from behind of a lamp that stands there: its normals and its lift are turned over.
+// 1; or -1 for a surface that is asked from behind of a lamp that stands there: its normals are turned over.
 // A closed thing's far side then finds that thing itself in the way.
 float sideTo(CastLamp l, Spot s) {
     return s.both && dot(l.kind == kCastSun ? -l.away : l.at - s.at, s.normal) < 0.0 ? -1.0 : 1.0;
@@ -495,7 +494,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #else
     const bool solid = f->solid != 0u, sheer = true;
 #endif
-    const float3 from = at + s.lift * side, dir = above(way, s.flat * side);
+    const float3 from = s.leaves(at, side), dir = above(way, s.flat * side);
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
     else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;

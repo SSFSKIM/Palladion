@@ -1,6 +1,6 @@
 // A surface's points as an author's material is handed them (C12 N6, M7). engine.materials' first pass lists where each material
-// shows, and the kernel round the author's code finds the point there (found_points.slang). A painted surface's points other
-// kernels read too, so that pass writes each in a pool of words, followed by what arrives there. A package's code reads this
+// shows, and the kernel round the author's code finds the point there (found_points.slang). For painted surfaces the pool holds
+// materialPlace and look, followed by what arrives there. A stated place, tile or fragment needs the whole point instead. A package's code reads this
 // layout, and is drawn by engines built after it: what changes it is another version, in the kernel's name
 // (cpp/shaderc/src/wrapper.cpp).
 module material_points;
@@ -23,7 +23,7 @@ public struct MaterialView {
     // For found_points.slang.
     public uint heads;    // where the ImageHeads of the draws' looks lie, in words from the draws' words
     public uint copies;   // the first of the looks that places of copies have
-    public uint through;  // 1: of its see-through fragments
+    public uint through;  // kSeenThrough: of its see-through fragments; kAsked: of no view's surfaces, but of places that somebody asks about
     public uint none;     // 0
     public uint lists;    // where the lists of the materials' points begin, in words of the pool, one after another
     public uint room;     // of each, in points
@@ -31,12 +31,17 @@ public struct MaterialView {
     public uint againListed;  // how many words from here on each one's number of points that are asked again
     public uint pairs;        // the first of the view's other records that pixels with two have, two for each entry of those lists
     public uint deeps;        // how many words from the first look on a skin_depth.slang SkinOf for each of the draws'; 0: no look asks how deep it lies
+    public float steps;       // how many of a point's ...X and ...Y go to a pixel: 1, or as of a picture so many times finer
+    public uint asked;        // kAsked: where the slots' points begin, in words of the pool
+    public uint stride;       // and from one's to the next's
+    public uint pad[3];       // two of them lie in a row in asked.slang's, and a vector begins at a multiple of 16 bytes in each
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return packed(counts, n, room); }
     public uint packed(uint* counts, uint n, uint room) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
     // And of a run of those that are asked again.
     public uint inAgain(uint* counts, uint n) { return min(max(min(counts[0], againRoom), kAgainRun * n) - kAgainRun * n, kAgainRun); }
 };
+public static const uint kSeenThrough = 1u, kAsked = 2u;
 // Of a surface.
 public struct MaterialLook {
     public float4 own[3];  // rows: from a way in the scene to one in the surface's own space; and in w its own colour, linear
@@ -73,6 +78,48 @@ public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xffffff
 // Beside the interface's kReads*, of a kernel whose code looks at `ownX` or `ownY`, or that is asked for `own` at several places of a pixel: the point says them where its triangle's
 // corners have been moved, each by its own way (a bend, a skin), so that they don't follow from its plane; else they are 0.
 public static const uint kReadsOwnWays = 64u;
+// A place that somebody asks about, who has written it (shaders/view3d/asked.slang): light that goes from thing to thing meets surfaces where no
+// view shows them. Each lies in a slot of its asker's, whose number a material's list has, and the answer goes to the record of that number.
+// With it goes how it is met: a view's middle, and a look's one place, know that of none but what the view shows of a thing that stands still.
+public struct SeenBy {
+    public float3 way;         // unit, to the place
+    public float wide;         // how wide a pixel is there; 0: as the view sees it
+    public float3 x, y;        // its two sides, for each of `wide`: what is beside a line that goes along `way`
+    public float3 ownX, ownY;  // and MaterialPoint's, by the place that the thing has there
+};
+public static const uint kSeenWords = 9u;
+public MaterialRun runOf(MaterialView* view, MaterialRun* runs, uint n) {
+    if (view->through != kAsked) return runs[n];
+    const MaterialRun r = { runs[0].first + n, runs[0].count };  // a list without holes
+    return r;
+}
+// As they are read again, but for the changes in the thing's own space, which nobody works with before: along a way that a plane is seen
+// from its edge by, what a normal loses when it is written turns what lies beside the way by much.
+public float3 heldNormal(float3 n) { return fromOctahedral(octahedral(n)); }
+public SeenBy heldSeen(SeenBy by) {
+    const float2 a = fromHalves(halves(by.x.x, by.x.y)), b = fromHalves(halves(by.x.z, by.y.x)), c = fromHalves(halves(by.y.y, by.y.z));
+    by.way = fromOctahedral(octahedral(by.way)), by.x = float3(a, b.x), by.y = float3(b.y, c);
+    return by;
+}
+public void writeSeen(uint* to, SeenBy by) {
+    to[0] = octahedral(by.way), to[1] = asuint(by.wide);
+    to[2] = halves(by.x.x, by.x.y), to[3] = halves(by.x.z, by.y.x), to[4] = halves(by.y.y, by.y.z);
+    const float own = max(max(length(by.ownX), length(by.ownY)), 1e-30);  // a thing's own scale is any, and a half's reach is not
+    by.ownX /= own, by.ownY /= own;
+    to[5] = asuint(own), to[6] = halves(by.ownX.x, by.ownX.y), to[7] = halves(by.ownX.z, by.ownY.x), to[8] = halves(by.ownY.y, by.ownY.z);
+}
+public SeenBy readSeen(uint* from) {
+    const float2 a = fromHalves(from[2]), b = fromHalves(from[3]), c = fromHalves(from[4]), d = fromHalves(from[6]), e = fromHalves(from[7]), f = fromHalves(from[8]);
+    const float own = asfloat(from[5]);
+    const SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]), float3(a, b.x), float3(b.y, c), float3(d, e.x) * own, float3(e.y, f) * own };
+    return by;
+}
+// Two ways across one, as `right` and `down` are to a line of sight.
+public void waysAcross(float3 way, out float3 x, out float3 y) {
+    const float side = way.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (side + way.z), b = way.x * way.y * a;
+    x = float3(1.0 + side * way.x * way.x * a, side * b, -side * way.x);
+    y = float3(b, side + way.y * way.y * a, -way.y);
+}
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
@@ -278,26 +325,35 @@ public Arriving arrivingAside(Arriving at, float2 way, float finer) {
 
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
 
-// The rest of a point follows from the view and the look.
-public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook look) {
-    // Where the lines of sight through the next pixels meet the surface's plane. One that it is seen from its edge in lies far
-    // away, and not at infinity.
-    const float3 way = view.perspective != 0.0 ? at.position - view.origin : view.ahead;
-    const float along = dot(way, at.flatNormal), least = 1e-4 * length(way);
+// Where a line beside one that goes along `way` meets the plane that it meets, `x` across from it. One that a plane is seen from its edge in
+// lies far away, and not at infinity.
+public float3 besideOn(float3 way, float3 flat, float3 x) {
+    const float along = dot(way, flat), least = 1e-4 * length(way);
     const float edge = abs(along) < least ? (along < 0.0 ? -least : least) : along;
+    return x - way * (dot(x, flat) / edge);
+}
+// The rest of a point follows from the view and the look.
+public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook look, SeenBy by) {
+    const bool asked = view.through == kAsked;
+    const float3 way = asked ? by.way : view.perspective != 0.0 ? at.position - view.origin : view.ahead;
     // A line's way for each unit of depth adds `across` a pixel, and depth is what `ahead`'s has 1 of.
     const float depth = view.perspective != 0.0 ? dot(way, normalizedAhead(view)) : 1.0;
-    const float3 x = view.across * depth, y = view.down * depth;
-    at.positionX = x - way * (dot(x, at.flatNormal) / edge);
-    at.positionY = y - way * (dot(y, at.flatNormal) / edge);
-    if (all(at.ownX == 0.0) && all(at.ownY == 0.0)) at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // else it says them
+    float3 x = view.across * depth, y = view.down * depth;
+    if (asked) x = by.x * (by.wide / view.steps), y = by.y * (by.wide / view.steps);
+    at.positionX = besideOn(way, at.flatNormal, x), at.positionY = besideOn(way, at.flatNormal, y);
+    if (asked) at.ownX = by.ownX, at.ownY = by.ownY;
+    else if (all(at.ownX == 0.0) && all(at.ownY == 0.0)) at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // else the point has said them
     at.toEye = -normalize(way);
-    at.frame = length(x) * view.high;
-    at.steps = 1.0;
+    at.frame = length(x) * view.steps * view.high;
+    at.steps = view.steps;
     at.position += view.scene;
     at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
     at.cut = (look.cut & kCut) != 0u, at.insideGiven = (look.cut & kInsideGiven) != 0u;
     return at;
+}
+public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook look) {
+    const SeenBy eye = {};
+    return completed(at, view, look, eye);
 }
 // The view's axis: square to a pixel's two ways, of unit length.
 float3 normalizedAhead(MaterialView view) {
@@ -306,6 +362,16 @@ float3 normalizedAhead(MaterialView view) {
 }
 
 public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* view, MaterialLook look) {
+    MaterialPoint at = completed(storedPoint(from, reads), *view, look);
+    if ((from[8] & kTileFootprint) != 0u) {
+        at.positionX = at.normalX, at.positionY = at.normalY;
+        at.normalX = at.normalY = 0.0;
+        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // no such tile's corners are moved each by its own way
+    }
+    return at;
+}
+// As it was written, before the rest is worked out.
+public MaterialPoint storedPoint(uint* from, uint reads) {
     MaterialPoint at = {};
     at.front = from[1] >> 31 != 0u;
     at.position = asfloat(uint3(from[2], from[3], from[4]));
@@ -331,12 +397,6 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     if ((reads & kReadsOwnWays) != 0u) {
         const float2 d = fromHalves(from[n]), e = fromHalves(from[n + 1u]), f = fromHalves(from[n + 2u]);
         at.ownX = float3(d, e.x), at.ownY = float3(e.y, f);
-    }
-    at = completed(at, *view, look);
-    if ((from[8] & kTileFootprint) != 0u) {
-        at.positionX = at.normalX, at.positionY = at.normalY;
-        at.normalX = at.normalY = 0.0;
-        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // no such tile's corners are moved each by its own way
     }
     return at;
 }
@@ -376,6 +436,10 @@ public static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAr
                          kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22, kStatesPlace = 1u << 23;
 static const uint kArrivingParts = 0x7fu << 16, kOfTwoWords = kUsesTogether | kUsesOpen | kUsesShine;
 uint wordsOf(uint parts) { return countbits(parts & kArrivingParts) + countbits(parts & kOfTwoWords); }
+// In a painted kernel's asking word: the point was written out (fragments, crowd tiles and stated places).
+public static const uint kWrittenPoint = 1u << 31;
+public static const uint kAffineShares = 1u << 29;  // a proof by the compiler, cleared by the engine for written points
+public static const uint kPaintedHead = 2u;  // materialPlace and look; bends.slang reads the look in either layout
 public static const uint kNextWord = 0u;
 // Not under what is written there before the light is: a painted surface's ask (painted_asks.slang), and a place behind it.
 public uint arrivingWords(uint told) { return max(1u + wordsOf(told) + 4u * (told >> 8 & 15u), (told & kStatesPlace) != 0u ? 9u : 2u); }

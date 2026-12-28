@@ -119,12 +119,12 @@ constexpr std::size_t kMarkBytes = 4 + 4 * (3 + 3 + 5 + 2 + 5) + 8;  // without 
 
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
-  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4 + (bent(*d.shape) ? bend_length(d.shape->bend) : 0);
+  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4 + (bent(*d.shape) ? bend_length(d.shape->bend) : 0) + (d.shape->forms ? 64 + 8 + 8 * d.shape->uses.size() : 0);
   if (d.kind == Draw3::Kind::Shape && d.shape->skinned()) {
     n += 32 + 8;
     for (const auto& b : d.shape->bent) n += 8 + sizeof(float) * b->size();
   }
-  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0) + (d.kernel.rest.empty() ? 0 : 8 + 4 * d.kernel.rest.size());
+  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.bases[0] ? 8 + 32 + 1 : 0) + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0) + (d.kernel.rest.empty() ? 0 : 8 + 4 * d.kernel.rest.size());
   if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + kMapBytes * d.maps.size();
@@ -139,6 +139,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.material.in_air != 0) n += 4;
   if (d.layers) n += sizeof(SurfaceLayers);
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
+  if (d.clear) n += 9;
   return (n + 63) / 64 * 64;
 }
 
@@ -163,15 +164,17 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   } else if (d.kind == Draw3::Kind::Shape) {
     static_assert(sizeof(Shape::At) == 12);
     const Shape& s = *d.shape;
-    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u)), put(s.uv_area);
+    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte((s.carried ? 1u : 0u) | (s.skinned() ? 2u : 0u) | (s.forms ? 4u : 0u)), put(s.uv_area);
     if (s.skinned()) {
       put(s.skin), put(std::uint64_t(s.bent.size()));
       for (const auto& b : s.bent) vec(*b);
     }
     if (bent(s)) put(s.bend.kernel), vec(s.bend.outputs), put(s.bend.leaf_count), vec(s.bend.params);
+    if (s.forms) put(s.forms->hash), put(s.told->hash), vec(s.uses);
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
+    if (k.bases[0]) put(k.bases), put(k.patches ? k.patches->hash : Hash{}), byte(k.wide_cells);
     if (!k.rest.empty()) vec(k.rest);
     if (k.texture_count) {
       put(k.texture_count), put(std::uint64_t(k.textures.size()));
@@ -181,7 +184,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte((d.translucent ? 1u : 0u) | (m.in_air != 0 ? 2u : 0u) | (d.marks.empty() ? 0u : 4u)), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u) | (d.skin.is_zero() ? 0u : 128u));
+  byte((d.translucent ? 1u : 0u) | (m.in_air != 0 ? 2u : 0u) | (d.marks.empty() ? 0u : 4u) | (d.clear ? 8u : 0u)), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u) | (m.specular != 1 ? 16u : 0u) | (m.throws != 1 ? 32u : 0u) | (d.layers ? 64u : 0u) | (d.skin.is_zero() ? 0u : 128u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
@@ -221,10 +224,11 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   static_assert(sizeof(SurfaceLayers) == 32);  // no bytes between them
   if (d.layers) put(*d.layers);
   if (const auto& c = d.copied) {
-    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
+    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u) | (c->thins ? 4u : 0u));
     if (c->looks) put(c->looks->hash), put(c->own);
     if (!c->params.empty()) vec(c->params);
   }
+  if (const auto& c = d.clear) put(c->ior), put(c->depth), byte(c->thin ? 1 : 0);
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
 
@@ -398,6 +402,7 @@ Hash uncut_scene_hash(const Scene3& s, Bytes* preimage) {
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
   if (!s.lines.empty()) e.hash(lines_hash(s.lines, s.air_look));              // of another domain than the one before
+  if (s.air_exposure != 1) e.hash(Encoder(kAirExposureDomain).f32(s.air_exposure).done());
   if (!s.lamps_of.empty()) {
     Encoder of(kDrawLampsDomain);
     of.count(s.draw_lamps);

@@ -4,6 +4,7 @@
 // then lays each picture where its plane passes between the layers that face the camera, which may be another place at every
 // pixel (scene/planes.h, order_along and lay_down).
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -52,6 +53,8 @@ struct PlanePicture {
 struct FramePlanes {
   std::vector<PlanePicture> pictures;  // by their numbers; none of one that shows nothing
   std::shared_ptr<const coverage2d::DrawnCards> cards;
+  /// The frame reads each, and those that the lens blurs as they were before too.
+  std::size_t products() const { return pictures.size() + std::size_t(std::ranges::count_if(pictures, &PlanePicture::blurred)); }
 };
 /// Throws std::invalid_argument for a content that is not drawn on a plane yet.
 FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int height, const coverage2d::CpuResources& resources,

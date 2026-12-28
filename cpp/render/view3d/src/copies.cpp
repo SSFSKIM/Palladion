@@ -5,14 +5,17 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 #include "palladion/graph/graph.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/shapes/form.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d {
@@ -51,15 +54,23 @@ Fragment plan(const NodeShape& node) {
     if (axis) p.cut = CutAxis{axis, 1, std::nullopt};
     f.passes.push_back(std::move(p));
   };
+  const auto with_boxes = [&](std::vector<UseTemplate> uses) {
+    for (U k = 0; k < node.inputs[1].size(); ++k) uses.push_back({SlotRef::input(1, std::int32_t(k)), Read, cs});
+    return uses;
+  };
+  const auto with_forms = [&](std::vector<UseTemplate> uses) {
+    if (!node.inputs[2].empty()) uses.push_back({SlotRef::input(2, 0), Read, cs});
+    return uses;
+  };
   const auto with_rows = [&](std::vector<UseTemplate> uses) {  // last, each work once: there are no two alike (rows::copies_works_of)
     for (U k = 0; k < node.inputs[0].size(); ++k) uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
     return uses;
   };
-  pass("copies.test", with_rows({in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}}), "units", 48'000'000);
+  pass("copies.test", with_rows(with_forms(with_boxes({in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}}))), "units", 48'000'000);
   pass("copies.blocks", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
-  pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, nullptr, 0);
+  pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}, {SlotRef::output(Port::Main), Write, cs}}, nullptr, 0);
   pass("copies.before", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
-  pass("copies.write", with_rows({in(Input), in(Scratch), in(Draws), {SlotRef::output(Port::Main), Write, cs}}), "units", 48'000'000);
+  pass("copies.write", with_rows(with_forms({in(Input), in(Scratch), in(Draws), {SlotRef::output(Port::Main), ReadWrite, cs}})), "units", 48'000'000);
   pass("copies.arguments", {in(Input), in(Scratch), {SlotRef::output(Port::Main), ReadWrite, cs}}, nullptr, 0);
   f.passes[Pass::Test].table = f.passes[Pass::Write].table = Draws;
   return f;
@@ -72,6 +83,8 @@ Sizes sizes(const SizeContext& c) {
     if (const Bytes most = std::max(all.bytes(), scratch_bytes(all)); c.slot_bytes_limit && most > c.slot_bytes_limit)
       s.error = "engine.copies: the copies need " + std::to_string(most) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
     if (c.nodes.front()->inputs[0].size() != all.works.size()) s.error = "engine.copies: the frame's rows are not the node's inputs";
+    if (c.nodes.front()->inputs[1].size() != all.boxes) s.error = "engine.copies: the frame's posed meshes are not the node's inputs";
+    if (c.nodes.front()->inputs[2].size() != all.formed) s.error = "engine.copies: the frame's table of forms is not the node's input";
     if (!s.error.empty()) return s;
     const U units = std::max(all.head.units, 1u);  // where what is copied has no triangle there are none
     s.counts = {{"units", units, std::nullopt}, {"blocks", (units + kBlock - 1) / kBlock, std::nullopt}};
@@ -102,6 +115,7 @@ void record(RecordContext& c) {
   if (pass == Test || pass == Write) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording is refused
+    const Bytes forms = address(SlotRef::input(2, 0));
     const auto rows_at = [&](U work) { return e->address(c.uses[c.uses.size() - all.works.size() + work][0]); };
     for (std::size_t i = 0; i < all.draws.size(); ++i) {
       const auto& d = all.draws[i];
@@ -115,6 +129,8 @@ void record(RecordContext& c) {
         for (U& own : to.own)
           if (own != UINT32_MAX) own = U(of.kept.at(own));
       }
+      if (d.worded) to.forms = forms + sizeof(U) * d.forms_from;
+      if (pass == Test && d.boxes != UINT32_MAX) to.boxes = e->address(c.uses[3 + d.boxes][0]) + d.box * Bytes(shapes::kBoxBytes);
       to.which_stride = U(l.which_of(1) - l.which), to.matrix_stride = U(l.matrices_of(1) - l.matrices);
       std::memcpy(row.bytes.data() + i * sizeof to, &to, sizeof to);
     }
@@ -135,8 +151,8 @@ const Copies& Copies::of_frame(const void* frame, const FrameData& view) {
   return c;
 }
 
-abi::CopiedPlaces Copies::seen_at(U now, std::span<const U> then) const {
-  abi::CopiedPlaces out{view->chunk_count(), head.bits, head.chunks_at, U(places_of(now) / 4), {}, {}, {}, {}};
+abi::CopiedPlaces Copies::seen_at(U now, std::span<const U> then, bool between) const {
+  abi::CopiedPlaces out{view->chunk_count(), head.bits, head.chunks_at, U(places_of(now) / 4), {}, {}, {}, between, 0};
   if (then.size() > std::size(out.then)) throw std::invalid_argument("copies: more steps than are told apart");
   for (std::size_t k = 0; k < then.size(); ++k) out.then[k] = U(places_of(then[k]) / 4);
   const scene::Vec3d& origin = view->source->scene3->origin;
@@ -157,14 +173,21 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   h.steps = out->steps, h.bits = bits, h.size[0] = f.width, h.size[1] = f.height;
   h.reach[0] = 1 + 2 * float(margin) / f.width, h.reach[1] = 1 + 2 * float(margin) / f.height;
   std::vector<std::pair<U, regions::Box>> boxes;
+  std::unordered_map<U, std::pair<U, shapes::Member>> posed;  // of the copied draws whose points are worked out for the frame: which input has their boxes
+  for (const shapes::Group& g : shapes::groups_of(s))
+    if (g.copied) {
+      for (const shapes::Member& m : g.members) posed.emplace(m.draw, std::pair(out->boxes, m));
+      ++out->boxes;
+    }
+  const std::vector<shapes::FormWords> table = shapes::copy_words(*f.source);
+  out->formed = !table.empty();
   Bytes units = 0, chunks = 0, places = 0;
   U kind = 0;
   for (const DrawList::Copied& c : list.copied) {
     const scene::Draw3& draw = s.draw(c.draw);
-    if (draw.kind != scene::Draw3::Kind::Mesh)
-      throw std::invalid_argument("copies: a surface given as a formula, or a mesh whose points are data over time, is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
-    const FrameData::Mesh mesh = f.mesh(c.draw);
-    const U triangles = mesh.index_count / 3;
+    if (draw.kind == scene::Draw3::Kind::Kernel)
+      throw std::invalid_argument("copies: a surface given as a formula is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
+    const U triangles = f.index_count(c.draw) / 3;
     if (!triangles) continue;
     for (; kind < U(c.kind); ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
     Draw d{};
@@ -174,7 +197,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
     d.draw.first_step = U(boxes.size()) * out->steps;
     const U run = U(std::ranges::upper_bound(list.runs, c.draw) - list.runs.begin()) - 1, flags = list.flags[c.draw];
     // The places are one more run, after the scene's (view.cpp, put_table).
-    d.draw.chunk = {c.draw, 0, run << abi::kRunFrom | flags, U(list.runs.size()) << abi::kRunFrom | flags, f.set->mesh_of[c.draw], 0, triangles};
+    d.draw.chunk = {c.draw, 0, run << abi::kRunFrom | flags, U(list.runs.size()) << abi::kRunFrom | flags, f.set->mesh_of[c.draw], 0, triangles, 0};
     d.draw.look = f.view3d.look(s, c.draw);
     const auto& own = draw.copied->own;
     std::ranges::copy(own, d.draw.own);
@@ -191,17 +214,37 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
       for (const scene::Copied::Param& p : draw.copied->params)
         out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width | (p.bare ? abi::kBareParam : 0)});
     }
+    // Larger is along the axes of the copied thing, which would draw out a bend with it: what has a part whose points are worked out stays as it is.
+    d.draw.thins = draw.copied->thins && std::ranges::none_of(list.copied, [&](const DrawList::Copied& o) {
+      const scene::Draw3& other = s.draw(o.draw);
+      return other.kind == scene::Draw3::Kind::Shape && other.copied->child == draw.copied->child && other.copied->places->hash == draw.copied->places->hash;
+    });
     if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count);
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;
     if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX / 3)  // an indirect draw counts corners
       throw std::invalid_argument("copies: " + std::to_string(places) + " copies of parts with " + std::to_string(triangles) + " triangles and more in one frame are over what it numbers");
-    boxes.emplace_back(c.draw, mesh.bounds);
+    if (draw.kind == scene::Draw3::Kind::Shape) {
+      if (scene::shape_changes(draw)) d.draw.bends = abi::kBends;
+      const shapes::Member& m = posed.at(c.draw).second;
+      d.boxes = posed.at(c.draw).first, d.box = m.box;
+      d.draw.chunk.mesh = U(f.set->meshes.size() + (list.surface(c.draw) - list.surfaces.data()));
+      if (shapes::words_of(table, c.draw)) d.draw.form_words = U(m.layout.bytes() / 4);
+    }
+    if (const shapes::FormWords* words = shapes::words_of(table, c.draw)) {
+      d.worded = true, d.forms_from = words->first;
+      if (draw.kind == scene::Draw3::Kind::Mesh)
+        for (std::size_t k = 0; k < shapes::kRungs; ++k) {
+          const shapes::Rung r = f.mesh(c.draw).rungs[k];
+          d.draw.rungs[k][0] = r.first, d.draw.rungs[k][1] = r.count / 3;
+        }
+    }
+    boxes.emplace_back(c.draw, draw.kind == scene::Draw3::Kind::Mesh ? f.mesh(c.draw).bounds : regions::Box{});
     out->draws.push_back(d);
   }
   for (; kind < 4; ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
   h.draws = U(out->draws.size()), h.units = U(units), h.places = U(places);
-  h.chunks_at = 20;  // after the arguments of four draws and kCopiesShown
+  h.chunks_at = abi::kCopiesChunks;
   const Bytes at = (h.chunks_at + chunks * (sizeof(abi::Chunk) / 4) + 3) & ~Bytes(3);
   if (at > UINT32_MAX) throw std::invalid_argument("copies: too many triangles to list");
   h.places_at = U(at);
@@ -215,12 +258,15 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
 
 NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
   std::vector<graph::Input> rows;
-  for (const auto& w : rows::copies_works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  for (const auto& w : rows::copies_works_of(*d.scene3)) rows.push_back(graph::Input::of(rows::add(b, *w)));
+  std::vector<graph::Input> boxes;
+  for (const shapes::Group& g : shapes::groups_of(*d.scene3))
+    if (g.copied) boxes.push_back(graph::Input::of(boxes_node(b, *d.scene3, g)));
   // The list says of each copy which run its material is in, and the scene's hash doesn't tell where a run ends.
   std::vector<U> runs;
   for (const auto& placed : d.scene3->runs) runs.push_back(U(placed.first));
   return b.add(kCopies, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(runs.data()), runs.size() * sizeof(U)})),
-                         Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows});
+                         Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows, boxes, graph::copy_words(b, d)});
 }
 
 void register_copies_kind(Registry& r) {
@@ -234,7 +280,11 @@ void register_copies_kind(Registry& r) {
   rows.domain = Domain::Data;
   rows.structure = Structure::Records;
   rows.list = true;
-  k.inputs = {rows};
+  PortDecl boxes = rows;
+  boxes.name = "boxes";
+  PortDecl forms = rows;
+  forms.name = "forms";
+  k.inputs = {rows, boxes, forms};
   const auto param = [](std::string name, ParamType type) {
     ParamDecl p;
     p.name = std::move(name), p.type = type;
@@ -254,7 +304,7 @@ void register_copies_kind(Registry& r) {
 
 std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, kLinesForm, pictures::kMapForm, kCopiesForm}; }
 void ensure_surface_forms(Registry& r) {
-  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), ensure_lines_form(r), ensure_bodies_form(r), pictures::ensure_map_form(r);
+  exprnodes::ensure_streams_form(r), shapes::ensure_form(r), shapes::ensure_boxes_form(r), shapes::ensure_table_form(r), ensure_lines_form(r), ensure_bodies_form(r), pictures::ensure_map_form(r);
   if (r.form(kCopiesForm)) return;
   Component bytes;
   bytes.name = "copies";
@@ -271,7 +321,7 @@ void register_copies(Registry& r) {
   i.id = "copies";
   i.group = "copies";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kCopiesForm, "", {std::vector<std::string>{rows::kForm}}};
+  i.forms = {kCopiesForm, "", {{rows::kForm}, {shapes::kBoxesForm}, {shapes::kTableForm}}};
   i.exec.modules = {module};
   for (const char* entry : {"copiesTest", "copiesBlocks", "copiesStarts", "copiesBefore", "copiesWrite", "copiesArguments"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, entry});

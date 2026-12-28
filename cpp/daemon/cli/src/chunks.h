@@ -15,6 +15,8 @@
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/media/video.h"
 
+#include "args.h"
+
 namespace palladion::daemon::cli {
 
 struct PictureOptions {
@@ -33,7 +35,7 @@ struct PictureOptions {
   std::string output_transform;  // --output-transform; empty: sRGB
   std::string moving_places;  // --moving-places; empty: the preset's
   std::string edges;  // --edges; empty: by samples (jobs.fbs)
-  std::string light;  // --light: "full", as when empty, or "quick"
+  args::Light light;
   std::uint32_t bits = 0;  // of the video's samples: 8, 10 (drawn so, by the frame loop alone), or 0 for the daemon's choice
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
@@ -71,6 +73,8 @@ struct Picture {
   std::string loop_refused;  // why the frame loop did not, where it was asked first
   std::uint32_t bits = 8;    // of its samples; the present renderer's pictures have 8 in a stream of 10 too
   std::string bits_refused;  // why they are not the 10 that the daemon chose first
+  std::uint32_t blur_steps = 0;  // of how many separate pictures each of its frames with 3D is made, blurred unasked; else 0
+  std::string blur_refused;      // why it is all sharp, where it was to be blurred unasked
   std::uint32_t width = 0, height = 0;
   media::Rate rate;
   std::vector<std::uint8_t> frame_keys;  // 32 bytes each

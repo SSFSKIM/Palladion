@@ -25,12 +25,17 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     at.normal = onto ? s.normal : n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
+    readMesh(at, of, t, place, w, wx, wy, reads);
+    return at;
+}
+// What the material reads of the mesh, at the corners' shares `w`; `wx` and `wy`: how these change to the next pixels.
+void readMesh(inout MaterialPoint at, ImageHead* of, Corners t, Placed place, float3 w, float3 wx, float3 wy, uint reads) {
     if (of->bits != 0u) {  // its triangles are too thin to tell a place by
         let rows = (uint*)of + of->bits;
         [ForceUnroll] for (uint r = 0u; r < 3u; ++r)
             at.own[r] = dot(float4(asfloat(rows[4u * r]), asfloat(rows[4u * r + 1u]), asfloat(rows[4u * r + 2u]), asfloat(rows[4u * r + 3u])), float4(at.position, 1.0));
         at.color = 1.0;
-        return at;
+        return;
     }
     const ImageHead head = *of;
     const uint rest = head.place[0];
@@ -43,10 +48,10 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
         at.own = a * w.x + b * w.y + c * w.z;
         at.ownX = (b - a) * wx.y + (c - a) * wx.z, at.ownY = (b - a) * wy.y + (c - a) * wy.z;  // (a pixel's changes add up to 0)
     }
-    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
-        const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;
+        const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a, c = cornerUv(head, t.vertices, t.at.z, set) - a;
         const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
         else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;
@@ -73,7 +78,6 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
         const float3 along = place.way(on);
         if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), a.w * place.side);
     }
-    return at;
 }
 MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved) {
     float3 unused;

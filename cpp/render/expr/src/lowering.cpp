@@ -280,11 +280,13 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && ((!rows && nodes[i].op == ExprOp::Column) || nodes[i].op == ExprOp::Field || nodes[i].op == ExprOp::ScaleColor)) {
+    if (a.live[i] && ((!rows && nodes[i].op == ExprOp::Column && (params != 3 || nodes[i].a != kNone)) || nodes[i].op == ExprOp::Field || nodes[i].op == ExprOp::ScaleColor)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;
     }
+  for (std::uint32_t i = 0; !rows && i < nodes.size(); ++i)
+    if (a.live[i] && nodes[i].op == ExprOp::Column) out.formed = std::max(out.formed, nodes[i].index + 1);
   for (std::uint32_t i = 0; arguments && i < nodes.size(); ++i)
     if (a.live[i] && (nodes[i].op == ExprOp::Time || nodes[i].op == ExprOp::Read || nodes[i].op == ExprOp::Sampled)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) + " node, and a formula of a place is given all that it knows as arguments";
@@ -410,7 +412,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   };
   std::vector<std::vector<std::uint32_t>> order;
   for (std::uint32_t s = 0; s < out.scopes.size(); ++s) order.push_back(lightest_order(out, s));
-  const bool taped = !rows && !arguments && !out.textures;
+  const bool taped = !rows && !arguments && !out.textures && !out.formed;
   const std::uint32_t own = taped ? tape_registers(out) : 0;
   put(order);
   if (taped && tape_registers(out) > own) put(order);

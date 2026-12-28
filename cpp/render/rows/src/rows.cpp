@@ -14,26 +14,11 @@ namespace palladion::render::rows {
 using eval::kNone;
 using Of = eval::RowPlan::Value::Of;
 
-Layout layout_of(const eval::RowWork& w) {
-  Layout l;
-  const eval::RowPlan& plan = w.ask->plan;
-  l.steps = w.steps;
-  l.rows = w.tables->table(w.ask->table)->rows();
-  const std::uint64_t each = std::uint64_t(l.steps) * l.rows;
-  if (w.ask->placing) {
-    l.which = each * kMatrixWords;
-    l.words = l.which + each;
-    return l;
-  }
-  for (const std::uint32_t v : plan.wanted) {
-    l.kept.push_back(l.words);
-    l.words += each * plan.values[v].width;
-  }
-  return l;
-}
-
 std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s) {
   auto out = copies_works_of(s);
+  for (const auto& placed : s.runs)  // what the forms of copies go by
+    for (std::size_t i = 0; placed.run->sampled && placed.run->copied && i < placed.run->draws.size(); ++i)
+      if (const auto& d = placed.run->draws[i]; d.shape && d.shape->told && std::ranges::none_of(out, [&](const auto& x) { return x->hash == d.shape->told->hash; })) out.push_back(d.shape->told);
   for (const scene::Lines& l : s.lines)
     for (const auto& w : {l.places, l.looks, l.copied ? l.copied->places : nullptr})
       if (w && std::ranges::none_of(out, [&](const auto& x) { return x->hash == w->hash; })) out.push_back(w);

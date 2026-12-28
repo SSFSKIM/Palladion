@@ -31,6 +31,7 @@
 #include "tile_step.h"
 #include "light_step.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/sent_grid.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
@@ -65,6 +66,17 @@ std::uint64_t word(const ir::Hash& h) {
   return w;
 }
 }  // namespace
+
+std::vector<ir::Hash> coarser_meshes(const scene::Scene3& s, std::uint32_t picture_height) {
+  std::vector<ir::Hash> out;
+  for (const auto& placed : s.runs)
+    if (picture_height && placed.run->copied)
+      for (const scene::Draw3& d : placed.run->draws)
+        if (scene::coarsens(d)) out.push_back(d.mesh);
+  std::ranges::sort(out);
+  out.erase(std::ranges::unique(out).begin(), out.end());
+  return out;
+}
 
 std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t steps3d, const loop::ResidentSet* residents) {
   auto out = std::make_shared<DrawSet>();
@@ -102,16 +114,20 @@ std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t
   for (std::uint32_t r = 0; r < s.runs.size(); ++r) std::fill_n(run_of.begin() + s.runs[r].first, s.runs[r].run->draws.size(), r);
   std::vector<abi::Chunk>& chunks = out->chunks;
   chunks.reserve(ids.chunks);
-  const std::array starts{list->fading, list->films, list->glass, list->films_end, list->others, list->other_films};
+  const std::array starts{list->fading, list->films, list->glass, list->films_end, list->clear, list->others, list->other_films};
   std::size_t part = 0;
   for (std::uint32_t k = 0; k < list->order.size(); ++k) {
     for (; part < starts.size() && k == starts[part]; ++part) out->parts[1 + part] = std::uint32_t(chunks.size());
     const std::uint32_t draw = list->order[k], run = run_of[draw] << abi::kRunFrom | list->flags[draw];
-    abi::Chunk chunk{draw, draw, run, run, 0, 0, 0};
+    abi::Chunk chunk{draw, draw, run, run, 0, 0, 0, 0};
     if (const auto at = std::uint32_t(chunks.size()), n = std::uint32_t((triangles[k].second + (std::uint64_t(1) << ids.bits) - 1) >> ids.bits); n && list->images(draw) != DrawList::Images::None) {
       auto& all = out->imaged;
       if (all.empty() || all.back().chunks.first + all.back().chunks.count != at || all.back().images != list->images(draw)) all.push_back({{at, 0}, list->images(draw)});
       all.back().chunks.count += n;
+    }
+    if (const auto at = std::uint32_t(chunks.size()), n = std::uint32_t((triangles[k].second + (std::uint64_t(1) << ids.bits) - 1) >> ids.bits); n && (list->flags[draw] & kFlagDoubleSided)) {
+      if (auto& all = out->two_sided; !all.empty() && all.back().first + all.back().count == at) all.back().count += n;
+      else all.push_back({at, n});
     }
     const auto* surface = list->surface(draw);
     chunk.mesh = surface ? std::uint32_t(out->meshes.size() + (surface - list->surfaces.data())) : out->mesh_of[draw];
@@ -167,8 +183,8 @@ class RunLoader final : public loop::ResidentLoader {
 };
 // Whether a run's looks say all of its draws' (prepare.h, look_of).
 bool looks_whole(const scene::Run3& r) { return !r.coloured && !r.images && !r.cut; }
-// scene::Run3::serial of a run that holds still, which can be kept; 0 of any other.
-std::uint64_t still(const scene::Run3& r) { return r.steps == 1 ? r.serial : 0; }
+// scene::Run3::serial of a run whose places hold, which can be kept; 0 of any other. Its shaders' numbers are none of its looks.
+std::uint64_t still(const scene::Run3& r) { return r.places == 1 ? r.serial : 0; }
 
 // What of a set is found by what it is: a texture, or a mesh's faces.
 void find_place(Residence& r, std::uint32_t p) {
@@ -179,7 +195,9 @@ void find_place(Residence& r, std::uint32_t p) {
 // Where everything is in `residents`, which was asked for the meshes and then for `also` contents.
 void find_places(Residence& r, std::size_t also) {
   r.first_also = r.set->meshes.size(), r.also = also;
-  for (std::size_t i = 0; i < r.first_also; ++i) r.meshes.push_back(r.residents->place(i));
+  std::map<ir::Hash, std::uint32_t> of;  // asked for in two parts, each in the names' order
+  for (std::size_t i = 0; i < r.first_also; ++i) of.emplace(r.residents->key(r.residents->place(i)).content, r.residents->place(i));
+  for (const DrawSet::Mesh& m : r.set->meshes) r.meshes.push_back(of.at(m.name));
   for (std::size_t i = r.first_also; i < r.first_also + also; ++i) find_place(r, r.residents->place(i));
 }
 std::size_t contents_of(std::span<const loop::ResidentRequest> asked) {
@@ -188,15 +206,20 @@ std::size_t contents_of(std::span<const loop::ResidentRequest> asked) {
   return n;
 }
 std::shared_ptr<const loop::ResidentSet> request(loop::ResidentStore& store, std::vector<ir::Hash> meshes, const ResourceFn& resources,
-                                                 std::vector<loop::ResidentRequest> also) {
+                                                 std::vector<loop::ResidentRequest> also, const std::vector<ir::Hash>& coarser) {
+  if (!coarser.empty()) {
+    std::erase_if(meshes, [&](const ir::Hash& m) { return std::ranges::binary_search(coarser, m); });
+    also.insert(also.begin(), rung_request(coarser, resources));
+  }
   if (!meshes.empty()) return resident_meshes(store, std::move(meshes), resources, std::move(also));
   return also.empty() ? nullptr : store.request(also);
 }
 std::shared_ptr<Residence> residence_of(const scene::Scene3& s, std::uint32_t steps3d, const ResourceFn& resources, loop::ResidentStore& store,
-                                        std::vector<loop::ResidentRequest> also) {
+                                        std::vector<loop::ResidentRequest> also, std::uint32_t picture_height) {
   auto out = std::make_shared<Residence>();
   const std::size_t more = contents_of(also);
-  out->residents = request(store, named_meshes(s), resources, std::move(also));
+  out->coarser = coarser_meshes(s, picture_height);
+  out->residents = request(store, named_meshes(s), resources, std::move(also), out->coarser);
   out->set = DrawSet::of(s, steps3d, out->residents.get());
   find_places(*out, more);
   return out;
@@ -218,7 +241,8 @@ std::shared_ptr<const Residence> Residence::in(std::shared_ptr<const loop::Resid
 }
 
 std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint32_t steps3d, const ResourceFn& resources, loop::ResidentStore& store,
-                                              std::vector<loop::ResidentRequest> also) {
+                                              std::vector<loop::ResidentRequest> also, std::uint32_t picture_height) {
+  const std::vector<ir::Hash> coarser = coarser_meshes(s, picture_height);
   const auto surfaces = DrawList::surfaces_of(s, steps3d);
   std::vector<std::shared_ptr<const Kept>> kept;
   {
@@ -228,7 +252,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
   std::shared_ptr<const Kept> found;
   for (auto it = kept.rbegin(); it != kept.rend() && !found; ++it) {
     const DrawList& list = *(*it)->residence->set->list;
-    if (list.meshes.size() != s.draw_count || list.surfaces != surfaces || list.films_taken != DrawList::takes_films(s) || list.lines != !s.lines.empty()) continue;
+    if (list.meshes.size() != s.draw_count || list.surfaces != surfaces || list.films_taken != DrawList::takes_films(s) || list.lines != !s.lines.empty() || (*it)->residence->coarser != coarser) continue;
     if (!std::ranges::equal(list.runs, s.runs, {}, {}, &scene::Scene3::Placed::first)) continue;
     if (!std::ranges::equal((*it)->also, also, [](const loop::ResidentRequest& a, const loop::ResidentRequest& b) {
           return a.version == b.version && a.usage == b.usage && a.layout == b.layout && a.contents == b.contents;
@@ -257,12 +281,12 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
 
   auto now = std::make_shared<Kept>();
   if (!found) {
-    now->residence = residence_of(s, steps3d, resources, store, also);
+    now->residence = residence_of(s, steps3d, resources, store, also, picture_height);
   } else if (!asks) {
     now->residence = found->residence;
   } else {
     auto made = std::make_shared<Residence>();
-    made->set = found->residence->set;
+    made->set = found->residence->set, made->coarser = coarser;
     std::vector<ir::Hash> meshes;
     for (const DrawSet::Mesh& m : made->set->meshes) meshes.push_back(m.name);
     auto all = also;
@@ -275,12 +299,12 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
       const std::uint64_t there = found->residence->runs.empty() ? 0 : found->residence->runs[r].serial;
       if (!serials[r] || (serials[r] != found->serials[r] && serials[r] != there)) continue;
       loader->add(s.runs[r].run);
-      made->runs[r] = {serials[r], std::uint32_t(runs.contents.size())};
+      made->runs[r] = {serials[r], std::uint32_t(runs.contents.size()), std::ranges::any_of(s.runs[r].run->draws, [](const scene::Draw3& d) { return place_of(d.model.front()).word & abi::kMirrors; })};
       runs.contents.push_back(s.runs[r].run->hash);
     }
     const std::size_t first = chunks + !made->set->chunks.empty();
     if (!runs.contents.empty()) all.push_back(std::move(runs));
-    made->residents = request(store, std::move(meshes), resources, std::move(all));
+    made->residents = request(store, std::move(meshes), resources, std::move(all), coarser);
     find_places(*made, more);
     if (!made->set->chunks.empty()) made->chunks = made->residents->place(chunks);
     for (Residence::Run& r : made->runs)
@@ -329,9 +353,9 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
                      loop::ResidentStore& store, std::vector<loop::ResidentRequest> also, CardFrames read, DrawSets* kept)
-    : FrameData(std::move(d), s, resources, [&](const scene::Scene3& scene, std::uint32_t steps3d) {
+    : FrameData(d, s, resources, [&](const scene::Scene3& scene, std::uint32_t steps3d) {
         auto all = with_content(scene, resources, std::move(also));
-        return kept ? kept->of(scene, steps3d, resources, store, std::move(all)) : residence_of(scene, steps3d, resources, store, std::move(all));
+        return kept ? kept->of(scene, steps3d, resources, store, std::move(all), d->picture_height) : residence_of(scene, steps3d, resources, store, std::move(all), d->picture_height);
       }, store, std::move(read)) {}
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
                      const FrameData& of)
@@ -370,6 +394,13 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         }) : Pictured{};
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes, set->list, pictured, kept);
         return prepare_view(*source, s, resources, set->list, pictured, kept);
+      }()),
+      mirrors([&] {
+        const auto turns = [](const abi::Place& p) { return (p.word & abi::kMirrors) != 0; };
+        if (std::ranges::any_of(view3d.steps, &StepUniforms::mirrored) || std::ranges::any_of(view3d.places, turns)) return true;
+        for (std::size_t r = 0; r < view3d.runs.size(); ++r)
+          if (view3d.runs[r].places == PreparedView::Run::kKept && residence->runs[r].mirrors) return true;
+        return false;
       }()), store_(&store) {
   if (std::uint64_t(chunk_count()) << set->ids.bits > UINT32_MAX) throw std::length_error("view3d: more triangles and cards than numbers");
   const scene::Scene3& scene = *source->scene3;
@@ -390,7 +421,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
       const auto streams = exprnodes::layout_of(draw.kernel);
-      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
+      head.uv[0] = streams.patches ? streams.shares_words() : streams.side_corners(), head.uv[1] = streams.patches ? abi::kInPatches : streams.folds;
     }
     std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
@@ -1154,7 +1185,7 @@ void put_pictures(const FrameData& f, U step, std::byte* to) {
   if (!pictures) return;
   const U draws = f.source->scene3->draw_count, cards = U(pictures->cards.size());
   for (U i = 0; i < cards; ++i, to += sizeof(abi::Chunk)) {
-    const abi::Chunk chunk{draws + pictures->cards[i].card, 0, 0, 0, abi::kCardChunk, i, 1};
+    const abi::Chunk chunk{draws + pictures->cards[i].card, 0, 0, 0, abi::kCardChunk, i, 1, 0};
     std::memcpy(to, &chunk, sizeof chunk);
   }
   to += (f.picture_chunks - cards) * sizeof(abi::Chunk);
@@ -1177,6 +1208,25 @@ Bytes place_bytes(U width, U height) { return list_cells(width, height) * 4 * ab
 // Whether a guarded pool of `count` records of `words` can be addressed, with the largest request made of it at once.
 bool addressable(Bytes count, U words, U request = 0) {
   return count && count <= (UINT32_MAX - Bytes(gpu::kBumpInFlight) * std::max(words, request)) / words;
+}
+
+// The pool is shared by the view. A failed allocation does not tell which fragment tipped it over.
+std::string transparency_room(const FrameData& f, U width, U height, Bytes nodes) {
+  std::string what = "transparency at " + std::to_string(width) + "x" + std::to_string(height) + ": ";
+  if (nodes == kUnmeetableDemand)
+    what += "could not follow a pixel's list of see-through fragments to its end";
+  else
+    what += "the frame asks for room for " + std::to_string(nodes) + " see-through fragments; it can address at most " +
+            std::to_string(UINT32_MAX / 8 - gpu::kBumpInFlight);
+  U count = 0;
+  f.source->scene3->each_draw([&](U, const scene::Draw3& d) {
+    if (!d.translucent || ++count > 4) return;
+    what += count == 1 ? ". See-through surfaces: " : ", ";
+    if (d.copied) what += std::to_string(DrawList::rows_of(d)) + " rows of ";
+    what += "entity " + std::to_string(d.entity);
+  });
+  if (count > 4) what += " and " + std::to_string(count - 4) + " more";
+  return what + ". Let fewer translucent surfaces overlap" + (nodes == kUnmeetableDemand ? "." : ", or render at a smaller --size.");
 }
 
 // The ticket queues of a view's lists, for a frame of c's extent: their counts, first in `s`, their bands, and the words
@@ -1296,12 +1346,12 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const Bytes edges = edge_records(c, lists ? 1 : 0, lit);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   const Bytes nodes = lists ? std::max<Bytes>(1, c.learned[0].value_or(shaded ? pixels / 16 : pixels)) : 0;
-  if (lists && nodes == kUnmeetableDemand) {
-    s.error = "transparency list exceeded its walk limit";
+  if (lists && !addressable(nodes, 8)) {
+    s.error = transparency_room(f, c.width, c.height, nodes);
     return s;
   }
   // The resolve packs its dispatch's origin into 16 bits a side.
-  if (!pixels || c.width > 65535 || c.height > 65535 || (lists && (pixels > UINT32_MAX / 2 || !addressable(nodes, 8))) ||
+  if (!pixels || c.width > 65535 || c.height > 65535 || (lists && pixels > UINT32_MAX / 2) ||
       !addressable(edges, 16)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
@@ -1577,18 +1627,42 @@ void draw_ranges(gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, a
       count_draw(vertices);
     }
   };
+  // Few draws of many triangles: where one-sided things and others take turns this often, the fragments ask.
+  constexpr std::size_t kMostTurns = 512;
+  const bool culls = pipelines.facing && !f.mirrors && f.set->two_sided.size() <= kMostTurns;
+  // Whether chunk `at` is in one of the ranges from `it` on, which follows it, and up to where that holds.
+  const auto in = [](auto& it, const auto& all, U at, auto&& chunks) -> std::pair<bool, U> {
+    while (it != all.end() && chunks(*it).first + chunks(*it).count <= at) ++it;
+    if (it == all.end()) return {false, UINT32_MAX};
+    const ChunkRange r = chunks(*it);
+    return r.first <= at ? std::pair{true, r.first + r.count} : std::pair{false, r.first};
+  };
+  const auto after = [](U at, auto&& chunks) { return [at, chunks](const auto& x) { return chunks(x).first + chunks(x).count <= at; }; };
+  const auto imaged_chunks = [](const DrawSet::Imaged& x) { return x.chunks; };
   for (const ChunkRange& r : ranges) {
-    U at = r.first;
-    const U end = r.first + r.count;
-    const auto& imaged = f.set->imaged;
-    for (auto k = std::ranges::upper_bound(imaged, at, {}, [](const auto& x) { return x.chunks.first + x.chunks.count; }); k != imaged.end() && k->chunks.first < end; ++k) {
-      gpu::Pipeline* const other = k->images == DrawList::Images::Holes ? pipelines.cut : pipelines.images;
-      if (other == pipelines.whole) continue;
-      const U from = std::max(at, k->chunks.first), to = std::min(end, k->chunks.first + k->chunks.count);
-      draw(pipelines.whole, at, from), draw(other, from, to);
-      at = to;
+    auto imaged = std::ranges::partition_point(f.set->imaged, after(r.first, imaged_chunks));
+    auto two = std::ranges::partition_point(f.set->two_sided, after(r.first, std::identity{}));
+    gpu::Pipeline* now = nullptr;
+    bool one_sided = false;
+    U from = r.first;
+    for (U at = r.first, end = r.first + r.count, to; at < end; at = to) {
+      const auto [has, images_to] = in(imaged, f.set->imaged, at, imaged_chunks);
+      const auto [both, both_to] = culls ? in(two, f.set->two_sided, at, std::identity{}) : std::pair{true, UINT32_MAX};
+      to = std::min({end, images_to, both_to});
+      const auto how = has ? imaged->images : DrawList::Images::None;
+      const bool one = !both;
+      gpu::Pipeline* const with = how == DrawList::Images::Holes  ? pipelines.cut
+                                  : how == DrawList::Images::Some ? culls ? pipelines.facing_images : pipelines.images
+                                  : culls                         ? pipelines.facing
+                                                                  : pipelines.whole;
+      if (with != now || one != one_sided) {
+        if (now) draw(now, from, at);
+        if (one != one_sided) e.cull(one ? gpu::CullFaces::Back : gpu::CullFaces::None);
+        now = with, one_sided = one, from = at;
+      }
     }
-    draw(pipelines.whole, at, end);
+    if (now) draw(now, from, r.first + r.count);
+    if (one_sided) e.cull(gpu::CullFaces::None);
   }
 }
 // The triangles of the copies of these kinds, in a pass whose first use of the surfaces is `first`. Their chunks have the
@@ -1599,12 +1673,23 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
   const Copies& all = Copies::of_frame(c.frame, f);
   const U product = c.uses[surface_uses(c, first).back()][0];
   std::swap(push.chunks, push.others);
+  const bool turned = std::ranges::any_of(f.view3d.steps, &StepUniforms::mirrored);
   for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
     if (all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1] || !drawn(which, kind)) continue;
-    const bool images = std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && f.view3d.list->images(d.draw) != DrawList::Images::None; });
+    const auto any = [&](auto&& is) { return std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && is(d.draw); }); };
+    const bool images = any([&](U draw) { return f.view3d.list->images(draw) != DrawList::Images::None; });
     push.first = (f.chunk_count() + all.head.first_chunk[U(kind)]) << push.bits;
-    e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole, &push, sizeof push, product, U(kind) * 16);
-    if (auto* counts = regions::CounterScope::current()) ++counts->view_draws;
+    gpu::Pipeline* const asking = kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole;
+    const bool split = pipelines.facing && !turned && !any([&](U draw) { return (f.view3d.list->flags[draw] & kFlagDoubleSided) != 0; });
+    if (split) {  // whether a copy mirrors the GPU knows: one of the two draws nothing
+      e.cull(gpu::CullFaces::Back);
+      e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.facing_images : pipelines.facing, &push, sizeof push, product, 4 * abi::kCopiesFacing + U(kind) * 16);
+      e.cull(gpu::CullFaces::None);
+      e.drawIndirect(asking, &push, sizeof push, product, 4 * abi::kCopiesAsking + U(kind) * 16);
+    } else {
+      e.drawIndirect(asking, &push, sizeof push, product, U(kind) * 16);
+    }
+    if (auto* counts = regions::CounterScope::current()) counts->view_draws += split ? 2 : 1;
   }
 }
 // The triangles of these chunks at a step, and of these copies. False as push_table says.
@@ -1942,7 +2027,10 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   const ChunkRange all[] = {build ? f.translucent() : f.opaque()};
   const auto some = films ? f.films() : f.listed();
-  if (!draw_chunks(c, *e, build ? images_step::of_draws(pipelines, air + (films ? BlendFilms : BuildMesh)) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh), push, f,
+  const U cut = lists ? CutMesh : OpaqueCutMesh;
+  if (!draw_chunks(c, *e, build    ? images_step::of_draws(pipelines, air + (films ? BlendFilms : BuildMesh))
+                          : shaded ? images_step::of_draws(pipelines, OpaqueMesh, cut)
+                                   : images_step::of_draws(pipelines, lit_step::whole(f), OpaqueMesh, cut, pipelines.size() / 4 - 1), push, f,
                    build && blended ? std::span<const ChunkRange>(some) : std::span<const ChunkRange>(all),
                    films ? Copied::None : build ? Copied::SeenThrough : Copied::Solid,
                    build ? kBuildUses - shaded + lit : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
@@ -2126,6 +2214,12 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
   p.fragment = p.fragment == "fsId" ? "fsIdCut" : "fsCut";
   p.label += ".cut";
+  return p;
+}
+
+gpu::RenderPipelineDesc facing(gpu::RenderPipelineDesc p) {
+  p.fragment += "Facing";
+  p.label += ".facing";
   return p;
 }
 
@@ -2314,14 +2408,14 @@ static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std:
   if (draw_chunks(c, *e, pipelines, push, f, std::span(chunks.begin(), chunks.size()), which, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::optional<bool> front, bool keep_depth, gpu::Pipeline* open) {
+void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::optional<U> front, bool keep_depth, gpu::Pipeline* open) {
   const auto& f = frame(c.frame);
-  draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front ? Copied::None : *front ? Copied::Glass : Copied::Fading), open, keep_depth, false);
+  draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front || *front == kFrontClear ? Copied::None : *front == kFrontGlass ? Copied::Glass : Copied::Fading), open, keep_depth, false);
 }
 void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, Copied::Solid, open, false, true); }
 
-void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, bool glass) {
-  draw(c, pipelines, {frame(c.frame).front(glass)}, glass ? Copied::Glass : Copied::Fading, nullptr, false, true);
+void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, U front) {
+  draw(c, pipelines, {frame(c.frame).front(front)}, front == kFrontClear ? Copied::None : front == kFrontGlass ? Copied::Glass : Copied::Fading, nullptr, false, true);
 }
 
 }  // namespace id_step
@@ -2392,8 +2486,8 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const Bytes pixels = Bytes(width) * height, nodes = pixels == 1 ? 1 : std::max<Bytes>(1, c.learned[0].value_or(pixels / 16));  // of one pixel: the frame has none
-  if (nodes == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
-  else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2 || !addressable(nodes, 8)) s.error = "view exceeds guarded pool addressing";
+  if (!addressable(nodes, 8)) s.error = transparency_room(f, width, height, nodes);
+  else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2) s.error = "view exceeds guarded pool addressing";
   if (!s.error.empty()) return false;
   const Bytes words = queues(view, false, true, s, triangles(f, f.translucent()) + copied_triangles(f, Copied::SeenThrough) + 2 * v.glyphs.size());
   if (!s.error.empty()) return false;
@@ -2617,8 +2711,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   i.forms = {graph::kStoredView, graph::kIds, {surface_forms()}};
   coverage2d::ensure_layer_form(r), ensure_bodies_form(r);
   if (lit)
-    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
-                                                 {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}});
+    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm, kSentGridForm}, {kMirrorForm},
+                                                 {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kMirrorForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   i.forms.inputs.push_back({coverage2d::kLayerForm}), i.forms.inputs.push_back({kBodiesForm});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
@@ -2750,6 +2844,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       line.colors = {2, {gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
       exec.modules.push_back(line.module), exec.pipelines.push_back(line);
     }
+    if (!shaded) exec.pipelines.push_back(raster_step::facing(std::get<gpu::RenderPipelineDesc>(exec.pipelines[OpaqueMesh]))), images_step::with_lamps(exec);  // draw_chunks' last
     images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
@@ -2800,7 +2895,7 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
     auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
     wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
     wide.forms.ids.clear();
-    wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Front));
+    wide.forms.inputs.resize(materials ? lit_step::Materials + 2u : U(lit_step::Materials));
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);
@@ -2826,11 +2921,12 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
     auto& modules = member.exec.modules;
     U at = FirstTail;
     for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
-      auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++));
-      const auto it = std::ranges::find(modules, pipeline.module);
+      const auto own_module = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++)).module;
+      const auto it = std::ranges::find(modules, own_module);
       if (it == modules.end()) throw std::logic_error("missing view3d tail module");
       *it = other.module;
-      pipeline = other;
+      for (auto& p : member.exec.pipelines)  // with_lamps' half has it too
+        if (auto* c = std::get_if<gpu::ComputePipelineDesc>(&p); c && c->module == own_module) *c = other;
     }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
     images_step::with_images(member.exec);

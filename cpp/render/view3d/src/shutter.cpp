@@ -46,13 +46,6 @@ struct FinishPush {
 };
 static_assert(sizeof(FinishPush) == shaders::push::view_motion::finish::size);
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
-struct ShapeCopiesPush {
-  Address ends, chunks, meshes, now, from, to;
-  U first, bits;
-  float scale;
-  U under;
-  Address nearest = 0, given = 0;
-};
 static_assert(sizeof(ShapeCopiesPush) == shaders::push::view_shape_copies::g::size);
 
 // regions/shutter.slang's.
@@ -1220,8 +1213,7 @@ bool display_glass(const void* frame) {
   });
 }
 bool changes(const scene::Draw3& d) {
-  if (d.copied) return scene::rows_move(d);
-  return scene::shape_changes(d);
+  return scene::rows_move(d) || scene::shape_changes(d);
 }
 std::uint64_t changing_shapes(const scene::Scene3& s) {
   std::uint64_t n = 0;
@@ -1284,7 +1276,7 @@ gpu::RenderPipelineDesc shape_copies_pipeline() {
   p.module = shaders::view_shape_copies(), p.label = "shutter.shape.copies";
   return p;
 }
-Address shape_meshes(const FrameData& f) { return std::max<Address>(1, f.set->meshes.size()) * sizeof(abi::Mesh); }
+Address shape_meshes(const FrameData& f) { return std::max<Address>(1, f.set->meshes.size() + f.view3d.list->surfaces.size()) * sizeof(ShapeMesh); }
 CopiedChunks copied_chunks(const RecordContext& c, const gpu::PassEncoder& e) {
   const auto& view = *regions::FrameContext::from(c.frame).producers.view;
   const auto& list = c.nodes.front()->inputs.at(Surfaces);
@@ -1334,15 +1326,25 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
     if (row.bytes.empty() || (kept = data.residents()->pin(c)).size() != data.residents()->size()) return;  // the recording is refused
     for (std::size_t i = 0; i < data.set->meshes.size(); ++i) {
       const Address mesh = kept[data.residence->meshes[i]];
-      const abi::Mesh m{mesh, mesh + data.set->meshes[i].packed.index_offset};
+      const ShapeMesh m{mesh, mesh, mesh, mesh + data.set->meshes[i].packed.index_offset};
       std::memcpy(row.bytes.data() + i * sizeof m, &m, sizeof m);
+    }
+    const auto& surfaces = data.view3d.list->surfaces;
+    for (std::size_t i = 0; i < surfaces.size(); ++i) {
+      const DrawList::Surface& of = surfaces[i];
+      if (!f.description->scene3->draw(of.draw).copied) continue;
+      std::size_t same = 0;
+      while (list[same].node != list[of.group].node) ++same;
+      const Address points = e->address(c.use(SlotRef::input(Surfaces, std::int32_t(same))));
+      const ShapeMesh m{points + of.vertices(p.step), points + of.vertices(p.from), points + of.vertices(p.to), kept[data.residence->faces.at(of.faces)]};
+      std::memcpy(row.bytes.data() + (data.set->meshes.size() + i) * sizeof m, &m, sizeof m);
     }
     const Copies& all = Copies::of_frame(c.frame, data);
     const U product = Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1));
     const Address at = e->address(product);
     ShapeCopiesPush push{e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + Address(moving - s.changing.begin()) * sizeof(DrawEnds),
                          at + 4 * Address(all.head.chunks_at), row.address, at + all.places_of(p.step), at + all.places_of(p.from), at + all.places_of(p.to),
-                         0, all.head.bits, p.scale, under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+                         0, all.head.bits, p.scale, under, steps == 2 ? (view ? -.5f : .5f) : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     using Kind = DrawList::Copied::Kind;
     for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
       if ((kind >= Kind::Fading) != translucent || all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1]) continue;
@@ -1552,7 +1554,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
     }
   }
   for (const auto& surface : v.list->surfaces)
-    if (surface.steps() > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
+    if (const scene::Draw3& d = f.source->scene3->draw(surface.draw); surface.steps() > 1 && !d.copied && changes(d)) changing.push_back(surface.draw);
   for (const auto& c : v.list->copied)
     if (changes(f.source->scene3->draw(c.draw))) changing.push_back(c.draw);
   std::ranges::sort(changing);

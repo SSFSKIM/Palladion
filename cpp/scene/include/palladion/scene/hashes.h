@@ -57,6 +57,7 @@ inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-l
 inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
 inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kLinesDomain = "palladion.scene.lines.v1";
+inline constexpr std::string_view kAirExposureDomain = "palladion.scene.air-exposure.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
@@ -160,15 +161,16 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.draw3.v2", u8 kind, then the mesh's hash, or the kernel's hash,
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
-///   f32x4 domain, or of a shape its mesh's hash, vec(its samples' SHA-256), vec(u32 from, u32 to, f32 share), those of its
+///   f32x4 domain and, where it asked for triangles by the picture, u32x2 bases and their hash (zeros until they are made), or of a shape its mesh's hash, vec(its samples' SHA-256), vec(u32 from, u32 to, f32 share), those of its
 ///   middle, f32 step, u8 carried, f32 uv_area (not `rest`, which no pixel tells, or a new first sample would make all frames new); then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
-///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
+///   f32x3 emission, u8 translucent, u8 domain (128 beside it: a clear solid), u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
 ///   it, 16 glass, 32 lines, 64 colours at its vertices, 128 copies); of a colour by value, u8 value, f32 low, f32 high, its stops'
 ///   hash, f32 share and, by a formula or a shape's value, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
 ///   kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength, f32x6 to_image; of
 ///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added); where it isn't 1,
 ///   f32 specular (u8 domain has then 4 added), and f32 throws (8); of layers, the f32x8 of SurfaceLayers (16); of copies, their places' hash (eval RowWork), u32 child,
-///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; then zeros until the domain and
+///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; of a clear solid, f32 ior, f32
+///   depth, u8 thin; then zeros until the domain and
 ///   all of this fill whole 64-byte blocks, which lets many be hashed
 ///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_hash(const Draw3& d, Bytes* preimage = nullptr);
@@ -199,7 +201,8 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   L2("palladion.scene.card-list.v1", Card leaves)), from the hashes as stored. The lights
 ///   and the environment are those of the first step; where there is more to its light than suns of the
 ///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows; where there are
-///   densities, densities_hash; where there are lines, lines_hash; and where not every lamp has to do with every draw,
+///   densities, densities_hash; where there are lines, lines_hash; where Scene3::air_exposure isn't 1,
+///   H("palladion.scene.air-exposure.v1", f32 of it); and where not every lamp has to do with every draw,
 ///   H("palladion.scene.draw-lamps.v1", vec(u64 lights, u64 casts), vec(u16 Scene3::lamps_of)).
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 

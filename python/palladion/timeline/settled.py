@@ -36,7 +36,7 @@ from palladion.mobject.turn_to import place_of
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, _Sum, left_to, maps, moves_what_swings
+from .mapped import Given, Move, _Sum, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -67,6 +67,13 @@ def _world(h, component):
     for k in range(3):
         value = add(value, mul(A[row, k], t[k]))
     return value
+
+
+def _owners_above(h) -> list:
+    out = []
+    while (h := owner_of(h)) is not None:
+        out.append(h)
+    return out
 
 
 def _own(h, t):
@@ -310,6 +317,7 @@ class Cut:
         self.handles = {}
         self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
         self.moves = {}  # `Move`, by the id of the chain
+        self.given, self.sums = Given(fold=True), _Sum()  # what the edits of a group's members share in those is worked out once
         self.reason = ""
         self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         self.paints = []  # `(handle, change)` of any other property
@@ -366,6 +374,9 @@ class Cut:
                 return self._as_found(_components(t.node.current(t.node.property_names()[t.property]))[t.component])
             raise _UNKNOWN
         start = self.state.state(h)
+        layer = None if t.frame is None or t.frame is t.node else getattr(t.frame, "_palladion_owner", None)
+        if layer is not None and not (t.frame is t.node.parent and t.component < 12 and t.channel == "world"):
+            return self._inside(t, layer)
         own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
         if own and not (t.frame is t.node.parent and t.component < 12 if t.channel == "world" else
                         t.frame is t.node and owner_of(start) is None):
@@ -404,6 +415,53 @@ class Cut:
             raise _UNKNOWN
         self.cache[t] = value = self._as_found(value)
         return value
+
+    def _inside(self, t, layer):
+        """What the captured read `t` of a part of `layer` finds in that (`mobject.inside`): as its owners up to the layer have
+        it, or, of a part whose shadow stands in the scene by itself, what it has there taken back by how the layer lies."""
+        from palladion.mobject.membership import _PROBE, _affine, owner_of
+        from palladion.timeline.script_state import _contributors
+
+        if t in self.cache:
+            return self.cache[t]
+        if (h := self.handles.get(id(t.node)) or self._followed(t)) is None:
+            raise _UNKNOWN
+        over = {id(layer), *map(id, _owners_above(layer))}
+        for x in _contributors([h] if t.channel == "world" else counted(h, reachable([h]))):
+            if id(x) not in over and (mark := self.state.unknown.get(id(x))) and mark.fields.keys() & TRANSFORM:
+                raise _UNKNOWN
+        start, held = self.state.state(h), self.state.state(layer)
+        world, still = t.channel == "world", (None, None, None)
+        drawn = [start] if world else plain_reads._drawing(start)
+
+        def up(m) -> list:
+            groups = Frame(m.node).map_groups([(_PROBE.copy(), still)]) if world else m._placed_local_groups(t.channel == "anchor_box")
+            while (o := owner_of(m)) is not None and o.node is not held.node:
+                groups, m = o._member_groups(m, groups), o
+            return groups if o is not None else self._back(layer, held).map_groups(groups)
+
+        groups = [g for m in drawn for g in up(m) if len(g[0])]
+        if world:
+            (a, off), = groups
+            A, b = _affine(a, off)
+            j, i = divmod(t.component, 4)
+            value = float(j == 3) if i == 3 else b[i] if j == 3 else A[i, j]
+        else:
+            value = plain_reads._box_component(start, t.channel, t.component, groups)
+        self.cache[t] = value = self._as_found(value)
+        return value
+
+    def _back(self, layer, held) -> Frame:
+        """The way from the scene into `layer`, which is `held` here."""
+        from palladion.timeline.script_state import _contributors
+
+        if any((mark := self.state.unknown.get(id(x))) and mark.fields.keys() & TRANSFORM for x in _contributors([layer])):
+            raise _UNKNOWN
+        M = np.array([[_world(held, 4 * j + i) for j in range(4)] for i in range(3)], dtype=object)
+        back, numbers_only = Frame(held.node), not any(isinstance(v, X.Expr) for v in M[:, :3].flat)
+        back._M = inverse(M[:, :3].astype(float) if numbers_only else M[:, :3])
+        back.t = affine_vector(back._M, [mul(-1., v) for v in M[:, 3]], (0., 0., 0.))
+        return back
 
     def _followed(self, t):
         """The object outside this edit that the read `t` is of, or None where it, or how it stands, is not known."""
@@ -455,7 +513,7 @@ class Cut:
                                finish=None if finish is None else partial(finish, 1.))
 
     def _captured(self, v):
-        v, = X.replace_leaves((v,), self._capture, done=self.known[0])
+        v, = X.replace_leaves((v,), self._capture, done=self.known[0], fold=True)
         if v.has_time:  # a captured box or property may itself read a control
             v, = self.state.resolve_controls((v,), self.writing, self.known[1])
         return v
@@ -525,21 +583,17 @@ class Cut:
             self.moves[id(change.chain)] = Move(item, change.chain, self._base, lay=self._left_at)
         edit, inputs = self.moves[id(change.chain)].expression(change, value, self.at)
 
-        def substitute(e):
-            if e.op == X.Op.Param:
-                node, prop, i = inputs[e.index - 1]
-                x = self.handles.get(id(node))
-                mark = self.state.unknown.get(id(x)) if x is not None else None
-                if mark and i in mark.fields.get(prop, ()):
-                    raise _UNKNOWN
-                return _components(self._base(node, prop))[i]
+        def found(node, prop, i):
+            mark = self.state.unknown.get(id(x)) if (x := self.handles.get(id(node))) is not None else None
+            return _UNKNOWN if mark and i in mark.fields.get(prop, ()) else X.lift(_components(self._base(node, prop))[i])
 
+        given, n = [found(*its) for its in inputs], len(edit)
         for v in edit:
             try:
                 v = self._captured(v)
                 if v.has_time:
                     raise _UNKNOWN
-                yield _Sum().left(fold(X.replace_leaves((v,), substitute)[0]))
+                yield self.sums.left(fold(self.given((v,), given[:n], given[n:])[0]))
             except _UNKNOWN:
                 yield None
 

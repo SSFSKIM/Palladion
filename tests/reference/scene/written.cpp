@@ -122,6 +122,12 @@ constexpr const char* kGrid = R"(public struct FieldGrid {
         if (open) all.rgb /= all.a > 0.0 ? all.a : 1.0;
         return all;
     }
+    FieldCell cell(float2 place, float2 right, float2 down) {
+        FieldCell c;
+        c.place = place, c.right = right, c.down = down;
+        return c;
+    }
+    float4 mean(FieldCell c, Sampler s) { return mean<2>(c.place, c.right, c.down); }
 })";
 constexpr const char* kTexelCaller = R"(
 struct Told { uint2 xy, extent, before; uint index, count, seed, asks; };
@@ -505,11 +511,12 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   if (!counted && of_surface && kind != Kind::Matter)
     for (const File& f : files)
       if (std::regex_search(f.text, std::regex("\\.\\s*pixel\\b"))) throw Refused("a shader that asks how wide a pixel is, built before a point said how many of its changes go to one");
-  // Palladion's own field colours leave a line off ground that is flat over a pixel of the frame, and are told of a 1024th of it.
+  // Palladion's own field colours leave a line off ground that is flat from one of its samples to the next, whatever a pixel covers. Before
+  // that they went by the change over a pixel of the frame, and are told of a 1024th of it.
   std::vector<File> texts = files;
   if (!makes)
     for (File& f : texts)
-      if (f.text.find("struct NumberColours {") != std::string::npos) {
+      if (f.text.find("struct NumberColours {") != std::string::npos && f.text.find("max(1e-5 * lines, 4.0 * grain)") == std::string::npos) {
         const std::string flat = "smoothstep(1e-5, 1e-4, change / lines)";
         const std::size_t at = f.text.find(flat);
         if (at == std::string::npos) throw Refused("a field's colours whose lines leave flat ground out in another way");

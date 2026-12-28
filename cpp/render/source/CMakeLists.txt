@@ -1,12 +1,13 @@
 # The residency interface exports the loop headers without the engine.
 pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/film.cpp src/sums.cpp src/views.cpp
   PUBLIC_DEPS pld_loop_residency pld_scene pld_render_context pld_motion_composite pld_exprnodes pld_render_package pld_rows pld_shapes
-  DEPS pld_media_pictures pld_cuts pld_world2d pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_render_map pld_render_materials pld_render_rays pld_render_shadows pld_render_sky pld_render_traced pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_loop_finish pld_view3d_glow pld_view3d_meter pld_view3d_layers)
+  DEPS pld_media_pictures pld_cuts pld_patches pld_world2d pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_render_map pld_render_materials pld_render_rays pld_render_shadows pld_render_sky pld_render_traced pld_render_clear pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_loop_finish pld_view3d_glow pld_view3d_meter pld_view3d_layers)
 
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_render_sky pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter pld_daemon_build)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 pld_test_memory(pld_package_source_test 2 3)
+pld_test(pld_sums_source_test SOURCES tests/sums_test.cpp DEPS pld_package_source pld_render_traced pld_loop_engine)
 pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
@@ -31,8 +32,8 @@ pld_test(pld_views_gpu_test SOURCES tests/views_test.cpp
   LABELS gpu)
 target_include_directories(pld_views_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" src)  # src: where views are placed
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT  # the API's checks alone: view3d/CMakeLists.txt, of its cards
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0;MTL_DEBUG_LAYER_ERROR_MODE=assert;PALLADION_GPU_API_VALIDATION_ONLY=1")
 endif()
 # Every pipeline of a daemon's registries, made and not drawn with. Where the driver has kept none of them that takes minutes.
 pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp

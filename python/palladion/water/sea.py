@@ -35,13 +35,13 @@ from palladion.three_d.sky import ClearSky, Sky
 from palladion.three_d.coloring import SurfaceHandle, surface_look
 from palladion.three_d.materials import worn_material
 
-from . import afloat
+from . import afloat, riding
 from . import spectrum as W
 from .kept import kept
 from .riding import shaped, slopes_of
 
 SHADERS = Path(__file__).parent / "water.slang"
-SETS, MOMENTS, FOLDING = 6, 16, 4  # as water.slang has them
+SETS, MOMENTS = 6, 16  # as water.slang has them
 EARTH = 6.371e6
 SHEET = (900, 1200)  # columns and rows of the sheet
 PAST_PICTURE = 1.12  # how much further than the picture it reaches
@@ -244,12 +244,12 @@ class Sea(SurfaceHandle):
             out.append((story.once(("asked for", len(story.asked), body), lambda: afloat.Waves.of_tile(*asked, chop, depth, in_step=True).carried(body)), now[1]))
         return out
 
-    def _moves(self, groups: list, lean: bool = False) -> Callable:
+    def _moves(self, groups: list, lean: bool = False, roughly: bool = False) -> Callable:
         """How the water whose place at rest is (x, y) is moved: what rides on a formula of the author's rides on it."""
         vx, vy = self._current
 
         def move(x, y) -> tuple:
-            waves = afloat.moved(groups, x - vx * X.time() if vx else x, y - vy * X.time() if vy else y, lean=lean)
+            waves = afloat.moved(groups, x - vx * X.time() if vx else x, y - vy * X.time() if vy else y, lean=lean, roughly=roughly)
             return waves if self._shape_by is None else (*(a + b for a, b in zip(waves, shaped(self._shape_by, x, y))), *waves[3:])
 
         return move
@@ -259,7 +259,7 @@ class Sea(SurfaceHandle):
         What drifts is where the water is that was at rest about it; what is held has other water come to it."""
         groups, (vx, vy) = self._groups(body), self._current
         away = (vx * seconds if vx else 0.0, vy * seconds if vy else 0.0) if drifts else (0.0, 0.0)
-        rx, ry = (x + away[0], y + away[1]) if drifts else afloat.rest(self._moves(groups), x, y)
+        rx, ry = (x + away[0], y + away[1]) if drifts else afloat.rest(self._moves(groups), x, y, self._moves(groups, roughly=True))
         dx, dy, up, *lean = self._moves(groups, lean=True)(rx, ry)
         if self._shape_by is not None:
             lean = [a + b for a, b in zip(lean, slopes_of(self._shape_by, rx, ry, body.half))]
@@ -316,7 +316,7 @@ class Sea(SurfaceHandle):
         self.__dict__["_as_asked"] = [(up.node, up.node.value) for *_, up in story.asks]
         for x, y, up in story.asks:
             groups = self._groups(afloat.Body())
-            up.node.value = up._components(self._moves(groups, lean=True)(*afloat.rest(self._moves(groups), x, y))[2])
+            up.node.value = up._components(self._moves(groups, lean=True)(*afloat.rest(self._moves(groups), x, y, self._moves(groups, roughly=True)))[2])
         root = self.node
         while root.parent is not None:
             root = root.parent
@@ -339,18 +339,15 @@ class Sea(SurfaceHandle):
         if (far := self.__dict__.pop("_as_far", None)) is not None:
             far[0].far = far[1]
 
-    def _drawn(self, scene, tiles, seas, asked, depth, now, sun, given) -> tuple:
-        """The sheet's formula, and what it looks like."""
+    def _made(self) -> tuple:
+        """The waves as fields that the card makes, for each tile how the water is moved and its slopes: the tiles' (length, turn, waves,
+        sets), those fields, what copies of the slopes lose, and what is told of the waves."""
+        story = self._story
+        return story.once(("made", len(story.states), len(story.asked)), self._make)
+
+    def _make(self) -> tuple:
         story, chop, states = self._story, self._chop, self._story.states
-
-        def filled(sets: list) -> list:
-            return [*sets, *[(0.0, 0.0)] * (SETS - len(sets))]
-
-        def mixed(values: list):
-            """A number of each state as the sea has it now."""
-            return values[0] if len(values) == 1 else sum((share * float(v) for (share, _), v in zip(now[0], values)), 0.0)
-
-        # The waves, as fields.
+        (tiles, seas), asked, now, depth = self._tiles(), self._asked_tile(), self._sets(), min(states[0].depth, 1e5)
         kinds = [(length, turn, [sea[i] for sea in seas], now[0]) for i, (length, turn) in enumerate(zip(tiles.lengths, tiles.turns))]
         if asked:
             kinds.append((*asked, now[1]))
@@ -361,32 +358,79 @@ class Sea(SurfaceHandle):
             """The waves of a state that foam is found from."""
             return story.once(("folds", j, len(states)), lambda: [W.longer(c, l, peaks[j] / 28) for c, l in zip(seas[j][:3], tiles.lengths)])
 
-        told = [story.once(("told", j, len(states)), lambda: kept("figures", (said, chop, peaks[j]), lambda: W.figures(seas[j], tiles.lengths, chop, foamed(j))))
+        def broken(j: int) -> list:
+            """The same as they draw the water together along that state's way."""
+            return story.once(("breaks", j, len(states)), lambda: [W.breaking(c, l, a, states[j].way) for c, l, a in zip(foamed(j), tiles.lengths, tiles.turns)])
+
+        told = [story.once(("told", j, len(states)), lambda: kept("figures", (said, chop, peaks[j], states[j].way), lambda: W.figures(seas[j], tiles.lengths, chop, foamed(j), broken(j))))
                 for j, said in enumerate(self._said())]
         told_asked = [story.once(("told asked", j, len(story.asked)), lambda: kept("figures asked", (a.height, a.length, a.way, a.at, *asked[:2], chop), lambda: W.figures(
-            [asked[2][j]], asked[:1], chop, [asked[2][j]], in_step=True))) for j, a in enumerate(story.asked)]
+            [asked[2][j]], asked[:1], chop, [asked[2][j]], [W.breaking(asked[2][j], *asked[:2], a.way)], in_step=True))) for j, a in enumerate(story.asked)]
         fields, lost = [], np.zeros((5, 12))
         for i, (length, _, cs, sets) in enumerate(kinds):
             waves, those = story.once(("field", i, len(cs)), lambda: _field(np.stack(cs))), [(f, i) for f in told] if i < 4 else [(f, 0) for f in told_asked]
             most, lost[i, :10] = (np.max([f[what][at] for f, at in those], axis=0) for what in ("most", "lost"))
             fields.append([ShaderField(SHADERS, "Waves", x=(0, length, "repeat"), y=(0, length, "repeat"), cells=(W.N, W.N), range=(tuple(-m), tuple(m)),
-                                       waves=waves.column("waves"), values=dict(sets=filled(sets), length=length, depth=depth, chop=chop, what=what))
+                                       waves=waves.column("waves"), values=dict(sets=_filled(sets), length=length, depth=depth, chop=chop, what=what))
                            for what, m in enumerate(most)])
+        return kinds, fields, lost, peaks, told, told_asked, broken
+
+    def _bears_rows(self, x, y, across, drifts: bool, seconds) -> tuple:
+        """The same as `_bears` for the rows of a table, on the card: a body `across` wide follows the mean of the water under it, at once."""
+        kinds, fields, *_ = self._made()
+        vx, vy = self._current
+        under = [((a, z, c), f) for (_, a, *_), f in zip(kinds, fields) for c, z in [(math.cos(a), math.sin(a))]]
+
+        def move(rx, ry, lean: bool = True) -> tuple:
+            px, py = rx - vx * X.time() if vx else rx, ry - vy * X.time() if vy else ry
+            dx = dy = up = lean_x = lean_y = 0.0
+            for (_, z, c), (moved, slopes) in under:
+                at = c * px + z * py, c * py - z * px
+                m = moved(*at, width=across)
+                dx, dy, up = dx + c * m[0] - z * m[1], dy + z * m[0] + c * m[1], up + m[2]
+                if lean:
+                    m = slopes(*at, width=across)
+                    lean_x, lean_y = lean_x + c * m[0] - z * m[1], lean_y + z * m[0] + c * m[1]
+            if self._shape_by is not None:
+                dx, dy, up = (a + b for a, b in zip((dx, dy, up), shaped(self._shape_by, rx, ry)))
+                if lean:
+                    lean_x, lean_y = (a + b for a, b in zip((lean_x, lean_y), slopes_of(self._shape_by, rx, ry, (.5 * across,) * 2)))
+            return dx, dy, up, lean_x, lean_y
+
+        if drifts:
+            away = vx * seconds if vx else 0.0, vy * seconds if vy else 0.0
+            dx, dy, *more = move(x + away[0], y + away[1])
+            return away[0] + dx, away[1] + dy, *more
+        return move(*afloat.rest(lambda rx, ry: move(rx, ry, lean=False), x, y))
+
+    def _drawn(self, scene, tiles, seas, asked, depth, now, sun, given) -> tuple:
+        """The sheet's formula, and what it looks like."""
+        story, chop, states = self._story, self._chop, self._story.states
+
+        def mixed(values: list):
+            """A number of each state as the sea has it now."""
+            return values[0] if len(values) == 1 else sum((share * float(v) for (share, _), v in zip(now[0], values)), 0.0)
+
+        kinds, fields, lost, peaks, told, told_asked, broken = self._made()
         # What folded before.
         t = X.time() + START
         every = max(.18, .03 * math.sqrt(max(peaks)))
         # Both shaders bring this tracker to the root. The surface supplies its own time to them once.
         moment = at_opening(X.floor(t / every))  # one choice in a frame; the time since it goes on
-        begins = [story.once(("begins", j, len(states)), lambda: kept("begins", (said, chop, peaks[j], s.speed, s.foam), lambda: _fold(s, foamed(j), tiles, chop)))
+        begins = [story.once(("begins", j, len(states)), lambda: kept("begins", (said, chop, peaks[j], s.way, s.speed, s.foam), lambda: _fold(s, broken(j), tiles, chop)))
                   for j, (s, said) in enumerate(zip(states, self._said()))]
         ago = (moment + 1.0) * every - t
         then = self._sets(ago)
         boxed = [story.once(("small", i, len(states)), lambda: _field(np.stack([f["small"][i] for f in told]))) for i in range(3)]
         fourth = story.once(("small asked", len(story.asked)), lambda: _field(np.stack([f["small"][0] for f in told_asked]))) if asked else boxed[0]
-        boxes = ShaderTexture(SHADERS, "Before", size=(W.SMALL * MOMENTS, W.SMALL * FOLDING), values=dict(
-            **{name: f.column("waves") for name, f in zip(("one", "two", "three", "four"), (*boxed, fourth))}, sets=filled(then[0]), asked=filled(then[1]),
-            lengths=(*tiles.lengths[:3], asked[0] if asked else 0.0), every=every, depth=depth, chop=chop))
-        past = ShaderTexture(SHADERS, "BeforeCopies", size=(W.SMALL * MOMENTS, 2 * W.SMALL * FOLDING), boxes=boxes)
+        ways = [s.way for s in states]
+        wind = mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])
+        turns = [(math.cos(a), math.sin(a)) for a in (*tiles.turns[:3], asked[1] if asked else 0.0)]
+        size = W.SMALL * MOMENTS // 4, W.SMALL * (7 if asked else 3)  # as water.slang has them
+        boxes = ShaderTexture(SHADERS, "Before", size=size, values=dict(
+            **{name: f.column("waves") for name, f in zip(("one", "two", "three", "four"), (*boxed, fourth))}, sets=_filled(then[0]), asked=_filled(then[1]),
+            lengths=(*tiles.lengths[:3], asked[0] if asked else 0.0), turns=turns, way=wind, asked_way=turns[3], every=every, depth=depth, chop=chop))
+        past = ShaderTexture(SHADERS, "BeforeCopies", size=(size[0], 2 * size[1]), boxes=boxes)
         # The sheet.
         high = max(1.1 * 4 * math.sqrt(f["variance"]) for f in told)
         top = max([high, *(a.height * .8 for a in story.asked)])
@@ -407,11 +451,10 @@ class Sea(SurfaceHandle):
             return tuple(p)
 
         if given is None or isinstance(given, PaintedMaterial):
-            ways = [s.way for s in states]
             slopes = [max(.5 * story.once(("waves of", s), s.waves).slopes - .5 * f["slopes"], .0012) for s, f in zip(states, told)]
             spare = kinds + [(0.0, 0.0)] * (5 - len(kinds))
             squeeze = np.stack([*(np.max([f["small_lost"][i] for f in told], axis=0) for i in range(3)),
-                                np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2 / 2
+                                np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2
             self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), past=past, lace=story.once("lace", lambda: ShaderTexture(
                 SHADERS, "Lace", size=(2048, 2048), cells=8)), values=dict(
                 **{f"{name}{i}": fields[i if i < len(fields) else 0][j] for i in range(5) for j, name in enumerate(("moved", "slopes"))},
@@ -421,7 +464,7 @@ class Sea(SurfaceHandle):
                 rain=(self._rain, X.time()), **self._bed(),
                 under=mixed(slopes), body=tuple(self.node.read("base_color", k) for k in range(3)), through="#2f8f86", sun=sun[0], sun_light=sun[1], top=top,
                 foam=(mixed([b[0] for b in begins]), mixed([b[1] for b in begins]), 5.0, mixed([float(np.clip(.1 * math.sqrt(p), .12, 1.6)) for p in peaks])),
-                clock=(t - moment * every, every), wind=(mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])),
+                clock=(t - moment * every, every), wind=wind,
                 streaks=mixed([float(np.clip((s.speed - 9) / 11, 0, 1)) * min(s.foam, 1.0) for s in states]), shaped=self._shape_by is not None,
                 cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay))
         self.__dict__["report"] = (f"peak {np.round(peaks, 1)} m, tiles {np.round([k[0] for k in kinds], 2)}, top {top:.2f} m, every {every:.2f} s, "
@@ -479,6 +522,10 @@ class Sea(SurfaceHandle):
         return (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)), tuple(sun.read("color", k) * lux for k in range(3))
 
 
+def _filled(sets: list) -> list:
+    return [*sets, *[(0.0, 0.0)] * (SETS - len(sets))]
+
+
 def _field(stack: np.ndarray) -> SampledField:
     """The waves of a tile, for each state of the sea, as a shader reads them."""
     f = SampledField(Axis(stack.shape[2], 0, 1), Axis(stack.shape[1], 0, 1), Axis(stack.shape[0], 0, 1))
@@ -492,7 +539,7 @@ def _fold(s: State, waves: list, tiles: W.Tiles, chop: float) -> tuple[float, fl
     cover = min(3.84e-6 * s.speed**3.41 * .6 * s.foam, .4)
     if cover <= 0:
         return -9.0, .02
-    narrow = W.squeezed(waves, tiles.lengths, tiles.turns, chop)
+    narrow = W.squeezed(waves, tiles.lengths, chop)
     return float(np.quantile(narrow, cover)), max(.3 * float(narrow.std()), 1e-3)
 
 
@@ -602,6 +649,7 @@ def begin(scene) -> None:
 
 def place(scene) -> None:
     """Makes what is asked of the seas of `scene`, as it is handed over."""
+    riding.place(scene)
     if not _ALL:
         return
     # A later play attaches its surfaces only during presence, after this hook. Prepare their
@@ -612,5 +660,6 @@ def place(scene) -> None:
 
 
 def done(scene) -> None:
+    riding.taken_away(scene)
     for sea in list(_ALL):
         sea._taken_away()

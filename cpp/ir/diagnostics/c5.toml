@@ -20,6 +20,11 @@ severity = "error"
 summary = "The light a thing of the 3D scene gives of its own cannot be had as stated: a strength below 0, a strength of what has no light, a light on what is unlit, on a flat drawing or on nothing, or an animation of a light that goes by the row of a copy."
 fix = "Give emission= a colour or an image and emission_strength= a number from 0; a flat drawing is as bright as its colour, and what is unlit shows its color=."
 
+[SURFACE_CLEAR_INVALID]
+severity = "error"
+summary = "A clear solid cannot be drawn as stated: an index or a depth outside its bounds, a formula without a depth, or a colour by value, lines, images, colours at the vertices or a shader's material on it."
+fix = "Write clear=\"glass\", or P.Clear(ior=1.5, tint=\"#d8f0e4\", after=2): an index from 1 to 4, one colour for the whole body, and the length after which light has it."
+
 [SURFACE_LINES_INVALID]
 severity = "error"
 summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."
@@ -116,8 +121,8 @@ summary = "What is cut open gets no face there: a surface said to be closed boun
 fix = "Take closed=True away, or turn the surface's faces round, counter-clockwise as seen from outside. Move, show and cut the parts of one body as a whole."
 [ROWS_ON_INVALID]
 severity = "error"
-summary = "Rows are to lie on a thing in a way that it does not give: it has no surface, no u and v, fewer places than were asked for, or a word is given what it does not take. The message says which."
-fix = "\"Scatter things over a surface\" in the guide says what each word takes and what a row has."
+summary = "Rows are to lie on a thing in a way that it does not give: it has no such line, no surface, no u and v, fewer places than were asked for, or a word is given what it does not take. The message says which."
+fix = "Use Rows.along for a line or rim, Rows.on for a surface, Rows.inside for a volume. Each says what its words take and what a row has."
 
 [DENSITY_INVALID]
 severity = "error"

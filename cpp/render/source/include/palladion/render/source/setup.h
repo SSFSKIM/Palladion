@@ -25,8 +25,9 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
-  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
-  bool tile_layers = false;
+  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory), where the frame fits it: whole
+  // videos on an M2 Pro mostly took 0.2 to 0.8 of the time that they take with lists in device memory, which draw the others.
+  bool tile_layers = true;
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
@@ -37,11 +38,11 @@ struct Parts {
   // refuses a frame with one, by name.
   bool rays = false;
   // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
-  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  // sky, the lamps and the mean of the measured light at their place, as on a Mac; and through clear solids half as many rays go.
   bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;
-  // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
+  // And with rays, those that one with TodayRoots::sums asks for: all of the light, followed to its end.
   bool traced = false;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
@@ -93,13 +94,14 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kept_layers(const graph::Regi
 // The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
 // (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
-// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes).
-std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
+// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes). `quick`: a
+// pixel in which planes meet out of focus takes fewer looks at them (world2d::Options::quick), for pictures while one works.
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&, bool quick = false);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
-// The registry with the nodes that a source with TodayRoots::samples asks for (Parts::traced). Of one without rays: null.
+// The registry with the nodes that a source with TodayRoots::sums asks for (Parts::traced). Of one without rays: null.
 std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw

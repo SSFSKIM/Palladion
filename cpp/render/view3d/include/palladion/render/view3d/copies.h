@@ -3,17 +3,20 @@
 // and of their rows. A Data-stage node. A cross-lane contract: its terms enter the kind's hash.
 //
 //   Input `rows`: the products of engine.rows (rows.v1) that FrameData names, in Copies::works' order.
+//   Input `boxes`: engine.form_boxes of each group of posed meshes that has copied ones (shapes/groups.h), in the groups' order.
+//   Input `forms`: engine.copy_forms, where the frame has it.
 //   Parameters, values: `view`, `scene3`, their hashes; `width`, `height`, and `margin`: the pixels past the picture's edges
 //   that something is still asked for.
 //   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of four kinds (opaque ones,
-//   those with holes, those that fade, glass); the chunks (shaders/view3d/shade.slang) of each kind
+//   those with holes, those that fade, glass), and twice more (abi::kCopiesFacing); the chunks (shaders/view3d/shade.slang) of each kind
 //   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
 //   an abi::Place; and, where copies have colours or a finish of their own, an abi::Look for each place; and where one of them
 //   wears a package's shader, CopyHead::own_stride words for each place: its draw, and then the numbers of the row that the
 //   shader is called with (scene::Copied::params), as the table has them. How many places there are is word kCopiesShown.
 //
 // A copy is left out where at no step any sample of the picture lies in its box. So the list is a view's own: another
-// camera's picture, a lamp's or a mirror's, asks for a list of its own.
+// camera's picture, a lamp's or a mirror's, asks for a list of its own. The box of a mesh whose points are made for the frame is its
+// form's (eval::RowForms), over the whole shutter; and a copy's chunks lead to that form's points (abi::Chunk::points).
 #pragma once
 #include <array>
 #include <cstdint>
@@ -46,7 +49,7 @@ struct Copies {
   }
 
   /// What copied.slang reads the places by: those of a view at step `now`, and at up to eight others.
-  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then) const;
+  abi::CopiedPlaces seen_at(std::uint32_t now, std::span<const std::uint32_t> then, bool between = false) const;
 
   std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0, steps = 1;
@@ -55,6 +58,9 @@ struct Copies {
     abi::CopyDraw draw;   // without its addresses
     std::uint32_t work;   // whose rows
     std::uint32_t values = UINT32_MAX;  // of which work the parts of its look are that each copy has its own of
+    std::uint32_t boxes = UINT32_MAX, box = 0;  // of what is posed for the frame: which of the inputs has its forms' boxes, and which box there is the first one's
+    std::uint64_t forms_from = 0;               // where its copies have words of their own (shapes/form.h), the first of them
+    bool worded = false;
   };
   std::vector<Draw> draws;  // by kind and then as in the scene
   abi::CopyHead head;
@@ -62,6 +68,8 @@ struct Copies {
   std::uint32_t chunks() const { return head.first_chunk[4]; }  // the most there may be
   std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place) + (looks ? head.places * sizeof(abi::Look) : 0) + (4 * std::uint64_t(head.places) * head.own_stride + 15) / 16 * 16; }
   std::vector<abi::CopyParam> params;  // draw after draw, in the order of scene::Copied::params
+  std::uint32_t boxes = 0;       // how many of the scene's posed groups have copied members: the elements of the second input
+  bool formed = false;           // whether the frame has a table of forms, the third input
   bool looks = false;  // whether some copies have their own
 };
 

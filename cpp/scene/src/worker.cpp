@@ -1291,7 +1291,12 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
+      const auto rows_ok = [](const auto& x) { return (!x.places || x.places->finite) && (!x.looks || x.looks->finite); };
+      for (const Scene3::Placed& p : d->scene3->runs)
+        if (p.run->copied)
+          for (const Draw3& x : p.run->draws) ok = ok && (!x.copied || rows_ok(*x.copied));
       for (const Lines& l : d->scene3->lines) {
+        ok = ok && rows_ok(l) && (!l.copied || rows_ok(*l.copied));
         ok = ok && std::isfinite(l.width) && std::ranges::all_of(l.color, [](float v) { return std::isfinite(v); });
         for (const Pose& place : l.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
         for (std::size_t k = 0; l.copied && k < l.copied->below.size(); ++k) ok = ok && finite(l.copied->below[k]);
@@ -1341,7 +1346,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     const bool alone = !o.has_snapshots();
     ir::Diagnostics want_d;
     auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (s.all_light && want) want = detail::with_all_light(*want);
+    if (s.all_light && want) want = detail::with_all_light(*want, out.get());
     // With all the light the snapshot alone may refuse a frame, for a fill that isn't asked for.
     if (!alone && !(s.all_light && !want) && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,

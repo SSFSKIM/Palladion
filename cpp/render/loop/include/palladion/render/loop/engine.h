@@ -76,6 +76,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -143,6 +144,10 @@ class JobSource {
     (void)stream, (void)pos;
     return 1;
   }
+  // The words that a position's frame has for who asked for it (graph::kToldPoint), once it is committed, on the stream's thread and
+  // in the positions' order; and before the core hears of the commit, so a source that has more to ask for (Engine::extend)
+  // does it before its stream runs dry. No words: its frame had none.
+  virtual void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte> words) { (void)stream, (void)pos, (void)words; }
 };
 
 // The pool's threads when nobody names a count: the CPUs this process may run on, less one each for the scheduler, the
@@ -241,6 +246,9 @@ struct EngineOptions {
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
   // Tests only: true gives the first try of that position no room in any pool whose size is learned, so it overflows.
   std::function<bool(std::uint32_t pos)> startSmall;
+  // Tests only: told on the completion thread that what a unit of that position made is about to be thrown away. Nobody
+  // knows it before this returns.
+  std::function<void(std::uint32_t pos)> onReject;
   // Tests only: true refuses that unit's preparation before it asks its frame for anything.
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
@@ -280,6 +288,13 @@ class Engine {
   // but for what depends on what other frames made or needed. It is described for that, on this thread, which may be any.
   // It takes nothing from the frames that run, and the job may be one that is never added. Nothing where it can't be told.
   std::vector<gpu::Pipeline*> unmade(const EngineJob& job, std::uint32_t pos) const;
+  // The same of what such a position would ask of the frame budget, by sizes as they are before any frame has taught others, and
+  // of the work it is made of: a hash that two frames share whose graphs have the same kinds of nodes, by the same implementations.
+  struct Weight {
+    std::uint64_t bytes = 0;
+    ir::Hash kinds;
+  };
+  std::optional<Weight> weigh(const EngineJob& job, std::uint32_t pos) const;
 
   void add(EngineJob job);
   // More of an open stream of the job (StreamSpec::open; `stream` counts within it). The source answers for each
@@ -302,11 +317,16 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
-  // How much of what a description makes for later (graph::Form::for_later) is there to go on from: how many products were made,
-  // each from the one before, up to the last one that is stored and trusted; 0: none is. Of several such chains, the least.
+  // Where a frame of the job waits for memory that other programs hold (Config::othersForNs).
+  std::optional<Core::OthersWait> othersWait(JobId job) const;
+  // How much of what a description makes for later (graph::Form::for_later) is there to go on from, `now`: how many products were
+  // made, each from the one before, up to the last one that is stored and trusted; 0: none is. A store lets the older ones of a chain
+  // go first, so a description that ends before those that are left finds none. `ever`: how far the chain was asked for so far, by any
+  // description, however short this one is: whoever wants to know what is there asks with one as long as that. Of several chains, the least.
   // `preset`, `registry`, `epoch`: its job's. For a source whose positions leave such products to the next one (frames() is 0):
   // of a job that was stopped and is asked for again, those before that one have nothing left to make. Any thread.
-  std::uint32_t standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
+  struct Standing { std::uint32_t now = 0, ever = 0; };
+  Standing standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
   // Whether an error of the kind that can end a job as Impossible or Instantiation came up in it: an answer the layer's
   // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
   // asked for is what ended it, and another renderer may well draw it.
@@ -415,6 +435,8 @@ class Engine {
   void dropAhead(JobId job);  // what a stopped job still has to lay out
   // What an instance of the description is made from, but for what an attempt adds.
   graph::InstanceContext contextOf(const EngineJob& job, const Described& d) const;
+  // An instance of a position for its figures alone, with every product kept and nothing taken. None where it can't be made.
+  std::optional<graph::Instance> instanceAhead(const EngineJob& job, const Described& d) const;
   void execStream(StreamRt& s, const Effect& e);
 
   void doLoad(const Effect& e);
@@ -530,6 +552,7 @@ class Engine {
   // Under eM_: moves the holds of an attempt's units into kept_, one record a frame (all, or one frame's).
   void keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame = {});
   KeptSet takeHolds(AttemptId att);
+  std::vector<std::byte> takeTold(AttRt& a);  // under eM_
   // Drops what was taken, outside every lock, then tells the core the charge that came back.
   void dropHolds(AttemptId att, KeptSet kept);
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
@@ -586,6 +609,7 @@ class Engine {
   // last one, one of them takes no master's task but a submit. A pool of one keeps none back.
   std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
   std::uint32_t edits_ = 0;     // live edit jobs
+  std::uint64_t dueNs_ = 0;  // Core::dueNs after the last step; the scheduler's own
   std::chrono::steady_clock::time_point keptUntil_{};
   bool keptForEdits() const;
   bool masterMayRun() const;
@@ -712,6 +736,7 @@ class Engine {
   };
   std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
   std::atomic<std::size_t> discardedHolds_{0};
+  std::map<ir::Hash, std::uint32_t> ever_;  // under eM_, by the key of a chain's first product: Standing::ever
   std::multimap<AttemptId, std::shared_ptr<Kept>> kept_;  // under eM_: output holds out of their units' tracks
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick

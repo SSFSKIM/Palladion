@@ -130,8 +130,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
 
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
     if named is not None or not stated:
-        name = named or film or ("clean" if clean else default_light.DEFAULT)
-        what = default_light.FIGURE if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order) else default_light.SETS[name]
+        what = _set_of(order, named, film, clean)
         out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
         if fill is None:
             return out
@@ -139,13 +138,49 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
             if n.light_kind == fb.LightKind.Fill:
                 n.illuminance = n.illuminance * fill
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or (lit := first_lit(order)) is None:
+    if not _fills(order, fill) or stated - LAMPS or (lit := first_lit(order)) is None:
         return []
     automatic = N.Light(kind="fill", key=KEY + "fill")
     if fill is not None:
         automatic.illuminance = fill
     automatic.site = lit.site
     return [automatic]
+
+
+def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None, clean: bool):
+    from palladion.core import default_light
+
+    if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order):
+        return default_light.FIGURE
+    return default_light.SETS[named or film or ("clean" if clean else default_light.DEFAULT)]
+
+
+def _fills(order: list[tuple[N.Node, int]], fill: float | None) -> bool:
+    """Whether a scene that states a lamp, and nothing from all round, gets an automatic fill."""
+    return DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0
+
+
+def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: str | None = None, film: str | None = None,
+             clean: bool = False, defaults: bool = True) -> bool:
+    """Whether the build may measure the light that the surfaces of `order` send on (`wants_sent_light`, cpp/eval/src/sent_light.cpp),
+    given what `default_lamps` is, which adds to what is stated only with `defaults`. It says so of a few in which nothing is measured."""
+    if first_lit(order) is None:
+        return False
+    lights = [n for n, _ in order if isinstance(n, N.Light)]
+    stated, around = {n.light_kind for n in lights}, (fb.LightKind.Sky, fb.LightKind.Environment)
+    if any(n.automatic or n.light_kind in around and n.casts_shadows for n in lights):
+        return True
+    glow = N.Surface.emission.pid
+    if any(isinstance(n, N.Surface) and n.lights_others > 0 and (  # of what it is made of inside, or of a Matter, only the build knows
+            glow in n._props or n.inside is not None or n.shader is not None and n.shader.matter or any(c.prop.pid == glow for c in n._clips))
+           for n, _ in order):
+        return True
+    if not defaults:
+        return False
+    if named is None and stated:
+        return not stated - LAMPS and _fills(order, fill)
+    what = _set_of(order, named, film, clean)
+    return not stated - LAMPS and (what.sent and fill != 0 or what.sky is not None)
 
 
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:
@@ -799,6 +834,34 @@ class _OfRows(_Start):
             r.known[column, component] = np.float64(v)
 
 
+def rows_as_it_starts(table, names, most: int = 1024) -> list[np.ndarray | None]:
+    """Of some rows of a table, evenly taken, what columns of these names hold as the scene starts, a row each; None of a column whose
+    values the script alone does not say. Rows that are not there are left out."""
+    some = np.unique(np.linspace(0, table.rows - 1, min(table.rows, most)).astype(int)) if table.rows else np.zeros(0, int)
+    every, columns, out = [_OfRow(table, int(r)) for r in some], [c.name for c in table.columns], []
+    many = _OfRows(every) if every else None
+    try:
+        there = np.array([bool(r.there()) for r in every], bool)
+    except (_Unknown, RecursionError):
+        there = np.ones(len(every), bool)
+    for name in names:
+        at = columns.index(name)
+        if table.columns[at].values is not None:
+            out.append(np.asarray(table.columns[at].values)[some[there]].astype(float))
+            continue
+        known = [table.begins.of(at, k) for k in range(table.columns[at].width)] if table.begins is not None else [None]
+        if all(k is not None for k in known):
+            out.append(np.stack(known, 1)[some[there]])
+            continue
+        try:
+            for k in range(table.columns[at].width if table.columns[at].formula is not None else 0):
+                many.tell(at, k)
+            out.append(np.array([[float(r.read(at, k)) for k in range(table.columns[at].width)] for r, t in zip(every, there, strict=True) if t]))
+        except (_Unknown, RecursionError):
+            out.append(None)
+    return out
+
+
 class _Rows:
     """The rows that a child of a Copies is drawn for as the scene starts, some of many: of each its values, how much larger a
     surface is there, and the way it stands, or None where the authored values do not say. `over`: where the Copies does."""
@@ -866,7 +929,7 @@ class _Rows:
 
 def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: list, places: list) -> _Rows | None:
     """The rows that `n` is drawn for, those of its parent or where its parent is a Copies its own; None of what is drawn once."""
-    if parent >= 0 and isinstance(over := order[parent][0], Copies):
+    if parent >= 0 and isinstance(over := order[parent][0], Copies) and over.table is not None:
         return _Rows(over, next(k for k, c in enumerate(over.children) if c is n), places[parent])
     return copied[parent] if parent >= 0 else None
 
@@ -982,7 +1045,9 @@ def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
 
 
 def _metal(start: _Start, n: N.Surface) -> float:
-    """How much of `n` is metal, from 0 to 1."""
+    """How much of `n` is metal, from 0 to 1; a clear solid is as one, since it sends no light back evenly."""
+    if n.clear is not None:
+        return 1.0
     metal = min(max(float(start.component(n, N.P.Metalness, 0)), 0.0), 1.0)
     for m in n.maps:
         if m.kind == "metal_rough" and m.paint.node.pixels is not None:  # in its blue, a plain number; a video's isn't known
@@ -1119,6 +1184,17 @@ def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
     return points, np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
+
+
+def coarsest_patches(n: N.Surface) -> tuple[int, int]:
+    """Of a function's surface with triangles by the picture, how many of the coarsest patches it has along u and along v: a
+    patch is about square as the scene starts, and stays that part of the range whatever becomes of the surface."""
+    try:
+        along_u, along_v, _ = curve_lengths(n)
+        longer = round(math.log2(along_u / along_v))
+    except (ValueError, ZeroDivisionError, OverflowError):  # of no size, or one that nobody can tell
+        longer = 0
+    return 2 ** min(max(longer, 0), 6), 2 ** min(max(-longer, 0), 6)
 
 
 def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:

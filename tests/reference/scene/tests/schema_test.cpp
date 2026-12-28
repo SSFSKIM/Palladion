@@ -16,7 +16,7 @@ const auto& schema() { return palladion::ir::schema(); }
 Names fields(const char* table) {
   Names out;
   for (const reflection::Field* f : *palladion::ir::object(std::string("palladion.schema.") + table).fields())
-    if (!f->name()->str().ends_with("_type")) out.insert(f->name()->str());
+    if (!f->deprecated() && !f->name()->str().ends_with("_type")) out.insert(f->name()->str());
   return out;
 }
 Names values(const std::string& name) {
@@ -59,7 +59,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
-      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
+      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples",
+                             "u_patches", "v_patches", "wide_cells"}},  // how an engine cuts what is here cut as finely as its picture needs
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
@@ -73,6 +74,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                   "maker", "least", "greatest"}},  // refused
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
+  // A schema whose samples may have faces of their own.
+  if (fields("ShapeSample").contains("count")) known["ShapeSample"].insert({"mesh", "count", "triangles"}), known["ShapeMesh"].insert("bare");
   // A schema that has clear bodies, and one from before them.
   if (palladion::ir::schema().objects()->LookupByKey("palladion.schema.ClearBody")) known["ClearBody"] = {"ior", "depth", "thin"};
   else known.at(kSurface).erase("clear");

@@ -7442,8 +7442,33 @@ class ParametricSurface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # Of a surface that asks for triangles by the picture, how many of the coarsest patches it has along u and along v: powers
+    # of two, at most 64, about as the sides of the surface are long, so that a patch is about square; else noughts. Each frame
+    # then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
+    # ParametricSurface
+    def UPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ParametricSurface
+    def VPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Of such a surface: its smallest triangles are twice as wide as a best picture's, for a faster frame.
+    # ParametricSurface
+    def WideCells(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ParametricSurfaceStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(12)
 
 def ParametricSurfaceAddX(builder, x):
     builder.PrependUint32Slot(0, x, 0)
@@ -7471,6 +7496,15 @@ def ParametricSurfaceAddUSamples(builder, uSamples):
 
 def ParametricSurfaceAddVSamples(builder, vSamples):
     builder.PrependUint32Slot(8, vSamples, 0)
+
+def ParametricSurfaceAddUPatches(builder, uPatches):
+    builder.PrependUint32Slot(9, uPatches, 0)
+
+def ParametricSurfaceAddVPatches(builder, vPatches):
+    builder.PrependUint32Slot(10, vPatches, 0)
+
+def ParametricSurfaceAddWideCells(builder, wideCells):
+    builder.PrependBoolSlot(11, wideCells, 0)
 
 def ParametricSurfaceEnd(builder):
     return builder.EndObject()
@@ -8391,6 +8425,70 @@ def SurfaceMapEnd(builder):
 
 
 
+# The inside of a clear solid, a closed thing that light goes through: bent at its faces, straight between them, coloured by how
+# far it goes inside (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "Clear things that bend light"). BaseColor is what
+# white light has become after `depth`, Roughness that of its faces, and Opacity fades the whole thing; Metalness and Emission
+# are not read.
+class ClearBody(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClearBody()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClearBody(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClearBodyBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClearBody
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClearBody
+    def Ior(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.5
+
+    # ClearBody
+    def Depth(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # ClearBody
+    def Thin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def ClearBodyStart(builder):
+    builder.StartObject(3)
+
+def ClearBodyAddIor(builder, ior):
+    builder.PrependFloat64Slot(0, ior, 1.5)
+
+def ClearBodyAddDepth(builder, depth):
+    builder.PrependFloat64Slot(1, depth, 0.0)
+
+def ClearBodyAddThin(builder, thin):
+    builder.PrependBoolSlot(2, thin, 0)
+
+def ClearBodyEnd(builder):
+    return builder.EndObject()
+
+
+
 # A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 class Surface(object):
     __slots__ = ['_tab']
@@ -8649,8 +8747,19 @@ class Surface(object):
             return obj
         return None
 
+    # It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
+    # Surface
+    def Clear(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClearBody()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SurfaceStart(builder):
-    builder.StartObject(19)
+    builder.StartObject(20)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -8717,6 +8826,9 @@ def SurfaceStartAtRestVector(builder, numElems):
 
 def SurfaceAddBend(builder, bend):
     builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(bend), 0)
+
+def SurfaceAddClear(builder, clear):
+    builder.PrependUOffsetTRelativeSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(clear), 0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -11727,8 +11839,17 @@ class Copies(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Its rows lie so close together that, seen from afar, an even part of them shows the same, each as much larger: a picture
+    # may draw no copy narrower than about a pixel and the fewer of them for it. Never of what stands apart, as stars do.
+    # Copies
+    def Thins(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def CopiesStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def CopiesAddTable(builder, table):
     builder.PrependUint32Slot(0, table, 0)
@@ -11747,6 +11868,9 @@ def CopiesAddShown(builder, shown):
 
 def CopiesAddWhich(builder, which):
     builder.PrependUint32Slot(5, which, 4294967295)
+
+def CopiesAddThins(builder, thins):
+    builder.PrependBoolSlot(6, thins, 0)
 
 def CopiesEnd(builder):
     return builder.EndObject()

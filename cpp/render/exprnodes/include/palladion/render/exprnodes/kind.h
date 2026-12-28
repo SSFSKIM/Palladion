@@ -20,12 +20,19 @@
 namespace palladion::render::exprnodes {
 
 inline constexpr char kKind[] = "engine.expr_surface";
+/// The same for a surface that is cut by the picture (scene::Patches), which is always alone in its node: beside what the other's
+/// hash covers, this one's covers its patches. Its samples are placed before they are evaluated, so it has a pass more.
+inline constexpr char kPatchesKind[] = "engine.expr_patches";
 
-/// Declares the kind. Throws std::logic_error when the registry refuses it.
 /// Where the points of a frame's meshes go from where engine.shapes puts them (scene::Shape::bend), by the same evaluators: its
 /// input and its output are posed.points.v1, and its parameter what shapes::group_hash says of the group.
 inline constexpr char kBend[] = "engine.bend";
 
-void register_kind(graph::Registry& r);  // both
+/// The same of one mesh that is copied and has several forms (scene::Shape::forms): where its points go in each. Two inputs, the points
+/// at rest and, rows.v1, what engine.rows works out of `Shape::told`; its output has form after form (shapes/layout.h).
+inline constexpr char kForms[] = "engine.forms";
+
+/// Declares the four kinds. Throws std::logic_error when the registry refuses one.
+void register_kind(graph::Registry& r);
 
 }  // namespace palladion::render::exprnodes

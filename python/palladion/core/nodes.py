@@ -245,6 +245,9 @@ class Tracked:
     def __int__(self): self._raise("int()")
 
 
+SAID_PLACES = [False]  # whether this process has made a live read of a place in the scene (`mobject.inside`)
+
+
 @dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
@@ -1011,6 +1014,7 @@ class Node:
         the local transforms below `frame` down to this node (package.fbs Read.frame)."""
         if not 0 <= element < 16:
             raise ValueError("a world transform has 16 elements")
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
     def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None,
@@ -1021,6 +1025,7 @@ class Node:
         value of its `choice` shows, and of the node alone."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
+        SAID_PLACES[0] |= frame is None and not captured
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame, drawing))
 
     def read_seen(self, component: int, *, captured: bool = False, through: Node | None = None) -> Expr:
@@ -2505,13 +2510,26 @@ class SurfaceLines:
     width: float = 0.01  # frame units, as a stroke's
 
 
+@dataclass(frozen=True)
+class ClearBody:
+    """The inside of a clear solid, which light goes through, bent (package.fbs `ClearBody`): its surface's `base_color` is what white
+    light has become after `depth`, and `roughness` that of its faces."""
+
+    ior: float = 1.5     # glass; air is 1, a bubble in another
+    depth: float = 0.0   # in the scene's units; 0: a mesh's own mean thickness
+    thin: bool = False   # one sheet stands for a wall with two faces
+    own: bool = False    # `depth` is a function's own mean thickness, by its own numbers: the package has it as large as its node makes it
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
     what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
     count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
-    everywhere else.
+    everywhere else. `samples="auto"`: triangles by the picture, as many in each frame as it shows of the surface, none of
+    whose edges is over a quarter of a pixel off it as far as triangles of 4 pixels go, or with "fast" of 8. A mesh keeps the
+    triangles it has.
 
     A function's surface is shaded by the derivatives of its function, `fn(u, v) -> (x, y, z)`, which returns a fourth number
     where a `color_by` of "formula" colours it by that. A mesh is shaded flat, a
@@ -2544,6 +2562,8 @@ class Surface(Node):
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
 
+    `clear`: it is a clear solid, seen through its bending faces (ClearBody); it then has one colour and nothing on it.
+
     `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
@@ -2553,6 +2573,7 @@ class Surface(Node):
     shader: Node | None = None
     color_scale: Node | None = None
     cut = 0.0
+    by_picture = ""  # "auto" or "fast": a function's surface has its triangles by the picture, and `samples` is for who can't draw such
     closed_box: tuple = ()
     sides_stated = False  # the author said how many sides it has: no look of it changes that
     # Where what its source puts at x, y, z goes, in its own space (package.fbs Surface.bend): three expressions of param(0) to
@@ -2599,7 +2620,7 @@ class Surface(Node):
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, values=None, colors=None, holes: bool = False, **kw):
+                 tangents=None, values=None, colors=None, holes: bool = False, clear: ClearBody | None = None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2612,6 +2633,7 @@ class Surface(Node):
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
         self.lights_others = thrown(lights_others)
+        self.clear = clear
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:
@@ -2627,7 +2649,8 @@ class Surface(Node):
                 raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
-            self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
+            self.by_picture = _by_picture(samples)
+            self.samples = BY_PICTURE if self.by_picture else surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
             if positions is None or indices is None:
@@ -2694,7 +2717,16 @@ class Surface(Node):
     def resolution(self, value) -> None:
         written = f"surface.resolution = {value!r}"
         _warn_resolution_keyword(written)
-        self.samples = surface_counts(value, 2, "samples", written=written)
+        self.by_picture = _by_picture(value)
+        self.samples = BY_PICTURE if self.by_picture else surface_counts(value, 2, "samples", written=written)
+
+
+# The grid of a surface with triangles by the picture where a picture is drawn without them.
+BY_PICTURE = (129, 129)
+
+
+def _by_picture(samples) -> str:
+    return samples if isinstance(samples, str) and samples in ("auto", "fast") else ""
 
 
 class SurfaceKeywordWarning(UserWarning):
@@ -2736,7 +2768,7 @@ def surface_counts(value, least: int, keyword: str, *, written: str | None = Non
         if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
             file, line = call_site()
             raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
-                                  f"or a pair of them along u and v, not {value!r}.", file, line)
+                                  f"a pair of them along u and v, or \"auto\" or \"fast\", not {value!r}.", file, line)
     short = [(name, int(n)) for name, n in (("u", nu), ("v", nv)) if n < least]
     if short:  # the count it names raises every short one, so it builds as written
         file, line = call_site()
@@ -3179,7 +3211,7 @@ class Density(Node):
     NAMES = ("table",)
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
-    maps, color_by, color_scale, shader = (), None, None, None  # what else a surface's colour may come from
+    maps, color_by, color_scale, shader, clear = (), None, None, None, None  # what else a surface's colour may come from
     sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,

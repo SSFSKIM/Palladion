@@ -40,6 +40,9 @@
 #include "palladion/graph/graph.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::render::shapes {
+struct Group;  // groups.h
+}
 namespace palladion::graph {
 
 /// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10.
@@ -105,13 +108,26 @@ struct TodayRoots {
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
-  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
-  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
-  /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
+  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is, and `sent` what
+  /// `sent` below made of that.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& sent, const std::vector<Input>& materials, const std::vector<Input>& hidden, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  /// Of a scene that says what its surfaces send on: adds what those that light its surfaces read that by, of the light of a step or, past
+  /// them, of their mean (view3d::kSentGrid). It is the last of every port `around` of theirs, whatever else is in that.
+  std::function<NodeRef(GraphBuilder&, std::uint32_t light)> sent{};
+  /// Where `shares` or `around` is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
   /// their end, where the registry has them.
   bool edges = false;
+
+  /// What is seen in the clear solids of a view (scene::bends), by rays through them (cpp/render/clear): `front` is an engine.surfaces.front
+  /// of them alone, `seen` the view's opaque surfaces, the next three what the three above say of those, and `thrown` what that function gave. None:
+  /// they are films.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef front, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& mirrored, const std::vector<Input>& thrown, std::uint32_t step, std::uint32_t light, bool whole)> clear{};
+  /// Whether they hide all behind them, so that what surfaces there mirror isn't worked out (view3d::kHidden).
+  bool hides = false;
+  /// And the light of lamps that they send on to the surfaces `seen`. None: they throw a shadow and no light.
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, NodeRef seen, std::uint32_t step, std::uint32_t light)> thrown{};
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
@@ -140,12 +156,11 @@ struct TodayRoots {
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
-  /// Not 0: the 3D is drawn with all of its light, by so many samples a pixel over the whole shutter (cpp/render/traced), in one
-  /// view that `traced` adds. The frame is then described with all_light, and none of what stands for that light is asked for.
-  std::uint32_t samples = 0;
-  /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
-  std::uint32_t sums = ~0u;
-  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
+  /// Not 0: the 3D is drawn with all of its light, as the first so many of its sums have it (cpp/render/traced, source/sums.h), in one
+  /// view over the whole shutter that `traced` adds. The frame is then described with all_light, and none of what stands for that light is
+  /// asked for.
+  std::uint32_t sums = 0;
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, const std::vector<Input>& textures)> traced{};
   /// The pictures of the views that the frame shows (scene::ViewUse), those of the overlay in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {
@@ -174,6 +189,15 @@ float look_exposure(std::uint32_t param);
 
 /// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
 std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
+/// And of one group of its posed meshes, the node that makes their points, as that list has it.
+NodeRef posed_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
+/// The node that says the boxes of its forms.
+NodeRef boxes_node(GraphBuilder& b, const scene::Scene3& s, const render::shapes::Group&);
+/// And the one node that says which form each copy of the frame's has (engine.copy_forms); none where no thing has several.
+std::vector<Input> forms_table(GraphBuilder& b, const scene::Scene3& s);
+/// The one node that gives the words of all of the frame's copies that have some (render/shapes groups.h, copy_words): that one, or
+/// engine.copy_rungs, where some may be drawn coarser than their mesh.
+std::vector<Input> copy_words(GraphBuilder& b, const scene::FrameDescription& d);
 
 /// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
 /// each pixel alone and from those round it, the pixels it paints a shape with, and the texture one makes, a kind for each form it
@@ -209,6 +233,10 @@ bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
 /// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
 /// values are in memory, its passes, and whether those have sizes; and a texture's extent.
 Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
+/// A texture the frame makes, including a field's smaller copies.
+Input made_texture(GraphBuilder& b, const scene::FrameTexture& t);
+/// The values of a table's rows (engine.rows), after whatever makes the fields that they read, each once, in the order of their first use.
+NodeRef rows_node(GraphBuilder& b, const eval::RowWork& work);
 /// The textures of a call that others make for it, in the order of its fields, one of a made field.
 std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& call);
 

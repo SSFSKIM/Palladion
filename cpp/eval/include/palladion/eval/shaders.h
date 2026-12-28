@@ -62,6 +62,9 @@ enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 
 /// In BakedShader.reads there is 64 too, of code that needs the point's ownX or ownY (material_points.slang, kReadsOwnWays);
 /// and what of the light a painted surface's code looks at.
 enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
+/// Its answer before packing is affine in the shadow shares and openness, and uses no slopes. Absent (including older
+/// packages): fit as for a shader which puts a step over the light.
+inline constexpr std::uint32_t kAffineShares = 1u << 29;
 /// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).
 inline constexpr std::uint32_t kLetsThrough = 1u << 24;
 /// And there, of anything that solids wear: its code draws by where a point lies (shaderc's draws_by_place), so that a line of it may be
@@ -72,6 +75,9 @@ inline constexpr std::uint32_t kStatesPlace = 1u << 23;
 /// And there, of a Matter: its code looks at `at.depth`, so that whoever asks works it out; and it can say a way, so that light may get
 /// into it. Without the second it is opaque everywhere, unless the body states a way.
 inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+/// Of an AlongRay: its code looks neither at `ray.near` nor at `ray.far`, so each part of a ray answers as the whole does and nothing tells where
+/// along it the light lies. Then another view's walk can't stand for one of its own (view3d's served_by_one).
+inline constexpr std::uint32_t kWithoutPlace = 1u << 26;
 /// Of either kind of a surface's and of a Matter: its code looks at the surface's own colour (MaterialPoint.base; of a Matter: it may leave
 /// its colour unsaid somewhere, which is then BaseColor). Without it BaseColor is only what indirect light goes by.
 inline constexpr std::uint32_t kUsesBase = 1u << 25;

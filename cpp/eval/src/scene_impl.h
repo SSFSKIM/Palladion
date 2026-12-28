@@ -287,14 +287,7 @@ struct KernelInfo {
   std::vector<std::uint32_t> leaves;
   /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
   std::shared_ptr<const Program> values;  // null where there is none
-  /// A column of a SampledField that the kernel reads at a place that differs over the surface, and one moment.
-  struct Field {
-    std::uint32_t node = kNone, column = kNone;
-    std::uint32_t moment = kNone;               // the output of `values` that is the moment, of a Sampled column
-    std::uint32_t first = 0, textures = 1;      // of the kernel's: the first, as many or all of scene::kFieldTextures
-    std::uint32_t share = kNone;                // which leaf is the share of the way between its two samples
-    std::shared_ptr<const GridField> field;
-  };
+  using Field = KernelField;
   std::vector<Field> fields;
   /// The ShaderValue and SampledField nodes that the makers of its made fields are given.
   std::vector<std::uint32_t> given;
@@ -302,11 +295,12 @@ struct KernelInfo {
   /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
   bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
+  std::array<std::uint32_t, 2> patches{};  // of one that asks for triangles by the picture: the coarsest ones, along u and v
+  bool wide_cells = false;                 // and whether for the faster form
   std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
-inline constexpr std::uint32_t kShareLeaf = 0x40000000u;  // | the place in KernelInfo::fields
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
 /// And, asked for, the outputs of KernelInfo::values.
@@ -638,6 +632,8 @@ struct NodePrep : SourcePrep {
     bool flat = false;
     bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
     bool moves = false;  // where they are, how large and which show may change
+    std::shared_ptr<const RowForms> forms;  // of copies that have forms of their own: those of all the surfaces below it that do
+    bool thins = false;  // far ones may be fewer and larger
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {
@@ -717,6 +713,12 @@ struct NodePrep : SourcePrep {
   /// kernel of it alone where they are data over time. A formula's `kernel` has both.
   std::shared_ptr<const Program> bend;
   KernelInfo bend_kernel;
+  /// Of one that is copied and whose bend reads the copy's row: which form each copy has, of this as of all that is copied with it. Its kernel
+  /// has a Column for each of `form_uses`, which says what of `forms->values` that is, by its place there, and `bend` a parameter more for
+  /// each, which lies in `form_values` for every row at every time.
+  std::shared_ptr<const RowForms> forms;
+  std::vector<RowForms::Use> form_uses;
+  std::vector<Interval> form_values;
   std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too and nothing bends it
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {
@@ -750,6 +752,11 @@ struct NodePrep : SourcePrep {
   bool vertex_colors = false;  // its mesh has a colour at each vertex
   /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
   bool lets_through = false;
+  struct ClearPrep {
+    float ior = 1.5f, depth = 0;
+    bool thin = false;
+  };
+  std::optional<ClearPrep> clear;  // a clear solid's (package.fbs ClearBody)
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -1459,6 +1466,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
   std::int32_t camera = -1;  // the scene's Camera node (scene_camera)
+  bool seen_by_several = false;  // a view shows it through another camera, or it is such a view's scene: all count from few places (counted_from)
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
   std::uint32_t background_of = kWorldFrame;  // Composition.background_of: the node whose FillColor it is, or none
@@ -1609,9 +1617,15 @@ struct SceneEvaluator::Impl {
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
+  /// A surface is coloured by a number of its formula or of its vertices, which none holds either.
+  bool valued = false;
+  /// A surface is a clear solid, which none holds either.
+  bool clears = false;
   /// A surface states its Specular or what lies over it, which none holds either.
   bool glosses = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && !cutters && marks.empty() && !scales && !glosses && !planes && sky_picture < 0; }
+  /// First mesh drawn with colours at its vertices, or -1. A snapshot has no such colours.
+  std::int32_t vertex_paint = -1;
+  bool has_snapshots() const { return vertex_paint < 0 && !pictures && !effects && !materials && !clears && !shapes && !bends && !rows && !densities && !cutters && marks.empty() && !scales && !valued && !glosses && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1920,11 +1934,16 @@ struct SceneEvaluator::Impl {
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one. With `first`, the scene at t0, a node
   /// that chooses is asked of what it draws there; else of every drawing it has.
-  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1, const EvaluatedScene* first = nullptr) const;
+  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1, const EvaluatedScene* first = nullptr, bool frames = false) const;
   /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// The scene at each of `times` (ascending, of any frames): the first in full, and each later one with what varies among them run
+  /// again. Of the nodes that `asked` leaves out, and that no other may read, a later one has the first's values. `begin` is told
+  /// before the first which nodes any later one writes.
+  void evaluate_stretch(std::span<const std::int64_t> times, std::span<const char> asked, const std::function<void(std::span<const char> written)>& begin,
+                        const std::function<void(std::size_t k, const EvaluatedScene&)>& each) const;
   /// `steps`, evaluated for a frame that opens at `t`, with the opening's values (FrameSteps::opened): a scene of its own
   /// only where a step read there varies between it and the first step's instant.
   void evaluate_opening(std::int64_t t, FrameSteps& steps) const;
