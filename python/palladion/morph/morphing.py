@@ -25,6 +25,7 @@ import numpy as np
 from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core.nodes import _Shape
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.membership import _is_root, _top
 from palladion.theme.constants import OUT
@@ -80,6 +81,7 @@ class Morphing(ManimAnimation):
     _translation_offset = True  # its way adds to a place that follows a value
     _changes_shape = True
     _stays = False  # whether the object that changes keeps the outline (a `Transform`)
+    _takes_up = False  # whether a part that an earlier change of the object left as nothing may have a part in this one
     _moves = True  # whether its place goes the way there, as one move (`shapes.Shapes._way`)
     _repaints = True  # whether it takes the target's paint too
     _stays_there = False  # whether the object changes where it stands, wherever it goes meanwhile (`become(b, match_center=True)`)
@@ -141,10 +143,10 @@ class Morphing(ManimAnimation):
     def replaces(self):
         return [(self.target_mobject, self.mobject)]
 
-    def _carrier(self) -> list:
-        """What holds the drawings of an object that draws nothing (a `VGroup()`)."""
+    def _carriers(self) -> list:
+        """What holds drawings of the object beside its leaves (`shapes._Drawings`): all of them of one that draws nothing (a `VGroup()`)."""
         shape = self.__dict__.get("_shape")
-        return [shape.carrier] if shape is not None and shape.carrier is not None else []
+        return [] if shape is None else [*shape.carriers]
 
     def _out_of(self, end: bool = False) -> dict:
         """The node each node of what replaces, as the play begins or at its `end`, comes out of, by its id: it lies
@@ -152,14 +154,16 @@ class Morphing(ManimAnimation):
         from palladion.timeline.shapes import leaf_of
 
         shape = self.__dict__.get("_shape")
-        return {} if end or shape is None or shape.drawer == "source" else {
-            id(p.node): leaf for p in shape.pairs if p.own and (leaf := leaf_of(p.source)) is not None}
+        if shape is None or end != (shape.drawer == "source" and not self._stays):
+            return {}
+        its = ((p.node if not end else leaf_of(p.target), leaf_of(p.source)) for p in shape.pairs if p.own)
+        return {id(n): leaf for n, leaf in its if n is not None and leaf is not None}
 
     def introduces(self):
-        return self._carrier()
+        return self._carriers()
 
     def removes(self):
-        return [*(self.mobjects if self.remover else ()), *([] if self._stays else self._carrier())]
+        return [*(self.mobjects if self.remover else ()), *([] if self._stays else self._carriers())]
 
     # -- the compile -------------------------------------------------------------------
     def _plan(self, compiler) -> None:
@@ -168,8 +172,13 @@ class Morphing(ManimAnimation):
     def _plan_as(self, compiler, item) -> None:
         """Gives the nodes their drawings, for the timeline's `item`: this animation, or the one that holds it."""
         what = type(item).__name__
+        if not self._stays and not self._keeps_source() and (n := self.mobject.node) is not None and n.group_part != fb.Part.Content:
+            at, how = ("what a layer shows inside", "clip") if n.group_part == fb.Part.Clip else ("what a layer shows through", "mask")
+            raise NotImplementedError(
+                f"{what} at {item.site[0]}:{item.site[1]}: {self.mobject!r} is {at} (`{how}=`), and another object doesn't come to be "
+                f"that by taking its place: `Transform(layer.{how}, y)` gives it another shape")
         self._aligned = None  # the family of what draws it, aligned, where what comes after finds it so
-        ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site))
+        ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site, gone=self._takes_up and h is self.mobject))
         self._check_ends(compiler, item, ends)
         beside = not self._stays and compiler.shapes.beside(item)
         self._shape = compiler.shapes.plan(

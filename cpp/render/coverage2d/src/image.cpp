@@ -262,7 +262,8 @@ struct ImageStore::Impl {
   static void read(Entry& e, const ir::Hash& image, const CpuResources& resources) {  // under its lock
     if (e.extent.width) return;
     if (const auto made = resources.made(image)) {
-      e.extent = {made->width, made->height, copies_of(made->width, made->height), made->opaque};
+      e.extent = {made->width, made->height, copies_of(made->width, made->height), made->opaque, {}};
+      if (!made->opaque) e.extent.alphas = alphas(*made, resources.pixels(image)->data());
       return;
     }
     const auto* data = open(image, resources);
@@ -270,8 +271,10 @@ struct ImageStore::Impl {
     uint8_t all = 255;
     for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
     e.extent = {data->width(), data->height(), copies_of(data->width(), data->height()), all == 255, {}};
-    const size_t width = e.extent.width;
-    if (all != 255) e.extent.alphas = std::make_shared<const AlphaMap>(e.extent.width, e.extent.height, [&](uint32_t x, uint32_t y) { return p[4 * (y * width + x) + 3]; }, 255);
+    if (all != 255) e.extent.alphas = alphas(e.extent, p);
+  }
+  static std::shared_ptr<const AlphaMap> alphas(const auto& of, const uint8_t* p) {
+    return std::make_shared<const AlphaMap>(of.width, of.height, [&, width = size_t(of.width)](uint32_t x, uint32_t y) { return p[4 * (y * width + x) + 3]; }, 255);
   }
 };
 

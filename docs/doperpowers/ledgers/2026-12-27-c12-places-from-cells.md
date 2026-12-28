@@ -40,6 +40,24 @@ L4 alone, 1920×1080, 8 steps, master, one program with either rule, in the orde
 - **The other films gain nothing that a whole frame shows.** Their lists for rays get 0.04 to 0.15 ms shorter (`before_play` 0.53 to 0.37, `container_port` 0.35 to 0.29, `saddle` 0.28 to 0.23). The aim of 0.10 to 0.15 for the list isn't reached: what moves is still one list, built in each frame.
 - Item 2 is in both columns, so its own gain isn't measured here.
 
-## Next
+## Small posed shapes, refitted from rest (28 December)
 
-The crowd's largest single cost is still the one build a frame of its small shapes, 6.7 ms. Shapes above 8,192 triangles are refitted from a structure at rest and cost far less. Whether small ones can be too, without rays taking longer through what a refit leaves, is to be measured.
+The one build a frame of a crowd's small shapes is gone. Every posed shape that has a shape at rest is refitted from it, and the
+structures at rest are kept: one for each distinct set of meshes, however many figures wear it.
+
+Forty figures, frames 30 to 54, 1080p, 8 steps, `master-1080p`, `palladion-l4`, in the order old, new, new, old. The clocks were
+held at 1,200 MHz, because the card lowers them in the gaps between two frames and the free runs then differ by 10%. One
+program, with a switch:
+
+| Milliseconds a frame | built each frame | refitted, at rest built for tracing | refitted, at rest built quickly |
+|---|---|---|---|
+| structures of posed shapes | 12.5, 12.4 | 6.3, 6.3 | 3.3, 3.3 |
+| passes that ask rays | 15.6, 15.6 | 15.8, 15.7 | 15.8, 15.9 |
+| all others | 17.5, 17.5 | 17.8, 17.8 | 17.7, 17.4 |
+| **the frame** | **45.7, 45.6** | **39.9, 39.9** | **37.0, 36.8** |
+
+- **The last column is what stands.** A refit of a structure that was built quickly takes half the time of one built for tracing,
+  and rays go through both as fast, to 1%.
+- **No byte of the pictures changes:** frames 30, 42 and 54 are the same in all three ways. A frame keeps about 30 MB more.
+- With the clocks free the frame takes 29 to 33 ms in place of 33, by three runs of the new and three of the old.
+- Six figures gain nothing that a whole frame shows (15.6 to 15.8 ms in both, free clocks, at rest built for tracing).

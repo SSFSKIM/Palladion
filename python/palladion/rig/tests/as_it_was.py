@@ -22,16 +22,26 @@ def sums(numbers: Iterable) -> tuple[int, tuple[float, ...]]:
 
 
 def evaluated(wire: bytes, pld_ir: str, tmp) -> Iterator[float]:
-    """All numbers of what the engine evaluates at every frame. What it names by a digest of its bytes has none."""
+    """All numbers of what the engine evaluates at every frame. What it names by a digest of its bytes has none, nor has a property that is as
+    where nobody says it: so one that the engine learns to know later changes no film that doesn't use it."""
     (tmp / "w.wire").write_bytes(wire)
     run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
     run("build", str(tmp / "w.wire"), "-o", str(tmp / "w.pldn"))
+    unset = {p["name"]: [float(v) for v in p["unset"]] for p in map(json.loads, run("properties").splitlines())}
     todo = [json.loads(line)["nodes"] for line in run("evaluate", str(tmp / "w.pldn")).splitlines()][::-1]
     while todo:
         it = todo.pop()
         if isinstance(it, dict):
-            todo += [v for k, v in reversed(it.items()) if k not in ("kind", "resource", "verbs")]
+            todo += [v for k, v in reversed(it.items()) if k not in ("kind", "resource", "verbs") and not (k in unset and _read(v) == unset[k])]
         elif isinstance(it, list):
             todo += reversed(it)
         else:
-            yield float.fromhex(it) if isinstance(it, str) else float(it)
+            yield _number(it)
+
+
+def _number(v) -> float:
+    return float.fromhex(v) if isinstance(v, str) else float(v)
+
+
+def _read(v) -> list | None:
+    return [_number(x) for x in v] if isinstance(v, list) and not any(isinstance(x, (list, dict)) for x in v) else None

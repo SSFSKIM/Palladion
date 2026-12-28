@@ -484,12 +484,16 @@ def sights(scene) -> dict:
     return out
 
 
+def windows(root: Node) -> list:
+    """`(what shows it, the middle and the height)` of each part of the picture that a view shows, as it goes."""
+    return [(n, _framed(n.seeing, _where(n.seeing, root))) for n in views(root) if n.seeing.window is not None]
+
+
 def frames(scene) -> list:
     """The expressions that the views' frames will hold, for the values they read, which must be on the scene."""
     root = scene.core.root
-    shown = views(root)
-    return [e for n in shown if n.seeing.window is not None for e in _framed(n.seeing, _where(n.seeing, root)) if is_expr(e)] + [
-        c for n in shown for _, value in n.seeing.given for c in value if is_expr(c)]
+    return [e for _, shown in windows(root) for e in shown if is_expr(e)] + [
+        c for n in views(root) for _, value in n.seeing.given for c in value if is_expr(c)]
 
 
 def _where(seeing: Seeing, root: Node):
@@ -502,6 +506,8 @@ def place(scene, compiler) -> tuple[list[Group], list[Group]]:
     """Writes what each view on the scene sees, by its nodes. The frames of those that have one: of the scene, and of a stage."""
     from palladion.timeline.view import _subtree
 
+    followers = compiler.__dict__.get("followers")
+    followed = followers.windows if followers is not None else {}  # where another took the place of the window
     root = scene.core.root
     frames, beside = [], []
     own = scene.__dict__.get("_camera_handle")
@@ -537,13 +543,19 @@ def place(scene, compiler) -> tuple[list[Group], list[Group]]:
                 raise DiagnosticError("VIEW_INVALID", "P.View(only=...): nothing of what it is to show is in the scene", *s.site[:2])
             v.lamps = s.only is not None and not any(isinstance(x, Light) for n in v.only for x in _subtree(n))
         v.but = _nodes(compiler, s.exclude, root, room)
+        for more in compiler.shapes.not_of(s.exclude, v.but):
+            play = more.shape.item
+            raise DiagnosticError("VIEW_INVALID", f"P.View(exclude=...): the {type(play).__name__} at {play.site[0]}:{play.site[1]} drew more shapes "
+                                  "out of a part that is left out, which belong to the whole and would be left out with it. Leave the whole out, "
+                                  "or write ReplacementTransform(x, y) for that change, and leave out the parts of y", *s.site[:2])
+        v.but += tuple(p.node for p in compiler.shapes.not_of(s.only or (), v.only or ()))
         for tracker, _ in s.given:
             if (at := tracker.node.__dict__.get("_counted_on")) is not None:
                 raise DiagnosticError("VIEW_UNSUPPORTED", f"{shown!r} gives {tracker!r} another value, and line {at[1]} of {at[0]} reads its `base`, a "
                                       "plain number, which would stand in both pictures: read `value` there", *s.site[:2])
         v.given = tuple((tracker.node, value) for tracker, value in s.given)
         if s.window is not None:
-            x, y, h = _framed(s, _where(s, root))
+            x, y, h = followed.get(id(n)) or _framed(s, _where(s, root))
             k = high / h
             v.frame = Group(type_name=FRAME_TYPE)
             v.frame.site = s.site
@@ -589,7 +601,7 @@ def _nodes(compiler, handles: tuple, root: Node, room: Node, copies: bool = Fals
         out.extend(got)
         return bool(got)
 
-    add(family_nodes(list(handles), "P.View"))
+    add([*family_nodes(list(handles), "P.View"), *compiler.shapes.carriers(handles)])
     wholes, parts, drawn = _successors(compiler, copies)
     more = True
     while more:
@@ -634,10 +646,9 @@ def _successors(compiler, copies: bool) -> tuple[list, list, set]:
         if shape is None:
             continue
         stays = morph._keeps_source()  # its source, which what the copy turns into takes no place of
-        if shape.carrier is not None:  # of one that draws nothing itself
-            made = nodes(shape.carrier)
-            drawn.update(map(id, made))
-            wholes.append((made, nodes(morph.target_mobject if stays else morph.mobject)))
+        for m in shape.carriers:  # of what draws nothing itself
+            drawn.update(map(id, made := nodes(m)))
+            wholes.append((made, nodes(morph.target_mobject if stays else m.carries if m.by is not None else morph.mobject)))
         if morph._stays or stays and not copies:
             continue  # the object that changes draws it all: the target, unless what comes from a copy is asked for, or the one that a Transform changes
         parts += [([p.node, *(n for n in (leaf_of(p.target),) if n is not None)], old) for p in shape.pairs
