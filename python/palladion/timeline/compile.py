@@ -168,6 +168,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion.mobject.effects import gather, settle_shadows
             from palladion.rig import joined, sheet
             from palladion.theme import tokens
+            from palladion.three_d import sparks
 
             light.place(core, compiler)
             tokens.place(scene)
@@ -196,6 +197,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             maps.settle(core)
             joined.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            sparks.check(compiler)  # by the seconds that its moments are
             if at is None:
                 cuts.check(compiler)
             tokens.settle(scene, compiler)

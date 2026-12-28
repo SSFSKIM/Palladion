@@ -6,8 +6,9 @@ of them in one row, and nothing is smeared from where one went out to where the 
 from the row, the time and the seed alone; nothing is stepped and nothing kept.
 
 **Its way.** The air slows a spark by as much as it is fast, so its way is known at every age: from the speed `v` it has gone
-`v * s(t)` after `t` seconds, `s(t) = (1 - exp(-k t)) / k`, and fallen `g * (t - s(t)) / k`. When it meets the floor has no closed
-form and is found by Newton's steps; what comes after is the same way again, from there, with less speed.
+`v * s(t)` after `t` seconds, `s(t) = (1 - exp(-k t)) / k`, and fallen `g * (t - s(t)) / k`; without air those are `v t` and
+`g t^2 / 2`, and `_flight` has both by one form. When it meets the floor has no closed form and is found by Newton's steps; what
+comes after is the same way again, from there, with less speed.
 
 **A spark that bursts** has some rows more, each for one of the bits that it leaves: each knows of itself where its spark went out.
 
@@ -46,6 +47,7 @@ _COOLS = 3.6  # by how many powers of e it is darker as it goes out
 _SLOWED = 5.0, .6  # the share of its speed that the air takes each second, of the smallest and of the largest
 _ALWAYS = 1e6  # seconds: longer than any film
 _NEVER = 1e3  # seconds: longer than any spark lives
+_LEVEL = 1e-5  # metres a second: what goes down no faster than this goes level
 _MOST = 1 << 18  # rows
 _BITS = 5  # into which one bursts
 _BIT_LASTS, _BIT_SPEED, _BIT_SLOWED = (.02, .06), (1.2, 5.0), 18.0
@@ -79,10 +81,11 @@ def _range(value, name: str, says: str, least: float = 0.0) -> tuple[float, floa
 
 class _Gate(Tracker):
     """The seconds since the first spark may be born, and those since the last. Where nobody says when the first is, the object's coming
-    on the scene does (`comes`), which the compile knows (`settle`); of a blow the last is `_AT_ONCE` later unless said (`blow`)."""
+    on the scene does (`comes`), which the compile knows (`settle`); of a blow (`blow`) the last is `_AT_ONCE` later unless said."""
 
     takes_over = False
     comes = blow = False
+    said = None  # the author's line, where `ends=` is said and only the compile knows whether that is after the first (`check`)
 
 
 class Sparks(SpaceHandle):
@@ -125,7 +128,7 @@ class Sparks(SpaceHandle):
         self._small, self._large = _range(size, "size", "how wide the smallest and the largest are, in metres")
         self._slow, self._fast = slow, fast
         self._g = GRAVITY * _number(falls, "falls", "how heavy they are, from 0, not at all, to 1, as on earth, and more")
-        self._air = max(_number(air, "air", "how much the air slows them, from 0, not at all, to 1, and more"), .02)
+        self._air = _number(air, "air", "how much the air slows them, from 0, not at all, to 1, and more")
         self._spread = _number(spread, "spread", "an angle from the direction, up to P.PI, to all sides", most=math.pi + 1e-9)
         if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 1 << 32:
             _refuse(f"Sparks(seed={seed!r}): a whole number of at least 0; each throws others")
@@ -189,14 +192,19 @@ class Sparks(SpaceHandle):
         """What the rows read of the time, in numbers small enough for a graphics card: where in its turn the table is, and how many there
         have been, one more, so that those before the scene's start have a number too; and the seconds since the first and the last."""
         gate, since, until = self._gate, _since(begins, "begins"), _since(ends, "ends")
+        gate.blow = turn is None
+        if until is not None:
+            if _known(begins) and _known(ends):
+                _in_order(float(begins), float(ends), gate.blow)
+            else:
+                gate.said, MADE[0] = call_site(), True
         if turn is not None:
             turns = X.floor(X.time() / turn)
             self._clock.value = X.time() - turn * turns, turns + 1
         if since is None:
             gate.comes = MADE[0] = True
-            since = X.time() if turn is None else _ALWAYS
+            since = X.time() if gate.blow else _ALWAYS
         if until is None:
-            gate.blow = turn is None
             until = since - _AT_ONCE if gate.blow else -_ALWAYS
         gate.value = since, until
 
@@ -235,7 +243,7 @@ class Sparks(SpaceHandle):
             at, v = self._path(X.minimum(age, life), thrown, k, chance)
             c, round_, fast = 2 * own(1) - 1, math.tau * own(2), _between(*_BIT_SPEED, own(3))
             s = X.sqrt(X.maximum(1.0 - c * c, 0.0))
-            goes = _gone(X.maximum(since_burst, 0.0), _BIT_SLOWED) * X.where(bit, 1.0, 0.0)
+            goes = _flight(X.maximum(since_burst, 0.0), _BIT_SLOWED)[1] * X.where(bit, 1.0, 0.0)
             place = [p + goes * (.4 * a + fast * b) for p, a, b in zip(at, v, (s * X.cos(round_), s * X.sin(round_), c))]
             if self._floor is not None:
                 place[2] = X.maximum(place[2], self._floor)
@@ -278,10 +286,9 @@ class Sparks(SpaceHandle):
                 hits = self._lands(z if first else 0.0, v[2], k)
                 t.formula(name, (hits, *self._thrown_back(v, k, hits, lambda j, first=first: chance((6 if first else 11) + j))))
                 here = X.minimum(left, t.cell(name))
-            e = X.exp(-k * here)
-            s = (1.0 - e) / k
+            e, s, fallen = _flight(here, k)
             places = [p + v[j] * s for j, p in enumerate(places)]
-            z = z + v[2] * s - g * (here - s) / k
+            z = z + v[2] * s - g * fallen
             now = v[0] * e, v[1] * e, v[2] * e - g * s
             goes = now if goes is None else [X.where(left > 0, a, b) for a, b in zip(now, goes)]
             if name is not None:
@@ -290,21 +297,27 @@ class Sparks(SpaceHandle):
 
     def _lands(self, high, up, k):
         """The seconds until a spark so high over the floor that goes up at `up` meets it. From when it would without air, Newton's steps
-        come nearer from one side, since its way bends to one side alone."""
+        come nearer from one side, since its way bends to one side alone. What nothing pulls down lands only if it was thrown down, and
+        far enough for the air."""
         g = self._g
+        if not g:
+            s = high / X.maximum(-up, _LEVEL)  # so long without air
+            y = k * s  # of the way that it goes before the air has stopped it, this share
+            t = s * X.where(y < .1, 1.0 + y * (1 / 2 + y * (1 / 3 + y * (1 / 4 + y * (1 / 5 + y / 6)))),
+                            -X.log(X.maximum(1.0 - y, 1e-6)) / X.maximum(y, .1))
+            return X.where(X.logical_and(up < -_LEVEL, y < 1), X.minimum(t, _NEVER), _NEVER)
         fall = X.sqrt(up * up + 2 * g * high)
-        t = X.where(up > 0, (up + fall) / max(g, 1e-6), 2 * high / X.maximum(fall - up, 1e-6))
+        t = X.minimum(X.where(up > 0, (up + fall) / g, 2 * high / X.maximum(fall - up, 1e-6)), _NEVER)
         for _ in range(4):
-            e = X.exp(-k * t)
-            s = (1.0 - e) / k
-            t = X.clip(t - (high + up * s - g * (t - s) / k) / X.minimum(up * e - g * s, -1e-4), 0.0, _NEVER)
+            e, s, fallen = _flight(t, k)
+            t = X.clip(t - (high + up * s - g * fallen) / X.minimum(up * e - g * s, -1e-4), 0.0, _NEVER)
         return t
 
     def _thrown_back(self, v, k, t, chance) -> tuple:
         """The speed that is left to a spark that meets the floor after `t` seconds: at most nine tenths of what it had, some of it to
         the side."""
-        e = X.exp(-k * t)
-        x, y, down = v[0] * e, v[1] * e, X.maximum(self._g * (1.0 - e) / k - v[2] * e, 0.0)
+        e, s, _ = _flight(t, k)
+        x, y, down = v[0] * e, v[1] * e, X.maximum(self._g * s - v[2] * e, 0.0)
         hard = X.sqrt(x * x + y * y + down * down)
         along, turn, off = .4 + .3 * chance(0), math.tau * chance(1), .18 * hard * X.sqrt(chance(2))
         return x * along + off * X.cos(turn), y * along + off * X.sin(turn), down * (.25 + .35 * chance(3)) + .08 * hard * chance(4)
@@ -389,6 +402,21 @@ def _since(moment, name: str):
                 "the scene's start")
 
 
+def _known(moment) -> bool:
+    return isinstance(moment, (int, float))
+
+
+def _in_order(begins: float, ends: float, blow: bool, comes: bool = False, site=None) -> None:
+    """Refuses a last spark before the first, of which there would be none. A blow may throw all of them in one instant."""
+    if ends > begins + (-1e-6 if blow else 1e-6):
+        return
+    first, fix = f"at {begins:.4g} s", "Say a moment for ends= that is after the first, or leave it out"
+    if comes:
+        first, fix = f"when they come on the scene, {first}", f"{fix}, or say with begins= when they begin"
+    raise DiagnosticError("SOLID_INVALID", f"Sparks(ends=...): the last is born at {ends:.4g} s and the first {first}, so there are none",
+                          *(site or call_site()), fix=f"{fix}.")
+
+
 def _then(v, age) -> list:
     """`v` as it was when the spark was born."""
     return [X.ago(c, age) if is_expr(c) else float(c) for c in map(fold, v)]
@@ -413,9 +441,14 @@ def _between(low: float, high: float, share):
     return low * X.exp(math.log(high / low) * share)
 
 
-def _gone(t, k):
-    """How far a speed of 1 goes in `t` seconds, the air slowing it by the share `k` a second."""
-    return (1.0 - X.exp(-k * t)) / k
+def _flight(t, k) -> tuple:
+    """Of `t` seconds in which the air slows it by the share `k` a second: the share of its speed that is left, how far a speed of 1 has
+    gone, and how far a pull of 1 has had it fall. For little air by a series: there it is a difference of numbers almost the same."""
+    x = k * t
+    most = X.maximum(x, .5)
+    near = 1 / 2 - x * (1 / 6 - x * (1 / 24 - x * (1 / 120 - x * (1 / 720 - x * (1 / 5040 - x / 40320)))))
+    bent = X.where(x < .5, near, (most - 1.0 + X.exp(-most)) / (most * most))  # (x - 1 + exp(-x)) / x^2
+    return X.exp(-x), t * (1.0 - x * bent), t * t * bent
 
 
 def settle(compiler) -> None:
@@ -436,7 +469,20 @@ def settle(compiler) -> None:
         spans = _shown(n.parent, frames)
         if spans and (first := spans[0][0]) > 0:
             since = X.time() - first * compiler.core.frame / FLICKS_PER_SECOND
-            n.value = since, since - _AT_ONCE if n.blow else n.base("value")[1]
+            n.value = since, since - _AT_ONCE if n.blow and n.said is None else n.base("value")[1]
+
+
+def check(compiler) -> None:
+    """Refuses those that end before they begin, once every moment of the script is written out as seconds."""
+    if not MADE[0]:
+        return
+    stack = [compiler.core.root]
+    while stack:
+        n = stack.pop()
+        stack.extend(n.children)
+        if isinstance(n, _Gate) and n.said is not None:
+            begins, ends = (-fold(e) for e in X.replace_leaves(n.base("value"), lambda x: 0.0 if x.op == X.Op.Time else None))
+            _in_order(begins, ends, n.blow, n.comes, n.said)
 
 
 __all__ = ["Sparks"]

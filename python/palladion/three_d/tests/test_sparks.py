@@ -82,9 +82,36 @@ def test_each_flies_as_a_thing_that_falls_and_that_the_air_slows():
     assert there.sum() > 20
     v, k = got["thrown"][there, :3], got["thrown"][there, 3]
     assert np.allclose(got["place"][there], stepped((1, 2, 3), v, k, got["age"][there], falls=.5), atol=1e-4)
-    free = look(P.Sparks((0, 0, 0), P.RIGHT, falls=0, air=0, rate=200), 4.0)
-    there = free["there"]
-    assert np.allclose(free["place"][there], free["thrown"][there, :3] * free["age"][there, None], rtol=.02, atol=1e-3), "straight on"
+
+
+@pytest.mark.parametrize("air", [0, 1e-12, 1e-8, 1e-3, .1, 1, 30])
+def test_with_little_air_or_none_it_is_the_parabola_and_with_no_weight_the_straight_line(air):
+    for falls in (0, 1):
+        got = look(P.Sparks((0, 0, 0), P.RIGHT, falls=falls, air=air, rate=100, lasts=(3, 5), bursts=0), 20.0)
+        there = got["there"]
+        t, v, k = got["age"][there], got["thrown"][there, :3], got["thrown"][there, 3]
+        assert t.max() > 4 and k.max() == pytest.approx(air * 5, rel=.2, abs=1e-15)
+        way, fallen = (t, t * t / 2) if air < 1e-5 else (-np.expm1(-k * t) / k, (t + np.expm1(-k * t) / k) / k)
+        assert np.allclose(got["place"][there], v * way[:, None] - G * falls * fallen[:, None] * (0, 0, 1), rtol=1e-6, atol=1e-6)
+
+
+def test_without_air_it_lands_when_the_parabola_does():
+    got = look(P.Sparks((0, 0, 2), P.RIGHT, spread=60 * P.DEGREES, floor=0, air=0, rate=300, bursts=0), 5.0)
+    up = got["thrown"][:, 2]
+    assert np.allclose(got["first bounce"][:, 0], (up + np.sqrt(up * up + 4 * G)) / G, rtol=1e-9)
+
+
+def test_what_nothing_pulls_down_lands_only_if_it_is_thrown_down():
+    def level(**words):
+        return look(P.Sparks(P.ORIGIN, P.RIGHT, spread=0, falls=0, rate=200, bursts=0, **words), 5.0)
+
+    for air in (0, 1):
+        assert np.array_equal(level(floor=0, air=air)["place"], level(air=air)["place"]), "along the floor"
+    got = look(P.Sparks((0, 0, 1), P.RIGHT, spread=60 * P.DEGREES, falls=0, floor=0, rate=600, lasts=(1, 2), bursts=0), 5.0)
+    down, k, lands = -got["thrown"][:, 2], got["thrown"][:, 3], got["first bounce"][:, 0]
+    far = down > k  # it would get further down than 1 m before the air has stopped it
+    assert .1 < far.mean() < .9 and (lands[~far] == 1e3).all() and np.allclose(down * -np.expm1(-k * lands) / k, np.where(far, 1, down / k), rtol=1e-6)
+    assert (got["second bounce"][:, 0] == 1e3).all()
 
 
 def test_most_of_them_stay_within_the_spread_and_to_all_sides_is_even():
@@ -214,6 +241,51 @@ def test_a_blow_throws_so_many_at_once():
     assert .08 - 1e-9 <= age.min() and age.max() <= .1 + 1e-9
     slower = look(P.Sparks(count=100, begins=1, ends=1.5), 1.5)["age"]
     assert slower.max() > .49 and slower.min() < .01
+
+
+@pytest.mark.parametrize("words", [dict(count=20), dict(rate=100)], ids=str)
+def test_the_last_before_the_first_is_refused_where_it_shows_nothing(words):
+    with pytest.raises(DiagnosticError, match=r"last is born at 1 s and the first at 2 s.*after the first"):
+        P.Sparks(begins=2, ends=1, **words)
+
+    def film(first=0, **more) -> P.Scene:
+        s, ball = P.Scene(fps=10), P.Sphere()
+        s.add(ball)
+        s.wait(1)
+        go = ball.animate(run_time=1).shift(P.UP)
+        sparks = P.Sparks(**words, **{k: getattr(go, v) if isinstance(v, str) else v for k, v in more.items()})
+        if first:
+            s.wait(first)
+        s.add(sparks)
+        s.play(go)
+        return s
+
+    for more in (dict(begins="end", ends="start"), dict(begins="end", ends=1.5), dict(begins=2.5, ends="end")):
+        with pytest.raises(DiagnosticError, match=r"last is born at \S+ s and the first at \S+ s, so there are none"):
+            film(**more).to_wire()
+    with pytest.raises(DiagnosticError, match=r"last is born at 1.5 s and the first when they come on the scene, at 3 s.*say with begins="):
+        film(first=2, ends=1.5).to_wire()
+    for more in (dict(begins="start", ends="end"), dict(ends="end"), dict(ends=1.5), dict(begins="start")):
+        film(**more).to_wire()
+
+
+def test_a_blow_that_comes_on_keeps_the_end_that_is_said(pld_ir, tmp_path):  # noqa: F811
+    s, blow = P.Scene(fps=10), P.Sparks(count=20, ends=1.7)
+    s.wait(1)
+    s.add(blow)
+    s.wait(1)
+    got = golden.Evaluated(pld_ir, s, tmp_path).node(blow._gate, 15)["properties"]["value"]
+    assert [float.fromhex(v) for v in got] == pytest.approx([.5, -.2])
+
+
+def test_a_blow_may_be_one_instant_and_a_rate_takes_time():
+    assert look(P.Sparks(count=30, begins=1, ends=1, bursts=0), 1.01)["there"].sum() == 30
+    s, go = P.Scene(fps=10), P.Wait(1)
+    s.add(P.Sparks(count=30, begins=go.end, ends=go.end))
+    s.play(go)
+    s.to_wire()
+    with pytest.raises(DiagnosticError, match="so there are none"):
+        P.Sparks(begins=1, ends=1)
 
 
 def test_a_rate_that_follows_a_value():
