@@ -55,7 +55,7 @@ from .sheet import Sheet, in_reach
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
 from .skin import Added, OnJoint
 from .spring import Spring, following
-from .staging import ALL, COMES, Stages
+from .staging import ALL, COMES, Stages, nodes_of
 from .stance import answer, filled
 from .stances import Stance
 from .trunk import BOWS, VOLUME, Trunk, _up_from
@@ -326,12 +326,14 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self._members_changed()
         return self
 
-    def add(self, *mobjects, on=None, name: str | None = None, round: float | Sequence[float] | None = None, hangs=None) -> "Rig":
+    def add(self, *mobjects, on=None, name: str | None = None, round: float | Sequence[float] | None = None, hangs=None, alike: bool = True) -> "Rig":
         """Puts `mobjects` on a joint, a chain or marks of the figure, over what it has; a part of a picture it was made of stays in
         its place there. What goes on a joint stays where it is seen and goes with the joint from then on. What bends is taken
         as it is drawn for the figure as that was drawn. Both hold for a figure that was moved, posed or goes by a value before. `name`: what the figure and its poses call the part. `round`: how far to either
         side of a chain's joints what lies there is round, instead of all along the bones. `hangs`: how much of what a drawing on the back has below the hips,
-        a coat's skirt, a dress, hangs down and lies on the legs, 1 unless said, 0 goes on straight with the back; or a `P.Spring`, how it swings; or a `P.Hang`."""
+        a coat's skirt, a dress, hangs down and lies on the legs, 1 unless said, 0 goes on straight with the back; or a `P.Spring`, how it swings; or a `P.Hang`.
+        `alike`: of a figure drawn from several sides, a part that was drawn from one and not from across from there is seen from there turned over, as in a mirror; False for a patch or a
+        pocket that is on one side only."""
         parts = [m for m in mobjects if not getattr(m, "_VALUE", False)]
         if not parts:
             return super().add(*mobjects)
@@ -357,20 +359,28 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
                     self._unknown(n)
         elif on not in self._places and on not in self.skeleton.chains and self._through(on) is None:
             self._unknown(on)
-        if any(map(self._by_stance, parts)):  # each in its turn: what is given later lies over what is given before
-            for staged, them in groupby(parts, self._by_stance):
+        given = parts
+        if self._views is not None:
+            self._makes_its_other_half()
+        if self._views is not None and alike:
+            parts = [self._from_both_sides(m, on) for m in parts]
+        if any(map(self._by_stance, parts)) or parts != given:  # each in its turn: what is given later lies over what is given before
+            theirs = dict(zip(map(id, parts), given))
+            for staged, them in groupby(parts, lambda m: self._by_stance(m) or theirs[id(m)] is not m):
                 if not staged:
-                    self.add(*them, on=on, round=round)
+                    self.add(*them, on=on, round=round, alike=alike)
                     continue
                 for m in them:
-                    self._add_staged(m, on, name or f"{on if isinstance(on, str) else on[0]} drawing", round)
+                    self._add_staged(m, on, name or f"{on if isinstance(on, str) else on[0]} drawing", round, alike)
                     if isinstance(on, str) and on not in self._places:
                         self._along_chain.setdefault(on, []).append(m)
+                    if theirs[id(m)] is not m and name is not None:
+                        self._drawn[name] = theirs[id(m)]
             return self
         if isinstance(on, str) and on in self._places:
             if limbs := [m for m in parts if isinstance(m, Limb)]:
                 raise ValueError(f"{limbs[0]!r} bends along a chain, and {on!r} is a point: on= one of {_list(self.skeleton.chains)}")
-            self._carry(parts, on)
+            self._carry(parts, on, alike)
             self._covers(on, parts)
         elif isinstance(on, str):
             self._add_bent(parts, on, round)
@@ -383,6 +393,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             elif isinstance(m, Acting):
                 self._poses_face(m, name or "face", on)
             self._of_a_side(m, on)
+            if self._views is not None and not alike:
+                self._one_sided.append((nodes_of(m), self._last_of(on)))
         if name is not None:
             self._drawn[name] = parts[0]
         return self
@@ -391,7 +403,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         """What holds a part that the figure has already, in a picture it was made of."""
         return next((h for h in self.get_family() if any(m is part for m in h._submobjects)), None)
 
-    def _carry(self, parts: Sequence[Mobject], on: str) -> None:
+    def _carry(self, parts: Sequence[Mobject], on: str, alike: bool = True) -> None:
         """Puts parts on a joint: those the figure doesn't have together over the rest, each of the others where it lies."""
         new = [m for m in parts if self._within(m) is None]
         for m in parts:
@@ -402,6 +414,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             held.add(m)
         if new:
             held = Carried(self._places[on])
+            held.alike = alike
             super().add(held)
             held.add(*new)
 
@@ -977,7 +990,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
                     write(t.node, "value", tuple(v.node.read("value", i) - (there[i] if i or self._views is None else seen * there[i]) for i in (0, 1)))
         for n, m in self._marks.items():
             placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage, stands, aside)), 0.0)
-        self._write_stances()
+        self._write_stances(moves)
         for how, falls in self._falls.items():
             way, values = self._columns[how]
             values = [(v.node.read("value", 0), v.node.read("value", 1)) for v in values[:len(way.first)]]
