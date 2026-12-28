@@ -41,7 +41,7 @@
 #define WORLD_TOGETHER 32
 
 // All that lies in one plane, a picture by itself (engine.planes2d): a record each, behind the layers' parts.
-#define PLANE_WORDS 40
+#define WORLD_PLANE_WORDS 48
 #define PLANE_CORNER 0    // int, two: the frame's pixel that is its first cell, a multiple of sixteen
 #define PLANE_ACROSS 2    // whole: tiles, across and down
 #define PLANE_FAR 4       // 1 / z: what it gains by a pixel along x, along y, and at pixel (0, 0)
@@ -57,6 +57,8 @@
 // numbers are what 1 / z gains meanwhile, as PLANE_FAR has it.
 #define PLANE_BACK 16
 #define PLANE_ON 28
+#define PLANE_SHARP 40    // whole: which of the products holds it before the lens, and how often that is halved
+#define PLANE_SHARP_CORNER 44  // int, two: that one's first pixel; and whole, its tiles, across and down
 #define PLANE_IS_LEVEL 1    // as far off everywhere, and no layer goes through it while the shutter is open
 #define PLANE_IS_COLOURED 2 // it lets through more of one colour than of another
 #define PLANE_IS_GROUND 4   // a layer that is drawn stands on it
@@ -81,14 +83,19 @@
 #define SHEET_FLAGS 8     // WORLD_IS_PLUS, WORLD_IS_MULTIPLY
 
 // What a layer is under a tile of the frame, four bits each, eight to a word: whether it shows, whether anything finer
-// than a smooth change does, and whether it hides all behind it.
+// than a smooth change does, whether it moves farther than a pixel reads for itself, and whether it hides all behind it.
 #define SEEN_SHOWS 1
 #define SEEN_FINE 2
+#define SEEN_FAR 4
 #define SEEN_HIDES 8
 
-// A lens copy (engine.lens2d): a word for each of its tiles, as above, up to a multiple of four; then its cells, two words
-// each, halves of premultiplied light, row after row, with one more on every side.
+// A lens copy (engine.lens2d): its cells, a texture of halves, premultiplied light, with one more on every side; and behind
+// the last row of them a number for each of its tiles, as above, side by side in rows as wide as the cells'. (Told by bits in
+// the tiles' own cells, `find` took 6 ms for a frame at 2160p in place of .2; a buffer beside the texture cost a film 5 % of
+// its processor time.)
 #define COPY_TILE 16
+#define COPY_WORD_ROWS(across, down) (((across) * (down) + COPY_TILE * (across) + 1) / (COPY_TILE * (across) + 2))
+#define COPY_HIGH 5       // of its part's record: one over the texture's height (binary32)
 #define COPY_PART 64      // tiles each way of a part at most
 #define COPY_REACH 10     // the most cells that a disc reaches from its middle
 // The disc: one over its area in cells; then for each row of cells from -reach to reach along y, a box in its place: how many
