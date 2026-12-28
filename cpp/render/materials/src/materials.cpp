@@ -153,6 +153,9 @@ struct BendPush {
 static_assert(sizeof(BendPush) == view3d::shaders::push::bends::g::size && sizeof(BendPush) <= gpu::kPushBytes);
 constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16, kLooksTwice = 1, kLooksAll = 2, kFewPlaces = 4;  // material_points.slang's
 constexpr Bytes kDearPs = 110, kDearestPs = 1000;  // asking_of
+// What a point may cost by its shader's own word and still be asked with both moments' numbers: about what the second view costs a pixel
+// that this may save, 10 to 15 ns. An open sea says a hundred times as much, and is another at every moment.
+constexpr Bytes kTwicePs = 10'000;
 // told.slang's.
 struct TellPush {
   Bytes chunks, bits, rest, told, others[2], copies;
@@ -168,9 +171,8 @@ std::vector<U> told_bits(const FrameData& d, U step, U other) {
   asked.resize((scene.draw_count + 31) / 32);
   std::vector<U> dear(asked.size());
   for (const auto& look : d.looks()) {
-    // An open sea is another at every moment, and to ask it once more costs as much as the view that this would save.
     const U bit = 1u << (look.draw % 32), of = look.draw / 32;
-    if ((asked[of] & bit) && point_ps(d, d.calls()[look.call].code, gpu::DeviceClass::VulkanCore) > kDearestPs) asked[of] &= ~bit, dear[of] |= bit;
+    if ((asked[of] & bit) && point_ps(d, d.calls()[look.call].code, gpu::DeviceClass::VulkanCore) > kTwicePs) asked[of] &= ~bit, dear[of] |= bit;
   }
   out.insert(out.end(), asked.begin(), asked.end()), out.insert(out.end(), dear.begin(), dear.end());
   return out;
