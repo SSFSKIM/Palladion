@@ -2346,7 +2346,9 @@ class Fit {
           is += said * much[l][int(c)];
         }
         if (known) {
-          const float shade = (seen.matte[i][int(c)] + seen.mirror[i][int(c)]) * seen.exposure[i], count = eye * shade * rises(shade * std::max(is, 0.f));
+          // Where a sheet's other side is nearly shut in, by what stands against it, the places can't say what light it gets: such a
+          // point counts little, else it takes the numbers from all the cloth round it.
+          const float shade = (seen.matte[i][int(c)] + seen.mirror[i][int(c)]) * seen.exposure[i], count = eye * shade * rises(shade * std::max(is, 0.f)) * (seen.past[i] ? one[0] : 1.f);
           for (const std::size_t k : there)
             for (std::size_t x = 0; x < kNumbers; ++x) row[kNumbers * k + x] *= count;
           for (float& v : rest) v *= count;
