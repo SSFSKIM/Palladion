@@ -150,5 +150,6 @@
 #     And a part of an open sea: LiquidSolver.sea (LiquidSea).
 #     And smoke that comes out in patches: Vent.patches.
 #     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
+#     How much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
 version = 87
-fingerprint = "2672680679a0c6ac6ce5eaa297c2f88f1f87c3db3bf8b4b95e81b67ddf0ea07e"
+fingerprint = "d907eb6a3d4288d07c38a003f6f2b95a4696e0666e109b209b857d581711eec2"

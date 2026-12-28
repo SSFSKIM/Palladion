@@ -434,6 +434,7 @@ table FinishSection {
   overlay_above:bool (id: 13);
   glare:float (id: 14);
   vignette:float (id: 15);
+  contrast_color:float = 1 (id: 16);     // at most 1; 1 where neither the contrast nor the saturation is above 1
 }
 
 table FrameSnapshot {
