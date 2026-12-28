@@ -469,6 +469,10 @@ On an L4 with nothing else running, 1080p, 8 steps of the shutter from two views
 
 The rays are nearly all of it. Pixels without a place used to be the dearest part after the rays, 28 to 30 ms a frame in the classroom; now they and the sharing together are 3. A five-minute film like the classroom takes 23 minutes more with 64 rays and 86 more with 256.
 
+### What is tested
+
+At ecd7f5cf44 on Vulkan's software driver all 23 cases of the four suites that it touches are well (`pld_render_gather_gpu_test`, `pld_render_arrived_gpu_test`, `pld_render_mirror_gpu_test`, `pld_view3d_arrived_gpu_test`). Two are new. A wall in a frame may be .7 codes off with few rays: it is .41 with 16 and .31 with 64, and was 1.02 and .93 with the first form. Thin rods may have no specks: they have none, and had 113. On a card this head was not run by itself; the runs of `c5/gather-55`, in which it is merged, cover that. Metal: not run. The pictures, the motion and the times above are from the trial program on `c12/near-read` (ea70244ce8), which has the same rule on an older base; two small mends of the review came after it and aren't in those pictures (a hole in a mask is no near layer, and the word for "no place" is one that no light has).
+
 ### What it comes to
 
 - **The default stays as it is.** In a room with a window what a place sees near by is worth having; most scenes gain nothing by it, and a frame takes 2 to 4.5 times as long with 64 rays, 6 to 14 times with 256.
