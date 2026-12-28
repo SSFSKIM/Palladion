@@ -804,7 +804,7 @@ class Job {
   /// Metal's text alone of each kernel (shaderc.fbs Compile.spirv). What is wrong with the shader otherwise is the other answer's to say.
   void metal_only() {
     const Block block = block_of(out_->fields, repeats_, point_);
-    if (block.painted || point_ == kMatter) {  // what it looks at decides what it is handed
+    if (block.painted || point_ == kMatter || (block.surface && may_be_asked_once())) {  // what it looks at decides what it is handed, or which kernels it has
       const auto pushed = linked(Of::Near);
       Fault why;
       const auto m = pushed ? parse(words_of(emit(pushed, kShipped)), why) : std::nullopt;
@@ -935,6 +935,17 @@ class Job {
 
   /// A surface's shader whose points may be asked at more than one place has a second kernel, for the first answers alone (wrapper.cpp, first_surface).
   bool asked_again(const Block& block) const { return block.surface && !(out_->reads & kAskedOnce); }
+  /// Whether `reads` may say so: false where every one in its files is 0 or made of names of the mesh's. What it is, reads() finds out, for which the
+  /// examined kernel has to be there.
+  bool may_be_asked_once() const {
+    static const std::regex any("\\breads\\s*="), plain("\\breads\\s*=\\s*(0u?|kReads\\w+(\\s*\\|\\s*kReads\\w+)*)\\s*[;,]");
+    for (const auto& f : q_.files) {
+      const std::string code = code_of(f->text);
+      const auto count = [&](const std::regex& of) { return std::distance(std::sregex_iterator(code.begin(), code.end(), of), std::sregex_iterator()); };
+      if (count(any) != count(plain)) return true;
+    }
+    return false;
+  }
 
   bool faulty() const {
     return std::any_of(out_->messages.begin(), out_->messages.end(), [](const auto& m) { return m->error; });

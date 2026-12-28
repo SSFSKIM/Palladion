@@ -15,6 +15,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/ir/shader_source.h"
+#include "palladion/render/package/package.h"
 #include "palladion/shaderc/client.h"
 #include "palladion/shaderc/kernels.h"
 #include "saved_shaders.h"
@@ -158,6 +159,13 @@ TEST(ShaderStage, APackageThatIsDrawnHereAloneWaitsForNoMetal) {
 #else
   EXPECT_EQ(metal, 0u);
 #endif
+  // It opens for a renderer here, with the pipelines that the package which stays has too.
+  const auto whole = jobs::build_package(f.s.wire(), d);
+  ASSERT_TRUE(whole) << said(d);
+  const auto w = ir::parse_container(whole->file, ir::Verify::Full, d);
+  const auto quick = palladion::render::package::Package::open(*c), stays = palladion::render::package::Package::open(*w);
+  ASSERT_EQ(quick->shaders().size(), stays->shaders().size());
+  for (std::size_t k = 0; k < quick->shaders().size(); ++k) EXPECT_EQ(quick->shaders()[k].module->id, stays->shaders()[k].module->id);
 }
 
 TEST(ShaderStage, ABuildAsksNothingItHasAnswersFor) {

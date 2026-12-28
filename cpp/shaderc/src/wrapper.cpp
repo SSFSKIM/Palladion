@@ -772,7 +772,9 @@ const char* kernel_name(Point p, Format f, bool repeats) {
 }
 
 namespace {
-bool first_alone(const Kernel& k) { return k.first || (k.reads & kAskedOnce) != 0; }
+// Which of the two a surface's kernel is. A material that is asked once keeps shipped_surface's, whose kPldEdges is false then: the open sea was dearer by
+// first_surface's (an L4, 1080p: 5.6 -> 6.2 and 5.15 -> 6.45 ms, at 8 steps of the shutter 11.4 -> 13.7). Painted ones weren't timed.
+bool first_alone(const Kernel& k) { return k.first || (k.point == kPainted && (k.reads & kAskedOnce) != 0); }
 }  // namespace
 std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far) {
   static const char* const texels[] = {"float", "float2", "float4", "float", "float2", "float4", "uint", "uint2", "uint4"};

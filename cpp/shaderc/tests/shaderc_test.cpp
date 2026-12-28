@@ -15,6 +15,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <regex>
+#include <set>
 #include <thread>
 #include <tuple>
 
@@ -1793,7 +1795,14 @@ TEST(ShadercEdits, MetalsTextAskedForAloneIsTheSame) {
         if (k->metal) all.emplace_back(k->kernel.empty() ? c.kernel : k->kernel, of == &c.places, k->code);
     return all;
   };
-  for (const edits::Sample& s : edits::samples()) {
+  // And of two that say that they are asked once, which have the kernel for first answers alone.
+  std::vector<edits::Sample> all = edits::samples();
+  std::vector<std::string> once;
+  for (const edits::Sample& s : all)
+    if (s.kind == &wire::CompileT::material) once.push_back(std::regex_replace(std::string(s.text), std::regex("reads = 0"), "reads = kAskedOnce"));
+  ASSERT_EQ(once.size(), 2u);
+  for (const std::string& text : once) all.push_back({"asked once", text.c_str(), &wire::CompileT::material, 0, 0});
+  for (const edits::Sample& s : all) {
     auto both = edits::edited(s, 5, true), alone = edits::edited(s, 5, true);
     alone.compile->spirv = false;
     const auto a = client().ask(both), b = client().ask(alone);
@@ -1801,6 +1810,10 @@ TEST(ShadercEdits, MetalsTextAskedForAloneIsTheSame) {
     EXPECT_FALSE(metal(*a->compiled).empty()) << s.name;
     EXPECT_EQ(metal(*a->compiled), metal(*b->compiled)) << s.name;
     EXPECT_EQ(metal(*b->compiled).size(), b->compiled->codes.size() + b->compiled->places.size()) << s.name;
+    std::multiset<std::string> of_spirv, of_metal;
+    for (const auto& k : a->compiled->codes) (k->metal ? of_metal : of_spirv).insert(k->kernel);
+    EXPECT_EQ(of_spirv, of_metal) << s.name;
+    if (s.name == std::string("asked once")) EXPECT_EQ(of_spirv.size(), 1u);
   }
 }
 
