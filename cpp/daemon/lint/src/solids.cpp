@@ -183,6 +183,7 @@ Solids::Solids(const ir::Container& package, const eval::SceneEvaluator& evaluat
     if (n.kind_type() == S::NodeKind::Camera && camera_ < 0) camera_ = std::int32_t(i);
     const auto* surface = n.kind_as_Surface();
     if (!surface || n.part() != S::Part::Content) continue;
+    if (copies_[i] >= 0 && evaluator.places_on_card(std::uint32_t(copies_[i]))) continue;  // no known solids for this sweep
     surfaces_.push_back(i);
     if (const auto* p = surface->source_as_ParametricSurface()) {
       const std::array<std::uint32_t, 3> out{p->x(), p->y(), p->z()};

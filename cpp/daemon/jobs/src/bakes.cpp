@@ -158,7 +158,11 @@ class Times {
         std::vector<std::uint32_t> shown, std::vector<std::uint32_t> formulas, const S::Bake& run, std::function<std::pair<std::int64_t, double>(std::int64_t)> told = [](std::int64_t t) { return std::pair{t, 1.}; })
       : told_(std::move(told)), e_(e), as_(as_of(run)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)), rests_(run.from_rest()) {}
   /// And of these, that are copied, where the copies are.
-  void copied(std::vector<std::uint32_t> of) { copied_ = std::move(of); }
+  void copied(std::vector<std::uint32_t> of) {
+    for (const auto n : of)
+      if (e_.places_on_card(*e_.copied_by(n))) not_yet("touches copies placed by a shader's field; their places are the card's alone");
+    copied_ = std::move(of);
+  }
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -590,6 +594,7 @@ Skin skin_of(const Setup& u, std::uint32_t node) {
 
 /// Of a surface that is copied, all its copies as one skin in its own space, as they are at the run's first moment `t`. They have to stay.
 Skin with_copies(const Setup& u, std::uint32_t node, Skin skin, std::int64_t t) {
+  if (u.evaluator.places_on_card(*u.evaluator.copied_by(node))) not_yet("meets the copies of " + called(u.comp, node) + ", placed by a shader's field; their places are the card's alone");
   const eval::EvaluatedScene s = u.evaluator.evaluate_as(as_of(u.bake), u.seen(t), u.told(t));
   const auto still = u.evaluator.copies_key(node, s);
   for (std::uint32_t n = 1; n <= u.last(); ++n)

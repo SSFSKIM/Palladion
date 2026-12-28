@@ -1192,6 +1192,8 @@ class Gatherer {
     const RowTables::Instant at{now.time, now.reads};
     const RowTable* table = e_.rows ? e_.rows->table(c->table()) : nullptr;
     if (!table) return;
+    const auto& copies = *e_.nodes[node].copies;
+    if ((copies.places && copies.places->plan.made) || (copies.looks && copies.looks->plan.made)) return;  // no placement or look for this CPU estimate
     struct Part {
       std::uint32_t surface, look, child, color, glow, metal, rough, opacity;
       Mat4 below;

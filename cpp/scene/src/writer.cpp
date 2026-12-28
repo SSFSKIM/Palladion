@@ -452,7 +452,11 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
-void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const { rows.step(rows_at(sc, i)); }
+void Writer::step(WorkingRows& rows, const Scene& sc, std::uint32_t i) const {
+  if (!rows.reads_fields()) return rows.step(rows_at(sc, i));
+  rows.take(rows_at(sc, i), *o_.shaders, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; },
+            [&](std::uint32_t f) { return view_of(f); });
+}
 
 eval::RowTables::Instant Writer::rows_at(const Scene& sc, std::uint32_t user) const {
   const Scene its = e_.seen_by(sc, user);
@@ -463,8 +467,8 @@ Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
   Rows3 out{copies, {e_.rows, c.places}, nullptr};
   if (c.looks) {
-    eval::RowWorking looks(e_.rows, c.looks);
-    looks.step(rows_at(sc, copies));
+    WorkingRows looks(e_.rows, c.looks);
+    step(looks, sc, copies);
     out.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return out;
@@ -500,7 +504,7 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
   std::vector<double> tables;
   for (double v : eval::leaf_values(prep(i).kernel, its.time, its.reads, &tables)) params.push_back(f32(v));
   if (!prep(i).kernel.fields.empty())
-    surface_fields_at(*o_.shaders, i, prep(i).kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures, [&](std::uint32_t f) { return view_of(f); });
+    surface_fields_at(*o_.shaders, prep(i).kernel, tables, [&](std::uint32_t n, S::PropertyId id, std::uint32_t x) { return sc.node(n)[id][x]; }, textures, [&](std::uint32_t f) { return view_of(f); });
 }
 
 /// A mesh whose points are data over time, where it stands along its samples at each step.
@@ -575,7 +579,7 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
     const auto& g = node(sc, s.node).geometry;
     g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
   }
-  for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
+  for (Rows3& r : rows3_) step(r.places, sc, r.node);
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
@@ -3814,7 +3818,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
           at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-          at->first.places.step(rows_at(sc, std::uint32_t(over)));
+          step(at->first.places, sc, std::uint32_t(over));
           at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
         }
         auto c = copied(i, at->first);
@@ -4455,7 +4459,7 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   l.most_smear = said.most_smear, l.blur = f32(clamp01(n[P::MotionBlur][0]));
   l.entity = p.entity;
   if (said.looks) {
-    eval::RowWorking looks(e_.rows, said.looks);
+    WorkingRows looks(e_.rows, said.looks);
     step(looks, s0, i);
     l.looks = std::make_shared<const eval::RowWork>(looks.done());
   }

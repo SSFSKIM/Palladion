@@ -21,6 +21,8 @@
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
 
+namespace palladion::scene { struct FrameTexture; }
+
 namespace palladion::eval {
 
 /// ColumnRead.component of the row itself, and of the author's number of it.
@@ -219,6 +221,17 @@ struct RowSources {
 };
 RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user, bool worn = true);
 
+class GridField;
+/// A column of a SampledField that the kernel reads at a place that differs from point to point or row to row, and one moment.
+struct KernelField {
+  std::uint32_t node = kNone, column = kNone;
+  std::uint32_t moment = kNone;               // the output that is the moment, of a Sampled column
+  std::uint32_t first = 0, textures = 1;      // of the kernel's: the first, as many or all of scene::kFieldTextures
+  std::uint32_t share = kNone;                // which leaf is the share of the way between its two samples
+  std::shared_ptr<const GridField> field;
+};
+inline constexpr std::uint32_t kShareLeaf = 0x40000000u;  // | the place in the kernel's fields
+
 /// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
 /// rows at once, on a GPU.
 struct RowPlan {
@@ -237,9 +250,15 @@ struct RowPlan {
     std::shared_ptr<const Graph> graph;
     std::vector<std::uint32_t> outputs;
     ir::Hash name;                      // of the graph and the outputs, by which its kernel is found
-    std::vector<std::uint32_t> leaves;  // a read of the composition, kNone for time, or kAhead and which output of `ahead`
+    std::vector<std::uint32_t> leaves;  // a read of the composition, kNone for time, kAhead | an output of `ahead`, or kShareLeaf | a field
     static constexpr std::uint32_t kAhead = 1u << 31;
     std::shared_ptr<const Program> ahead;  // what one number says for every row, worked out on the CPU in 64 bits
+    struct Fields {
+      std::vector<KernelField> reads;
+      std::shared_ptr<const Program> moments;  // seconds along the sampled fields, one moment for all rows
+      std::uint32_t first = 0;                // texture of this formula in the step
+    };
+    std::shared_ptr<const Fields> fields;
     struct Use {
       std::uint32_t value = 0, component = 0;
       bool operator==(const Use&) const = default;
@@ -250,6 +269,9 @@ struct RowPlan {
   };
   std::vector<Value> values;           // each after what it uses
   std::vector<std::uint32_t> wanted;   // by what was asked for
+  std::uint32_t textures = 0;          // per step, in the order of values
+  bool made = false;                   // a shader makes at least one
+  std::string error;                   // where a field cannot be read by a kernel
 };
 
 /// Where a copy stands and which child it is: values of a RowPlan, kNone for none.
@@ -279,6 +301,7 @@ struct RowWork {
   std::vector<std::uint32_t> of;            // the tables that the plan's values are of
   std::vector<RowTable::Moment> moments;    // step after step, where each of them lies
   std::vector<float> leaves;                // step after step, the leaves of the plan's formulas in their order
+  std::shared_ptr<const std::vector<scene::FrameTexture>> textures;  // likewise, kept by the writer; step() keys them by value
   ir::Hash hash;                            // of all that decides the result, and nothing else
   RowTable::Moment moment(std::uint32_t step, std::uint32_t table) const;
 };
@@ -323,7 +346,7 @@ class RowTables {
   std::uint32_t own(std::uint32_t node, schema::PropertyId property) const;
   /// `wanted`: tables and columns.
   /// `itself`: beside those, the row itself of this table (Of::Row), the last wanted.
-  RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself = kNone) const;
+  RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself = kNone, bool kernel = false) const;
   /// What a Copies needs for its places, `children` of its children being content; and to keep some columns of a table.
   RowAsk placing(const schema::Copies& copies, std::uint32_t children) const;
   /// `place`: which of `columns` is a place to be counted from its table's origin (RowTable::origin), a formula's from 0.
@@ -366,6 +389,7 @@ class RowTables {
   std::map<std::uint32_t, Held> tables_;
   std::vector<std::uint32_t> nodes_;
   std::vector<schema::ColumnReadT> reads_;
+  std::map<std::uint32_t, std::shared_ptr<const FieldReading>> fields_;
   std::map<std::pair<std::uint32_t, schema::PropertyId>, std::uint32_t> own_;
 };
 /// The instant at which a node's rows are asked for, `along` the node's own (EvaluatedNode::along), none where no sample is in them.
@@ -377,7 +401,9 @@ inline RowTables::Instant rows_at(std::int64_t flicks, std::span<const double> r
 class RowWorking {
  public:
   RowWorking(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask);
-  void step(const RowTables::Instant& at);
+  bool reads_fields() const { return made_.ask->plan.textures != 0; }
+  /// `bind` appends a field's textures to the frame and returns their hash.
+  void step(const RowTables::Instant& at, const std::function<ir::Hash(const KernelField&, RowTable::Moment)>& bind = {});
   RowWork done();  // once
 
  private:
