@@ -2402,23 +2402,23 @@ struct Line : IAlongRay {
         return ray.empty ? Along() : Along(good ? p.ink : float3(1.0, 0.0, 1.0), 0.0);
     }
 };
-struct Lines {  // thin and bright, on the plane z = 0
+struct Lines {  // bright, a sixth of `every` wide, on the plane z = up
     static Along at(float3 ink, float every, Ray ray, float s) {
-        const float x = ray.at(s).x / every, off = abs(x - round(x)) * every / max(ray.pixel(s), 0.01 * every);
+        const float x = ray.at(s).x / every, off = abs(x - round(x)) * 12.0;
         return Along(ink * exp(-off * off), 1.0);
     }
-    static float far(Ray ray) { return -ray.from.z / min(ray.towards.z, -1e-6); }
+    static float far(Ray ray, float up) { return (up - ray.from.z) / min(ray.towards.z, -1e-6); }
 };
 struct Curtains : IAlongRay {
-    struct Params { float3 ink; float every, tick; };
+    struct Params { float3 ink; float every, up, tick; };
     static Along eval(Params p, Ray ray, uint seed) {
-        const float s = Lines::far(ray);
+        const float s = Lines::far(ray, p.up);
         return s >= ray.near && s < ray.far ? Lines::at(p.ink, p.every, ray, s) : Along();
     }
 };
 struct CurtainsAnywhere : IAlongRay {  // which don't say how far away they are
-    struct Params { float3 ink; float every, tick; };
-    static Along eval(Params p, Ray ray, uint seed) { return Lines::at(p.ink, p.every, ray, Lines::far(ray)); }
+    struct Params { float3 ink; float every, up, tick; };
+    static Along eval(Params p, Ray ray, uint seed) { return Lines::at(p.ink, p.every, ray, Lines::far(ray, p.up)); }
 };
 )";
 /// A gas of that type in the box -1 to 1, scaled and turned, beside what stands there.
@@ -2575,39 +2575,46 @@ TEST_F(Materials, ALineInWhatAShaderDrawsIsSeenThroughWhatIsBeforeIt) {
     }
 }
 
-TEST_F(Materials, WhatSaysNothingOfWhereItLiesIsBlurredAsItGoes) {
-  // Its light is told alike for every part of the ray. The eye is in the box, which passes by sideways, or at rest.
-  const auto scene = [](double size, bool goes, bool apart) {
-    return [=](eval::test::Package& s, U hills, U card) {
-      Gas g{.type = "CurtainsAnywhere", .values = {{"ink", {0.1, 0.6, 0.2}}, {"every", {0.6 / size}}}, .size = size};
-      g.more = [&](eval::test::Package& s, U shader) {
-        const U v = s.shader_value(shader, "tick", {0});
-        if (!apart) return;
-        const auto zero = s.b.constant(0);  // a number that changes: then each step is asked for itself
-        s.pkg->composition->nodes[v]->properties.clear();
-        s.base(v, P::ShaderElement, eval::test::expr({s.b.time().id, zero.id, zero.id, zero.id}));
-      };
-      with(g)(s, hills, card);
-      if (!goes) return;
-      const U n = U(s.pkg->composition->nodes.size()) - 1;
-      for (U k = n; k > 0; --k)
-        if (s.pkg->composition->nodes[k]->kind.AsDensity()) {
-          std::erase_if(s.pkg->composition->nodes[k]->properties, [](const auto& p) { return p->id == P::Translation; });
-          s.tween(k, P::Translation, s.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
-          break;
-        }
+/// The curtains of `type` in a box of `size` that the eye is in and that `goes` by sideways. `apart`: with a number that changes, so that each step is asked for itself.
+std::function<void(eval::test::Package&, U, U)> curtains(const char* type, double size, bool goes, bool apart) {
+  return [=](eval::test::Package& s, U hills, U card) {
+    Gas g{.type = type, .values = {{"ink", {0.1, 0.6, 0.2}}, {"every", {2 / size}}, {"up", {2 / size}}}, .size = size};
+    g.more = [&](eval::test::Package& s, U shader) {
+      const U v = s.shader_value(shader, "tick", {0});
+      if (!apart) return;
+      const auto zero = s.b.constant(0);
+      s.pkg->composition->nodes[v]->properties.clear();
+      s.base(v, P::ShaderElement, eval::test::expr({s.b.time().id, zero.id, zero.id, zero.id}));
     };
+    with(g)(s, hills, card);
+    if (!goes) return;
+    const U n = U(s.pkg->composition->nodes.size()) - 1;
+    for (U k = n; k > 0; --k)
+      if (s.pkg->composition->nodes[k]->kind.AsDensity()) {
+        std::erase_if(s.pkg->composition->nodes[k]->properties, [](const auto& p) { return p->id == P::Translation; });
+        s.tween(k, P::Translation, s.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+        break;
+      }
   };
+}
+/// Those that say how far away they are go as far as that says, by one walk for all the steps, however much nearer and farther their box reaches: 10 codes off where four
+/// texels are not read for one, and 70 off where the box alone told the way. Those that don't are told alike for every part of the ray, and no walk stands for another's.
+void blurred_as_it_goes(void (*draw)(const Ask&, Pictures&), const char* type, int allowed) {
   for (const double size : {kCamera + .6, 4. * kCamera}) {
     SCOPED_TRACE(size);
     Pictures still, one, each;
-    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = scene(size, false, false)}, still));
-    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = scene(size, true, false)}, one));
-    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = scene(size, true, true)}, each));
-    EXPECT_LE(apart(one.at(0), each.at(0)).first, 2);  // the lamps' grain is another in another scene
+    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = curtains(type, size, false, false)}, still));
+    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = curtains(type, size, true, false)}, one));
+    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = curtains(type, size, true, true)}, each));
+    const auto [most, many] = apart(one.at(0), each.at(0));
+    const double rms = off(one.at(0), each.at(0)).second;
+    std::printf("[air] %s in a box of %.1f: %.2f codes from a walk for each step, %d at the most\n", type, size, rms, most);
+    EXPECT_LE(most, allowed);
     EXPECT_GT(apart(still.at(0), one.at(0)).second, 1000u);
   }
 }
+TEST_F(Materials, WhatSaysNothingOfWhereItLiesIsBlurredAsItGoes) { blurred_as_it_goes([](const Ask& a, Pictures& out) { draw(a, out); }, "CurtainsAnywhere", 2); }  // the lamps' grain is another in another scene
+TEST_F(Materials, LightInABoxRoundTheEyeIsBlurredByHowFarAwayItIs) { blurred_as_it_goes([](const Ask& a, Pictures& out) { draw(a, out); }, "Curtains", 24); }
 
 TEST_F(Materials, AThingInSpaceIsTheSameDrawnInPartsAndNearlySoAtHalfTheSize) {
   Pictures whole, parts, half;

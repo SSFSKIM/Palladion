@@ -57,6 +57,7 @@ inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-l
 inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
 inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kLinesDomain = "palladion.scene.lines.v1";
+inline constexpr std::string_view kAirExposureDomain = "palladion.scene.air-exposure.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
@@ -200,7 +201,8 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   L2("palladion.scene.card-list.v1", Card leaves)), from the hashes as stored. The lights
 ///   and the environment are those of the first step; where there is more to its light than suns of the
 ///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows; where there are
-///   densities, densities_hash; where there are lines, lines_hash; and where not every lamp has to do with every draw,
+///   densities, densities_hash; where there are lines, lines_hash; where Scene3::air_exposure isn't 1,
+///   H("palladion.scene.air-exposure.v1", f32 of it); and where not every lamp has to do with every draw,
 ///   H("palladion.scene.draw-lamps.v1", vec(u64 lights, u64 casts), vec(u16 Scene3::lamps_of)).
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
