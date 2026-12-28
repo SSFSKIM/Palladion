@@ -1,6 +1,6 @@
 # Kept planes: a still drawing seen askew is drawn once and read
 
-> **Parent:** `2026-12-24-c4-leaning-layers-design.md` (`C4`). Status: **tried on the processor, go; the node is being built** (2026-12-28).
+> **Parent:** `2026-12-24-c4-leaning-layers-design.md` (`C4`). Status: **tried on the processor, go; read by a reviewer of architecture, whose findings are worked in below; to be built** (2026-12-28).
 
 ## What it is for
 
@@ -17,7 +17,9 @@ The parent decided to draw it anew, because of what keeping cost when it was tri
 1. **The key follows from the frame alone** (package, time, settings), never from the job, other frames or what is stored. So an edit elsewhere, a shard and a frame drawn alone give the same bytes, as for kept layers.
 2. **What reads a plane's picture sees no difference.** `engine.planes2d` still makes one picture a plane for the frame, on the frame's pixels as the middle of the shutter shows them, with its levels, in the form of `world_layout.h`. The lens, the shutter, `lay` and the looks read that.
 3. **Its cells are means of light**, with cover, as the parent's planes are. A plane's edges are mixed in light, and cells of encoded values would move them.
-4. **Memory has a bound that every run meets alike:** what one frame reads is held to its share, and the largest planes past it are drawn. What earlier frames used and no frame under way reads is the store's to let go, which changes no byte.
+4. **Memory has a bound that every run meets alike,** by one account a frame: the parts that it reads with their borders and, where they have it, the cover by colour, the copies of the upright layers beside them, and the scratch of whatever is made in the frame, the most that any one batch of it takes. Past it the largest planes are drawn as today, the same ones in every run. What earlier frames used and no frame under way reads is the store's to let go, which changes no byte.
+5. **A plane that no key can serve is drawn as today,** and that is settled before any part is listed: see *Whether a key serves*.
+6. **Nothing of one frame's view is in a kept picture:** neither the fade of what comes close nor the cut at the eye's nearest, neither an opacity or brightness that may move, nor the lamps' light.
 
 ## How
 
@@ -25,13 +27,23 @@ The parent decided to draw it anew, because of what keeping cost when it was tri
 
 **Its cells.** As many a key pixel as give every eye of the grid's cell, looking as far aside as its step allows, at least 2 cells a pixel, or 1.41 in a large frame (`fine_frame`); 2.83 where the drawing's own detail asks (strokes and letters near a pixel wide as the key sees them, by their widths and sizes). So they follow from the drawing, the key and the frame's size. The picture is cut into parts of 126 tiles a side, with a tile more all round; a frame makes and reads those it sees.
 
-**What it holds.** The neighbours on one plane, from the back, whose content stands still (`Card::still`) and that go alike (`go_alike`), laid on one another by today's kernel. A layer with an opacity or a brightness of its own is a run by itself, whose picture holds neither: they may be animated, and are applied by the reader, as is the fade by nearness (`CardLayer::nearest`), which is the frame's eye's. What changes lies between runs as a sheet drawn for the frame.
+**Whether a key serves.** The eye and the key are two views of one plane, so the map between them has a denominator, and behind the key it changes its sign. For all of the drawing that the frame reads, its border and the read's reach with it, and at every moment of the shutter: the plane lies before the key by a margin; the denominator keeps its sign and stays above a part of its largest value; a pixel is at least the cells that the step promises and at most three times as many; and the cells come to no more than a share of the frame's own pixels allows. These are told at the corners of the convex shape that is read, where each has its worst. The step of the direction is an angle for a common lens; a long lens turns its picture out of the key's in fewer degrees, so the step is the smaller of 15 degrees and half the lens's own angle. What fails one of these is drawn.
 
-**Nodes.** `engine.planes2d.kept`, shared between frames, is `engine.planes2d` on the key's grid; its input is `engine.cards2d` for that part. The host lays those cards out only when the node must be made. `engine.planes2d` takes the parts as further inputs, and a sheet says whether it is a card's or a key's.
+**What it holds.** A **run**: neighbours on one plane, from the back, whose content stands still and that keep their places to one another. Both are told in the plane's own space:
+- *Stands still* has to be said for what lies on planes, as it is for cards (`Card::still`, which `Writer::add_plane` leaves false today): from the times at which the layer's content changes, the width and stretch of its strokes among them. As for kept layers it looks 12 frames about, so an edit further off leaves a part as it is, and one within them may let it be made anew.
+- *Keep their places:* the map of each to the run's first is the same over the frames that this reach covers. So a floor and a camera that travel together keep their picture. A shadow that slides on the floor is no part of the floor's run, however little it slides in one frame.
+
+The part's name is of what is drawn, in order: each content's hash, its map to the run's first, its blend and what cuts it, then the key and the cells. It holds no map to the scene, since the scene's origin goes with the camera.
+
+Of a run of several layers the picture is their light and, by colour, what comes through them; so any of them may multiply. A layer that has an opacity or a brightness of its own, that comes near enough to the eye to fade, or that multiplies and may change in strength is a sheet by itself, whose picture is premultiplied light and one cover, as a card's: the reader then does with it what it does with a card's today. What changes lies between runs as a sheet drawn for the frame.
+
+**Nodes.** `engine.planes2d.kept`, shared between frames, is `engine.planes2d` on the key's grid; its input is `engine.cards2d` for that part, which is laid out only when the part has to be made. The plan is made before that is known, so such a node says by the part's recipe alone how much it may need: a bound of its dispatches from the number of drawings, and an output of the part's fixed size. What lays the cards out is asked for at the first preparation, and again after a refusal. `engine.planes2d` takes the parts as further inputs, and a sheet says whether it is a card's or a key's. A grid's new parts are made in batches, of which each keeps to the scratch that the frame's account allows (the study of kept layers measured 8.9 GB for one batch at 4K; that is the case to avoid).
+
+The keys' names say nothing of a layered world, so that `C12-cards` can take them for leaning cards. The line that multiplies a sheet by the lamps' light stands in one function of the kernel (`a4f41ff5`'s light on drawn worlds).
 
 **The read.** The map from the frame's pixel to the key's cells is projective; at a pixel it is taken as its derivative, whose sides may lie askew. Each row of cells is cut at its own two ends along x and each column at its own along y; and of a cell that is cut, what lies on which side is told by its neighbours: an edge between their two colours, a slope, or some of each, as in the kept layers' read. A tile that holds one value is read by its word.
 
-**When not.** Where the eye goes through more than a twelfth of the grid's cell in a frame, by what it does while the shutter is open, the plane is drawn for the frame. So are the largest where the parts of a frame would take more than what frames share (`most_layer_bytes`).
+**When not.** Where the eye goes through more than a twelfth of the grid's cell in a frame, by what it does while the shutter is open, the plane is drawn for the frame. So are the largest where the account of binding 4 is past the frame's share (`most_layer_bytes`).
 
 ## What the trial showed
 
@@ -56,6 +68,8 @@ A program of its own, with the exact area of every shape in each cell and pixel,
 - `planes_exact` scenes, drawn with keys, against the exact pictures: no further from them than today's by more than the table's.
 - The room and the market, films at 4K with and without: the frames before and after a key's change, and a hovering camera, looked at enlarged. A step that can be seen there stops the work.
 - A frame drawn alone, in a shard and in a film has the same bytes. A frame whose parts are stored lays out no cards.
+- In the room and the market, not only in a made scene, the share of what lies on planes that is kept is told, and is above nothing. A floor that travels with its camera makes its picture once; a shadow that slides over it doesn't end up in it.
+- A camera that turns past a key's side, a long lens, a plane through the eye's nearest, a sheet that fades: drawn, or kept, but never a picture with a part missing.
 - Times of the room, before and after, on one machine; the most that a frame with new keys takes; the memory at a corner of the grid with all planes at 4K.
 
 ## Open
