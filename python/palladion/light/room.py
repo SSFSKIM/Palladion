@@ -126,8 +126,8 @@ def _burn(way, lamp, given: bool) -> None:
     lamp._lamp.radius = _wide(lamp)
     if lamp.far:
         return
-    if not given and (middle := _middle(lamp)) is not None:
-        lamp._lamp.translation = (*middle, depth.front(lamp))
+    if not given:
+        lamp._lamp.translation = (*(_middle(lamp) or lamp._lamp.base("translation")[:2]), depth.front(lamp))
     reach = lamp._reach.node
     if not reach.clips("value") and not is_expr(b := reach.base("value")[0]) and b == 0 and not given:
         lamp._lamp.reach = _to_the_middle(way, lamp)

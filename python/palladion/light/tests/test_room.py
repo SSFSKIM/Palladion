@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core.scene import SceneInvalid
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -149,6 +150,15 @@ def test_words_of_a_lamp_that_lights_a_scene_are_refused_of_one_that_is_given(wo
     s.scene.wait(1)
     with pytest.raises(SceneInvalid, match=f"{word}="):
         s.scene.to_wire()
+
+
+def test_a_lamp_is_in_the_plane_of_what_it_burns_at_whatever_moves_that() -> None:
+    s = stage()
+    s.bulb.stretch(1 + .1 * X.sin(P.time()), 1)
+    s.scene.add(P.Lamp(s.bulb), P.Lamp(s.girl, front=.3))
+    has = Read(s.scene)
+    at = [has.value(n, fb.PropertyId.Translation, (0, 0, 0)) for n in has.lamps]
+    assert at[0][2] == 0 and at[1] == ("by a tracker",)
 
 
 def test_how_large_a_lamp_is_is_a_number_that_moves() -> None:
