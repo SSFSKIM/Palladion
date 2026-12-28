@@ -2156,7 +2156,7 @@ std::vector<Hot> hot_places(const Instant& in, const Tracer& tracer) {
       const Hit h = tracer.meet(from, way, Extent::kFar, Tracer::Of::Back, r, lamp.node);
       if (!h.any() || !(h.t > 0)) continue;
       int twos;
-      std::frexp(h.t, &twos);
+      std::frexp(double(h.t), &twos);
       lit[twos].push_back(from + way * h.t);
     }
     std::size_t met = 0;
