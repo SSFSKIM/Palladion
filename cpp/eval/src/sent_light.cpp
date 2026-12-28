@@ -3268,7 +3268,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     for (Moment& m : looks) trace(m, std::array{m.in.eye}, options.moving);
   }
 
-  // Of all the instants together, one in so many: the places, as many as bring something, four times as many each time.
+  // Of all the instants together, one in so many: the places, as many as bring something.
   Seen all;
   for (const Moment& m : looks) all.add(m.seen);
   if (!all.size()) return told(), tell(), out;
@@ -3294,8 +3294,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     for (std::size_t l = 0; l < lights; ++l) light = light + all.sent[i * lights + l] * much[l];
     tones[i] = shown(luminance((all.matte[i] + all.mirror[i]) * light) * all.exposure[i]) / 255;
   }
-  // One place, then more, always there where most is missing; at the points that no fit was made of each new one has to better the
-  // picture round it, or it goes again. Few places are told by few points.
+  // One place, then more, always there where most is missing; a new one that surely makes the picture
+  // round it worse, by the points that no fit was made of, goes again. Few places are told by few points.
   Places places = Places::among(all, tones, 1, threads);
   Numbers one, half;
   gather.fill(looks[0].in);
