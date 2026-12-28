@@ -954,3 +954,14 @@ def test_who_greets_somebody_raises_the_brows_and_then_smiles(figure):
 def test_the_drawing_that_is_there_with_nothing_else_may_be_said_alone(figure):
     a, b = (figure.state({"right hand": d}).matrix("rightIndexProximal")[0] for d in ("relaxed", {"relaxed": .8}))
     assert np.allclose(a, b)
+
+
+def test_a_face_that_is_held_is_never_quite_the_same_and_nothing_stays_nothing(figure):
+    from palladion.figures.figure import held_faces
+    t = np.linspace(0, 20, 801)
+    told = {("left brow", ("drawing", "up")): 2.0 + 0 * t, ("mouth", ("drawing", "smile")): 1.0 + 0 * t, ("mouth", ("drawing", "oh")): 0.0, ("face", ("number", "blink")): 1.0 + 0 * t, ("chest", "nod"): .3 + 0 * t}
+    was = dict(told)
+    held_faces(told, t, 3, 1.0)
+    for c in list(told)[:2]:
+        assert .02 < np.std(told[c] / was[c]) < .15 and abs(np.mean(told[c] / was[c]) - 1) < .05 and np.abs(np.diff(told[c] / was[c])).max() < .02
+    assert told["mouth", ("drawing", "oh")] == 0.0 and all(np.array_equal(told[c], was[c]) for c in list(told)[3:])

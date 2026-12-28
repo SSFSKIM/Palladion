@@ -1109,3 +1109,20 @@ def test_one_place_of_a_body_is_not_taken_for_another(file):
         ahead = stage._Ahead(girl, {0.0: dict(says)}, girl._starts([says]), lambda keys: {c: lambda t, v=v: np.full(np.shape(t), float(v)) for c, v in keys[0.0].items()})
         hands.append(ahead.then(0.0)[1].matrix(girl.plain.hand("right").bones["index"][0])[0, :3, 3])
     assert np.linalg.norm(hands[0] - hands[1]) > .1
+
+
+def test_it_greets_the_first_time_its_eyes_come_to_another_and_not_again(file):
+    s = P.Scene(fps=FPS)
+    girl, boy = P.Figure(file, alive=1), P.Figure(file, alive=1).shift((1.2, -.5, 0))
+    s.add(girl, boy)
+    said = lambda poses: girl._greets({float(t): dict(girl.pose(p)._says) for t, p in poses.items()}, [(float(t), (stage.Goal(p["gaze"]),)) for t, p in poses.items() if not isinstance(p["gaze"], tuple)], [], {}, None)  # noqa: E731
+    look = {.5: {"gaze": boy}}
+    first = said(look)
+    assert [t for t, _ in first] == [.5]
+    s.play(P.Act(girl, look))
+    assert [w for w in girl._met.values() if w]
+    girl._met = {}
+    assert said({.5: {"gaze": (1, -1, 1.5)}}) == [] and said({.5: {"gaze": boy, "greets": 0}}) == [] and said({.5: {"gaze": boy, "greets": 1.5}}) == [(.5, 1.5)]
+    girl._met = {}
+    girl.alive.set_value(0)
+    assert said(look) == []
