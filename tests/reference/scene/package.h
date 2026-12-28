@@ -22,6 +22,8 @@ struct Reading {
   /// Of the formula surfaces: how far their triangles lie from them at the most, in pixels; and how many there are.
   double departure = 0;
   std::size_t formulas = 0;
+  /// Of each of Choices::hidden, how many surfaces it hid.
+  std::map<std::string, std::size_t> hidden;
   /// Of the package's formulas: how many readings of samples (common.fbs SamplesBetween) are of a curve, and how many tables of steps. All
   /// others are mixed straight.
   std::size_t curves = 0, steps = 0;
@@ -80,6 +82,8 @@ struct Choices {
   std::optional<std::array<std::int64_t, 2>> shutter;
   /// Kinds that are neither drawn nor looked into, only named: may_leave_out's.
   std::set<std::string> leave_out;
+  /// Surfaces that are not there for anything, to see what is theirs: by name, or shader:TYPE for those that wear such a shader.
+  std::set<std::string> hidden;
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
   /// c12/card-pictures.
   bool card_paths = false;
