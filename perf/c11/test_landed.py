@@ -4,7 +4,7 @@ from perf.c11 import landed
 SECONDS = lambda *s, card=90: dict(first=dict(seconds=9., card=card), later=[dict(seconds=v, card=card) for v in s], meter=dict(driver_allocations=60, driver_frees=30))
 
 
-def test_a_landings_films_are_there_and_go_by_its_commit():
+def test_a_landings_films_are_there_and_go_by_the_commit_before():
     lots = [landed.lot(f"{k:040x}") for k in range(200)]
     assert all(films[0] == landed.ALWAYS and len(set(films)) == 4 and films[1] in landed.LIT and films[3] in landed.FLAT for films in lots)
     assert {f for films in lots for f in films} == {landed.ALWAYS, *landed.LIT, *landed.FLAT}

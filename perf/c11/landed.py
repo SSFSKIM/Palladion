@@ -1,6 +1,6 @@
 """Whole films by two landings, one after the other on one quiet card: whether a landing made anybody's film slower. See landed.md.
 
-    python3 -B -m perf.c11.landed BEFORE NOW OUT [--films SET/SHOT ...] [--explained SET/SHOT="why" ...]
+    python3 -B -m perf.c11.landed BEFORE NOW OUT [--films SET/SHOT ... | --lot TEXT] [--explained SET/SHOT="why" ...]
 
 BEFORE and NOW are checkouts with their programs in build/release. Each draws the same films as finished 1080p videos by a palladiond
 of its own, from its own copy of the script (a landing that renames a word writes the scripts anew) or, where it has none, from this one's, and OUT/landed.json has what each took. It ends with 1 where a film takes more than MOST times as long as
@@ -33,9 +33,9 @@ FLAT = ("unseen/2/riemann_sums", "unseen/2/graphs", "unseen/2/computing_limits",
 METER = ("frame_ms", "gpu_ms", "gpu_busy", "units", "loop_describe_ms", "driver_allocations", "driver_frees", "gpu_frames_mb", "gpu_products_mb")
 
 
-def lot(commit):
-    """The films of a landing: the one of ALWAYS, two more with 3D and a flat one, by a hash of its commit, so that no four films become what everybody works for."""
-    first = lambda names: sorted(names, key=lambda n: sha256(f"{commit}:{n}".encode()).hexdigest())
+def lot(of):
+    """A landing's films: the one of ALWAYS, two more with 3D and a flat one, by a hash of `of`, so that no four films become what everybody works for."""
+    first = lambda names: sorted(names, key=lambda n: sha256(f"{of}:{n}".encode()).hexdigest())
     return (ALWAYS, *first(LIT)[:2], first(FLAT)[0])
 
 
@@ -161,16 +161,19 @@ def main():
     p.add_argument("now", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--films", nargs="+", help="these, and not the lot's")
-    p.add_argument("--explained", action="append", default=[], metavar="FILM=WHY", help="a film that may take longer, and what the landing gives for it")
+    p.add_argument("--lot", metavar="TEXT", help="what the films are drawn by; BEFORE's commit if not given, so that all heads of one landing have the same")
+    p.add_argument("--explained", action="append", default=[], metavar="FILM=WHY", help="a film that may take longer, and what the landing gives for it; one that isn't drawn is passed over")
     a = p.parse_args()
     explained = dict(e.split("=", 1) for e in a.explained)
     trees = {"before": a.before.resolve(), "now": a.now.resolve()}
     commits = {k: commit_of(t) for k, t in trees.items()}
-    films = tuple(a.films or lot(commits["now"]))
-    require(not explained.keys() - set(films), f"not among this landing's films: {sorted(explained.keys() - set(films))}")
+    drawn = a.lot or commits["before"]
+    films = tuple(a.films or lot(drawn))
+    if beside := sorted(explained.keys() - set(films)):
+        print(f"explained, but not among this landing's films: {', '.join(beside)}", flush=True)
     a.out.mkdir(parents=True, exist_ok=True)
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"], capture_output=True, text=True).stdout.strip()
-    record = dict(gpu=gpu, cpus=os.cpu_count(), commits=commits, explained=explained)
+    record = dict(gpu=gpu, cpus=os.cpu_count(), commits=commits, lot=None if a.films else drawn, explained=explained)
     for name, tree in trees.items():
         record[name] = read(tree, films, a.out.resolve().parent/"pipelines")
     record["slower"] = slower(record["before"], record["now"], explained)

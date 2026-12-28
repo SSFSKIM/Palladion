@@ -7,7 +7,7 @@
     tools/measure --quiet-gpu python3 -u -B -m perf.c11.landed BEFORE NOW OUT
     ... --explained wide/1/music="every lit scene has mirrored light now"
 
-- **Which films:** `buildings_and_cities`, which the fifty-second slowed most, two more with 3D under lamps and a flat one, by lot from the landing's commit, out of 27 films that authors outside this work made. By lot, so that no four become what everybody works for. What slows two thirds of the lit films, as the fifty-second did, escapes three of them about once in thirty times.
+- **Which films:** `buildings_and_cities`, which the fifty-second slowed most, two more with 3D under lamps and a flat one, by lot from the commit of the landing before, which stays the same while a new one is mended and explained, out of 27 films that authors outside this work made. By lot, so that no four become what everybody works for. What slows two thirds of the lit films, as the fifty-second did, escapes three of them about once in thirty times.
 - **What counts** is the median of two later videos of the same daemon. The first is recorded too, but has shaders to compile, which depends on the machine's cache.
 - **What it shows beside the seconds:** how busy the card is, and how often the driver is asked for memory in a second of steady frames, where `pld-frame-stages` is built. An idle card beside a slower film means that something waits.
 - **An explained film passes.** A picture that has more in it may take longer; the landing says what, and the word stands in the record and in its table.
