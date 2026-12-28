@@ -121,6 +121,9 @@ float3 glossAt(Arrived a, float3 axis, float4 lobe) {
     if (a.lobe.w < 0.0) return cellsByLobe(a, now);
     return arrivedTurned(a.gloss, cellsByLobe(a, a.lobe), cellsByLobe(a, now));
 }
+// How wide a cell of n x n pixels is so far off: what stands nearer to a place than that has a shade that no cell can tell, and counts as if
+// it stood there; or one ray that met the frame of a board beside it would be all that is known of the board.
+float cellWidth(SurfaceCamera c, uint n, float depth) { return float(n) * (c.perspective != 0.0 ? c.pixel * depth : c.pixel); }
 // By how much a place stands for another, 1 to 0: how far apart they are against what is near, and how differently they face (Ward,
 // Rubinstein and Clear 1988). `off`: at what sum of the two it says nothing any more, .2 say.
 float standsFor(Arrived a, float3 apart, float3 axis, float3 other, float off) {

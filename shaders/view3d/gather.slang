@@ -23,6 +23,7 @@ struct Asker {
     Start from;
     uint moment;    // of the shutter; 0: each ray has its own
     float lobed;    // how likely a ray goes along the lobe
+    float least;    // nothing counts as nearer: arrived.slang's cellWidth
 };
 // The place of a view's surface `f`, about its smooth normal.
 Asker askerOf(uint2 p, Surface f) {
@@ -39,6 +40,7 @@ Asker askerOf(uint2 p, Surface f) {
     o.moment = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u ? g.frame->alone : 0u;
     // A lobe that is narrower has rays of its own in the frame.
     const float mirrors = dot(o.lobe.reflected * o.lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(o.lobe.matte, float3(1)), 1e-6);
+    o.least = cellWidth(*camera(), g.frame->grid, f.depth);
     o.lobed = o.s.width >= .8 * kArrivedGlossy ? clamp(share, .2, .8) : 0.0;
     return o;
 }
@@ -78,8 +80,8 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
         // What a way that got out stands for: the more of them there are the less of the sky each.
         const float part = sqrt(by / (3.14159265 * float(total)));
         const float3 light = sent + skyBy(seen.picture, c.overhead.rgb, c.horizon.rgb, c.ground.rgb, to, part) * h.through;
-        o.matte += light * (cosine * by), o.ways += cosine * by, o.close += cosine * by / clamp(h.far, 1e-4, 1e9);
-        o.near = max(o.near, 1.0 / clamp(h.far, 1e-4, 1e9));
+        o.matte += light * (cosine * by), o.ways += cosine * by, o.close += cosine * by / clamp(h.far, v.least, 1e9);
+        o.near = max(o.near, 1.0 / clamp(h.far, v.least, 1e9));
         const uint k = arrivedCell(mul(v.axes, to));
         o.way[k] += light * by, o.all[k] += by;
         if (v.lobed <= 0.0) continue;
