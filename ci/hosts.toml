@@ -174,15 +174,12 @@ ci = "ubuntu-22.04"
 # The frame loop's model is searched whole here and nowhere else: a landing passes this check, and
 # every other suite searches a share of it (cpp/render/loop/tests/model.h).
 ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_LOOP_MODEL_WHOLE = "1" }
-# Eight threads' work under the sanitizer, beside three other tests: an ordinary runner needs about 1,400 s and the slowest
-# seen 1.8 times that, past the test's own 2,400.
-ci_test_timeouts = { pld_reference_scene_test = 3300 }
 # One runner ran all of it in 95 to 105 minutes (2026-12-15), the two builds and the two test
 # suites one after another; the suites' slices balance by ci/shards.toml.
 ci_lanes = [
   { name = "build", jobs = ["build"] },
   { name = "build-sanitize", jobs = ["build-sanitize"] },
-  { name = "unit", jobs = ["unit"], shards = 3, after = "build" },
+  { name = "unit", jobs = ["unit"], shards = 4, after = "build" },
   { name = "unit-sanitize", jobs = ["unit-sanitize"], shards = 3, after = "build-sanitize" },
   { name = "rest", after = "build" },
 ]
@@ -214,6 +211,10 @@ status = "premerge (cross)"
 description = "the Mac mini (Metal), shared with other projects' CI"
 slots = 1
 min_free_gb = 15
+# `pytest -n auto` here: 16 GB for all. A worker of the SDK's tests holds 0.7 to 1.4 GB by the end, a test with drawn light 1.5 more for
+# some seconds, and ctest runs beside them, one of whose tests holds 7. Ten workers, one a core, filled the swap, and five of ctest's
+# programs ran into their time limits.
+test_workers = 5
 announce_file = "~/.local/state/ci-quiet.d/palladion"
 # the other CI's jobs: one on the host's runner, one in a VM guest (a guest lives for one job)
 foreign_job = "Runner.Worker|com.apple.Virtualization.VirtualMachine"

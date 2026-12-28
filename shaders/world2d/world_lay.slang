@@ -76,7 +76,7 @@ void lookAt(inout Look look, uint partsAt, uint2 parts, uint side, float2 low, f
             else if (at.there) word = uint(nonuniform(((DescriptorHandle<Texture2D<float4>>*)g.cells)[at.product]).Load(int3(int2(copyWordAt(at.tiles, at.own)), 0)).x);
             const bool shows = kept ? (word & 7u) != LAYER_EMPTY : (word & SEEN_SHOWS) != 0u;
             look.shows = look.shows || shows;
-            look.fine = look.fine || (kept ? (word & 7u) == LAYER_FULL : (word & SEEN_FINE) != 0u);
+            look.fine = look.fine || (kept ? layerFine(word) : (word & SEEN_FINE) != 0u);
             look.hides = look.hides && shows && (word & 8u) != 0u;
         }
 }

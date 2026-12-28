@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -277,7 +278,8 @@ struct Engine::UnitTrack {
   // the engine (kept_), or the commit or DiscardHold takes them.
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
-  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
+  std::shared_ptr<const FoldedRows> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
+  std::vector<std::byte> told;            // the words of its nodes for the position's source (graph::kToldPoint)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -285,9 +287,9 @@ struct Engine::UnitTrack {
 };
 
 namespace {
-// The hashes of a surface's rows, which the pass that wrote it left in this segment: a sum over two words for each cell.
+// The hashes and means of a surface's places, from the cells its writer left in this segment.
 // Null: not known, so its picture is taken as changed everywhere.
-std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
+std::shared_ptr<const FoldedRows> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
                                         const gpu::Recording& rec) {
   for (const graph::JudgedSegment& j : inst.units[unit].judged) {
     const graph::Work& w = inst.works[j.work];
@@ -295,9 +297,16 @@ std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32
     if (j.segment != segment || of == std::end(kRowCells)) continue;
     const auto cells = rec.readback(j.readbacks.at(0));  // none where the layer has a reason; a hook may not throw
     if (cells.size() < row_cells_bytes(*of, w.width, w.height)) return nullptr;
-    return std::make_shared<const RowHashes>(fold_row_cells(*of, cells, w.width, w.height));
+    return std::make_shared<const FoldedRows>(fold_row_cells(*of, cells, w.width, w.height));
   }
   return nullptr;
+}
+
+// The words in this segment for who asked for the frame.
+std::span<const std::byte> toldIn(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& rec) {
+  for (const graph::JudgedSegment& j : inst.units[unit].judged)
+    if (j.segment == segment && inst.works[j.work].fragment->judged[j.point].name == graph::kToldPoint) return rec.readback(j.readbacks.at(0));
+  return {};
 }
 
 // A recording's event: held until its Recorded is posted, then posted (with a serial, once that submission is heard
@@ -420,20 +429,36 @@ struct Engine::JobRt {
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   bool ownSizes = false;  // under eM_: an earlier job's sizes kept a frame of it from being made, or from its views
   KeptAsks keptAsks;  // under eM_
+  std::size_t asks = 0;  // under eM_: the most products that one of its positions can ask for
   // Under eM_, by the plan's hash: how many steps' views the composite holds at once in this shape of frame. It only
   // ever goes down.
   struct Views {
     std::uint32_t views = 0;
-    bool timed = false;      // judged with the frame's measured time
+    bool timed = false;      // judged with the frame's measured times
     bool leave = false;      // memory was refused for good at them: the next instance needs less
   };
   std::map<std::uint64_t, Views> views;
+  // Under eM_: the pool's processor time for each position that is not committed yet, and for a whole one, as the last few took
+  // (0: none has been committed).
+  struct Work {
+    std::uint64_t described = 0, made = 0;  // `made`: by its latest attempt
+    AttemptId att = 0;
+  };
+  std::map<std::pair<std::uint32_t, std::uint32_t>, Work> working;
+  std::uint64_t workNs = 0;
+  // Under eM_, by the plan's hash: Event::enough of a shape of frame. Down at once, up only where some in a row ask for more,
+  // since a frame too many costs memory that is made and freed, and one too few hardly anything.
+  struct Enough {
+    std::uint32_t told = 0, asked = 0, least = 0;
+  };
+  std::map<std::uint64_t, Enough> enough;
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
   std::map<Core::PositionKey, AttemptId> current;
   std::set<AttemptId> cancelled;
   std::set<Core::PositionKey> committed;
+  std::map<AttemptId, std::vector<std::byte>> told;  // under eM_: the words for its source, of attempts that are gone and not committed yet
 };
 
 struct Engine::StreamRt {
@@ -443,7 +468,7 @@ struct Engine::StreamRt {
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
   // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
   // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
-  std::map<std::uint32_t, std::shared_ptr<const RowHashes>> gave;  // ... and what its writer said of its rows: the attempt can go first
+  std::map<std::uint32_t, std::shared_ptr<const FoldedRows>> gave;  // ... and what its writer said of its rows: the attempt can go first
   // Under eM_: why a surface's frame was released without giving it. Its commit is refused with it.
   std::map<std::uint32_t, std::string> ungiven;
   std::mutex m;
@@ -511,7 +536,7 @@ class Engine::Resolver final : public graph::Resolver {
     std::erase_if(keys, [&](Key k) {
       const auto c = e_.core_.claims().find(k);
       const auto p = c == e_.core_.claims().end() ? e_.products_.end() : e_.products_.find({k, c->second.gen});
-      return p == e_.products_.end() || std::ranges::any_of(p->second.names, [](const auto& n) { return n.expired(); });
+      return p == e_.products_.end() || p->second.leaves || std::ranges::any_of(p->second.names, [](const auto& n) { return n.expired(); });
     });
     const std::vector<std::uint64_t> gens = e_.core_.readAhead(att_, walk, keys);
     for (std::size_t k = 0; k < keys.size(); ++k) {
@@ -549,6 +574,10 @@ class Engine::Resolver final : public graph::Resolver {
     } else if (at != ahead_.end() && !r.fresh && !renewing && !walk.waiting) {
       Ahead& a = at->second;
       a.read = true;
+      if (a.stored.larger) {
+        std::lock_guard l(e_.eM_);
+        if (const auto p = e_.products_.find({k, a.gen}); p != e_.products_.end()) p->second.sizeNow(productCharge(r.components));
+      }
       accept(k, {.answer = Resolved::Read, .gen = a.gen, .pin = true}, *a.stored.product);
       const graph::Resolution answer{graph::Answer::Read, a.stored.product, a.stored.split, true, a.trusted};
       untrusted |= !a.trusted;
@@ -576,6 +605,7 @@ class Engine::Resolver final : public graph::Resolver {
           const gpu::Budget& store = e_.dev_.derivedBudget();
           const std::uint64_t limit = store.limit(), charge = productCharge(r.components);
           const bool fits = walk.held + charge <= limit;
+          if (!standing && !again && !fits && !e_.choose(a, k, r).first) e_.leaveLarger(att_, walk.held + charge - limit, &walk.pins);
           if (!standing && !again && e_.keeps(a, k, r, fits)) {
             chose |= fits;
             e_.core_.keptOwn(att_, k);
@@ -591,6 +621,7 @@ class Engine::Resolver final : public graph::Resolver {
               seen = e_.destroyed_;
               // Nothing to evict, and nothing in flight whose end could change that: a wait here might never end.
               const bool later = room.later && e_.inbox_->inFlight();
+              if (!over.size() && !wait) e_.leaveLarger(att_, want - limit);
               if (!over.size() && !wait && !again && !later && e_.keeps(a, k, r, false)) {
                 e_.core_.keptOwn(att_, k);
                 return {};
@@ -639,10 +670,17 @@ class Engine::Resolver final : public graph::Resolver {
       if (it != e_.products_.end()) {
         const bool named = std::ranges::equal(it->second.names, r.names, [](const auto& a, const auto& b) { return a.lock() == b; });
         const ClaimState at = c->second.state;
-        if (!named && !renewing && at != ClaimState::Failed && at != ClaimState::Abandoned) {
-          // What its structures name has been made again, so nobody can read it any more: left for a new one, or where
-          // an attempt still holds it, made privately here.
-          if (!e_.core_.evictProduct(k, c->second.gen)) return graph::Resolution{};
+        it->second.sizeNow(productCharge(r.components));
+        // It can still be read. So a retry does, which may have read it before, and a frame that is too large with its own.
+        const AttRt& a = *e_.atts_.at(att_);
+        const bool leaves = it->second.leaves && a.rounds.empty() && !e_.options_.publishAll && !e_.jobs_.at(a.job)->picks[{a.stream, a.pos}].all;
+        if ((!named || leaves) && !renewing && at != ClaimState::Failed && at != ClaimState::Abandoned) {
+          // What its structures name has been made again, so nobody can read it any more, or it leaves for a smaller one:
+          // left for a new one, or where an attempt still holds it, made privately here.
+          if (!e_.core_.evictProduct(k, c->second.gen)) {
+            chose |= named;
+            return graph::Resolution{};
+          }
           left = std::move(e_.products_.extract(it).mapped().product);
           return std::nullopt;
         }
@@ -680,8 +718,9 @@ class Engine::Resolver final : public graph::Resolver {
       return answer;
     };
     if (!s.pin) return reply({});
-    auto& [p, split, charge, used, names] = e_.products_.at({k, s.gen});
-    used = ++e_.useClock_;
+    Stored& stored = e_.products_.at({k, s.gen});
+    const auto& [p, split] = std::tie(stored.product, stored.split);
+    stored.used = ++e_.useClock_;
     accept(k, s, *p);
     if (s.answer == Resolved::Publish) {
       made.insert(k);
@@ -724,6 +763,7 @@ Config configFor(gpu::Device& d, const EngineOptions& o) {
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
   c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
   c.firstAlone = o.narrowStart;
+  c.untold = o.narrowStart ? 4 : 0;  // a light frame's instance, which tells, takes less than the GPU has with these
   c.mastersAhead = o.mastersAhead;
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
@@ -1092,15 +1132,21 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
-// What a frame is charged, its share of the queue's memory (gpu.h) counted as if it were its own. The frames that share one
-// chunk are charged for it once, so the core's figure is never below the layer's and may be above it.
+// What a frame is charged by itself, its share of the queue's memory (gpu.h) included.
 std::uint64_t Engine::chargeOf(const gpu::Reservation& r) const {
   const auto share = dev_.queueCharge(r);
   return dev_.frameCharge(r) + share[0] + share[1];
 }
-std::uint64_t Engine::chargeOf(const gpu::Frame& f) {
-  const auto share = f.queued();
-  return f.reserved() + share[0].bytes + share[1].bytes;
+Engine::Asks Engine::asksOf(const graph::Instance& frame) const {
+  Asks out;
+  std::array<std::uint64_t, 2> most{};
+  for (const graph::Unit& u : frame.units) {
+    out.own += dev_.frameCharge(u.reservation);
+    const auto share = dev_.queueCharge(u.reservation);
+    for (int k = 0; k < 2; ++k) most[k] = std::max(most[k], share[k]);
+  }
+  out.shared = most[0] + most[1];
+  return out;
 }
 
 bool Engine::fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times) const {
@@ -1115,30 +1161,49 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t t
       room -= std::min(room, c.reserveBytes);
   }
   const std::uint64_t most = dev_.facts().limits.maxSlotBytes;
-  std::uint64_t whole = 0;
   for (const graph::Unit& u : frame.units) {
     const gpu::Reservation& r = u.reservation;
-    whole += chargeOf(r);
     // Each part is one chunk: its size is the charge of a reservation of that part alone.
     for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures, r.queueScratch, r.queueTextures})
       if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
-  return whole <= room / times;
+  const Asks asks = asksOf(frame);  // more of its kind use one memory of the queue's
+  return asks.own * times + asks.shared <= room;
 }
 
 bool Engine::fitsNow(const graph::Instance& frame, JobId job) const {
-  std::uint64_t whole = 0;
-  for (const graph::Unit& u : frame.units) whole += chargeOf(u.reservation);
-  return whole <= dev_.frameBudget().bound() && fitsAFrame(frame, job);
+  return asksOf(frame).whole() <= dev_.frameBudget().bound() && fitsAFrame(frame, job);
 }
 
 bool Engine::fitsLater(const graph::Instance& frame, JobId job, const Resolver& r) const {
   return r.untrusted && r.published && options_.hostProducts && !fitsNow(frame, job);
 }
 
+// The units of a frame run one after another, so they use one chunk of the queue's memory: each asks for the largest share, so
+// that whichever is admitted first brings the chunk that the others join (Reservation::beside). `carried`: the frames of a
+// retry's earlier round, by its units, whose shares stay as they were admitted.
+graph::Instantiated Engine::sharingOne(graph::Instantiated made, const std::vector<std::shared_ptr<gpu::Frame>>& carried) {
+  if (!made.instance) return made;
+  std::array<std::uint64_t, 2> most{};
+  for (const graph::Unit& u : made.instance->units) {
+    std::array<std::uint64_t, 2> has{u.reservation.queueScratch, u.reservation.queueTextures};
+    if (u.continues) {
+      const gpu::Frame* f = *u.continues < carried.size() ? carried[*u.continues].get() : nullptr;
+      for (int k = 0; k < 2; ++k) has[k] = f ? f->queued()[k].bytes : 0;
+    }
+    for (int k = 0; k < 2; ++k) most[k] = std::max(most[k], has[k]);
+  }
+  for (graph::Unit& u : made.instance->units) {
+    if (u.continues) continue;
+    if (u.reservation.queueScratch) u.reservation.queueScratch = most[0];
+    if (u.reservation.queueTextures) u.reservation.queueTextures = most[1];
+  }
+  return made;
+}
+
 graph::Instantiated Engine::instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver& r) {
   r.restart(e.req);
-  graph::Instantiated made = graph::instantiate(ctx);
+  graph::Instantiated made = sharingOne(graph::instantiate(ctx));
   if (!made.instance || r.walk.error || !r.denied || fitsNow(*made.instance, e.job)) return made;
   made = {};  // its handles go before the next walk asks
   {
@@ -1146,24 +1211,53 @@ graph::Instantiated Engine::instantiate(const Effect& e, const graph::InstanceCo
     jobs_.at(e.job)->picks[{e.stream, e.pos}].hosts = true;
   }
   r.restart(e.req);
-  return graph::instantiate(ctx);
+  return sharingOne(graph::instantiate(ctx));
 }
 
-bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const {
-  // From room to submit: how far ahead of the frame the GPU runs others must be ready, until the record measures it.
-  constexpr std::uint64_t kAheadNs = 10'000'000;
+// One runs, one is ready behind it, and while the next is made the GPU runs more. Until both times of a frame are known, one
+// ready frame is taken to be enough.
+std::uint32_t Engine::enoughFrames(std::uint64_t gpuNs, const JobRt& job) {
+  const std::uint32_t most = job.job.spec.begun ? job.job.spec.begun : ~0u;
+  if (!gpuNs || !job.workNs) return std::min(2u, most);
+  // What the pool's time for a frame leaves out: its admission, its turn at the scheduler, one that takes longer than most.
+  constexpr std::uint64_t kSpareNs = 2'000'000;
+  return std::uint32_t(std::min<std::uint64_t>(most, 1 + (kSpareNs + job.workNs + gpuNs - 1) / gpuNs));
+}
+
+void Engine::worked(const Effect& e, std::uint64_t ns) {
+  std::lock_guard l(eM_);
+  const auto j = jobs_.find(e.job);
+  const auto a = atts_.find(e.att);
+  if (j == jobs_.end() || (a == atts_.end() && e.kind != Effect::Kind::Describe)) return;
+  JobRt::Work& w = j->second->working[a == atts_.end() ? std::pair{e.stream, e.pos} : std::pair{a->second->stream, a->second->pos}];
+  if (a == atts_.end()) {
+    w.described += ns;
+  } else {
+    if (std::exchange(w.att, e.att) != e.att) w.made = 0;
+    w.made += ns;
+  }
+}
+
+namespace {
+// How many of the job's positions can be described at once.
+std::uint64_t framesAtOnce(const JobSpec& spec) {
+  std::uint64_t n = 0;
+  for (const StreamSpec& s : spec.streams) n += s.open ? spec.window : std::min(s.positions, spec.window);
+  return n;
+}
+}  // namespace
+
+bool Engine::fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const {
   std::lock_guard cl(coreM_);
   std::lock_guard l(eM_);
   const Config& c = core_.config();
-  const JobSpec& spec = jobs_.at(job)->job.spec;
+  const JobRt& of = *jobs_.at(job);
+  const JobSpec& spec = of.job.spec;
   std::uint64_t room = c.frameLimit;
   if (spec.cls == Class::Master) room -= c.reserveForm == ReserveForm::Standing ? std::min(room, c.reserveBytes) : 0;
   else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
-  std::uint64_t most = 0;  // of its frames at once
-  for (const StreamSpec& s : spec.streams) most += s.open ? spec.window : std::min(s.positions, spec.window);
-  // One runs, the others are ready behind it. Until its time is known, one ready frame is taken to be enough.
-  const std::uint64_t n = std::min(most, 1 + (gpuNs ? (kAheadNs + gpuNs - 1) / gpuNs : 1));
-  return !n || need <= room / n;
+  const std::uint64_t n = std::min<std::uint64_t>(framesAtOnce(spec), enoughFrames(gpuNs, of));
+  return !n || (need.shared <= room && need.own <= (room - need.shared) / n);
 }
 
 graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver& resolver,
@@ -1174,12 +1268,14 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   JobRt::Views at;  // the shape's, or the last member tried that needs less than the ones before it
   std::uint64_t least = 0;  // what this frame needs with that member
   std::uint64_t shape = 0;
+  bool worked = false;  // whether the pool's time for a frame is known
   {
     std::lock_guard l(estM_);
     shape = planHash(desc.plan);
   }
   {
     std::lock_guard l(eM_);
+    worked = jobs_.at(e.job)->workNs != 0;
     const AttRt& a = *atts_.at(e.att);
     chooser = a.chooser.get();
     const auto& views = jobs_.at(e.job)->views;
@@ -1209,24 +1305,24 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   // A walk that failed, or was refused a product, says nothing of what a frame needs: its answer stands.
   // Nor does one that will fit once what it reads is trusted.
   while (made.instance && !resolver.walk.error && !fitsLater(*made.instance, e.job, resolver)) {
-    std::uint64_t need = 0, readback = 0, ns = 0;
-    timed = true;
+    Asks need = asksOf(*made.instance);
+    std::uint64_t readback = 0, ns = 0;
+    timed = worked;
     for (std::uint32_t u = 0; u < made.instance->units.size(); ++u) {
       const gpu::Reservation& r = made.instance->units[u].reservation;
-      need += chargeOf(r);
       readback += r.readback;
       const Estimates::Key key = estimateKey(desc.plan, *made.instance, u);
       std::lock_guard l(estM_);
       timed &= estimate || estimates_.seen(key);
       ns += estimate ? estimate : estimates_.get(key);
     }
-    if (readback) need += dev_.frameCharge({.readback = readback, .surfaces = {}});  // its finished frame's hold, until the sink has it
+    if (readback) need.own += dev_.frameCharge({.readback = readback, .surfaces = {}});  // its finished frame's hold, until the sink has it
     const bool first = !at.views, same = chooser->picked == before;
     // A step down frees memory: a member that needs no less than the one being left is passed over. The one being left is
     // measured in this frame too, since frames of one shape differ in what they need.
-    if (first || same || need < least || options_.core.mutation == Mutation::ViewsByNumber) {
+    if (first || same || need.whole() < least || options_.core.mutation == Mutation::ViewsByNumber) {
       at.views = chooser->picked;
-      least = need;
+      least = need.whole();
       if (!(same && leave) && fitsAFrame(*made.instance, e.job) &&
           ((same && (timedBefore || !timed)) || fitsItsFrames(need, timed ? ns : 0, e.job))) break;
     }
@@ -1376,6 +1472,16 @@ void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
     k->charge = chargeOf(k->holds);
     kept_.emplace(att, std::move(k));
   }
+}
+
+// The words for the position's source, of the latest round that has some.
+std::vector<std::byte> Engine::takeTold(AttRt& a) {
+  std::vector<std::byte> out;
+  for (auto& [ru, track] : a.tracks) {
+    std::lock_guard l(track->m);
+    if (!track->told.empty()) out = std::move(track->told);
+  }
+  return out;
 }
 
 namespace {
@@ -1562,11 +1668,6 @@ std::uint64_t Engine::planHash(const std::shared_ptr<const graph::Plan>& plan) {
   return hash;
 }
 
-std::uint64_t Engine::estimateOf(const Estimates::Key& k) {
-  std::lock_guard l(estM_);
-  return estimates_.get(k);
-}
-
 // S6's estimates learn from each submission's final completion (the scheduler thread, in order of completion).
 void Engine::learnTiming(const Event& e) {
   if (e.kind != Event::Kind::SerialFinal) return;
@@ -1626,6 +1727,31 @@ Engine::Shape Engine::shapeOf(const Described& d) {
   return out;
 }
 
+// What it says of a size its verdict has taught already (Capacities::needed).
+void Engine::learnLarger(const Event& e) {
+  if (e.kind != Event::Kind::RecordingDone || e.outcome != Outcome::Completed) return;
+  std::vector<graph::ProductAnswer> larger;
+  {
+    std::lock_guard l(eM_);
+    const auto at = atts_.find(e.att);
+    if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+    const auto track = at->second->tracks.find({e.round, e.unit});
+    if (track == at->second->tracks.end()) return;
+    std::lock_guard tl(track->second->m);
+    for (const graph::SegmentOutcome& s : track->second->out)
+      for (const graph::Verdict::Smaller& x : s.verdict.smaller) larger.push_back(at->second->rounds[e.round]->answers[x.product]);
+  }
+  if (larger.empty()) return;
+  std::lock_guard cl(coreM_);
+  std::lock_guard l(eM_);
+  for (const graph::ProductAnswer& x : larger) {
+    const auto key = keys_.find(x.key);
+    if (key == keys_.end()) continue;
+    for (auto p = products_.lower_bound({key->second, 0}); p != products_.end() && p->first.first == key->second; ++p)
+      if (p->second.product == x.product) p->second.larger = true;
+  }
+}
+
 bool Engine::mayHost(const AttRt& a, Key key, bool permitted) const {
   if (!options_.hostProducts) return false;
   // A retry keeps what its unit hosted: it is all to be made again, the sizes are known now, and units of their own would
@@ -1677,7 +1803,7 @@ void Engine::readCharge(Event& e) {
     f = it->second;
     e.frame = fi->second;
   }
-  e.reserved = chargeOf(*f);
+  e.reserved = f->reserved();
 }
 
 void Engine::schedulerLoop() {
@@ -1700,6 +1826,7 @@ void Engine::schedulerLoop() {
     if (e.fault) fault(e.job);
     learnFits(e);
     learnSettled(e);
+    learnLarger(e);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
     {
@@ -1787,6 +1914,13 @@ void Engine::editEnded() {
   pCv_.notify_all();  // a thread kept until now waits for the linger's end
 }
 
+// This thread's time on a processor. What it waits for (a lock, memory being made) more frames would only lengthen.
+static std::uint64_t threadNs() {
+  timespec t{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return std::uint64_t(t.tv_sec) * 1'000'000'000 + std::uint64_t(t.tv_nsec);
+}
+
 void Engine::poolLoop() {
   for (;;) {
     Effect e;
@@ -1830,7 +1964,9 @@ void Engine::poolLoop() {
       PoolTaskScope scope;
       layOut(*ahead);
     } else {
+      const std::uint64_t from = threadNs();
       execPool(e);
+      if (e.kind != Effect::Kind::Submit) worked(e, threadNs() - from);
     }
     std::lock_guard l(pM_);
     --poolBusy_;
@@ -1880,6 +2016,33 @@ std::vector<Key> Engine::keysOf(std::span<const ir::Hash> hashes) {
   return out;
 }
 
+std::pair<bool, bool> Engine::choose(const AttRt& a, Key key, const graph::ProductRequest& r) {
+  const Where at{a.job, a.stream, a.pos};
+  JobRt& j = *jobs_.at(a.job);
+  const JobRt::Picks& picks = j.picks[{a.stream, a.pos}];
+  if (options_.publishAll || picks.all || r.offset_read) return {false, false};
+  if (const auto pick = picks.keep.find(key); pick != picks.keep.end()) return {pick->second.keep, pick->second.under};
+  const StreamSpec& s = j.job.spec.streams[a.stream - j.firstStream];
+  if (j.job.spec.cls != Class::Master && s.positions <= 1 && !s.open) return {false, false};
+  const auto before = keptAt_.find(key);
+  const bool again = before != keptAt_.end() && before->second->at != at;
+  const auto [first, last] = wants_.equal_range(key);
+  const auto own = std::find_if(first, last, [&](const auto& w) { return w.second.at == at; });
+  const Key over = own != last ? own->second.over : 0;
+  // Whoever wants it finds the one above it, which was asked for before it. Not where it was last kept under another
+  // one, or under none: then what is above it changes, as when an edit moves the camera, and it is found again itself.
+  const auto above = picks.keep.find(over);
+  bool under = over && above != picks.keep.end() && above->second.stored() && (!again || before->second->over == over) &&
+               std::all_of(first, last, [&](const auto& w) { return w.second.over == over; });
+  // What is for later is found by what is made from it next, under which the one here above it does not lie.
+  const bool later = own != last && own->second.chain;
+  if (later) {
+    const auto [from, to] = wants_.equal_range(over);
+    under = under && std::any_of(from, to, [&](const auto& w) { return w.second.at == at && w.second.chain == own->second.chain; });
+  }
+  return {under || (!again && !later && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; })), under};
+}
+
 bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits) {
   if (options_.publishAll) return false;
   const Where at{a.job, a.stream, a.pos};
@@ -1887,47 +2050,31 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   JobRt::Picks& picks = j.picks[{a.stream, a.pos}];
   const auto pick = picks.keep.find(key);
   const auto before = keptAt_.find(key);
-  const bool again = before != keptAt_.end() && before->second->at != at;
-  if (again && pick == picks.keep.end()) {
+  if (before != keptAt_.end() && before->second->at != at && pick == picks.keep.end()) {
     const auto& [job, stream, pos] = before->second->at;
     ++(jobs_.at(job)->described.contains({stream, pos}) ? j.keptAsks.live : j.keptAsks.gone);
   }
-  const auto [first, last] = wants_.equal_range(key);
-  const auto own = std::find_if(first, last, [&](const auto& w) { return w.second.at == at; });
-  const Key over = own != last ? own->second.over : 0;
-  bool keep = false, under = pick != picks.keep.end() && pick->second.under;
-  if (!fits) {
-    keep = true;
-  } else if (picks.all || r.offset_read) {
-    keep = false;
-  } else if (pick != picks.keep.end()) {
-    keep = pick->second.keep;
-  } else if (const StreamSpec& s = j.job.spec.streams[a.stream - j.firstStream];
-             j.job.spec.cls == Class::Master || s.positions > 1 || s.open) {
-    // Whoever wants it finds the one above it, which was asked for before it. Not where it was last kept under another
-    // one, or under none: then what is above it changes, as when an edit moves the camera, and it is found again itself.
-    const auto above = picks.keep.find(over);
-    under = over && above != picks.keep.end() && above->second.stored() && (!again || before->second->over == over) &&
-            std::all_of(first, last, [&](const auto& w) { return w.second.over == over; });
-    // What is for later is found by what is made from it next, under which the one here above it does not lie.
-    const bool later = own != last && own->second.chain;
-    if (later) {
-      const auto [from, to] = wants_.equal_range(over);
-      under = under && std::any_of(from, to, [&](const auto& w) { return w.second.at == at && w.second.chain == own->second.chain; });
-    }
-    keep = under || (!again && !later && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
-  }
+  auto [keep, under] = choose(a, key, r);
+  if (!fits) keep = true, under = pick != picks.keep.end() && pick->second.under;
   picks.keep[key] = {keep, under};
   if (keep) {
+    const auto [first, last] = wants_.equal_range(key);
+    const auto own = std::find_if(first, last, [&](const auto& w) { return w.second.at == at; });
     if (before != keptAt_.end()) keptBefore_.erase(before->second);
-    keptAt_[key] = keptBefore_.insert(keptBefore_.end(), KeptBefore{key, at, over});
+    keptAt_[key] = keptBefore_.insert(keptBefore_.end(), KeptBefore{key, at, own != last ? own->second.over : 0});
     trimKept();
   }
   return keep;
 }
 
+void Engine::mayAsk(JobRt& j, std::size_t products) {
+  const std::size_t frames = framesAtOnce(j.job.spec);
+  windowAsks_ += frames * products, windowAsks_ -= frames * j.asks;
+  j.asks = products;
+}
+
 void Engine::trimKept() {
-  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
+  while (keptBefore_.size() > std::max(kKeptBefore, 2 * windowAsks_)) {
     keptAt_.erase(keptBefore_.front().key);
     keptBefore_.pop_front();
   }
@@ -2005,22 +2152,29 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
 }
 }  // namespace
 
-std::uint32_t Engine::standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const {
+Engine::Standing Engine::standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const {
   const auto shared = sharedKeys(d, d.preset ? d.preset.get() : &preset, epoch, &registry);
   std::map<std::uint32_t, std::uint32_t> come;  // of each chain
+  Standing out;
   std::lock_guard core(coreM_);
   std::lock_guard l(eM_);
   for (const SharedKey& k : shared) {
     if (k.chain == ~0u) continue;
-    std::uint32_t& far = come[k.chain];
+    const auto [it, fresh] = come.try_emplace(k.chain, 0u);
+    std::uint32_t& far = it->second;
+    if (fresh) {
+      const auto ever = ever_.find(shared[k.chain].key);
+      const std::uint32_t asked = ever == ever_.end() ? 0 : ever->second;
+      out.ever = come.size() == 1 ? asked : std::min(out.ever, asked);
+    }
     const auto key = keys_.find(k.key);
     if (key == keys_.end()) continue;
     for (auto p = products_.lower_bound({key->second, 0}); p != products_.end() && p->first.first == key->second; ++p)
       if (core_.trusted(p->first.first, p->first.second)) far = std::max(far, k.before + 1);
   }
-  std::uint32_t least = come.empty() ? 0 : ~0u;
-  for (const auto& [chain, far] : come) least = std::min(least, far);
-  return least;
+  out.now = come.empty() ? 0 : ~0u;
+  for (const auto& [chain, far] : come) out.now = std::min(out.now, far);
+  return out;
 }
 
 // Drop an instance after its final trust check (commit reads the job's description, not the instance)
@@ -2048,7 +2202,7 @@ void Engine::reclaim() {
     }
     for (const JobId id : accepted_) {
       JobRt& j = *jobs_.at(id);
-      if (core_.jobDone(id)) j.ended = true;
+      if (!j.ended && core_.jobDone(id)) j.ended = true, mayAsk(j, 0), trimKept();
       ended |= j.ended;
       if (j.ended) continue;  // what it has left is the reaper's
       for (std::uint32_t local = 0; local < j.job.spec.streams.size(); ++local) {
@@ -2056,6 +2210,10 @@ void Engine::reclaim() {
         const auto first = j.described.lower_bound({stream, 0}), last = j.described.lower_bound({stream, committed});
         for (auto it = first; it != last; ++it) {
           dropWants(j, {id, stream, it->first.second});
+          if (const auto w = j.working.extract(it->first)) {
+            const std::uint64_t ns = w.mapped().described + w.mapped().made;
+            j.workNs = j.workNs ? (3 * j.workNs + ns) / 4 : ns;
+          }
           over.described.emplace_back(id, std::move(it->second));
           ++dropping_, ++j.dropping;
         }
@@ -2087,6 +2245,8 @@ Engine::Over Engine::takeGone() {
       for (const auto& [ru, frame] : a.frames)
         if (frames_.contains(frame)) giveSurfaces(a, frame);
     keepHolds(id, a);
+    if (!core_.attemptDead(id))
+      if (auto told = takeTold(a); !told.empty()) jobs_.at(a.job)->told.insert_or_assign(id, std::move(told));
     ++dropping_, ++jobs_.at(a.job)->dropping;
     over.attempts.push_back(std::move(it->second));
     it = atts_.erase(it);
@@ -2192,7 +2352,6 @@ void Engine::reapJob(JobId job) {
     for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
     std::swap(gone, j->job);
     while (!j->picks.empty()) dropWants(*j, {job, j->picks.begin()->first.first, j->picks.begin()->first.second});
-    trimKept();  // not at each commit: the described positions are few for a moment then, and the job goes on
     described.swap(j->described);
     j->current.clear();
     j->cancelled.clear();
@@ -2241,7 +2400,7 @@ void Engine::leaveLast(std::vector<Key>& keys) const {
 }
 
 Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) {
-  std::vector<std::tuple<std::uint32_t, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // how much wanted, last used, which
+  std::vector<std::tuple<std::uint32_t, bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // how much wanted, not larger than it has to be, last used, which
   std::uint64_t now = 0, later = 0;
   // Of those that are for later, how far each chain has come.
   std::map<Key, std::uint32_t> come;
@@ -2258,13 +2417,13 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) 
     later += p.charge;
     if (p.product.use_count() != 1) continue;
     now += p.charge;
-    order.emplace_back(passed ? 0 : first == last ? 1 : 2, p.used, which);
+    order.emplace_back(passed ? 0 : first == last ? 1 : 2, !p.larger, p.used, which);
   }
   Room room;
   room.later = later >= bytes;
   if (now < bytes && !ahead) return room;
   std::ranges::sort(order);
-  for (const auto& [wanted, used, which] : order) {
+  for (const auto& [wanted, right, used, which] : order) {
     if (!bytes) break;
     if (!core_.evictProduct(which.first, which.second)) continue;
     Stored p = std::move(products_.extract(which).mapped());
@@ -2273,6 +2432,24 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) 
     ++dropping_;
   }
   return room;
+}
+
+void Engine::leaveLarger(AttemptId asks, std::uint64_t bytes, const std::set<std::pair<Key, std::uint64_t>>* among) {
+  const std::uint64_t last = core_.lastRound(asks), limit = core_.config().frameLimit;
+  if (!last) return;
+  std::vector<Stored*> larger;
+  for (auto& [which, p] : products_)
+    if (p.less && (!among || among->contains(which))) larger.push_back(&p);
+  std::ranges::sort(larger, std::greater{}, &Stored::less);
+  // Whoever makes it smaller may need it as large as it is now for a while, in its frame's memory, and one may make them all.
+  std::uint64_t less = 0, aside = 0;
+  std::erase_if(larger, [&](const Stored* p) {
+    if (limit && last + aside + p->charge > limit) return true;
+    aside += p->charge, less += p->less;
+    return false;
+  });
+  if (less < bytes) return;
+  for (Stored* p : larger) p->leaves = true;
 }
 
 void Engine::makeRoomAhead() {
@@ -2389,7 +2566,7 @@ void Engine::execSched(const Effect& e) {
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
         if (e.mayOutgrow) sizes = it->second->sizes;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
-        // What it holds already comes back only once the rest is there too.
+        // What it holds already comes back only once the rest is there too, and its units use one chunk in turn.
         for (const auto& [at, id] : it->second->frames)
           if (auto f = frames_.find(id); f != frames_.end()) res.beside.push_back(f->second);
         // A re-ask after a Wait presents that refusal's lineage (a replay with noLoan has another shape: an arrival).
@@ -2424,7 +2601,9 @@ void Engine::execSched(const Effect& e) {
         std::lock_guard l(eM_);
         a.answer = Answer::Granted;
         a.frame = ++nextFrame_;
-        a.value = chargeOf(*adm.frame);  // what the budget charged: the layer's, not the core's estimate of it
+        const auto shares = adm.frame->queued();
+        a.value = adm.frame->reserved() + shares[0].bytes + shares[1].bytes;  // the layer's, not the core's estimate of it
+        for (int k = 0; k < 2; ++k) a.shares[k] = {shares[k].chunk, shares[k].bytes, shares[k].size, shares[k].stands};
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) {
           it->second->frames[{e.round, e.unit}] = a.frame;
@@ -2758,8 +2937,13 @@ void Engine::execPool(const Effect& e) {
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name, d.pictures = std::uint32_t(std::max<std::size_t>(desc->contexts.size(), 1));
+        if (desc->plan) {
+          std::lock_guard l(estM_);
+          d.shape = planHash(desc->plan);
+        }
         std::vector<Key> wants, over, chain;
         std::vector<std::uint32_t> before;
+        std::map<ir::Hash, std::uint32_t> ever;
         std::map<Key, std::string> forms;
         auto names = std::make_shared<HashedKeys>();
         if (refusal.empty()) {
@@ -2772,14 +2956,17 @@ void Engine::execPool(const Effect& e) {
           for (const SharedKey& k : shared) {
             over.push_back(k.over < wants.size() ? wants[k.over] : 0);
             chain.push_back(k.chain < wants.size() ? wants[k.chain] : 0), before.push_back(k.before);
+            if (k.chain != ~0u) ever[hashes[k.chain]] = std::max(ever[hashes[k.chain]], k.before + 1);
           }
           if (options_.hostProducts)
             for (std::size_t k = 0; k < shared.size(); ++k) forms.emplace(wants[k], std::move(shared[k].form));
         }
         {
           std::lock_guard l(eM_);
+          for (const auto& [first, far] : ever) ever_[first] = std::max(ever_[first], far);
           if (!in.job->ended) {
             for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k], chain[k], before[k]});
+            if (wants.size() > in.job->asks) mayAsk(*in.job, wants.size());
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             d.wants = wants;
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
@@ -2985,8 +3172,8 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.registry = j.registry;
   c.preset = d.preset ? d.preset.get() : j.preset.get();
   c.render_epoch = j.renderEpoch;
-  for (std::size_t i = 0; i < d.contexts.size(); ++i) {
-    const auto& context = d.contexts[i];
+  for (std::size_t i = 0; i < std::max(d.contexts.size(), d.neighbours.size()); ++i) {
+    const auto context = i < d.contexts.size() ? d.contexts[i] : nullptr;
     const void* data = context ? context->context() : nullptr;
     std::function<const void*(std::int32_t)> beside;  // the description outlives the context
     if (i < d.neighbours.size() && !d.neighbours[i].empty())
@@ -2996,7 +3183,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
       };
     if (!i) c.frame = data, c.frame_at = std::move(beside);
     else if (context) c.contexts.push_back({data, std::move(beside), context->settings.output_width, context->settings.output_height});
-    else c.contexts.emplace_back();
+    else c.contexts.push_back({nullptr, std::move(beside)});
   }
   if (!d.others.empty())  // the description outlives the context
     c.node_frame = [&others = d.others](const ir::Hash& node) -> const void* {
@@ -3006,7 +3193,7 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
   c.pipelines = j.pipelines;
   c.device = &dev_;
   c.submitted_whole = true;
-  c.placed_by_lifetime = dev_.options().shareMemory && !dev_.options().queueMemory.value_or(false);  // no slots share in the queue's memory
+  c.placed_by_lifetime = dev_.options().shareMemory;
   return c;
 }
 
@@ -3237,6 +3424,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   } handBack{*resolver, d};
   const auto sizes = std::make_shared<FixedCapacities>(*capacities_, desc->sizedAs, e.job, options_.capacityMargin, sized);
   FixedCapacities& fixed = *sizes;
+  if (!retry && options_.startSmall && options_.startSmall(e.pos)) fixed.small();
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
@@ -3249,15 +3437,18 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       return {};
     }
     Chosen chosen;
-    const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
+    const auto make = [&] { made = retry ? sharingOne(graph::retry(*prev, outcomes, ctx), prevFrames) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
     make();
-    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
-    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+    // What it keeps for a retry leaves no room for another of its kind beside it, or costs it views a pass, which the frames
+    // after it would go without too: it keeps its roots alone.
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error &&
+        (chosen.undo || !fitsAFrame(*made.instance, e.job, 2))) {
       made = {};  // its handles go before the next walk asks
       ctx.keep_roots_only = true;
       if (chosen.undo) {
         std::lock_guard l(eM_);
         chosen.undo();
+        chosen.undo = nullptr;
       }
       resolver->restart(e.req);
       make();
@@ -3302,7 +3493,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
           jobs_.at(e.job)->picks[{e.stream, e.pos}].hosts.reset();
         }
         resolver->restart(e.req);
-        made = graph::instantiate(ctx);
+        made = sharingOne(graph::instantiate(ctx));
       }
       // The last ask: whichever asks for the least, the frame made as its other asks were, with all in it that it may
       // write itself, seen before or not, or with units of their own for all, whose scratch lies beside its own.
@@ -3310,8 +3501,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         constexpr std::uint64_t kNever = ~0ull;
         const auto asks = [&] {
           if (!made.instance || resolver->walk.error) return kNever;
-          return std::accumulate(made.instance->units.begin(), made.instance->units.end(), std::uint64_t{0},
-                                 [&](std::uint64_t n, const graph::Unit& u) { return n + chargeOf(u.reservation); });
+          return asksOf(*made.instance).whole();
         };
         const auto again = [&](std::optional<bool> hosts) {
           made = {};  // its handles go before the next walk asks
@@ -3351,21 +3541,51 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_), cls == Class::Edit};
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
+  std::uint64_t gpuNs = 0;
+  bool timed = true;
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];
     UnitSpec s;
     s.segments = std::uint32_t(unit.graph.segments.size());
-    s.estimate = estimate ? estimate : estimateOf(estimateKey(desc->plan, *inst, u));
+    if (const Estimates::Key key = estimateKey(desc->plan, *inst, u); estimate) {
+      s.estimate = estimate;
+    } else {
+      std::lock_guard l(estM_);
+      s.estimate = estimates_.get(key), timed &= estimates_.seen(key);
+    }
+    gpuNs += s.estimate;
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
       s.bytes = f ? growthFor(unit, *f) : chargeOf(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = chargeOf(unit.reservation);
+      s.bytes = chargeOf(unit.reservation), s.share = dev_.queueCharge(unit.reservation);
     }
     s.producer = unit.kind == graph::Unit::Kind::Producer;
+    s.unjudged = unit.judged.empty();
+    s.after = unit.after;
     for (const std::uint32_t q : unit.products) s.publishes.push_back(resolver->key(inst->answers[q].key));
-    d.units.push_back(s);
+    d.units.push_back(std::move(s));
+  }
+  if (timed && gpuNs && !retry) {
+    std::uint64_t shape = 0;
+    {
+      std::lock_guard l(estM_);
+      shape = planHash(desc->plan);
+    }
+    std::lock_guard l(eM_);
+    JobRt& j = *jobs_.at(e.job);
+    JobRt::Enough& of = j.enough[shape];
+    const std::uint32_t n = enoughFrames(gpuNs, j);
+    if (!j.workNs) {  // not known yet
+    } else if (of.told && n > of.told) {
+      constexpr std::uint32_t kInARow = 4;
+      of.least = of.asked++ ? std::min(of.least, n) : n;
+      if (of.asked == kInARow) of = {.told = of.least};
+    } else {
+      of = {.told = n};
+    }
+    d.enough = of.told;
   }
   {
     std::lock_guard l(eM_);
@@ -3472,6 +3692,14 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
   std::lock_guard l(eM_);
   atts_.at(e.att)->replacement.reset();
   return true;
+}
+
+// A product it reads had failed: the layer refuses such a recording at once and counts nothing (gpu.h, ProductState).
+static bool readsFailed(const graph::Unit& u) {
+  for (std::size_t s = 0; s < u.bindings.slots.size(); ++s)
+    if (const auto& p = u.bindings.slots[s].product; p && !u.graph.slots[s].produced && p->state() == gpu::ProductState::Failed)
+      return true;
+  return false;
 }
 
 void Engine::doRecord(const Effect& e) {
@@ -3593,6 +3821,10 @@ void Engine::doRecord(const Effect& e) {
         std::lock_guard l(tr->m);
         tr->rows = std::move(rows);
       }
+      if (const auto told = toldIn(*tr->inst, tr->unit, ev.segment(), *raw); !told.empty()) {
+        std::lock_guard l(tr->m);
+        tr->told.assign(told.begin(), told.end());
+      }
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {
@@ -3707,6 +3939,8 @@ void Engine::doRecord(const Effect& e) {
       r.refusal = Refusal::BindNever;
     } else if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
+    } else if (!why.waits() && readsFailed(u)) {
+      r.refusal = Refusal::SourceLost;
     } else if (why.waits()) {
       r.obstacle = obstacle(why.obstacle());
       r.placementBytes = why.bytes();
@@ -3948,7 +4182,7 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
 void Engine::doCommit(StreamRt& s, const Effect& e) {
   JobRt* j = nullptr;
   std::uint64_t frameKey = 0;
-  std::shared_ptr<const RowHashes> rows;
+  std::shared_ptr<const FoldedRows> rows;
   std::shared_ptr<JobSource> source;  // asked before the core hears of the commit, after which the job can go
   {
     std::lock_guard l(eM_);
@@ -3994,8 +4228,14 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
   // attempt can go.
   KeptSet kept;
+  std::vector<std::byte> told;
   std::optional<std::string> notGiven;  // the surface is not the consumer's, and why
   if (c.commit == CommitResult::Done) {
+    {
+      std::lock_guard l(eM_);
+      if (const auto a = atts_.find(e.att); a != atts_.end()) told = takeTold(*a->second);
+      else if (auto left = j->told.extract(e.att)) told = std::move(left.mapped());
+    }
     kept = takeHolds(e.att);
     if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
       // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
@@ -4009,12 +4249,19 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     }
   }
   const std::uint32_t frames = source ? std::max(s.sink && s.sink->ring() ? 1u : 0u, source->frames(s.local, e.pos)) : 1;
+  std::string untold;
+  if (c.commit == CommitResult::Done && source) try {
+      source->told(s.local, e.pos, told);
+    } catch (...) {
+      untold = thrown("the source");
+    }
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   // What the consumer would read is another frame's or none: the job ends by name, and the sink never hears of it.
   if (notGiven)
     failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven, &e);
+  if (!untold.empty()) failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + untold);
   post(c);
   if (c.commit != CommitResult::Done) return;
   if (notGiven) {
@@ -4032,7 +4279,10 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
-    o.rows = std::move(rows);
+    if (rows) {
+      if (!rows->rows.empty()) o.rows = {rows, &rows->rows};
+      o.small = {rows, &rows->small};
+    }
     if (output) {
       struct Held final : OutputHold {
         const gpu::ReadbackHold* h;

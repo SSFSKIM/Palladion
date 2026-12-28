@@ -303,6 +303,21 @@ def same(entry: Path, rel: str, target: Path) -> bool:
         return False
 
 
+def mark_placed(outputs: list[Path]) -> None:
+    """Beside each static library, `<library>.placed`: rewritten when another library stands there than before, so that
+    what links it is linked again. The library's own time doesn't show that: one from the store keeps the time it was
+    built, which can be earlier than what the build directory linked from the library before it. Size and time name a
+    library: a copy keeps both, so a build's own library coming back from the store links nothing again."""
+    for p in outputs:
+        if p.suffix == ".a":
+            st, mark = p.stat(), p.with_name(p.name + ".placed")
+            now = f"{st.st_size} {st.st_mtime_ns}\n"
+            with contextlib.suppress(OSError):
+                if mark.read_text() == now:
+                    continue
+            mark.write_text(now)
+
+
 def touch_used(store: Path, key: str) -> None:
     with contextlib.suppress(OSError):
         (store / ".used").mkdir(exist_ok=True)
@@ -429,6 +444,7 @@ def cmd_build(a, cargo: list[str]) -> int:
     key = key_of(crate, a.profile, cargo, a.tests) if store else ""
     build = {"profile": a.profile, "cargo": cargo, "tests": a.tests, "env": key_env()}
     if store and hit(store, key, target, a.tests, build):
+        mark_placed([target / rel for rel in read_state(target)["placed"]])
         return 0
     retire(target)
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
@@ -436,6 +452,7 @@ def cmd_build(a, cargo: list[str]) -> int:
     if missing := [p for p in outputs if not p.is_file()]:
         say("cargo did not leave " + ", ".join(map(str, missing)))
         return 1
+    mark_placed(outputs)
     write_state(target, {"mode": "built", "key": key, "before": before,
                          "outputs": [str(p) for p in outputs]})
     if not a.tests:  # else the tests' target stores the entry, tests included

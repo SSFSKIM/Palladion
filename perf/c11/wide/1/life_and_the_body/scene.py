@@ -213,7 +213,7 @@ def rung(r):
     _, a, b = strand(r.k, s)
     q = 2 * math.pi * s / PITCH
     d = [X.cos(q) * a[i] + X.sin(q) * b[i] for i in range(3)]
-    return P.quaternion(X.acos(X.minimum(X.maximum(d[2], -1.0), 1.0)), (-d[1], d[0] + 1e-6, 0.0 * d[2]))
+    return P.turn(X.acos(X.minimum(X.maximum(d[2], -1.0), 1.0)), (-d[1], d[0] + 1e-6, 0.0 * d[2]))
 
 
 def lit(shape, colour, strength):
