@@ -26,7 +26,7 @@ from .clear import ROUGHNESS, Clear, clear_of, make_clear, make_plain, refuse_lo
 from .clear import refuse_beside as refuse_beside_clear
 from .depth import Deep
 from .emission import renew
-from .images import ImagePaint, finish, lay, lean, shine, shone, through_color, uncover, worn
+from .images import ImagePaint, finish, lay, lean, shine, shone, spread, through_color, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -337,6 +337,25 @@ class SurfaceHandle(Deep, SpaceHandle):
     @translucent_color.setter
     def translucent_color(self, value) -> None:
         self._set_through_color(value)
+
+    @property
+    def translucent_spread(self):
+        """How widely it scatters what goes through it. At 1, or None, evenly to all sides, as thick paper does, so that nothing is seen
+        through it. At 0 it goes straight on, as through stained glass: what stands behind is seen in the sheet's colour, and that colour lies on
+        the floor behind it, sharp near by and softer further off. Between the two both grow softer, `.5` say. Or by the name of a thing:
+        "stained glass", "frosted glass", "voile", "silk", "linen", "tracing paper", "tissue", "parchment" or "leaf"."""
+        return self._through_spread()
+
+    @translucent_spread.setter
+    def translucent_spread(self, value) -> None:
+        self._set_through_spread(value)
+
+    def _through_spread(self):
+        return self.node._spread_said
+
+    def _set_through_spread(self, value) -> None:
+        self._free("translucent_spread")
+        spread(self.node, type(self).__name__, value)
 
     def _through_color(self):
         node = self.node

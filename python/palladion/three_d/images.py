@@ -85,7 +85,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
 
 
 # What lies over a surface, how its gloss is drawn out and what light goes through it: the words that every surface takes beside its other ones.
-OVER = ("coat", "coat_roughness", "coat_normal", "anisotropy", "anisotropy_turn", "sheen", "sheen_roughness", "translucent", "translucent_color")
+OVER = ("coat", "coat_roughness", "coat_normal", "anisotropy", "anisotropy_turn", "sheen", "sheen_roughness", "translucent", "translucent_color", "translucent_spread")
 
 
 def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1.0,
@@ -110,6 +110,11 @@ def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, 
         over["translucency"] = over.pop("translucent")
     if (through := over.pop("translucent_color", None)) is not None:
         through_color(node, what, through if isinstance(through, ImagePaint) else srgb_to_linear(color(through)), closes)
+    if (wide := over.pop("translucent_spread", None)) is not None:
+        if "translucency" not in over:
+            _refuse(f"{what}(translucent_spread={wide!r}) without translucent=, so that no light goes through it",
+                    "Say how much does: `translucent=1` for stained glass, .5 for paper or cloth.")
+        spread(node, what, wide)
     if over:
         shine(node, what, closes, **over)
 
@@ -290,6 +295,34 @@ def through_color(node, what: str, value, closes=(False, False)) -> None:
     if isinstance(value, ImagePaint):
         lay(node, what, value, "translucent_color", closes=closes)
     tidy(node)
+
+
+# What some sheets do with the light that goes through them: the share of it that keeps its way, and how wide the lobe is that spreads that,
+# as the roughness of a gloss. The rest of it is scattered evenly.
+SPREADS = {"stained glass": (1.0, 0.0), "frosted glass": (1.0, 0.4), "voile": (0.45, 0.05), "silk": (0.35, 0.3), "linen": (0.1, 0.15), "tracing paper": (0.7, 0.45),
+           "tissue": (0.4, 0.45), "parchment": (0.2, 0.55), "leaf": (0.12, 0.5)}
+
+
+def spread_of(what: str, value) -> tuple:
+    """A `translucent_spread` as those two: a name's, or a number's along one line from straight on, 0, to evenly, 1."""
+    if isinstance(value, str):
+        if value not in SPREADS:
+            _refuse(f"{what}(translucent_spread={value!r})", f"One of {', '.join(map(repr, SPREADS))}, or a number from 0, straight on, to 1, evenly to all sides.")
+        return SPREADS[value]
+    if isinstance(value, ImagePaint):
+        _refuse(f"{what}(translucent_spread=...) is an image, and one number holds for all of a sheet yet", "Write a number from 0, straight on, to 1, or a name.")
+    if isinstance(value, (int, float)) and not 0 <= value <= 1:
+        _refuse(f"{what}(translucent_spread={value!r}): how widely it scatters what goes through it", "Write a number from 0, straight on, to 1, evenly to all sides.")
+    return 1 - value * value, 0.8 * value
+
+
+def spread(node, what: str, value) -> None:
+    """Gives `node` how widely it scatters what goes through it: a name of SPREADS, a number, or None, evenly."""
+    if value is None:
+        node.replace_stated_properties({k: v for k, v in node.stated_properties().items() if k not in ("translucent_straight", "translucent_roughness")})
+    else:
+        node.translucent_straight, node.translucent_roughness = spread_of(what, value)
+    node._spread_said = value
 
 
 def tidy(node) -> None:

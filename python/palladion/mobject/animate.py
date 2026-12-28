@@ -2153,6 +2153,18 @@ class _View:
             raise NotImplementedError(f"`.animate` sets the translucent_color of {self._real!r}: from a colour to a colour, not from or to an image "
                                       "or the surface's own colour yet. Give it a colour before the timeline, `it.set(translucent_color=...)`")
         self._values["translucent_color"] = tuple(map(fold, srgb_to_linear(color(value))))
+
+    # And how widely it scatters that light: two numbers of the node's, from any to any.
+    def _through_spread(self):
+        return self.__dict__.get("_spread_to", self._real._through_spread())
+
+    def _set_through_spread(self, value) -> None:
+        from palladion.three_d.images import spread_of
+
+        straight, wide = (0.0, 0.0) if value is None else spread_of(type(self._real).__name__, fold(value))
+        self._values["translucent_straight"], self._values["translucent_roughness"] = (fold(straight),), (fold(wide),)
+        self.__dict__["_spread_to"] = value
+
     def _put_cut_color(self, color) -> None:
         """The colour of its cut faces (`mobject/cuts.py`)."""
         from .cuts import from_own

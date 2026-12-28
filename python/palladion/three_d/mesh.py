@@ -36,7 +36,8 @@ class Mesh(SurfaceHandle):
     `uvs` (n x 2, v upwards) says where on an image each vertex lies: `color`, `roughness`, `metalness` and `specular` may each be an
     `ImagePaint`, and `normal` and `occlusion` are.
     `translucent`, from 0 to 1, is how much of the light goes on through a thin sheet to its other side, a leaf or a cloth,
-    in `translucent_color`, its own colour unless one is given; each may be an `ImagePaint` too.
+    in `translucent_color`, its own colour unless one is given; each may be an `ImagePaint` too. `translucent_spread`, from 0,
+    straight on as through stained glass, to 1, evenly to all sides, or "voile", "linen" or "leaf", is how widely.
     `emission` is light of its own, a colour or an image, times `emission_strength`; `unlit=True` shows its colour as written.
     `opacity` below 1 lets light through; a closed mesh then shows its far side with `double_sided=True`.
     `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`, and
@@ -94,7 +95,8 @@ class Mesh(SurfaceHandle):
     @classmethod
     def from_samples(cls, fps, samples, faces, *, sliding: bool = False, time=None, exact: bool = False, normals: str = "smooth",
                      crease: float | None = None, uvs=None, vertex_colors=None, color=None, color_by=None, palette=None,
-                     color_range=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, translucent=None, translucent_color=None, double_sided: bool = False,
+                     color_range=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, translucent=None, translucent_color=None,
+                     translucent_spread=None, double_sided: bool = False,
                      casts_shadows: bool = True, material=None, key: str | None = None) -> Mesh:
         """A mesh that bends as data says: water, cloth, a simulation, a surface that was solved elsewhere.
         `Mesh.from_samples(24, points, faces)`: `points` are moments by points by x, y, z, `fps` moments a second from the
@@ -159,7 +161,7 @@ class Mesh(SurfaceHandle):
         node.sample_time = X.time() if time is None else time
         surface_look(node, what, material=material, color=color, default=BLUE if colors is None else WHITE, color_by=color_by, palette=palette,
                      color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion,
-                     **{k: v for k, v in (("translucent", translucent), ("translucent_color", translucent_color)) if v is not None})
+                     **{k: v for k, v in (("translucent", translucent), ("translucent_color", translucent_color), ("translucent_spread", translucent_spread)) if v is not None})
         if opacity is not None:
             node.opacity = opacity
         if strayed:
