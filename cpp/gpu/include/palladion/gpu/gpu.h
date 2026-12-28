@@ -1058,6 +1058,10 @@ struct SurfaceAnswer {
 //    refused; then it waits as any creation does (Room), and at the next step every kept chunk goes to its free. A place that
 //    comes free in a chunk is no memory of the device's: the credit that goes with it calls its root's tickets, and
 //    nothing calls another's.
+//  - Ahead (Device::makeAhead): an owner that knows what it will ask for next, as after an edit, whose next one makes
+//    the same sizes again, has the chunks made in its pause that such products would find missing. They are kept memory,
+//    charged to nobody, and of all that is kept they go first. None is made that would send anything to its free, or
+//    while the device is short of memory.
 //  - A lowered limit sends kept chunks to their free until the hold is kept; a device's refusal, a wait on the device,
 //    and a system short of memory or with its budget passed, all of them.
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
@@ -2576,6 +2580,13 @@ public:
     // (DeviceOptions::poison).
     virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                              Lineage retryOf = {}) = 0;
+    // Memory for products to come (Budget, "A product's memory", "Ahead"): makes and keeps the chunks that products of these
+    // components, one a component, would have to make if they were asked for now, one after another. The bytes made; 0
+    // where they would find all of it, where the root's hold has no room for more beside what it has, and while the device
+    // is under pressure or a wait on it stands. It makes driver calls on the calling thread, one a chunk, so it is for an owner's thread in a
+    // pause and is refused (0, an error counted) on a frame's path. It promises nothing: another owner's product may
+    // take what it made, and pressure frees it.
+    virtual uint64_t makeAhead(Budget&, std::span<const ComponentDesc>) { return 0; }
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
     // allocation) and, for tests, by testing::surfaces (M5) and the trace device (trace.h).
 
