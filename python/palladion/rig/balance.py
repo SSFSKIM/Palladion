@@ -15,7 +15,7 @@ Everything here is worked out while a script is built, in numbers, many moments 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
@@ -138,6 +138,9 @@ class Bearing:
     comes_down: np.ndarray  #: where on the ground that and what its hands do comes to
     turns: tuple[np.ndarray, np.ndarray]  #: hips and chest
     cost: np.ndarray | None = None  #: how much trouble it is
+
+    def rows(self, which) -> "Bearing":
+        return Bearing(**{f.name: tuple(v[which] for v in got) if isinstance(got := getattr(self, f.name), tuple) else got[which] for f in fields(self)})
 
 
 def stands(body: Body, told: Told, x: np.ndarray) -> Bearing:
@@ -273,8 +276,20 @@ def _trouble(body: Body, told: Told, x: np.ndarray, long: np.ndarray) -> np.ndar
     return np.concatenate([o if o.ndim == 2 else o[:, None] for o in out], 1)
 
 
+_KNOWN: dict = {}  # what was found last, by all that was asked: an act is worked out again where the script comes to it
+
+
 def solve(body: Body, told: Told, start: np.ndarray | None = None, rounds: int = 24) -> Bearing:
     """The way to stand that is least trouble at each moment. `start`: from where it looks for that, unless given from where it would rather be."""
+    key = tuple(v.tobytes() if isinstance(v, np.ndarray) else v for v in (*vars(body).values(), *(getattr(told, k) for k in _ROWS), start, rounds))
+    if key not in _KNOWN:
+        while len(_KNOWN) >= 512:
+            del _KNOWN[next(iter(_KNOWN))]
+        _KNOWN[key] = _solve(body, told, start, rounds)
+    return _KNOWN[key]
+
+
+def _solve(body: Body, told: Told, start: np.ndarray | None, rounds: int) -> Bearing:
     n, k, h = told.n, len(WAYS), 1e-5
     x, free = told.wants.copy(), ~told.held
     for i in (0, 1):

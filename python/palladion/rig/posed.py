@@ -52,6 +52,10 @@ class Posable(Mobject):
         come to rest after that."""
         return frozenset()
 
+    def _acts_with(self, act, state):
+        """What else of its play an act goes by, which `_ways_through` is told as `beside`; None for nothing."""
+        return None
+
     def _change(self) -> dict:
         """How long the changes between the drawings of its parts take in an act that doesn't say it of that part, by the part's name: 0 where one takes
         another's place."""

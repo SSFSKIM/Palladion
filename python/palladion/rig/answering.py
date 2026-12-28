@@ -23,6 +23,7 @@ from . import balance
 from .balance import HARDEST, Body, Told, solve
 from .forces import ANSWERS, MUCH, WORKS, is_answer, is_said
 from .paces import Legs
+from .places import is_place
 from .pose import TURN, Pose, Way, _slopes, act
 from .reads import now
 from .skeleton import HIPS, SHOULDERS, SIDES, Moves, Skeleton
@@ -38,6 +39,8 @@ UPRIGHT, PUSHES, PULLS, LOADED = .74, .22, 1.05, .20
 HANGS = .90
 #: How long one step takes, in seconds, how much longer for each leg that it goes, and the least where there is no time; how high the foot comes, by how far it goes and at most, in legs.
 STEP, LIFTS = (.30, .16, .20), (.20, .11)
+#: Farther than so many legs both feet go by turns, in steps that are no longer.
+ONE_STEP = .55
 #: How much easier it has to be elsewhere for the feet to go there.
 STAYS = .030
 #: How dear it is to stay with the feet apart where nothing asks for it, from how far on, in legs.
@@ -45,6 +48,11 @@ ASTRIDE = .30, 1.1
 
 #: How long a turn takes that isn't told, in seconds, and how much longer for each radian; from how far on he steps round, and from where in three steps.
 TURNS, ROUND = (.40, .28), (.45, 1.9)
+
+#: How much sooner than the body the head goes round, in seconds.
+AHEAD = .22
+#: Who looks aside by so many radians, how far that takes his chest on his hips, and his hips: what people do (`people.LOOKS`) from where a drawn head is well round on its neck.
+TWISTS = (.6, .0, .0), (1.05, .13, .10), (1.57, .35, .26), (2.3, .55, .50), (3.2, .6, .6)
 
 _OF_JOINT = ("x", "y", "turn", "twist")
 _FEET = ("goes x", "goes y", "tips")
@@ -144,6 +152,8 @@ class _Moment(NamedTuple):
 
     t: float
     told: Told
+    said: np.ndarray  #: what poses have of `balance.WAYS`
+    put: np.ndarray  #: by how much each foot is put somewhere
     much: float
     work: float  #: how hard it works, 0 to 1 and more
     walks: float  #: by how much a walk has its legs
@@ -162,6 +172,7 @@ class _Asked:
 
     def __init__(self, rig, frame: _Frame, start: Mapping, how: Mapping, answers: float | None = None):
         self.it, self.s, self.frame, self.start, self.how, self.answers = rig._itself, rig.skeleton, frame, start, how, answers
+        self.others: Mapping = {}
 
     def _moments(self, keys: Mapping[float, Mapping], ways: Mapping) -> list[_Moment]:
         """What is said at each pose: of what a pose doesn't name what was before."""
@@ -195,10 +206,11 @@ class _Asked:
         told, much = Told.of(b, 1), state.get(MUCH, it.answers) if self.answers is None or MUCH in named else float(self.answers)
         self._tell_body(told, posed, placed, named)
         work = self._tell_arms(told, state, posed, placed, number, gone)
-        self._tell_legs(told, posed, steps, number, gone)
+        said = told.wants[0].copy()
+        put = self._tell_legs(told, posed, steps, number, gone)
         told.force *= max(much, 1.0)
         told.dear[:] = 1.0 / max(much, 1.0) ** 2
-        return _Moment(t, told, much, min(work, 1.5), steps.get("held", 0.0))
+        return _Moment(t, told, said, put, much, min(work, 1.5), steps.get("held", 0.0))
 
     def _tell_body(self, told: Told, posed: Mapping, placed: Mapping, named: Mapping) -> None:
         """What is said of the body itself: how far it is out of the place and the turn that it was drawn in. That stays."""
@@ -263,8 +275,9 @@ class _Asked:
             told.force[0] *= (hard / hard.sum())[:, None]
         return float(np.linalg.norm(told.force[0].sum(0))) / HARDEST
 
-    def _tell_legs(self, told: Told, posed: Mapping, steps: Mapping, number: Callable, gone: tuple) -> None:
-        s, frame, b = self.s, self.frame, self.frame.body
+    def _tell_legs(self, told: Told, posed: Mapping, steps: Mapping, number: Callable, gone: tuple) -> np.ndarray:
+        """Where the feet are, by all that is said, and by how much each is put there. He stands between them, wherever that is, as he stood where he was drawn."""
+        s, frame, b, put = self.s, self.frame, self.frame.body, np.zeros(2)
         for i, (hip, knee, foot) in enumerate(frame.legs):
             to, on = self._goes_to(foot, number, gone)
             x, y = s.rest[foot][0] + steps.get(f"{SIDES[i]} foot x", 0.0) - gone[0], s.rest[foot][1] + steps.get(f"{SIDES[i]} foot y", 0.0) - gone[1]
@@ -276,7 +289,11 @@ class _Asked:
             at = frame.inwards(x, y)
             told.feet[0, i, frame.axis], told.feet[0, i, 2] = at[frame.axis], at[2]
             told.bears[0, i] = 1.0 - _smooth((at[2] - b.sole[0]) / (.10 * b.L))
-            told.steps[0, i] = float((to is None or on < 1e-6) and told.bears[0, i] > .99)
+            told.steps[0, i], put[i] = float((to is None or on < 1e-6) and told.bears[0, i] > .99), on
+        off = (told.feet[0] - b.ankles) * [frame.axis == 0, frame.axis == 1, 1.0]
+        off[:, 2] *= told.bears[0]
+        told.wants[0, :3] += off.mean(0) / b.L * ~told.held[0, :3]
+        return put
 
     def _goes_to(self, end: str, number: Callable, gone: tuple) -> tuple:
         """Where a hand or a foot is put, in the figure's drawing where that stands before it has gone anywhere, and how much; None where it is put nowhere."""
@@ -329,39 +346,49 @@ class _Asked:
             if hard:  # from where it looks for a better place: one foot behind the hips where he pushes, before them where he pulls
                 told.wants[2:, 13 + a + 2 * (force[a] > 0)] = -.35 * np.sign(force[a]) * hard
                 told.wants[3:, [13 + a, 15 + a]] *= goes[3:] > 0
-            looks = [None, np.broadcast_to(m.told.wants + own * ~m.told.held, (5, len(_W)))]
+            looks = [m.told.wants, m.said + own * ~m.told.held]  # there may be more than one good way, and one looks from where one stands
             if force[2] > 0:
-                looks.append(np.broadcast_to(m.told.wants + _SQUATS * ~m.told.held, (5, len(_W))))
-            tries = [solve(b, told, x) for x in looks]  # there may be more than one good way, and one looks from where one stands
+                looks.append(m.told.wants + _SQUATS * ~m.told.held)
+            n = len(looks)
+            tried = solve(b, told.rows(np.tile(np.arange(5), n)), np.concatenate([told.wants, *(np.tile(x, (5, 1)) for x in looks[1:])]))
+            best = np.argmin(tried.cost.reshape(n, 5), 0) * 5 + np.arange(5)
+            got = tried.rows(best)
             apart = np.abs(told.feet[:, 0, 0] - told.feet[:, 1, 0]) / b.L
             astride = ASTRIDE[1] * np.maximum(apart - ASTRIDE[0], 0.0) ** 2 * (goes.max(1) == 0) * (1.0 - min(hard, 1.0))
             gone = (stands[1] != stands[0]).sum()
             price = np.array([0.0, 9.0 if not gone else .5 * STAYS * gone, *(STAYS * goes[2:].sum(1) + 9.0 * (goes[2:].max(1) == 0))])
-            got = min(tries, key=lambda g: float((g.cost + astride + price).min()))
             k = int(np.argmin(got.cost + astride + price))
             if k:
                 feet = np.where(free, stands[k] + b.L * got.x[k, [13 + a, 15 + a]] * goes[k], feet)
-            own = (got.x[k] - m.told.wants[0] - still) * ~m.told.held[0]
+            own = (got.x[k] - m.said - still) * ~m.told.held[0]
             own[13:] = 0.0
+            if np.abs(own).max() < 3e-3:  # nothing that anyone sees
+                own[:] = 0.0
             out.append(_Stand(m, own, self._in_drawing(m, own, got, k, feet * free)))
         return out
 
-    def _between(self, stands: Sequence["_Stand"], ways: Mapping, steps: Mapping) -> list[list[tuple]]:
+    def _between(self, stands: Sequence["_Stand"], ways: Mapping) -> list[tuple]:
         """Between two poses the body goes evenly from the one to the other, and that alone doesn't keep it on its feet, nor by what its hands have hold of, which go ways of their own: a thing that is
-        put down has him bow to where it is by then. So on the way it is looked at twice, and where it would have to be elsewhere it goes through that: for each pose `[(seconds, its answers there)]`."""
+        put down has him bow to where it is by then, and a foot is lifted when he stands on the other. So on the way it is looked at a few times, and where it would have to be elsewhere it goes through that: for each pose when it sets out, and `[(seconds, its answers there)]`."""
         b, out, begins = self.frame.body, [], self.how.get("begins") or {}
         for was, then in zip([None, *stands], stands):
-            out.append([])
+            out.append((math.inf, []))
             if was is None or then.m.t - was.m.t < .3 or not (np.abs(then.own - was.own).max() > .02 or max(was.m.work, then.m.work) > .05):
                 continue
             hard = min(max(was.m.work, then.m.work), 1.0)
             ends = then.m.t + FIRST["hips"][0] * (1.0 - hard) + FIRST["hips"][1] * hard
             leaves = max(was.m.t, begins.get(then.m.t, ends - TAKES["hips"]))
-            for u in (1 / 3, 2 / 3):
-                t = leaves + u * (ends - leaves)
+            steps = [x for leg in self.frame.legs if (w := ways.get((ANSWERS, (leg[2], "goes y")))) is not None for x in w.steps if was.m.t < x[1] < then.m.t + .2]
+            whens = [leaves + u * (ends - leaves) for u in (1 / 3, 2 / 3)]
+            if steps:
+                leaves = min(leaves, max(was.m.t, min(x[0] for x in steps) - .1))
+                out[-1] = leaves, out[-1][1]
+                whens = [w for w in whens if not any(abs(w - (a + e) / 2) < .1 for a, e, *_ in steps)] + [(a + e) / 2 for a, e, *_ in steps]
+            for t in sorted(w for w in whens if leaves + .05 < w < max(ends, then.m.t) - .05):
+                u = (t - leaves) / (ends - leaves)
                 m = self._moment(t, {**self.start, **{c: float(w(np.array([t]))[0]) for c, w in ways.items()}}, {})
                 # What he works against comes on when he stands for it, and is gone before he goes from there.
-                lands = max((end for w in steps.values() if isinstance(w, _Steps) for _, end, *_ in w.steps if was.m.t < end < then.m.t + .2), default=leaves)
+                lands = max((x[1] for x in steps), default=leaves)
                 share = _smooth((t - lands) / max(then.m.t - lands, .1)) if then.m.work > was.m.work else _smooth((t - leaves) / .2)
                 evenly = was.own + (then.own - was.own) * _smooth(u)
                 told = m.told
@@ -370,19 +397,18 @@ class _Asked:
                 told.steps[:] = 0.0
                 goes = np.zeros(2)
                 for i, (_, _, foot) in enumerate(self.frame.legs):
-                    x, y = (float(w(np.array([t]))[0]) if (w := steps.get((ANSWERS, (foot, k)))) is not None else self.start.get((ANSWERS, (foot, k)), 0.0) for k in ("goes x", "goes y"))
-                    goes[i] = self.frame.sign * x
+                    x, y = (float(w(np.array([t]))[0]) if (w := ways.get((ANSWERS, (foot, k)))) is not None else self.start.get((ANSWERS, (foot, k)), 0.0) for k in ("goes x", "goes y"))
+                    goes[i] = self.frame.sign * x * (1.0 - m.put[i])
                     told.feet[0, i, self.frame.axis] += goes[i]
                     told.feet[0, i, 2] += y
                     told.bears[0, i] = 1.0 - _smooth((told.feet[0, i, 2] - b.sole[0]) / (.06 * b.L))
-                if told.bears.min() < .5 < told.bears.max():
-                    told.bears[:] = 0.0  # while it steps it falls a little, from the one foot to the other
-                said = told.wants[0].copy()
-                told.wants[0] += evenly * ~told.held[0]
+                if told.bears.min() < .5 < told.bears.max() and max(was.m.work, then.m.work) > .2:
+                    told.bears[:] = 0.0  # who steps back to push falls a little, from the one foot to the other
+                told.wants[0] = m.said + evenly * ~told.held[0]
                 got = solve(b, told)
-                own = (got.x[0] - said - self.frame.still) * ~told.held[0]
+                own = (got.x[0] - m.said - self.frame.still) * ~told.held[0]
                 if np.abs(own - evenly).max() > .035:
-                    out[-1].append((t, self._in_drawing(m, own, got, 0, goes)))
+                    out[-1][1].append((t, self._in_drawing(m, own, got, 0, goes)))
         return out
 
     def _in_drawing(self, m: _Moment, own: np.ndarray, got, k: int, feet: np.ndarray) -> dict:
@@ -421,20 +447,21 @@ class _Asked:
 
     def ways(self, keys: Mapping[float, Mapping], ways: Mapping) -> dict:
         """The ways of the body's own through the poses `keys`, whose other controls go by `ways`: from pose to pose, each part at its time."""
+        self.others = ways
         stands = self._stands(self._moments(keys, ways))
-        out = self._steps(stands)
-        out |= self._body_goes(stands, self._between(stands, ways, out))
+        out = self._steps(stands, ways)
+        out |= self._body_goes(stands, self._between(stands, {**ways, **out}))
         out |= self._upright(out, stands)
-        return out | self._round(keys, stands, out)
+        return out | self._turns(keys, stands, out)
 
-    def _body_goes(self, stands: Sequence["_Stand"], between: Sequence[Sequence[tuple]]) -> dict:
+    def _body_goes(self, stands: Sequence["_Stand"], between: Sequence[tuple]) -> dict:
         """The ways of hips, chest and shoulders, each as much before or after the poses as its part is, and through what is `between` these."""
         start, begins, keys, since = self.start, self.how.get("begins") or {}, {}, {}
         root, tops, feet = self.s.root, {a[0] for a in self.frame.arms}, {leg[2] for leg in self.frame.legs}
         controls = [c for c in dict.fromkeys([*(c for s in stands for c in s.row), *filter(is_answer, start)]) if c[1][0] not in feet and c[1][0] not in self.frame.above]
         was = {c: start.get(c, 0.0) for c in controls}
         first, last, before = dict(was), 0.0, 0.0
-        for (m, _, row), on_way in zip(stands, between):
+        for (m, _, row), (sets_out, on_way) in zip(stands, between):
             hard = min(max(m.work, before), 1.0)
             for c in controls:
                 v, through = row.get(c, 0.0), [(t, r.get(c, 0.0)) for t, r in on_way]
@@ -445,6 +472,7 @@ class _Asked:
                 part = "hips" if c[1][0] == root else "chest" if c[1][0] not in tops or not self.frame.own else "shoulder"
                 at = max(m.t + FIRST[part][0] * (1.0 - hard) + FIRST[part][1] * hard, .35 * m.t, last + .04)
                 leaves = max(at - (max(m.t - begins[m.t], .05) if m.t in begins else TAKES[part]), 0.0)
+                leaves = max(min(leaves, sets_out), last)
                 them = [*((t, x) for t, x in through if leaves + .04 < t < at - .04), (at, v)]
                 for t, x in them:
                     keys.setdefault(t, {})[c] = x
@@ -455,84 +483,140 @@ class _Asked:
         ways = act({t: Pose(p, of) for t, p in keys.items()}, Pose(first, of), overlap=0.0, push=.6 * float(self.how.get("push") or 0.0), begins=since) if keys else {}
         return ways | {c: _still(v) for c, v in first.items() if c not in ways and v != start.get(c, 0.0)}
 
-    def _steps(self, stands: Sequence["_Stand"]) -> dict:
-        """The ways of the feet: from place to place in steps, one after the other, each on the ground before what it is set for."""
-        start, b, out, last = self.start, self.frame.body, {}, 0.0
-        goes = {leg[2]: [] for leg in self.frame.legs}  # (from when, until when, from, to, how high)
-        at = {foot: start.get((ANSWERS, (foot, "goes x")), 0.0) for foot in goes}
-        first = dict(at)
-        tips = {foot: [(0.0, start.get((ANSWERS, (foot, "tips")), 0.0))] for foot in goes}
-        for m, _, row in stands:
-            them = [(foot, row[ANSWERS, (foot, "goes x")]) for foot in goes]
-            them = sorted((abs(to - at[foot]), foot, to) for foot, to in them if abs(to - at[foot]) > .02 * b.L)
-            if m.t <= 0:
-                for _, foot, to in them:
-                    at[foot] = first[foot] = to
-                for foot in goes:
-                    tips[foot] = [(0.0, row[ANSWERS, (foot, "tips")])]
+    def _steps(self, stands: Sequence["_Stand"], ways: Mapping) -> dict:
+        """The ways of the feet: a foot that stands elsewhere at the next pose, by itself or because that puts it there, goes there in a step while he stands on the other one, and both one after the
+        other; farther than one step they go by turns. What he goes there for finds them on the ground."""
+        frame, b, out, a, last = self.frame, self.frame.body, {}, self.frame.axis, 0.0
+        feet = [leg[2] for leg in frame.legs]
+        spans = [[], []]  # of each foot, `(from when, until when, from which share of its way between two poses to which, how high)`, for each pose
+        for was, m in zip([None, *stands], stands):
+            for i in (0, 1):
+                spans[i].append([])
+            if was is None or m.m.t <= 0:
                 continue
-            hard = min(m.work, 1.0)
-            ends = max(m.t - .14 * hard + .10 * (1.0 - hard), last + .1)
-            whole = sum(STEP[0] + STEP[1] * far / b.L for far, *_ in them)
-            k = min(1.0, max(ends - last, STEP[2] * len(them)) / whole) if them else 1.0
-            for far, foot, to in them:  # the one that goes farthest goes first
-                takes = k * (STEP[0] + STEP[1] * far / b.L)
-                goes[foot].append((max(ends - takes, 0.0), ends, at[foot], to, min(LIFTS[0] * far, LIFTS[1] * b.L)))
-                at[foot], ends = to, ends - .92 * takes
-            for foot in goes:
-                tips[foot].append((max(m.t, goes[foot][-1][1] + .06 if goes[foot] else 0.0), row[ANSWERS, (foot, "tips")]))
-            last = m.t
-        for foot, steps in goes.items():
-            steps.sort()
-            if steps or first[foot] != start.get((ANSWERS, (foot, "goes x")), 0.0):
-                out[ANSWERS, (foot, "goes x")] = _Steps(first[foot], steps, False)
-            if steps:
-                out[ANSWERS, (foot, "goes y")] = _Steps(0.0, steps, True)
-            t, v = np.array(tips[foot]).T
-            if steps or np.ptp(v) > 1e-6 or v[0] != start.get((ANSWERS, (foot, "tips")), 0.0):
-                out[ANSWERS, (foot, "tips")] = _Tips(t, v, steps)
+            goes = [np.array([frame.sign * w.row[ANSWERS, (foot, "goes x")] * (1.0 - w.m.put[i]) + w.m.told.feet[0, i, a] for i, foot in enumerate(feet)]) for w in (was, m)]
+            far = goes[1] - goes[0]
+            stood = [was.m.told.bears[0, i] > .5 and m.m.told.bears[0, i] > .5 and m.m.walks < .5 for i in (0, 1)]
+            them = [i for i in (0, 1) if stood[i] and abs(far[i]) > .02 * b.L]
+            if not them:
+                last = m.m.t
+                continue
+            hard, said = min(m.m.work, 1.0), any(m.m.put[i] or was.m.put[i] for i in them)
+            ends = m.m.t if said else max(m.m.t - .14 * hard + .10 * (1.0 - hard), last + .1)
+            way = float(np.sign(far[them].sum()))
+            if len(them) == 2 and far[0] * far[1] > 0 and np.abs(far).min() > ONE_STEP * b.L:  # they go somewhere: by turns, the one that is behind first
+                n = math.ceil(float(np.abs(far).mean()) / (ONE_STEP * b.L)) + 1
+                first = int(np.argmin(way * goes[0]))
+                turns = [(first + k) % 2 for k in range(n)]
+                at, plan = [0.0, 0.0], []
+                for k, i in enumerate(turns):
+                    to = 1.0 if k >= n - 2 else min((k + 1.0) / (n - 1), 1.0)
+                    plan.append((i, at[i], to))
+                    at[i] = to
+            else:  # the one that goes farther goes first
+                plan = [(i, 0.0, 1.0) for i in sorted(them, key=lambda i: -abs(far[i]))]
+            long = [STEP[0] + STEP[1] * abs((v - u) * far[i]) / b.L for i, u, v in plan]
+            k = min(1.0, max(ends - last, STEP[2] * len(plan)) / sum(long))
+            begins = self.how.get("begins") or {}
+            k = (ends - max(begins[m.m.t], last)) / sum(long) if m.m.t in begins and said else k
+            for (i, u, v), takes in zip(plan[::-1], long[::-1]):
+                takes *= k
+                spans[i][-1].insert(0, (max(ends - takes, 0.0), ends, u, v, min(LIFTS[0] * abs((v - u) * far[i]), LIFTS[1] * b.L)))
+                ends -= .92 * takes
+            last = m.m.t
+        times = [m.m.t for m in stands]
+        for i, foot in enumerate(feet):
+            its = [x for them in spans[i] for x in them]
+            begins = self.start.get((ANSWERS, (foot, "goes x")), 0.0)
+            values = [m.row[ANSWERS, (foot, "goes x")] for m in stands]
+            if times[0] <= 0:
+                begins, values = values[0], values
+            if any(v != self.start.get((ANSWERS, (foot, "goes x")), 0.0) for v in values):
+                out[ANSWERS, (foot, "goes x")] = _Planted(times, values, spans[i])
+            if its:
+                out[ANSWERS, (foot, "goes y")] = _Lifts(its)
+                for c in [c for c in ways if c[0] == foot and (is_place(c[1]) or c[1] == "turn") and not isinstance(ways[c], _Planted)]:
+                    if any(m.m.put[i] for m in stands):
+                        out[c] = _Planted(times, [float(ways[c](np.array([t]))[0]) for t in times], spans[i], ways[c], [bool(x) for x in spans[i]])
+            tips = np.array([m.row[ANSWERS, (foot, "tips")] for m in stands])
+            if its or np.ptp(tips) > 1e-6 or tips[0] != self.start.get((ANSWERS, (foot, "tips")), 0.0):
+                lands = [max([t, *(x[1] + .06 for x in them)]) for t, them in zip(times, spans[i])]
+                out[ANSWERS, (foot, "tips")] = _Tips(np.array(lands), tips, its)
         return out
 
-    def _round(self, keys: Mapping[float, Mapping], stands: Sequence["_Stand"], ways: Mapping) -> dict:
-        """The figure turns: the chest goes first and the hips after it, and the feet step round, each at its time while the other stands."""
-        it, c, b, out = self.it, (TURN, "view"), self.frame.body, {}
+    def _turns(self, keys: Mapping[float, Mapping], stands: Sequence["_Stand"], ways: Mapping) -> dict:
+        """The figure turns: the head goes first, the chest and the hips after it, and the feet step round, each at its time while the other stands. And who looks far aside turns
+        his chest there too, and his hips a little (`people.LOOKS`)."""
+        it, frame, c, b, out = self.it, self.frame, (TURN, "view"), self.frame.body, {}
         views, was = getattr(it, "_views", None), self.start.get((TURN, "view"), it._controls.view)
-        if views is None or not any(c in p for p in keys.values()):
-            return out
-        begins, turns, steps, last = was, [], {leg[2]: [] for leg in self.frame.legs}, 0.0
-        for t in sorted(keys):
-            if (to := keys[t].get(c)) is None or abs(to - was) < 1e-9:
-                continue
-            if t <= 0:
-                begins = was = to
-                continue
-            by, was = to - was, to
-            takes = min(TURNS[0] + TURNS[1] * abs(by), t - last)
-            takes = t - self.how["begins"][t] if t in (self.how.get("begins") or {}) else takes
-            a, last = t - takes, t
-            turns.append((a, t, by))
-            (left, right), lead = [leg[2] for leg in self.frame.legs], by > 0
-            first, second = (left, right) if lead else (right, left)  # the foot on the side that it turns to
-            if abs(by) < ROUND[0]:
-                for foot in (first, second):
-                    steps[foot].append((a, t, by, 0.0))
-            elif abs(by) < ROUND[1]:
-                steps[first].append((a + .10 * takes, a + .52 * takes, by, .05))
-                steps[second].append((a + .56 * takes, a + 1.02 * takes, by, .06))
-            else:
-                steps[first].append((a + .08 * takes, a + .36 * takes, .55 * by, .05))
-                steps[second].append((a + .36 * takes, a + .72 * takes, by, .07))
-                steps[first].append((a + .72 * takes, a + 1.04 * takes, .45 * by, .05))
-        whole = _Turned(begins, turns)
-        out[c] = whole
-        if self.frame.spine and self.frame.spine[-1] in views.parts:
-            out[ANSWERS, (self.frame.spine[-1], "view")] = _Less(_Turned(begins, turns, .11), whole)
-        for foot, them in steps.items():
-            out[ANSWERS, (foot, "view")] = _Less(_Turned(begins, [s[:3] for s in them]), whole)
-            if lifts := [(a, e, 0.0, 0.0, high * b.L) for a, e, _, high in them if high]:
-                ups = _Steps(0.0, lifts, True)
-                out[ANSWERS, (foot, "goes y")] = ups if (ANSWERS, (foot, "goes y")) not in ways else _Sum([ways[ANSWERS, (foot, "goes y")], ups], 1.0)
+        head, looks = self._head(keys)
+        whole = _still(was) if views is not None else _still(frame.profile * math.pi / 2)
+        chest = _still(0.0)
+        if views is not None and any(c in p for p in keys.values()):
+            begins, turns, steps, last = was, [], {leg[2]: [] for leg in frame.legs}, 0.0
+            for t in sorted(keys):
+                if (to := keys[t].get(c)) is None or abs(to - was) < 1e-9:
+                    continue
+                if t <= 0:
+                    begins = was = to
+                    continue
+                by, was = to - was, to
+                told = (self.how.get("begins") or {}).get(t)
+                a = max(t - TURNS[0] - TURNS[1] * abs(by), last) if told is None else told
+                turns.append((a, t, by))
+                takes, last = t - a, t
+                (left, right), lead = [leg[2] for leg in frame.legs], by > 0
+                first, second = (left, right) if lead else (right, left)  # the foot on the side that it turns to
+                if abs(by) < ROUND[0]:
+                    plan = [(first, 0.0, 1.0, by, 0.0), (second, 0.0, 1.0, by, 0.0)]
+                elif abs(by) < ROUND[1]:
+                    plan = [(first, .10, .52, by, .05), (second, .56, 1.02, by, .06)]
+                else:
+                    plan = [(first, .08, .36, .55 * by, .05), (second, .36, .72, by, .07), (first, .72, 1.04, .45 * by, .05)]
+                for foot, u, v, far, high in plan:
+                    steps[foot].append((a + u * takes, a + v * takes, far, high))
+            out[c] = whole = _Turned(begins, turns)
+            chest = _Less(_Turned(begins, turns, .11), whole)
+            for foot, them in steps.items():
+                out[ANSWERS, (foot, "view")] = _Less(_Turned(begins, [s[:3] for s in them]), whole)
+                if lifts := [(a, e, 0.0, 0.0, high * b.L) for a, e, _, high in them if high]:
+                    ups = _Lifts(lifts)
+                    out[ANSWERS, (foot, "goes y")] = ups if (ANSWERS, (foot, "goes y")) not in ways else _Sum([ways[ANSWERS, (foot, "goes y")], ups], 1.0)
+            if head is None and looks is not None:  # nobody says where the head goes meanwhile: with him, before the rest, and as far towards us as it was
+                h = self.start.get(looks, it._at_rest(looks))
+                aside, them = h - begins, []
+                at = h if not (0 in keys and c in keys[0]) else begins + aside
+                for a, t, by in turns:
+                    then = min((begins + sum(x[2] for x in turns if x[1] <= t) + k * aside for k in (1, -1)), key=abs)
+                    them.append((max(a - AHEAD, 0.0), max(t - AHEAD, .1), then - at))
+                    at = then
+                head = out[looks] = _Turned(h, them)
+        if head is not None:
+            aside = _Aside(head, whole)
+            if np.abs(aside.values).max() > TWISTS[0][0]:
+                chest = _Sum([chest, _Shared(aside, 1, .10), _Shared(aside, 2, .20)], 1.0)
+                self._twists(_Shared(aside, 2, .20), views, self.s.root, ways, out)
+        if frame.spine and chest.values.any():
+            self._twists(chest, views, frame.spine[-1], ways, out)
         return out
+
+    def _twists(self, by, views, joint: str, ways: Mapping, out: dict) -> None:
+        """A part goes round by so much more than the whole: of a figure of several sides it is seen from there, and of another its shoulders or its hips go to and fro."""
+        if joint not in self.s.carriers or not by.values.any():
+            return
+        if views is not None and joint in views.parts:
+            out[ANSWERS, (joint, "view")] = by
+        else:
+            c = ANSWERS, (joint, "twist")
+            out[c] = _Sum([by], -1.0, ways.get(c))
+
+    def _head(self, keys: Mapping[float, Mapping]) -> tuple:
+        """The way of how far its head is turned in the picture where a pose of the play says it, or None; and the control that says it, None for a figure without one."""
+        face = self.it._looks()
+        if face is None:
+            return None, None
+        c = self.it._controls.sees, ("number", "turn")
+        return self.others.get(c), c
 
     def _upright(self, ways: Mapping, stands: Sequence["_Stand"]) -> dict:
         """What takes the body's lean back again, in step with it: arms that hang or point somewhere; and the head, that looks where it looked but for what the work does to it: who pushes with all he has
@@ -574,6 +658,70 @@ class _Turned:
             u = np.clip((t - a) / (b - a), 0.0, 1.0)
             out = out + by * u * u * (3 - 2 * u)
         return out
+
+
+class _Aside:
+    """How far the head is turned from where the figure is."""
+
+    def __init__(self, head, whole):
+        self.head, self.whole, self.first = head, whole, None
+        self.times = np.union1d(head.times, whole.times)
+        self.values = np.asarray(self(self.times))
+
+    def __call__(self, t):
+        return self.head(t) - self.whole(t)
+
+
+class _Shared:
+    """What of that a part has, the `which`th of `TWISTS`, so many seconds `late`."""
+
+    def __init__(self, aside, which: int, late: float):
+        self.aside, self.which, self.late, self.first = aside, which, late, None
+        self.times = np.unique(np.concatenate([[0.0], aside.times + late]))
+        self.values = np.asarray(self(self.times))
+
+    def __call__(self, t):
+        d = self.aside(np.maximum(np.asarray(t, float) - self.late, 0.0))
+        far, goes = np.array([x[0] for x in TWISTS]), np.array([x[self.which] for x in TWISTS])
+        return np.sign(d) * np.interp(np.abs(d), far, goes)
+
+
+class _Later:
+    """A way of an act that begins so many seconds later."""
+
+    def __init__(self, way, at: float):
+        self.way, self.at = way, at
+        self.times, self.values = np.asarray(way.times) + at, way.values
+        self.first = None if getattr(way, "first", None) is None else tuple(t + at for t in way.first)
+        self.lifts = getattr(way, "lifts", False)
+
+    def __call__(self, t):
+        return self.way(np.asarray(t, float) - self.at)
+
+
+class _Beside:
+    """What else of the play the act goes by that works a figure's body out, `[(another act of it or of its head, how many seconds after it that begins)]`; and what comes of that for controls that those move."""
+
+    def __init__(self, acts: Sequence[tuple]):
+        self.acts, self.gives = acts, {}
+
+    def of(self, rig) -> list[tuple]:
+        return [(x, at) for x, at in self.acts if x._rig._itself is rig]
+
+    def times(self, compiler) -> None:
+        for x, _ in self.acts:
+            if x._cued:
+                x._time_words(compiler)
+
+
+class _Led:
+    """Of an act whose figure's body another act of the play works out: what that has for its controls, `at` seconds before."""
+
+    def __init__(self, beside: _Beside, at: float):
+        self.beside, self.at = beside, at
+
+    def times(self, compiler) -> None:
+        pass
 
 
 class _Less:
@@ -649,13 +797,48 @@ class Answers:
         return out
 
     # -- in an act --------------------------------------------------------------------------
-    def _ways_through(self, keys: Mapping[float, Pose], start: Pose, *, answers: float | None = None, **how) -> dict:
-        if not (self._answers_now() or answers or any(MUCH in p for p in keys.values())):
-            return super()._ways_through(keys, start, **how)
+    def _ways_through(self, keys: Mapping[float, Pose], start: Pose, *, answers: float | None = None, beside=None, **how) -> dict:
+        out = super()._ways_through
+        if isinstance(beside, _Led):
+            out = out(keys, start, **how)
+            return {**out, **{c: _Later(w, -beside.at) for c, w in beside.beside.gives.items() if c in out}}
+        acts = beside.of(self._itself) if beside is not None else []
+        if not (self._answers_now() or answers or any(MUCH in p for p in (*keys.values(), *(p for x, _ in acts for p in x._poses.values())))) or (frame := self._in_space) is None:
+            return out(keys, start, **how)
         keys = self._with_works(keys, start)
-        out = super()._ways_through(keys, start, **how)
-        frame = self._in_space
-        return {**out, **_Asked(self, frame, start, how, answers).ways(keys, out)} if frame is not None and any(map(_asks, out)) else out
+        out = out(keys, start, **how)
+        ways, every, begins = dict(out), dict(keys), dict(how.get("begins") or {})
+        for x, at in beside.acts if beside is not None else ():
+            its = {c: _Later(w, at) for c, w in {**x._stay, **x._ways}.items() if not is_answer(c)}
+            if x._rig._itself is not self._itself:
+                its = {(self._controls.sees, c[1]): w for c, w in its.items() if c[1] == ("number", "turn")}
+            else:
+                for t, p in x._poses.items():
+                    t = round(max(t + at, 0.0), 6)
+                    every[t] = every[t] | p if t in every else p
+                begins |= {t + at: b + at for t, b in x._begins.items() if isinstance(t, (int, float))}
+            ways = {**its, **ways}
+        if not any(map(_asks, ways)):
+            return out
+        got = _Asked(self, frame, start, {**how, "begins": begins}, answers).ways(every, ways)
+        if beside is not None:
+            beside.gives = {c: w for c, w in got.items() if c[0] != ANSWERS and c not in out}
+        return {**out, **{c: w for c, w in got.items() if c[0] == ANSWERS or c in out or not (beside is not None and c in ways)}}
+
+    def _acts_with(self, act, state):
+        """Of the acts that a play has of a figure the first that begins works out what the body does for all of them, and for what its head does."""
+        from .acting import Act
+
+        it, face, them = self._itself, self._looks(), []
+        for x, over, at, _ in state.acts_with(act):
+            if not over and isinstance(x, Act) and (whose := getattr(x._rig, "_itself", None)) is not None and (whose is it or face is not None and whose is face._itself):
+                them.append((x, at))
+        if not them or not (self._answers_now() or act._how.get(ANSWERS) or any(MUCH in p for x in (act, *(x for x, _ in them)) for p in x._poses.values())):
+            return None
+        for x, at in them:
+            if isinstance(led := x._how.get("beside"), _Beside) and any(y is act for y, _ in led.acts):
+                return _Led(led, -at)
+        return _Beside(them)
 
     # -- in a frame -------------------------------------------------------------------------
     def _with_answers(self, posed: dict) -> dict:
@@ -668,16 +851,16 @@ class Answers:
         return out
 
     def _foot_goes(self, foot: str) -> tuple | None:
-        """How far an ankle has gone by itself, along the picture and up, and how far the foot is turned; None where it never does."""
+        """How far a foot has gone by itself; and how far its ankle is from where it would stand there flat, along the picture and up, and how far it is turned. None where it never does any of that."""
         got = [self._said.get((ANSWERS, (foot, w))) for w in _FEET]
         if not any(t is not None for t in got):
             return None
         x, y, tips = (0.0 if t is None else t.node.read("value", 0) for t in got)
         if got[2] is None or self._in_space is None:
-            return x, y, 0.0
+            return x, 0.0, y, 0.0
         P = self.skeleton.profile
         dx, dz = _tipped(self._in_space.body.sole, tips, X)
-        return x + P * dx, y + dz, -P * tips
+        return x, P * dx, y + dz, -P * tips
 
 
 def _tipped(sole: tuple, a, m=np) -> tuple:
@@ -717,7 +900,7 @@ class _Sum:
 
     def __init__(self, them: Sequence, much, more=None):
         self.them, self.much, self.more, self.first = them, much, more, None
-        self.times = np.unique(np.concatenate([w.times for w in (*them, *(w for w in (much, more) if isinstance(w, Way)))]))
+        self.times = np.unique(np.concatenate([w.times for w in (*them, *(w for w in (much, more) if hasattr(w, "times")))]))
         self.values = np.asarray(self(self.times))
 
     def __call__(self, t):
@@ -725,25 +908,44 @@ class _Sum:
         return out if self.more is None else out + self.more(t)
 
 
-class _Steps:
-    """The way of a foot over the ground, or how high it is over it (`up`), through steps `(from when, until when, from, to, how high)`."""
+class _Planted:
+    """The way of a foot over the ground, or of one of the numbers that say where that is: at some `times` it has some `values`, and between two it goes in steps, `spans` of each time `(from when,
+    until when, from which share of the way to which, how high)`. `own`: the way it has where it doesn't step, `mine` says of each time whether it does."""
 
-    def __init__(self, begins: float, steps: Sequence[tuple], up: bool):
-        self.begins, self.steps, self.up, self.first, self.lifts = begins, steps, up, None, up
-        self.times = np.unique([0.0, *(t for a, b, *_ in steps for t in (a, (a + b) / 2, b))])
+    def __init__(self, times: Sequence[float], values: Sequence[float], spans: Sequence[Sequence[tuple]], own=None, mine: Sequence[bool] | None = None):
+        self.at, self.to, self.spans, self.own, self.mine, self.first = np.array(times, float), np.array(values, float), spans, own, mine, None
+        self.times = np.unique(np.concatenate([[0.0], self.at, [t for them in spans for x in them for t in (x[0], (x[0] + x[1]) / 2, x[1])], [] if own is None else own.times]))
         self.values = np.asarray(self(self.times))
 
     def __call__(self, t):
         t = np.asarray(t, float)
-        out = np.full(np.shape(t), 0.0 if self.up else self.begins)
-        for a, b, x, y, high in self.steps:
-            u = np.clip((t - a) / (b - a), 0.0, 1.0)
-            if self.up:  # up quickly and down softly
-                out = out + high * np.sin(np.pi * u ** .8) ** 1.5
-            else:
-                v = np.clip((u - .06) / .86, 0.0, 1.0)
-                out = out + (y - x) * v * v * (3 - 2 * v)
+        out = np.full(np.shape(t), self.to[0]) if self.own is None else np.asarray(self.own(t), float) + 0.0
+        for k in range(1, len(self.at)):
+            if self.own is not None and not self.mine[k]:
+                continue
+            until = self.at[k + 1] if k + 1 < len(self.at) else np.inf
+            begins, share = max(self.at[k - 1], 0.0), np.zeros(np.shape(t)) if self.spans[k] else np.ones(np.shape(t))
+            for a, b, u, v, _ in self.spans[k]:
+                w = np.clip(((t - a) / (b - a) - .06) / .86, 0.0, 1.0)
+                share = np.maximum(share, np.where(t >= a, u + (v - u) * w * w * (3 - 2 * w), 0.0))
+            begins = min([begins, *(x[0] for x in self.spans[k])])
+            out = np.where((t >= begins) & (t < until), self.to[k - 1] + (self.to[k] - self.to[k - 1]) * share, out)
         return out
+
+
+class _Lifts:
+    """How high a foot is over the ground through `steps`, `(from when, until when, ..., how high)`: up quickly and down softly."""
+
+    lifts = True
+
+    def __init__(self, steps: Sequence[tuple]):
+        self.steps, self.first = sorted(steps), None
+        self.times = np.unique([0.0, *(t for a, b, *_ in self.steps for t in (a, (a + b) / 2, b))])
+        self.values = np.asarray(self(self.times))
+
+    def __call__(self, t):
+        t = np.asarray(t, float)
+        return sum((x[-1] * np.sin(np.pi * np.clip((t - x[0]) / (x[1] - x[0]), 0.0, 1.0) ** .8) ** 1.5 for x in self.steps), np.zeros(np.shape(t)))
 
 
 class _Tips:

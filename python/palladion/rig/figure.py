@@ -1122,8 +1122,10 @@ class Rig(Answers, DrawnHands, Breathes, Stages, Sees):
 
         def hold(end: str, to, much) -> None:
             soft = read(t) if (t := self._said.get((end, "soft"))) is not None else Reach.soft
-            mine = Reach(end, to, weight=much, soft=soft, bend=None if end in held and end in flat else self._side_said(end),
-                         turn=(posed.get((end, "turn"), 0.0) if self._declared else 0.0) if end in flat else None, **self._reaching(end))
+            turned = (posed.get((end, "turn"), 0.0) if self._declared else 0.0) if end in flat else None
+            if end in flat and (gone := self._foot_goes(end)) is not None:  # it steps to where it is put
+                to, turned = (to[0] + gone[1], to[1] + gone[2]), turned + gone[3]
+            mine = Reach(end, to, weight=much, soft=soft, bend=None if end in held and end in flat else self._side_said(end), turn=turned, **self._reaching(end))
             held[end] = mine if (before := held.get(end)) is None else _both(before, mine)
 
         for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks]:
@@ -1174,8 +1176,8 @@ class Rig(Answers, DrawnHands, Breathes, Stages, Sees):
                 alone[ankle] = alone[ankle]._replace(y=self._longer(leg, mine, alone[ankle].y))
             to = tuple(w + (1 - held) * (a - r) for w, a, r in zip(walk.to, alone[ankle][:2], s.rest[ankle]))
             if (gone := self._foot_goes(ankle)) is not None:
-                to = tuple(v + (1 - held) * by for v, by in zip(to, gone))
-                alone[ankle] = alone[ankle]._replace(turn=alone[ankle].turn + gone[2])
+                to = to[0] + (1 - held) * (gone[0] + gone[1]), to[1] + (1 - held) * gone[2]
+                alone[ankle] = alone[ankle]._replace(turn=alone[ankle].turn + gone[3])
             l1, l2 = (math.hypot(*s.bone(j)) * leg_own.get((j, "stretch"), 1.0) for j in (knee, ankle))
             feet.append((leg, alone, walk, to, l1, l2))
             if moved:  # no higher than the leg reaches, slowly stopping as it comes to be straight
@@ -1183,7 +1185,7 @@ class Rig(Answers, DrawnHands, Breathes, Stages, Sees):
                 was = room(drawn[hip])
                 less, slack = room(now[hip]) - down - was, X.maximum(was, 1e-5 * (l1 + l2))
                 by = X.where(less < 0, less + slack * (1 - X.exp(X.minimum(less, 0.0) / slack)), 0.0)
-                if self._declared and (t := self._said.get((ankle, "reach"))) is not None:  # one that is put elsewhere doesn't stand here
+                if (self._declared or self._answers_now()) and (t := self._said.get((ankle, "reach"))) is not None:  # one that is put elsewhere doesn't stand here
                     by = (1.0 - t.node.read("value", 0)) * by
                 down = down + by
         down = down * still

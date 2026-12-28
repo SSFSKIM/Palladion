@@ -72,6 +72,9 @@ class _Number:
     def _elsewhere(self, start: Pose, poses) -> None:
         return None
 
+    def _acts_with(self, act, state) -> None:
+        return None
+
     def _on_its_way(self, act, state) -> frozenset:
         return frozenset()
 
@@ -291,6 +294,10 @@ class Act(Animation):
             self.__dict__["_how"] = {**self._how, "left": left}
             self._work_out(self._start)
             self._moves()
+        if (beside := self._rig._acts_with(self, state)) is not None:
+            self.__dict__["_how"] = {**self._how, "beside": beside}
+            self._work_out(self._start)
+            self._moves()
         if (when := self._how.get("when")) is None:
             return self._learns()
         others = [(x, w, over, at) for x, over, at, _ in state.acts_with(self) if isinstance(x, Act) and (w := x._how.get("when")) is not None]
@@ -367,6 +374,10 @@ class Act(Animation):
 
     def _time_words(self, compiler) -> None:
         """The words' times are known: the ways through the poses go by them."""
+        if (beside := self._how.get("beside")) is not None:
+            beside.times(compiler)
+            if not self._cued:
+                self._work_out(self._start)
         if not self._cued:
             return
         from palladion.narration.narration import NarrationCue
