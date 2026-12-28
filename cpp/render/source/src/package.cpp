@@ -408,8 +408,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     if (!blur.lit || (points && points < kDense)) return no("a small surface that the light's rays meet changes its shape");
     if (!points && changes && !middle) return no(std::move(pair));  // one view has the light's mean itself (with_middle)
     if (points) {
-      const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur), blur.cards);
-      if (!every || later.has_errors() || !scene::same_lights(*two, *every)) return no("some light shines between its moments alone");
+      const auto every = worker_.lights(*two, frame, blur.shutter);  // the things needn't stand at each step for that
+      if (!every || !scene::same_lights(*two, *every)) return no("some light shines between its moments alone");
       two = scene::with_still_light(*two, *every);
     }
   }
