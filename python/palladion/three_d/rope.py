@@ -101,7 +101,7 @@ class Rope(Group):
         rows = self._lies(knots, np.stack([x, np.cross(d, x), d], -1), r)
         look = Surface(**dict(zip(("positions", "indices"), _rod(r, self._c / 2), strict=True)), normals="smooth", type_name="Rod")
         look.visible = False
-        self.rods = Copies(_Rod(look), rows)
+        self.rods = _Rods(_Rod(look), rows)
 
         # The skin that is drawn, and the rig that bends it: a joint a rod.
         program, skin, mesh, rest = self._bends()
@@ -157,8 +157,27 @@ class Rope(Group):
         for n in (rods, drawn):
             n.translation, n.rotation, n.angle, n.skew, n.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (0., 0., 0.), (1., 1., 1.)
 
+    def _rod_table(self):
+        """What follows a rod reads this table. Its identity holds when Loose replaces the rods' own table, and
+        absorbs into them the turn, size and place of the whole rope."""
+        from palladion.core import Table
+
+        if "_carried" not in vars(self):
+            self._carried = Table(len(self.rods))
+            self._tell_rod_table()
+        return self._carried
+
+    def _tell_rod_table(self):
+        t, node = self._carried, self.rods.node
+        t.columns = ()
+        for name, width in (("place", 3), ("turn", 4)):
+            t.formula(name, tuple(node.table.cell(node.by[name], j, row=t.row()) for j in range(width)))
+        t.formula("step", self._c)
+
     def _follow(self) -> None:
         """From now on it is where its rods are."""
+        if "_carried" in vars(self):
+            self._tell_rod_table()
         table = self.rods.rows.table
         name = self.rods.node.by
         self._rig.values = {7 * i + k: X.lift(v) for i in range(len(self._turns))
@@ -204,12 +223,26 @@ class Rope(Group):
         return out
 
 
+class _Rods(Copies):
+    """The skin alone gives the rope its box. Its unseen rods contribute no point, not even the origin."""
+
+    def _shaped(self) -> bool:
+        return False
+
+    def _reduce_across_dimension(self, take_min: bool, dim: int, skip: frozenset = frozenset()):
+        return None
+
+
 class _Rod(Owner):
     """What each rod is to the others: nothing of it is seen."""
+
+    _Z_UP = True
 
 
 class _Drawn(Mobject):
     """The rope as it is seen."""
+
+    _Z_UP = True
 
     def __init__(self, node, reach: np.ndarray):
         super().__init__(node)

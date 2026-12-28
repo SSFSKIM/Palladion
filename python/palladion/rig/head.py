@@ -1393,7 +1393,7 @@ def _ink(ink, eyes) -> Ink:
         raise TypeError(f"ink: a face has {', '.join(Ink.__dataclass_fields__)}, not {sorted(odd)[0]!r}")
     drawn = next((e for e in eyes.values() if isinstance(e, Mobject)), None)
     if drawn is not None:  # as the eye is painted that it takes the place of
-        paths = sorted(outlines(drawn), key=lambda h: -h.width * h.height)
+        paths = sorted(outlines(drawn), key=lambda h: -h.width * h._picture_height())
         filled = [_some(_painted(h, "fill_opacity")[0]) for h in paths]
         if len(paths) > 1:
             said = {"iris": _painted(paths[1], "fill_color" if filled[1] else "stroke_color")} | said

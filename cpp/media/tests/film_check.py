@@ -13,6 +13,9 @@
   the default);
 - a scene's sound effects are on their samples: one begun before the cut to the picture it belongs to, and one that rings on
   over the next shot; one whose event is cut away, or lies after the scene's end, is not heard;
+- a sound that goes round and follows a value of its scene is as loud as that at every frame, in the scene and over a film's
+  cut; music goes round and follows its levels;
+- music makes way for a recording that a scene says is speech, by what is missing, and the film's report says where and how far;
 - a held video gets its names at the word, and without it, or once its input ends after the word, nothing is left;
 - a passage between two shots is a part of its own, one worker's whole; the frames beside it are the shots' own, under the
   keys they have alone; each of its frames is the mix of two; an edit makes only the passages again that it changes; a
@@ -57,6 +60,78 @@ scene.wait(.6)
 scene.add_sound("hit.wav", .01)
 P.run(scene)
 """  # 156 frames; heard from 0.2 s, 0.75, 2.4, and one after the end
+
+RAIN = """import palladion as P
+scene = P.Scene(fps=60)
+scene.add(P.Circle())
+door = P.ValueTracker(0)
+scene.add_sound("hit.wav", at=0, until=2.5, loop=True, gain=-40 + 40 * door.value, fade_out=.5)
+scene.wait(.5)
+scene.play(door.animate(run_time=1, rate_func=P.linear).set_value(1))
+scene.wait(1.5)
+P.run(scene)
+"""  # 180 frames
+
+
+SAID = """import palladion as P
+scene = P.Scene(fps=60)
+scene.add(P.Circle())
+scene.add_sound("hit.wav", at=2, until=4, loop=True, speech=True)
+scene.wait(7)
+P.run(scene)
+"""  # 420 frames
+
+
+def rains(b: Bench, scratch: Path, film, shot, hold) -> None:
+    """RAIN alone, and before another shot from its frame 30 on, under music that goes round."""
+    (scratch / "rain").mkdir()
+    (scratch / "rain/scene.py").write_text(RAIN)
+    (scratch / "rain/palladion.json").write_text('{"format": "palladion.project/1", "project": "palladion-master-check"}\n')
+    out_of([tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=0.5:a=0.2:seed=3:r=48000", "-c:a", "pcm_s16le",
+            scratch / "rain/hit.wav"])
+    hit, package = pcm(scratch / "rain/hit.wav"), b.build(scratch / "rain")
+    b.master(package, scratch / "rain.mkv", "--sink", "readback")
+    at = np.arange(5 * RATE // 2)
+    frames = 10 ** ((-40 + 40 * np.clip(np.arange(181) / 60 - .5, 0, 1)) / 20)
+    want = hit[at % len(hit)] * np.interp(at, np.arange(181) * RATE / 60, frames) * np.clip((len(at) - at - .5) / (RATE / 2), 0, 1)
+    sound = pcm(scratch / "rain.mkv")
+    off = float(np.abs(sound[:len(at)] - want).max())
+    hold(off < 1e-4 and not sound[len(at):].any() and len(sound) == 3 * RATE,
+         f"a sound goes round without a seam, as loud as a value of the scene, and fades to where it is over (off by {off:.1e})")
+    # The cut at frame 120 of the scene: the sound rings on over the next shot's picture until its own end, and music is
+    # brought to the film's loudness, so it is told from the effect by what it leaves.
+    digest = hashlib.sha256((scratch / "rain/hit.wav").read_bytes()).hexdigest()
+    path = film("rain", [shot("rain", package, 0, 120), {**shot("rain", package, 60, 180), "name": "after"}],
+                [{"name": "theme", "blob": digest, "start": 0, "end": 240, "offset": [0, 1], "gain_db": 0, "fade_in": 0, "fade_out": 0,
+                  "loop": [1, 10], "gain": [[60, -100], [61, -6], [120, -6], [180, -26]]}])
+    told, _, _ = b.master(path, scratch / "rain-film.mkv", "--sink", "readback", "--loudness", "-26")
+    sound, by = pcm(scratch / "rain-film.mkv"), 10 ** (told["master"]["gain_db"] / 20)
+    left = sound.copy()
+    left[:len(at)] -= want * by  # its event is the scene's start, which the second shot does not show
+    k = np.arange(len(sound))
+    each, over = len(hit) - RATE // 10, RATE // 10
+    here = k % each
+    turn = (here + .5) / over * np.pi / 2
+    cross = (here < over) & (k >= each)
+    music = np.where(cross, hit[here] * np.sin(turn) + hit[np.minimum(here + each, len(hit) - 1)] * np.cos(turn), hit[here])
+    db = np.interp(k, [f * RATE / 60 for f in (60, 61, 120, 180)], [-100, -6, -6, -26])
+    off = float(np.abs(left - music * np.where(db > -100, 10 ** (db / 20), 0) * by).max())
+    hold(off < 2e-3 and told["master"]["limited_db"] > -.01 and not np.abs(left[:RATE - 10]).max() > 1e-4,
+         f"over a film's cut too; and music goes round, crossing, at its levels (off by {off:.1e})")
+
+    # The speech and the music are one noise, as loud as each other: 12 LU are missing.
+    (scratch / "rain/scene.py").write_text(SAID)
+    said = b.build(scratch / "rain")
+    theme = {"name": "theme", "blob": digest, "start": 0, "end": 420, "offset": [0, 1], "gain_db": 0, "fade_in": 0, "fade_out": 0,
+             "loop": [0, 1]}
+    ways = [b.master(film(name, [shot("said", said, 0, 420)], [{**theme, **under}]), scratch / f"{name}.mkv", "--sink", "readback")[0]["master"]
+            for name, under in (("under", {"under_speech": 12}), ("beside", {}))]
+    down = ways[0]["lowered"]
+    after = pcm(scratch / "under.mkv")[6 * RATE + 100:] / 10 ** (ways[0]["gain_db"] / 20)
+    whole = hit[(np.arange(len(after)) + 6 * RATE + 100) % len(hit)]
+    hold(ways[1]["lowered"] == [] and len(down) == 1 and down[0]["name"] == 'music "theme"' and abs(down[0]["from"] - 2) < .01
+         and abs(down[0]["to"] - 4) < .11 and abs(down[0]["lowered_db"] - 12) < .7 and float(np.abs(after - whole).max()) < 1e-3,
+         f"music makes way for what a scene says is speech, and is back after it ({down})")
 
 
 def package_hash(package: Path) -> str:
@@ -379,6 +454,7 @@ def main() -> int:
         off = heard(scratch / "struck.mkv", [(9600, 1), (36000, 1), (115200, half)])
         hold(off < 1e-4 and told["master"]["sounds"] == 3 and told["encode"]["frames"] == 156 and "it is not heard" in warned,
              f"a scene's sound effects, on their samples (off by {off:.1e}); one after its end is named, and adds no frame")
+        rains(b, scratch, film, shot, hold)
         path = film("struck", [quiet, shot("struck", struck, 60, 150), quiet | {"name": "quiet-2"}])
         b.master(path, scratch / "struck-film.mkv", "--sink", "readback")
         cut = 390 * RATE // 60

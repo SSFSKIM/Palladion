@@ -61,7 +61,7 @@ def test_plays_of_no_length_are_a_picture_of_what_they_leave():
 def test_a_sound_without_a_play_has_no_time_still(tmp_path):
     s = P.Scene()
     (tmp_path / "a.wav").write_bytes(b"RIFF")
-    s._sounds.append(type("Sound", (), {"site": ("scene.py", 3, "")})())
+    s.add_sound(tmp_path / "a.wav")
     with pytest.raises(ValueError, match="wait or play"):
         s.to_wire()
 

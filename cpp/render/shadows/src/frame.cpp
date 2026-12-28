@@ -29,15 +29,6 @@ void put(float (&to)[3], const D3& v) {
   for (int k = 0; k < 3; ++k) to[k] = float(v[k]);
 }
 
-// The unit square onto the disc of radius 1, area for area, neighbours staying so (Shirley and Chiu).
-void onto_disc(float (&p)[2]) {
-  const double x = p[0], y = p[1];
-  if (x == 0 && y == 0) return;
-  constexpr double kQuarter = std::numbers::pi / 4;
-  const bool wide = std::abs(x) > std::abs(y);
-  const double r = wide ? x : y, turn = wide ? kQuarter * (y / x) : 2 * kQuarter - kQuarter * (x / y);
-  p[0] = float(r * std::cos(turn)), p[1] = float(r * std::sin(turn));
-}
 
 }  // namespace
 
@@ -130,17 +121,13 @@ void put_insides(std::span<const std::array<std::uint32_t, 2>> of, std::byte* to
 }
 
 void put_points(Frame& f) {
-  for (std::uint32_t k = 0; k < kPoints; ++k) {
-    const std::uint32_t(&p)[5] = kPoints4[k];
-    const auto part = [&](int i) { return float(double(p[i]) / (1 << 24)); };
-    CastPoint c{};
-    c.lamp[0] = 2 * part(0) - 1, c.lamp[1] = 2 * part(1) - 1;
-    c.pixel[0] = part(2) - .5f, c.pixel[1] = part(3) - .5f;
-    c.moment = part(4);
-    f.point[1][k] = c;
-    onto_disc(c.lamp);
-    f.point[0][k] = c;
-  }
+  const auto part = [](auto v) { return float(double(v) / (1 << 24)); };
+  for (std::uint32_t table = 0; table < 2; ++table)
+    for (std::uint32_t k = 0; k < kPoints; ++k) {
+      const std::uint32_t(&p)[5] = kPoints4[k];
+      const std::int32_t(&on)[2] = kOnLamp[table][k];
+      f.point[table][k] = {{part(on[0]), part(on[1])}, {part(p[2]) - .5f, part(p[3]) - .5f}, part(p[4]), {}};
+    }
 }
 
 void put_glass(const rays::FrameData* data, Frame& f) {
@@ -199,7 +186,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
       const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
       if (w.copied) {
-        if (scene::rows_move(w) || by_place) out.any = out.copies = true;
+        if (scene::rows_move(w) || scene::shape_changes(w) || by_place) out.any = out.copies = true;
         continue;
       }
       // A section has another mesh at another moment. Carrying its point by the visibility matrix would
@@ -210,6 +197,18 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
       out.any |= by_place || by_shape;
     }
   return out;
+}
+
+void put_rows(const scene::FrameDescription& d, const Movers& m, std::uint32_t step, std::byte* to) {
+  for (const std::uint32_t i : m.draws) {
+    const scene::Draw3& w = d.scene3->draw(i);
+    const rays::Places places(w, d.scene3->middle);
+    for (std::uint32_t k = 0; k < kMoments; ++k) {
+      float rows[3][4];
+      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);
+      std::memcpy(to, rows, sizeof rows), to += sizeof rows;
+    }
+  }
 }
 
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks) {
@@ -237,21 +236,13 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   std::vector<std::uint32_t> place(d.scene3->draw_count + 1);  // the last: every copy's
   if (m.copies) place.back() = 1u << 30;
   for (const std::uint32_t i : m.shapes) place[i] = 1u << 31;
-  for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
-    const scene::Draw3& w = d.scene3->draw(m.draws[mover]);
-    place[m.draws[mover]] = mover + 1;
-    const rays::Places places(w, d.scene3->middle);
-    for (std::uint32_t k = 0; k < kMoments; ++k) {
-      float rows[3][4];
-      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(places.at(k), d.scene3->origin), rows);
-      std::memcpy(to, rows, sizeof rows), to += sizeof rows;
-    }
-  }
+  for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) place[m.draws[mover]] = mover + 1;
+  put_rows(d, m, step, to), to += 48 * kMoments * m.draws.size();
   std::vector<std::uint32_t> of(chunks.begin(), chunks.end());  // the first is not a chunk's
   for (std::size_t k = 1; k < of.size(); ++k) of[k] = of[k] < place.size() ? place[of[k]] : 0;
   std::memcpy(to, of.data(), of.size() * 4), to += aligned(of.size() * 4);
   if (m.copies) {
-    const auto places = copies->seen_at(step, then);
+    const auto places = copies->seen_at(step, then, steps == 2);
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());

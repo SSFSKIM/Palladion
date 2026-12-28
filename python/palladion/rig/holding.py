@@ -1293,7 +1293,7 @@ def _goes_so(carrier, at: tuple, lies: tuple) -> tuple:
 def _box(thing) -> tuple | None:
     """How wide and how high a thing is in the picture, as it is at this line of the script; None where that isn't known."""
     try:
-        return tuple(float(v) for v in now([thing.get_width(), thing.get_height()], "a size"))
+        return tuple(float(v) for v in now([thing.get_width(), thing._picture_height()], "a size"))
     except (TypeError, ValueError, NotImplementedError):
         return None
 

@@ -15,6 +15,8 @@
 
 namespace palladion::media {
 
+inline constexpr double kSilenceDb = -100;  // of what follows levels in decibels: nothing is heard there, nor below
+
 // A piece of recorded sound: any file the pinned ffmpeg decodes (decodeSound's is read without it). Its first sample
 // plays at `start` (`from` 0), rounded to the mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one
 // exactly.
@@ -25,6 +27,7 @@ struct Stem {
     int64_t duration = 0;             // Flicks of it to play; 0: all that is left
     double gainDb = 0;                // on top of what the whole mix gets
     int64_t fadeIn = 0, fadeOut = 0;  // Flicks, linear
+    int64_t risen = 0;                // Flicks of `fadeIn` that lie before `start`: it begins that far up its rise
     std::string name;                 // for messages; `file` when empty
     struct Level {
         int64_t at = 0;    // Flicks from `start`
@@ -33,7 +36,13 @@ struct Stem {
     };
     using Levels = std::vector<Level>;  // straight from one to the next, held before the first and after the last; none: 1
     Levels levels = {}, passage = {};   // its own, and what a film's passage leaves of its picture: both count
+    Levels decibels = {};               // a third that counts, each level in decibels and straight in them; kSilenceDb and below: nothing
+    bool loops = false;               // its file goes round for `duration`, which is above 0; `from` may lie past its first round
+    int64_t overlap = 0;              // Flicks that each round and the next have in common, crossing at equal power
     bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
+    bool leads = false;               // speech: what is `under` it makes way for it
+    double under = -1;                // LU that this one, together with the others that say as many, stays quieter than what leads while
+                                      // that is heard: they go down by what is missing, all alike. Below 0: it goes its own way
 };
 
 // The whole mix takes one gain, then a true-peak limiter: nothing in it moves against the rest. The gain is the one that
@@ -69,6 +78,13 @@ struct Mix {
     double gainDb = 0;           // the one gain
     double limitedDb = 0;        // the most the limiter took, <= 0
     std::vector<double> played;  // seconds each stem's file had for its place
+    struct Lowered {
+        size_t stem = 0;
+        double from = 0, to = 0;       // seconds of the video: a passage of what leads, as much of it as the stem plays under
+        double front = 0, behind = 0;  // LUFS over the passage before the mix's gain: what leads, and all that makes way as it was
+        double by = 0;                 // the most decibels that this stem goes down from `from` to `to`, > 0
+    };
+    std::vector<Lowered> lowered;  // by stem, then time
     uint64_t frames() const { return samples.size() / channels; }
 };
 

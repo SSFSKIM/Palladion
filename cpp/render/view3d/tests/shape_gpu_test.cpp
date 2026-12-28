@@ -111,7 +111,7 @@ TEST(ShutterShape, TurningCopiesFollowTheSameArcAsAnOrdinaryMesh) {
   struct FaceOfCopy {
     DrawEnds ends{};
     abi::Place places[2]{};
-    abi::Mesh mesh{};
+    ShapeMesh mesh{};
     abi::Chunk chunk{};
     float points[3][6]{{2, -3, .5f}, {8, -3, .5f}, {5, 3, .5f}};
     U indices[3]{0, 1, 2};
@@ -149,7 +149,7 @@ TEST(ShutterShape, TurningCopiesFollowTheSameArcAsAnOrdinaryMesh) {
           auto* e = l.render(pass, targets);
           if (!e) return false;
           const Address a = e->address(0), first = a + offsetof(FaceOfCopy, places);
-          f.mesh = {a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, indices)};
+          f.mesh = {a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, points), a + offsetof(FaceOfCopy, indices)};
           std::memcpy(e->stream(0).data(), &f, sizeof f);
           const ShapeCopiesPush push{a, a + offsetof(FaceOfCopy, chunk), a + offsetof(FaceOfCopy, mesh),
                                      first + view * sizeof(abi::Place), first, first + sizeof(abi::Place), 0, 1, 1, 0, view ? -.5f : .5f, 0};

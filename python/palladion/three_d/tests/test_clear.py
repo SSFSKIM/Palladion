@@ -379,3 +379,19 @@ def test_a_model_is_made_clear_whole_or_by_its_material(cup):
     model.set(clear=None)
     assert model.clear is None
     assert "the model's part 'cup': its mesh is open at 4 edges" in refused(lambda: cup(faces=FACES[6:], clear="ruby"))
+
+
+def test_a_bent_group_leaves_what_is_clear_out_or_says_so():
+    def wave(x, y, z):
+        return x, y, z + .2 * X.sin(x)
+
+    ball, pane = P.Sphere(clear="glass"), P.Box(2, .1, 2, clear=P.Clear("glass", thin=True))
+    s = P.Scene()
+    s.add(all_ := P.Group(ball, pane, P.Box()))
+    all_.bent_by(wave, stiff=[ball])
+    s.to_wire()  # it goes along, and a thin one bends
+    s = P.Scene()
+    s.add(other := P.Group(P.Sphere(clear="glass")))
+    other.bent_by(wave)
+    with pytest.raises(DiagnosticError, match="is a clear solid .* can't be bent yet"):
+        s.to_wire()

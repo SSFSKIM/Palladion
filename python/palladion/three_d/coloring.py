@@ -38,6 +38,7 @@ _AXES = {"height": "z", "x": "x", "y": "y", "z": "z"}
 class SpaceHandle(Mobject):
     """What has a place and a size in the scene's space. `_points` are its own points, n x 3, before its node's transform."""
 
+    _Z_UP = True
     _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
     # Something that cuts it goes along with it (`mobject/cuts.py`), drawn in its coordinates as an owner's members are.
     RIGID, KEEPS_MEMBERS_PLACED, LAYS_OUT = True, False, False
@@ -575,7 +576,7 @@ def _sampled_range(node, value: str) -> tuple[float, float]:
         low, high = node.shape.value_range(node.shape_value)
     else:
         axis = "xyz".index(value)
-        low, high = min(s.low[axis] for s in node.shape.samples), max(s.high[axis] for s in node.shape.samples)
+        low, high = min(s.low[axis] for s in node.shape.there), max(s.high[axis] for s in node.shape.there)
     return (low, high) if low < high else (low - .5, high + .5)
 
 

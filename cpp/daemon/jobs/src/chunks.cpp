@@ -161,7 +161,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
     } catch (const LoopRefusal& e) {
       if (!out.may_refuse || a.mixed || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) { return stops(a, p); })) throw;
       for (const ChunkPackage& p : a.packages)
-        if (!p.facts.loop_only.empty()) throw JobError(std::string(e.what()) + "; " + p.facts.loop_only);
+        if (!p.facts.loop_only.empty()) throw JobError(std::string(e.what()) + "  The fallback renderer cannot take over because " + p.facts.loop_only);
       tell_refusal(out.refused = e.what());
       if (!stand_in) return out;
     }
@@ -781,7 +781,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
         return refused(e.what(), e.package, true, {}, &e);
       }
       if (!drawn.may_refuse || stops(asked, (*packages)[e.package])) throw;
-      if (const std::string& what = (*packages)[e.package].facts.loop_only; !what.empty()) throw JobError(std::string(e.what()) + "; " + what);
+      if (const std::string& what = (*packages)[e.package].facts.loop_only; !what.empty()) throw JobError(std::string(e.what()) + "  The fallback renderer cannot take over because " + what);
       tell_refusal(e.what());
       keep_sources();
       return refused(e.what(), e.package, false, e.file ? todo[std::size_t(e.file - files.data())]->key : "", &e);

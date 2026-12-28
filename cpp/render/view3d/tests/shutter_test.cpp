@@ -577,6 +577,113 @@ TEST(Shutter, ACardInTheCamerasPlaneLeavesTheOthersInOrder) {
   EXPECT_GT(cards->cards[0].depth, cards->cards[1].depth);
 }
 
+// Light on a card is asked for once in the shutter, and not at each of its moments, where the card, the lamps and all that may stand between the two rest,
+// wherever the camera goes; and as many tiles then as its picture has, not as the frame has.
+TEST(Shutter, LightThatRestsIsAskedOnce) {
+  struct Case { const char* what; U moments; float card = 0, lamp = 0, power = 0; bool caster = false; float x = 0, z = 0, goes = 0, eye = .2f; };
+  for (const Case& c : {Case{"the camera alone", 1}, Case{"the card", 8, .5f}, Case{"the lamp", 8, 0, .5f}, Case{"a lamp that comes on", 8, 0, 0, 1}, Case{"a lamp that grows a little brighter", 1, 0, 0, .02f},
+                        Case{"what stands between the two", 8, 0, 0, 0, true, 0, 4}, Case{"what stands beside them", 1, 0, 0, 0, true, 9, 4}, Case{"what stands behind the card", 1, 0, 0, 0, true, 0, -4},
+                        Case{"what is between the two at the shutter's start alone, before the first moment that is known", 8, 0, 0, 0, true, 1.7f, 4, 1.2f}, Case{"a camera that goes by fast", 8, 0, 0, 0, false, 0, 0, 0, 16}}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {960, 540};
+    for (const float x : {-.5f * c.eye, .5f * c.eye}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, -14, 1}, schema::Projection::Perspective, .8f, 1, .1f, 100});
+    b.view(v);
+    scene::Lamp lamp;
+    lamp.kind = schema::LightKind::Rectangle, lamp.width = lamp.height = 1;
+    std::vector<scene::LampValue> values(2);
+    for (U k = 0; k < 2; ++k) values[k].place = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.lamp * float(k), 0, 8, 1}, values[k].color = {1, 1, 1}, values[k].strength = 1000 * (1 + c.power * float(k));
+    lamp.value = scene::Within<scene::LampValue>::of(values);
+    b.lamp(lamp);
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+    std::vector<scene::Mat4> plane;
+    for (const float x : {0.f, c.card}) plane.push_back({.9f, 0, .3f, 0, 0, 1, 0, 0, -.3f, 0, .9f, 0, x, 0, 0, 1});
+    b.card(std::move(plane), schema::RadiometricDomain::SceneReferred, {d}, 1, false);
+    const Meshes meshes;
+    if (c.caster) {
+      scene::Draw3 cube;
+      cube.mesh = meshes.cube, cube.material = {{1, 1, 1, 1}, 0, .5f, {}}, cube.domain = schema::RadiometricDomain::SceneReferred, cube.casts_shadows = true;
+      for (const float k : {0.f, 1.f}) cube.model.push_back(scene::Mat4{.3f, 0, 0, 0, 0, .3f, 0, 0, 0, 0, .3f, 0, c.x + k * c.goes, .2f * k, c.z, 1});
+      b.draw3(cube);
+    }
+    const auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+    TestStore store(*device);
+    const coverage2d::CpuResources resources = [&](const ir::Hash& h) { return meshes(h); };
+    const auto cards = card_pictures(*b.finish(), 960, 540, resources, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true, &store, {}, 0, true);
+    ASSERT_TRUE(cards && cards->swept.size() == 1) << c.what;
+    const auto& s = cards->swept[0];
+    EXPECT_EQ(s.moments, c.moments) << c.what;
+    EXPECT_EQ(cards->thens.size(), s.moments) << c.what;
+    if (c.eye < 1) EXPECT_LT(s.across() * s.down(), 960u * 540 / 64 / 4) << c.what;
+  }
+}
+
+// Twenty sheets that each fill a picture of 3840 x 2160 while their lamp moves are more than one list of corners has. Those that show least are asked
+// once, so that all of them keep their shadows.
+TEST(Shutter, SheetsPastTheRoomAreAskedOnce) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {3840, 2160};
+  for (const float x : {-.1f, .1f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, -14, 1}, schema::Projection::Perspective, .8f, 1, .1f, 100});
+  b.view(v);
+  scene::Lamp lamp;
+  lamp.kind = schema::LightKind::Rectangle, lamp.width = lamp.height = 1;
+  std::vector<scene::LampValue> values(2);
+  for (U k = 0; k < 2; ++k) values[k].place = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, float(k), 0, 18, 1}, values[k].color = {1, 1, 1}, values[k].strength = 1000;
+  lamp.value = scene::Within<scene::LampValue>::of(values);
+  b.lamp(lamp);
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+  d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+  constexpr U kSmall = 5, kAll = 25;  // the first ones are small
+  for (U c = 0; c < kAll; ++c) {
+    const float size = c < kSmall ? 1 + .1f * float(c) : 20;
+    b.card({{size, 0, 0, 0, 0, size, 0, 0, 0, 0, 1, 0, 0, 0, .01f * float(c), 1}}, schema::RadiometricDomain::SceneReferred, {d}, c, true);
+  }
+  const Meshes meshes;
+  const coverage2d::CpuResources resources = [&](const ir::Hash& h) { return meshes(h); };
+  const auto cards = card_pictures(*b.finish(), 3840, 2160, resources, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true, nullptr, {}, 0, true);
+  ASSERT_TRUE(cards && cards->swept.size() == kAll);
+  EXPECT_LE(cards->sheet_places, kMostAsked);
+  U once = 0;
+  for (std::size_t k = 0; k < kAll; ++k) {
+    const auto& s = cards->swept[k];
+    ASSERT_TRUE(s.size) << k;
+    EXPECT_EQ(s.moments == 1, s.held != 0) << k;
+    once += s.moments == 1;
+    if (cards->cards[k].card < kSmall) EXPECT_EQ(s.moments, 1u) << "one that shows less than the others";
+  }
+  EXPECT_LE(once, kSmall + 6) << "no more than have to be";
+}
+// A card in the light that lies between two panes is a picture whatever its paints are: its paths take no shadow.
+TEST(Shutter, ALitCardBetweenTwoPanesIsAPicture) {
+  for (const bool lit : {false, true}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {960, 540};
+    for (const float x : {-.1f, .1f}) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, -14, 1}, schema::Projection::Perspective, .8f, 1, .1f, 100});
+    b.view(v);
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+    b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}, lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred, {d}, 1, true);
+    const Meshes meshes;
+    for (const float z : {-2.f, 2.f}) {
+      scene::Draw3 pane;
+      pane.mesh = meshes.cube, pane.material = {{1, 1, 1, .3f}, 0, .5f, {}}, pane.domain = schema::RadiometricDomain::SceneReferred, pane.translucent = true;
+      pane.model.push_back(scene::Mat4{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, .1f, 0, 0, 0, z, 1});
+      b.draw3(pane);
+    }
+    const auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+    TestStore store(*device);
+    const coverage2d::CpuResources resources = [&](const ir::Hash& h) { return meshes(h); };
+    const auto cards = card_pictures(*b.finish(), 960, 540, resources, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true, &store, {}, 0, true);
+    EXPECT_EQ(cards && cards->has(0), lit);
+  }
+}
+
 // With more planes than bits, two can share one only if each is asked for everywhere its card may pass.
 TEST(Shutter, SharedBitsReachPastTheTwoViews) {
   scene::DescriptionBuilder b;

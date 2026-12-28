@@ -100,6 +100,36 @@ struct WordsInAir : AirSamples {
         }
     }
 };
+// How the surface leans that all four samples see, for the light round the frame's lines (haloLean): by how near what stands is beside it, else by the plane through
+// their depths. Nothing where they see several.
+float4 leanOfAll(AirHead* air, int2 p) {
+    uint id[4];
+    float4 z;
+    [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+#ifdef VIEW_LIT
+        id[i] = litTriangle[i];
+#else
+        id[i] = loadMS(gRes.opaqueDraw, p, int(i));
+#endif
+        z[i] = loadMS(gRes.opaqueDepth, p, int(i));
+    }
+    if (id[0] == 0u || id[1] == 0u || id[2] == 0u || id[3] == 0u) return float4(0.0);
+    const uint draw = drawOf(gRes.shaded, id[0]);
+    [ForceUnroll] for (uint i = 1; i < 4; ++i)
+        if (id[i] != id[0] && drawOf(gRes.shaded, id[i]) != draw) return float4(0.0);
+    const float2 slope = float2(dot(z, float4(-0.4, 1.2, -1.2, 0.4)), dot(z, float4(-1.2, -0.4, 0.4, 1.2)));  // the least squares' over the four places
+    const float off = abs(z.x + z.w - z.y - z.z), far = abs(z.x - z.w) + abs(z.y - z.z);
+    const float2 own = airLean(air, 0.25 * (z.x + z.y + z.z + z.w), slope) * saturate(2.0 - 4.0 * off / max(far, 1e-30));  // one that folds there has no plane
+    const HaloAt halo = *(HaloAt*)((uint64_t*)viewBodies(air) + air->halos);
+    const float by = haloAside(halo);
+    const float2 size = 2.0 / abs(air->scale);  // the view's
+    float4 beside;
+    [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+        const int2 at = p + int(by) * (i == 0u ? int2(1, 0) : i == 1u ? int2(-1, 0) : i == 2u ? int2(0, 1) : int2(0, -1));
+        beside[i] = all(at >= 0) && all(float2(at) + 0.5 < size) ? 1.0 / airDistance(air, loadMS(gRes.opaqueDepth, at, 0)) : 0.0;
+    }
+    return haloLean(1.0 / airDistance(air, z.x), beside, by, own);
+}
 // In a view that is looked up for a frame whose shutter is open the light stays as it leaves things (AirHead::bare), and the pixel keeps how near they are for
 // whoever lays the air over it then: one over each sample's distance, 0 where there is nothing.
 static bool gBare = false;
@@ -113,7 +143,7 @@ void wordsInAir(int2 p, inout uint4 words[4], float line = 0.0) {
         return;
     }
 #endif
-    if (air->layers == 0u) return;
+    if (air->layers == 0u && !airGlows(air)) return;
     float4 s;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
 #ifdef VIEW_LIT
@@ -122,7 +152,9 @@ void wordsInAir(int2 p, inout uint4 words[4], float line = 0.0) {
         s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
 #endif
     WordsInAir those = {words};
-    samplesInAir(air, float2(p) + 0.5, s, those, line);
+    float4 lean = float4(0.0);
+    if (airGlows(air)) lean = leanOfAll(air, p);
+    samplesInAir(air, float2(p) + 0.5, s, those, line, lean);
     words = those.words;
 }
 #endif

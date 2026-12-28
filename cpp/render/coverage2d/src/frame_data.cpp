@@ -153,26 +153,26 @@ std::shared_ptr<FrameData> FrameData::open(std::shared_ptr<const scene::FrameDes
   if (keep) {
     std::vector<std::pair<PictureHistory::Draw, ir::Hash>> names;
     std::vector<PaintsWith> words;
-    const auto look = [&](uint32_t step, const std::vector<DrawnPicture>& drawn) {
+    const auto look = [&](uint32_t step, uint32_t reader, const std::vector<DrawnPicture>& drawn) {
       std::map<uint32_t, uint32_t> of;  // an entity's pictures so far
       for (const DrawnPicture& d : drawn) {
         const uint32_t nth = of[d.entity]++;
         for (uint32_t k = 0; const auto& w : d.picture.sources()) {
-          if (w) names.push_back({{step, d.entity, nth, k}, w->name}), words.push_back({w, d.entity});
+          if (w) names.push_back({{step, d.entity, nth, k}, w->name}), words.push_back({w, d.entity, reader});
           ++k;
         }
       }
     };
     for (const auto& s : out->slots_)
-      look(s->data.step, pictures_of(*out->drawn(), s->data.step, keep->width, keep->height, keep->resources, *out->soft_, out->read(s->data.step)));
+      look(s->data.step, 0, pictures_of(*out->drawn(), s->data.step, keep->width, keep->height, keep->resources, *out->soft_, out->read(s->data.step)));
     for (uint32_t i = 0; i < out->picture_slots_.size(); ++i) {
       const DrawnLayers::Picture& p = *out->picture_slots_[i]->picture;
-      look(1u << 31 | i, pictures_of(*p.frame, 0, int(p.width), int(p.height), keep->resources, *out->soft_, p.read()));
+      look(1u << 31 | i, i + 1, pictures_of(*p.frame, 0, int(p.width), int(p.height), keep->resources, *out->soft_, p.read()));
     }
     const auto stands = keep->history.standing(names);
     std::unordered_set<ir::Hash, NameHash> known;
     for (size_t i = 0; i < words.size(); ++i)
-      if (stands[i] && known.insert(words[i].words->name).second) out->standing_.push_back(words[i]);
+      if ((stands[i] || words[i].words->drawing) && known.insert(words[i].words->name).second) out->standing_.push_back(words[i]);
     if (device) {
       std::vector<std::shared_ptr<const PictureWords>> changing;
       for (size_t i = 0; i < words.size(); ++i)

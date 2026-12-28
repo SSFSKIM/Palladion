@@ -31,6 +31,7 @@ class CpuReuse;
 class LayerStore;
 class OutlineStore;
 class PictureHistory;
+class PicturesSeen;
 class ProcessorTally;
 class SoftStore;
 namespace bin { class PathStore; }
@@ -76,6 +77,8 @@ Brought join(std::span<const Brought> all);
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `height`: the picture's, by which a surface that asks for it is cut into triangles no smaller than `cell` pixels
+// (render/patches); 0: it keeps an even grid.
 // `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
 // `cards`: the preset has what reads cards as pictures, so a card says whether it stands still (scene::Card::still).
 enum class Kept : std::uint8_t {
@@ -90,6 +93,8 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false;
+  std::uint32_t height = 0;
+  double cell = 4;
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
@@ -140,6 +145,7 @@ class Describer {
   // Null where the frame has to be described at every step.
   std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
   std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  std::shared_ptr<const scene::FrameDescription> cut(std::shared_ptr<const scene::FrameDescription>, const Blur&, std::int64_t frame) const;
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
@@ -319,6 +325,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::PicturesSeen> seen_;
   std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 
@@ -342,7 +349,7 @@ class PackageSource final : public loop::JobSource {
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
                 std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
                 std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {},
-                Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {});
+                Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {}, std::uint32_t beside = 1);
 
   // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
   static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,
@@ -364,6 +371,7 @@ class PackageSource final : public loop::JobSource {
 
   const std::shared_ptr<SceneWorkers> workers_;
   const FrameMaker maker_;
+  const std::uint32_t beside_;  // how many scenes' frames are drawn as one: two of a film in a passage
   std::vector<scene::OpenedScene::Run> runs_;
   std::mutex m_;
   std::deque<std::pair<std::int64_t, std::shared_future<std::shared_ptr<const loop::Described>>>> kept_;  // the last asked for last

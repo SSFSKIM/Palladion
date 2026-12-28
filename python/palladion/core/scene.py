@@ -242,13 +242,20 @@ class Scene:
 
     def sound(self, sha256: str, interval: T.Interval, *, size: int = 0, at_end: bool = False, offset_flicks: int = 0,
               delay_flicks: int = 0, gain_db: float = 0., name: str = "", from_flicks: int = 0, duration_flicks: int = 0,
-              levels: tuple[tuple[int, float], ...] = (), with_picture: bool = False) -> None:
+              levels: tuple[tuple[int, float], ...] = (), with_picture: bool = False,
+              until: tuple[T.Interval, bool, int] | None = None, loop_flicks: int | None = None,
+              fade_flicks: tuple[int, int] = (0, 0), gain_of=None, under_speech: float | None = None, speech: bool = False) -> None:
         """A sound effect on the timeline (package.fbs `SoundClip`): its event is the solved start of
         `interval`, or its end with `at_end`, plus `offset_flicks`, and the blob plays from `delay_flicks` after
         that. It reads the timeline and is no part of it. A blob the scene names already keeps its role. Of the file
         `duration_flicks` are played from `from_flicks` on, as loud at each moment as `levels` say, `(flicks since it
-        started, 0 to 1)`; `with_picture` is a video's own, which is heard while the picture is."""
-        for flicks in (offset_flicks, delay_flicks, from_flicks, duration_flicks):
+        started, 0 to 1)`; `with_picture` is a video's own, which is heard while the picture is. `until`, an interval,
+        whether its end is meant, and Flicks from there, is where it is over. With `loop_flicks` the file goes round
+        till then, each round having so many in common with the next. `gain_of` is a `Tracker` of the scene whose value
+        is added to `gain_db` at each moment. `under_speech` is how many LU it stays quieter than speech while that is
+        heard; and `speech` says that it is speech itself."""
+        for flicks in (offset_flicks, delay_flicks, from_flicks, duration_flicks, *fade_flicks, loop_flicks or 0,
+                       0 if until is None else until[2]):
             if isinstance(flicks, bool) or not isinstance(flicks, int):
                 raise TypeError(f"a sound's times are whole numbers of Flicks, not {flicks!r}")
         if not -100 <= gain_db <= 40:
@@ -256,7 +263,8 @@ class Scene:
         held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
         self.blob(sha256, size=size, role="sound" if held is None else "")
         self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name,
-                             from_flicks, duration_flicks, tuple(levels), with_picture))
+                             from_flicks, duration_flicks, tuple(levels), with_picture, until, loop_flicks, fade_flicks, gain_of,
+                             under_speech, speech))
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
                        size: int = 0, media: ClipMedia | None = None,
@@ -1049,6 +1057,11 @@ class _Emitter:
         own = next((x for x in cameras if lighting.room_of(x) is None), None)
         return own if own is not None and own is not cameras[0] else None
 
+    @functools.cached_property
+    def marked(self) -> bool:
+        """Whether anything is painted onto surfaces, which then say whether they are closed though both their sides are drawn."""
+        return any(isinstance(n, N.SurfaceMark) for n in self.nodes)
+
     # -- helpers -------------------------------------------------------------------
     def string(self, s: str) -> int:
         off = self._strings.get(s)
@@ -1363,6 +1376,7 @@ class _Emitter:
                 st, src = shapes.write(self, n)
             elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
+                patches = lighting.coarsest_patches(n) if n.by_picture else None
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
                     add(b, v)
@@ -1372,6 +1386,10 @@ class _Emitter:
                 fb.ParametricSurfaceAddVMax(b, n.v_range[1])
                 fb.ParametricSurfaceAddUSamples(b, n.samples[0])
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
+                if patches is not None:
+                    fb.ParametricSurfaceAddUPatches(b, patches[0])
+                    fb.ParametricSurfaceAddVPatches(b, patches[1])
+                    fb.ParametricSurfaceAddWideCells(b, n.by_picture == "fast")
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
                 # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.
@@ -1406,7 +1424,7 @@ class _Emitter:
                 raise SceneInvalid(self._absent("the scale that colours a surface", n.color_scale), n.site)
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
-            maps, rest = None, self.at_rest(n)[0]
+            rest = self.at_rest(n)[0]
             inside = None
             if n.inside is not None and (first is n or first is None and n.says_body()):
                 inside = self.named(n, n.inside, "is made of inside")
@@ -1415,21 +1433,7 @@ class _Emitter:
                 for v in reversed(np.asarray(rest)[:3].T.reshape(-1)):  # columns
                     b.PrependFloat64(float(v))
                 rest = b.EndVector()
-            if n.maps:
-                each = []
-                for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
-                    use = self.paint_use(n, m.paint)
-                    fb.SurfaceMapStart(b)
-                    fb.SurfaceMapAddKind(b, N.SURFACE_MAPS[m.kind])
-                    fb.SurfaceMapAddPaint(b, use)
-                    fb.SurfaceMapAddUvSet(b, m.uv_set)
-                    fb.SurfaceMapAddStrength(b, m.strength)
-                    fb.SurfaceMapAddAlpha(b, m.alpha)
-                    each.append(fb.SurfaceMapEnd(b))
-                fb.SurfaceStartMapsVector(b, len(each))
-                for m in reversed(each):
-                    b.PrependUOffsetTRelative(m)
-                maps = b.EndVector()
+            maps = self.maps(n, fb.SurfaceStartMapsVector) if n.maps else None
             lines = None
             if n.lines is not None:
                 fb.SurfaceLinesStart(b)
@@ -1439,6 +1443,7 @@ class _Emitter:
                 fb.SurfaceLinesAddOpacity(b, n.lines.opacity)
                 fb.SurfaceLinesAddWidth(b, n.lines.width)
                 lines = fb.SurfaceLinesEnd(b)
+            bend = self.expr_ref(n.bend) if n.bend else None
             around = None
             if n.shuts and not n.double_sided and n.closed_box:
                 fb.SurfaceStartClosedBoxVector(b, 6)
@@ -1456,7 +1461,7 @@ class _Emitter:
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
-            if n.shuts and not n.double_sided:
+            if n.shuts and not n.double_sided or n.double_sided and self.marked and (n.shuts or n.bounds_body()):
                 fb.SurfaceAddClosed(b, True)
                 if around is not None:
                     fb.SurfaceAddClosedBox(b, around)
@@ -1478,6 +1483,8 @@ class _Emitter:
                 fb.SurfaceAddBodyWith(b, self.node_index[id(first)])
             if n.shader is not None:
                 fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
+            if bend is not None:
+                fb.SurfaceAddBend(b, bend)
             if clear is not None:
                 fb.SurfaceAddClear(b, clear)
             if inside is not None:
@@ -1485,6 +1492,8 @@ class _Emitter:
             if rest is not None:
                 fb.SurfaceAddAtRest(b, rest)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
+        if isinstance(n, N.SurfaceMark):
+            return fb.NodeKind.SurfaceMark, self.mark(n)
         if isinstance(n, N.Cutter):
             fb.CutterStart(b)
             fb.CutterAddShape(b, n.shape)
@@ -1666,7 +1675,95 @@ class _Emitter:
             fb.GroupAddSpace(b, space)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
-    def things(self, n: N.Light, what: str, *lists) -> int:
+    def maps(self, n, start) -> int:
+        """The images on a surface, or on what is painted onto surfaces; `start` begins their list."""
+        b, each = self.b, []
+        for m in sorted(n.maps, key=lambda m: N.SURFACE_MAPS[m.kind]):
+            use = self.paint_use(n, m.paint)
+            fb.SurfaceMapStart(b)
+            fb.SurfaceMapAddKind(b, N.SURFACE_MAPS[m.kind])
+            fb.SurfaceMapAddPaint(b, use)
+            fb.SurfaceMapAddUvSet(b, m.uv_set)
+            fb.SurfaceMapAddStrength(b, m.strength)
+            fb.SurfaceMapAddAlpha(b, m.alpha)
+            each.append(fb.SurfaceMapEnd(b))
+        return self.vector(start, each)
+
+    def moment(self, at, n: N.Node, what: str) -> tuple:
+        """`(kind, index)` of a point of the timing."""
+        if at is None or at.kind == fb.TimeAnchorKind.SceneStart:
+            return fb.TimeAnchorKind.SceneStart, 0
+        table = self.cue_index if at.kind == fb.TimeAnchorKind.Cue else self.interval_index
+        if id(at.target) not in table:
+            raise SceneInvalid(f"{_named(n)} is {what} at a moment of another scene", n.site)
+        return at.kind, table[id(at.target)]
+
+    def mark(self, n: N.SurfaceMark) -> int:
+        """What is painted onto surfaces."""
+        b = self.b
+        maps = self.maps(n, fb.SurfaceMarkStartMapsVector) if n.maps else None
+        on = None if n.on is None else self.things(n, f"what {_named(n)} lies on", n.on, None)
+        laid = self.moment(n.laid_at, n, "laid")
+        lain, taken = self.laid_on(n), self.taken_along(n)
+        fb.ThrownStart(b)
+        if n.size is not None:
+            fb.ThrownAddSize(b, fb.CreateVec2(b, *n.size))
+        fb.ThrownAddNear(b, n.near)
+        fb.ThrownAddFar(b, n.far)
+        fb.ThrownAddFull(b, n.full)
+        fb.ThrownAddNone_(b, n.none)
+        source = fb.ThrownEnd(b)
+        fb.SurfaceMarkStart(b)
+        if on is not None:
+            fb.SurfaceMarkAddOn(b, on)
+        fb.SurfaceMarkAddSourceType(b, fb.MarkSource.Thrown)
+        fb.SurfaceMarkAddSource(b, source)
+        if laid[0] != fb.TimeAnchorKind.SceneStart:
+            fb.SurfaceMarkAddLaidAt(b, fb.CreateTimeAnchor(b, *laid))
+        fb.SurfaceMarkAddSticks(b, n.sticks)
+        fb.SurfaceMarkAddSheer(b, n.sheer)
+        if n.goes_along:
+            fb.SurfaceMarkAddGoesAlong(b, True)
+        if maps is not None:
+            fb.SurfaceMarkAddMaps(b, maps)
+        fb.SurfaceMarkAddSoft(b, n.soft)
+        fb.SurfaceMarkAddSides(b, n.SIDES[n.sides])
+        if lain is not None:
+            fb.SurfaceMarkAddLaid(b, lain)
+        if taken is not None:
+            fb.SurfaceMarkAddTaken(b, taken)
+        return fb.SurfaceMarkEnd(b)
+
+    def laid_on(self, n: N.SurfaceMark):
+        """How what it lies on stood as it was laid, where that is said; else None."""
+        b, each = self.b, []
+        for of in n.laid_on:
+            way = b.CreateNumpyVector(np.asarray(of.way, np.float64))
+            fb.LaidOnStart(b)
+            fb.LaidOnAddOn(b, self.node_index[id(of.on)])
+            fb.LaidOnAddWay(b, way)
+            each.append(fb.LaidOnEnd(b))
+        return self.vector(fb.SurfaceMarkStartLaidVector, each) if each else None
+
+    def taken_along(self, n: N.SurfaceMark):
+        """What moves both it and what it lies on; else None."""
+        b, each = self.b, []
+        for t in n.taken:
+            way = None if t.way is None else b.CreateNumpyVector(np.array(t.way[:3].T.reshape(-1), np.float64))
+            on = b.CreateNumpyVector(np.asarray([self.node_index[id(m)] for m in t.on], np.uint32))
+            start, end = (self.moment(at, n, "taken along") for at in (t.start, t.end))
+            fb.TakenAlongStart(b)
+            fb.TakenAlongAddSince(b, fb.CreateTimeAnchor(b, *start))
+            fb.TakenAlongAddUntil(b, fb.CreateTimeAnchor(b, *end))
+            fb.TakenAlongAddOn(b, on)
+            if way is not None:
+                fb.TakenAlongAddWay(b, way)
+            else:
+                fb.TakenAlongAddBy(b, self.node_index[id(n if t.by is None else t.by)])
+            each.append(fb.TakenAlongEnd(b))
+        return self.vector(fb.SurfaceMarkStartTakenVector, each) if each else None
+
+    def things(self, n: N.Node, what: str, *lists) -> int:
         """Of nodes by `only` and by `but`, each None or empty where it has none."""
         for m in (m for nodes in lists for m in nodes or ()):
             if id(m) not in self.node_index:
@@ -2095,15 +2192,12 @@ class _Emitter:
         """Node `n`'s ways to stand before the camera (Node.world)."""
         b, out = self.b, []
         for e in n.world:
-            table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
-            if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
-                raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            moment = self.moment(e.moment, n, "laid out")
             if e.on is not None and id(e.on) not in self.node_index:
                 raise SceneInvalid(self._absent(f"the ground of {_named(n)}", e.on), n.site)
-            at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
             fb.WorldLayerStart(b)
             fb.WorldLayerAddStands(b, N.STANDS[e.stands])
-            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.moment.kind, at))
+            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, *moment))
             fb.WorldLayerAddAsSeen(b, e.as_seen)
             if tuple(e.anchor) != (0, 0):
                 fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
@@ -2304,8 +2398,9 @@ class _Emitter:
             self.node_index[id(lamp)] = len(order)
             space = vars(lamp).get("_stands_on")
             order.append((lamp, 0 if space is None else self.node_index[id(space)]))
-        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
-                        for m in n.shape.samples}
+        moments = [m for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface) for m in n.shape.samples]
+        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for m in moments}
+        self._shapes |= {bytes.fromhex(m.faces[0]): (m.faces[1], "faces") for m in moments if m.faces is not None}
         if any(isinstance(n, N.Density) and n.smoke is not None for n, _ in order):
             digest, size = bakes.no_smoke()
             self._shapes[digest] = size, "field"
@@ -2411,8 +2506,8 @@ class _Emitter:
             generated.append(fb.GeneratedClipEnd(b))
 
         sounds = []
-        for digest, iv, at_end, offset, delay, gain_db, name, passed, lasts, levels, with_picture in s._sounds:
-            if id(iv) not in self.interval_index:
+        for digest, iv, at_end, offset, delay, gain_db, name, passed, lasts, levels, with_picture, until, loop, fades, gain_of, under, speech in s._sounds:
+            if any(id(x) not in self.interval_index for x in (iv, *(until or ())[:1])):
                 raise ValueError(f"sound {name!r}: its interval is not one of this scene's")
             n_off = self.string(name) if name else None
             levels_vec = None
@@ -2433,6 +2528,18 @@ class _Emitter:
             fb.SoundClipAddWithPicture(b, with_picture)
             if levels_vec is not None:
                 fb.SoundClipAddLevels(b, levels_vec)
+            if until is not None:
+                fb.SoundClipAddUntil(b, fb.CreateSoundEnd(b, self.interval_index[id(until[0])], until[1], until[2]))
+            if loop is not None:
+                fb.SoundClipAddLoops(b, True)
+                fb.SoundClipAddOverlap(b, loop)
+            fb.SoundClipAddFadeIn(b, fades[0])
+            fb.SoundClipAddFadeOut(b, fades[1])
+            if gain_of is not None:
+                fb.SoundClipAddGainOf(b, self.node_index[id(gain_of)])
+            if under is not None:
+                fb.SoundClipAddUnderSpeech(b, under)
+            fb.SoundClipAddSpeech(b, speech)
             if n_off is not None:
                 fb.SoundClipAddName(b, n_off)
             sounds.append(fb.SoundClipEnd(b))

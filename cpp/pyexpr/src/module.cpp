@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/trig.h"
 #include "palladion/pywire/expr_record.h"
 
 namespace {
@@ -596,8 +597,8 @@ double applied(Rule rule, double a, double b, double c) {
     case Rule::Div: return a / b;
     case Rule::Neg: return -a;
     case Rule::Pow: return std::pow(a, b);
-    case Rule::Sin: return std::sin(a);
-    case Rule::Cos: return std::cos(a);
+    case Rule::Sin: return palladion::eval::trig::of(a).sin;
+    case Rule::Cos: return palladion::eval::trig::of(a).cos;
     case Rule::Tan: return std::tan(a);
     case Rule::Asin: return std::asin(a);
     case Rule::Acos: return std::acos(a);

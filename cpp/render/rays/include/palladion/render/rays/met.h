@@ -17,8 +17,8 @@ namespace palladion::render::rays::met {
 std::size_t bytes(const view3d::FrameData& view);
 /// The words, for a kernel that asks rays of `scene`. `frame`: a recording's (regions::FrameContext).
 std::vector<std::uint32_t> things(const void* frame, const view3d::FrameData& view, const Casters& scene);
-/// A node of engine.rows for each work that has something of copies' looks, in the order that the words number them; and how many there are.
-std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::Scene3& s);
-std::size_t looks(const scene::Scene3& s);
+/// A node of engine.rows for each work that has something of copies' looks, in the order that the words number them; and
+/// after them, where copies have forms of their own, or may be coarser than their mesh, the words that say so (graph::copy_words).
+std::vector<graph::Input> add_looks(graph::GraphBuilder& b, const scene::FrameDescription& d);
 
 }  // namespace palladion::render::rays::met

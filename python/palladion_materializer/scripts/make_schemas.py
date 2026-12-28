@@ -163,6 +163,28 @@ requests = schema(
                                                       "Models whose timestamps are unusable (eleven_v3) require forced_alignment."},
                     }}]},
             }},
+        "sound_request": {
+            "type": "object", "additionalProperties": False, "required": ["id", "kind", "spec"],
+            "description": "An effect, a room's sound or a piece of music, from words. The library also checks that parts are as long together "
+                           "as duration_ms says.",
+            "properties": {
+                "id": {"$ref": "#/$defs/asset_id"},
+                "kind": {"const": "sound"},
+                "origin": {"$ref": "#/$defs/origin"},
+                "attempt_cap": {"type": "integer", "minimum": 1},
+                "takes": CHAIN["takes"],
+                "conditioning": {"type": "array", "maxItems": 0},
+                "spec": {"allOf": [{"$ref": "#/$defs/spec_base"}, {
+                    "required": ["duration_ms"], "oneOf": [{"required": ["prompt"]}, {"required": ["parts"]}],
+                    "properties": {
+                        "prompt": LINE,
+                        "duration_ms": {"type": "integer", "minimum": 1,
+                                        "description": "How long it is to be: the scene is laid out by this, whatever comes."},
+                        "parts": {"type": "array", "items": {
+                            "type": "object", "additionalProperties": False, "required": ["words", "duration_ms"],
+                            "properties": {"words": LINE, "duration_ms": {"type": "integer", "minimum": 1}, "lyrics": LINE}}},
+                    }}]},
+            }},
         "generation_request": {
             "type": "object", "additionalProperties": False, "required": ["id", "kind", "tier", "spec"],
             "properties": {
@@ -193,7 +215,7 @@ requests = schema(
                     "properties": {"role": {"$ref": "#/$defs/name"}, "source": {"$ref": "#/$defs/source"}}}},
                 **CHAIN,
             }},
-        "request": {"oneOf": [{"$ref": "#/$defs/speech_request"}, {"$ref": "#/$defs/generation_request"},
+        "request": {"oneOf": [{"$ref": "#/$defs/speech_request"}, {"$ref": "#/$defs/sound_request"}, {"$ref": "#/$defs/generation_request"},
                               {"$ref": "#/$defs/made_request"}]},
     },
 )
@@ -309,6 +331,12 @@ asset = schema(
           "required": ["speech"],
           "propertyNames": {"enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size",
                                      "media", "approval", "go_ahead", "provenance", "speech"]}},
+         {"properties": {"kind": {"const": "sound"}, "tier": {"const": "final"}, "go_ahead": {"type": "null"},
+                         "media": {"$ref": "#/$defs/sound_media"},
+                         "request": {"properties": {"conditioning": {"maxItems": 0}}}},
+          "required": ["conditioning"],
+          "propertyNames": {"enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size",
+                                     "media", "approval", "go_ahead", "provenance", "conditioning", "accepted", "asked"]}},
          {"properties": {"kind": {"enum": ["image", "video", *capabilities.SOLID_KINDS]}},
           "required": ["conditioning"],
           "if": {"properties": {"tier": {"const": "final"}}, "required": ["tier"]},
@@ -338,6 +366,11 @@ asset = schema(
                                         "channels": {"type": "integer", "minimum": 1},
                                         "samples": {"type": "integer", "minimum": 0},
                                         "duration_flicks": {"type": "integer", "minimum": 0}}},
+        "sound_media": {"type": "object", "additionalProperties": False,
+                        "required": ["container", "codec", "sample_rate", "channels", "samples", "duration_flicks"],
+                        "description": "The file as it came; samples are counted by decoding it.",
+                        "properties": {"container": LINE, "codec": LINE,
+                                       **{k: {"type": "integer", "minimum": 1} for k in ("sample_rate", "channels", "samples", "duration_flicks")}}},
         "speech": {"type": "object", "additionalProperties": False,
                    "required": ["timestamps", "alignment_blob", "words"],
                    "properties": {

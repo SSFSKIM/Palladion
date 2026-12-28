@@ -12,6 +12,9 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -101,6 +104,19 @@ struct SampledTable {
   static constexpr std::uint32_t kBlock = 64;
   std::vector<double> ranges{};
   void find_ranges();
+
+  /// The value rule at 0 .. n-1, n <= count(). Shared by every loop reading the same
+  /// component of this immutable table. Only compiling a loop takes the lock.
+  std::shared_ptr<const std::vector<double>> at_integers(std::uint32_t component, std::uint32_t n) const;
+  struct IntegerColumns {
+    std::mutex mutex;
+    std::map<std::uint32_t, std::shared_ptr<const std::vector<double>>> by_component;
+    IntegerColumns() = default;
+    // A copy is a new table, whose owner can edit it before binding it.
+    IntegerColumns(const IntegerColumns&) {}
+    IntegerColumns& operator=(const IntegerColumns&) { by_component.clear(); return *this; }
+  };
+  mutable IntegerColumns integers{};
   std::uint32_t count() const { return dims ? static_cast<std::uint32_t>(values.size() / dims) : 0; }
 };
 

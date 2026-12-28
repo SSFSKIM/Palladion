@@ -25,6 +25,7 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/on_processor.h"
+#include "palladion/render/exprnodes/kind.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/finish.h"
@@ -32,6 +33,7 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
@@ -45,6 +47,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/moments.h"
 #include "scene_build.h"
+#include "shape_build.h"
 #include "table_build.h"
 
 namespace palladion::render::source::test {
@@ -212,7 +215,13 @@ TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
       for (const bool lit : {false, true}) {
         Parts parts;
         parts.overlay = overlay, parts.lit = parts.cards = lit, parts.two_views = c == gpu::DeviceClass::VulkanCore;
-        EXPECT_NO_THROW(EXPECT_TRUE(make_registry(c, parts))) << overlay << ", lit " << lit;
+        // With and without rays; and what a finish and a film's shutter add to it.
+        for (const bool rays : {false, true}) {
+          parts.rays = rays;
+          std::shared_ptr<const graph::RegistrySnapshot> made;
+          EXPECT_NO_THROW(EXPECT_TRUE(made = make_registry(c, parts))) << overlay << ", lit " << lit << ", rays " << rays;
+          if (made) EXPECT_NO_THROW(EXPECT_TRUE(add_finish(*made))) << overlay << ", lit " << lit << ", rays " << rays;
+        }
       }
 }
 
@@ -882,6 +891,26 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
   }
 }
 
+// A sky that casts nothing but differs by side: engine.view3d would mirror it by the surface's normal alone, where a film's two views, which
+// engine.lit3d lights, have it in the mirrored direction. An even one is engine.view3d's.
+TEST_F(PackageTest, ASkyWithAHorizonOfItsOwnIsLitAsAFilmLightsIt) {
+  for (const bool even : {false, true}) {
+    eval::test::Package p;
+    p.camera();
+    p.pkg->composition->nodes[p.mesh(0)]->domain = schema::RadiometricDomain::SceneReferred;
+    const auto sky = p.light(0, schema::LightKind::Sky);
+    p.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    p.base(sky, schema::PropertyId::Illuminance, eval::test::constant({1}));
+    for (const auto side : {schema::PropertyId::LightColor, schema::PropertyId::HorizonColor, schema::PropertyId::GroundColor})
+      p.base(sky, side, eval::test::constant({.1, .2, even || side == schema::PropertyId::LightColor ? .4 : .2}));
+    const auto [refusal, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(refusal, "");
+    EXPECT_EQ(nodes.contains(view3d::kLitClean), !even);
+    EXPECT_EQ(nodes.contains(view3d::kClean), even);
+    EXPECT_FALSE(nodes.contains("engine.sky_light"));
+  }
+}
+
 // A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
 // the other pipelines are shared.
 TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
@@ -904,7 +933,8 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   // Its own: those that evaluate it, and those that find a view's hits on it and move them, once for every kind of a view's surfaces.
   EXPECT_EQ(other->group("engine.surfaces"), exprnodes::kKernelGroup);
   EXPECT_EQ(more->of("engine.surfaces", "surfaces.ids.kernel")->size(), shared->of("engine.surfaces", "surfaces.ids.kernel")->size() + 1);
-  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + 2);
+  // The node of surfaces cut by the picture has the formula's kernel in common with the other.
+  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->of(exprnodes::kPatchesKind, exprnodes::kKernelImplementation)->size() - 1 + 2);
 }
 
 // A formula that a card has no registers for is evaluated by a kernel of its own, as every one is, but no hit on it is moved:
@@ -1382,6 +1412,55 @@ TEST_F(PackageTest, TwoViewsOfACutThroughAStillOrMovingMesh) {
     }
 }
 
+// Two views draw what is in the air where nothing else is in the scene, as they draw lines alone. The frame is described at two moments then: a graph that
+// drew each step would have two pictures for a composite of eight.
+TEST_F(PackageTest, TwoViewsOfAirWithNothingInIt) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.overlay = coverage2d::kGroup, parts.two_views = parts.rays = true;
+  const auto r = make_registry(cls, parts);
+  auto input = graph::builtin_preset("preview", *r).value();
+  input.settings->shutter_steps = 8;
+  auto facts = gpu::trace::factsFor(cls);
+  facts.rays.enabled = true;
+  auto resolved = graph::resolve_preset(input, *r, cls, facts);
+  ASSERT_TRUE(resolved);
+  const auto film = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  for (const bool moves : {false, true}) {
+    SCOPED_TRACE(moves ? "the camera moves" : "only the light of the glow changes");
+    eval::test::Package p;
+    p.t().root = p.frames(60);
+    const auto camera = p.camera(), glow = p.density(schema::DensityKind::Halo);
+    p.base(glow, P::LightColor, constant({4, 2, 1})), p.base(camera, P::Translation, constant({0, 0, 10}));
+    if (moves) p.tween(camera, P::Translation, p.t().root, constant({0, 0, 10}), constant({9, 0, 10}));
+    else p.tween(glow, P::LightColor, p.t().root, constant({4, 2, 1}), constant({40, 20, 10}));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
+    roots.two_views = true;
+    PackageSource source(std::make_shared<SceneWorkers>(scene), {30}, r, film, engine.residents(), roots);
+    const auto made = source.describe(0, 0);
+    ASSERT_TRUE(made->graph) << made->refusal;
+    const auto& nodes = made->graph->nodes();
+    EXPECT_EQ(std::ranges::any_of(nodes, [](const auto& n) { return n.kind->id == "engine.shutter.lookup"; }), moves);
+    for (const auto& n : nodes)
+      if (n.kind->id == "engine.composite") EXPECT_EQ(n.inputs[0].size(), 1u);
+    // A device whose views have no air asks for every step.
+    Describer by(scene);
+    for (const bool lit : {false, true}) {
+      const auto d = by.describe(30, Blur{.shutter = {8, 180}, .size = {320, 180}, .lit = lit}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      EXPECT_EQ(scene::scene3_steps(*d), moves && lit ? 2u : 8u);
+    }
+  }
+}
+
 // How far the arc bends in pixels counts, not the angle alone. The description must have all the poses that the
 // graph asks for, and the graph must not look up just two of them again.
 TEST_F(PackageTest, ALongBladeNeedsStepsBeforeATinyScrewDoes) {
@@ -1486,6 +1565,99 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
       if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
     }
+  // So is a mesh whose shape holds still and whose bend changes (Surface.bend).
+  for (const std::uint32_t side : {64u, 400u}) {
+    eval::test::Sheet p(1, {.points = side * side});
+    p.base(p.mesh, schema::PropertyId::SampleTime, eval::test::constant({0}));
+    auto& bend = p.surface().bend = std::make_unique<schema::ExprRefT>();
+    bend->outputs = {p.b.param(0).id, p.b.param(1).id, (p.b.param(2) + p.b.param(0) * p.b.time()).id};
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_EQ(scene::shape_steps(*d->scene3->draw(0).shape), side == 64 ? 8u : 2u) << side;
+  }
+}
+
+// Things that are copied leave a dense surface beside them at its two moments, whether their rows stand still or move.
+TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
+  for (const auto& [go, bends] : {std::pair(false, false), std::pair(true, false), std::pair(true, true)}) {
+    eval::test::Rows p;
+    p.t().root = p.frames(10);
+    p.camera();
+    p.light(0, schema::LightKind::Directional);
+    const auto u = p.b.param(0), v = p.b.param(1), none = p.b.constant(0);
+    p.surface(0, u, v, u * v * p.b.time(), 400);
+    const auto rows = p.table(2);
+    if (go) p.formula(rows, "at", {p.b.time(), none, none}, eval::test::Kind::Place);
+    else p.constants(rows, "at", eval::test::Kind::Place, 3, {0, 0, 0, 1, 0, 0});
+    p.constants(rows, "turn", eval::test::Kind::Turn, 4, {0, 0, 0, 1, 0, 0, 0, 1});
+    p.constants(rows, "size", eval::test::Kind::Number, 1, {1, 1});
+    schema::CopiesT c;
+    c.table = rows, c.place = 0, c.turn = 1, c.size = 2;
+    schema::NodeKindUnion kind;
+    kind.Set(std::move(c));
+    const auto copies = p.add(std::move(kind), 0, "Copies");
+    if (!bends) {
+      p.mesh(copies);
+    } else {
+      const auto thing = eval::test::sheet(p, copies, 1);
+      p.base(thing, schema::PropertyId::SampleTime, eval::test::constant({0}));
+      p.pkg->composition->nodes[thing]->domain = schema::RadiometricDomain::SceneReferred;
+      auto& bend = p.pkg->composition->nodes[thing]->kind.AsSurface()->bend = std::make_unique<schema::ExprRefT>();
+      bend->outputs = {u.id, v.id, (p.b.param(2) + u * p.b.time()).id};
+    }
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    ASSERT_TRUE(std::ranges::any_of(d->scene3->runs, [](const auto& placed) { return placed.run->copied; }));
+    EXPECT_EQ(scene::scene3_steps(*d), 2u) << (go ? "moving" : "still");
+    // Rays meet a copy on its way between the two, but one that bends too in the shape and at the place of the nearer: the light on it
+    // is asked for there.
+    const auto casters = rays::Casters::of(d, 2, rays::kMoments, {.between = true});
+    ASSERT_TRUE(casters);
+    ASSERT_EQ(casters->copies.size(), !go ? 1u : bends ? 2u : 8u);
+    EXPECT_EQ(std::ranges::count(casters->copies, 1u, &rays::CopiesOf::alone), std::ptrdiff_t(!go ? 1 : bends ? 2 : 0));
+    if (bends) {
+      const rays::CopiesOf &first = casters->copies[0], &last = casters->copies[1];
+      EXPECT_EQ(first.index >> 24, 0x0Fu);
+      EXPECT_EQ(last.index >> 24, 0xF0u);
+      EXPECT_NE(first.what, last.what);  // a shape each
+      EXPECT_NE(first.matrices, last.matrices);
+    }
+  }
+}
+
+// Under a sky that casts nothing no ray asks, so a small one is at two moments as under a plain sun, whatever the sky's horizon is; where
+// engine.lit3d lights no film's views it is at every step.
+TEST_F(PackageTest, ASkyThatCastsNothingAsksForNoMoreMoments) {
+  for (const bool lit : {true, false}) {
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    p.camera();
+    const auto sky = p.light(0, schema::LightKind::Sky);
+    p.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    p.base(sky, schema::PropertyId::Illuminance, eval::test::constant({1}));
+    p.base(sky, schema::PropertyId::HorizonColor, eval::test::constant({.1, .2, .3}));
+    const auto u = p.b.param(0), v = p.b.param(1);
+    p.surface(0, u, v, u * v * p.b.time(), 64);
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = lit}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_TRUE(view3d::needs_lit(*d->scene3));
+    EXPECT_EQ(scene::scene3_steps(*d), lit ? 2u : 8u);
+  }
 }
 
 // Whether another draw has copies must not multiply a changing surface's points and ray structures by the shutter length.
@@ -2327,8 +2499,7 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
   };
   const auto moves = [](eval::test::Package& p, std::uint32_t node) { p.tween(node, P::Translation, p.t().root, constant({0, 0, 0}), constant({9, 0, 0})); };
   const auto told = [&](const Made& make, const With& with) {
-    eval::test::Package p;
-    p.t().root = p.frames(60);
+    eval::test::Rows p;
     p.base(p.camera(), P::Translation, constant({0, 0, 10}));
     make(p);
     const auto package = eval::test::build(p);
@@ -2340,6 +2511,7 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     loop::Engine engine(*device, {});
     Parts parts;
     parts.overlay = "coverage2d", parts.rays = true;
+    parts.rows = rows::Package::open(scene->row_asks());  // of the lines
     auto registry = make_registry(gpu::DeviceClass::VulkanCore, parts);
     if (with.two_views) registry = add_two_views(*registry);
     auto input = graph::builtin_preset("preview", *registry).value();
@@ -2402,6 +2574,20 @@ TEST(InSteps, SaysWhatInTheSceneAsksForEveryStep) {
     one([&](auto& p) { ball(p), card(p, true); }, "", {});
     one([&](auto& p) { ball(p), fog(p), card(p, true); }, outlined, {"the `Group` (scene.py:9)"});
     one([&](auto& p) { p.mesh(0), fog(p), card(p, true); }, "", {});  // where all of it rests
+  }
+  {
+    SCOPED_TRACE("a line that glows");
+    const auto line = [&](eval::test::Package& p, bool glows) {
+      auto& rows = static_cast<eval::test::Rows&>(p);
+      const auto table = rows.table(3);
+      rows.constants(table, "at", eval::test::Kind::Place, 3, {-1, 0, 1, 0, 1, 1, 1, 0, 1});
+      const auto drawn = from(p, rows.lines(table, 0), 23);
+      p.base(drawn, P::Emission, constant({4, 2, 1})), p.base(drawn, P::StrokeWidth, constant({.02}));
+      if (glows) rows.of_lines(drawn).glow = schema::LineGlow::Own, p.base(drawn, P::GlowSize, constant({.5})), p.base(drawn, P::GlowStrength, constant({1}));
+    };
+    one([&](auto& p) { ball(p), line(p, true); }, "", {});
+    one([&](auto& p) { ball(p), fog(p), line(p, false); }, "", {});
+    one([&](auto& p) { ball(p), fog(p), line(p, true); }, "lines glow in the air of a frame that moves", {"the `Lines` (scene.py:23)"});
   }
   {
     SCOPED_TRACE("a cut that moves in what it cuts");
