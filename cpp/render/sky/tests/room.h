@@ -65,7 +65,7 @@ struct Room : eval::test::Rows {
     if (glow != V{}) base(n, P::Emission, constant({glow[0], glow[1], glow[2]}));
     return n;
   }
-  std::uint32_t floor(double rough) { return block({0, kFloor - .5, 0}, {6, .5, 6}, {1, 1, 1}, 1, rough); }
+  std::uint32_t floor(double rough, double wide = 6) { return block({0, kFloor - .5, 0}, {wide, .5, 6}, {1, 1, 1}, 1, rough); }
   /// Three blocks, each of its own colour and glow: things of their own, or copies of one.
   void three(bool copies) {
     const V half{.35, .3, .3};
@@ -90,7 +90,8 @@ struct Room : eval::test::Rows {
     const auto read = [&](std::uint32_t of_, std::uint32_t part) { return b.column(reads(rows, of_, part)).id; };
     base(n, P::BaseColor, eval::test::expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Emission, eval::test::expr({read(2, 0), read(2, 1), read(2, 2)}));
   }
-  explicit Room(bool even = true, double ev = 0, double angle = std::atan(1)) {
+  /// `even`: with a clear sky and a fill.
+  explicit Room(bool even, double ev = 0, double angle = std::atan(1)) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({ev})), base(eye, P::VerticalFov, constant({angle}));
     if (!even) return;
@@ -98,12 +99,15 @@ struct Room : eval::test::Rows {
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
   }
+  explicit Room(double ev = 0, double angle = std::atan(1)) : Room(true, ev, angle) {}
   /// The same light from every side.
   void grey() {
     const auto sky = light(0, S::LightKind::Sky);
     for (const P of : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, of, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6}));
   }
+  /// That sky seen straight, where nothing else stands: a view of itself draws none.
+  void behind_all() { block({0, 0, -30}, {40, 40, .1}, {0, 0, 0}, 0, 1, {.18, .18, .18}); }
   /// A sky that is a picture, with the light that comes along each way.
   template <typename Of>
   void sky(Of of, std::uint32_t high = 128) {
