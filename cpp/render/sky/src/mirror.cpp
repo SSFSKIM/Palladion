@@ -76,7 +76,7 @@ struct MirrorTable {
   U round_room, has;
   view3d::LampShares shares;
   view3d::ManyShares many;
-  A record, near;
+  A record, stands;
   std::array<A, kMostRecords> of;
   A material_rest, material_first;
   U material_room, round_size;  // the last: of the picture, for the knots, width | height << 16
@@ -88,7 +88,7 @@ struct MirrorTable {
   A rows;
 };
 static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 192);
-constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32, kApart = 24, kPiece = 20, kSays = 8, kShown = 8;  // bytes of Ray, Kept, Side, Told, Apart, Piece, Says there, and of what one shows
+constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32, kApart = 28, kPiece = 20, kSays = 8, kShown = 8;  // bytes of Ray, Kept, Side, Told, Apart, Piece, Says there, and of what one shows
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
   A pass;
@@ -193,7 +193,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     const auto gives = [&](gpu::Access how) {
       if (tells) p.uses.push_back({SlotRef::output(), how, cs});
       else
-        for (const U part : {view3d::MirrorLight, view3d::MirrorRest, view3d::MirrorNear}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), how, cs});
+        for (const U part : {view3d::MirrorLight, view3d::MirrorRest, view3d::MirrorStands}) p.uses.push_back({SlotRef::output(graph::Port::Main, part), how, cs});
     };
     switch (pass) {
       case First: of(Own, ReadWrite), of(Rays, Write), of(Sides, Write), of(Tiles, ReadWrite), of(Marks, ReadWrite), of(News, ReadWrite), keeps(Read), had(), of(Stops, Write), gives(Write);
@@ -424,7 +424,7 @@ void record(RecordContext& c, bool own) {
   } else {
     U k = 0;
     to.cells = address(SlotRef::own(Cells));
-    to.near = handle(out(view3d::MirrorNear));
+    to.stands = handle(out(view3d::MirrorStands));
     for (const U port : {U(Told), U(Others)})
       for (U e = 0; e < n.inputs[port].size(); ++e) to.of.at(k++) = address(SlotRef::input(port, std::int32_t(e)));
   }

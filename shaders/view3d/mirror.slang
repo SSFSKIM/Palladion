@@ -140,7 +140,7 @@ struct MirrorTable {
     LampShares shares;   // how much of each lamp arrives in the view; where `where` is 0 there are none
     ManyShares many;     // the same of a frame of many lamps
     Record* record;      // what csTell writes
-    DescriptorHandle<WTexture2D<float>> near;
+    DescriptorHandle<WTexture2D<uint>> stands;  // hides.slang's word
     Record* of[6];       // what csFind reads: this view's own, where it has one, and the frame's and its neighbours'
     // What a package's shaders make of the surfaces that wear one, as Lit has it; with VIEW_MATERIALS.
     uint4* materialRest;
@@ -216,6 +216,7 @@ struct Apart {
     float width;  // the lobe's
     uint first;   // of its Pieces; and from the 28th bit on how many
     uint open;    // halves: how much of the sky comes past those; and one over how far off they stand
+    uint stands;  // hides.slang's word: what they keep a lamp's light off that lies behind them
 };
 // A thing that it mirrors, one side of it.
 struct Piece {
@@ -1430,6 +1431,7 @@ void csSee(uint3 id : SV_DispatchThreadID) {
     float3 normal[kMost];
     float share[kMost], sent = 0.0, open = 0.0, close = 0.0, whole = 0.0;
     for (uint k = 0u; k < kMost; ++k) what[k] = ray[k] = 0u, normal[k] = 0.0, share[k] = 0.0;
+    Standing stands = noneStands();
     for (uint k = 0u; k < g.frame->mine; ++k) {
         Sent o;
         Crossed all[kCrossed];
@@ -1437,6 +1439,7 @@ void csSee(uint3 id : SV_DispatchThreadID) {
         Numbers u = (Numbers)0;
         if (!sendOwn(v, m, p, k, ~0u, o, all, crossed, u)) continue;
         sent += 1.0, open += o.hit.through;
+        stands.met(o.hit.far, o.hit.before);
         for (uint i = 0u; i < crossed; ++i) {
             const float gives = all[i].gives;
             if (gives < 1e-3) continue;
@@ -1452,7 +1455,7 @@ void csSee(uint3 id : SV_DispatchThreadID) {
     }
     Apart a;
     a.depth = f.depth, a.normal = octahedral(v.s.normal, 16), a.draw = drawOf(SHADED, f.triangle) + 1u, a.width = v.s.width;
-    a.open = packHalf2(sent > 0.0 ? open / sent : 1.0, close / max(whole, 1e-6));
+    a.open = packHalf2(sent > 0.0 ? open / sent : 1.0, close / max(whole, 1e-6)), a.stands = stands.told();
     uint first = 0u;
     if (count != 0u) {
         InterlockedAdd(g.tiles[kThings], count, first);
@@ -1687,7 +1690,7 @@ void csShow(uint3 id : SV_DispatchThreadID) {
     float4 bright = fromHalves(shows(g.frame->mixes)[id.x]);
     if (!v.lone) bright = amidst(p, f, bright);
     keep(p, f.index, float4(otherOf(bright, closedSky(v)), v.weight));
-    if (f.index == kFirstSurface) table()->near.Store(int2(p), unpackHalf2(aparts()[id.x].open).y);
+    if (f.index == kFirstSurface) table()->stands.Store(int2(p), v.lone ? aparts()[id.x].stands : 0u);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -1961,7 +1964,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
         const int2 mid = int2(floor(middle + .5));
         const uint count = surfaceCount(surfaces, int2(p));
         listed()[p.y * size().x + p.x] = 0u;
-        if (count == 0u) keep(p, kFirstSurface, 0.0), table()->near.Store(int2(p), 0.0);
+        if (count == 0u) keep(p, kFirstSurface, 0.0), table()->stands.Store(int2(p), 0u);
         for (uint k = 0; k < count; ++k) {
             const Surface f = surfaceAt(surfaces, int2(p), k);
             if (k != 0u) InterlockedMax(groupRest, f.index + 1u);
@@ -1969,7 +1972,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const Asking v = askingOf(p, f);
             if (v.weight <= 0.0) {
                 keep(p, f.index, 0.0);
-                if (k == 0u) table()->near.Store(int2(p), 0.0);
+                if (k == 0u) table()->stands.Store(int2(p), 0u);
                 continue;
             }
             if (v.lone) {
@@ -2036,22 +2039,22 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 }
                 else {
                     keep(p, f.index, 0.0);
-                    if (k == 0u) table()->near.Store(int2(p), 0.0);
+                    if (k == 0u) table()->stands.Store(int2(p), 0u);
                 }
                 continue;
             }
             const float lobe = g.frame->found * v.s.width, within = lobe * lobe + away[best];
             float4 bright = 0.0;
-            float close = 0.0, sum = 0.0;
+            float sum = 0.0;
             for (int i = 0; i < 9; ++i) {
                 if (away[i] < 0.0) continue;
                 const int2 q = mid + int2(i % 3, i / 3) - 1;
                 const float w = share[i] * exp(-away[i] / within);
                 const Kept its = from[uint(q.y) * places().x + uint(q.x)];
-                bright += w * brightOf(its), close += w * unpackHalf2(its.near).y, sum += w;
+                bright += w * brightOf(its), sum += w;
             }
             keep(p, f.index, float4(otherOf(bright / sum, closedSky(v)), v.weight));
-            if (k == 0u) table()->near.Store(int2(p), close / sum);
+            if (k == 0u) table()->stands.Store(int2(p), 0u);
         }
     }
     GroupMemoryBarrierWithGroupSync();

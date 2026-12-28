@@ -15,6 +15,7 @@
 #if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
+#include "hides.slang"
 #endif
 #include "around_light.slang"
 static const uint kFillPlaces = 64u, kFillSlabs = 64u;  // places at most; slabs of an axis
@@ -46,7 +47,8 @@ struct LitRound {
 struct LitMirror {
     uint2* rest;   // 0: there is none
     DescriptorHandle<Texture2D<float4>> first;
-    uint room, pad0, pad1, pad2;
+    uint room, pad;
+    DescriptorHandle<Texture2D<uint>> stands;  // hides.slang's word of each pixel's first surface
 };
 
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
@@ -161,6 +163,7 @@ interface IArriving {
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
     float4 mirrored(Lit* lit);
+    uint stands(Lit* lit);  // hides.slang's word
 #endif
 }
 struct AllArrives : IArriving {
@@ -169,6 +172,7 @@ struct AllArrives : IArriving {
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
+    uint stands(Lit* lit) { return 0u; }
 #endif
 }
 
@@ -360,17 +364,43 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
+#ifdef VIEW_ALL_ROUND
+    // Of a lamp that a polished surface mirrors its own rays know better what stands before it than the lamp's share does, which is
+    // that of the whole lamp: a thing hides it where the mirror shows that thing.
+    const uint stands = arriving.stands(lit);
+#ifdef VIEW_LAYERS
+    const bool coats = over.coated > 0.0;
+    const Scattering shines = coats ? over.coat : s;
+#else
+    const Scattering shines = s;
+#endif
+    const float3 goes = shines.normal * (2.0 * dot(shines.normal, shines.toEye)) - shines.toEye;
+#endif
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
     while (any(mine != 0u)) {
         const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
-        const float2 share = arriving.share(k);
+        float2 share = arriving.share(k);
+#ifdef VIEW_ALL_ROUND
+        const bool asks = stands != 0u && castsShares(lit, k) && lamps[k].flags >> kLampWithinFrom == 0u;
+        const float seen = asks ? past(stands, farOff(lamps[k], s.position, goes)) : share.y;
+#endif
 #ifdef VIEW_LAYERS
-        const float3 above = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel) : 0.0;
-        if (one.cosine > 0.0 || any(above > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + above * share.y;
+        float3 coat = 0.0;
+        const float3 fibres = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel, coat) : 0.0;
+#ifdef VIEW_ALL_ROUND
+        coat *= seen;
+        if (!coats) share.y = seen;
 #else
+        coat *= share.y;
+#endif
+        if (one.cosine > 0.0 || any(coat + fibres > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + coat + fibres * share.y;
+#else
+#ifdef VIEW_ALL_ROUND
+        share.y = seen;
+#endif
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
     }

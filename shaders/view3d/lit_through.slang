@@ -62,6 +62,7 @@ struct FrontArrives : IArriving {
         return o;
     }
     float4 mirrored(Lit* lit) { return 0.0; }
+    uint stands(Lit* lit) { return 0u; }
 }
 float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);

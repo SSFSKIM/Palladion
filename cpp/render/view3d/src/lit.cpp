@@ -140,7 +140,8 @@ struct Round {  // LitRound there
 };
 struct Mirror {  // LitMirror there
   Bytes rest = 0, first = 0;
-  U room = 0, pad[3] = {};
+  U room = 0, pad = 0;
+  Bytes stands = 0;
 };
 struct Lit {
   Bytes camera = 0;
@@ -178,7 +179,7 @@ std::vector<U> classes(const FrameData& f) {
   return out;
 }
 constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kManyShare[] = {ManyLight, ManyRest, ManyTables},
-            kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMirror[] = {MirrorLight, MirrorRest}, kMade[] = {MaterialsFirst, MaterialsRest}, kThrough[] = {ThroughHeads, ThroughEntries, ThroughLooks};
+            kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMirror[] = {MirrorLight, MirrorRest, MirrorStands}, kMade[] = {MaterialsFirst, MaterialsRest}, kThrough[] = {ThroughHeads, ThroughEntries, ThroughLooks};
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no sixth
@@ -401,7 +402,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   if (!in.at(Mirrored).empty()) {
     const U rest = use(Mirrored, 0, MirrorRest);
-    lit.mirror = {e.address(rest), e.handle(use(Mirrored, 0, MirrorLight)), U(bytes_of(rest) / kMirrorBytes)};
+    lit.mirror = {e.address(rest), e.handle(use(Mirrored, 0, MirrorLight)), U(bytes_of(rest) / kMirrorBytes), 0, e.handle(use(Mirrored, 0, MirrorStands))};
   }
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
   if (in.size() > Materials && !in[Materials].empty() && c.nodes.front()->kind->inputs[Materials].name == kMaterialsPort) {
@@ -481,7 +482,7 @@ void register_lit_kind(Registry& r) {
   require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks}, .rounding = "", .lies_as_inputs = true}, &error));
   others.record_bytes = kMirrorBytes;
   first.defined_by = "", a.defined_by = others.defined_by = "light";
-  a.name = "near", a.format = gpu::Format::R16Float;
+  a.name = "stands", a.format = gpu::Format::R32Uint;
   require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;

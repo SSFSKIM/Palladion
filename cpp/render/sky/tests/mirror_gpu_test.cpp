@@ -320,6 +320,49 @@ TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A panel behind a box, over a polished floor: the floor shows the box, and all of the panel beside it, wherever the panel's light
+// comes past the box to that place of the floor or not.
+TEST(MirrorGpu, AThingHidesALampWhereTheMirrorShowsThatThing) {
+  PLD_MIRROR_OPEN(dev);
+  constexpr double kBox = -1, kPanel = -5;
+  Picture of[2];
+  for (const bool hides : {false, true}) {
+    Room room(false);
+    room.floor(.02);
+    if (hides) room.block({0, -.1, kBox}, {.4, .5, .05}, {0, 0, 0}, 0, 1);
+    const auto lamp = room.light(0, S::LightKind::Rectangle);
+    auto& l = *room.pkg->composition->nodes[lamp]->kind.AsLight();
+    l.width = 3, l.height = 1, l.two_sided = true, l.casts_shadows = true;
+    room.base(lamp, P::Power, constant({9})), room.base(lamp, P::Translation, constant({0, .6, kPanel})), room.base(lamp, P::LightColor, constant({1, 1, 1}));
+    const auto scene = room.open();
+    ASSERT_TRUE(scene);
+    of[hides] = picture(*dev, scene);
+    ASSERT_EQ(of[hides].size(), std::size_t(kWide) * kHigh * 4);
+  }
+  double open = 0, off = 0, dark = 0;
+  std::uint32_t beside = 0, behind = 0;
+  for (std::size_t y = 0; y < kHigh; ++y)
+    for (std::size_t x = 0; x < kWide; ++x) {
+      const double half = std::tan(std::atan(1) / 2) / (kHigh / 2.), to[2] = {(x + .5 - kWide / 2.) * half, (kHigh / 2. - y - .5) * half};
+      if (to[1] >= 0) continue;
+      const double far = (.4 - Room::kFloor) / -to[1], z = 6 - far, up = -to[1];
+      if (z < kBox + .3) continue;
+      const auto across = [&](double at) { return to[0] * (6 - at); };
+      const auto high = [&](double at) { return Room::kFloor + (z - at) * up; };
+      if (std::abs(across(kPanel)) > 1.4 || std::abs(high(kPanel) - .6) > .42) continue;
+      const int lit = of[0][4 * (y * kWide + x) + 1], now = of[1][4 * (y * kWide + x) + 1];
+      if (std::abs(across(kBox)) < .33 && high(kBox) < .33) ++behind, dark += now;
+      if (std::abs(across(kBox)) > .48) ++beside, open += lit, off += std::abs(lit - now);
+    }
+  std::printf("[mirror] a panel in a floor: %.1f codes; beside the box before it %.2f off (%u pixels); where the floor shows the box %.2f (%u)\n", open / beside, off / beside, beside, dark / behind, behind);
+  ASSERT_GT(beside, 300u);
+  ASSERT_GT(behind, 300u);
+  EXPECT_GT(open / beside, 100);
+  EXPECT_LE(off / beside, 2);
+  EXPECT_LE(dark / behind, 3);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(MirrorGpu, EachCopyIsMirroredWithItsOwnLook) {
   PLD_MIRROR_OPEN(dev);
   Room things, copies;

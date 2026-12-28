@@ -174,13 +174,14 @@ Over layersOver(Scattering s, Layers y) {
     return o;
 }
 
-// What the two send of a lamp, all of it arriving.
+// What the two send of a lamp, all of it arriving: the coat's by itself.
 [ForceInline]
-float3 layersLight<let KINDS : uint>(Over o, Scattering s, Lamp lamp, PixelOn pixel) {
+float3 layersLight<let KINDS : uint>(Over o, Scattering s, Lamp lamp, PixelOn pixel, out float3 coat) {
     float3 light = 0.0;
+    coat = 0.0;
     if (o.coated > 0.0) {
         const LampLight one = lampLight<KINDS>(o.coat, o.coatLobe, lamp, pixel);
-        if (one.cosine > 0.0) light = one.mirroredPart() * (o.coated * o.between);
+        if (one.cosine > 0.0) coat = one.mirroredPart() * (o.coated * o.between);
     }
     if (any(o.fibres.reflected > 0.0)) {
         LampLight one = noLight();
@@ -202,4 +203,10 @@ float3 layersLight<let KINDS : uint>(Over o, Scattering s, Lamp lamp, PixelOn pi
         light += one.mirroredPart() * ((lamp.flags & kLampLessMirrored) != 0u ? lamp.less : 1.0);
     }
     return light;
+}
+[ForceInline]
+float3 layersLight<let KINDS : uint>(Over o, Scattering s, Lamp lamp, PixelOn pixel) {
+    float3 coat;
+    const float3 fibres = layersLight<KINDS>(o, s, lamp, pixel, coat);
+    return fibres + coat;
 }

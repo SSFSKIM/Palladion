@@ -28,6 +28,7 @@ struct ArrivesAt : IArriving {
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
+    uint stands(Lit* lit) { return uint64_t(lit->mirror.rest) != 0u && at.index == kFirstSurface ? lit->mirror.stands.Load(int3(p, 0)) : 0u; }
 #endif
 };
 
