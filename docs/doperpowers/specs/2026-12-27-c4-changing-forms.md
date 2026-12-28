@@ -27,14 +27,14 @@ A drawing's pieces are given for 8, 4, 2 or 1 equal parts of the shutter. Within
 - **Whole numbers of 2⁻¹⁰ px,** so two pieces that share an end have it at the same place at every time, and no light comes through between them.
 - **How many parts:** the fewest whose curves pass within 1/16 px of all 8 moments. A zoom needs 2, a slow slide 1, a figure that turns fast 8. Over 3D that moves it is always 8, since the picture behind is one of 8.
 - **A drawing must be made of the same pieces throughout a part.** Drawings are matched before anything hidden is left out, by the draw they come from; then their contours, in order and by where they lie, since equal verbs alone prove nothing (a line that leaves the frame, a dash that enters shifts the others by one). A curve is cut into as many chords as any of its moments asks for.
-- **An outline that is cut anew at every moment** is the common case and not a rarity: a plot under a moving camera is worked out for what the camera sees, so `tangent_zoom`'s curve has 579 to 591 points over one shutter, none of them the same point of the curve. Two such contours are matched by the share of their length, corners to corners. What slides along a curve by that is seen only as far as the curve bends on the way. CUTANEW
+- **An outline that is cut anew at every moment** is the common case and not a rarity: a plot under a moving camera is worked out for what the camera sees, so `tangent_zoom`'s curve has 579 to 591 points over one shutter, none of them the same point of the curve. Two such contours are matched by the share of their length, corners to corners. What slides along a curve by that is seen only as far as the curve bends on the way. In `tangent_zoom` it leaves .09 codes. What lies far outside the frame is cut off first, or a pole that goes 138,000 px up takes all of the length for itself.
 - **What can't be matched** (another glyph, a trim that passes a corner, a dash that begins) stands still at its step's moment, as today, and the frame has 8 parts.
 
 ## A pixel's list of times
 
 **It holds 14.** Times closer together than 1/2000 of a part are one. An edge takes two (it comes in and it leaves), so 7 edges can pass a pixel in a part: 56 in a frame of 8 parts.
 
-**Past that, or where it is cheaper, the pixel is looked at in even times,** as many as leave no edge more than .55 px between two looks, and at most 512 in the frame. So a page of small letters in a fast pan is looked at like that; the page and the pan in the table are nearly all of this kind. Past 285 px a frame the distance between two looks grows past .55 px; at 570 px it is 1.1 px, which is still less than the pixel and its neighbour together, so what is seen grows softer and doesn't break into outlines.
+**Past that, or where it is cheaper, the pixel is looked at in even times,** as many as leave no edge more than .55 px between two looks, and at most 512 in the frame. So a page of small letters in a fast pan is looked at like that; the page and the pan in the table are nearly all of this kind. Past 285 px a frame the distance between two looks grows past .55 px; at 570 px it is 1.1 px, which is still less than the pixel and its neighbour together, so I expect it to grow softer and not to break into outlines. That speed isn't looked at yet.
 
 **It can't flicker,** for two reasons. Both ways are taken from the same outlines and approach the same number, so a pixel that goes from one to the other between two frames changes by the difference of their errors, not by a change of kind. And the choice is made by pixel, so no tile and no drawing goes over at once. Looked at: a line of letters and a grid that go 6 % faster from frame to frame, from 12 to 110 px a frame, over 20 frames. The mean of the whole picture is .003 to .019 codes from the exact one in all of them, and the worst tile's mean .13 to .30, never more than .05 from one frame to the next. Today's goes from .1 to 4 codes too dark over the same frames, and up to 19 in a tile.
 
@@ -67,7 +67,7 @@ Every look is a whole picture, but what the looks don't bracket stands still bet
 | `shear`, frame 41 | .40 ms, .83 / 30 | **.44 ms, .17 / 3.6** (8 parts: .58, .08 / 2.8) | 4 |
 | a zoom of 7 % in the frame, over a grid, axes, thick curves | 1.4 ms, 6.8 / 61 | **2.9 ms, .11 / 4.7** | 2 |
 | the same at 3840x2160 | 4.0 ms, 7.6 / 66 | **9.3 ms, .07 / 6.8** | 2 |
-TANGENT
+| `tangent_zoom` itself, frame 40 | 9.8 / 79 | **.08 / 5.5** (8 parts: .09 / 2.8) | 2 |
 | a figure of five limbs, fast | .21 ms, 5.6 / 57 | **1.8 ms, .04 / 2.0** | 8 |
 | the same, light on dark | .20 ms, 19 / 84 | **1.8 ms, .05 / 1.8** | 8 |
 | the same, slow | .17 ms, 1.8 / 23 | **.17 ms, .26 / 3.6** | 2 |
@@ -76,7 +76,8 @@ TANGENT
 | the page, 70 px sideways | 4.9 ms, 38 / 106 | **16.6 ms, .38 / 1.5** | 8 |
 
 - **The zoom adds 1.5 ms at 1080p and 5.3 at 2160p,** within the 2 and 8 asked for. The page adds 12: the second step below is for it.
-- PLACES
+- **What is still over 4 codes** in the zoom is one spot where two edges that hardly move cross in a pixel: there the 64 places say it, as in a still picture.
+- **`tangent_zoom` against C9's own exact picture** (without its letters, which the trial has not): today 10.4 / 79, by pixel .37 / 8.9. The trial's exact picture is as far from C9's, .36 / 8.5, where the thick curve goes 1.1 px between two of the 64 instants that both are made of. Against the trial's own, of 1,024 instants: .09 / 2.8.
 - **The time that is left** goes less into looks than into finding the times: every pixel of a tile tests the tile's pieces. Fewer looks (one instead of two where nothing passes) made the processor's Vulkan a quarter faster and the card not at all. That is where the engine's kernel has room: the pieces are known by row already.
 
 ## In front of 3D
@@ -95,9 +96,11 @@ TANGENT
 
 - **The composite's own loop, with the cover worked out instead of read.** The tiles' ordered lists, groups, masks, ends, paints and blends stay as they are (`coverage2d_fold`, `coverage2d_levels`). Where `Walk::next` returns a draw's cover from a record, a variant returns it for an instant, from the pieces of the tile. Paints get the instant's place. There are two such kernels, as today: pixels that one edge crosses take its exact area; where two or more meet, the 64 places and their fragments.
 - **All looks of a tile are shared out over its 256 lanes,** so one busy pixel doesn't hold up the others. This halved the time of the zoom.
-- **Bins** take a piece by all that it sweeps in its part. What is culled or hides something else is told by the sweep too: a thin fast bar must reach tiles that none of the 8 moments shows it in, and a drawing hides what is below only where it covers all the while.
+- **A part is to the front passes what a step is today.** `P0` to `P5` and `foldTiles` run once a part, over the drawings that move and all that lies in their tiles. A draw names three poses, each a path and a map; a camera's move has one path and three maps, so nothing more is outlined on the host. A curve takes the most chords that any of its poses asks for, and a segment has twelve words for four: its middle, way and bend.
+- **Bins** take a piece by all that it sweeps in its part, and so do the host's bounds (`bin.cpp`, `seen.h`). What is culled or hides something else is told by the sweep too: a thin fast bar must reach tiles that none of the 8 moments shows it in, and a drawing hides what is below only where it covers all the while. The winding at a tile's corner is that of the part's middle, and a pixel adds what passes it since.
 - **A tile with more pieces or drawings than the group's memory holds** (64 and 16 in the trial) reads them from the buffer. It is slower and never refused.
 - **The node** `engine.overlay2d.moving` is named by all steps' hashes in their order, and by the view's where it lies over 3D. Today equal steps share one node by their hash; a mean over time can't.
+- **What I ask `render-research` to judge:** whether the variant belongs in the levels' kernel as a third way for `Walk` to get a cover, or in a kernel beside it that shares the blends; how the twelve words and the sweeps sit with the tiles by pairs of layers; and whether a tile's looks should be drawn in the group that finds them, as in the trial, or be written out as tiles of 256 looks that the kernels of today take as pixels.
 - **No new shared record.** The result is a finished tile, so `motion.overlay.v2`, its readers and the pairs of layers (`c12/n5-layer-pairs`) stay as they are.
 
 ## The second step: along the way
