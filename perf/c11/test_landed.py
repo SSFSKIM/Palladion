@@ -14,9 +14,9 @@ def test_a_landings_films_are_there_and_go_by_the_commit_before():
 
 
 def test_a_film_that_takes_longer_or_is_not_made_is_named_and_an_explained_one_passes():
-    before = dict(a=SECONDS(6.7, 6.7), b=SECONDS(10., 10.), c=SECONDS(4., 4.), d=dict(failed="no"), e=SECONDS(3., 3.))
-    now = dict(a=SECONDS(39.2, 39.2, card=24), b=SECONDS(11.9, 11.9), c=dict(failed="refused: 12 GB"), d=SECONDS(5., 5.), e=SECONDS(9., 9.))
+    before = dict(a=SECONDS(6.7, 6.7), b=SECONDS(10., 10.), c=SECONDS(4., 4.), d=dict(failed="no"), e=SECONDS(3., 3.), f=dict(failed="no pld-ir"))
+    now = dict(a=SECONDS(39.2, 39.2, card=24), b=SECONDS(11.9, 11.9), c=dict(failed="refused: 12 GB"), d=SECONDS(5., 5.), e=SECONDS(9., 9.), f=dict(failed="no pld-ir"))
     wrong = landed.slower(before, now, dict(e="hair has two more lobes"))
-    assert set(wrong) == {"a", "c"} and "5.9 times" in wrong["a"] and "refused: 12 GB" in wrong["c"]
+    assert set(wrong) == {"a", "c", "f"} and "by neither" in wrong["f"] and "5.9 times" in wrong["a"] and "refused: 12 GB" in wrong["c"]
     text = landed.table(dict(before=before, now=now, explained=dict(e="hair has two more lobes"), slower=wrong))
     assert "| a | 6.7 | 39.2 | 90%, 24% | 1.5, 1.5 | 5.9 times as long" in text and "| c | 4.0 | not made |" in text and "| e | 3.0 | 9.0 | 90%, 90% | 1.5, 1.5 | hair has two more lobes |" in text

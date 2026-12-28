@@ -1,6 +1,6 @@
 # The wide set, second round: twelve films on the way to the fifty-second
 
-**The second round's films aren't measurably better than the first's, and they take ten times as long.** Beside eight seconds of the best free films three judges would rather have made ours in 6 of 11 fields; over the ten fields that both rounds have it is five where it was six. Laid directly beside the first round's film of the same field, the second round's is preferred in six of ten fields. Neither tells the two rounds apart. Half of the first videos take longer than 158 s for eight seconds of film; in the first round it was 12 s. One film can't be made at all with the limits as they come. What did get better is movement: nine of eleven would go out as they move, where it was six of twelve.
+**The second round's films aren't measurably better than the first's, and they take thirteen times as long: two and a half times because the engine had become slower, five times because of what their authors ask for.** Beside eight seconds of the best free films three judges would rather have made ours in 6 of 11 fields; over the ten fields that both rounds have it is five where it was six. Laid directly beside the first round's film of the same field, the second round's is preferred in six of ten fields. Neither tells the two rounds apart. Half of the first videos take longer than 158 s for eight seconds of film; in the first round it was 12 s, and the first round's own scripts take 29 s by the engine that the second was made with. One film can't be made at all with the limits as they come. What did get better is movement: nine of eleven would go out as they move, where it was six of twelve.
 
 [The rules](wide.md) are older than the round. Its authors saw their pictures drawn on a graphics card, as every user does; the first round's worked with a processor's.
 
@@ -55,28 +55,28 @@ A judge who saw neighbouring frames only, as in [the first round](wide-1.md#whet
 
 ## How long they take
 
-| The film that it is drawn from | **First video, s** | In the first round, of this field | How people, animals and natural things were made |
+| The film that it is drawn from | **First video, s** | The first round's film of this field, then and by the fifty-second, s | How people, animals and natural things were made |
 |---|---:|---:|---|
-| Big Buck Bunny ([drawn and strange](wide/2/drawn_and_strange/report.md)) | **refused** | 36 | by hand: beast, bird, meadow |
-| ALL THE CATS, EXPLAINED ([animals and people](wide/2/animals_and_people/report.md)) | **614** | 8 | by hand: lids, 126,000 hairs, iris |
-| This Virus Shouldn't Exist (But it Does) ([life and the body](wide/2/life_and_the_body/report.md)) | **575** | 12 | by hand: every virus |
+| Big Buck Bunny ([drawn and strange](wide/2/drawn_and_strange/report.md)) | **refused** | 36, 110 | by hand: beast, bird, meadow |
+| ALL THE CATS, EXPLAINED ([animals and people](wide/2/animals_and_people/report.md)) | **614** | 8, 7 | by hand: lids, 126,000 hairs, iris |
+| This Virus Shouldn't Exist (But it Does) ([life and the body](wide/2/life_and_the_body/report.md)) | **575** | 12, 46 | by hand: every virus |
 | Displacement Reactions ([chemistry](wide/2/chemistry/report.md)) | **217** | – | by hand: tree and crystals |
-| The American Revolution ([history](wide/2/history/report.md)) | **197** | 4 | by hand: every man, boat and tree |
-| Could Solar Storms Destroy Civilization? Solar Flares & Coronal Mass Ejections ([astronomy](wide/2/astronomy/report.md)) | **184** | 10 | none in it |
-| What's inside the Statue of Liberty? ([buildings and cities](wide/2/buildings_and_cities/report.md)) | **132** | 7 | by hand: the statue |
-| Unfolding The Dragon ([mathematics in space](wide/2/mathematics_in_space/report.md)) | **105** | 11 | none in it |
-| Brahms, Romanze (opus 118 no. 5) ([music](wide/2/music/report.md)) | **83** | 11 | by hand: both people, as flat cut-outs with a shadow |
-| Nasal Turbinate Reduction ([medicine](wide/2/medicine/report.md)) | **75** | 86 | by hand: flesh, vessels, slime |
-| Reliving the history of writing ([language and letters](wide/2/language_and_letters/report.md)) | **32** | 14 | none in it |
-| Why Some Fruits Won’t Ripen On Your Counter ([food](wide/2/food/report.md)) | **22** | 14 | by hand: all the fruit |
+| The American Revolution ([history](wide/2/history/report.md)) | **197** | 4, 3 | by hand: every man, boat and tree |
+| Could Solar Storms Destroy Civilization? Solar Flares & Coronal Mass Ejections ([astronomy](wide/2/astronomy/report.md)) | **184** | 10, 10 | none in it |
+| What's inside the Statue of Liberty? ([buildings and cities](wide/2/buildings_and_cities/report.md)) | **132** | 7, 40 | by hand: the statue |
+| Unfolding The Dragon ([mathematics in space](wide/2/mathematics_in_space/report.md)) | **105** | 11, 18 | none in it |
+| Brahms, Romanze (opus 118 no. 5) ([music](wide/2/music/report.md)) | **83** | 11, 39 | by hand: both people, as flat cut-outs with a shadow |
+| Nasal Turbinate Reduction ([medicine](wide/2/medicine/report.md)) | **75** | 86, 32 | by hand: flesh, vessels, slime |
+| Reliving the history of writing ([language and letters](wide/2/language_and_letters/report.md)) | **32** | 14, 24 | none in it |
+| Why Some Fruits Won’t Ripen On Your Counter ([food](wide/2/food/report.md)) | **22** | 14, 26 | by hand: all the fruit |
 
 Seconds until the first video of eight seconds at 1080p, 60 pictures a second, with motion blur, by a running daemon that has made others and never this one, on an NVIDIA L4 ([record](wide/2/reading.json)).
 
-- **The authors use what is dear.** Lit hairs and fibres by the hundred thousand, soft shadows, light in misty air, shaders of their own on nearly everything. In the first round they took such things out again when a processor's still ran into its limit.
+- **A part of the wait is the engine's own fault.** The first round's scripts, unchanged, take 29 s for their first video by the fifty-second (the median of twelve) and took 11 s by the fifty-first ([record](wide/1/reading-52.json)); buildings 40 s where it was 7. This was found only by reading them again. Frames waited for one another while the card stood idle, which the fifty-fourth mends, and every lit scene has light from mirrors and the sky's openness since, asked for or not, which is the fifty-fifth's work. Every landing now makes [whole films](landed.md) by the one before and by itself.
+- **The larger part is what the authors ask for:** 158 s against 29 by the same engine. Lit hairs and fibres by the hundred thousand, soft shadows, light in misty air, shaders of their own on nearly everything. In the first round they took such things out again when a processor's still ran into its limit.
 - **Nobody of them knew what their film costs.** They saw single pictures, each after some minutes in a line of others. No report names the time of the whole film, and the guide of that day has no way to ask for it before the film is made.
 - **The refused film** asks for 11.7 GB of frame memory beside what the scene holds, and the daemon allows a frame 12.1 GB on a card of 24: "the loop judged the instance final". An author would stand there with a finished script and no film. With 17 GB allowed it is no longer refused, and not done after thirty minutes with the card 92% busy: more than 3.7 s for each picture. So nobody has seen this film, and it is left at that. Three others met "an admission of 3.3 to 4.6 GB … cannot fit" while they worked.
-- **The card is only half busy** in buildings (50%) and music (57%), so something else holds these two up.
-- What the first round's own scripts take on the fifty-second tells how much of this is the engine's and how much the authors'. That reading follows on the fifty-second's page.
+- **The card is only half busy** in buildings (50%) and music (57%). That is the waiting of the fifty-second: the first round's buildings keep the card 22% busy by it, and 98% by the fifty-fourth.
 
 ## What the authors wanted and hadn't
 

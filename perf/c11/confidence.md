@@ -26,6 +26,8 @@ range at all.
 | shots known here for three landings | shots that nobody here has seen | [Flat lessons yes](unseen-2.md), 12 s and 13. 3D no: with lamps the same topics take two to five times as long as with baked light |
 | 1080p | 4K | No fixed ratio: 1.0 to 3.9 times among the thirteen |
 | a shot | a film of eleven | [From nothing yes, after an edit no](film.md) |
+| a landing's figures | the next landing's | Not by themselves: twelve films by new authors took 11 s on the fifty-first and [29 on the fifty-second](wide-2.md#how-long-they-take), in the middle, one of them six times as long. So [whole films](landed.md) are made by both before one lands |
+| the time of each pass on the card | the film's | Only while the card is busy. On the fifty-second it stood idle for up to three quarters of a film, and every pass's own time looked right |
 | the daemon's own clock | what the user waits | No: [15 to 94% too fast](#how-much-faster-does-an-inner-clock-look) |
 | the GPU's time for a frame | which way is quicker | [Wrong in six of nine choices](trials.md#how-much-can-a-repeatable-measurement-mislead) |
 | a small picture | the best way to draw it at 4K | [Wrong at 15 of 53 places from 180 lines, at 5 from 1080](grid-transfer.md) |

@@ -4,8 +4,7 @@
 
 BEFORE and NOW are checkouts with their programs in build/release. Each draws the same films as finished 1080p videos by a palladiond
 of its own, from its own copy of the script (a landing that renames a word writes the scripts anew) or, where it has none, from this one's, and OUT/landed.json has what each took. It ends with 1 where a film takes more than MOST times as long as
-before and nobody says why. Needs the card and the processors for itself (tools/measure --quiet-gpu); a few minutes with pipelines that were
-compiled before (OUT/../pipelines keeps them), a quarter of an hour without."""
+before and nobody says why. Needs the card and the processors for itself (tools/measure --quiet-gpu); ten to fifteen minutes."""
 import argparse
 from contextlib import contextmanager
 from hashlib import sha256
@@ -110,7 +109,7 @@ class Tree:
         return {k: round(said[k], 3) for k in METER if k in said}
 
 
-def read(root, films, pipelines, videos=3):
+def read(root, films, pipelines, videos=2):
     """What each film takes by one tree: `first` by a daemon that has made another film, with whatever it has still to compile, and `later`."""
     rows = {}
     with tempfile.TemporaryDirectory(prefix="c11-landed-", dir="/tmp", ignore_cleanup_errors=True) as at, Tree(root, Path(at), pipelines) as tree:
@@ -131,13 +130,15 @@ def later(row):
 
 
 def slower(before, now, explained=()):
-    """{film: what is wrong with it}: it takes more than MOST times as long as before, or isn't made any more, and `explained` has no word on it."""
+    """{film: what is wrong with it}: it takes more than MOST times as long as before, or isn't made any more, or neither makes it, and `explained` has no word on it."""
     wrong = {}
     for film, row in now.items():
         was = before[film]
-        if film in explained or "failed" in was:
+        if film in explained or "failed" in was and "failed" not in row:
             continue
-        if "failed" in row:
+        if "failed" in was:
+            wrong[film] = f"made by neither, so nothing was compared: {row['failed'][-300:]}"
+        elif "failed" in row:
             wrong[film] = f"isn't made: {row['failed'][-300:]}"
         elif later(row) > MOST*later(was):
             wrong[film] = f"{later(row)/later(was):.1f} times as long: {later(was):.1f} s before, {later(row):.1f} s now"
