@@ -77,6 +77,7 @@ def test_it_stands_as_in_the_file_z_up_and_as_large_as_said(robot):
     assert np.allclose([r["head"].get_critical_point(d) @ d for d in map(np.array, (P.OUT, P.LEFT, P.DOWN))], [2.5, -.5, 1.5])
     assert np.allclose(r["left arm"].get_center(), (3, -3, 2))  # one towards +z in the file, so at the front
     big = robot(height=5)
+    assert big.height == pytest.approx(5) and robot(depth=3).depth == pytest.approx(3)
     assert np.allclose(big.get_critical_point(P.OUT)[2] - big.get_critical_point(P.IN)[2], big.get_critical_point(P.OUT)[2]) \
         and np.allclose(big.get_critical_point(P.OUT)[2], 5)
     assert np.allclose(big["head"].get_center(), np.array(r["head"].get_center()) * 5 / r.get_critical_point(P.OUT)[2])

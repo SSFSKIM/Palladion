@@ -23,6 +23,7 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/on_processor.h"
+#include "palladion/render/exprnodes/kind.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/finish.h"
@@ -42,6 +43,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
+#include "shape_build.h"
 #include "table_build.h"
 
 namespace palladion::render::source::test {
@@ -842,7 +844,8 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   // Its own: those that evaluate it, and those that find a view's hits on it and move them, once for every kind of a view's surfaces.
   EXPECT_EQ(other->group("engine.surfaces"), exprnodes::kKernelGroup);
   EXPECT_EQ(more->of("engine.surfaces", "surfaces.ids.kernel")->size(), shared->of("engine.surfaces", "surfaces.ids.kernel")->size() + 1);
-  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + 2);
+  // The node of surfaces cut by the picture has the formula's kernel in common with the other.
+  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->of(exprnodes::kPatchesKind, exprnodes::kKernelImplementation)->size() - 1 + 2);
 }
 
 // A formula that a card has no registers for is evaluated by a kernel of its own, as every one is, but no hit on it is moved:
@@ -1318,6 +1321,21 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
       if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
     }
+  // So is a mesh whose shape holds still and whose bend changes (Surface.bend).
+  for (const std::uint32_t side : {64u, 400u}) {
+    eval::test::Sheet p(1, {.points = side * side});
+    p.base(p.mesh, schema::PropertyId::SampleTime, eval::test::constant({0}));
+    auto& bend = p.surface().bend = std::make_unique<schema::ExprRefT>();
+    bend->outputs = {p.b.param(0).id, p.b.param(1).id, (p.b.param(2) + p.b.param(0) * p.b.time()).id};
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_EQ(scene::shape_steps(*d->scene3->draw(0).shape), side == 64 ? 8u : 2u) << side;
+  }
 }
 
 // Things that are copied leave a dense surface beside them at its two moments, whether their rows stand still or move.

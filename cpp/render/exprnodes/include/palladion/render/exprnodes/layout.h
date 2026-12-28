@@ -6,6 +6,11 @@
 // bits. A group's product holds its surfaces' streams one after another (groups.h): each is laid out as this header
 // says, from the surface's own offset on.
 //
+// A surface cut by the picture (scene::Patches) has patches of 17 x 17 samples and 16 x 16 cells in place of the grid. Its samples
+// are the patches' one after another, a patch's in rows along u, and then `kPatchSide` more for each edge of a patch that lies at the end of a
+// range that closes on itself: the same places by the other end's u or v, whose positions the edge's samples are given, bit for
+// bit. Behind a step's draw stream come the shares of the range where its samples stand, u and v from 0 to 1. No seam words.
+//
 // A surface that is folded (scene::Kernel::folds; abi.h, "A fold") has regions A and F again for each side that a corner can
 // lie on, after its own ones, each over all steps. So a corner of a side is numbered from the same step's draw stream as every
 // other, side k's corner i as k side_corners() + i, which is the same number at every step, and what reads the streams through
@@ -29,6 +34,7 @@ struct StreamsLayout {
   std::uint32_t cells = 0;       // grid cells per step, two triangles each: (u - 1)(v - 1)
   std::uint32_t seam_words = 0;  // seam words per step (abi.h S): ceil((u + v) / 64) where there are cells, else 0
   bool derivatives = false;      // region B present (a harness fixture only; never in production)
+  std::uint32_t patches = 0;     // of a surface cut by the picture, how many; 0: a grid
   std::uint32_t folds = 0;       // the ways that it is folded across: 1 along u, 2 along v
 
   /// How many sides a corner has beside a fold, each with a normal of its own: before it and after it, along each such way.
@@ -41,7 +47,10 @@ struct StreamsLayout {
   static constexpr std::uint64_t kWord = 4;
 
   /// Bytes from the surface's start: step s's draw stream (P.xyz, N.xyz per sample, abi::kDrawStride bytes each).
-  std::uint64_t draw_offset(std::uint32_t s) const { return kWord * (std::uint64_t(s) * count * expr::abi::kStreamFloats); }
+  std::uint64_t draw_offset(std::uint32_t s) const { return kWord * (std::uint64_t(s) * count * drawn()); }
+  /// Of a surface cut by the picture: the shares of step s's samples; and how many words they lie behind its draw stream's first.
+  std::uint64_t shares_offset(std::uint32_t s) const { return draw_offset(s) + kWord * shares_words(); }
+  std::uint32_t shares_words() const { return patches ? count * expr::abi::kStreamFloats : 0; }
   /// Every step's draw stream, those of the sides among them.
   std::uint64_t draw_bytes() const { return draw_offset((1 + sides()) * steps); }
   /// Step s's derivative stream (dP/du, dP/dv per sample); only where `derivatives`.
@@ -70,6 +79,9 @@ struct StreamsLayout {
   std::uint64_t seam_bytes() const { return seam_offset(steps) - seam_offset(0); }
 
   bool operator==(const StreamsLayout&) const = default;
+
+ private:
+  std::uint64_t drawn() const { return expr::abi::kStreamFloats + (patches ? 2 : 0); }  // words a sample and step before the flags
 };
 
 /// The layout of a surface's grid of u x v samples (u, v >= 2) over `steps` steps. An empty grid (u v = 0) has no
@@ -83,6 +95,14 @@ constexpr StreamsLayout streams_layout(std::uint32_t u, std::uint32_t v, std::ui
   l.seam_words = l.cells != 0 ? (u + v + expr::abi::kGroupSize - 1) / expr::abi::kGroupSize : 0;
   l.derivatives = derivatives;
   l.folds = l.cells != 0 ? folds : 0;
+  return l;
+}
+
+inline constexpr std::uint32_t kPatchSide = 17, kPatchPoints = kPatchSide * kPatchSide, kPatchCells = (kPatchSide - 1) * (kPatchSide - 1);
+/// That of a surface cut into so many patches, `edges` of whose sides lie where its range closes.
+constexpr StreamsLayout patches_layout(std::uint32_t patches, std::uint32_t edges, std::uint32_t steps) {
+  StreamsLayout l;
+  l.steps = steps, l.count = patches * kPatchPoints + edges * kPatchSide, l.cells = patches * kPatchCells, l.patches = patches;
   return l;
 }
 

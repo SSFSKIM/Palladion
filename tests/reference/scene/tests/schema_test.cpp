@@ -43,7 +43,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Group", {"space"}},  // of a place beside the scene, which its group hides
       {kSurface, {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
                    "body", "body_with", "inside", "at_rest",  // of what a Cutter leaves
-                   "closed", "closed_box", "clear"}},
+                   "closed", "closed_box", "clear",
+                   "bend"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
                    "scale", "of"}},
       {"ColorScale", {"stops", "interpolation", "spacing"}},
@@ -58,7 +59,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                "rest"}},  // of a bake that brings a figure from its rest alone; in a picture that input is as `values` says
       {"SkinData", {"rest", "stages", "boxes", "margin"}},
       {"SkinStage", {"keys", "joints", "lattice", "smooth", "thickness", "shares", "divide"}},
-      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
+      {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples",
+                             "u_patches", "v_patches", "wide_cells"}},  // how an engine cuts what is here cut as finely as its picture needs
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
@@ -100,7 +102,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
         "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish", "ColorScale", "Lines", "Wind", "Pin", "Bake", "Vent",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
-        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode",  // refused
+        "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "SurfaceMark",  // refused
         "Rig"}},
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "InsideShare", "LightColor", "Strength",

@@ -589,6 +589,42 @@ class CutterShape(object):
     Cylinder = 3
 
 
+# Something painted onto surfaces, which has no thickness: asked at a place in space, it says how much of it is there, its
+# cover, and of what it is made (docs/doperpowers/specs/2026-12-25-marks.md). It draws nothing itself. Its node places it; its
+# properties are a Surface's (MARK_INVALID names those that it has) and its colour is BaseColor times its Color map; its
+# cover is Opacity times that map's alpha, and what its source leaves of it.
+#
+# Which point of a surface is asked: where it lay when the mark was laid, `laid_at` or what `laid` says of it, so that the mark goes
+# along with whatever it lies on; or, where it doesn't `stick`, where it lies now. What holds both, the node next above the mark and
+# the surface, counts as of now in both cases, and so does the mark's own transform below that. What moves the mark and the surface
+# alike, each by tracks of its own, is among `taken`, in their order: the mark lies still on it meanwhile, and from the end on the
+# surface counts as having lain where that motion took it.
+#
+# A mark covers what it lies on, in the order: those that don't stick and multiply last, then by ZIndex, then by the scene's order.
+# Paint is whole: what it doesn't state is that of plain paint, Metalness 0, Roughness 0.5, no Coat, no Emission. One that is
+# `sheer` changes only what it states and lets the rest show. Where its node's blend is Multiply, its colour multiplies the one below; of one that also
+# doesn't stick, the light that leaves the surface, its highlights too. On display-referred content it is a colour alone.
+class MarkLay(object):
+    Flat = 0
+    Round = 1
+    FromPoint = 2
+
+
+class MarkSource(object):
+    NONE = 0
+    Thrown = 1
+    Along = 2
+    Everywhere = 3
+
+
+# Of a sheet, a Surface that bounds no body and isn't closed: the side that faces the mark, the other, where the picture is mirrored as
+# ink that has come through, or both. Of a body the outward side counts always, seen from either.
+class MarkSides(object):
+    Front = 0
+    Back = 1
+    Both = 2
+
+
 class Projection(object):
     Perspective = 0
     Orthographic = 1
@@ -723,6 +759,7 @@ class NodeKind(object):
     Pin = 48
     Bake = 49
     Vent = 50
+    SurfaceMark = 51
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -7405,8 +7442,33 @@ class ParametricSurface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # Of a surface that asks for triangles by the picture, how many of the coarsest patches it has along u and along v: powers
+    # of two, at most 64, about as the sides of the surface are long, so that a patch is about square; else noughts. Each frame
+    # then has as many triangles as its picture shows of the surface, and the samples are an even grid's, for who can't cut it so.
+    # ParametricSurface
+    def UPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ParametricSurface
+    def VPatches(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Of such a surface: its smallest triangles are twice as wide as a best picture's, for a faster frame.
+    # ParametricSurface
+    def WideCells(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ParametricSurfaceStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(12)
 
 def ParametricSurfaceAddX(builder, x):
     builder.PrependUint32Slot(0, x, 0)
@@ -7434,6 +7496,15 @@ def ParametricSurfaceAddUSamples(builder, uSamples):
 
 def ParametricSurfaceAddVSamples(builder, vSamples):
     builder.PrependUint32Slot(8, vSamples, 0)
+
+def ParametricSurfaceAddUPatches(builder, uPatches):
+    builder.PrependUint32Slot(9, uPatches, 0)
+
+def ParametricSurfaceAddVPatches(builder, vPatches):
+    builder.PrependUint32Slot(10, vPatches, 0)
+
+def ParametricSurfaceAddWideCells(builder, wideCells):
+    builder.PrependBoolSlot(11, wideCells, 0)
 
 def ParametricSurfaceEnd(builder):
     return builder.EndObject()
@@ -8522,8 +8593,8 @@ class Surface(object):
 
     # Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
     # double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
-    # own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
-    # set, nor for the copies of a surface below a Copies, which show their outsides alone.
+    # own space at some shutter step. From outside, an opaque one looks the same either way. Where double_sided is set it only
+    # tells a SurfaceMark that this is no sheet; and nothing of how many sides are drawn is changed for the copies of a surface below a Copies, which show their outsides alone.
     # Surface
     def Closed(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
@@ -8599,8 +8670,21 @@ class Surface(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
         return o == 0
 
+    # Where each of its points goes from where its source puts it: x, y and z of Param 0 to 2, both in the surface's own space, of
+    # time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
+    # the source's: a colour by X, Y or Z or by a formula, a material's `own`.
+    # Surface
+    def Bend(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SurfaceStart(builder):
-    builder.StartObject(18)
+    builder.StartObject(19)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -8664,6 +8748,9 @@ def SurfaceAddAtRest(builder, atRest):
 
 def SurfaceStartAtRestVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def SurfaceAddBend(builder, bend):
+    builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(bend), 0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -8778,6 +8865,659 @@ def CutterAddShape(builder, shape):
     builder.PrependUint8Slot(0, shape, 0)
 
 def CutterEnd(builder):
+    return builder.EndObject()
+
+
+
+# Its picture lies in x and y of the node's space, centred on its origin, y upwards, and what is painted faces +z. Round: about the y
+# axis at `radius`, its middle towards +z. FromPoint: seen from the origin along -z. A place counts where its z lies from
+# `near` to `far`, and by how its surface's outward normal there leans from +z, wholly up to the angle `full`, in radians, and not at all from
+# `none` on. That normal is the smooth one that its corners say, never one that an image leans.
+class Thrown(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Thrown()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsThrown(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ThrownBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Thrown
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Thrown
+    def Lay(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Thrown
+    def Size(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Thrown
+    def Radius(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Thrown
+    def Near(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return -1e300
+
+    # Thrown
+    def Far(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1e300
+
+    # Thrown
+    def Full(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0471975511965976
+
+    # Thrown
+    def None_(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.3962634015954636
+
+def ThrownStart(builder):
+    builder.StartObject(7)
+
+def ThrownAddLay(builder, lay):
+    builder.PrependUint8Slot(0, lay, 0)
+
+def ThrownAddSize(builder, size):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(size), 0)
+
+def ThrownAddRadius(builder, radius):
+    builder.PrependFloat64Slot(2, radius, 0.0)
+
+def ThrownAddNear(builder, near):
+    builder.PrependFloat64Slot(3, near, -1e300)
+
+def ThrownAddFar(builder, far):
+    builder.PrependFloat64Slot(4, far, 1e300)
+
+def ThrownAddFull(builder, full):
+    builder.PrependFloat64Slot(5, full, 1.0471975511965976)
+
+def ThrownAddNone_(builder, none):
+    builder.PrependFloat64Slot(6, none, 1.3962634015954636)
+
+def ThrownEnd(builder):
+    return builder.EndObject()
+
+
+
+# Along a curve in space: `curve` is a Path2D node with Embedding Curve3D, whose Trim the mark takes, `width` a number of the node's reads and
+# Param 0, the way along it from 0 to 1, and nothing farther than `reach` off it counts.
+class Along(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Along()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsAlong(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def AlongBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Along
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Along
+    def Curve(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Along
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Along
+    def Reach(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def AlongStart(builder):
+    builder.StartObject(3)
+
+def AlongAddCurve(builder, curve):
+    builder.PrependUint32Slot(0, curve, 4294967295)
+
+def AlongAddWidth(builder, width):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(width), 0)
+
+def AlongAddReach(builder, reach):
+    builder.PrependFloat64Slot(2, reach, 0.0)
+
+def AlongEnd(builder):
+    return builder.EndObject()
+
+
+
+# By the place itself, x, y and z of Param 0 to 2 in the node's space: how much of it is there, from 0 to 1.
+class Everywhere(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Everywhere()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsEverywhere(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def EverywhereBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Everywhere
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Everywhere
+    def Cover(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def EverywhereStart(builder):
+    builder.StartObject(1)
+
+def EverywhereAddCover(builder, cover):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(cover), 0)
+
+def EverywhereEnd(builder):
+    return builder.EndObject()
+
+
+
+# A Surface as it stood in the space of what holds it and the mark: `way`, twelve numbers, the columns of its map, the last its place.
+class LaidOn(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LaidOn()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLaidOn(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LaidOnBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LaidOn
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LaidOn
+    def On(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # LaidOn
+    def Way(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # LaidOn
+    def WayAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # LaidOn
+    def WayLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LaidOn
+    def WayIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+def LaidOnStart(builder):
+    builder.StartObject(2)
+
+def LaidOnAddOn(builder, on):
+    builder.PrependUint32Slot(0, on, 0)
+
+def LaidOnAddWay(builder, way):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(way), 0)
+
+def LaidOnStartWayVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def LaidOnEnd(builder):
+    return builder.EndObject()
+
+
+
+# The Surfaces `on`, and how what moves them moves: as the node `by` does, the mark itself or another SurfaceMark, below what holds it and
+# the surface; or by `way`, as LaidOn has it, where that is at one moment, `since` and `until` being the same.
+class TakenAlong(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = TakenAlong()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsTakenAlong(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def TakenAlongBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # TakenAlong
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # TakenAlong
+    def Since(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = TimeAnchor()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # TakenAlong
+    def Until(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = TimeAnchor()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # TakenAlong
+    def On(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # TakenAlong
+    def OnAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # TakenAlong
+    def OnLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # TakenAlong
+    def OnIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # TakenAlong
+    def By(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # TakenAlong
+    def Way(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # TakenAlong
+    def WayAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # TakenAlong
+    def WayLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # TakenAlong
+    def WayIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
+def TakenAlongStart(builder):
+    builder.StartObject(5)
+
+def TakenAlongAddSince(builder, since):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(since), 0)
+
+def TakenAlongAddUntil(builder, until):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(until), 0)
+
+def TakenAlongAddOn(builder, on):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(on), 0)
+
+def TakenAlongStartOnVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def TakenAlongAddBy(builder, by):
+    builder.PrependUint32Slot(3, by, 4294967295)
+
+def TakenAlongAddWay(builder, way):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(way), 0)
+
+def TakenAlongStartWayVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def TakenAlongEnd(builder):
+    return builder.EndObject()
+
+
+
+class SurfaceMark(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SurfaceMark()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSurfaceMark(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SurfaceMarkBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SurfaceMark
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SurfaceMark
+    def On(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Things()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SurfaceMark
+    def SourceType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # SurfaceMark
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # SurfaceMark
+    def LaidAt(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = TimeAnchor()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SurfaceMark
+    def Sticks(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
+    # SurfaceMark
+    def Sheer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # SurfaceMark
+    def Maps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = SurfaceMap()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SurfaceMark
+    def MapsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SurfaceMark
+    def MapsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
+    # SurfaceMark
+    def Shader(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # SurfaceMark
+    def Soft(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SurfaceMark
+    def Sides(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # SurfaceMark
+    def Laid(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = LaidOn()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SurfaceMark
+    def LaidLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SurfaceMark
+    def LaidIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
+    # SurfaceMark
+    def Taken(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = TakenAlong()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SurfaceMark
+    def TakenLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SurfaceMark
+    def TakenIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        return o == 0
+
+    # SurfaceMark
+    def GoesAlong(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def SurfaceMarkStart(builder):
+    builder.StartObject(13)
+
+def SurfaceMarkAddOn(builder, on):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(on), 0)
+
+def SurfaceMarkAddSourceType(builder, sourceType):
+    builder.PrependUint8Slot(1, sourceType, 0)
+
+def SurfaceMarkAddSource(builder, source):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
+
+def SurfaceMarkAddLaidAt(builder, laidAt):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(laidAt), 0)
+
+def SurfaceMarkAddSticks(builder, sticks):
+    builder.PrependBoolSlot(4, sticks, 1)
+
+def SurfaceMarkAddSheer(builder, sheer):
+    builder.PrependBoolSlot(5, sheer, 0)
+
+def SurfaceMarkAddMaps(builder, maps):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(maps), 0)
+
+def SurfaceMarkStartMapsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SurfaceMarkAddShader(builder, shader):
+    builder.PrependUint32Slot(7, shader, 4294967295)
+
+def SurfaceMarkAddSoft(builder, soft):
+    builder.PrependFloat64Slot(8, soft, 0.0)
+
+def SurfaceMarkAddSides(builder, sides):
+    builder.PrependUint8Slot(9, sides, 0)
+
+def SurfaceMarkAddLaid(builder, laid):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(laid), 0)
+
+def SurfaceMarkStartLaidVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SurfaceMarkAddTaken(builder, taken):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(taken), 0)
+
+def SurfaceMarkStartTakenVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SurfaceMarkAddGoesAlong(builder, goesAlong):
+    builder.PrependBoolSlot(12, goesAlong, 0)
+
+def SurfaceMarkEnd(builder):
     return builder.EndObject()
 
 
@@ -11021,8 +11761,17 @@ class Copies(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Its rows lie so close together that, seen from afar, an even part of them shows the same, each as much larger: a picture
+    # may draw no copy narrower than about a pixel and the fewer of them for it. Never of what stands apart, as stars do.
+    # Copies
+    def Thins(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def CopiesStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def CopiesAddTable(builder, table):
     builder.PrependUint32Slot(0, table, 0)
@@ -11041,6 +11790,9 @@ def CopiesAddShown(builder, shown):
 
 def CopiesAddWhich(builder, which):
     builder.PrependUint32Slot(5, which, 4294967295)
+
+def CopiesAddThins(builder, thins):
+    builder.PrependBoolSlot(6, thins, 0)
 
 def CopiesEnd(builder):
     return builder.EndObject()

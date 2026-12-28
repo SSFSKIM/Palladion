@@ -191,7 +191,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
       const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
       if (w.copied) {
-        if (scene::rows_move(w) || by_place) out.any = out.copies = true;
+        if (scene::rows_move(w) || scene::shape_changes(w) || by_place) out.any = out.copies = true;
         continue;
       }
       const bool by_shape = scene::shape_changes(w);

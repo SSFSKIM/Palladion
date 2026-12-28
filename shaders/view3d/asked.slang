@@ -74,7 +74,8 @@ void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, SeenBy by
     ImageHead* of = (ImageHead*)(words + a->heads) + look;
     if (of->bits == 0u) {
         readMesh(at, of, t.c, t.place, t.w, wx, wy, reads);
-        by.ownX = t.c.point(wx), by.ownY = t.c.point(wy);
+        if (of->place[0] != 0u) by.ownX = at.ownX, by.ownY = at.ownY;  // its corners have been moved, each by its own way
+        else by.ownX = t.c.point(wx), by.ownY = t.c.point(wy);
     } else {  // a cut face, told in its body's own space: by rows that lead there from where the two stand at the step of SHADED
         const Turned back = Turned(t.place, placeOf(SHADED, chunk));
         const float3 here = at.position;

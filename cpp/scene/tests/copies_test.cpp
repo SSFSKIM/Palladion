@@ -17,6 +17,7 @@
 #include "palladion/scene/compose.h"
 #include "palladion/scene/shaders.h"
 #include "program.h"
+#include "reeds_build.h"
 #include "table_build.h"
 
 namespace palladion::scene::test {
@@ -96,6 +97,47 @@ TEST(SceneCopies, AFrameHoldsThePrototypesOnceAndWhatDecidesTheRows) {
   EXPECT_EQ(a.copied->own[1], eval::kNone);
   EXPECT_FALSE(b.copied->looks);
   EXPECT_TRUE(d->scene3->runs[0].run->copied);
+}
+
+// Copies that bend by their rows: which form each has, and what the bend reads of the rows at each step.
+TEST(SceneCopies, WhatBendsByItsRowSaysItsFormsAndTheRowsNumbers) {
+  std::vector<ir::Hash> keys;
+  for (const int k : {0, 1, 2, 3}) {
+    eval::test::Reeds s;
+    if (k == 1) s.of(s.table).columns[1]->data = std::make_unique<S::ResourceRef>(s.ref(eval::test::numbers({.5f, 2, .5f, 4, 2})));
+    if (k == 2) s.of(s.table).columns[1]->data = std::make_unique<S::ResourceRef>(s.ref(eval::test::numbers({.5f, 2, 2, 3, .5f})));
+    if (k == 3) s.formula(s.table, "sway", {s.b.time() + s.b.param(0)}), s.bend(s.b.column(s.reads(s.table, 1)) * s.b.column(s.reads(s.table, 2)));
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    EXPECT_EQ(o->row_asks().size(), 2u);
+    Worker w(o);
+    const auto d = described(w, 7, 4);
+    ASSERT_TRUE(d);
+    EXPECT_FALSE(validate_description(*d, 4).has_errors()) << messages(validate_description(*d, 4));
+    ASSERT_EQ(d->scene3->draw_count, 1u);
+    const Draw3& draw = d->scene3->draw(0);
+    ASSERT_EQ(draw.kind, Draw3::Kind::Shape);
+    ASSERT_TRUE(draw.copied && draw.shape->forms && draw.shape->told);
+    EXPECT_EQ(forms_of(*draw.shape), k == 3 ? 5u : 3u);
+    EXPECT_EQ(draw.shape->told->steps, k == 3 ? 4u : 1u);
+    EXPECT_EQ(shape_steps(*draw.shape), k == 3 ? 4u : 1u);
+    EXPECT_EQ(shape_changes(draw), k == 3);
+    EXPECT_EQ(draw.shape->told->ask, draw.shape->forms->values);
+    // The frames after it, which take from this one what stands still.
+    for (const std::int64_t frame : {8, 9}) {
+      const auto next = described(w, frame, 4);
+      ASSERT_TRUE(next);
+      const auto &now = *next->scene3->draw(0).shape->told, &then = *draw.shape->told;
+      EXPECT_EQ(now.hash == then.hash, k != 3) << frame;
+      EXPECT_EQ(next->digest == d->digest, k != 3) << frame;
+    }
+    EXPECT_EQ(draw.shape->bend.leaf_count, 0u);  // the time is in the rows' numbers, not in the bend
+    keys.push_back(d->digest);
+  }
+  for (std::size_t a = 0; a < keys.size(); ++a)
+    for (std::size_t b = 0; b < a; ++b) EXPECT_NE(keys[a], keys[b]) << a << " " << b;
 }
 
 // What a run of loose things gives: a node that is no copy goes by one row of the table, while nothing else about it changes.

@@ -12,8 +12,8 @@ struct Ends {
 };
 #ifdef SHAPE_COPIES
 struct Place { float turn[9], high[3], low[3]; uint word; };  // places.slang's
-struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
-struct Mesh { uint* vertices; uint* indices; };
+struct Chunk { uint draw, place, looks, places, mesh, indices, triangles, points; };  // shade.slang's
+struct Mesh { uint* now; uint* from; uint* to; uint* indices; };  // its points at the three steps, which are one for what keeps its shape
 static const uint kFlagDoubleSided = 512u;
 struct ShapePush {
     Ends* ends;
@@ -71,6 +71,7 @@ float4 ended(float3 p, float4 rows[4]) {
     const float4 q = float4(p, 1.0);
     return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
 }
+bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 #ifdef SHAPE_COPIES
 // Where a place puts a point, from the origin; false where the copy is not there at that step.
 bool placed(Place* places, uint place, float3 p, inout float3 to) {
@@ -83,6 +84,7 @@ bool placed(Place* places, uint place, float3 p, inout float3 to) {
     to = x * p.x + y * p.y + z * p.z + middle;
     return true;
 }
+float3 pointIn(uint* points, uint i) { return float3(asfloat(points[i]), asfloat(points[i + 1u]), asfloat(points[i + 2u])); }
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
@@ -91,14 +93,17 @@ Corner vsShape(uint v : SV_VertexID) {
     const Chunk chunk = g.chunks[triangle >> g.bits];
     if (k >= chunk.triangles) return o;
     const Mesh mesh = g.meshes[chunk.mesh];
-    float* at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u]);
-    const float3 p = float3(at[0], at[1], at[2]);
+    const uint i = chunk.points + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u];
+    const float3 p = pointIn(mesh.now, i);
     float3 now;
     if (!placed(g.now, chunk.place, p, now)) return o;
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    const bool first = placed(g.from, chunk.place, p, from), last = placed(g.to, chunk.place, p, to);
+    // Without its place at an end a corner goes as the copy does.
+    const float3 a = pointIn(mesh.from, i), b = pointIn(mesh.to, i);
+    const bool both = g.ahead == 0.0 || (has(a) && has(b));
+    const bool first = placed(g.from, chunk.place, both && has(a) ? a : p, from), last = placed(g.to, chunk.place, both && has(b) ? b : p, to);
     if (g.ahead != 0.0) {
         const float3 way = first && last ? g.ahead * (to - from) : float3(0.0);
         from = now - way, to = now + way;
@@ -114,7 +119,6 @@ float codeOf(Corner i) { return drawCode(i.faces >> 2, false); }
 uint thingIn(Corner i, float code) { return i.thing; }
 #else
 float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
-bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 // A corner that the surface doesn't have at that end stays where the view has it.
 float4 there(float* points, uint i, float3 now, float side, float4 rows[4]) {
     float3 p = at(points, i);

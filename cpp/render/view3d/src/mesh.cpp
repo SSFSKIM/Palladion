@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -63,18 +64,46 @@ struct Metadata {
   std::uint32_t index_count, vertex_count;
   regions::Box bounds;
   PackedMesh::Skin skin;
+  std::array<shapes::Rung, shapes::kRungs> rungs;
 };
-static_assert(sizeof(Metadata) == 64);
+static_assert(sizeof(Metadata) == 64 + 12 * shapes::kRungs + 4);
 constexpr std::size_t stride = 6 * sizeof(float);
 
-Metadata measure(const schema::MeshData& mesh) {
+shapes::Coarser coarser(const schema::MeshData& mesh) {
+  const auto all = [](const auto* v) { return v ? std::span(v->data(), v->size()) : decltype(std::span(v->data(), v->size())){}; };
+  const std::size_t vertices = mesh.positions()->size() / 3;
+  return shapes::coarser_of({all(mesh.positions()), all(mesh.normals()), all(mesh.uvs()), all(mesh.uvs2()), all(mesh.values()), all(mesh.colors()),
+                             mesh.colors() && vertices ? uint32_t(mesh.colors()->size() / vertices) : 0u, all(mesh.indices()), all(mesh.tangents())});
+}
+
+// What a mesh is measured for is written soon after, by a loader of another frame's perhaps.
+std::shared_ptr<const shapes::Coarser> coarser_of(const ir::Hash& id, const schema::MeshData& mesh) {
+  static std::mutex m;
+  static std::vector<std::pair<ir::Hash, std::shared_ptr<const shapes::Coarser>>> last;
+  {
+    std::lock_guard l(m);
+    if (const auto at = std::ranges::find(last, id, [](const auto& e) { return e.first; }); at != last.end()) return at->second;
+  }
+  auto made = std::make_shared<const shapes::Coarser>(coarser(mesh));
+  std::lock_guard l(m);
+  if (last.size() == 16) last.erase(last.begin());
+  last.emplace_back(id, made);
+  return made;
+}
+
+Metadata measure(const schema::MeshData& mesh, const shapes::Coarser* rungs = nullptr) {
   const auto& positions = *mesh.positions();
   const auto& indices = *mesh.indices();
   const bool smooth = mesh.normals() && mesh.normals()->size();
   const uint32_t count = smooth ? positions.size() / 3 : indices.size();
-  Metadata out{count * stride, indices.size(), count, {}, {}};
+  Metadata out{};
+  out.index_offset = count * stride, out.index_count = indices.size(), out.vertex_count = count;
+  if (rungs) {
+    out.rungs = rungs->rungs;
+    for (shapes::Rung& r : out.rungs) r.first += out.index_count;
+  }
   // After the indices, for each vertex, what an image on the mesh lies by; what the resource has not takes no room.
-  std::uint64_t words = (out.index_offset + indices.size() * sizeof(uint32_t)) / 4;
+  std::uint64_t words = (out.index_offset + (indices.size() + (rungs ? rungs->indices.size() : 0)) * sizeof(uint32_t)) / 4;
   const auto section = [&](const auto* values, uint32_t each) {
     if (!values || !values->size()) return 0u;
     const auto at = uint32_t(words);
@@ -101,7 +130,7 @@ Metadata measure(const schema::MeshData& mesh) {
   return out;
 }
 
-void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::byte> dst) {
+void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::byte> dst, const shapes::Coarser* rungs = nullptr) {
   const auto& positions = *mesh.positions();
   const auto& indices = *mesh.indices();
   const bool smooth = mesh.normals() && mesh.normals()->size();
@@ -129,6 +158,7 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
       std::memcpy(index_dst + i * sizeof(uint32_t), tri, sizeof(tri));
     }
   }
+  if (rungs && !rungs->indices.empty()) std::memcpy(index_dst + indices.size() * sizeof(uint32_t), rungs->indices.data(), rungs->indices.size() * sizeof(uint32_t));
   const auto section = [&](uint32_t at, const flatbuffers::Vector<double>* values, uint32_t each) {
     if (!at) return;
     auto* to = dst.data() + std::size_t(at) * 4;
@@ -185,7 +215,7 @@ std::span<const std::uint8_t> bytes_of(const ResourceFn& resources, const ir::Ha
   return resources ? resources(id) : std::span<const std::uint8_t>{};
 }
 
-const std::string kLayout = "view3d.mesh.packed";
+const std::string kLayout = "view3d.mesh.packed", kRungLayout = "view3d.mesh.rungs";
 constexpr std::uint32_t kVersion = 3;
 
 Metadata metadata(const loop::ResidentLayout& layout) {
@@ -198,9 +228,10 @@ std::uint64_t hash(std::uint64_t h) { return h ^= h >> 32, h *= 0x9e3779b97f4a7c
 
 class Loader final : public loop::ResidentLoader {
  public:
-  explicit Loader(ResourceFn resources) : resources_(std::move(resources)) {}
+  Loader(ResourceFn resources, bool rungs) : resources_(std::move(resources)), rungs_(rungs) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
-    const Metadata m = view3d::measure(verified(bytes(id), "view3d.mesh " + id.hex()));
+    const schema::MeshData& mesh = verified(bytes(id), "view3d.mesh " + id.hex());
+    const Metadata m = view3d::measure(mesh, rungs_ ? coarser_of(id, mesh).get() : nullptr);
     loop::ResidentLayout out;
     out.bytes = std::uint64_t(m.skin.words) * 4;
     static_assert(sizeof m <= sizeof out.metadata);
@@ -210,25 +241,39 @@ class Loader final : public loop::ResidentLoader {
   // measure() has verified the bytes, and the package that has them does not change.
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
     if (dst.size() != layout.bytes) throw std::invalid_argument("view3d.mesh " + id.hex() + ": invalid destination");
-    view3d::write(*flatbuffers::GetRoot<schema::MeshData>(bytes(id).data()), metadata(layout), dst);
+    const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes(id).data());
+    view3d::write(mesh, metadata(layout), dst, rungs_ ? coarser_of(id, mesh).get() : nullptr);
   }
 
  private:
   std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return bytes_of(resources_, id); }
   const ResourceFn resources_;
+  const bool rungs_;
 };
 
 class RingLoader final : public loop::ResidentLoader {
  public:
-  explicit RingLoader(ResourceFn resources) : resources_(std::move(resources)) {}
+  RingLoader(ResourceFn resources, bool rungs) : resources_(std::move(resources)), rungs_(rungs) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
     loop::ResidentLayout out;
-    out.bytes = std::uint64_t(verified(bytes(id), "view3d.mesh " + id.hex()).indices()->size()) * sizeof(uint32_t);
+    const auto& mesh = verified(bytes(id), "view3d.mesh " + id.hex());
+    out.bytes = (std::uint64_t(mesh.indices()->size()) + (rungs_ ? coarser_of(id, mesh)->indices.size() : 0)) * sizeof(uint32_t);
     return out;
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
     const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes(id).data());
-    const auto rings = rings_of({mesh.positions()->data(), mesh.positions()->size()}, {mesh.indices()->data(), mesh.indices()->size()});
+    const std::span<const double> positions(mesh.positions()->data(), mesh.positions()->size());
+    auto rings = rings_of(positions, {mesh.indices()->data(), mesh.indices()->size()});
+    // Each of the coarser lists is a surface of its own, whose triangles go on after those before it.
+    if (rungs_) {
+      const auto coarser = coarser_of(id, mesh);
+      std::vector<std::uint32_t> all = coarser->indices;
+      if (!mesh.normals() || !mesh.normals()->size())  // whose lists name corners
+        for (std::uint32_t& i : all) i = mesh.indices()->Get(i);
+      const auto own = std::uint32_t(rings.size() / 3);
+      for (const shapes::Rung& r : coarser->rungs)
+        for (const std::uint32_t t : r.count ? rings_of(positions, std::span(all).subspan(r.first, r.count)) : std::vector<std::uint32_t>{}) rings.push_back(own + r.first / 3 + t);
+    }
     if (dst.size() != layout.bytes || dst.size() != std::as_bytes(std::span(rings)).size()) throw std::invalid_argument("view3d.mesh " + id.hex() + ": invalid destination");
     std::memcpy(dst.data(), rings.data(), dst.size());
   }
@@ -236,6 +281,7 @@ class RingLoader final : public loop::ResidentLoader {
  private:
   std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return bytes_of(resources_, id); }
   const ResourceFn resources_;
+  const bool rungs_;
 };
 
 // Sides between the same two places lead round: each to the one before it, the first to the last.
@@ -312,8 +358,8 @@ std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<cons
   return rings_by(place, indices);
 }
 
-loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
-  return {kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources)};
+loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources, bool rungs) {
+  return {rungs ? kRungRingLayout : kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources, rungs)};
 }
 loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
   return {kShapeRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<ShapeRingLoader>(resources)};
@@ -321,7 +367,11 @@ loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn
 
 PackedMesh packed_mesh(const loop::ResidentLayout& layout) {
   const Metadata m = metadata(layout);
-  return {m.index_offset, m.index_count, m.bounds, m.skin};
+  return {m.index_offset, m.index_count, m.bounds, m.skin, m.rungs};
+}
+
+loop::ResidentRequest rung_request(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
+  return {kRungLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<Loader>(resources, true)};
 }
 
 loop::ResidentRequest mesh_request(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
@@ -329,7 +379,7 @@ loop::ResidentRequest mesh_request(std::vector<ir::Hash> meshes, const ResourceF
   req.layout = kLayout;
   req.version = kVersion;
   req.contents = std::move(meshes);
-  req.loader = std::make_shared<Loader>(resources);
+  req.loader = std::make_shared<Loader>(resources, false);
   return req;
 }
 

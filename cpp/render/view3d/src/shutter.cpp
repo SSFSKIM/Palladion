@@ -46,6 +46,9 @@ struct FinishPush {
 };
 static_assert(sizeof(FinishPush) == shaders::push::view_motion::finish::size);
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
+struct ShapeMesh {  // shape.slang's Mesh
+  Address now, from, to, indices;
+};
 struct ShapeCopiesPush {
   Address ends, chunks, meshes, now, from, to;
   U first, bits;
@@ -1222,8 +1225,7 @@ bool display_glass(const void* frame) {
   });
 }
 bool changes(const scene::Draw3& d) {
-  if (d.copied) return scene::rows_move(d);
-  return scene::shape_changes(d);
+  return scene::rows_move(d) || scene::shape_changes(d);
 }
 std::uint64_t changing_shapes(const scene::Scene3& s) {
   std::uint64_t n = 0;
@@ -1286,7 +1288,7 @@ gpu::RenderPipelineDesc shape_copies_pipeline() {
   p.module = shaders::view_shape_copies(), p.label = "shutter.shape.copies";
   return p;
 }
-Address shape_meshes(const FrameData& f) { return std::max<Address>(1, f.set->meshes.size()) * sizeof(abi::Mesh); }
+Address shape_meshes(const FrameData& f) { return std::max<Address>(1, f.set->meshes.size() + f.view3d.list->surfaces.size()) * sizeof(ShapeMesh); }
 CopiedChunks copied_chunks(const RecordContext& c, const gpu::PassEncoder& e) {
   const auto& view = *regions::FrameContext::from(c.frame).producers.view;
   const auto& list = c.nodes.front()->inputs.at(Surfaces);
@@ -1336,8 +1338,18 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
     if (row.bytes.empty() || (kept = data.residents()->pin(c)).size() != data.residents()->size()) return;  // the recording is refused
     for (std::size_t i = 0; i < data.set->meshes.size(); ++i) {
       const Address mesh = kept[data.residence->meshes[i]];
-      const abi::Mesh m{mesh, mesh + data.set->meshes[i].packed.index_offset};
+      const ShapeMesh m{mesh, mesh, mesh, mesh + data.set->meshes[i].packed.index_offset};
       std::memcpy(row.bytes.data() + i * sizeof m, &m, sizeof m);
+    }
+    const auto& surfaces = data.view3d.list->surfaces;
+    for (std::size_t i = 0; i < surfaces.size(); ++i) {
+      const DrawList::Surface& of = surfaces[i];
+      if (!f.description->scene3->draw(of.draw).copied) continue;
+      std::size_t same = 0;
+      while (list[same].node != list[of.group].node) ++same;
+      const Address points = e->address(c.use(SlotRef::input(Surfaces, std::int32_t(same))));
+      const ShapeMesh m{points + of.vertices(p.step), points + of.vertices(p.from), points + of.vertices(p.to), kept[data.residence->faces.at(of.faces)]};
+      std::memcpy(row.bytes.data() + (data.set->meshes.size() + i) * sizeof m, &m, sizeof m);
     }
     const Copies& all = Copies::of_frame(c.frame, data);
     const U product = Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1));
@@ -1554,7 +1566,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
     }
   }
   for (const auto& surface : v.list->surfaces)
-    if (surface.steps() > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
+    if (const scene::Draw3& d = f.source->scene3->draw(surface.draw); surface.steps() > 1 && !d.copied && changes(d)) changing.push_back(surface.draw);
   for (const auto& c : v.list->copied)
     if (changes(f.source->scene3->draw(c.draw))) changing.push_back(c.draw);
   std::ranges::sort(changing);

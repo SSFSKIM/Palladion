@@ -506,7 +506,7 @@ P.run(scene)
   You place nothing. The names stand left and right of the thing, clear of it and of each other, each with a leader to its part, for as long as they show and whatever moves, the camera too; a name goes as its part goes behind something and comes back with it. Glass and what is less than 60 % opaque hides nothing, nor does what is cut away; a cut face hides, and carries leaders. A key is a solid or a part of a model, a point of a thing in its own coordinates (`thing.point_at((x, y, z))`), a point of the scene, one of many copies (`field[17]`), a flat drawing, or several in a tuple for a leader each. Words are text or any flat object. `names["Aorta"]` is one name, to bring on as the voice comes to it (`P.FadeIn(names["Aorta"])`), to colour or to fade, with its `.label`, `.leader` and `.dot`; `names["Aorta"].seen` is 1 while its part is seen and 0 while it is hidden, a value like any other. The first in the list have the first choice where there isn't room for all.
 
   `beside=True` puts them near their parts, for things that travel and for a thing that fills the frame (where they go there by themselves), `on=True` on their places without leaders. `hidden_opacity=.35` leaves a hidden name there, dimmed. `around=heart` says what they keep clear of, if that is more than what is named, `within=P.Area(...)` where they may stand. A new name in the list, or another way of the camera, may put the others elsewhere: look at the film again. The camera can't follow a name. Drawings on cards, light and mist in the air and shaders that draw in space don't hide a name: give it an opacity of your own there.
-- **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder`, `Cone`, `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too. `P.Tetrahedron(edge_length)`, `Octahedron`, `Dodecahedron`, `Icosahedron`, `P.ConvexHull3D(*points)` and `P.Polyhedron(corners, faces)`, a face as the numbers of its corners, have parts of their own: `body.faces[2]`, the ball `body.graph[0]` and the rod `body.graph.edges[0, 1]`, seen with `graph_config={"edge_config": {"stroke_width": 2}}`. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are; several are a `P.Group(ball, box)`, for a `VGroup` holds drawings only. Two faces in one plane show through each other in stripes: set one .002 in front. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
+- **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder` and `Cone` (with `bevel=` too), `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too. `P.Tetrahedron(edge_length)`, `Octahedron`, `Dodecahedron`, `Icosahedron`, `P.ConvexHull3D(*points)` and `P.Polyhedron(corners, faces)`, a face as the numbers of its corners, have parts of their own: `body.faces[2]`, the ball `body.graph[0]` and the rod `body.graph.edges[0, 1]`, seen with `graph_config={"edge_config": {"stroke_width": 2}}`. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are; several are a `P.Group(ball, box)`, for a `VGroup` holds drawings only. Two faces in one plane show through each other in stripes: set one .002 in front. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
 - **Turned things,** a pot, a vase: `P.SolidOfRevolution(P.Polygon((0, 0, 0), (.046, 0, 0), (.06, .088, 0), ...), axis=P.UP)` turns a shape of the x-y plane, whose left edge is on the axis, about y; `.rotate(90*P.DEGREES, axis=P.RIGHT)` stands it up along z, and `angle=turned.value` sweeps it as far as a value says.
 - **A solid cut open:** `head.cut_by(P.HalfSpace(P.RIGHT))` takes away all of it to the right of its middle, or of `at=` a point, and closes what is left with a face. A `Box`, `Cube`, `Prism`, `Sphere` or `Cylinder` cuts as well; none is then drawn, and each is moved, turned and sized like any object, which opens the solid bit by bit:
 
@@ -520,6 +520,7 @@ P.run(scene)
   It goes along with the solid or the model it cuts; that of a `P.Group`, or with `goes_along=False`, stands in the scene. `leave=` names what stays whole. `P.Sphere(inside="#a33a3a")`, `model.set(inside=...)` and `.animate.set(inside=...)` say what colour a solid has inside, else its own; `inside=P.ShaderMatter(...)` says it place by place: [rings, layers, rust](#what-a-thing-is-made-of-inside). One with a `ShaderMaterial` shows that inside too. `cut_by(a, b)` takes away what lies in either, up to four, and a later `cut_by(...)` of the same object takes the place of the one before it, `cut_by(None)` makes it whole, both from that line on; a part's own cut and the group's both act. A model's closed parts are solids too; one whose cut stays hollow has a hole somewhere: `model.closed = True` fills it. An open `Mesh` or `ParametricSurface` is a sheet, cut without a face and shown from both sides, unless you say `closed=True`. A drawing, words, a drawn line (`stroke_width=`), light or mist in the air (`P.Halo`, `P.Haze`) or `P.Copies` cannot be cut yet: name it in `leave=`. A solid's own `glow=` stays that of the whole solid.
 - **How deep a place lies in a solid:** `rock.depth_at(x, y, z)` is how far below its skin, and below 0 how far outside, for numbers or arrays: only what lies inside is drawn by `x, y, z = spots.T; P.Copies(grain, P.Rows(place=spots[rock.depth_at(x, y, z) > .05]))`. The place is counted in the solid as you made it, in metres along its own axes from its middle (from the foot of an extrusion or a `Line3D`, from its own origin a mesh or a model), whatever moves, scales or cuts it later. Of a ball, a box, a cylinder, a cone and a torus it may follow values too, and stand in a formula.
 - **Inside a solid:** a camera in a ball, a box or a tube sees its inside, with nothing said: a room is a `P.Box` with a lamp in it (`P.Box(10, 8, 4)`), and a film may go in through its wall. From outside only the outside is drawn. `double_sided=True` draws both sides always, `double_sided=False` the outside alone, also of a see-through solid. The copies of a solid (`P.Copies`) show their outsides alone.
+- **Round things are round from near too:** a solid is cut into as many sides as its size on the screen needs, by how near the camera comes to it in the scene. Say nothing about it; `resolution=` states a number, for a pencil of six sides.
 - **A painted sky** is a ball round everything: `P.Sphere(radius=400, material=sky, casts_shadows=False)`. Without `casts_shadows=False` it shuts out the sun and every other lamp of yours outside it that throws shadows, and a `sky=` as well; the light that is there without a word comes in. The `sky` is a [material of your own](#a-surface-of-your-own) that ends in `.emitting(colour)`, which is seen as bright as you say. An image, `color=P.ImagePaint("sky.png")`, takes the lamps' light as a wall does, brighter on the side across from the sun, and is seen from inside left for right. For a photograph, or an array of linear light that should also light the scene, take `P.SkyPicture`, and for a sky with a sun `P.ClearSky`, both below: they stand behind everything and need no ball.
 - **Curves:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation, is a round tube that is lit and throws a shadow, `thickness=.02` its radius. `P.Curve3D(points, stroke_width=4)` is a drawing instead: a line in its `color` as you write it, as wide on the screen wherever it stands, on which no lamp shines and which solids hide. `P.Curve3D(points, emission=P.YELLOW, emission_strength=3)` is light, which glows round itself where the camera has a `bloom`, and lights nothing that stands by it; with a `thickness=` it is a glowing tube, which does. A straight one is `P.Line3D(a, b, thickness=.02)` or `P.Line3D(a, b, stroke_width=4)`. The engine draws these lines on Linux only as yet; a Mac draws the tubes. `track.pointwise_become_partial(track, 0, share.value)` shows as much of a curve as a value says.
 - **Surfaces:** `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
@@ -628,7 +629,8 @@ P.run(scene)
 
 - **`P.Rows(name=values, ...)`** has a column for each name: an array with a value a row, one value for all, or a function of the row, worked out at every moment: `place=lambda r: (r.x, r.y, .2*X.sin(X.time() + r.x))`. A row has its columns, `r.tint`, its `r.number` and the `r.count` of them all. The names are yours but for those that say where a copy stands: `place`, `turn` (an angle about z, `P.turn(angle, axis)`, `P.turn(x=ahead, z=normal)` for where its own axes point, or a rotation matrix), `size` (one number, or three), `shown`, and `which`.
 - A row's function can read a stored `P.Field` or [a field a shader makes](#a-field-that-a-shader-works-out): `place=lambda r: (r.x, r.y, waves(r.x, r.y)[2])`. With a shader you can ask for a mean, `waves(r.x, r.y, width=r.size)`; the values are the card's alone, so a camera or label cannot follow that place.
-- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness`, an `opacity` and an `emission` may differ, and so may what a material of [your own](#a-surface-of-your-own) or a [painted](#a-surface-that-is-painted) one is given: `lambda r: P.Cube(material=P.PaintedMaterial(r.tint, fill=r.fill))`. A shader number that depends on the row holds its value at the opening of the shutter, like the other looks by row. A number shared by all copies follows the shading instant. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
+- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness`, an `opacity` and an `emission` may differ, and so may what a material of [your own](#a-surface-of-your-own) or a [painted](#a-surface-that-is-painted) one is given: `lambda r: P.Cube(material=P.PaintedMaterial(r.tint, fill=r.fill))`. A shader number that depends on the row holds its value at the opening of the shutter, like the other looks by row. A number shared by all copies follows the shading instant. The shape is one for all, but for its bending (next): scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
+- **Each bent its own way:** [`bent_by`](#bend-all-of-it-at-once) on the thing may read the row, so that no two reeds lean alike and each sways in its own time: `P.Copies(lambda r: reed.copy().bent_by(lambda x, y, z: (x + (r.lean + .1*X.sin(2*X.time() + r.late))*z*z, y, z)), rows)`, with x, y and z the thing's own. Copies whose rows say the same in the columns that it reads are worked out once together, so 256 different leans over 60,000 reeds cost far less than 60,000. For some tens of thousands make the thing a `P.Mesh` with as many rows of points as the nearest one needs to look round, 6 to 16: past two million triangles over all copies it is no longer divided for you. A mesh and a solid of the library bend so, a formula's surface not yet.
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
@@ -712,6 +714,90 @@ P.run(scene)
 ### Smoke, steam and dust
 
 `P.Smoke((0, 0, 5), radius=.5, kind="wood")` is worked out by the engine as cloth is, but **no frame shows it yet**: a film with one has everything but the smoke, and says so as it is built. Until it is drawn, make smoke with [`P.Cloud`](../python/palladion/three_d/clouds.py) and a function that places its puffs, or with the rows of a simulation of your own, as "A cloud" and "Smoke, a plume" above say.
+### Scatter things over a surface
+
+`P.Rows.on(thing, count)` gives rows that lie on a solid, a mesh, a model, a formula's surface or a group of them, and stay on it as it moves, grows, bends or changes shape: hair, scales, grass, trees, rivets, drops, lights, brush strokes.
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+hill = P.ParametricSurface(lambda u, v: (u, v, .5 * X.sin(.9 * u + X.time()) * X.cos(.8 * v)), u_range=(-4, 4), v_range=(-3, 3), color=P.GREEN_E)
+trees = P.Rows.on(hill, 260, gap=.22, up=P.OUT, size=lambda r: .7 + .6 * r.chance, where=lambda r: r.normal[2] > .85)
+wood = P.Copies(P.Cone(.08, .35, color=P.TEAL).shift(.17 * P.OUT), trees)
+ball = P.Sphere(radius=.7).move_to((0, 0, 1.8))
+hairs = P.Rows.on(ball, 9000, up=lambda r: r.normal + 1.1 * P.IN, tint=lambda r: P.interpolate_color(P.MAROON_A, P.MAROON_D, r.chance))
+fur = P.Copies(lambda r: P.Cone(.012, .24, color=r.tint).shift(.12 * P.OUT), hairs)
+scene.add(hill, wood, ball, fur)
+scene.play(ball.animate.shift(P.RIGHT), run_time=2)
+P.run(scene)
+```
+
+- **How many:** a count, or `gap=`, how near two may come, or both. A gap alone gives as many as fit. `where=` is a condition on the row, or a share from 0 to 1; `where=lambda r: ~r.inside` leaves out what would grow within another of the group's things, and `r.inside_by < .02` lets it begin 2 cm deep in one. Try a film with 300 and make it with 60,000: the first ones stay the same. `seed=` deals anew. **Places that you have** need no count: `at=points` takes the nearest on the thing to points of the scene, `uv=pairs` the places by the surface's own u and v, as `r.uv` has them: on a sphere u goes round and v from its lower pole to its upper, both from 0 to 1.
+- **How they stand:** along the normal, turned at random. `up=P.OUT` keeps trees upright on a slope, `up=lambda r: r.normal + P.IN` combs fur down, and `along=` says which way each one's x lies. A direction, `along=P.IN`, is laid in as the thing stands at that line and goes with it; `along="u"` or `"v"` runs along the surface's own, the veins of a leaf. `up=P.OUT` stays the scene's: a grain belongs to the wood, a tree to gravity. A function of the row is asked at that line too, `along=lambda r: r.own - 2 * P.OUT`; one that reads the time or another thing is of the scene at every moment, as wind is. What is copied stands on its own origin, so shift a cone up by half its height. `offset=.02` lifts them all off the surface. On a leaf or a sail that is seen from both sides, `side=scene.camera` keeps them on the side that the camera is on.
+- **What a row has:** `place`, `normal`, `turn`, `uv`, `chance` (its own number from 0 to 1), `r.random("tilt")` (more of them, one for every name; every row of a table has them), `grown` (how much the thing has grown since that line), `part` (which of a group's things it lies on, from 0) and `own` (its place in that thing's own space), the thing's `value` and `color` there, its picture's included, and a simulation's own numbers by name, `r.foam`. `r.image("spots.png")` is the colour that a picture of yours has at the row's u and v: fur in its colours by `tint=lambda r: r.image(coat)`, and flowers only where it is light by `where=lambda r: r.image(mask)[0]`; `alpha=True` gives how opaque it is there. `size=` is how large each is as the thing stands at that line, and it grows with the thing. State `place`, `turn` or `normal` and it takes the place of ours: `place=lambda r: r.place + r.chance * r.normal`.
+- **They go by the thing alone:** add both to the scene and move the thing. They lie on it as it stands at that line, so make the rows after it has its shape.
+- **Inside a thing** rather than on it: `P.Rows.inside(fruit, 90, gap=.08, where=lambda r: r.depth > .1)` spreads rows evenly through the volume of a closed thing: seeds, bubbles in a glass, cells, stars of a cluster, gravel in a jar. They go along with it as it moves, grows and bends; each is turned any way, or by `up=` and `along=`, a direction or a function of the row. `r.depth` is how far below the skin it is, `r.own` its place in the thing's own space, and `at=points` takes points of the scene that lie within. What lies within two solids of a group is filled once, sheets that only together shut a room are one solid, and one that has a hole is refused, unless `thing.closed = True` says that it counts as shut. A thing whose form changes by itself, data over time or a formula that follows the time, is refused yet.
+
+### Paint a mark onto a thing
+
+`P.Mark(what, on=, at=, width=)` paints a picture or a colour onto things of the 3D scene, at one place: a label, a name, a stain, a stripe that runs over a wall and its door. It has no thickness, follows any form, needs no u and v, and goes along with what it lies on.
+
+```python
+import numpy as np
+import palladion as P
+
+scene = P.Scene()
+wall, door = P.Box(6, .3, 3, color=P.GREY_B), P.Box(1.2, .36, 2.2, color=P.TEAL_D).shift(1.6 * P.RIGHT + .4 * P.IN)
+jar = P.Cylinder(radius=.5, height=1.4, color=P.GOLD, metalness=1, roughness=.3).move_to((-1.2, -1.6, -.8))
+checks = np.zeros((8, 16, 4), np.uint8) + 255
+checks[(np.arange(8)[:, None] // 2 + np.arange(16) // 2) % 2 == 0, :3] = (190, 40, 50)
+stripe = P.Mark(P.ORANGE, on=[wall, door], at=(0, -1, .2), width=5, height=.25, soft=.02)
+label = P.Mark(P.ImagePaint(checks), on=jar, at=(-1.2, -3, -.8), width=.7)
+wet = P.Mark("#9a8f86", on=wall, at=(-2, -1, .8), width=1.4, height=.9, soft=.3, sheer=True, coat=1, blend="multiply")
+scene.add(wall, door, jar, stripe, label, wet)
+scene.play(door.animate.shift(.8 * P.LEFT), P.Rotate(jar, P.PI / 2, axis=P.OUT), run_time=2)
+P.run(scene)
+```
+
+- **Where it lies:** where `at`, a point, is nearest to the thing, facing out there. `up=` is the way its top points, up in the scene unless you say. `facing=P.OUT` says which way it faces instead, as if it were thrown onto the thing from there: with `at=` or without, and a colour with no width then lies on all that faces that way, as snow does. It reaches as far before and behind its place as it is large, so that what stands behind has none, or `depth=`. On what turns away it thins out, from 60 to 80 degrees.
+- **What it lies on:** `on=` is a solid, a mesh, a model, a group or a list of them; without it, all solids. Two that touch carry one mark over their seam, and each keeps its part when they go apart.
+- **It sticks** from the line that made it, or last put it somewhere: things take it along. With `sticks=False` it stays where it is and things pass under it, as under a pattern of light. The mark itself moves too: `label.animate.shift(.2 * P.OUT)`, `P.FadeIn(label)`, `.animate.set_color(...)`. A group of both, `P.Group(jar, label).animate.shift(P.RIGHT)`, takes the label along once, and a copy of the group has it where the jar has.
+- **What it is made of:** paint, which hides what is below, matte unless `roughness=`, `metalness=`, `coat=`, `coat_roughness=` or `emission=` say otherwise. `color=` tints a picture; where the picture is clear, the thing shows. `sheer=True` changes only what you state and lets the rest show: varnish is `P.Mark(None, on=table, at=p, width=1, sheer=True, coat=1)`. `blend="multiply"` darkens what is below, as a stain does; with `sticks=False` it is a drawn shadow.
+- **One over another:** the later one is on top, or the one with the higher `set_z_index`. On glass a mark hides what is behind it and is in the glass's shadow. An open sheet has it on the side it faces, `side="back"` or `"both"`.
+- Not drawn yet, and refused by name: drawings, videos and curves as a mark, `around=True`, and marks that stick to what bends or changes its shape; those with `sticks=False` lie on such a thing too.
+
+### Bend all of it at once
+
+`town.bent_by(f, stiff=[...])` bends whatever a group holds. `f(x, y, z)` gives the place where what is at x, y, z goes; say it once, and ground, houses, trees and signs follow:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+ground = P.Box(8, 6, .2, color=P.GREEN_D)
+house = P.Box(.8, .8, .8, color=P.ORANGE).move_to((-2.6, -1.8, .5))
+tower = P.Group(P.Cylinder(.3, 2).shift(1.1 * P.OUT), P.Cone(.4, .5, color=P.RED).shift(2.35 * P.OUT)).shift(2.4 * P.RIGHT)
+trees = P.Copies(P.Cone(.15, .5, color=P.TEAL), P.Rows(place=[(x * .45 - 1.6, y * .45 - 1.2, .35) for x in range(8) for y in range(6)]))
+town = P.Group(ground, house, tower, trees)
+name = scene.camera.label(P.Text("the house"), at=house)
+scene.camera.set(distance=13, elevation=28 * P.DEGREES)
+scene.add(town, name)
+
+wave = lambda x, y, z: (x, y, z + .4 * X.sin(1.1 * x - 3 * X.time()))
+scene.play(town.animate.bent_by(wave, stiff=[tower]), run_time=1)
+scene.wait(3)
+scene.play(town.animate.bent_by(None), run_time=1)
+P.run(scene)
+```
+
+- **x, y and z are the scene's**, as the thing stands at that line. Afterwards the bending goes along when the thing is moved, turned or grown: a heart that beats may turn. `f` is a formula like any other: it reads the time, trackers, `ball.live.get_center()`, and what was measured, as a curve of numbers: `X.sampled(X.SampledTable(-3, 3, heights), x)`. A grid of numbers, over x and y at once, it can't read yet, and that line says so. For a bending that grows as you say, let it read a tracker: `z + bend.value * X.sin(x)`.
+- **What bends and what goes along:** surfaces and solids bend, their images, materials and colours by x, y or z with them. What `P.Copies` draws keeps its shape: each copy goes to its new place and leans as the ground does there. So do lamps, lights in the air and signs (`P.InWorld`), without a word. `stiff=` names what else goes along in one piece.
+- **A second line** bends what the first has bent, and a part's own bending comes before that of the whole. `bent_by(None)` makes it straight again, and `.animate` goes there or back. After a play the line acts at that moment.
+- **What looks at it** sees it bent: a label's `at=`, the camera's `look_at=`, a thing that follows another. `town.get_center()`, a number for the script, is that of the unbent thing.
+- A formula's surface bends at its own points: give one that is to bend in small waves more of them, `resolution=`, or leave them to the picture with `resolution="auto"`, which counts the bend in. A `P.Mesh`, a solid or a model is divided finely enough for bends that are large beside its triangles; one much smaller than the whole group is not. Where `f` puts two places in one, the thing goes through itself: nothing keeps it from that. Lines drawn in space do not bend yet, and the build says so.
 
 ## Maps and globes
 

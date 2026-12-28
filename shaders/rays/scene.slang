@@ -9,6 +9,7 @@
 //   csFlat     the triangles of a grid of points that lie in a plane, one apart: what a large surface of as many points is
 //              refitted from in every frame.
 import palladion.gpu.rays;
+import palladion.gpu.push;
 #include "../view3d/between.slang"
 
 struct PlacePush {
@@ -36,9 +37,12 @@ struct CopiesOf {
     uint first;                  // its first record
     uint index, what;            // a placed one's last two words
     uint work;
+    uint forms, apart;           // where in the push's its rows' begin; and the structures from form to form, 0: there is one
+    uint coarser;                // the structure of the mesh's first coarser list, 0: every copy has all of its triangles
+    uint alone;                  // 1: it is at the one step
     uint other, otherWhich;      // the same words of the other of two steps
     float gone;                  // how much of the way from the first of the two to the last has gone by
-    uint alone;                  // 1: it is at the one step
+    uint pad;
     float otherSpace[12], otherBelow[12];
 };
 struct CopiesPush {
@@ -46,6 +50,7 @@ struct CopiesPush {
     uint* rows;            // a product of engine.rows
     uint64_t* structures;
     uint* records;
+    [MayBeNull] uint* forms;  // the frame's table of them (cpp/render/shapes form.h); null: no copy here has several
     uint absent;           // DeviceFacts::rays.absentInstances
     uint count;            // how many of them share a place for each row, which shows one of them at most
 };
@@ -109,7 +114,8 @@ void csCopies(uint3 id: SV_DispatchThreadID) {
     uint at = 0;
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
     const CopiesOf of = gCopies.of[at];
-    const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
+    const uint said = (of.apart | of.coarser) == 0u ? 0u : gCopies.forms[of.forms + row];
+    const uint64_t structure = gCopies.structures[said >> 28 != 0u && of.coarser != 0u ? of.coarser + (said >> 28) - 1u : (of.what & 0xFFFFFFu) + (said & 0x0FFFFFFFu) * of.apart];
     if (shown == of.child) {
         Matrix m = placeOf(of.space, of.matrices + 12 * row, of.below);
         if (of.alone == 0u && gCopies.rows[of.otherWhich + row] == shown)
@@ -137,6 +143,8 @@ struct CornersPush {
     uint* flags;    // one a point (abi.h's F)
     uint cells;
     uint row;       // points from one row of the grid to the next
+    uint fold;      // threads in a row of groups
+    uint room;      // cells of the structure: those past `cells` lie in one point
 };
 [[vk::push_constant]] ConstantBuffer<CornersPush> gCorners;
 
@@ -148,8 +156,17 @@ static const uint kFlagPosition = 4;  // the point has no place, and lies at zer
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCorners(uint3 id: SV_DispatchThreadID) {
-    if (id.x >= gCorners.cells) return;
-    uint* cell = gCorners.indices + 6 * id.x;
+    const uint c = id.y * gCorners.fold + id.x;
+    if (c >= gCorners.room) return;
+    if (c >= gCorners.cells) {
+        const float3 p = point(gCorners.indices[0]);
+        for (uint k = 0; k < 6; ++k) {
+            float* to = gCorners.to + 18 * c + 3 * k;
+            to[0] = p.x, to[1] = p.y, to[2] = p.z;
+        }
+        return;
+    }
+    uint* cell = gCorners.indices + 6 * c;
     const uint first = cell[0];
     uint kept = first;
     if ((gCorners.flags[first] & kFlagPosition) != 0) {
@@ -162,7 +179,7 @@ void csCorners(uint3 id: SV_DispatchThreadID) {
         const bool dropped = corner[0] == corner[1];
         for (uint k = 0; k < 3; ++k) {
             const float3 p = point(dropped ? kept : corner[k]);
-            float* to = gCorners.to + 18 * id.x + 9 * t + 3 * k;
+            float* to = gCorners.to + 18 * c + 9 * t + 3 * k;
             to[0] = p.x;
             to[1] = p.y;
             to[2] = p.z;
@@ -173,17 +190,33 @@ void csCorners(uint3 id: SV_DispatchThreadID) {
 struct FlatPush {
     float* to;  // as gCorners.to
     uint cells;
-    uint row;
+    uint row;   // points in a row; 0: patches of 16 x 16 cells
+    uint fold;  // threads in a row of groups
 };
 [[vk::push_constant]] ConstantBuffer<FlatPush> gFlat;
+
+// Where the n-th square of Hilbert's curve lies, of 2^16.
+uint2 alongCurve(uint n) {
+    uint2 at = 0;
+    for (uint side = 1u; side < 256u; side *= 2u, n /= 4u) {
+        const uint x = (n >> 1) & 1u, y = (n ^ x) & 1u;
+        if (y == 0u) {
+            if (x == 1u) at = side - 1u - at;
+            at = at.yx;
+        }
+        at += side * uint2(x, y);
+    }
+    return at;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFlat(uint3 id: SV_DispatchThreadID) {
-    if (id.x >= gFlat.cells) return;
+    const uint n = id.y * gFlat.fold + id.x;
+    if (n >= gFlat.cells) return;
     const uint across = gFlat.row - 1;
-    const float2 at = float2(id.x % across, id.x / across);
+    const float2 at = gFlat.row != 0u ? float2(n % across, n / across) : float2(16u * alongCurve(n / 256u) + uint2(n % 16u, n / 16u % 16u));
     static const float2 corner[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
-    float* to = gFlat.to + 18 * id.x;
+    float* to = gFlat.to + 18 * n;
     for (uint k = 0; k < 6; ++k) to[3 * k] = at.x + corner[k].x, to[3 * k + 1] = at.y + corner[k].y, to[3 * k + 2] = 0.0;
 }

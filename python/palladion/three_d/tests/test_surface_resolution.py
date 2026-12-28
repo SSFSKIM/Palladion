@@ -4,14 +4,18 @@ draw is refused where it is written, by name."""
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import numpy as np
 import pytest
 
 import palladion as P
-from palladion import ParametricSurface
+from palladion import ParametricSurface, ValueTracker
+from palladion import expr as X
 from palladion.core import Camera, Surface, SurfaceKeywordWarning
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject
 from palladion.timeline import Scene
@@ -104,6 +108,56 @@ def test_the_core_nodes_old_attribute_is_samples():
     assert info.value.code == "SURFACE_RESOLUTION_INVALID" and "write samples=(2, 4)" in str(info.value)
 
 
+def _patches(surface):
+    """What the package says of the scene's one surface: samples and coarsest patches."""
+    nodes = fb.ScenePackage.GetRootAs(container.read(_built(surface)).ir).Composition()
+    for i in range(nodes.NodesLength()):
+        if nodes.Nodes(i).KindType() == fb.NodeKind.Surface:
+            of = fb.Surface()
+            of.Init(nodes.Nodes(i).Kind().Bytes, nodes.Nodes(i).Kind().Pos)
+            made = fb.ParametricSurface()
+            made.Init(of.Source().Bytes, of.Source().Pos)
+            return (made.USamples(), made.VSamples()), (made.UPatches(), made.VPatches()), made.WideCells()
+    raise AssertionError("no surface")
+
+
+def test_auto_leaves_the_triangles_to_the_picture():
+    assert _patches(ParametricSurface(_plane, resolution=(4, 6))) == ((5, 7), (0, 0), False)
+    grid, patches, wide = _patches(ParametricSurface(_plane, resolution="auto"))
+    assert not wide
+    assert patches == (1, 1) and min(grid) > 100  # and an even grid for who can't
+    assert _patches(ParametricSurface(lambda u, v: (u, 9 * v, 0), resolution="auto"))[1] == (1, 8)
+    assert _patches(ParametricSurface(lambda u, v: (1000 * u, v, 0), resolution="auto"))[1] == (64, 1)
+
+
+def test_fast_is_auto_with_wider_cells():
+    auto, fast = (_patches(ParametricSurface(_plane, resolution=word)) for word in ("auto", "fast"))
+    assert fast == (*auto[:2], True)
+
+
+def test_the_coarsest_patches_are_about_square_whatever_the_formula_reads():
+    wide = ValueTracker(3)
+    tau = 2 * math.pi
+    ring = lambda u, v: ((2 + .7 * X.cos(tau * v)) * X.cos(tau * u), (2 + .7 * X.cos(tau * v)) * X.sin(tau * u), .7 * X.sin(tau * v))  # noqa: E731
+    assert _patches(ParametricSurface(ring, resolution="auto"))[1] == (4, 1)
+    assert _patches(ParametricSurface(lambda u, v: (wide.live.get_value() * u, v, X.time()), resolution="auto"))[1] == (4, 1)
+    assert _patches(ParametricSurface(lambda u, v: (0 * u, 0 * v, 0), resolution="auto"))[1] == (1, 1)  # of no size
+
+
+def test_the_core_node_says_auto_too():
+    node = Surface(_plane, samples="auto")
+    assert node.by_picture
+    with pytest.warns(SurfaceKeywordWarning):
+        node.resolution = (5, 5)
+    assert not node.by_picture and node.samples == (5, 5)
+    with pytest.warns(SurfaceKeywordWarning):
+        node.resolution = "auto"
+    assert node.by_picture == "auto"
+    assert Surface(_plane, samples="fast").by_picture == "fast"
+    with pytest.raises(DiagnosticError, match='or "auto" or "fast", not \'fine\''):
+        ParametricSurface(_plane, resolution="fine")
+
+
 def test_a_folded_surface_has_a_line_of_its_grid_on_every_entry():
     from palladion import expr as X
 
@@ -117,6 +171,7 @@ def test_a_folded_surface_has_a_line_of_its_grid_on_every_entry():
     assert samples(lambda u, v: 2 * u + 1, u_range=(0, 3)) == (13, 11)  # 6 of them
     assert samples(lambda u, v: v, v_range=(.5, 6.5)) == (11, 13)  # half a stretch at either end
     assert samples(lambda u, v: v, resolution=(5, 21), **along_v) == (6, 22)  # it has them already
+    assert samples(lambda u, v: v, resolution="auto", **along_v) == (129, 134)  # and the grid that "auto" keeps for such a one
     assert samples(lambda u, v: v, entries=1101, resolution=2000, v_range=(0, 1100)) == (2001, 2001)  # 2,200 would be more than one can have
     # As it was said: a smooth table, more entries than twice the faces, a place that moves, that both move, or that no even grid meets.
     tracker = P.ValueTracker(0)

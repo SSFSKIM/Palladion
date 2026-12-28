@@ -11,6 +11,7 @@ struct Place {
   std::uint32_t word;      // kMirrors; the other bits are its writer's
 };
 inline constexpr std::uint32_t kMirrors = 1;
+inline constexpr std::uint32_t kBends = 4;  // of a copy's, whose bit 1 says that it moves, and whose row is from bit 3 on
 struct Look {
   float base[4], emission[4], params[4];
   std::uint32_t meta[4];  // as DrawRecord's; none of them mirrors
@@ -44,8 +45,9 @@ struct Chunk {
   std::uint32_t mesh;           // of the meshes', DrawSet::meshes and then its surfaces given as a formula
   std::uint32_t indices;        // the first of the chunk's
   std::uint32_t triangles;
+  std::uint32_t points;         // words from the mesh's vertices to the form's that a copy has
 };
-static_assert(sizeof(Chunk) == 28);
+static_assert(sizeof(Chunk) == 32);
 struct Mesh {
   std::uint64_t vertices, indices;  // a formula's surface's at the step
 };
@@ -57,7 +59,7 @@ struct Shaded {  // then a Mesh each, and after them a Run each
 static_assert(sizeof(Shaded) == 64);
 // copies.slang.
 struct CopyDraw {
-  std::uint64_t which, matrices, values;
+  std::uint64_t which, matrices, values, forms, boxes;
   std::uint32_t which_stride, matrix_stride;  // words
   std::uint32_t rows, child;
   std::uint32_t first_unit, units, kind;
@@ -66,16 +68,44 @@ struct CopyDraw {
   std::uint32_t chunks;
   std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
   std::uint32_t params, param_count;  // among the CopyParams after the steps
+  std::uint32_t form_words;  // from the points of a form to the next one's; 0: there is one
+  std::uint32_t bends;       // kBends, where a form changes its shape in the shutter
+  std::uint32_t rungs[3][2];  // of its mesh's coarser lists, by a word's upper four bits: where among its indices, and how many triangles
   Look look;             // which every copy has but for these
+  std::uint32_t thins, pad;  // far copies may be fewer and larger
 };
-static_assert(sizeof(CopyDraw) == 184);
+static_assert(sizeof(CopyDraw) == 240);
+// copy_rungs.slang: a draw whose copies may be coarser than its mesh, or one whose words are only handed on (`which` null).
+struct RungDraw {
+  std::uint64_t which, matrices, forms;  // of the shutter's middle; `forms` null where its copies have one
+  std::uint32_t rows, child, first_unit, first;  // `first`: of its words
+  float space[9];     // from where its rows' matrices lead to the camera, by rows
+  float at[3];        // and there that place's origin
+  float below[9];     // from the mesh to where they begin, by rows
+  float middle[3];    // of the mesh's box there
+  float reach;        // from there to any corner of it, before the row's matrix
+  float far[3];       // of each list (shapes/coarser.h), in the mesh's units
+  float half[3];      // of the mesh's box where the rows begin, half its sides, of copies that thin; or 0
+  std::uint32_t pad;
+};
+static_assert(sizeof(RungDraw) == 168);
+struct RungPush {
+  std::uint64_t draws, out;
+  float per_metre, flat;  // how many pixels a metre is at the distance of one, at most; and at any, where the view is no perspective
+  float most;             // of a pixel that a copy may be off
+  std::uint32_t count, base, end;
+  float focal;            // as per_metre, at least
+  std::uint32_t pad;
+};
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
   Place place;
   float below[3][4];
+  float whole[3], focal;  // the middle of the box about all that is copied together, in the copied thing's space; pixels a unit has one unit away
+  float half[3], pad;     // and half its size
 };
-static_assert(sizeof(CopyStep) == 224);
+static_assert(sizeof(CopyStep) == 256);
 struct CopyHead {
   std::uint32_t draws, steps, units, bits;
   std::uint32_t places, looks_at;
@@ -140,9 +170,11 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
 // then its images in the order of their kinds, then its lines.
+inline constexpr std::uint32_t kInPatches = 4;
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners
-                                 // it has from side to side of a fold, and the ways across which it is folded (exprnodes/layout.h)
+  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners it has from side to
+                                 // side of a fold, and the ways across which it is folded (exprnodes/layout.h); or of one that is cut by
+                                 // the picture where its shares begin, from the draw's vertices, and kInPatches
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
@@ -158,6 +190,7 @@ struct ImageHead {
 // have no room for.
 inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadScale = 32, kHeadStride = 8, kHeadLater = 16;
 inline constexpr std::uint32_t kHeadLayers = 1u << 31;  // SurfaceLayers come after the lines
+inline constexpr std::uint32_t kHeadMarks = 64;         // and last a MarkList, then for each mark a CutterPlace, a MarkLook, a MarkShape and its image, and a MarkTree of many
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
@@ -181,6 +214,34 @@ struct CutterShapes {
 struct CutterPlace {
   float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
 };
+struct MarkList {
+  std::uint32_t count, sheet;
+  float glass;
+  std::uint32_t tree, pad[8];
+};
+// Which of many marks may reach a place (shaders/view3d/mark_tree.slang).
+struct MarkTree {
+  std::uint32_t always, own, scene;
+  float spread_own, spread_scene;
+  std::uint32_t pad[7];
+};
+struct MarkNode {
+  float lo[3];
+  std::uint32_t steps, boxes[12], child[8];
+};
+static_assert(sizeof(MarkTree) == 48 && sizeof(MarkNode) == 96);
+// What is painted onto a surface (shaders/view3d/marks.slang).
+inline constexpr std::uint32_t kMarkColours = 1, kMarkMetals = 2, kMarkRoughens = 4, kMarkGlows = 8, kMarkCoats = 16, kMarkSheer = 32, kMarkMultiplies = 64,
+                               kMarkShades = 128, kMarkPictured = 256, kMarkFromScene = 512, kMarkFront = 1024, kMarkBack = 2048, kMarkCoatRoughens = 4096;
+struct MarkLook {
+  float color[3], opacity, emission[3], metalness, roughness, coat, coat_roughness;
+  std::uint32_t bits;
+};
+struct MarkShape {
+  float half[2], near, far, soft, full, none;
+  std::uint32_t pad[5];
+};
+static_assert(sizeof(MarkList) == 48 && sizeof(MarkLook) == 48 && sizeof(MarkShape) == 48);
 static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
@@ -195,10 +256,22 @@ static_assert(sizeof(RayImage) == 80);
 struct RayCuts {
   std::uint32_t count, shape[4];
   std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
-  std::uint32_t pad[2];
+  std::uint32_t marks, first;  // so many RayMarks, from so many bytes behind this on
+  float pane;
+  std::uint32_t tree, pad[2];  // a MarkTree of theirs, so many bytes behind this
   CutterPlace places[4];
 };
-static_assert(sizeof(RayCuts) == 224);
+static_assert(sizeof(RayCuts) == 240);
+struct RayMark {
+  CutterPlace to;
+  MarkShape shape;
+  SurfaceImage image;
+  std::uint64_t mesh;
+  std::uint32_t indices, bits;  // 1: it has an image; 2: on a sheet; 4: from the scene; 8, 16: on its front, its back
+  float opacity;
+  std::uint32_t pad[3];
+};
+static_assert(sizeof(RayMark) == 176);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
@@ -245,6 +318,10 @@ struct EdgeRing {
   std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
 };
 static_assert(sizeof(EdgeRing) == 16);
+struct EdgePatches {
+  std::uint32_t count, closed, bases[2];
+};
+static_assert(sizeof(EdgePatches) == 16);
 struct EdgeCounts {
   std::uint32_t asked[3], cut, room[4];  // of triangles, pixels and shares
 };

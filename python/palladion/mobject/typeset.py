@@ -702,7 +702,7 @@ class Typeset(VectorFamily, Mobject):
         centre, as Manim's setter does. Alone, its height is the ink box's under the
         node's and the owners' linear parts, which a position does not change: where the
         scene's y reads the box's y alone, the ratio is that scale and needs no box. With
-        members of its own (Manim's family), the height is the family's."""
+        members of its own (Manim's family), the height is the family's extent along y."""
         refuse_bent_read(self)
         M = frame_of(self).M
         A = scene_linear(self)  # the owners above scale it too, on screen
@@ -711,7 +711,7 @@ class Typeset(VectorFamily, Mobject):
             self._refuse_turned(M)
             if self._submobjects or not (is_expr(C[1, 1]) or C[1, 1] != 0):
                 x0, y0, x1, y1 = self._ink_box()
-                return self._font_size * self.height / (y1 - y0)
+                return self._font_size * self._picture_height() / (y1 - y0)
             return self._font_size * abs(C[1, 1])
         if not self._submobjects and abs(C[1, 0]) <= 1e-12 * float(np.max(np.abs(C[:, :2]))):  # as `_refuse_turned`
             return self._font_size * abs(float(C[1, 1]))
@@ -720,7 +720,7 @@ class Typeset(VectorFamily, Mobject):
             raise ValueError(f"{type(self).__name__} {self.node.source!r} has no height, so it has no font size to "
                              "read (Manim divides by its height when made)")
         if self._submobjects:
-            return self._font_size * float(self.height) / (y1 - y0)
+            return self._font_size * float(self._picture_height()) / (y1 - y0)
         self._refuse_turned(M)
         ys = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]) @ C[1]
         return self._font_size * float(np.max(ys) - np.min(ys)) / (y1 - y0)

@@ -1,5 +1,6 @@
 // A package's frames with all of their light, through the frame loop: for the tests and for pld-traced-frames.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -12,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/graph/preset.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
@@ -93,6 +95,11 @@ class Frames {
       auto& s = *preset.settings;
       s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;
       if (ask.steps > 1) s.shutter_angle = ask.angle;
+      if (parts.formulas && std::ranges::any_of(parts.formulas->surfaces(), [](const auto& f) { return f.error.empty() && !f.tape_error.empty(); })) {  // as the daemon has it
+        s.expr_evaluator = schema::ExprEvaluator::Kernel;
+        for (auto& line : preset.class_preferences)
+          if (line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))}) line->implementations = {std::string(graph::expr_group(s.expr_evaluator))};
+      }
     });
     // What a frame waits for comes first: a machine that has none of them compiles all for ten minutes, in 25 GB of its memory.
     job.pipelines = pipelines_ = source::begin_pipelines(*job.registry, *job.preset, device_, pipelines_.get(), 2);

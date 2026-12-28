@@ -5,6 +5,7 @@
 #include <set>
 #include <thread>
 
+#include "blades.h"
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
 #include "table_build.h"
@@ -527,6 +528,24 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+/// Two pictures of one scene, made of things and of copies. The numbers of a path are its pixel's, so it goes the same way in both but
+/// where a rounding turns it: noise, and a small one.
+void nearly_same(const FramesAsk& ask, const std::array<std::vector<std::uint8_t>, 2>& pictures, double by, double mean, std::size_t one_in) {
+  ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
+  ASSERT_EQ(pictures[1].size(), pictures[0].size());
+  std::size_t off = 0;
+  double apart = 0, more = 0;
+  for (std::size_t at = 0; at < pictures[0].size(); ++at) {
+    const int is = int(pictures[1][at]) - int(pictures[0][at]);
+    apart += std::abs(is), more += is, off += std::abs(is) > 8;
+  }
+  const double codes = double(pictures[0].size());
+  std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
+  EXPECT_LT(apart / codes, by);
+  EXPECT_LT(std::abs(more / codes), mean);
+  EXPECT_LT(off, pictures[0].size() / one_in);
+}
+
 // The copies of a thing that have a look of their own are met with it, as so many things would be.
 TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   const std::array scenes{Film().three(false), Film().three(true)};
@@ -546,20 +565,34 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
     ASSERT_EQ(made.failure, "");
     pictures[copies] = seen.bytes;
   }
-  ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
-  ASSERT_EQ(pictures[1].size(), pictures[0].size());
-  // The numbers of a path are its pixel's, so it goes the same way in both but where a rounding turns it: noise, and a small one.
-  std::size_t off = 0;
-  double apart = 0, more = 0;
-  for (std::size_t at = 0; at < pictures[0].size(); ++at) {
-    const int by = int(pictures[1][at]) - int(pictures[0][at]);
-    apart += std::abs(by), more += by, off += std::abs(by) > 8;
+  nearly_same(ask, pictures, .4, .05, 300);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Copies that are each bent by their row are met where the row bends them, and send light on from there.
+TEST(TracedFrames, EachCopyIsMetInItsOwnForm) {
+  namespace blades = shapes::testing::blades;
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 240, ask.height = 135, ask.enough = {0, 256};
+  Pixels seen;
+  seen.keep(ask);
+  std::array<std::vector<std::uint8_t>, 2> pictures;
+  for (const bool copies : {false, true}) {
+    blades::Film film;
+    const auto scene = film.open({.copies = copies, .fill = false});
+    ASSERT_TRUE(scene);
+    source::Brought brought = source::brought_by(scene);
+    brought.blobs = film.blobs;
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene, brought), {1}, ask);
+    ASSERT_EQ(made.failure, "");
+    pictures[copies] = seen.bytes;
   }
-  const double codes = double(pictures[0].size());
-  std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
-  EXPECT_LT(apart / codes, .4);
-  EXPECT_LT(std::abs(more / codes), .05);
-  EXPECT_LT(off, pictures[0].size() / 300);
+  nearly_same(ask, pictures, .4, .05, 300);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

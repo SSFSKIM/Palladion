@@ -81,6 +81,11 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
     }
+    if (parts.formulas && std::ranges::any_of(parts.formulas->surfaces(), [](const auto& f) { return f.error.empty() && !f.tape_error.empty(); })) {  // as the daemon has it
+      s.expr_evaluator = schema::ExprEvaluator::Kernel;
+      for (auto& line : preset.class_preferences)
+        if (line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))}) line->implementations = {std::string(graph::expr_group(s.expr_evaluator))};
+    }
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight) line->implementations = {ask.group};

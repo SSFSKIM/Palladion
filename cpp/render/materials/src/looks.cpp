@@ -85,11 +85,15 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
       const auto place = f.residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
       head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
-      if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
+      if (const auto* posed = f.view3d.list->surface(look.draw)) {
+        head.value = posed->posed.values_at();
+        if (posed->posed.rested) head.place[0] = posed->posed.rest_at(), head.place[1] = 3;
+      }
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
       const auto streams = exprnodes::layout_of(draw.kernel);
-      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
+      head.uv[0] = streams.patches ? streams.shares_words() : streams.side_corners(), head.uv[1] = streams.patches ? view3d::abi::kInPatches : streams.folds;
+      if (const U rest = exprnodes::rest_words(draw, streams)) head.place[0] = rest, head.place[1] = 6;
     }
     if (draw.inside_of) head.bits = U((at.insides + i * sizeof(Inside) - (at.heads + i * sizeof head)) / sizeof(U));  // found_point.slang's
     put(at.heads + i * sizeof head, head);
