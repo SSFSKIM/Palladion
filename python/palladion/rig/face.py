@@ -119,6 +119,8 @@ WEDGE, RISES = .6, .5
 AHEAD = .5
 #: How far an iris goes across its eye when `look` is 1, in halves of that.
 ACROSS = .46
+#: What of a mouth's shape a muscle at one corner does by itself, and at which end that is, the figure's right one first (`Features._with_corners`).
+CORNERS = {"right corner": 0, "left corner": 1}
 #: Which of the seven places along a mouth lie by the five of its bite, and within its corners: of a whole one, and of the half that is
 #: seen of a face from its right side or its left.
 _FIVE = {None: [0, 2, 3, 4, 6], "right": [0, 2, 3], "left": [0, 1, 3]}
@@ -435,7 +437,17 @@ class Features:
             verbs, points = made[0].outlines(made)
         else:
             verbs, points = made[0][0], np.array([p for _, p in made], float)
-        self.pieces.append(Piece(name, part, Alike(verbs, dict(zip(shapes, points)), self.form), colour, inside, **paint))
+        self.pieces.append(Piece(name, part, Alike(verbs, self._with_corners(shapes, points) if part == "mouth" else dict(zip(shapes, points)), self.form), colour, inside, **paint))
+
+    def _with_corners(self, shapes, points) -> dict:
+        """The shapes of a piece of the mouth, and that of each corner alone pulled up as in a smile (`felt.CORNERS`), which no pose names."""
+        ways = dict(zip(shapes, points))
+        low, high = self._corners
+        for n, end in CORNERS.items():
+            at = np.clip((ways["rest"][:, 0] - low) / max(high - low, 1e-9), 0.0, 1.0)
+            u = np.clip(1.0 - (at if end == 0 else 1.0 - at) / .62, 0.0, 1.0)  # all of it at the corner, nothing a little past the middle
+            ways[n] = ways["rest"] + (u * u * (3 - 2 * u))[:, None] * (ways["smile"] - ways["rest"])
+        return ways
 
     def _eye(self, part: str, own: np.ndarray, shapes: dict) -> None:
         rest = shapes["rest"]
@@ -539,6 +551,10 @@ class Features:
                 p[:, 0] -= way * (BACK * np.maximum(at[1] - .3 * high - p[:, 1], 0) + ROUND * size[0] * low * far)
             return p
 
+        #: From where to where along the face the mouth goes at rest; of one that is seen from the side its other corner is as far past its front.
+        self._corners = [float(own[0, 0]), float(own[-1, 0])]
+        if aside:
+            self._corners[1 if aside == "right" else 0] += (1 if aside == "right" else -1) * abs(own[-1, 0] - own[0, 0])
         front, corner = (0, -1) if way < 0 else (-1, 0)
         edge = float(own[front, 0])
 
@@ -608,7 +624,7 @@ class Features:
                                  (way * far, up[3, 1]), (way * far, far), (-way * far, far)])
 
             # As one view of a head it has the skin's own lips drawn there, so between them it goes nearly straight out (`skin.Jaw`).
-            self.opens, self.opens_in_head = (Piece(OPENS, part, Alike(verbs, {n: seen(m, *by) for n, m in made.items()}, self.form), ink.mouth) for by in ((), ((.06, .06),)))
+            self.opens, self.opens_in_head = (Piece(OPENS, part, Alike(verbs, self._with_corners(made, [seen(m, *by) for m in made.values()]), self.form), ink.mouth) for by in ((), ((.06, .06),)))
 
     def __deepcopy__(self, memo) -> "Features":
         return self  # never changed
@@ -658,8 +674,9 @@ class Features:
         """Where the outlines of a part come to on the form in each of its shapes, `much` of it: the pose, and the places in the head's own space. An
         eye's with its lids up, down and shut as well; its iris is seen in it alone. `but`: a piece that isn't there."""
         ways, out = [p.draws for p in self.pieces if p.part == part and p.name != but and isinstance(p.draws, Alike)], []
-        for n in (None, *ways[0].names[1:]):
-            told = {k: much * (k == n) for k in ways[0].names[1:]}
+        shapes = [n for n in ways[0].names[1:] if n not in CORNERS]
+        for n in (None, *shapes):
+            told = {k: much * (k == n) for k in shapes} | dict.fromkeys(CORNERS, 0.0)
             each = [self._lids(dict(told), up, shut, np) for up, shut in ((0, 0), (1, 0), (-1, 0), (0, 1))] if part.endswith("eye") else [told]
             out.append(({} if n is None else {(part, ("drawing", n)): much}, np.concatenate(
                 [d.columns[0] + sum(float(w[k]) * c for k, c in zip(d.names[1:], d.columns[1:]) if w[k]) for d in ways for w in each])))

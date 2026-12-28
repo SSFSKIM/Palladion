@@ -32,7 +32,7 @@ from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
 from .drawn import One
-from .face import ACROSS, AHEAD
+from .face import ACROSS, AHEAD, CORNERS
 from .form import Turn, leaning
 from .head import ASLANT, LAGS, Acting, Does, Face, Spot, held_to
 from .meets import Lies, Painted, drawn_back, met, out_of_sight, painted, returning, toward
@@ -218,10 +218,10 @@ class Head(Acting):
         return tuple(node.read("value", i) if isinstance(v, X.Expr) else v for i, v in enumerate(values))
 
     def _write_out(self) -> None:
-        turn, look, blink, *_ = self._decide()
+        turn, look, blink, _, opens, _ = self._decide()
         yaw, pitch, roll = turn[:3]
         (yaw, pitch), (roll, blink) = self._kept("turn", yaw, pitch), self._kept("tilt", roll, blink)
-        pose = {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}
+        pose = self._shapes()
         round_, = self._kept("round", X.mod(yaw + math.pi, 2 * math.pi) - math.pi if isinstance(yaw, X.Expr) else _round(yaw))
         # The one whose side is nearest, the same for all of a frame's exposure.
         which = self._edges[-1][1] if self._edges else 0.0
@@ -252,9 +252,9 @@ class Head(Acting):
                 return Turn(turn.yaw + s.other_way(aside), turn.pitch + up, turn.roll + s.other_way(tilt), turn.x + x, turn.y + y)
 
             v._unsettled = False
-            does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), self._tall[i],
+            does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), fold(opens * self._tall[i]),
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if own and s.shoulders else s.other_way(stands[1])))
-            (v._lay if v._as is None else v._as.lay)(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
+            (v._lay if v._as is None else v._as.lay)(does, {(s.own(part), s.own_shape(what)): w for (part, what), w in pose.items()}, later)
             doing.append(does)
         for s, much, does in zip(self._sides, near, doing) if self._several else ():
             s.view._as.bend_features()
@@ -365,6 +365,10 @@ class _Seen(NamedTuple):
         """What the view calls a feature: a mirrored one's left eye is the head's right one."""
         side, _, rest = name.partition(" ")
         return f"{SIDES[1 - SIDES.index(side)]} {rest}" if self.way < 0 and side in SIDES else name
+
+    def own_shape(self, what: tuple) -> tuple:
+        """And a shape of one: a mirrored one's left corner of the mouth is the head's right one."""
+        return (what[0], self.own(what[1])) if what[1] in CORNERS else what
 
     @property
     def shoulders(self) -> bool:

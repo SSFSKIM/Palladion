@@ -257,7 +257,7 @@ class Alike:
         of it is."""
         r, at = frame or ([[1.0, 0.0], [0.0, 1.0]], (0.0, 0.0))
         axes = [(r[0][k], r[1][k]) for k in range(len(r[0]))]
-        ways = axes if tall == 1 else [(tall * a, tall * b) if k == 1 else (a, b) for k, (a, b) in enumerate(axes)]
+        ways = axes if _one(tall) else [(tall * a, tall * b) if k == 1 else (a, b) for k, (a, b) in enumerate(axes)]
         return axes + [(0.0, 0.0) if _none(weights[n]) else (weights[n] * a, weights[n] * b) for n in self.names[1:] for a, b in ways] + [tuple(at)]
 
     def points(self, values) -> np.ndarray:
@@ -274,6 +274,10 @@ class Alike:
         if self.form is not None:
             out.append((np.ones((len(self.columns[0]), 1)), [values[-1]]))
         return LinearPath(self.verbs, out, **kw)
+
+
+def _one(v) -> bool:
+    return isinstance(v, (int, float)) and v == 1
 
 
 def _none(v) -> bool:
