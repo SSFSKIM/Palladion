@@ -203,6 +203,7 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
         bool asks;
         uint from = ~0u;  // the first of the nodes that this pixel's answer lies between
         if (far == 0u) {
+            if (smooth) GroupMemoryBarrierWithGroupSync();  // the nodes of the part before are read until here
             const uint i = thread % kNodes;
             asks = smooth && thread < two * kNodes;
             if (smooth && thread == 0u) gRough = 0u;

@@ -15,7 +15,7 @@ float3 developedAs(uint by, float3 light) {
     }
 }
 float3 developed(uint by, float3 light) {  // `by`: AirHead::look, with the exposure in its upper half where there is one
-    // The half's bits as a float's. One under 2^-14, which is no such number, comes out larger: no light shows by either.
-    const float exposed = by >> 16u != 0u ? asfloat((by >> 16u << 13u) + 0x38000000u) : 1.0;
+    const uint half_ = by >> 16u;  // 0: an exposure of 1. Below 0x400 the half has no leading 1
+    const float exposed = half_ == 0u ? 1.0 : half_ < 0x400u ? float(half_) * 5.9604644775390625e-8 : asfloat((half_ << 13u) + 0x38000000u);
     return developedAs(by & 0xffffu, light * exposed) / exposed;
 }
