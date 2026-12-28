@@ -153,6 +153,15 @@ class Figure:
             else:
                 when = self._apart(k, [m for m in between if any(self.looks[of].touch[numbers[k][of], numbers[m][of]] > 0 for of in (0, 1))])
                 key[k] = [(one, (-1, when, -1) if a > b else (0, when, 1)), (two, (1, when, 1) if b > a else (0, when, -1))]
+        # a hand goes with its arm, though the hand itself lies over nothing
+        way, joined = lambda k: slots[k][1] - slots[k][0], lambda k, m: all(look.touch[numbers[k][of], numbers[m][of]] > 0 for of, look in enumerate(self.looks))  # noqa: E731
+        todo = [k for k in key if len(key[k]) == 2]
+        while todo:
+            m = todo.pop()
+            for k in key:
+                if k not in stays and len(key[k]) == 1 and way(k) * way(m) > 0 and joined(k, m):
+                    key[k] = [((slots[k][of], 0, pairs[k][of]), f) for of, (_, f) in enumerate(key[m])]
+                    todo.append(k)
         # movers that lie together go at one time
         for k in key:
             for m in key:

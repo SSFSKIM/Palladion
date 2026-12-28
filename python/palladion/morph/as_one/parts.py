@@ -41,6 +41,8 @@ BESIDE, OTHER, ALIKE = 1.8, .6, 1.9
 HELD, KIN = .2, .35
 #: What a part may cost that is a twin of another beside it, and how far it may turn to go behind that.
 TWIN, FOLLOWS = .75, 1.0
+#: So near to where it was, of its length, another thing is there instead of it.
+NEARBY = .6
 #: How many of the other's parts are looked at for each, how many ways turned, how many beside it, and how often it is passed on, and all of it gone through.
 FEW, WAYS, NEAR, ROUNDS, OFTEN = 9, 4, 7, 7, 3
 
@@ -305,6 +307,7 @@ def met(first: Looks, second: Looks, same: Sequence[tuple[set, set]] = (), marks
     if len(pairs) > 1:
         for of in (0, 1):
             _twins((first, second), of, pairs, turns, costs, behind)
+    _instead((first, second), pairs, turns, costs, behind)
     alone = tuple([k for k in range(len(x.parts)) if k not in {p[of] for p in pairs}] for of, x in enumerate((first, second)))
     much = []
     for of, x in enumerate((first, second)):
@@ -360,6 +363,37 @@ def _twins(sides: tuple[Looks, Looks], of: int, pairs: list, turns: list, costs:
             pairs.append((order, to[j]) if of == 0 else (to[j], order))
             turns.append(complex(z[j] if of == 0 else 1 / z[j]))
             costs.append(0.0)
+
+
+def _instead(sides: tuple[Looks, Looks], pairs: list, turns: list, costs: list, behind: dict) -> None:
+    """What is painted on a part in the one drawing, and something else at the same place of it in the other, a smile and an open mouth: the one becomes the other."""
+    from scipy.optimize import linear_sum_assignment
+
+    own = [x.masks.reshape(len(x.parts), -1).sum(1) for x in sides]
+    host: list[dict] = []
+    for of, x in enumerate(sides):
+        its, has = {}, {p[of]: k for k, p in enumerate(pairs) if k not in behind}
+        for k in range(len(x.parts)):
+            if k not in {p[of] for p in pairs}:
+                on = [m for m in has if m < k and own[of][m] > own[of][k] and (x.masks[k] & x.masks[m]).sum() > .8 * own[of][k]]
+                if on:
+                    its[k] = has[max(on)]
+        host.append(its)
+    one, two = map(list, host)
+    if not one or not two:
+        return
+    far = np.full((len(one), len(two)), 9.0)
+    long = [[float(np.ptp(x.parts[k].line, 0).max()) for k in its] for x, its in zip(sides, (one, two))]
+    for a, i in enumerate(one):
+        for b, j in enumerate(two):
+            if (h := host[0][i]) == host[1][j] and 1 / 3 < long[1][b] / max(long[0][a], 1e-12) / abs(turns[h]) < 3:
+                d, e = (x.parts[k].middle - x.parts[m].middle for x, k, m in zip(sides, (i, j), pairs[h]))
+                far[a, b] = abs((d[0] + 1j * d[1]) * turns[h] - (e[0] + 1j * e[1])) / max(long[1][b], long[0][a] * abs(turns[h]))
+    for a, b in zip(*linear_sum_assignment(far)):
+        if far[a, b] < NEARBY:
+            pairs.append((one[a], two[b]))
+            turns.append(turns[host[0][one[a]]] * long[1][b] / max(long[0][a], 1e-12) / abs(turns[host[0][one[a]]]))
+            costs.append(ALIKE)
 
 
 class _Alike:
