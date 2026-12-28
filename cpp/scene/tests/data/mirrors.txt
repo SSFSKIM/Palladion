@@ -94,9 +94,9 @@ frame_snapshot.cpp	ef0dcbbb803d4f454a6373668383c680
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
 # Drawing from a performance: read_at_opening still supplies Varies::one_epoch and index_presence. The user's
 # gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
-# C5 (the build's look at a film's frames, evaluate_stretch): own_varies holds over several frames of a film too, where it asks each
-# clip that holds within one. Within a frame it says what it said, and that is all that varies.cpp mirrors.
-static_path.cpp	9faa63011b4a44befe6568eeef05cc29
+# C5 (the build's look at a film's frames, evaluate_stretch): varying_steps can be asked over several frames of a film, where each clip
+# that holds within one may change. Within a frame nothing is another, and that is all that varies.cpp mirrors.
+static_path.cpp	df16466941d28b4e073ab48c9a664534
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
