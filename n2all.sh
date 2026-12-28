@@ -1,0 +1,2 @@
+tools/bootstrap --require-extra cpu-vulkan >/dev/null 2>&1 || tools/bootstrap >/dev/null; cmake --preset release >/dev/null; cmake --build --preset release ${T:+--target $T} > build.txt 2>&1 || { grep error -A6 build.txt | head -80; exit 1; }
+O=${O:-n2bin}; mkdir -p $O; for b in palladion palladiond pld-ir pld-shaderc pld-frame-stages pld_gpu_battery; do f=$(find build/release -name $b -type f -perm -u+x | head -1); [ -n "$f" ] && cp $f $O/; done; ls -la $O
