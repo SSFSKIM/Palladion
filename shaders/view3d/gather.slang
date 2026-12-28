@@ -132,8 +132,10 @@ void gatherAt(uint2 cell) {
         return;
     }
     const uint2 p = uint2(pixelIn(cell, pixel));
+    // The same numbers in every frame, though mirrors take others where a camera goes: what a mirror's rays leave is a pixel's grain, and
+    // new grain in each frame is less seen; what is left here is as wide as places share, and would flicker as a whole.
     const uint count = g.frame->first, turn = spreadBits(cell.x) | spreadBits(cell.y) << 1;
-    keepAt((uint*)g.rays, cell, nearBy(askerOf(p, surfaceAt(surfaces(), int2(p), 0u)), count, turn * count, seedOf(g.frame->set, 0x6a09u)), pixel);
+    keepAt((uint*)g.rays, cell, nearBy(askerOf(p, surfaceAt(surfaces(), int2(p), 0u)), count, turn * count, seedOf(1u, 0x6a09u)), pixel);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
