@@ -144,7 +144,7 @@ What it takes: `painted` under two shadows that multiply and three shafts that s
 | 4K | 4.01 s | 8.10 | 3.88 |
 | 4K, the shadows and shafts in layers of their own | 4.05 s | 8.17 | 3.91 |
 
-So keeping no longer doubles such a film, and does not yet make it faster. The pass takes 1.0 ms a frame at 1080p for 0.6 without shades, and the three shafts, which the rule leaves drawn, 0.7. By the rule they are worth less than a reading each, so what a soft edge with grain takes is counted too low, or their run's own cost is.
+So keeping no longer doubles such a film. In these runs the three shafts were still drawn, .7 ms a frame; since 2026-12-28 they are kept as well, which halves the overlay again ("What is worth keeping").
 
 ## Whole frames, measured (2026-12-24, NVIDIA L4, `pld-n5-layer-frames`)
 
@@ -430,7 +430,14 @@ So the rule finds the choice that takes the frame least. A layer that is kept co
 | one | .15 ms | .18 | .25 | .26 | .23 | .25 | .26 |
 | six | .17 | .24 | .47 | .50 | .38 | .53 | .63 |
 
-So a run takes .14 to .2 ms before it has drawn anything to speak of, and a shape in it .005 to .07. An L4 takes 2.3 times as long, which makes the run six to nine readings and not three. Reading a layer as small as these takes .012 ms, about half of one that covers the frame. The rule now counts six readings for a run (`run_costs`), and for a layer one reading and two more times the share of the frame that it covers. So a few small soft shapes over kept layers are kept, too. Of nine films only the one with the shafts keeps other layers for it.
+So a run takes .14 to .2 ms before it has drawn anything to speak of, and a shape in it .005 to .07. An L4 takes 2.3 times as long, which makes the run six to nine readings and not three. Reading a layer as small as these takes .012 ms, about half of one that covers the frame. The rule now counts six readings for a run (`run_costs`), and for a layer one for each picture it is cut into and two times the share of the frame that it covers. So a few small soft shapes over kept layers are kept, too. Of nine films only the one with the shafts keeps other layers for it: two shadows that multiply and three shafts that screen, over `painted`, the overlay on the GPU a frame and 360 frames (L40S, three runs):
+
+| | no layers kept | kept, the shafts drawn | all kept |
+|---|---|---|---|
+| 1080p | 1.12 ms, 1.03 s | .66 ms, .66 s | .35 ms, .57 s |
+| 4K | 3.01 ms, 2.21 s | 2.07 ms, 1.54 s | 1.22 ms, 1.31 s |
+
+With two times the share for each picture of a layer, `orbits` drew its main layer, of three pictures, from frame 2,444 on, and took .09 ms a frame longer there.
 
 Through the daemon on an L4 (2026-12-26, 38c6014bd6, seconds, the shorter of two runs; "before" keeps layers as #1101 does):
 
@@ -513,7 +520,8 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |
 | Shades inside a group that is laid, or over nothing | what is below may let light through, so what a draw makes of it depends on how much is there: those layers are binned, as before |
 | A shade over added light, as a shadow that falls on a lamp's glow | the pass would have to keep a sum for each shade and cut it at white; until then those layers are binned |
-| The three shafts of the sample film are drawn and take 0.7 ms a frame, a dozen readings | time soft edges with grain alone in a run, and count them by it |
+| A plain shape that moves by itself over kept layers is drawn, and its run takes a third of the overlay (.15 of .35 ms, L40S 1080p) | only costly paints are looked for in a space of their own (`LayerTimes::own`); every shape there would be more runs to choose among, and more pictures |
+| `orbits` takes longer with kept layers on an L40S (4.3 s for 3.3), though its frames take the GPU less | find what waits when a zoom makes its layers again |
 | A run that both multiplies and screens is drawn twice | the front passes could give both pictures from one binning and one coverage |
 
 ## Order of building

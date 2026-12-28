@@ -692,7 +692,7 @@ double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std
       items.push_back({0, kNever, run, run});
     } else if (s.kind == Step::Run) {
       const Found& r = memo_.runs[run++];
-      items.push_back({r.worth, keep_[first] ? least_ / 9 * (1 + 2 * r.share) * double(many_[first]) : kNever, first, run});
+      items.push_back({r.worth, keep_[first] ? least_ / 9 * (double(many_[first]) + 2 * r.share) : kNever, first, run});
     } else if (const Does what = does(s.group, sc, frame); what == Does::Nothing) {
       ++open;
     } else {
