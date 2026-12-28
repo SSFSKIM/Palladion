@@ -222,7 +222,10 @@ def _reader():
             if target.channel == "property" and "_at_rest" in target.node.__dict__:
                 return np.float64(target.node._at_rest[target.component])
             if target.channel == "property" and "_says_now" in target.node.__dict__:  # what the film finds out frame by frame, as the script has it
-                return np.float64(target.node._says_now()[target.component])
+                said = self.__dict__.setdefault("said", {})
+                if id(target.node) not in said:
+                    said[id(target.node)] = target.node._says_now()
+                return np.float64(said[id(target.node)][target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
             if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)
@@ -250,7 +253,8 @@ def _reader():
                     stands[id(h)] = h._world_now()
                 return np.float64(stands[id(h)][row, col])
             if self.state is not None:
-                h = self.state.answer(h, "get_center") or h
+                there = self.state.answer(h, "get_center")
+                h = h if there is None else there  # whose truth is whether anything is in it, which takes going through all of it
             v = _world(h, target.component) if target.channel == "world" else _box_component(h, target.channel, target.component)
             if isinstance(v, X.Expr):
                 self.held.append(v)

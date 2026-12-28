@@ -167,7 +167,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion.timeline import view as view_of_scene
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
-            from palladion.rig import joined, sheet
+            from palladion.rig import alike, joined, sheet
             from palladion.theme import tokens
 
             if at is not None and bakes.moves(core.root):
@@ -179,6 +179,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             compiler.compile()
 
             settle_shadows(core, compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ())
+            alike.settle(core)
             edge.settle(core)
             grain.settle(core)
             nets: dict = {}  # under what figures bend, for what is painted on it

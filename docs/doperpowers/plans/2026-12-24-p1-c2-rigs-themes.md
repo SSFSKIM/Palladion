@@ -291,6 +291,11 @@ Found while drawn figures took over feelings and the walks of the solid ones (20
 | A solid figure that goes `along` another's walk and has to hurry | Its hips go up and down twice as fast as in a walk of its own | The seconds of its steps are squeezed evenly; the time on both feet should not be |
 | A line of the script that reads where a strand is after it was let go, or while a hand has an end of it | Where the pose alone would have it | Its steps are of the film; `.live` is right, and so is a hand that goes there |
 | Something that rests on a thing | Some 2 ms of a frame's evaluation for each contact | Only where a film says one; how to have it cheaper is in the design page of what rests on something |
+| What a part of a figure of several sides gets later that is no colour, opacity or width of a line: another outline (`Transform`), another gradient or picture, a member more | It shows on the side that was drawn; the other half stays as it was made (`rig/alike.py`) | Give it to the part before `add`, or draw both sides |
+| A part whose other half was painted by itself (`g["back part 1"]["mirrored"]`) and whose own drawing is painted too | Each keeps its colour | An author who paints a half by itself means it |
+| `figure.remove(part)` of what a joint carries, and `add` again on the back of what was taken off | The one does nothing, the other is refused by name; so on figures of one side too, and before the 55th | It is taken off with `part.visible = False` or a fade |
+| A head in the world whose camera follows what only the film knows | A line of the script reads it as if the camera hadn't gone; `.live` is right | Where such a camera is isn't known to the script; elsewhere a line reads what is seen |
+| Two stiff pieces of which the one is less than a third as high as the other, though they are the same thing | Each goes with the head, and the one takes the other's place | Told apart from a pin beside glasses by that alone |
 
 ## Open
 

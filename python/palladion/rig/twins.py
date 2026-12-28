@@ -25,13 +25,14 @@ CORNER, STEPS = .6, 12
 UNLIKE, COLOUR = 3.0, 2.0
 
 
-def pairs(mine: Sequence, theirs: Sequence, near: float) -> dict[int, tuple]:
+def pairs(mine: Sequence, theirs: Sequence, near: float, base: tuple[bool, bool] = (True, True)) -> dict[int, tuple]:
     """The parts that two views both draw by themselves: about as large, in about one colour, and about `near` to each other where the views change (`UNLIKE`). Of
     several that are alike all are as near to theirs together as they can be, so that the petals of a flower keep their order. `mine`, `theirs`: the paths of the two
-    that go together, each its `Lies`, the path and its shape. For the nth of mine the two as they lie, and which of theirs that is."""
+    that go together, each its `Lies`, the path and its shape; `base`: whether the largest of either is what the others lie on, and none of them. For the nth of mine the two as they
+    lie, and which of theirs that is."""
     from scipy.optimize import linear_sum_assignment
 
-    a, b = ({k: Part.of(*them[k]) for k in small(them)} for them in (mine, theirs))
+    a, b = ({k: Part.of(*them[k]) for k in small(them, on)} for them, on in zip((mine, theirs), base))
 
     def unlike(p: Part, q: Part) -> float:
         colour = np.abs(np.subtract(p.looks, q.looks)).max()
@@ -42,6 +43,23 @@ def pairs(mine: Sequence, theirs: Sequence, near: float) -> dict[int, tuple]:
     far = np.array([[unlike(p, q) for q in b.values()] for p in a.values()]).reshape(len(a), len(b))
     i, j = list(a), list(b)
     return {i[k]: (a[i[k]], b[j[m]], j[m]) for k, m in zip(*linear_sum_assignment(far)) if far[k, m] < UNLIKE}
+
+
+def whole_pairs(mine: Sequence[tuple], theirs: Sequence[tuple], near: float) -> list[tuple[int, int]]:
+    """The same of stiff pieces, glasses, a pin, which go over whole: each its places where the views change, and how its largest path looks. One of the one is one of the other, or none: about as
+    high, for as a head turns it gets narrower and no lower, and about where that is."""
+    from scipy.optimize import linear_sum_assignment
+
+    def unlike(p: np.ndarray, a: tuple, q: np.ndarray, b: tuple) -> float:
+        (low, high), (its_low, its_high) = ((v.min(0), v.max(0)) for v in (p, q))
+        wide, tall = np.maximum(its_high - its_low, 1e-9) / np.maximum(high - low, 1e-9)
+        if not .3 < tall < 3.4 or not .1 < wide < 10:
+            return UNLIKE
+        colour = np.abs(np.subtract(a, b)).max()
+        return min(float(((low + high - its_low - its_high) ** 2).sum()) / 4 / near ** 2 + min((colour / .1) ** 2, COLOUR), UNLIKE)
+
+    far = np.array([[unlike(*p, *q) for q in theirs] for p in mine]).reshape(len(mine), len(theirs))
+    return [(int(a), int(b)) for a, b in zip(*linear_sum_assignment(far)) if far[a, b] < UNLIKE]
 
 
 def _walked(curves: np.ndarray, steps: int = STEPS) -> np.ndarray:
@@ -180,8 +198,10 @@ def large(them: Sequence) -> int:
     return max(range(len(them)), key=lambda i: float(np.prod(np.ptp(them[i][2].points, axis=0))), default=0)
 
 
-def small(them: Sequence) -> list[int]:
-    return [k for k, (_, h, shape) in enumerate(them) if k != large(them) and picture_of(h) is None and np.sum(np.asarray(shape.verbs) == fb.PathVerb.MoveTo) == 1]
+def small(them: Sequence, base: bool = True) -> list[int]:
+    """Which are parts by themselves. `base`: the largest is what the others lie on."""
+    own = large(them) if base else None
+    return [k for k, (_, h, shape) in enumerate(them) if k != own and picture_of(h) is None and np.sum(np.asarray(shape.verbs) == fb.PathVerb.MoveTo) == 1]
 
 
 def _along_all(lines: Sequence[np.ndarray]):
@@ -205,20 +225,20 @@ def back(mine: Sequence, goes: Returning, skins: Sequence[Lies], between: Met, w
             goes.put(k, shape.points, skins, between, way, within)
 
 
-def onto(mine: Sequence, both: Container[int], between: Met, way: int, edges: Sequence[Met], near: float, hangs: bool) -> dict:
+def onto(mine: Sequence, both: Container[int], between: Met, way: int, edges: Sequence[Met], near: float, hangs: bool, base: bool = True) -> dict:
     """Where the parts of a drawing go that are drawn by themselves, which how the whole drawing goes doesn't say. What `both` views have (`pairs`) is halfway
     between the two (`meets.Toward.put`). What only this one has, a nose of a line, the blush of a cheek on the far side, comes to lie in the outline that both have where they change, if
     it is no farther than `near` from that: seen from the side a nose is the edge of the face. A lock that hangs there goes back to its root. `edges`: whose
-    outlines count; `hangs`: it is hair. Gives how far the points of the nth of mine that has no like are then from where they would be."""
+    outlines count; `hangs`: it is hair, and has roots on what it lies on, if there is any (`base`). Gives how far the points of the nth of mine that has no like are then from where they would be."""
     from scipy.spatial import cKDTree
 
     if not mine:
         return {}
     lines, out = [a for m in edges for a in m.laid.outline], {}
     edge = _along_all(lines) if lines else None
-    whole = mine[large(mine)]
+    whole, hangs = mine[large(mine)], hangs and base
     root = cKDTree(between.half(whole[0].there(all_along(whole[2].verbs, whole[2].points)), way)) if hangs else None
-    for k in (k for k in small(mine) if k not in both):
+    for k in (k for k in small(mine, base) if k not in both):
         lies, _, shape = mine[k]
         half = between.half(lies.there(shape.points), way)
         if edge is not None and np.median((far := edge.query(half))[0]) < near:
