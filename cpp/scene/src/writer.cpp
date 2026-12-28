@@ -4327,7 +4327,7 @@ void Writer::tier1_opening(const Scene& s0) {
       if (d->kind == Draw3::Kind::Kernel)
         kernels3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}});
       if (d->kind == Draw3::Kind::Shape)
-        shapes3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}, {}, {}, told_by(i)});
+        shapes3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), {}, {}, {}, {}, told_by(i)});
       if (prep(i).copied >= 0) copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), rows_over(s0, i), {}});
       if (!prep(i).marks.empty())
         if (Marks3 m = marks(s0, i); !m.marks.empty()) m.run = std::uint32_t(runs3_.size()), m.draw = std::uint32_t(draws.size()), marks3_.push_back(std::move(m));
