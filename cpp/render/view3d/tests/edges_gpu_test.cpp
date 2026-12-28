@@ -288,8 +288,13 @@ TEST_F(Edges, AFineLineHasNoGap) {
         least = std::min(least, sum), most = std::max(most, sum);
       }
       std::printf("[edges] %-10s a line of %.2f pixels: %.3f to %.3f in a column\n", edge_group(ways[k]).c_str(), widths[row], least, most);
-      if (ways[k] == 0) EXPECT_TRUE(row > 1 || least < .01) << "it has no gap to begin with";
-      else EXPECT_NEAR(least, widths[row], .05 + .1 * widths[row]) << edge_group(ways[k]), EXPECT_NEAR(most, widths[row], .05 + .1 * widths[row]) << edge_group(ways[k]);
+      if (ways[k] == 0) {
+        EXPECT_TRUE(row > 1 || least < .01) << "it has no gap to begin with";
+        continue;
+      }
+      const double near = .05 + .1 * widths[row];
+      EXPECT_NEAR(least, widths[row], near) << edge_group(ways[k]);
+      EXPECT_NEAR(most, widths[row], near) << edge_group(ways[k]);
     }
   }
   U other = 0;
