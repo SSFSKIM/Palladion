@@ -88,8 +88,8 @@ Measured with the engine itself (`palladion master`, the shutter open all the fr
 
 | | 8 even steps | **by pixel** | a drawn frame |
 |---|---|---|---|
-| `tangent_zoom`, 1920x1080 | .45 to .64 | **.98 to 1.02** | 3 to 4 ms more |
-| the same, 3840x2160 | 1.23 to 1.32 | **3.0 to 3.3** | 12 to 14 ms more |
+| `tangent_zoom`, 1920x1080 | .45 to .64 | **.98 to 1.14** | 3 to 4 ms more |
+| the same, 3840x2160 | 1.23 to 1.51 | **3.0 to 3.7** | 12 to 15 ms more |
 | `shear`, 1920x1080 | .53 to .58 | **.31 to .34** | faster |
 
 - **`tangent_zoom`, frame 40, against C9's exact picture** (letters left out): even steps rms 4.73, most 79, 374,088 pixels over 4 codes; by pixel rms .26, most 7.3, 74 pixels over 4.
@@ -101,7 +101,7 @@ Measured with the engine itself (`palladion master`, the shutter open all the fr
 Known, and left as it is:
 
 - **Two outlines that become one, or another number of them,** are drawn by the even steps for that part of the shutter.
-- **A frame has room for 2^28 looks (2 GB).** One that asks for more has fewer of each pixel, as many as fit whatever its pixels ask for (32 at 3840x2160 where all of them need many). `tangent_zoom` in 4K asks for 137 to 160 million, where its finest grid lies over the frame. Past 2^21 meetings of a piece with a tile, or 131,072 tiles in 8 parts, a frame has the even steps.
+- **A frame has room for 2^28 looks (2 GB).** One that asks for more has fewer of each pixel, as many as fit whatever its pixels ask for (32 at 3840x2160 where all of them need many). `tangent_zoom` in 4K asks for 137 to 160 million, where its finest grid lies over the frame. Tried with a quarter of the room: the film ends, a frame alone and in the film is the same, and at 8 looks a pixel it is about as good as the even steps (rms 5.1 to 5.2 off the full one). Past 2^21 meetings of a piece with a tile, or 131,072 tiles in 8 parts, a frame has the even steps.
 - **How many groups a card starts by one indirect dispatch** isn't asked: `tangent_zoom` in 4K needs 270,000, which NVIDIA's cards take and one that stops at 65,535 doesn't.
 - **`palladion render` and `sheet`** draw flat packages by the renderer from before the frame loop, whose blur is the 8 steps still. Videos go by the loop.
 
