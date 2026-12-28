@@ -49,6 +49,20 @@ def test_its_parts_go_with_its_bones_as_in_its_plain_form(pld_ir, tmp_path):  # 
     assert np.allclose(at, (.6, 1.4, 1.0), atol=1e-3)  # round the turn of the post it is on, which is a word's
 
 
+def test_what_hangs_lies_as_it_was_made_where_a_card_has_the_body_reach_too_far():
+    """A ball that it is to stay out of may be drawn around it: that keeps it from going in further, and doesn't lift it off where it is."""
+    spots = [(0, 0, 1.0), (0, .05, .8), (0, .08, .6)]
+    ways = {}
+    for r in (.01, .30):
+        f = P.Figure.made("post", {"post": (0, 0, 0), "a": ("post", spots[0]), "b": ("a", spots[1])}, parts={"post": P.Box(.05, .05, 1).shift((0, 0, .5))}, own={"nods": ["post turn.x 1"]},
+                          hangs={"tail": {"bones": ["a", "b"], "to": spots[2], "gives": [.5, .5], "falls": 0, "before": [["post", 0, 0, .7, r]]}})
+        for nods in (0.0, .5):
+            S = f.act({0: {"nods": nods}}, alive=0).state([1.0])
+            ways[r, nods] = np.stack([S.matrix(b)[0, :3, :3] for b in ("a", "b")])
+    assert np.abs(ways[.30, 0.0] - ways[.01, 0.0]).max() < .06
+    assert np.abs(ways[.01, .5] - ways[.01, 0.0]).max() > .1
+
+
 def test_a_script_says_a_lamp_as_a_modellers_file_does(tmp_path):
     spec = importlib.util.spec_from_file_location("lamp", Path(__file__).parents[4] / "tools/figures/lamp.py")
     lamp = importlib.util.module_from_spec(spec)
@@ -251,6 +265,15 @@ def test_a_bone_may_be_called_keys():
     S = F.rig(F.said(dict(F.pose({"tips": .5, "fat": 1.0}).items()), 1), 1)
     P0 = F.file.skins.points(f.meshes[0], S, "end")[0]
     assert np.ptp(P0[:, 0]) == pytest.approx(2.0) and np.allclose(S.matrix("keys")[0, :3, 3], (0, -.3, .5)) and S.matrix("keys")[0, 2, 2] < .95
+
+
+def test_a_shape_goes_round_by_its_middle():
+    f = P.Figure.made("lid", {"head": (0, 0, 0)}, parts={"head": P.Box()}, own={"shut": ["key:shut 1"], "aside": ["key:shut.mid 1"]},
+                      skins=P.Skin(P.Box(1, .2, .1), along=("head",), shapes={"shut": (lambda p: p + (0, 0, -1), lambda p: p + (0, -.2, 0)), "shut.mid": lambda p: p + (.3, 0, 0)}))
+    F = f.plain
+    at = lambda **much: F.file.skins.points(f.meshes[0], F.rig(F.said(dict(F.pose(much).items()), 1), 1), "end")[0].mean(0)  # noqa: E731
+    assert np.allclose([at(), at(shut=.5), at(shut=1.0)], [(0, 0, 0), (0, -.2, -.5), (0, 0, -1)], atol=1e-6)
+    assert np.allclose(at(aside=1.0), (.3, 0, 0), atol=1e-6)  # one that is only called so goes by itself
 
 
 def test_two_look_at_each_other_who_are_told_each_other_whole(pld_ir, tmp_path):  # noqa: F811

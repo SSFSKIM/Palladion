@@ -174,7 +174,7 @@ class FrameData {
   uint64_t serial_ = next_serial();
   static uint64_t next_serial();
   std::shared_ptr<const DrawnSoft> drawn_soft_;
-  std::vector<PaintsWith> standing_;  // until `settle`
+  std::vector<PaintsWith> standing_, going_;  // the pictures that stand, and all of the frame's; until `settle`
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_, points_once_;
   mutable uint64_t points_ = 0;

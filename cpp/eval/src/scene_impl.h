@@ -75,6 +75,7 @@ inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::Prope
 struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
+  std::shared_ptr<const RowTables> rows;   // where it reads rows of tables
   bool reads = false;                      // it reads another node (C3 AD6)
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
@@ -300,6 +301,7 @@ struct KernelInfo {
   /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
   bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
+  std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
@@ -308,6 +310,8 @@ inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
 /// And, asked for, the outputs of KernelInfo::values.
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads, std::vector<double>* tables = nullptr);
+/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid.
+void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads, std::vector<double>& out);
 
 class FormulaTable;  // formulas.h
 
@@ -704,6 +708,7 @@ struct NodePrep : SourcePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {
     std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
@@ -1404,7 +1409,8 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
-  std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
+  bool copies = false;                    // a package with copies or lines in space, or a cloud of points
+  std::shared_ptr<const RowTables> rows;  // of one, or of one in which a formula reads a row
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
@@ -1424,6 +1430,7 @@ struct SceneEvaluator::Impl {
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels, and skins whose faces are divided with their meshes
+  std::map<ir::Hash, std::uint32_t> picture_files;        // the resources of pictures that are files, by ir::picture_file_name
   std::map<ir::Hash, OpenedSkin> skins;                   // by the package's
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   bool blends = false;  // some node's blend is not Normal
@@ -1593,6 +1600,7 @@ struct SceneEvaluator::Impl {
   bool in_world = false, planes = false;  // some entry stands in the world, and some on a plane there
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
+  std::vector<std::uint32_t> layer_run;  // steps_of(layer_steps): positions in `order`
   double frame_distance = 20;  // package.fbs Camera.frame_distance
   /// How entry `entry` of layer `layer` is laid out; computed when first asked.
   const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;
@@ -1759,7 +1767,7 @@ struct SceneEvaluator::Impl {
   std::size_t runs_kept() const { return 8 + walkers.load(std::memory_order_relaxed); }
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   /// `domain`: the one as whose nodes see it, at its own time `t`.
-  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0) const;
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0, double told = 1) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
   void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
 

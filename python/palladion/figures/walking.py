@@ -46,6 +46,8 @@ NARROW = .5
 OVER, HANGS = .75, .055
 #: How far the head nods after the body as that goes up and down, in radians for each leg's length in a step.
 NODS = 4.0
+#: And at most, however hard a body comes down whose hind legs are shorter than its stride asks.
+NODS_MOST = .22
 #: In how many steps' time a body on four legs begins to sink for a leg that will be at its longest.
 SINKS_IN = .08
 #: How much of a way of walking is left in a step on the spot.
@@ -494,6 +496,7 @@ class Way:
 
         early, late = lambda by: np.interp(q + by, q, turn), lambda v, by: np.interp(q - by, q, v)  # noqa: E731
         bobs = NODS * (late(up, .12) - late(up, .24)) / self.leg * going  # a head comes after the body that carries it
+        bobs = bobs / (1 + (bobs / NODS_MOST) ** 4) ** .25
         ahead = AHEAD * np.clip(_blurred(early(TWISTS) - turn, .1 * a_step), -.7, .7) if two else zero  # a body turns from the head down
         chest = chest[0] + ahead, *chest[1:]
         out |= {("hips", k): v for k, v in zip(("turn", "nod", "tilt"), hips)} | {("chest", k): v for k, v in zip(("turn", "nod", "tilt"), chest)}
@@ -550,24 +553,29 @@ class Walk(Animation):
     _known = False
     _during = None, 0.0  # in which play of the script it is, and how many seconds after that begins
 
-    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None,
+    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None, flies: bool | None = None, lands: bool = True,
                  run_time=None, rate_func=linear, key: str | None = None, **gait):
         self._figure = f = figure._itself
         if to is not None and by is not None or to is None and by is None and facing is None:
             raise ValueError("a walk goes `to` a place or a thing, or `by` a distance, or turns on the spot to what it is `facing`: say one of them")
-        self._own = going.of_its_own(f.plain)
+        through = tuple(through)  # what is read more than once
+        waits = [w for w in f._walks if not w._known]
+        stands = waits[-1].after if waits else f._stands_at()
+        self._air, self._lands = self._through_air(f, stands, to, through, ground, flies), lands
+        if not lands and not self._air:
+            raise ValueError("lands: only one that walks and flies goes on in the air at the end of its way, and this walk is on the ground")
+        self._own = self._air or going.of_its_own(f.plain)
         ways, kind = (going.TRAVELS, going.Travel) if self._own else (PACES, Paces) if len(_pairs(f.plain.legs)) > 1 else (G.GAITS, G.Gait)
         if isinstance(mood, (list, tuple)) and not mood:
             raise ValueError("mood: a list of ways of walking, one after the other, names one at least")
         how = [acting.Walk._manner(m, ways, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
         if odd := set(gait) - {x.name for x in dataclasses.fields(kind)}:
-            raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, mood, push, first, ground, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
+            raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, mood, push, first, ground, flies, lands, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
         self._how = [(h if push == 1 else h.pushed(push)).but(**gait) for h in how]
-        self._goes = dict(to=to, by=by, facing=facing, through=tuple(through), before=before, first=first, ground=ground)
-        waits = [w for w in f._walks if not w._known]
+        self._goes = dict(to=to, by=by, facing=facing, through=through, before=before, first=first, ground=ground)
         self._lies = f._feet_now()
         self._was = self._left_by(waits[-1] if waits else None)
-        self._begin(waits[-1].after if waits else f._stands_at())
+        self._begin(stands)
         f._walks.append(self)
         for n in self._way.rows:
             if n[0] != "place":
@@ -575,6 +583,22 @@ class Walk(Animation):
         super().__init__(figure, run_time=self._way.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
         self.suspend_mobject_updating = False
         self.__dict__["_made"] = self.length if run_time is None else None
+
+    @staticmethod
+    def _through_air(f, stands, to, through, ground, flies) -> bool:
+        """Whether one that walks and flies takes this way through the air: where it says so, or where a place on it is higher or lower than it stands."""
+        F = f.plain
+        if not going.takes_off(F):
+            if flies and not going.says(F).get("flies"):
+                raise ValueError(f"flies: {F.name} has nothing that it flies with: a creature that is asked for with `wings=2` has, or one whose card says it in [goes]")
+            return False
+        if flies is not None:
+            return bool(flies)
+        A, b = (np.asarray(v, float) for v in stands)
+        size = float(np.linalg.norm(A[:, 0])) * going.size_of(F)[1]
+        points = [tuple(p) for p in (*through, to) if p is not None and not hasattr(p, "get_center") and not hasattr(p, "_looked_at")]
+        level = lambda p: float(ground(p[0], p[1])) if ground is not None else float(b[2])  # noqa: E731
+        return any(len(p) > 2 and isinstance(p[2], (int, float, np.number)) and abs(p[2] - level(p)) > .05 * size for p in points)
 
     def _begin(self, stands) -> None:
         """Works the walk out from where it stands."""
@@ -639,30 +663,34 @@ class Walk(Animation):
         own = lambda p: inward @ (np.asarray(p, float) - b)  # noqa: E731
         if isinstance(g["facing"], str):
             raise ValueError(f"facing: a place or a thing that it looks to at last, or so many radians to its left, not {g['facing']!r}: it sits on nothing")
-        goes = going.says(F)
+        goes = going.says(F, self._air)
         flies, by = bool(goes.get("flies")), g["by"]
         if by is not None and by < 0 and g["facing"] is not None and (flies or goes["rolls"] or goes["follows"]):
             raise ValueError(f"facing: {F.name} turns as it goes ahead, and not backward: walk it back first, and turn it by a walk `to=` a place")
         points = [np.array([*going.guide(F, goes), 0.0])]
-        apart = lambda p, q: float(np.linalg.norm((p - q)[:3 if flies else 2]))  # noqa: E731
+        apart = lambda p, q: float(np.linalg.norm(np.nan_to_num(p - q)[:3 if flies else 2]))  # noqa: E731
+        # A place that was said without a height has the ground's, and one that is flown over has none.
+        free = lambda p, over: flies and (g["ground"] is not None or over and self._air) and not hasattr(p, "get_center") and not hasattr(p, "_looked_at") and len(tuple(p)) == 2  # noqa: E731
+        at = lambda p, over=False: own(_where(p)) + (0, 0, np.nan if free(p, over) else 0)  # noqa: E731
         if g["to"] is not None:
-            points += [own(_where(p)) for p in (*g["through"], g["to"])]
-            d = points[-1] - points[-2]
+            top = self._air and hasattr(g["to"], "get_center") and g["before"] is None and (half := Goal(g["to"]).across()) is not None
+            points += [at(p, True) for p in g["through"]] + [own(_where(g["to"]) + (0, 0, float(half[2]))) if top else at(g["to"])]  # on a thing, and not before it
+            d = np.nan_to_num(points[-1] - points[-2])
             flat = float(np.hypot(*d[:2]))
-            room = _before(g["to"], A @ np.array([*d[:2], 0.0]), F, size) / size if g["before"] is None else g["before"] / size
+            room = 0.0 if top else _before(g["to"], A @ np.array([*d[:2], 0.0]), F, size) / size if g["before"] is None else g["before"] / size
             points[-1] = points[-1] - d * min(room / max(flat, 1e-9), 1.0) * (1, 1, 0)
             points = [p for i, p in enumerate(points) if not i or apart(p, points[i - 1]) > 1e-6]
             if len(points) < 2 and g["facing"] is None:
                 raise ValueError(f"the walk's end is {flat * size:.3g} away and it stops {room * size:.3g} before it, so there is nowhere to go: `before=` is how far it stays away")
         elif by is not None and by > 0:
-            points.append(points[0] - (0.0, float(by) / size, 0.0))
+            points.append(points[0] - (0.0, float(by) / size, np.nan if flies and g["ground"] is not None else 0.0))
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
-        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was)
+        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was, air=self._air, lands=self._lands)
         self._comes(way, A, b)
 
     def _left_by(self, walk) -> dict:
         """How its wheels and what follows it are turned after another walk of it, or at this line of the script."""
-        return {} if not self._own else self._figure._turned_now() if walk is None else walk._way.left
+        return {} if not self._own else self._figure._turned_now() if walk is None else getattr(walk._way, "left", {})
 
     def _as_planned(self, stands, was) -> bool:
         """Whether it begins as it was worked out to."""
@@ -803,7 +831,7 @@ class Walk(Animation):
         at = lambda p, i: X.sampled(table, self.alpha(p), i)  # noqa: E731
         out = [Change(node, "translation", lambda p, cur: tuple(cur[i] + at(p, i) for i in range(3))), Change(node, "angle", lambda p, cur: (cur[0] + at(p, 3),))]
         for i, n in enumerate(steps):
-            stays = float(steps[n][-1]) if n[0] == "bone" else 0.0  # wheels stay as they have come to stand, and what follows as it lies
+            stays = float(steps[n][-1]) if n[0] == "bone" or not self._lands else 0.0  # wheels stay as they have come to stand, and what follows as it lies; what hasn't landed stays in the air
             out.append(Change(f._step(n).node, "value", lambda p, cur, i=i: (at(p, 4 + i), 0.0), destination=(stays, 0.0)))
         return out
 
@@ -813,7 +841,7 @@ def _where(of):
     from .stage import goal_now
 
     if hasattr(of, "_looked_at"):
-        return np.asarray(now(tuple(of.get_center())[:3], "a place"), float)
+        return np.asarray(of._stands_now() if hasattr(of, "_stands_now") else now(tuple(of.get_center())[:3], "a place"), float)
     if isinstance(of, Mobject) or hasattr(of, "get_center"):
         return np.asarray(goal_now(Goal(of)), float)
     p = tuple(of)

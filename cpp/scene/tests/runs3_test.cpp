@@ -2,6 +2,7 @@
 // run whatever the camera does and whoever describes it, what stops moving is shared from then on, and no hash depends
 // on which frame, worker or order came before. The matrices themselves are held to production's by every case's verify.
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <random>
@@ -10,6 +11,7 @@
 
 #include "palladion/eval/resources.h"
 #include "corpus.h"
+#include "lens.h"
 #include "program.h"
 
 namespace palladion::scene::test {
@@ -132,6 +134,63 @@ TEST(SceneRuns3, WhatNeverMovesIsOneRunWhateverTheCameraDoes) {
       EXPECT_EQ(d->scene3->draw_count, number);
     }
   EXPECT_EQ(sections.size(), std::size_t(kFrames)) << "the camera stands elsewhere in each";
+}
+
+// So what holds the places as the frame has them, a list for rays say, is the same one from frame to frame.
+TEST(SceneRuns3, PlacesAreCountedFromOnePlaceWhileTheCameraGoes) {
+  const Yard y = yard();
+  ASSERT_TRUE(y.scene);
+  Worker w(y.scene);
+  std::set<Vec3d> from, eyes;
+  for (std::int64_t f = 0; f < kFrames; ++f)
+    for (std::uint32_t steps : {1u, 8u}) {
+      const auto d = described(w, f, steps);
+      const Vec3d& origin = d->scene3->origin;
+      const Mat4& v = d->view->steps[0].view_from_world;  // the camera isn't turned
+      const Vec3d eye{origin[0] - v[12], origin[1] - v[13], origin[2] - v[14]};
+      for (int k = 0; k < 3; ++k) EXPECT_LE(std::fabs(v[12 + k]), 2) << "frame " << f;
+      if (const double t = double(f) / kFrames; steps == 1) {
+        EXPECT_NEAR(eye[0], 0.1 + 1.2 * t, 1e-6);
+        EXPECT_NEAR(eye[1], -0.2 + 0.9 * t, 1e-6);
+        EXPECT_NEAR(eye[2], 9 - 1.1 * t, 1e-6);
+      }
+      from.insert(origin), eyes.insert(eye);
+    }
+  EXPECT_EQ(eyes.size(), std::size_t(2 * kFrames));
+  EXPECT_LE(from.size(), 3u);
+}
+
+TEST(SceneRuns3, ThatPlaceIsAWholeNumberOfCellsAsLargeAsThePictureAllows) {
+  const auto from = [](double x, double y, double z, double high) { return eval::counted_from({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}, high); };
+  EXPECT_EQ(from(1.9, -2.1, 1e6 + 5, .1), (Vec3d{0, -4, 1e6 + 4}));  // of 4: 64 pictures of .1 are 6.4
+  EXPECT_EQ(from(1.9, -2.1, 1e6 + 5, 1. / 64), (Vec3d{2, -2, 1e6 + 5}));
+  EXPECT_EQ(from(1.9, -2.1, 1e6 + 5, 8), (Vec3d{0, 0, 999936}));  // of 512
+  // Where no picture has a size, the place itself.
+  for (const double none : {0., -1., std::nan(""), double(INFINITY)}) EXPECT_EQ(from(1.9, -2.1, 3, none), (Vec3d{1.9, -2.1, 3})) << none;
+  // On either side of zero it is the same one bit for bit, as the hashes read it.
+  for (const double x : from(-.1, -1.9, -0., .1)) EXPECT_FALSE(std::signbit(x));
+}
+
+// The picture is as large in the world as the camera is.
+TEST(SceneRuns3, ACameraThatIsSmallHasSmallCells) {
+  const auto from = [](eval::Mat4 linear) {
+    linear[12] = 1.9, linear[13] = -2.1, linear[14] = 1.0003;
+    return eval::counted_from(linear, .1);
+  };
+  const double s = 1e-4, cell = 1. / 2048;  // the power of two up to 64 pictures of .1 s
+  const Vec3d small{std::nearbyint(1.9 / cell) * cell, std::nearbyint(-2.1 / cell) * cell, std::nearbyint(1.0003 / cell) * cell};
+  EXPECT_EQ(from({s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1}), small);
+  EXPECT_EQ(from({0, s, 0, 0, -s, 0, 0, 0, 0, 0, s, 0, 0, 0, 0, 1}), small);
+  EXPECT_EQ(from({1, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}), small) << "small along one axis";
+  EXPECT_EQ(from({1, 0, 0, 0, 1, s, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}), small) << "flat, though no axis is short";
+  EXPECT_EQ(from({3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1}), (Vec3d{0, 0, 0})) << "of 16";
+  // Turned, it is as large as unturned, to the last bit: a cell must not change from frame to frame with the rounding.
+  for (int k = 0; k < 100; ++k) {
+    const double c = std::cos(k * .37), n = std::sin(k * .37), d = std::cos(k * .11), m = std::sin(k * .11);
+    const eval::Mat4 turned{c, n * d, n * m, 0, -n, c * d, c * m, 0, 0, -m, d, 0, 1.9, -2.1, 1.0003, 1};
+    EXPECT_EQ(eval::counted_from(turned, 1. / 16), (Vec3d{0, -4, 0})) << k;  // 64 of it are 4 exactly
+  }
+  EXPECT_EQ(from({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}), (Vec3d{1.9, -2.1, 1.0003})) << "of no size";
 }
 
 TEST(SceneRuns3, WhatStopsMovingIsSharedFromThenOn) {

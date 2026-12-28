@@ -3,8 +3,8 @@
 // texel are neither written nor read back. The picture is held in binary32 in both, so the bytes are the same.
 //
 // The including kernel declares its push block `g`: compose_step.slang's fields, the view's (samples, records, ow, s,
-// edge), the overlay's (`overlay` and `overlayTiles`, overlay_record.slang), the conversion's rows without their chroma
-// offsets (`yRow`, `cbRow` with cr's first in w, `crRest`), and two words of packed halves: `extent`, the picture's
+// edge), the overlay's (`overlay` and `overlayTiles`, overlay_record.slang), the conversion's rows (`yRow`, `chromaRows`),
+// and two words of packed halves: `extent`, the picture's
 // width and height, and `chunk`, the first row pair (or row) and how many.
 //
 // With FUSED_RASTER (raster_bytes.slang, raster_planes.slang) the view is not stored at all: `ow` is the four samples of
@@ -15,9 +15,17 @@
 //
 // With FUSED_SHADED as well (shaders/view3d/shaded_bytes.slang, shaded_planes.slang) the raster holds triangle numbers,
 // `samples` is a Shaded, and the four colours are shaded here, as the view's own resolve shades them (shade.slang).
+//
+// With FUSED_FINISHED (finished_*.slang) the picture is also finished here (finish_picture.slang), between the two: in the
+// place of the conversion's rows the block has `finish`, the address of a Finish, which holds them.
 #include "views.slang"
+#ifndef FUSED_FINISHED
 #define UNFINISHED
+#endif
 #include "../regions/compose_step.slang"
+#ifdef FUSED_FINISHED
+#include "finish_picture.slang"
+#endif
 #include "output_codes.slang"
 #ifdef FUSED_RASTER
 #include "../common/palladion/msaa.slang"
@@ -37,10 +45,16 @@ uint low(uint v) { return v & 0xffffu; }
 uint high(uint v) { return v >> 16; }
 uint2 source() { return uint2(low(g.extent), high(g.extent)); }
 uint2 even() { return (source() + 1u) & ~1u; }
-// Both chroma rows end in the format's zero, 128 for 8 bits and 512 for 10 (abi::fused_rows holds the matrix to it),
-// which makes room for an address.
+// The chroma offset and half-range are fixed by the format (abi::fused_rows checks them), not the primaries.
 VideoRows videoRows(float zero = 128.0) {
-    const VideoRows rows = { g.yRow, float4(g.cbRow.xyz, zero), float4(g.cbRow.w, g.crRest, zero) };
+    const float reach = zero == 128.0 ? 112.0 : 448.0;
+#ifdef FUSED_FINISHED
+    Finish* f = (Finish*)g.finish;
+    const float4 yRow = { f.yRow[0], f.yRow[1], f.yRow[2], f.yRow[3] }, chroma = { f.chromaRows[0], f.chromaRows[1], f.chromaRows[2], f.chromaRows[3] };
+#else
+    const float4 yRow = g.yRow, chroma = g.chromaRows;
+#endif
+    const VideoRows rows = { yRow, float4(chroma.xy, reach, zero), float4(reach, chroma.zw, zero) };
     return rows;
 }
 
@@ -67,6 +81,14 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
 }
 #endif
 
+// The picture that is coded, from what a pixel is composed to.
+float3 shownOf(uint2 xy, float3 composed) {
+#ifdef FUSED_FINISHED
+    return finished((Finish*)g.finish, xy, composed);
+#else
+    return composed;
+#endif
+}
 float3 composedAt(uint2 xy) {
     uint4 overlay = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, xy, low(g.extent));
@@ -74,7 +96,7 @@ float3 composedAt(uint2 xy) {
     return rasterStep(xy, overlay);
 #else
     const View view = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge };
-    return oneStep(view, xy, overlay);
+    return shownOf(xy, oneStep(view, xy, overlay));
 #endif
 }
 struct Composed : IPicture {
@@ -82,6 +104,7 @@ struct Composed : IPicture {
     float3 valueAt(uint2 xy) { return finalValue(composedAt(xy)); }
     float3 encodedAt(uint2 xy) { return encodedValue(composedAt(xy)); }
 };
+#ifndef FUSED_FINISHED  // none of those outputs is finished here
 // The same for the outputs beside sRGB. What one is made by lies behind the composite's tables, whose fourth word says
 // where: a picture with an exposure, which is that word otherwise, is never coded here (fused_pass::refusal).
 OutputBlock outputBlock() {
@@ -94,6 +117,7 @@ struct ComposedWide : IPicture {
     float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
     float3 encodedAt(uint2 xy) { return outputValue(output, composedAt(xy)); }
 };
+#endif
 #if defined(FUSED_SHADED) || defined(FUSED_SQUARES)
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
@@ -141,7 +165,10 @@ struct StoredSquare<let AS : int> : ISquare {
         if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, origin + at, low(g.extent));
         return unpackOverlay(overlay);
     }
-    void keep(uint2 at, float3 linear) { groupPicture[SQUARE * at.y + at.x] = AS == TEN_BITS ? encodedValue(linear) : finalValue(linear); }
+    void keep(uint2 at, float3 composed) {
+        const float3 linear = shownOf(origin + at, composed);
+        groupPicture[SQUARE * at.y + at.x] = AS == TEN_BITS ? encodedValue(linear) : finalValue(linear);
+    }
     int pixel(uint2 at, out Parts light) {
         light = { float4(0), float4(0) };
         const uint2 xy = origin + at;
@@ -160,6 +187,7 @@ struct StoredSquare<let AS : int> : ISquare {
         const StoredPlaces stored = { g.samples + 4u * (g.edge.Load(int3(origin + at, 0)) - 1u) };
         return shareOf(stored, j, sampleShares(over(at)), share);
     }
+    float4 front(uint2 at) { return float4(0); }
     void join(uint2 at, float3 picture) { keep(at, underOverlay(picture, over(at))); }
 };
 ShadedPicture storedSquare<let AS : int>(uint2 group, uint2 at, uint i) {
@@ -174,6 +202,9 @@ ShadedPicture storedSquare<let AS : int>(uint2 group, uint2 at, uint i) {
 // background alone, or under a flat tile. Nothing is seen through the view transform then, so this is oneStep without it.
 bool flatAt(uint2 xy, out float3 linear) {
     linear = float3(0);
+#ifdef FUSED_FINISHED
+    return false;  // grain and corners are each pixel's own
+#else
     if ((g.flags & HAS_VIEW) != 0u) return false;
     uint4 all = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) {
@@ -183,6 +214,7 @@ bool flatAt(uint2 xy, out float3 linear) {
     }
     linear = closeRun(everywhere({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) }), 1.0, unpackOverlay(all));
     return true;
+#endif
 }
 // The same for a block at xy whose chroma, where it is `sited` at the top left, reads the column and the row before it.
 bool flatAbout(uint2 xy, bool sited, out float3 linear) {

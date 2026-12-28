@@ -15,6 +15,7 @@ from palladion.ir import schema_fb as fb
 from palladion.rig.parts import all_along
 from palladion.rig.reads import now
 
+from .as_it_was import NEAR, sums
 from .test_builds import HAIR, SWAY, flat, painted
 from .test_figure import values
 from .test_meets import outline, within
@@ -55,15 +56,23 @@ def film(kind, of_views):
     return s, h
 '''
 
-#: Of each what it had before a drawing was anything beside itself (46bbd6e9cd; as many bytes as f89c9b0649 gave a `Face`), as a `Face` and as a `Head` of that alone: how many bytes, and what they say (`told`).
-BYTES = {
-    ("front", False): (123640, "50354825d2be8a73f9d0b61bdd585cf7"), ("front", True): (128504, "eb025369a4ed9335fdfe1253d20c44dd"),
-    ("quarter", False): (124472, "bae7f5f091973e886326e2dc91b00b44"), ("quarter", True): (129464, "bc516532b0291ddca4edeac7cff25cfd"),
-    ("side", False): (83640, "ca0acbca718e39d381624f6ff0fde8d7"), ("side", True): (88120, "70ef88e35d325df10f614760e16c476b"),
-    ("hair", False): (163832, "fbc335e0664d859a77c20663725f4fe1"), ("hair", True): (169592, "a1528bf5699d973c72852040f9f1edd0"),
-    ("coat", False): (159160, "638a118242bda20b2b03769cbe96ade1"), ("coat", True): (163576, "5d2c190a73be2965f34b9e9a2bcbaeed"),
-    ("alight", False): (2040812, "50354825d2be8a73f9d0b61bdd585cf7"), ("alight", True): (2045548, "eb025369a4ed9335fdfe1253d20c44dd"),
-    ("behind", False): (11128, "2887a496466da2a20ce13054ac2f4865"), ("behind", True): (12536, "4473a7f1bdf867611bd3d340e11e4cab")}
+#: Of each what it had before a drawing was anything beside itself (46bbd6e9cd; as many bytes as f89c9b0649 gave a `Face`), as a `Face` and as a `Head` of that alone: how many bytes, a digest of what
+#: draws it, and all numbers of that (`said`, `as_it_was.sums`).
+WAS = {
+    ("front", False): (123640, "69a67bed84b2983f55e800f82b9ea29e", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
+    ("front", True): (128504, "80aff368084208b2ef7f55fcc4f215fb", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
+    ("quarter", False): (124472, "69a67bed84b2983f55e800f82b9ea29e", (18363, (100.80211, -7.99014, 73.53975, -27.87606, -12.88353, -139.62697))),
+    ("quarter", True): (129464, "80aff368084208b2ef7f55fcc4f215fb", (18363, (100.95802, -7.99055, 73.54016, -27.87565, -12.72844, -139.47188))),
+    ("side", False): (83640, "a831a4bb78dfe5d786897d7f8e1391b5", (11583, (0.33084, 61.39767, -99.87575, -29.82275, -37.25252, 12.1225))),
+    ("side", True): (88120, "a82cb4bb71be91b18ed3aae42c685800", (11583, (0.33084, 61.39767, -99.87575, -29.82275, -37.25252, 12.1225))),
+    ("hair", False): (163832, "d51773ddfa75c45d29f4e23120c011aa", (22575, (65.70204, -67.37183, 6.57443, 5.11075, -8.61444, 90.74813))),
+    ("hair", True): (169592, "508f020c82dccfaeb0bbe1d58b36a689", (22575, (65.70204, -67.37183, 6.57443, 5.11075, -8.61444, 90.74813))),
+    ("coat", False): (159160, "b0841ebcbd07f7c49963477168cabc01", (25110, (86.76823, -22.78627, -46.06915, 156.62183, 78.91462, -43.34842))),
+    ("coat", True): (163576, "e62109d31f3f44ef65e72125979a14d7", (25110, (86.76823, -22.78627, -46.06915, 156.62183, 78.91462, -43.34842))),
+    ("alight", False): (2040684, "69a67bed84b2983f55e800f82b9ea29e", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
+    ("alight", True): (2045548, "80aff368084208b2ef7f55fcc4f215fb", (18318, (77.96966, -102.35747, -22.37507, 51.16741, 38.67609, -6.24179))),
+    ("behind", False): (11128, "0aac85809855dd7e3ab60132e1349849", (777, (31.75244, -1.35343, 0.74856, 36.77379, -4.78719, 28.26533))),
+    ("behind", True): (12536, "ddb5263e68370ffc937de5deb18595d2", (777, (31.75244, -1.35343, 0.74856, 36.77379, -4.78719, 28.26533)))}
 
 
 def film(kind: str, of_views: bool) -> tuple:
@@ -72,10 +81,9 @@ def film(kind: str, of_views: bool) -> tuple:
     return names["film"](kind, of_views)
 
 
-def told(top) -> str:
-    """What draws it, to a millionth: a last digit is another on another machine."""
-    out, stack = hashlib.md5(), [top.node]
-    number = lambda v: out.update((np.round(np.asarray(v, float), 6) + 0.0).tobytes())  # noqa: E731
+def said(top) -> tuple[str, list]:
+    """What draws it: a digest of the kinds of its nodes and of their verbs and pieces, and the numbers."""
+    out, stack, numbers = hashlib.md5(), [top.node], []
     while stack:
         n = stack.pop()
         stack += n.children
@@ -83,17 +91,24 @@ def told(top) -> str:
         if terms := n.__dict__.get("terms"):
             out.update(np.asarray(n.verbs, np.uint8).tobytes() + np.asarray(n.pieces, np.uint32).tobytes())
             for m, by in terms:
-                number(m)
-                number(now([1.0 * v for v in by], "a head"))
-    return out.hexdigest()
+                numbers += [np.asarray(m, float), np.asarray(now([1.0 * v for v in by], "a head"), float)]
+    return out.hexdigest(), numbers
+
+
+def told(top) -> str:
+    """That as one digest, its numbers to a millionth, to lay beside another of the same machine."""
+    what, numbers = said(top)
+    return hashlib.md5(what.encode() + b"".join((np.round(v, 6) + 0.0).tobytes() for v in numbers)).hexdigest()
 
 
 @pytest.mark.parametrize("of_views", [False, True])
 @pytest.mark.parametrize("kind", ["front", "quarter", "side", "hair", "coat", "alight", "behind"])
-def test_one_drawing_keeps_its_bytes(kind, of_views) -> None:
+def test_one_drawing_is_drawn_as_it_was(kind, of_views) -> None:
     s, h = film(kind, of_views)
-    package, (many, says) = s.to_wire(), BYTES[kind, of_views]
-    assert told(h) == says and abs(len(package) - many) <= 64  # one number more or less, as the last digit of a cosine has it on another machine
+    package, (size, says, (many, all_of)) = s.to_wire(), WAS[kind, of_views]
+    what, numbers = said(h)
+    assert (what, sums(numbers)) == (says, (many, pytest.approx(all_of, abs=NEAR))), (what, sums(numbers))
+    assert len(package) == pytest.approx(size, rel=.005, abs=256)  # numbers that are alike are written once, and how many are is another on another machine
 
 
 # -- whatever it was in before ---------------------------------------------------------------------------------------------------------------------------------------------
