@@ -170,12 +170,12 @@ std::string preset_name(const W::RenderSettings* s) {
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
-std::uint32_t light_samples(const W::RenderSettings* s) { return s ? s->light_samples() : 0; }
+render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render::traced::Enough{s->light_grain(), s->light_samples()} : render::traced::Enough{}; }
 bool quick_light(const W::RenderSettings* s) {
   const std::string light = s && s->light() ? s->light()->str() : "";
   if (light.empty() || light == "full") return false;
   if (light != "quick") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick");
-  if (light_samples(s)) throw JobError("light: \"quick\" leaves light out, and light_samples asks for all of it: one of the two");
+  if (all_light(s)) throw JobError("light: \"quick\" leaves light out, and light_samples or light_grain asks for all of it: one of the two");
   return true;
 }
 
@@ -189,9 +189,10 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
     throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
                    " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
   quick_light(s);  // refuses a word that there is none of
-  if (light_samples(s) > 1u << 20) throw JobError("light_samples: " + std::to_string(light_samples(s)) + " samples a pixel are over the 1048576 that a picture takes");
-  if (light_samples(s) && (video || !by_loop))
-    throw JobError(std::string("ALL_LIGHT_UNSUPPORTED: ") + (video ? "all the light isn't followed yet in a video, only in pictures" : "all the light is followed by the frame loop alone"));
+  const auto light = all_light(s);
+  if (light.samples > kMostLightSamples) throw JobError("light_samples: " + std::to_string(light.samples) + " samples a pixel are over the " + std::to_string(kMostLightSamples) + " that a picture takes");
+  if (light.codes != 0 && !(light.codes >= .1f && light.codes <= 255)) throw JobError("light_grain: a picture is off by .1 to 255 codes");
+  if (light && !by_loop) throw JobError("ALL_LIGHT_UNSUPPORTED: all the light is followed by the frame loop alone");
   if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
                    ipc::kTodaysOverlay + "; another is the frame loop's to draw with");
@@ -613,7 +614,7 @@ JobReply beside_the_video(const JobRequest& q, const std::function<JobReply(cons
 // Who draws a package's pictures where nobody named a renderer. While the loop makes a video the present one would have them
 // wait for a part of it, or empty its memory; and what it alone draws here is its whatever that takes.
 Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W::RenderSettings* s) {
-  if (light_samples(s)) return Painter::Loop;
+  if (all_light(s)) return Painter::Loop;
   const std::string overlay = overlay_name(s);
   return known_facts(pkg).sooner_by_present && !loop_draws_pictures() && (overlay.empty() || overlay == ipc::kTodaysOverlay) &&
                  loop_only_in(q, pkg).empty()
@@ -632,7 +633,7 @@ Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::
   const std::string by = asked ? asked->str() : "";
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError(std::string(job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
-  if (by == name(Painter::Loop) || (by.empty() && (light_samples(s) || !loop_only_in(q, pkg).empty()))) return Painter::Loop;
+  if (by == name(Painter::Loop) || (by.empty() && (all_light(s) || !loop_only_in(q, pkg).empty()))) return Painter::Loop;
   return daemons_own();
 }
 
@@ -948,6 +949,8 @@ JobReply render_job(const JobRequest& q) {
   b.add_cached(stats.cached);
   b.add_cache_stored(stats.stored);
   b.add_cache_errors(stats.store_errors);
+  b.add_light_grain(stats.light_grain);
+  b.add_light_samples(stats.light_samples);
   return reply_of(fbb, b.Finish());
 }
 
@@ -1088,6 +1091,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   std::uint32_t empty = 0;           // cells before those of the part at hand
   std::string cells_json;
   std::uint64_t rendered = 0, cached = 0;
+  float light_grain = 0, light_samples = 0;
   std::uint32_t errors = 0;  // of the packages closed
   Painter by = Painter::Loop;  // the open package's
   std::set<std::string_view> painters;
@@ -1146,6 +1150,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     };
     const dl::RenderStats stats = naming(part, [&] { return path->draw(by_path, {.cache = r.cache()}, deliver, d); });
     rendered += stats.rendered, cached += stats.cached;
+    light_grain = std::max(light_grain, stats.light_grain), light_samples = std::max(light_samples, stats.light_samples);
     for (std::uint32_t i = 0; i < shown.size(); ++i) {
       char t[64];
       std::snprintf(t, sizeof t, "%.4f", seconds(i));
@@ -1182,6 +1187,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   b.add_backend_errors(errors + path->errors());
   b.add_rendered(rendered);
   b.add_cached(cached);
+  b.add_light_grain(light_grain);
+  b.add_light_samples(light_samples);
   return reply_of(fbb, b.Finish());
 }
 
@@ -1224,7 +1231,7 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   bool tier1 = false;
   const std::int64_t frames[] = {mixes(r) ? 0 : r.frame()};
   std::function<void()> later;
-  path->draw(frames, {.cache = r.cache(), .later = &later}, [&](const Picture& f) {
+  const dl::RenderStats stats = path->draw(frames, {.cache = r.cache(), .later = &later}, [&](const Picture& f) {
     const Pixels px = f.pixels();
     laps("picture");
     png = encode_png(px.rgba8, px.width, px.height, 4, &path->threads());
@@ -1262,6 +1269,8 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
   b.add_renderer(painter);
+  b.add_light_grain(stats.light_grain);
+  b.add_light_samples(stats.light_samples);
   JobReply reply = reply_of(fbb, b.Finish());
   reply.after = std::move(later);
   return reply;
@@ -1374,7 +1383,16 @@ JobReply lint_job(const JobRequest& q) {
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (pkg) d.add(*findings_of(*pkg));
+  if (pkg && r.alone() && r.alone()->size()) {
+    std::vector<lint::AloneFrame> alone;
+    for (const W::AloneFrame* f : *r.alone()) {
+      lint::AloneFrame& a = alone.emplace_back(lint::AloneFrame{.frame = f->frame(), .beside = f->beside() ? f->beside()->str() : "", .called = f->called() ? f->called()->str() : ""});
+      if (const W::AloneArea* at = f->area()) a.left = at->left(), a.top = at->top(), a.right = at->right(), a.bottom = at->bottom();
+    }
+    lint::whose(pkg->container(), pkg->evaluator(), alone, d);
+  } else if (pkg) {
+    d.add(*findings_of(*pkg));
+  }
   std::uint32_t errors = 0, warnings = 0;
   for (const ir::Diagnostic& x : d.items()) (x.severity() == ir::Severity::Error ? errors : warnings) += 1;
   const auto oc = outcome(fbb, pkg && errors == 0, d);

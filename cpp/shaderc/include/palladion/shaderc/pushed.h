@@ -7,7 +7,7 @@ namespace palladion::shaderc {
 
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointCut = 59, kPointInsideGiven = 60, kPointAsks = 61, kPointOne = 62, kPointWords = 63 };
+enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 58, kPointTangent = 61, kPointBase = 65, kPointFrame = 68, kPointCut = 69, kPointInsideGiven = 70, kPointAsks = 71, kPointOne = 72, kPointWords = 73 };
 
 /// What a Matter is told: a place, how wide what is asked for is, the time, the depth; then what holds for the whole body where the type
 /// doesn't say it, its way, its light and its colour; one word that is always 1, which only code that can say a way looks at; and one with

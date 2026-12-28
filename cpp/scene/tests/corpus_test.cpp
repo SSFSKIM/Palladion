@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "corpus.h"
+#include "frame_light.h"   // eval::kDaylight
 #include "k5d_clip_fixtures.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/scene_cache.h"
@@ -2384,6 +2385,35 @@ TEST(SceneCorpus, MeshKernelLightsAndAPerspectiveCamera) {
   expect_same("3d-perspective", *built);
 }
 
+TEST(SceneCorpus, ColoursAtVerticesSurviveTheFrameCheck) {
+  // No shader or other feature that would already ask for the description's own oracle.
+  Package s;
+  s.camera();
+  s.mesh(0);
+  S::MeshDataT mesh;
+  mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  mesh.indices = {0, 1, 2};
+  mesh.colors = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  flatbuffers::FlatBufferBuilder fb;
+  s.resources.back() = eval::test::finish(fb, S::MeshData::Pack(fb, &mesh));
+  Spans{s, {}}.finish(1);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  ir::Diagnostics refused;
+  EXPECT_FALSE(e->snapshot(0, {1}, refused)) << "a snapshot would silently drop the vertex colours";
+  EXPECT_TRUE(refused.has_errors());
+  Worker worker(o);
+  const auto frame = worker.describe(0, {1}, d);
+  ASSERT_TRUE(frame && frame->scene3) << messages(d);
+  ASSERT_EQ(frame->scene3->draw_count, 1u);
+  EXPECT_TRUE(frame->scene3->draw(0).vertex_colors);
+}
+
 TEST(SceneCorpus, AnOrthographicCamera) {
   Package s;
   auto built = three_d(s, S::Projection::Orthographic);
@@ -2468,6 +2498,41 @@ TEST(SceneCorpus, AllTheLightWithoutAFillThatTheSnapshotHas) {
     EXPECT_TRUE(lit->scene3->fill.dark());
     EXPECT_FALSE(plain->scene3->fill.dark());
     EXPECT_FALSE(lit->scene3->sky.dark());
+  }
+}
+
+// Suns with an automatic fill beside them have a little daylight from all round (frame_light.h's kDaylight): with all the light as a sky, even
+// all round. Beside a fill that the author states there is none.
+TEST(SceneCorpus, DaylightIsASkyWithAllTheLight) {
+  for (const bool stated : {false, true}) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.mesh(0);
+    s.base(s.light(), P::Illuminance, constant({8}));
+    const auto fill = s.light(0, S::LightKind::Fill);
+    S::LightT& l = *s.pkg->composition->nodes[fill]->kind.AsLight();
+    l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+    s.base(fill, P::Illuminance, constant({.5}));
+    if (stated) s.base(s.light(0, S::LightKind::Fill), P::Illuminance, constant({2}));
+    s.t().root = s.frames(1);
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    WorkerOptions all;
+    all.all_light = true;
+    const SelfCheckAs on(true);
+    const auto lit = Worker(o, all).describe(0, {1}, d);
+    ASSERT_TRUE(lit) << messages(d);
+    EXPECT_TRUE(lit->scene3->fill.dark());
+    ASSERT_EQ(lit->scene3->sky.dark(), stated);
+    if (stated) continue;
+    const SkyValue& sky = lit->scene3->sky.at(0);
+    const auto light = ir::to_light(eval::kDaylightColor);
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(sky.overhead[k], eval::kDaylight * 8 / std::numbers::pi * .5 * light[k], 1e-6);
+    EXPECT_EQ(sky.horizon, sky.overhead);
+    EXPECT_EQ(sky.ground, sky.overhead);
   }
 }
 

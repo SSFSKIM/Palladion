@@ -200,8 +200,7 @@ struct DeviceOptions {
     // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
     // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
     // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
-    // environment sets it. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with
-    // both, frames came out wrong on NVIDIA, now and then or always, for a reason not found yet.
+    // environment sets it.
     bool shareMemory = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
@@ -984,8 +983,8 @@ struct SurfaceAnswer {
 // The queue's memory. Scratch whose contents live inside one submission need not be each frame's own: the queue runs one
 // frame's work after another's, so they may use the same bytes in turn. Such slots are placed in a chunk the pool lends
 // to the queue: one of bytes and one of textures under each root (or DeviceOptions::queueChunks of each, which the frames
-// take in turn, each as this text says of the one), from its start in every recording, no two slots of one graph in the same
-// bytes.
+// take in turn, each as this text says of the one), from its start in every recording, and there a graph's slots share as
+// anywhere ("Slots that share memory", below).
 //  - Which slots: frame-local, neither carried nor kept, Scratch bytes or a texture (never a Structure, whose driver
 //    object stays with its place). A recording that has any there is submitted whole: every segment in one
 //    Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so
@@ -1192,8 +1191,8 @@ struct SurfaceAnswer {
 // Slots that share memory. A slot needs its memory from its first pass to its last, so slots of one graph that are over
 // before others begin have the same bytes in turn, whatever their sizes, formats and uses:
 //  - Which: frame-local, neither kept nor carried, Scratch bytes or a texture; never a Structure. Byte slots share with
-//    byte slots and textures with textures, in the frame's own memory; those in the queue's lie apart (shareMemory).
-//    Each such group is one block, whose size and the slots' places in it follow from the graph alone (src/lives.h): so what
+//    byte slots and textures with textures, those in the queue's memory apart from those in the frame's own. Each such
+//    group is one block, whose size and the slots' places in it follow from the graph alone (src/lives.h): so what
 //    Device::need reserves, Frame::shortfall counts and record places is one figure.
 //  - When one is over: passes between which the graph has no barrier may run side by side, so a slot takes over only what
 //    was last used before a barrier that comes before its own first use. Sharing then adds few barriers.
@@ -1517,6 +1516,7 @@ struct ColorTargetDesc {
     bool operator==(const ColorTargetDesc&) const = default;
 };
 enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
+enum class CullFaces : uint8_t { None, Front, Back };  // PassEncoder::cull
 struct RenderPipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string vertex, fragment;  // entry points; fragment empty: depth only
@@ -1776,6 +1776,9 @@ public:
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // The faces that the draws after it in a Render pass leave out; None as the pass opens. A triangle shows its front where
+    // its corners go counterclockwise on the screen, as a fragment's SV_IsFrontFace says it.
+    virtual void cull(CullFaces) = 0;
     // `indices` uint32 indices of `source` (IndexSource), drawn as a triangle list, `instances` times: each vertex's id
     // is its index (base vertex 0, first index 0, first instance 0, no primitive restart), so a shader that reads
     // SV_VertexID sees the index value on every backend; the pushed block is given as `draw` gives it. Nothing else
@@ -2568,6 +2571,14 @@ public:
     // Every error counted against any submission or recording since the device opened: the number of incidents, and
     // the id of the last (Incident).
     virtual uint64_t errorCount() const = 0;
+    // Of the pipelines made since the device opened, how many were compiled and how many were taken as another device had
+    // left them (DeviceOptions::pipelineCache). From any thread; one being made is in neither yet. `missed`: of the compiled, those
+    // that the driver was given as kept and didn't find. None is the rule: a file is offered only for the pipeline it was made
+    // from and to the driver that made it, so a number here says that the store doesn't work.
+    struct PipelineCounts {
+        uint64_t compiled = 0, kept = 0, missed = 0;
+    };
+    virtual PipelineCounts pipelineCounts() const { return {}; }
     // The incidents counted after `sinceId` that the record still holds, in id order, as they are now (an incident's
     // pendingNext may have been replaced by its serial since an earlier read), with what it no longer holds in the same
     // answer (IncidentRead: firstHeld, lost). From any thread; it takes the device's lock, and runs in no callback's
