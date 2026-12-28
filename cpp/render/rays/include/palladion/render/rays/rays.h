@@ -223,6 +223,7 @@ struct Casters {
   };
   struct Choice {
     bool between = false;
+    bool copies = true;  // so are copies; else they stand as a view of the nearer step shows them, for a light that asks about them there
     bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
     /// What a clear solid (scene::bends) is: opaque, as light that goes through it doesn't come out the way it went in, unless it fades; or, for a light
     /// that comes from all sides, translucent, a veil that takes what its faces send back.

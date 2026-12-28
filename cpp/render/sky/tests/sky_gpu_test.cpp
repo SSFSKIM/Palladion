@@ -46,12 +46,19 @@ struct Box {
   bool lit = true;       // else it is a picture's, which no light falls on
   bool endless = false;  // the frame knows no box about it
   bool casts = true;
+  std::array<float, 3> goes{};  // by so much from a quarter to three quarters of the shutter, about `at`
+  float turns = 0;              // and about y, from flat at the first of them
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
   scene::Draw3 w;
   w.mesh = meshes().cube;
-  w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
+  const auto place = [&](float by) {
+    const float c = std::cos((by + .5f) * b.turns), s = std::sin((by + .5f) * b.turns);
+    return scene::Mat4{b.half[0] * c, 0, -b.half[0] * s, 0, 0, b.half[1], 0, 0, b.half[2] * s, 0, b.half[2] * c, 0, b.at[0] + by * b.goes[0], b.at[1] + by * b.goes[1], b.at[2] + by * b.goes[2], 1};
+  };
+  if (b.goes == std::array<float, 3>{} && b.turns == 0) w.model = {place(0)};
+  else w.model = {place(-.5f), place(.5f)};
   w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   w.material.base_color = {.5f, .5f, .5f, b.opacity};
   w.translucent = b.opacity < 1, w.casts_shadows = b.casts;
@@ -107,8 +114,7 @@ std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& box
 /// What a thing leaves of a fill where it stands so many times the reach off.
 double leaves(double x) { return std::min(x < .7 ? x / 2 : .35 + .65 * (x - .7) / (16 / 13. - .7), 1.); }
 /// What arrives at a point of the floor: `way` meets something at a distance, or nothing (infinity).
-Arrives summed(V at, const std::function<double(V at, V way)>& met) {
-  constexpr int kSide = 400;
+Arrives summed(V at, const std::function<double(V at, V way)>& met, int kSide = 400) {
   double got[4]{};
   for (int j = 0; j < kSide; ++j)
     for (int i = 0; i < kSide; ++i) {
@@ -375,6 +381,150 @@ std::shared_ptr<const scene::FrameDescription> heap(U seed) {
   std::vector<Box> boxes{kFloor};
   for (U k = 0; k < 60; ++k) boxes.push_back({{u(-1.6f, 1.6f), u(-.9f, .9f), u(0, 1)}, {u(.004f, .2f), u(.004f, .2f), u(.004f, .3f)}, seed % 2 && k % 7 == 3});
   return frame(boxes, from(10, 2, .1f * float(seed)), {from(10, 2, .3f), from(10, 2, .9f)}, .25f * float(seed));
+}
+
+// Pillars a pixel wide and of all heights, as grass is seen from above: none shares a plane with another. Each asks for itself, and
+// what it finds is right on the whole and no further off than so few rays are. A blurred frame's second view asks nobody about
+// what the first has shown.
+TEST(SkyGpu, WhatSharesWithNobodyAsksForItself) {
+  PLD_SKY_OPEN(dev);
+  constexpr int kWide = 64, kTall = 36;
+  constexpr float kPixel = .05f;
+  std::mt19937 random(5);
+  std::vector<float> top(kWide * kTall);
+  std::vector<Box> boxes{kFloor};
+  const auto place = [&](int x, int y) { return std::array<float, 2>{(float(x) + .5f - kWide / 2) * kPixel, (kTall / 2 - float(y) - .5f) * kPixel}; };
+  for (int y = 0; y < kTall; ++y)
+    for (int x = 0; x < kWide; ++x) {
+      const float high = top[y * kWide + x] = .1f + .7f * float(random() >> 8) / float(1 << 24);
+      boxes.push_back({{place(x, y)[0], place(x, y)[1], high / 2}, {kPixel / 2, kPixel / 2, high / 2}, true});
+    }
+  const auto scene = frame(boxes, from(10, kTall * kPixel), {});
+  std::vector<Arrives> got[2];
+  for (const bool second : {false, true}) {
+    World w(*dev);
+    w.width = kWide, w.height = kTall, w.second = w.whole = second;
+    ASSERT_NO_FATAL_FAILURE(w(scene, resources(), got[second]));
+  }
+  double first = 0, second = 0, apart = 0, bias = 0;
+  int count = 0;
+  for (int y = 2; y < kTall; y += 4)
+    for (int x = 2; x < kWide; x += 4, ++count) {
+      const V at{place(x, y)[0], place(x, y)[1], top[y * kWide + x]};
+      const Arrives e = summed(at, [&](V p, V way) { return nearest(boxes, p, way); }, 40);
+      const auto sky = [&](const Arrives& a) { return a[0] + a[1] - e[0] - e[1]; };
+      const double a = sky(got[0][y * kWide + x]), b = sky(got[1][y * kWide + x]);
+      first += a * a, second += b * b, apart = std::max(apart, std::abs(a - b)), bias += a;
+    }
+  const auto rms = [&](double v) { return std::sqrt(v / count); };
+  std::printf("[sky] %d pillars: off by %.3f, the second view by %.3f, %.4f apart at most; by %.3f on the whole\n", count, rms(first), rms(second), apart, bias / count);
+  EXPECT_LT(rms(first), .11);
+  EXPECT_LT(rms(second), .11);
+  EXPECT_LT(apart, .004);
+  EXPECT_LT(std::abs(bias / count), .03);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A tile that goes past low over a floor, and by a wall, while the shutter is open: over the whole of it the floor is told of a shade that lies along
+// all of the tile's way, the same in both of a blurred frame's views; and the tile's own top has what of the wall is by it at each moment.
+TEST(SkyGpu, WhatPassesShadesAllOfItsWay) {
+  PLD_SKY_OPEN(dev);
+  constexpr float kFar = 1.2f, kTall = 3;
+  const Box tile{{0, 0, .2f}, {.25f, .25f, .05f}, true, 1, true, false, true, {kFar, 0, 0}}, wall{{.8f, .6f, .75f}, {.1f, .1f, .75f}};
+  const std::vector<Box> boxes{kFloor, tile, wall};
+  const auto scene = frame(boxes, from(10, kTall), {from(10, kTall)});
+  const auto at_moment = [&](int m) {
+    std::vector<Box> then = boxes;
+    then[1].at[0] += kFar * float((2 * m + 1) / 8. - 1), then[1].goes = {};
+    return then;
+  };
+  std::vector<Arrives> got[2];
+  for (const U step : {0u, 1u}) {
+    World w(*dev);
+    w.steps = 2, w.step = step, w.whole = true, w.second = step != 0;
+    ASSERT_NO_FATAL_FAILURE(w(scene, resources(), got[step]));
+  }
+  const U width = 320, height = 180;
+  const double pixel = double(kTall) / height;
+  double off[2]{}, worst[2]{}, apart = 0, top = 0, once_top = 0, most = 0, still[2]{};
+  std::array<U, 3> where{};
+  int floor = 0, tops = 0;
+  for (U y = 3; y < height; y += 5)
+    for (U x = 3; x < width; x += 5) {
+      const V at{(x + .5 - width / 2.) * pixel, (height / 2. - y - .5) * pixel, 0};
+      const auto in = [&](double middle, double half, double more) { return std::abs(at[0] - middle) < half + more && std::abs(at[1]) < .25 + more; };
+      if (std::abs(at[0] - .8) < .1 + 3 * pixel && std::abs(at[1] - .6) < .1 + 3 * pixel) continue;
+      const bool under[2]{in(-kFar / 2, .25, 3 * pixel), in(kFar / 2, .25, 3 * pixel)};
+      const auto sky = [](const Arrives& a) { return double(a[0] + a[1]); };
+      if (under[0] || under[1]) {  // the tile's top, as it stands in that view
+        for (const U step : {0u, 1u}) {
+          const double middle = step ? kFar / 2 : -kFar / 2;
+          if (!in(middle, .25, -6 * pixel)) continue;
+          double e = 0;
+          for (int m = 0; m < 8; ++m) {
+            const auto then = at_moment(m);
+            e += sky(summed({at[0] - middle + then[1].at[0], at[1], .25}, [&](V p, V way) { return nearest(then, p, way); }, 60)) / 8;
+          }
+          const auto then = at_moment(step ? 5 : 1);  // next to that of the view
+          const double a = std::abs(sky(got[step][y * width + x]) - e);
+          once_top += std::abs(sky(summed({at[0] - middle + then[1].at[0], at[1], .25}, [&](V p, V way) { return nearest(then, p, way); }, 60)) - e);
+          if (a > most) most = a, where = {x, y, step};
+          top += a, ++tops;
+        }
+        continue;
+      }
+      double e = 0;
+      for (int m = 0; m < 8; ++m) {
+        const auto then = at_moment(m);
+        e += sky(summed(at, [&](V p, V way) { return nearest(then, p, way); }, 60)) / 8;
+      }
+      ++floor;
+      for (const U step : {0u, 1u}) {
+        const double a = std::abs(sky(got[step][y * width + x]) - e);
+        off[step] += a, worst[step] = std::max(worst[step], a);
+        auto once = boxes;
+        once[1].at[0] += step ? kFar / 2 : -kFar / 2;
+        still[step] = std::max(still[step], std::abs(sky(summed(at, [&](V p, V way) { return nearest(once, p, way); }, 60)) - e));
+      }
+      apart = std::max(apart, std::abs(sky(got[0][y * width + x]) - sky(got[1][y * width + x])));
+    }
+  std::printf("[sky] a tile goes past: %d places of the floor off by %.4f and %.4f, %.4f and %.4f at most (a shade at one moment: %.3f), the views %.4f apart; %d of its top by %.4f, %.4f at most, at %u %u of view %u (one moment's: %.4f)\n", floor, off[0] / floor,
+              off[1] / floor, worst[0], worst[1], std::max(still[0], still[1]), apart, tops, top / tops, most, where[0], where[1], where[2], once_top / tops);
+  for (const U step : {0u, 1u}) {
+    EXPECT_LT(off[step] / floor, .012);
+    EXPECT_LT(worst[step], .09);
+  }
+  EXPECT_LT(apart, .05);
+  EXPECT_LT(top, .6 * once_top);
+  EXPECT_LT(most, .08);
+  EXPECT_GT(std::max(still[0], still[1]), .2);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A plate that tilts while the shutter is open: what the second view takes from the first is what arrives at it as it faces then.
+TEST(SkyGpu, WhatTurnsIsLitAsItFaces) {
+  PLD_SKY_OPEN(dev);
+  Box plate{{0, 0, 1}, {.8f, .8f, .02f}, true};
+  plate.turns = .9f;
+  const auto scene = frame({kFloor, plate}, from(10, 3), {});
+  std::vector<Arrives> got[3];  // the first view; the second one by itself; and from the first
+  for (const int k : {0, 1, 2}) {
+    World w(*dev);
+    w.steps = 2, w.step = k != 0, w.whole = true, w.second = k == 2;
+    ASSERT_NO_FATAL_FAILURE(w(scene, resources(), got[k]));
+  }
+  double apart = 0, turned = 0;
+  int pixels = 0;
+  for (U y = 90 - 36; y <= 90 + 36; y += 3)
+    for (U x = 160 - 20; x <= 160 + 20; x += 3, ++pixels)
+      for (int c = 0; c < 3; ++c) {
+        const std::size_t at = y * 320 + x;
+        apart += std::abs(got[2][at][c] - got[1][at][c]), turned = std::max(turned, double(std::abs(got[1][at][c] - got[0][at][c])));
+      }
+  std::printf("[sky] a plate that tilts: from the first view %.4f from what it finds by itself, which is %.3f from the first's\n", apart / (3 * pixels), turned);
+  EXPECT_LT(apart / (3 * pixels), .01);
+  EXPECT_GT(turned, .08);
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 // The same light from a renderer of its own, after other frames, with key views kept or made again, and after rooms that

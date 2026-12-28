@@ -374,7 +374,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return std::vector<Input>{out};
   };
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
-  // shutter; the light from all round as the view's own step has it.
+  // shutter, and so is the light from all round.
   // `taken`: where a pair's first view leaves what its second one takes from.
   using First = std::optional<TodayRoots::FirstView>;
   const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, First* taken = nullptr, std::optional<float> nearest = {}) {
@@ -384,7 +384,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (roots.shares) shares = roots.shares(b, seen, step, whole, nearest.value_or(1), first);
     for (const NodeRef n : shares) out.first.push_back(Input::of(n));
     if (roots.around)
-      if (const auto n = roots.around(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
+      if (const auto n = roots.around(b, seen, step, whole, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
