@@ -47,20 +47,30 @@ struct ClipFrame {
 // thread's at a time. It keeps no frame it has given: what is held, and for how long, is the caller's.
 class ClipCursor {
 public:
+    enum class Decoder { Processor, Device };  // Device: this machine's own for video, where it has one that reads the file
     explicit ClipCursor(ClipFile clip, std::string ffmpeg = pinnedTool("ffmpeg"));
+    ClipCursor(ClipFile clip, std::string ffmpeg, Decoder);
+
+    // Where a file is read when nobody says: a picture larger than 1920x1080 of a codec whose decoders all give the same bytes, by the
+    // device, which spares most of the processor's work; a smaller one is there sooner without.
+    static Decoder decoderOf(const ClipFile&);
 
     // The clip's frame `n`. The next one is read as fast as it is decoded; a short way on reads past those between; any
     // other place starts a decoder there (tens of milliseconds). Blocks on the decoder's process and on nothing of ours.
     bool read(int64_t n, ClipFrame* out, std::string* error);
 
 private:
+    bool readOn(int64_t n, ClipFrame* out, std::string* error);
     bool seek(int64_t n, std::string* error);
     bool failed(int64_t n, std::string* error);
     ClipFile clip_;
     std::string ffmpeg_;
     std::unique_ptr<ChildReader> child_;
     int64_t next_ = 0;  // the frame the child gives next
+    Decoder decoder_;   // the processor from the first time that the device's fails
+    bool gave_ = false;  // the device's has given a frame
     std::vector<uint8_t> scratch_;
+    std::shared_ptr<class Spare> spare_;  // the memory of frames that nobody holds any more
 };
 
 }  // namespace palladion::media

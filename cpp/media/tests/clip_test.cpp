@@ -55,6 +55,16 @@ const std::vector<std::string> kFfv1 = {"-c:v", "ffv1"};
 
 }  // namespace
 
+TEST_F(Clip, ADevicesDecoderReadsLargePicturesWhoseCodecSaysEverySample) {
+    ClipFile c;
+    c.width = 3840, c.height = 2160, c.codec = "hevc";
+    const auto of = [](ClipFile f) { return ClipCursor::decoderOf(f) == ClipCursor::Decoder::Device; };
+    EXPECT_TRUE(of(c));
+    ClipFile hd = c, prores = c, wide = c;
+    hd.width = 1920, hd.height = 1080, prores.codec = "prores", wide.halfDown = false;
+    EXPECT_FALSE(of(hd)); EXPECT_FALSE(of(prores)); EXPECT_FALSE(of(wide));
+}
+
 TEST_F(Clip, EveryFrameIsItselfInAnyOrder) {
     std::string error;
     const std::optional<ClipFile> c = openClip(kH264, &error);
@@ -72,6 +82,15 @@ TEST_F(Clip, EveryFrameIsItselfInAnyOrder) {
     EXPECT_EQ(at(f.planes.cb, 8, 0, 0), 90); EXPECT_EQ(at(f.planes.cr, 8, 16, 8), 160);
     EXPECT_FALSE(f.planes.alpha.at);
     EXPECT_EQ(f.size, c->frameBytes());
+    // The same by the machine's own decoder, which this one may not have, or not for so small a picture.
+    ClipCursor device(*c, pinnedTool("ffmpeg"), ClipCursor::Decoder::Device);
+    ClipFrame g;
+    for (const int64_t n : {0, 1, 2, 90, 30, 149}) {
+        ASSERT_TRUE(device.read(n, &g, &error)) << error;
+        ASSERT_TRUE(cursor.read(n, &f, &error)) << error;
+        ASSERT_EQ(std::memcmp(f.bytes.get(), g.bytes.get(), f.size), 0) << n;
+    }
+    EXPECT_FALSE(device.read(150, &g, &error));
     const ClipFrame held = f;
     for (const int64_t n : {0, 149, 1, 20, 19, 21, 60, 61, 107, 40, 40, 148, 149}) {
         ASSERT_TRUE(cursor.read(n, &f, &error)) << error;
