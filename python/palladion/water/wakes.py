@@ -103,7 +103,7 @@ class Wakes:
         begun = ShaderTexture(SHADERS, "Begun", size=(MOST, 1), place=path.column("place"), bodies=bodies, seconds=X.time())
         wide, rows = HEAD + MARKS, 2 * SCALES * n
         self.way = ShaderField(SHADERS, "Way", x=(0, wide - 1), y=(0, rows - 1), cells=(wide, rows), range=((-1e7,) * 4, (1e7,) * 4), begun=begun,
-                               place=path.column("place"), facing=path.column("facing"), bodies=bodies, seconds=X.time(), depth=depth)
+                               place=path.column("place"), facing=path.column("facing"), bodies=bodies, seconds=X.time())
         sums = ShaderTexture(SHADERS, "Sums", size=(SCALES * TILE, n * TILE), way=self.way, bodies=bodies, depth=depth)
         high = max(b[2] * b[3] for b in bodies) * 1.5 + .05
 

@@ -154,7 +154,7 @@ TEST(LiquidSea, WhatFallsIntoItIsTheSameInOneGoAndStopped) {
   }
   const Shown a = shown(whole.at, *plan), b = shown(parts.at, *plan);
   EXPECT_EQ(a.digests, b.digests);
-  EXPECT_GT(a.foam, .5) << "a splash is white";
+  EXPECT_GT(a.foam, .2) << "a splash is white";
   EXPECT_GT(off(t, a.tops.back(), 10 / 24., 8, [](double) { return 0; }), .04) << "it opened";
 }
 

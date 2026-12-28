@@ -62,7 +62,6 @@ struct Way : IDataTexel {
         Field2<float2> facing;  // which way its length runs
         float4 bodies[kMost];   // half its length and its breadth, how high it is, how much it makes (1: as much as it weighs)
         float seconds;
-        float depth;
     };
     typealias Texel = float4;
 
@@ -298,7 +297,7 @@ struct Band : IDataTexel {
             const float2 piece = older.xy - newer.xy;
             const float h = older.w - newer.w, far = dot(piece, piece);
             if (h > 1e-4 && far > 1e-10) {
-                const float u = saturate(dot(x - newer.xy, piece) / far), age = newer.w + u * h, fast = sqrt(far) / h;
+                const float u = saturate(dot(x - newer.xy, piece) / far), age = max(newer.w + u * h, 0.0), fast = sqrt(far) / h;
                 // A hull that goes fast for its length throws up much; and a small slow one none.
                 const float much = smoothstep(0.12, 0.5, fast / sqrt(2.0 * kG * reach)) * smoothstep(0.8, 3.0, fast) * smoothstep(0.0, 0.2 * body.z, newer.z);
                 const float half = min(body.x, body.y) * (0.75 + 0.35 * pow(max(age * fast / (2.0 * reach), 0.0), 0.4));
