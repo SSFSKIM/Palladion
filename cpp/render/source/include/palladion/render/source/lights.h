@@ -22,6 +22,7 @@
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/scene/light_scene.h"
