@@ -19,6 +19,7 @@ import numpy as np
 from PIL import Image
 
 from glbs import rests, seated
+from marks import carried, packet_of
 
 HERE = Path(__file__).resolve().parent
 OURS = np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]])  # of (x, y, z) here, z up and its front to -y, into glTF's
@@ -170,6 +171,9 @@ def entry(name, words, out):
         g.doc["nodes"][0].setdefault("children", []).append(len(g.doc["nodes"]) - 1)
     out.mkdir(parents=True, exist_ok=True)
     g.written(out / f"{name}.glb")
+    if "mesh" in its:  # what its maker signed as made by a model stays signed
+        packet = packet_of(HERE / its["mesh"])
+        print(f"{name}: its maker's sign in {carried(out / f'{name}.glb', packet) if packet else 0} pictures")
     kind = its.get("sort", "creature" if its.get("kind") == "animal" else "thing")
     say = OPEN | {k: its[k] for k in OPEN if k in its}
     (out / f"{name}.txt").write_text(f"""python3 -m palladion.library add {name} {name}.glb --kind {kind} --words "{its['says']}" --licence "{say['licence']}" --credit nobody --source "{say['source']}" --made "{say['made_by']}"\n""")
