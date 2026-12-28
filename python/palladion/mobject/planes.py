@@ -144,12 +144,13 @@ def _sides(h, word: str, *sides) -> list:
 
     if isinstance(h, Layer) and h.clip is not None:  # what shows of it, not what it holds
         h = h.clip
-    over = vars(h).get("_over", 0.0)  # a part of a painting is cut so much wider than it is
+    if "_of_painting" in vars(h):  # a part of a painting is cut wider than it is
+        return h._sides(sides)
     out = [starts(h.get_critical_point(np.array([*d, 0.0]))[:2]) for d in sides]
     if any(p is None or not np.isfinite(p).all() for p in out):
         raise ValueError(f"{word}: {named(h)} is put there by the edges of its drawing, and the script does not know where they are on the first "
                          "frame: place it by numbers before this")
-    return [tuple(float(v - over * w) for v, w in zip(p, d)) for p, d in zip(out, sides)]
+    return [tuple(float(v) for v in p) for p in out]
 
 
 def _lay(h, said: OnPlane, motion_blur, word: str) -> Mobject:
@@ -686,8 +687,8 @@ class Planes:
             at, u, v = (np.asarray(w, float) for w in on.ways(space))
         except ValueError as e:
             self.refuse(said, f"{on!r}: {e}")
-        if np.cross(u, v) @ (np.array([space.eye.x, space.eye.y, 1 / space.eye.k]) - at) < 0:
-            u = -u
+        if np.cross(u, v) @ (space.eye.stands - at) < 0:
+            u, v = (u, -v) if on.keeps_x else (-u, v)
         far = eye.lens / eye.zoom
         at = np.array([*(at[:2] + eye.middle - eye.horizon), eye.on + far - at[2]])
         return Flat(at, *(w * (1, 1, -1) for w in (u, v)))

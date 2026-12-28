@@ -6,7 +6,14 @@ the rest is taken out of it, by what is painted behind. Where the surfaces are i
 its painter saw it, `x.at_distance(on=wall)`, is the layers' (mobject/planes.py).
 
 **At an outline a pixel of a painting is a mixture**, C = a F + (1 - a) B in light, of a thing and of what is behind it. Laid back where they were, the
-thing (F, a) and the rest give C again, whatever was found for a and F (`taken`); how well they are found is seen as they part."""
+thing (F, a) and the rest give C again, whatever was found for a and F (`taken`); how well they are found is seen as they part.
+
+**A painting and those behind it are one stack**, `self._stack()`, the nearest first. Each level has its `picture`, all of it opaque. A pixel belongs to at
+most one thing of a level. Where a thing has a share of it, what is under that is the next level's; so what the two leave over is written into the next
+level's picture. Where nothing was taken out of a level and something was farther back, that level and those down to it show the same. So the things of the stack laid on one another are the painting to the pixel, in whatever order they were taken. `rest` is what is left.
+
+**What a part holds** is said by one thing, `Piece._holds`: the pixels of which it has a share, inside the part that it was cut from. The shape that shows
+it goes round those, and what is told of a part (which one is hidden, where another goes on behind it) is told by them."""
 
 from __future__ import annotations
 
@@ -27,8 +34,10 @@ __all__ = ["Painting"]
 
 #: How much farther a surface is cut than its outline, in units, where it goes on behind another: two pixels of 1080 lines, so that no line shows between them.
 OVER = .015
-#: And where it would lie before the other, as at the outer corner of a house: a fifth of such a pixel.
-UNDER = .0015
+#: And where it would lie before the other, as at the outer corner of a house: half of such a pixel, the least that leaves none between them half covered by each.
+UNDER = .004
+#: And where nothing is beside it, and what is painted past it would show against what is far behind.
+ALONE = .0015
 #: How far from an outline, in pixels of the painting, the edge of a thing is looked for.
 BAND = 3
 _GROUND = "say where its painter stood, `P.Painting(picture, horizon=.8, below=1.6)`: how high its horizon is drawn, and how far the eye was over the ground"
@@ -59,11 +68,15 @@ def taken(shown: np.ndarray, behind: np.ndarray, cover: np.ndarray, band: int = 
     and not a half.)"""
     from scipy import ndimage
 
-    solid = ndimage.minimum_filter(cover, 2 * band + 1) > .999 if band else cover > .999
+    gaps = np.zeros(cover.shape, bool)
+    if band:  # a slit thinner than two pixels is what two outlines leave that were drawn to one line, or a gap that is painted: its colours say which
+        whole = np.maximum(cover, ndimage.grey_closing(cover, 3))
+        cover, gaps = whole, whole > cover + .02
+    solid = (ndimage.minimum_filter(cover, 2 * band + 1) > .999 if band else cover > .999) & ~gaps
     if solid.any():
         near = (ndimage.maximum_filter(cover, 2 * band + 1) > .001 if band else cover > 0) & ~solid
     else:  # a hair: nothing in it is solid
-        solid = cover > .95
+        solid = (cover > .95) & ~gaps
         near = (cover > 0) & ~solid
     a, C, B = np.where(solid, 1.0, np.where(near, cover, 0.0)), _light(shown), _light(behind)
 
@@ -95,10 +108,11 @@ def taken(shown: np.ndarray, behind: np.ndarray, cover: np.ndarray, band: int = 
         left = np.where(s > 0, s * (1 - w) / np.maximum(1 - s, 1e-6) * (F - own), C - B) + s * (mine - held) / np.maximum(1 - s, 1e-6)
         return held, np.clip(B + left, 0, 1)
 
+    a = np.rint(a * 255) / 255  # as it is kept
     F, rest = split(a, 0.0)
     odd = near & (np.abs(_code(rest) - behind).max(-1) > .03)
     least = np.max(np.maximum(1 - C / np.maximum(B, 1e-6), 1 - (1 - C) / np.maximum(1 - B, 1e-6)), -1)
-    a = np.where(odd, np.clip(np.maximum(a, least), 0, 1), a)
+    a = np.where(odd, np.ceil(np.clip(np.maximum(a, least), 0, 1) * 255 - 1e-6) / 255, a)
     F, rest = (np.where(odd[..., None], new, was) for new, was in zip(split(a, 1.0), (F, rest)))
     return np.dstack([_code(F), a]), _code(rest)
 
@@ -146,18 +160,56 @@ class Painting:
         self.width, self.middle = self.height * wide / high, tuple(map(float, tuple(at)[:2]))
         if not self.height > 0:
             raise ValueError(f"P.Painting: a painting is larger than 0, not {self.height:g} high")
-        self.shown = np.array(self.paint.pixels)
+        #: What is painted at this level. What the edge of a thing that was taken out before it leaves over is added to it (`_put`).
+        self.picture = np.array(self.paint.pixels)
         #: What is cut out of it: the picture, with what is behind where something was taken out. Every cut shows this very array.
-        self.rest = self.shown.copy()
-        self._went, self._left = np.zeros((high, wide), bool), None  # where something was taken out, and what its edges left there, in light
+        self.rest = self.picture.copy()
+        self._went, self._things = np.zeros((high, wide), bool), []  # where something was taken out, and that: where in the picture, its pixels
+        self._sized = height is not None or width is not None or tuple(at)[:2] != (0, 0)
         if behind is not None:
-            self.behind = behind = behind if isinstance(behind, Painting) else Painting(behind, height=self.height, at=self.middle)
-            if behind.art is not None or behind.rest.shape != self.rest.shape:
-                there = "a drawing" if behind.art is not None else f"{behind.rest.shape[1]} by {behind.rest.shape[0]}"
-                raise ValueError(f"P.Painting(behind=...): the same painting without what is taken out of it, as large to the pixel: this one is {wide} by {high}, that is {there}")
-            if behind.ground is None:
-                behind.ground = self.ground
-            behind._fronts.append(self)
+            self._put_before(behind if isinstance(behind, Painting) else Painting(behind))
+
+    def _put_before(self, behind: Painting) -> None:
+        """This is painted before that, which is the same painting without what stands in front: as large, where it is, and by the same eye."""
+        (high, wide), word = self.picture.shape[:2], "P.Painting(behind=...)"
+        if behind.art is not None or behind.picture.shape != self.picture.shape:
+            there = "a drawing" if behind.art is not None else f"{behind.picture.shape[1]} by {behind.picture.shape[0]}"
+            raise ValueError(f"{word}: the same painting without what is taken out of it, as large to the pixel: this one is {wide} by {high}, that is {there}")
+        if behind._fronts:
+            raise ValueError(f"{word}: {behind!r} is behind {behind._fronts[0]!r} already, and what is taken out of that changes it. Give each painting one of its own")
+        for it in (self, *behind._stack()):
+            if (least := int(it.picture[..., 3].min())) < 255:
+                raise ValueError(f"{word}: {it!r} is see-through in places ({least} of 255), and by its colours nobody can tell what is a thing's and what is behind it. Paint "
+                                 "what is seen there into both, the sky too, and cut that off: `street.cut(sky)`")
+        for it in behind._stack():
+            if (it.height, it.middle) != (self.height, self.middle):
+                if it._sized or it._cuts:
+                    raise ValueError(f"{word}: {it!r} is {it.height:g} high at ({it.middle[0]:g}, {it.middle[1]:g}), and the painting before it {self.height:g} high at "
+                                     f"({self.middle[0]:g}, {self.middle[1]:g}). They are one picture: say height= and at= of the first alone")
+                it.height, it.width, it.middle = self.height, self.width, self.middle
+            if it.ground is None:
+                it.ground = self.ground
+            elif self.ground is None:
+                self.ground = it.ground
+            elif it.ground is not self.ground:
+                mine, its = ((*(e := g.space().eye.stands), g.below) for g in (self.ground, it.ground))
+                if not np.allclose(mine, its, rtol=1e-6):
+                    raise ValueError(f"{word}: {it!r} has another horizon=, below= or eye= than the painting before it. One eye saw both: say these of the first alone")
+                it.ground = self.ground
+        self.behind = behind
+        behind._fronts.append(self)
+
+    def _stack(self) -> list[Painting]:
+        """It and all that is behind it, the nearest first."""
+        out = [self]
+        while out[-1].behind is not None:
+            out.append(out[-1].behind)
+        return out
+
+    def _nearest(self) -> Painting:
+        while self._fronts:
+            self = self._fronts[0]
+        return self
 
     def __repr__(self) -> str:
         return f"P.Painting({self.art if self.art is not None else self.paint.name!r})"
@@ -168,8 +220,14 @@ class Painting:
     def at_pixel(self, x: float, y: float) -> tuple[float, float]:
         """Where a pixel of the picture is in the scene: `x` to the right and `y` down from its upper left corner."""
         self._is_picture("at_pixel(x, y)")
-        high, wide = self.shown.shape[:2]
+        high, wide = self.picture.shape[:2]
         return self.middle[0] + (x / wide - .5) * self.width, self.middle[1] + (.5 - y / high) * self.height
+
+    def _pixel(self, at: np.ndarray) -> tuple:
+        """The rows and columns of places of the scene."""
+        high, wide = self.picture.shape[:2]
+        x, y = np.asarray(at, float).T[:2]
+        return (np.floor((.5 - (y - self.middle[1]) / self.height) * high).astype(int), np.floor(((x - self.middle[0]) / self.width + .5) * wide).astype(int))
 
     def _is_picture(self, word: str) -> None:
         if self.art is not None:
@@ -183,103 +241,155 @@ class Painting:
 
             whole = self.art.copy()
             return whole if outline is None else Layer(whole, clip=_shape(outline))
-        return self._piece((self.rest, self.middle, (self.width, self.height)), None if outline is None else self._inside(outline), over)
+        return self._piece((self.rest, self.middle, (self.width, self.height)), None if outline is None else self._inside(outline, [self._frame()]), over)
 
-    def _piece(self, picture: tuple, lines: list[np.ndarray] | None, over: float, front: bool = False) -> Piece:
-        """A shape that shows `picture`: pixels, where their middle is and how large they are. `front`: it was taken out, and goes `over` farther all round."""
+    def _piece(self, picture: tuple, lines: list[np.ndarray] | None, over: float, within: Piece | None = None, where: tuple | None = None) -> Piece:
+        """A shape that shows `picture`: pixels, where their middle is and how large they are. `where`: the window of the painting that a thing was taken out of."""
         pixels, middle, (width, height) = picture
         paint = ImagePaint(np.zeros((1, 1, 4), np.uint8), width=width, height=height, at=(*middle, 0), spread="pad")
         paint.pixels, paint.name, paint.ratio = pixels, self.paint.name, width / height
         if lines is None:
             lines, over = [self._frame()], 0.0
-        return Piece(self, picture, lines, paint, over, front)
+        return Piece(self, picture, lines, paint, over, within, where)
 
     def _frame(self) -> np.ndarray:
         (x, y), w, h = self.middle, self.width / 2, self.height / 2
         return np.array([(x - w, y - h), (x + w, y - h), (x + w, y + h), (x - w, y + h)])
 
-    def _inside(self, outline) -> list[np.ndarray]:
-        """The lines of an outline as far as the painting goes: past its edge nothing is painted."""
-        if not (lines := _lines(_shape(outline, self._frame()))):
-            raise ValueError(f"{self!r}.cut(...): that lies outside the painting")
+    def _inside(self, outline, within: list[np.ndarray]) -> list[np.ndarray]:
+        """The lines of an outline as far as the painting goes, or a part of it: past its edge nothing is painted."""
+        if not (lines := _lines(_shape(outline, within))):
+            raise ValueError(f"{self!r}.cut(...): that lies outside {'the painting' if within[0].shape == (4, 2) and np.array_equal(within[0], self._frame()) else 'the part that it is cut from'}")
         return lines
 
     def take_out(self, outline, edge: int = BAND) -> Piece:
         """Lifts out what stands inside `outline` before all the rest, and gives it: `cart.stand_on(street.ground)`. Where it was, all that is cut shows what is behind.
 
-        Take what is nearest first: what was taken before hides what is taken after. `outline` is a shape or corners in the scene's places, or a picture as large as the
+        Take what is nearest first: where that was, nothing is known of what is taken after, unless a painting behind this one shows it. `outline` is a shape or corners in the scene's places, or a picture as large as the
         painting, light where the thing is. It needn't be right to the pixel: within `edge` pixels of it the thing's own edge is found, by its colours and those behind it.
         0 takes the outline as it is, for one whose edge is soft or hair-thin."""
         self._is_picture("take_out(...)")
         if self.behind is None:
             raise ValueError(f"{self!r}.take_out(...): nothing is painted behind it, and the camera will see there. Give the same painting without what is taken out, "
                              "`P.Painting(picture, behind=\"empty.png\")`")
-        high, wide = self.rest.shape[:2]
+        high, wide = self.picture.shape[:2]
         if isinstance(outline, Mobject) or isinstance(outline, (list, tuple, np.ndarray)) and np.ndim(outline) == 2 and np.shape(outline)[1] in (2, 3):
-            shape = _shape(outline)
-            lines, frame = _lines(shape), self._frame()
+            shape, frame = _shape(outline), self._frame()
             cover = _covered([(shape.node.verbs, shape.node.points)], (*frame[0], *frame[2]), (high, wide))
         else:
-            lines, mask = None, ImagePaint(outline).pixels
+            mask = ImagePaint(outline).pixels
             if mask.shape[:2] != (high, wide):
                 raise ValueError(f"take_out(picture): light where the thing is, and as large as the painting to the pixel: that is {wide} by {high}, this {mask.shape[1]} by {mask.shape[0]}")
             cover = np.rint(mask[..., :3].astype(float) @ (.2126, .7152, .0722)) / 255 * (mask[..., 3] / 255)
-        cover = _closed(cover)
         rows, cols = (np.flatnonzero((cover > .002).any(k)) for k in (1, 0))
         if not len(rows):
             raise ValueError(f"{self!r}.take_out(...): that lies outside the painting")
-        about = slice(max(rows[0] - edge - 8, 0), min(rows[-1] + edge + 9, high)), slice(max(cols[0] - edge - 8, 0), min(cols[-1] + edge + 9, wide))
-        went, back = self._went[about], self.behind.shown[about]
-        now = np.where(went[..., None], back, self.shown[about])
-        thing, rest = taken(now[..., :3] / 255, back[..., :3] / 255, cover[about], edge)
+        more = edge + 8
+        about = slice(max(rows[0] - more, 0), min(rows[-1] + more + 1, high)), slice(max(cols[0] - more, 0), min(cols[-1] + more + 1, wide))
+        now, back = self._seen(about), self.behind.picture[about][..., :3] / 255
+        thing, rest = taken(now / 255, back, cover[about], edge)
         own = _bytes(thing)
-        own[..., 3] = np.rint(thing[..., 3] * now[..., 3])
-        if self._left is None:
-            self._left = np.zeros((high, wide, 3), np.float16)
-        its = thing[..., 3] > 0
-        self._left[about][its] = np.where((went | (thing[..., 3] >= 1))[..., None], 0, _light(rest) - _light(back[..., :3] / 255))[its]
-        went |= its
-        self._told()
-        if lines is None:
-            lines = [np.stack(self.at_pixel(q[:, 0] + about[1].start, q[:, 1] + about[0].start), 1) for q in _around(cover[about])]
-            if not lines:
-                raise ValueError(f"{self!r}.take_out(picture): nowhere is that more than half light")
+        own[self._went[about], 3] = 0
+        share = own[..., 3] / 255
+        its = share > 0
+        if not its.any():
+            raise ValueError(f"{self!r}.take_out(...): nothing of it is seen there: {'it was taken out before' if self._went[about][cover[about] > .002].any() else 'the painting shows what is behind it'}")
+        solid = its & (cover[about] > .5)
+        if (odd := (np.abs(now.astype(int) - self.picture[about][..., :3]).max(-1) > 80) & solid).sum() > .1 * max(solid.sum(), 1):
+            y, x = (v[len(v) // 2] for v in np.nonzero(odd))
+            at = self.at_pixel(about[1].start + x, about[0].start + y)
+            raise ValueError(f"{self!r}.take_out(...): the painting before this one shows something else at ({at[0]:.3g}, {at[1]:.3g}). Take out first what stands before it there, or, if that is "
+                             "the same thing, paint it alike in both")
         (x, y), (X, Y) = self.at_pixel(about[1].start, about[0].stop), self.at_pixel(about[1].stop, about[0].start)
-        # Its own edge is in its pixels, and the shape goes past that.
-        return self._piece((own, ((x + X) / 2, (y + Y) / 2), (X - x, Y - y)), lines, (edge + 1.5) * self.height / high, True)
+        lines = [np.stack(self.at_pixel(q[:, 0] + about[1].start, q[:, 1] + about[0].start), 1) for q in _round(its)]
+        corner, across = self._frame()[[0, 2]]
+        if min((q - corner).min() for q in lines) < 0 or max((q - across).max() for q in lines) > 0:
+            lines = _lines(_meet(lines, [self._frame()]))
+        out = self._piece((own, ((x + X) / 2, (y + Y) / 2), (X - x, Y - y)), lines, 0.0, None, about)
+        # Nothing is refused from here on.
+        self._agree(about, its, now)
+        self._went[about] |= its
+        self._things.append((about, own))
+        part = its & (share < 1)
+        self.behind._put(about, part, np.where(part[..., None], _light(rest), 0))
+        for it in reversed(self._nearest()._stack()):
+            it.rest[about][...] = it.picture[about] if it.behind is None else np.where(it._gone(about)[..., None], it.behind.rest[about], it.picture[about])
+        return out
 
-    def _gone(self) -> np.ndarray:
-        return self._went if self.behind is None else self._went | self.behind._gone()
+    def _gone(self, about: tuple) -> np.ndarray:
+        """Where in a window something was taken out of it, or of what is behind it."""
+        return np.any([it._went[about] for it in self._stack()], 0)
 
-    def _told(self) -> None:
-        """More was taken out of it, or of what is behind it: that is gone here too."""
-        if self.behind is not None and (at := self._gone()).any():
-            self.rest[at, :3] = _bytes(_code(_light(self.behind.rest[at, :3] / 255) + (0 if self._left is None else self._left[at])))
-        for p in self._fronts:
-            p._told()
+    def _seen(self, about: tuple) -> np.ndarray:
+        """What the painting shows in a window, as this level has it: what the nearest one shows, and where something was taken out of that the next."""
+        it = self._nearest()
+        out = it.picture[about][..., :3].copy()
+        while it is not self:
+            out = np.where(it._went[about][..., None], it.behind.picture[about][..., :3], out)
+            it = it.behind
+        return out
+
+    def _agree(self, about: tuple, its: np.ndarray, now: np.ndarray) -> None:
+        """It shows `now` at some pixels where nothing is taken out of it yet, and so do those before it as far as nothing is there either."""
+        it, its = self, its.copy()
+        while its.any():
+            it.picture[about][its, :3] = now[its]
+            if not it._fronts:
+                break
+            it = it._fronts[0]
+            its &= ~it._went[about]
+
+    def _put(self, about: tuple, its: np.ndarray, to: np.ndarray) -> None:
+        """What it shows at `its` pixels of a window becomes `to`, in light: of what was taken out there, as of what is behind that."""
+        if not its.any():
+            return
+        was = _light(self.picture[about][..., :3] / 255)
+        self.picture[about][its, :3] = _bytes(_code(to[its]))
+        if self.behind is None:
+            return
+        if (deeper := its & ~self._went[about] & self.behind._gone(about)).any():
+            self.behind._put(about, deeper, to)
+        if not (went := its & self._went[about]).any():
+            return
+        under = _light(self.behind.picture[about][..., :3] / 255)
+        for (rows, cols), own in self._things:
+            y, x = np.nonzero(went)
+            y, x = y + about[0].start - rows.start, x + about[1].start - cols.start
+            there = (y >= 0) & (x >= 0) & (y < own.shape[0]) & (x < own.shape[1])
+            y, x = y[there], x[there]
+            there = own[y, x, 3] > 0
+            y, x = y[there], x[there]
+            if not len(y):
+                continue
+            at = y + rows.start - about[0].start, x + cols.start - about[1].start
+            mine, back, new, old = _light(own[y, x, :3] / 255), under[at], to[at], was[at]
+            # Both go as far as it does, and where one of them would be darker than black or brighter than white they come so much nearer to one another.
+            near = np.ones(len(y))
+            for v in (mine - old, back - old):
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    room = np.where(v > 0, (1 - new) / v, np.where(v < 0, -new / v, np.inf))
+                near = np.minimum(near, np.clip(room, 0, 1).min(-1))
+            own[y, x, :3] = _bytes(_code(new + near[:, None] * (mine - old)))
+            beneath, some = np.zeros_like(to), np.zeros(its.shape, bool)
+            beneath[at], some[at] = new + near[:, None] * (back - old), own[y, x, 3] < 255
+            self.behind._put(about, some, beneath)
 
     def _laid(self, part: Piece) -> None:
-        """A part was given its place. Each part goes a little farther than its outline where another is before it, so that nothing shows between the two, a floor
-        under a wall; and ends there where it would itself lie before the other, or nothing is."""
-        family = self
-        while family._fronts:
-            family = family._fronts[0]
-        parts = []
-        while family is not None:
-            parts += [(p, ahead) for p in family._cuts if (ahead := p._ahead()) is not None]
-            family = family.behind
+        """A part was given its place. Each part goes a little farther than its outline where the one beside it is nearer, so that nothing shows between the two, a floor
+        under a wall; and ends there where it would itself lie before that, or nothing is. What was taken out from before it is not beside it. Where a side of a
+        thing has no other side beside it, it ends with the thing, whose edge is in its pixels, and leaves them whole."""
+        parts = [(p, ahead) for it in self._nearest()._stack() for p in it._cuts if (ahead := p._ahead()) is not None]
         for p, ahead in parts:
-            if p._over and not p._front and p._is_as_cut():
-                lines = []
+            if p._over and p._is_as_cut():
+                lines, root, thing = [], p._root(), p._root()._where is not None
+                rim = max(p._over, (BAND + 2) * p._of_painting.height / len(p._of_painting.picture)) if thing else ALONE
                 for q in p._home:
                     past = (q + np.roll(q, -1, 0)) / 2 + _out(q) * p._over
-                    behind, before = np.zeros((2, len(q)), bool)
+                    beside = np.full(len(q), np.inf)
                     for other, there in parts:
-                        if other is not p:
-                            holds, mine, its = other._holds(past), ahead(past), there(past)
-                            behind |= holds & (mine > its * (1 - 1e-6))
-                            before |= holds & (mine < its * (1 - 1e-6))
-                    lines.append(_wider(q, np.where(behind & ~before, p._over, UNDER)))
+                        if other is not p and (other._root() is root if thing else other._root()._where is None):
+                            beside = np.where(other._holds(past), np.minimum(beside, there(past)), beside)
+                    lines.append(_wider(q, np.where(ahead(past) > beside * (1 - 1e-6), p._over, np.where(np.isfinite(beside), UNDER, rim))))
                 p._draw(lines)
 
 
@@ -297,41 +407,48 @@ def check(layers: list) -> None:
             _refuse(f"{p!r} is laid on {said.on!r}, which is not seen at ({past[0][0]:.3g}, {past[0][1]:.3g}): it is past its horizon there. Cut it short of that, or lay what is "
                     "farther on another surface, `sky.at_distance(on=ground.backdrop())`", site)
     for front, near, site in parts:
-        if not front._front:
+        if front._root()._where is None:
             continue
-        low, high = np.min([q.min(0) for q in front._home], 0), np.max([q.max(0) for q in front._home], 0)
-        grid = np.stack(np.meshgrid(*np.linspace(low, high, 26)[1:-1].T), -1).reshape(-1, 2)
-        grid = grid[front._holds(grid)]
+        about, of = front._root()._where, front._of_painting
+        holds = front._held(about)
+        steps = np.array([(0, 0), (OVER, 0), (-OVER, 0), (0, OVER), (0, -OVER)])  # where two planes meet, a seam's width of the one is behind the other
         for back, there, _ in parts:
-            if back is front or not front._before(back):
+            if back is front or not front._before(back) or _on_one(front, back):
                 continue
-            at = grid[back._holds(grid)]
-            hidden = at[near(at) > there(at) * (1 + 1e-6)] if len(at) else at
-            if len(hidden) > .02 * len(grid):
+            y, x = np.nonzero(holds & back._held(about))
+            hidden = np.stack(of.at_pixel(x + about[1].start + .5, y + about[0].start + .5), 1)
+            for d in steps:
+                hidden = hidden[near(hidden + d) > there(hidden + d) * (1 + 1e-6)]
+            if len(hidden) > 3:
                 it = hidden[len(hidden) // 2][None]
                 _refuse(f"{front!r} was taken out from before {back!r}, and as they are laid it is behind that: {near(it)[0]:.3g} from the painter's eye against {there(it)[0]:.3g}, at "
                         f"({it[0, 0]:.3g}, {it[0, 1]:.3g}). From there it would be hidden. Lay it nearer, or that farther", site)
 
 
+def _on_one(front: Piece, back: Piece) -> bool:
+    """Whether the one stands on what the other is laid on: a floor never cuts what stands there."""
+    a, b = planes.of(front), planes.of(back)
+    return a is not None and b is not None and a.how == "stands" and a.on is b.on
+
+
 class Piece(VMobject):
     """A part of a painting: a shape that shows the painting where it was painted. `piece.cut(front)` is a part of it."""
 
-    _within = None  # the part that it was cut from
-
-    def __init__(self, of: Painting, picture: tuple, lines: list[np.ndarray], paint: ImagePaint, over: float, front: bool = False):
+    def __init__(self, of: Painting, picture: tuple, lines: list[np.ndarray], paint: ImagePaint, over: float, within: Piece | None = None, where: tuple | None = None):
         super().__init__(fill_opacity=1, stroke_width=0)
-        self._of_painting, self._picture, self._front = of, picture, front
+        #: The part that it was cut from; and of a thing that was taken out, the window of the painting where it was.
+        self._of_painting, self._picture, self._within, self._where = of, picture, within, where
         #: How far it goes past what it was said to be; and that, its outline.
         self._over, self._home = over, _runs(lines)
         if not self._home:
             raise ValueError("an outline without an inside, along which a painting is cut")
-        self._draw(_lines(_grown(self._home, over)) if front else [_wider(q, np.full(len(q), over)) for q in self._home])
+        self._draw([_wider(q, np.full(len(q), over)) for q in self._home])
         self.set_fill(paint, 1)
         of._cuts.add(self)
 
     def __repr__(self) -> str:
         low, high = (f([f(q, 0) for q in self._home], 0) for f in (np.min, np.max))
-        return f"<{'what was taken out' if self._front else 'the part'} of {self._of_painting!r} from ({low[0]:.3g}, {low[1]:.3g}) to ({high[0]:.3g}, {high[1]:.3g})>"
+        return f"<{'the part' if self._where is None else 'what was taken out'} of {self._of_painting!r} from ({low[0]:.3g}, {low[1]:.3g}) to ({high[0]:.3g}, {high[1]:.3g})>"
 
     def _draw(self, lines: list[np.ndarray]) -> None:
         points, breaks = cubics(_verbs(lines), np.concatenate(lines))
@@ -349,29 +466,66 @@ class Piece(VMobject):
 
     def cut(self, outline, over: float = OVER) -> Piece:
         """What of it is inside `outline`: one side of a house that was taken out, to be laid on a wall of its own."""
-        out = self._of_painting._piece(self._picture, self._of_painting._inside(outline), over)
-        out._within = self
-        return out
+        return self._of_painting._piece(self._picture, self._of_painting._inside(outline, self._home), over, self)
+
+    def _root(self) -> Piece:
+        while self._within is not None:
+            self = self._within
+        return self
 
     def _before(self, back: Piece) -> bool:
-        """Whether it was taken out of the painting that `back` was cut from, or of one that has that behind it."""
-        of = self._of_painting
-        while back._within is not None:
-            back = back._within
-        while of is not None:
-            if back._of_painting is of:
-                return of is not self._of_painting or not back._front
-            of = of.behind
-        return False
+        """Whether it is of what was taken out from before `back`, or from before what that is of."""
+        mine, its = self._root(), back._root()
+        if mine is its or mine._where is None:
+            return False
+        return its._where is None or its._of_painting is not mine._of_painting and its._of_painting in mine._of_painting._stack()
 
     def _holds(self, at: np.ndarray) -> np.ndarray:
-        """Which of some places lie inside its outline."""
+        """Which of some places it holds: of a thing that was taken out, those where it has a share of the pixel."""
+        if self._where is not None:
+            (rows, cols), (y, x) = self._where, self._of_painting._pixel(at)
+            y, x, share = y - rows.start, x - cols.start, self._picture[0][..., 3]
+            there = (y >= 0) & (x >= 0) & (y < share.shape[0]) & (x < share.shape[1])
+            out = np.zeros(len(at), bool)
+            out[there] = share[y[there], x[there]] > 0
+            return out
         ways = np.zeros(len(at), int)
         for q in self._home:
             for (x, y), (X, Y) in zip(q, np.roll(q, -1, 0)):
                 if y != Y:
                     ways += np.where((at[:, 1] >= min(y, Y)) & (at[:, 1] < max(y, Y)) & (at[:, 0] < x + (at[:, 1] - y) / (Y - y) * (X - x)), 1 if Y > y else -1, 0)
-        return ways != 0
+        return (ways != 0) if self._within is None else (ways != 0) & self._within._holds(at)
+
+    def _held(self, about: tuple) -> np.ndarray:
+        """Which pixels of a window of the painting it holds, as `_holds` says of places."""
+        rows, cols = about
+        out = np.zeros((rows.stop - rows.start, cols.stop - cols.start), bool)
+        if self._where is not None:
+            (r, c), share = self._where, self._picture[0][..., 3]
+            y, Y, x, X = max(r.start, rows.start), min(r.stop, rows.stop), max(c.start, cols.start), min(c.stop, cols.stop)
+            if y < Y and x < X:
+                out[y - rows.start:Y - rows.start, x - cols.start:X - cols.start] = share[y - r.start:Y - r.start, x - c.start:X - c.start] > 0
+            return out
+        (x, y), (X, Y) = self._of_painting.at_pixel(cols.start, rows.stop), self._of_painting.at_pixel(cols.stop, rows.start)
+        inside = _covered([(_verbs([q]), q) for q in self._home], (x, y, X, Y), out.shape) > .5
+        return inside if self._within is None else inside & self._within._held(about)
+
+    def _sides(self, sides) -> list:
+        """The middles of these sides of the box of what it shows, as it is on the first frame: of a thing, of all that it has more than half of."""
+        from palladion.three_d.facing import starts
+
+        low, high = np.min([q.min(0) for q in self._home], 0), np.max([q.max(0) for q in self._home], 0)
+        if self._where is not None and len(rows := np.nonzero(self._picture[0][..., 3] > 127)[0]):
+            cols, (r, c) = np.nonzero(self._picture[0][..., 3] > 127)[1], self._where
+            low, high = np.array([self._of_painting.at_pixel(c.start + x, r.start + y) for x, y in ((cols.min(), rows.max() + 1), (cols.max() + 1, rows.min()))])
+        drawn = np.asarray(self._drawn, float).reshape(-1, np.shape(self._drawn)[-1])[:, :2]
+        least, most = drawn.min(0), drawn.max(0)
+        a, b = (starts(self.get_critical_point(np.array([*d, 0.0]))[:2]) for d in ((-1, -1), (1, 1)))
+        if a is None or b is None or not np.isfinite((a, b)).all():
+            raise ValueError(f"{self!r} is put there by the edges of its drawing, and the script does not know where they are on the first frame: place it by numbers before this")
+        # As its box lies now, so what it shows in that.
+        now = [np.asarray(a) + (v - least) / (most - least) * (np.asarray(b) - np.asarray(a)) for v in (low, high)]
+        return [tuple(float((p + q) / 2 + w * (q - p) / 2) for p, q, w in zip(*now, d)) for d in sides]
 
     def _ahead(self):
         """How far from its painter's eye it is as it is laid, for places of the picture; None where that is not said, or it isn't laid."""
@@ -399,8 +553,8 @@ class Piece(VMobject):
 
 
 # -- outlines ------------------------------------------------------------------------------------------------------------------
-def _shape(outline, frame=None):
-    """What an outline fills, of `frame` where that is given, in the scene's places: outer lines one way about and holes the other."""
+def _shape(outline, within: list[np.ndarray] | None = None):
+    """What an outline fills, of what is `within` closed lines where they are given, in the scene's places: outer lines one way about and holes the other."""
     from palladion.client.vector import Path
     from palladion.geometry.polygram import Polygon
     from palladion.geometry.shapes import _Made, _one
@@ -415,29 +569,32 @@ def _shape(outline, frame=None):
     if path is None:
         raise ValueError(f"{outline!r} has no inside, along which a painting is cut")
     made = _Made()
-    of = [Path(path.verbs, path.points, path.even_odd)]
-    if frame is not None:
-        of.append(Path([PathVerb.MoveTo, *[PathVerb.LineTo] * 3, PathVerb.Close], np.array(frame, float)))
-    made._draw(measure_provider().shape("union" if frame is None else "intersection", of).outline)
+    made._draw(measure_provider().shape("union" if within is None else "intersection", [Path(path.verbs, path.points, path.even_odd), *(() if within is None else [_path(within)])]).outline)
     return made
 
 
-def _lines(shape) -> list[np.ndarray]:
-    """The closed lines of a shape, its curves in short straight pieces."""
-    from palladion.light.form import flattened
-
-    return [q[:, :2] for q in flattened(shape.node.verbs, shape.node.points)]
-
-
-def _grown(lines: list[np.ndarray], over: float):
-    """What closed lines hold, so much larger all round."""
+def _path(lines: list[np.ndarray]):
     from palladion.client.vector import Path
+
+    return Path(_verbs(lines), np.concatenate(lines))
+
+
+def _meet(lines: list[np.ndarray], within: list[np.ndarray]):
+    """What two sets of closed lines hold both."""
     from palladion.geometry.shapes import _Made
     from palladion.mobject.typeset import measure_provider
 
     made = _Made()
-    made._draw(measure_provider().shape("outset", [Path(_verbs(lines), np.concatenate(lines))], distance=over).outline)
+    made._draw(measure_provider().shape("intersection", [_path(lines), _path(within)]).outline)
     return made
+
+
+def _lines(shape) -> list[np.ndarray]:
+    """The closed lines of a shape, its curves in short straight pieces, and what is straight in one."""
+    from palladion.light.form import flattened
+    from palladion.morph.as_one.contour import _needed
+
+    return [q[_needed(q, 1e-4, 1e9)] for q in (q[:, :2] for q in flattened(shape.node.verbs, shape.node.points))]
 
 
 def _verbs(lines: list[np.ndarray]) -> np.ndarray:
@@ -450,19 +607,16 @@ def _covered(outlines, box, size) -> np.ndarray:
     return covered(outlines, box, size)
 
 
-def _closed(cover: np.ndarray) -> np.ndarray:
-    """It without slits thinner than two pixels, as two outlines leave that were drawn to one line."""
+def _round(its: np.ndarray) -> list[np.ndarray]:
+    """The lines two pixels round what is marked, in pixels, rows downward: outer ones one way about and holes the other. No marked pixel is outside, nor is
+    one beside it, which it is mixed with where the picture is drawn larger."""
     from scipy import ndimage
 
-    return np.maximum(cover, ndimage.grey_closing(cover, 3))
-
-
-def _around(cover: np.ndarray) -> list[np.ndarray]:
-    """The lines round what is more than half covered, in pixels, rows downward: outer ones one way about and holes the other."""
     from palladion.morph.as_one.contour import _needed
     from palladion.morph.laid.outline import lines
 
-    return [q[_needed(q, .6, 1e9)] + .5 for q in lines(cover) if len(q) > 6 and abs(_area(q)) > 12]
+    far = ndimage.distance_transform_edt(~np.pad(its, 4))
+    return [q[_needed(q, .4, 1e9)] + .5 - 4 for q in lines(np.clip(2.5 - far, 0, 1)) if len(q) > 3]
 
 
 def _runs(lines: list[np.ndarray], step: float = .06) -> list[np.ndarray]:

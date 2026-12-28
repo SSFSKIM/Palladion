@@ -247,8 +247,7 @@ def test_what_cannot_be_is_said_at_its_line() -> None:
         s.scene.play(way.animate.set_value(1))
 
     def slides(s) -> None:
-        one = P.VGroup(P.Square(1, fill_opacity=1), P.Circle(1, fill_opacity=1)).shift(3 * P.DOWN).at_distance(below=.6)
-        s.scene.add(one)
+        one = road(s, .6)
         s.floor.set_light(s.lamp, casts=one)
         s.scene.play(one.animate.shift(.1 * P.UP))
 
@@ -260,7 +259,9 @@ def test_what_cannot_be_is_said_at_its_line() -> None:
         s.scene.wait()
 
     refused("its light goes by where it was drawn", follows)
-    refused("moves as a whole", slides)
+    s = stage()  # what throws its shadow may move in its plane: the light goes by where the picture has it
+    slides(s)
+    assert s.scene.to_wire()
     refused("doesn't stay in the world", leaves)
 
     def room_and_lamp(s) -> None:

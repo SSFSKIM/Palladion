@@ -340,9 +340,6 @@ class _Thrower:
             crisp = CRISP * self.standing.size * _size(inner)
             numbers = much, crisp, lamp.spreads_there, 0.0 if clear is None else clear
             if self.layer.world[0].plane == "as_seen":
-                if _moves(self.layer):
-                    raise SceneInvalid(f"{_paint._named(self.standing.nodes[0])} throws its shadow from where it was painted in perspective, and moves as a whole: draw it from above, "
-                                       "`x.lay_flat(below=1.6)`, and it may move", self.layer.site)
                 row, painter = _painted(self.way, self.layer)
                 self.forms[key] = _sheet(self.layer, inner, row, painter.rows, numbers)
             else:  # whatever moves the layer's own drawing leaves this as it is

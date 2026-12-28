@@ -36,6 +36,11 @@ class Eye:
         #: Rows that take a place (x, y, z, 1) to where it is drawn, times and beside what that is over.
         self.rows = np.array([[1, 0, -k * x, 0], [0, 1, -k * y, 0], [0, 0, -k, 1]], float)
 
+    @property
+    def stands(self) -> np.ndarray:
+        """The place of the eye itself."""
+        return np.array([self.x, self.y, 1 / self.k])
+
     def at(self, x, y, z) -> tuple:
         """The place `z` before the picture that is drawn at (x, y), all of them numbers or expressions."""
         return (x - z * self.k * (x - self.x), y - z * self.k * (y - self.y), z) if self.k else (x, y, z)
@@ -98,6 +103,8 @@ class Surface:
     def __init__(self, ground: Ground, plane_in: Callable[[Space], Plane], is_level: bool, ways: Callable[[Space], tuple] | None = None, said: str = ""):
         self.ground, self.plane_in, self.is_level, self.ways, self.said = ground, plane_in, is_level, ways, said
         self.is_wall = False
+        #: Which way of a plan on it stays as said where the two would be read from behind: x, or else what goes up.
+        self.keeps_x = False
         if ground.is_painted:
             self.plane_of(ground.space())
 
@@ -174,7 +181,7 @@ def _across(space: Space) -> tuple:
 
 def _under_eye(space: Space) -> np.ndarray:
     """The eye, without its height."""
-    at = np.array([space.eye.x, space.eye.y, 1 / space.eye.k])
+    at = space.eye.stands
     return at - space.up * float(space.up @ at)
 
 
@@ -251,7 +258,8 @@ class Ground(Surface):
                 raise ValueError("P.Ground: below= and above= are how far from the camera's eye it is, more than 0")
             if horizon is not None:  # as one whose feet are so far under the horizon, in a picture that is as far as a unit there is one of the world
                 self._space = _painter(horizon, eye, -self.below)
-            super().__init__(self, Space.ground, True)
+            # So far under the eye, in whichever ground's space it is asked for: another level of the same picture has other feet.
+            super().__init__(self, lambda space: space.through(space.up, space.eye.stands - space.up * self.below), True)
             return
         if y is None or (horizon is None) == (tilt is None):
             raise ValueError("a ground is painted towards a horizon, `P.Ground(-2.5, horizon=1)`, or from above, `P.Ground(-2.5, tilt=30*P.DEGREES)`, or lies in "
@@ -324,12 +332,12 @@ class Ground(Surface):
             x, y = given
             if space.eye.k and not (y < space.eye.y if self.below is None or self.below > 0 else y > space.eye.y):
                 raise ValueError(f"a wall stands on the ground, and its foot is drawn below the horizon at {space.eye.y:g}, not at {y:g}")
-            at = space.ground().drawn(space.eye, space.eye.x if x is None else x, y)
+            at = self.plane_in(space).drawn(space.eye, space.eye.x if x is None else x, y)
             return space.through(math.cos(turn) * space.front + math.sin(turn) * np.array([1.0, 0, 0]), at)
 
         def ways(space: Space) -> tuple:
             x, y = given
-            at = space.ground().drawn(space.eye, space.eye.x if x is None else x, y)
+            at = self.plane_in(space).drawn(space.eye, space.eye.x if x is None else x, y)
             return np.array(at, float), math.cos(turn) * np.array([1.0, 0, 0]) - math.sin(turn) * space.front, space.up
 
         wall = Surface(self, plane_in, False, ways, f"ground.wall({_said(foot)}{f', turn={turn:g}' if turn else ''})")
@@ -344,8 +352,7 @@ class Ground(Surface):
             raise ValueError(f"backdrop({distance:g}): how far away it is, more than 0")
 
         def ways(space: Space) -> tuple:
-            eye = np.array([space.eye.x, space.eye.y, 1 / space.eye.k])
-            return eye - space.front * distance, unit(np.cross(space.up, space.front)), space.up
+            return space.eye.stands - space.front * distance, unit(np.cross(space.up, space.front)), space.up
 
         wall = self._by(ways, f"ground.backdrop({distance:g})")
         wall.is_wall = True
@@ -371,18 +378,23 @@ class Ground(Surface):
 
     def through(self, p, q, r) -> Surface:
         """The plane through three places: of the ground, where they are drawn, `(x, y)`, or of another surface, `wall.place(x, y)`. A roof by its eave and its
-        ridge, a ramp, a stair, a hillside. A plan laid on it counts from `p`, its x towards `q`."""
+        ridge, a ramp, a stair, a hillside. A plan laid on it counts from `p`, its x towards `q` and its y to the left of that as we see it."""
         self._places("through")
         by = [v if isinstance(v, Placed) else self._placed(self, v, "through(...)") for v in (p, q, r)]
 
         def ways(space: Space) -> tuple:
             a, b, c = (v.of(space) for v in by)
-            if np.linalg.norm(np.cross(b - a, c - a)) < 1e-6 * np.linalg.norm(b - a) * np.linalg.norm(c - a) or not (b - a).any():
+            for one, other, (i, j) in ((a, b, "pq"), (b, c, "qr"), (a, c, "pr")):
+                if np.linalg.norm(one - other) < 1e-9 * np.linalg.norm(space.eye.stands - one):
+                    raise ValueError(f"through(p, q, r): {i} and {j} are one place, and a plane goes through three")
+            if np.linalg.norm(np.cross(b - a, c - a)) < 1e-6 * np.linalg.norm(b - a) * np.linalg.norm(c - a):
                 raise ValueError("through(p, q, r): the three lie on one line, and many planes go through that")
             along = unit(b - a)
             return a, along, unit(c - a - along * float(along @ (c - a)))
 
-        return self._by(ways, f"ground.through({', '.join(_said(v.at) for v in by)})")
+        out = self._by(ways, f"ground.through({', '.join(_said(v.at) for v in by)})")
+        out.keeps_x = True
+        return out
 
     def _by(self, ways, said: str) -> Surface:
         return Surface(self, lambda space: space.through(np.cross(*ways(space)[1:]), ways(space)[0]), False, ways, said)
