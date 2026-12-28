@@ -72,7 +72,7 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     skin.pictures["colour"] = _painted(f, room, skin, h, tone, marks, shown, frame)
     skin = _lined(f, room, skin)
     left = _left(f, room, skin, h, tone, marks, log)
-    left.shapes = _along(f, room, skin, left, marks)
+    left.shapes = along(room, skin, left, marks)
     # Ours ends where it dips under theirs.
     by = np.append(f.edge, np.ones(len(skin.points) - len(f.edge))) * room.size / wide
     skin = replace(skin, points=skin.points - DIP * wide * step((EDGE - by) / UNDER)[:, None] * normals(skin.points, skin.faces))
@@ -475,7 +475,7 @@ def carried(room: Room, marks: Marks, x: np.ndarray, names) -> dict[str, np.ndar
     return {n: near.at(room(p + plain.moves(n), p) - here, b) * off[:, None] for n in names if n in d["shapes"] and not n.startswith("eye")}
 
 
-def _along(f, room, skin: Surface, left: Surface, marks: Marks) -> dict[str, np.ndarray]:
+def along(room, skin: Surface, left: Surface, marks: Marks) -> dict[str, np.ndarray]:
     """What each shape does to the rest of the head: beside our skin what it does there, further off what the plain head's skin does."""
     wide, some = marks.wide, np.flatnonzero(np.linalg.norm(left.points - marks.at[1], axis=1) < 2 * marks.wide)
     x = left.points[some]
