@@ -542,9 +542,9 @@ struct Planes {
                 const bool figure = o.mask != 0u && a.mask == 0u && a.waits != kNone && a.name() == o.name();  // before his ground, whatever lies there
                 if (a.mask != 0u && o.mask == 0u && o.waits != kNone && a.name() == o.name()) continue;
                 float3 hides = o.covers;
-                if (o.mask == 0u && o.waits != kNone)  // where a figure behind his ground covers, that lies behind him, and hides nothing before
+                if (o.mask == 0u && o.waits != kNone)  // where a figure behind his ground covers, that lies behind him, and hides nothing that is before him
                     for (uint k = 0u; k < many; ++k)
-                        if (k != i && sItems[k].mask != 0u && sItems[k].name() == o.name()) hides *= 1.0f - sItems[k].covers * (0.5f + 0.5f * order<true>(j, k));
+                        if (k != i && sItems[k].mask != 0u && sItems[k].name() == o.name()) hides *= 1.0f - sItems[k].covers * ((0.5f + 0.5f * order<true>(j, k)) * (0.5f + 0.5f * order<true>(i, k)));
                 v *= 1.0f - hides * (figure ? 1.0f : 0.5f - 0.5f * order<true>(i, j));
             }
             shines += a.light * v, seen += a.covers * v, lets *= saturate(1.0f - a.covers);

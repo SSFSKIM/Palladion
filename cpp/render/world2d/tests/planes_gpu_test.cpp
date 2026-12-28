@@ -403,6 +403,12 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
       {"a floor that ends at an upright wall, with a boy", [&](Town& t) { ends(t, 5, true); }, .3, 16},
       {"a floor that runs on under an upright wall", [&](Town& t) { ends(t, 30, false); }, .3, 16},
       {"a floor that runs on under an upright wall, with a boy", [&](Town& t) { ends(t, 30, true); }, .3, 16},
+      {"a half-clear boy and what lies under the floor behind him",
+       [&](Town& t) {
+         const auto floor = t.floor();
+         t.box(floor, 0, 14, 40, 40, kStone), t.box(t.plane(17, {0, 0}, turned(1, .4)), 0, -2, 9, 8, a), t.box(t.layer(19), 0, -3, 5, 9, b);
+         t.box(t.stands(13.6, floor), .5, -2.4, 3, 4, kGreen, .5);
+       }, .3, 16},
       {"a floor that goes through a boy who stands on nothing",
        [&](Town& t) {
          t.box(t.floor(), 0, 14, 40, 40, kStone);

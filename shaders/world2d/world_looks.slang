@@ -280,7 +280,16 @@ struct AtLook {
             v = stays * saturate(select(each > 1e-4f, v * saturate(free) / max(each, 1e-4f), v));
             if (!bare) taken += hue(i) * own * v;
             tOwn[i] = own, tLeft[i] = packedShare(v);
-            tCovers[i] = own * stays;  // of a ground, for all that lie behind it
+            tCovers[i] = own * stays;  // of a ground, for what lies between it and those who stand on it
+            if (!stands) continue;
+            for (uint c = 0u; c < b; ++c) {  // from here on, for what is behind one of them, it lies before them all but the next
+                const uint j = order(c);
+                if (layer(j) || told(j, 0u).z != is.z || !(whole(j) > 0.0f)) continue;
+                float without = 1.0f;
+                for (uint e = b + 1u; e < count; ++e)
+                    if (layer(order(e)) && told(order(e), 0u).z == is.z && whole(order(e)) > 0.0f) without *= 1.0f - tCovers[order(e)];
+                tCovers[j] = tOwn[j] * without;
+            }
         }
         for (uint i = 0u; i < many; ++i) {
             const float own = tOwn[i];
