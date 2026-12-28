@@ -17,6 +17,7 @@
 #include "palladion/eval/finish.h"
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/copies.h"
 #include "palladion/eval/shaders.h"
