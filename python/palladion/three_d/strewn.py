@@ -59,7 +59,7 @@ class _Part(NamedTuple):
 
     @property
     def formula(self) -> bool:
-        return self.node.mesh is None and not self.keeps
+        return not self.keeps and self.node.mesh is None
 
 
 # -- the thing as it stands ------------------------------------------------------------------------------
@@ -638,6 +638,24 @@ class _Apart:
     def __init__(self, gap: float):
         self.gap, self.place, self.normal = gap, np.zeros((0, 3)), np.zeros((0, 3))
 
+    def clear_of(self, rows):
+        """Let an earlier table have first pick. Read its places now, even if the thing has moved since that deal."""
+        from palladion.flow.start import Begins
+
+        if not isinstance(rows, Rows) or "place" not in rows.columns():
+            _refuse("ROWS_ON_INVALID", "Rows.on(clear_of=...): a table of rows with a place for each, as in Rows.on(hill, 20).")
+        now, names = Begins(rows.table), rows.columns()
+        for name in ("place", "normal"):
+            if name == "normal" and name not in names:
+                self.normal = np.zeros_like(self.place)
+                break
+            index = next(i for i, c in enumerate(rows.table.columns) if c.name == name)
+            values = [now.of(index, j) for j in range(rows.table.columns[index].width)]
+            if len(values) != 3 or any(v is None or not np.isfinite(v).all() for v in values):
+                _refuse("ROWS_ON_INVALID", f"Rows.on(clear_of=...): the other rows' {name} must be three numbers known at this line.",
+                        "Give their places as Rows(place=points).")
+            setattr(self, name, np.stack(values, 1))
+
     def _cell(self, p: np.ndarray, by=(0, 0, 0)) -> np.ndarray:
         c = (np.floor(p / self.gap).astype(np.int64) + np.array(by) + (1 << 20)).astype(np.uint64) & np.uint64((1 << 21) - 1)
         return c[:, 0] << np.uint64(42) | c[:, 1] << np.uint64(21) | c[:, 2]
@@ -680,11 +698,13 @@ class _Apart:
         return free
 
 
-def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, where, deal: _Deal | _Fill) -> _Dealt:
+def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, where, deal: _Deal | _Fill, clear_of=None) -> _Dealt:
     who, filled = ("Rows.on", None) if isinstance(deal, _Deal) else ("Rows.inside", deal)
     if not deal.area > 0:
         _refuse("ROWS_ON_INVALID", f"{who}({thing!r}): it has no {'area' if filled is None else 'inside'} as it stands at this line.")
     apart, got, tried = None if gap is None else _Apart(gap), [], 0
+    if clear_of is not None:
+        apart.clear_of(clear_of)
     have = 0
     while count is None or have < count:
         n = 4096 if count is None else max(1024, 2 * (count - have)) if filled is None or where or gap else count - have
@@ -912,37 +932,40 @@ class _Candidate(_Still):
     """What `where=` is asked with: one that is not chosen yet."""
 
     def _none(self, name: str):
-        _refuse("ROWS_ON_INVALID", f"Rows.{'on' if self._filled is None else 'inside'}(..., where=...): a row that is not chosen yet has "
+        _refuse("ROWS_ON_INVALID", f"{self._who}(..., where=...): a row that is not chosen yet has "
                 f"{', '.join([*self._arrays, *(('inside', 'inside_by') if self._filled is None else ('depth',))])}, and no {name!r}.")
 
     def random(self, name: str = ""):
-        _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...): a row that is not chosen yet has no random numbers but r.chance, as no row has a number yet.",
+        _refuse("ROWS_ON_INVALID", f"{self._who}(..., where=...): a row that is not chosen yet has no random numbers but r.chance, as no row has a number yet.",
                 "Give the share itself, from 0 to 1: where=lambda r: .3 leaves three in ten.")
 
     row = number = count = property(lambda self: self._none("number"))
 
 
-def _wanted(thing, parts: list[_Part], d: _Dealt, where, filled: _Fill | None = None) -> np.ndarray:
+def _wanted(thing, parts: list[_Part], d: _Dealt, where, filled: _Fill | None = None, extra=None) -> np.ndarray:
     """Whom `where` leaves."""
     if not len(d.part):
         return np.zeros(0, bool)
     asked = _Candidate(thing, parts, d, {}, None)
+    asked._who = "Rows.along" if extra else "Rows.inside" if filled is not None else "Rows.on"
     if filled is not None:
         asked._filled = filled
         del asked._arrays["normal"]
     names = asked._arrays
+    if extra:
+        names.update({k: v for k, v in extra.items() if " " not in k})
     if filled is None and len(parts) == 1 and parts[0].numbers is not None:  # a simulation's
         at = np.einsum("ni,nij->nj", d.shares, parts[0].numbers[d.triangle])
         names |= {n: at[:, i: i + 1] for i, n in enumerate(parts[0].node.shape.names)}
         names |= {"value": names[k]} if (k := parts[0].node.shape_value) in parts[0].node.shape.names else {}
     share = where(asked)
     if isinstance(share, (tuple, list, np.ndarray)):
-        _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...): one condition for a row, or a share from 0 to 1; two conditions are (a) & (b), or P.expr.where(a, b, 0).")
+        _refuse("ROWS_ON_INVALID", f"{asked._who}(..., where=...): one condition for a row, or a share from 0 to 1; two conditions are (a) & (b), or P.expr.where(a, b, 0).")
     share = X.lift(share)
     share = X.where(share, 1.0, 0.0) if share.type == X.Type.Bool else share
     got = _over([share], asked._params)
     if got is None:
-        _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...) reads what is known only as the film plays. Who is there from moment to moment is a "
+        _refuse("ROWS_ON_INVALID", f"{asked._who}(..., where=...) reads what is known only as the film plays. Who is there from moment to moment is a "
                 "column of its own, shown=lambda r: ...")
     return got[:, 0] > np.modf(d.chance[:, 0] * 7919.0)[0]
 
@@ -953,7 +976,7 @@ def _squared(parts: list[_Part], d: _Dealt, uv: np.ndarray | None) -> np.ndarray
         return None
     out = uv.copy()
     for k, p in enumerate(parts):
-        if p.node.mesh is None:
+        if p.formula:
             (u0, u1), (v0, v1) = p.node.u_range, p.node.v_range
             out[d.part == k] = (uv[d.part == k] - (u0, v0)) / ((u1 - u0) or 1, (v1 - v0) or 1)
     return out
@@ -1062,15 +1085,31 @@ def quaternion_of(x, y, z) -> tuple:
     return _unit(best)
 
 
-def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.ndarray) -> tuple:
+def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.ndarray, other=None) -> tuple:
     """Of places on a mesh whose points are data over time, in its own space, moments by rows by 3: where they are, how fast they
     go there (None where it goes straight from one moment to the next), the normals, the way across, laid by the triangle, and the
-    values of its points."""
-    shape, node = part.node.shape, part.node
+    values of its points. With `other`, the face across an edge (itself on a rim), the sides of the two triangles and their speeds
+    replace the normals: they give a normal to each face between samples too."""
+    shape = part.node.shape
     c = shape.constant
     mine = c.vertices[c.indices[triangle]]  # which points
     mixed = lambda a: np.einsum("ni,nij->nj", shares, a[mine])  # noqa: E731
     out: tuple = [], [], [], [], []
+    sides = {}
+    second = c.vertices[c.indices[other]] if other is not None and np.any(other != triangle) else None
+
+    def vectors(name, points):
+        # Interpolate the sides, not the unit axes. A carried side curves by the difference of its ends' speeds.
+        q = points[mine]
+        u, v = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+        sides.setdefault("side a" + name, []).append(u)
+        sides.setdefault("side b" + name, []).append(v)
+        if second is not None:
+            q = points[second]
+            sides.setdefault("side c" + name, []).append(q[:, 1] - q[:, 0])
+            sides.setdefault("side d" + name, []).append(q[:, 2] - q[:, 0])
+        return by[0] * u + by[1] * v
+
     a, b = (part.corners[triangle, k] - part.corners[triangle, 0] for k in (1, 2))
     aa, ab, bb, aw, bw = ((x * y).sum(1) for x, y in ((a, a), (a, b), (b, b), (a, way), (b, way)))
     det = np.maximum(aa * bb - ab * ab, 1e-300)
@@ -1081,15 +1120,21 @@ def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.n
         out[0].append(mixed(p))
         if shape.carried and "speed" in m:
             out[1].append(mixed(m["speed"]))
-        out[2].append(np.einsum("ni,nij->nj", shares, _corner_normals(c, m)[triangle]))
         if "values" in m:
             out[4].append(mixed(m["values"]))
-        q = p[mine]
-        w = by[0] * (q[:, 1] - q[:, 0]) + by[1] * (q[:, 2] - q[:, 0])
-        out[3].append(w / np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300))
+        if other is None:
+            out[2].append(np.einsum("ni,nij->nj", shares, _corner_normals(c, m)[triangle]))
+            q = p[mine]
+            w = by[0] * (q[:, 1] - q[:, 0]) + by[1] * (q[:, 2] - q[:, 0])
+            out[3].append(w / np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300))
+        else:
+            out[3].append(vectors("", p))
+            if shape.carried and "speed" in m:
+                sides.setdefault("its way speed", []).append(vectors(" speed", m["speed"]))
     if len(out[1]) != len(out[0]):
         out[1].clear()
-    return tuple(np.array(a, np.float32) if a else None for a in out)
+    extra = {name: np.asarray(a, np.float32) for name, a in sides.items() if len(a) == len(out[0])}
+    return *(np.array(a, np.float32) if a else None for a in out), extra
 
 
 class _Bare(Row):
@@ -1104,9 +1149,11 @@ class OnRows(Rows):
     """What `Rows.on` gives."""
 
     _rates = {"its speed": "its place"}
+    _sample_places = staticmethod(_by_samples)
+    _line_columns = ()
     _straight: tuple = ()  # the parts by samples that go straight from one moment to the next, beside others that don't
 
-    def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict, within: bool = False):
+    def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict, within: bool = False, clear_of=None):
         self._thing, self._seed, self._who = repr(thing), seed, "Rows.inside" if within else "Rows.on"
         uv = columns.pop("uv") if not within and "uv" in columns and not callable(columns["uv"]) else None
         self._up, self._along, self._offset, self._side, self._stated = up, along, offset, _seen_from(side), set(columns)
@@ -1121,17 +1168,23 @@ class OnRows(Rows):
                         f"{'at=' if at is not None and uv is not None else 'gap=' if gap is not None else 'where='}.")
             d = _stated(thing, parts, count, at, uv, seed) if filled is None else filled.stated(count, at)
         else:
-            d = _dealt(thing, parts, count, gap, where, filled or _Deal(parts, seed))
+            d = _dealt(thing, parts, count, gap, where, filled or _Deal(parts, seed), clear_of)
             for name, v in columns.items() if count is None else ():
                 if not callable(v) and np.ndim(v) and len(v) > 4 and len(v) != len(d.part):
                     _refuse("ROWS_ON_INVALID", f"{self._who}({thing!r}, gap={gap:g}, {name}=...): {name}= has {len(v)} values, and a gap alone gives as "
                             f"many rows as fit, here {len(d.part)}.", f"Say the count too, or give {name}= as a function of the row: "
                             f'{name}=lambda r: r.random("{name}").')
+        self._attach(thing, parts, d, columns, source, unit, filled=filled, uv=uv)
+
+    def _attach(self, thing, parts, d, columns, source, unit, *, filled=None, uv=None, direction=None, extra=None):
+        """Keep the chosen places with their parts. A line gives its own way across and a few columns more."""
         self.lies_on, self.stood, self._on_part = tuple(p.node for p in parts), d.place, d.part
         (ours, self._lacks), first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
         # A formula is worked out at the very u and v that are asked for, a mesh has those of the place on its triangle.
         self._images_read, self._uv = {}, _squared(parts, d, np.asarray(uv, float) if uv is not None and parts[0].formula else ours.get("uv"))
         ours |= _of_parts(parts, d)
+        if extra:
+            ours.update(extra)
         ours = {n: a[:, 0] if a.shape[1] == 1 else a for n, a in ours.items()}
         ours["chance"] = d.chance[:, 0]
         if filled is not None and builder.compiled("body_depth") is not None:
@@ -1141,24 +1194,24 @@ class OnRows(Rows):
         if uv is not None:
             ours["uv"] = uv = np.asarray(uv, float)
         # In the space of its part: where it is, the normal, and a way that lies across, by which its turn about its own up holds.
-        way = _across(d.normal, d.chance[:, 1] * 2 * math.pi)
+        way = _across(d.normal, d.chance[:, 1] * 2 * math.pi) if direction is None else direction
         places, (normals, ways, own_uv) = ours["own"], (np.zeros((len(d.part), k)) for k in (3, 3, 2))
         for k, p in enumerate(parts):
             if p.formula:
                 mine = d.part == k
                 own_uv[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.uvs[d.triangle[mine] - first[k]]) if uv is None else uv
-        if (combed := _combed(thing, parts, d, first, along, columns, seed, own_uv)) is not None:
+        if (combed := _combed(thing, parts, d, first, self._along, columns, self._seed, own_uv, extra)) is not None:
             way, self._along = combed, None
         for k, p in enumerate(parts):
             mine = d.part == k
-            normals[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.normals[d.triangle[mine] - first[k]]) if filled is None else d.normal[mine] @ p.stands[:3, :3]
+            normals[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.normals[d.triangle[mine] - first[k]]) if filled is None and direction is None else d.normal[mine] @ p.stands[:3, :3]
             ways[mine] = way[mine] @ np.linalg.inv(p.stands[:3, :3]).T
         long = np.linalg.norm(normals, axis=1, keepdims=True)
         normals /= np.where(long > 0, long, 1)
         if len(parts) > 1:
             ours["its part"] = d.part.astype(np.int32)
         sampled = None
-        if any(p.node.shape is not None for p in parts):
+        if any(not p.keeps and p.node.shape is not None for p in parts):
             sampled = self._over_samples(thing, parts, d, first, places, normals, ways)
         elif any(not p.formula for p in parts):
             ours |= {"its place": places, "its normal": normals, "its way": ways}
@@ -1178,7 +1231,7 @@ class OnRows(Rows):
 
     def _over_samples(self, thing, parts, d: _Dealt, first, *still) -> tuple:
         """The places, the speeds, the normals and the ways across at each moment of the samples, for `Rows._make`."""
-        moving = [k for k, p in enumerate(parts) if p.node.shape is not None]
+        moving = [k for k, p in enumerate(parts) if not p.keeps and p.node.shape is not None]
         node = parts[moving[0]].node
         step, count = node.shape.step, len(node.shape.samples)
         time = node.base("sample_time")
@@ -1191,15 +1244,21 @@ class OnRows(Rows):
         for k in moving:
             mine = np.flatnonzero(d.part == k)
             if len(mine):
-                p, v, n, w, values = _by_samples(parts[k], d.triangle[mine] - first[k], d.shares[mine], still[2][mine])
-                place[:, mine], normal[:, mine], way[:, mine] = p, n, w
+                p, v, n, w, values, extra = self._sample_places(parts[k], d.triangle[mine] - first[k], d.shares[mine], still[2][mine])
+                place[:, mine], way[:, mine] = p, w
+                if n is not None:
+                    normal[:, mine] = n
+                for name, a in extra.items():
+                    if name not in carried:
+                        carried[name] = np.zeros_like(place)
+                    carried[name][:, mine] = a
                 if v is None:
                     straight.append(k)
                 else:
                     speed = np.zeros_like(place) if speed is None else speed
                     speed[:, mine] = v
                 for i, name in enumerate(node.shape.names if len(moving) == 1 else ()):
-                    if name.isidentifier() and name not in (*_OURS, *_GIVEN, *self._stated):
+                    if name.isidentifier() and name not in (*_OURS, *_GIVEN, *self._stated, *self._line_columns):
                         carried[name] = np.zeros((count, len(d.part), 1), np.float32)
                         carried[name][:, mine] = values[..., i: i + 1]
                 if len(parts) == 1 and node.shape_value in node.shape.names and "value" not in self._stated:  # the number that it is coloured by
@@ -1207,7 +1266,10 @@ class OnRows(Rows):
                     carried["value"] = values[..., i: i + 1].astype(np.float32)
         out = {"its place": place, "its normal": normal, "its way": way, **({} if speed is None else {"its speed": speed}), **carried}
         if speed is not None and straight:
-            self._straight, out["its place straight"] = tuple(straight), place
+            self._straight = tuple(straight)
+            for rate, name in self._rates.items():
+                if rate in out:
+                    out[f"{name} straight"] = out[name]
         return Fraction(FLICKS_PER_SECOND, step), out, None, node.read("sample_time")
 
     @staticmethod
@@ -1260,6 +1322,16 @@ class OnRows(Rows):
         kind, width = self._column(name)
         return tuple(self.table.cell(name, k) for k in range(width))
 
+    def _vector(self, name, part, order):
+        v = self._read(name)
+        if self._straight and any(c.name == f"{name} straight" for c in self.table.columns):
+            return tuple(_by_part(part, order, [b if k in self._straight else a for k in order]) for a, b in
+                         zip(v, self._read(f"{name} straight"), strict=True))
+        return v
+
+    def _local(self, part, order, place, normal, way):
+        return place, normal, way
+
     def _own(self) -> tuple:
         """Place, normal and the way across, in the scene."""
         if "_owned" in self.__dict__:
@@ -1270,10 +1342,8 @@ class OnRows(Rows):
             worlds = [_world(p.node) for p in rigid]
             order = [k for k, p in enumerate(self._parts) if not p.formula]
             A = tuple(tuple(_by_part(part, order, [w[i][j] for w in worlds]) for j in range(4)) for i in range(3))
-            place, normal, way = (self._read(n) for n in ("its place", "its normal", "its way"))
-            if self._straight:
-                place = tuple(_by_part(part, order, [b if k in self._straight else a for k in order]) for a, b in
-                              zip(place, self._read("its place straight"), strict=True))
+            place, normal, way = (self._vector(n, part, order) for n in ("its place", "its normal", "its way"))
+            place, normal, way = self._local(part, order, place, normal, way)
             out.append((order, (tuple(add(_dot(r[:3], place), r[3]) for r in A), _with_normals(A, normal), _linear(A, way))))
         for k, p in enumerate(self._parts):
             if p.formula:
@@ -1367,13 +1437,15 @@ def _seen_from(side) -> tuple | None:
     return tuple(side.node.read_world(12 + k) for k in range(3)) if isinstance(side, Camera) else tuple(_seen_point(side))
 
 
-def _combed(thing, parts: list[_Part], d: _Dealt, first, along, columns: dict, seed: int, uv) -> np.ndarray | None:
+def _combed(thing, parts: list[_Part], d: _Dealt, first, along, columns: dict, seed: int, uv, extra=None) -> np.ndarray | None:
     """The way that each lies, in the scene at this line, which then goes with the thing: a direction, one a row, or the way in
     which its own `u` or `v` grows there. None for what the scene says at each moment."""
     if along is None:
         return None
     if callable(along):
         row = _Still(thing, parts, d, columns, seed)
+        if extra:
+            row._arrays.update(extra)
         try:
             v = [X.lift(c) for c in as_point(along(row), "Rows.on(along=...)")]
         except _Live:
@@ -1455,6 +1527,10 @@ def stand(compiler) -> None:
         seen.add(id(n))
         stack.extend((*n.children, *n.named()))
         if getattr(n, "lies_on", None):
+            if outlines := getattr(getattr(n, "table", n), "row_outlines", ()):
+                from .along import check_outlines
+
+                check_outlines(compiler, n, outlines)
             _undo(n)
 
 
@@ -1479,11 +1555,13 @@ def _undo(node) -> None:
     node.translation = tuple(mul(-1.0, _dot(r, [up.read_world(12 + k, frame=frame) for k in range(3)])) for r in back)
 
 
-def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
+def on(thing, count=None, *, gap=None, clear_of=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
     if columns.get("uv", 0) is None:
         del columns["uv"]
+    if clear_of is not None and gap is None:
+        _refuse("ROWS_ON_INVALID", "Rows.on(clear_of=...): say how far the others have to stay away, gap=.1.")
     count, gap = _asked("on", thing, count, gap, where, at if callable(columns.get("uv", len)) else 0)
-    return OnRows(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
+    return OnRows(thing, count, gap=gap, clear_of=clear_of, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
 
 
 def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:

@@ -223,6 +223,7 @@ class Copies(Owner):
             self._of_points = True
             node = Group(key=key, type_name="Copies")
             node.lies_on = rows.lies_on
+            node.row_outlines = getattr(rows.table, "row_outlines", ())
             node.__dict__["_of_copies"] = True  # read as where they all are (timeline/script_state.py)
             super().__init__(node, *self._each(thing, made, things))
             return

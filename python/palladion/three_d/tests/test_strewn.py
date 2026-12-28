@@ -789,3 +789,27 @@ def test_depth_without_the_compiled_part_names_the_question_and_the_remedy(monke
             P.Rows.inside(P.Sphere(), 5, where=lambda r: r.depth > .1)
         else:
             P.Rows.on(P.Group(P.Sphere(), P.Sphere((1, 0, 0))), 50, where=lambda r: r.inside_by > .1)
+
+
+def test_a_second_deal_keeps_clear_as_the_first_stands_now():
+    hill = P.Mesh([(0, 0, 0), (4, 0, 0), (4, 3, 0), (0, 3, 0)], [(0, 1, 2), (0, 2, 3)])
+    big = P.Rows.on(hill, 16, gap=.35)
+    hill.shift(6 * P.RIGHT)
+    few, many = (P.Rows.on(hill, n, gap=.26, clear_of=big) for n in (12, 48))
+    np.testing.assert_array_equal(few.stood, many.stood[:12])
+    assert np.linalg.norm(many.stood[:, None] - (big.stood + 6 * P.RIGHT), axis=2).min() >= .26
+    spots = P.Rows(place=np.array([[7., 1., 0.], [8., 1., 0.]]))
+    other = P.Rows.on(hill, gap=.4, clear_of=spots)
+    assert np.linalg.norm(other.stood[:, None] - [[7, 1, 0], [8, 1, 0]], axis=2).min() >= .4
+    with pytest.raises(DiagnosticError, match="gap="):
+        P.Rows.on(hill, 5, clear_of=big)
+    with pytest.raises(DiagnosticError, match="place"):
+        P.Rows.on(hill, 5, gap=.1, clear_of=P.Rows(size=[1., 1.]))
+
+
+def test_a_second_deal_keeps_clear_between_samples(tmp_path, monkeypatch):
+    sheet = samples(tmp_path, monkeypatch, time=.5)
+    big = P.Rows.on(sheet, 10)
+    sheet.node.sample_time = 1.5
+    small = P.Rows.on(sheet, 20, gap=.2, clear_of=big)
+    assert np.linalg.norm(small.stood[:, None] - (big.stood + P.RIGHT), axis=2).min() >= .2
