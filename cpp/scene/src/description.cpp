@@ -462,7 +462,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   close_run();
   if (!scene3_->runs.empty() || !scene3_->densities.empty() || !scene3_->lines.empty()) scene3_->origin = origin_;
   if (scene3_->runs.empty()) scene3_->cutters.clear();
-  if (scene3_->develops()) scene3_->air_look = view_->look;
+  if (scene3_->develops()) scene3_->air_look = view_->look, scene3_->air_exposure = finish_ ? finish_->exposure : 1;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);
   d->scene3 = std::move(scene3_);
@@ -984,6 +984,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
     if (t.runs.empty() && t.densities.empty() && t.lines.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
     if (t.air_look != (t.develops() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
+    if (t.air_exposure != (t.develops() && d.finish ? d.finish->exposure : 1)) in.fail("tier1.air_exposure", "is not the finish's exposure");
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";

@@ -282,7 +282,7 @@ void register_kept_walks(Registry& r) {
   w.exec.sizes = read_sizes, w.exec.cpu = read_cpu, w.exec.record = read_record;
   w.exec.outputs = [](const SizeContext& c) {
     const Area a = read_area(data_of(c.frame), *c.nodes.front());
-    return std::vector<std::vector<Bytes>>{{0, a->places() + a->walked * kBodyTileBytes}};
+    return std::vector<std::vector<Bytes>>{{0, a->bytes()}};  // where in its tiles the body lies nobody asks here: a step reads for itself alone
   };
   add(r, std::move(read), std::move(w));
 }

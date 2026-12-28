@@ -6,6 +6,10 @@
 // the end; and `places`: a word for each 8 x 8 texels of it, row by row, which tile record they have, and from the next 32
 // bytes on the records of those that were walked, 32 bytes a texel. A texel without light and cover has no record that
 // anyone reads, so whoever walks sets `whole` to nothing around what it walks, for the mix of the four nearest.
+//
+// After the records there is one more word for each tile, where several steps of the shutter read one walk: from where to where in it lies what is
+// seen of the body, two codes of BodyRange, the first the lower half; 0xffff where nothing is. It follows from the rest, and one kernel makes it for
+// every walk (view3d/bodies_lie.slang).
 #pragma once
 static const uint BODY_SIDE = 8u, BODY_RECORD = 8u;  // texels; words
 static const uint BODY_INNER = 6u;                   // the places between the first, where it begins, and the last, its end
@@ -17,6 +21,8 @@ struct BodyRange {
     float at(uint code) { return least * exp2(per * float(code)); }
 };
 uint bodyRecords(uint tiles) { return (tiles + 7u) & ~7u; }  // the word where the records begin
+uint bodyLies(uint tiles, uint walked) { return bodyRecords(tiles) + walked * (BODY_SIDE * BODY_SIDE * BODY_RECORD); }  // and where those words do
+static const uint BODY_NOWHERE = 0xffffu;
 
 // Of a line of sight through a body: what has been met by the distance `at`.
 struct BodyPlace {
@@ -230,11 +236,10 @@ struct BodyWalk<let N : int> {
         float last = place[0].at;
         [ForceUnroll] for (int k = 0; k < N; ++k)
             if (uint(k) + 1u == count) all = place[k].grown, last = place[k].at;
-        [ForceUnroll] for (int k = 8; k < N; ++k)
-            if (count > 8u) {
-                const uint which = least(all, count - 1u);
-                take(which), --count, ask(which);
-            }
+        [loop] for (int k = 8; k < N && count > 8u; ++k) {
+            const uint which = least(all, count - 1u);
+            take(which), --count, ask(which);
+        }
         const uint first16 = range.code(place[0].at), last16 = range.code(last);
         const float from = range.at(first16), way = max(range.at(last16) - from, 1e-20);
         uint w[8];

@@ -80,6 +80,8 @@ class Regrouping:
 
     def __enter__(self):
         groups = above(self.group, self.state.facts.members)
+        if (one := self.state.taken_over(self.group)) is not None:
+            _stop_one(self.group, one, self.group)
         for h in groups:
             if h.node is not None and h._owns_members() and ("_taken_by" in vars(h) or self.state.facts.on_stage(h)):
                 refuse_owner(self.group, h)
@@ -89,6 +91,10 @@ class Regrouping:
 
     def __exit__(self, kind, *_):
         if kind is None:
+            now = {id(m) for m in self.group._submobjects}
+            for m in self.before:
+                if id(m) not in now and self.state.taken_over(m) is self.group:
+                    _stop_one(self.group, self.group, m)
             _comes_and_goes(self.state, self.group, self.before, self.shown)
             self.state.takes_members(self.group, self.before)
             _follow_anew(self.state, self.group)
@@ -220,6 +226,12 @@ def _stop(group, why: str):
 
     raise DiagnosticError("SCENE_EDIT_AFTER_PLAY", f"the members of {group!r} are changed after a play, and {why}",
                           *call_site())
+
+
+def _stop_one(group, one, part) -> None:
+    """`part` is not what `one` is drawn as any more, which was taken over as one shape."""
+    _stop(group, f"{one!r} was taken over as one shape (as_one=True) and is not drawn by its parts since, so that {part!r} is none of it any more. Act on "
+                 "the whole, or write `ReplacementTransform(x, y, as_one=True)` there and change the members of y")
 
 
 def refuse_owner(group, owner) -> None:

@@ -205,7 +205,7 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   H("palladion.scene.draw-lamps.v1", vec(u64 lights, u64 casts), vec(u16 Scene3::lamps_of)).
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.densities.v1", u8 Scene3::air_look, vec(u8 kind, u8 covers, u8 domain, f32x3 color, f32 amount, f32x2 shape, vec(f32x16
+/// H("palladion.scene.densities.v1", u8 Scene3::air_look, f32 Scene3::air_exposure, vec(u8 kind, u8 covers, u8 domain, f32x3 color, f32 amount, f32x2 shape, vec(f32x16
 ///   turn, f64x3 at))): light and mist in the air, in the scene's order.
 Hash cloud_hash(const Cloud&, Bytes* preimage = nullptr);
 /// Of the frame's clouds: all that a walk through them reads but the camera.
@@ -217,13 +217,13 @@ Hash clouds_light_hash(const Scene3&, std::size_t step);
 Hash density_hash(const Scene3&, const Density&);
 /// Of their shapes alone (Cloud::hash), in order.
 Hash cloud_shapes_hash(const Scene3&);
-Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage = nullptr);
+Hash densities_hash(std::span<const Density> all, schema::Look look, float exposure = 1, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.lines.v1", u8 Scene3::air_look, vec(hash32 places, u8 whether it has looks, if so their hash32, u32x9 values,
+/// H("palladion.scene.lines.v1", u8 Scene3::air_look, f32 Scene3::air_exposure, vec(hash32 places, u8 whether it has looks, if so their hash32, u32x9 values,
 ///   f64x3 origin, u8 color_width, u8 color_encoded, u32 rows, u8 dots, u8 closed, u8 covers, u8 in_space, u8 cap, u8 domain, f32x3 color,
 ///   f32 opacity, f32 width, f32 most_smear, f32 blur, vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
 ///   hash32 its places, u32 child, vec(f32x16 below))): lines in space, in the scene's order.
-Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage = nullptr);
+Hash lines_hash(std::span<const Lines> all, schema::Look look, float exposure = 1, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
 ///   direction, f32x16 place, f32x3 color, f32 strength, where they aren't both 1 the letters "parts", f32 specular and f32

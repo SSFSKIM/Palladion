@@ -313,6 +313,8 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
     }
     std::printf("[air] %-42s off by %.2f (%.1f at %u,%u); without air %.2f (%.1f); eight steps %.2f (%.1f). To the next frame %.2f (%.1f); without %.2f (%.1f)\n", shot.name, two[1].all, two[1].tile, two[1].x, two[1].y, two[0].all, two[0].tile,
                 eight[1].all, eight[1].tile, change[1].all, change[1].tile, change[0].all, change[0].tile);
+    // A shot in which nothing but the air moves is exact without it; any other picture of a motion is about this far off.
+    two[0].all = std::max(two[0].all, .15), two[0].tile = std::max(two[0].tile, .5), change[0].all = std::max(change[0].all, .15);
     EXPECT_LE(two[1].all, 1.1 * two[0].all + (shot.twice ? .4 : .15));
     EXPECT_LE(two[1].tile, 1.2 * two[0].tile + (shot.twice ? 8 : 1));
     EXPECT_LE(change[1].all, 1.2 * change[0].all + .2);

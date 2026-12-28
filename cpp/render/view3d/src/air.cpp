@@ -461,6 +461,8 @@ bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U fi
   return true;
 }
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
+  // Of a formula that doesn't say where along a ray its light lies nobody knows how far that goes in the picture.
+  if (first < last && std::ranges::any_of(of, [](const Density* a) { return a->shader && a->shader->without_place; })) return {};
   // A change of coordinates can carry a walk to another view, not to another shader input.
   for (const Density* a : of)
     if (a->shader && a->shader->moments() > 1)
@@ -687,8 +689,8 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
     std::ranges::fill(many, 0);
     for (const auto& [tile, k] : met) a.met[at[tile] + many[tile]++] = k;
   }
-  // Of several the middle has one of them before it. And one that is kept for other frames sees more than its own picture.
-  const bool shared = p.margin || (step && steps[step - 1].step == step);
+  a.shared = step && steps[step - 1].step == step;  // the middle of several has one of them before it
+  const bool shared = p.margin || a.shared;         // and a walk that is kept for other frames sees more than its own picture
   if (a.nothing) walked[0] = true;
   for (U y = 0; y < down && (!a.nothing || p.margin); ++y)
     for (U x = 0; x < a.across; ++x) {
@@ -729,7 +731,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   }
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
   a.middle = middle_of(marks, d, own, read);
-  if (by.slabs > 1) {
+  {
     Slabs all{.deep = own.perspective, .least = least_of(of)};
     bool inside = false;
     for (const Marks& one : marks) {
@@ -908,7 +910,9 @@ WalkedWay walked_way(const scene::FrameDescription& d, const AirPicture& p, U bo
 U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
   const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
-  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const U by = (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const float exposed = d.scene3->air_exposure;
+  return by | (exposed == 1 ? 0u : U(std::bit_cast<std::uint16_t>(_Float16(std::clamp(exposed, 0x1p-24f, 65504.f)))) << 16);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
@@ -959,7 +963,7 @@ void put_instant(const scene::FrameDescription& d, const AirPicture& p, const In
     const BodyArea& a = bodies[i];
     const auto word = [](U v) { return std::bit_cast<float>(v); };
     put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u),
-               1.f / float(a.divide), word(first_body + i), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
+               1.f / float(a.divide), word(first_body + i | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
   }
   for (std::size_t i = 0; i < order.size(); ++i) {
     Map m = place(i);

@@ -79,9 +79,11 @@ void tell(float s, float3 light, float3 through) {
     default:
         if (gTold == 0u) return;
         gAt = s, gNow = gBefore.over(Along(light, through));
-        if (gTold == 1u) gWalk.met(s * gUnit, grownOf(gNow));
+        if (gTold == 1u) walkMet(s * gUnit, grownOf(gNow));
     }
 }
+// Apart, so that an author's code, which has a march in several places, has the walk of it once.
+[noinline] void walkMet(float s, float4 grown) { gWalk.met(s, grown); }
 float4 grownOf(Along a) { return float4((gTurns ? toLight(a.light) : a.light) * gLight, gCover * (1.0 - coverOf(a.through))); }
 float coverOf(float3 through) { return dot(through, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -166,7 +168,7 @@ void begin(Ray ray) {
         if (gMarches > 1u) {
             gApart = gApart && ray.near >= gAt;
             gBefore = gNow, gAt = ray.near;
-            if (gTold == 1u) gWalk.met(ray.near * gUnit, grownOf(gNow));
+            if (gTold == 1u) walkMet(ray.near * gUnit, grownOf(gNow));
         } else if (gTold == 1u) gWalk.begin(ray.near * gUnit);
     }
 }
@@ -192,6 +194,7 @@ public bool askedOnce<T : IAlongRay>(T.Params p, Ray ray, uint seed) {
 // halves of the ray, where the most of it is.
 // `light`: what its light is multiplied by, `turns`: whether that is light in the scene, `cover`: how much of it there is. False: nothing is there, and nothing written.
 static const uint kPieces = 8u;
+bool same(Along a, Along b) { return all(a.light == b.light) && all(a.through == b.through); }
 struct Piece { float to; Along is; };
 public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light, bool turns, float cover, float least, float per, uint* record, out float4 end) {
     end = float4(0.0);
@@ -206,13 +209,14 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         end = gWalk.end(range, record);
         return true;
     }
+    // Each place where a kernel calls the author's code is a copy of that code, which the compiler and the driver take their time for: so
+    // both searches here are loops round one call each. (One loop for both would keep the pieces while the end is looked for, and spill.)
     // One without an end stops for this where nearly all of it has been met, in a power of two.
     float stop = ray.far;
     if (stop > 1e29) {
         int few = -11, enough = 30;
-        [ForceUnroll] for (uint k = 0u; k < 6u; ++k) {
+        [loop] for (uint k = 0u; k < 6u && enough - few >= 2; ++k) {
             const int at = (few + enough) / 2;
-            if (enough - few < 2) continue;
             const Along part = T.eval(p, ray.within(ray.near, exp2(float(at))), seed);
             const bool most = coverOf(part.through) - coverOf(whole.through) < 0.002 && dot(part.light, float3(1.0)) >= 0.998 * dot(whole.light, float3(1.0));
             if (most) enough = at;
@@ -222,7 +226,7 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
     }
     Piece piece[kPieces];
     [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = stop, piece[k].is = whole;
-    for (uint many = 1u; many < kPieces; ++many) {
+    [loop] for (uint many = 1u; many < kPieces; ++many) {
         // The one with the most in it that is seen, light and cover each as a share of all.
         const float sum = max(whole.light.r + whole.light.g + whole.light.b, 1e-30);
         float most = -1.0, before = ray.near, low = ray.near, high = stop, seen = 1.0;
@@ -237,10 +241,20 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         }
         if (most <= 0.0) break;
         const float middle = 0.5 * (low + high);
-        const Along front = T.eval(p, ray.within(low, middle), seed), back = T.eval(p, ray.within(middle, high), seed);
+        Along front = Along(), back = front;
+        [loop] for (uint half = 0u; half < 2u; ++half) {
+            front = back;
+            back = T.eval(p, half == 0u ? ray.within(low, middle) : ray.within(middle, high), seed);
+        }
+        // One that answers alike whatever part it is asked for says nothing of where it lies: all of it is taken to come first.
+        if (many == 1u && same(front, whole) && same(back, whole)) {
+            piece[0].to = low + (high - low) / 128.0, piece[1].is = Along();
+            break;
+        }
         [ForceUnroll] for (uint k = kPieces - 1u; k > 0u; --k)
             if (k > which) piece[k] = piece[k - 1u];
-        piece[which].to = middle, piece[which].is = front;
+        [ForceUnroll] for (uint k = 0u; k < kPieces; ++k)
+            if (k == which) piece[k].to = middle, piece[k].is = front;
         [ForceUnroll] for (uint k = 1u; k < kPieces; ++k)
             if (k == which + 1u) piece[k].is = back;
     }
@@ -248,6 +262,7 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
     walk.begin(ray.near * ray.unit);
     Along sofar = Along();
     float last = ray.near;
+    // Unrolled, so that a piece is let go of as it is met: all of them beside all of the walk are more than a thread has registers for.
     [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
         if (!(piece[k].to > last)) continue;
         sofar = sofar.over(piece[k].is), last = piece[k].to;
