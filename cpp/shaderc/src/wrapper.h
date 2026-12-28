@@ -75,7 +75,7 @@ enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords =
 
 /// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can leave its colour unsaid (and of a surface's: it looks at the
 /// surface's own), it can say a way, and it draws by where a point lies.
-constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
+constexpr std::uint32_t kAskedOnce = 1u << 4, kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
 /// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {
@@ -127,7 +127,7 @@ struct Kernel {
   double frame_height = 0;
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
   bool placed = false;                  // an ILitAtPlace
-  std::uint32_t seed = 0, reads = 0;    // a Matter's: its random numbers' source, and kReadsDepth
+  std::uint32_t seed = 0, reads = 0;    // its random numbers' source; and of one that is shipped what it reads, kAskedOnce and a Matter's kReadsDepth among it
   std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
   std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
