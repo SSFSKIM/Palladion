@@ -848,18 +848,19 @@ def _eats(plan: Plan, mouth: Vec, by: str):
         its = sorted(p[2] for p in _skinned(b, it.bones, some))
         return its[min(3, len(its) - 1)] if its else 0.0
 
+    over_it = .03 * b.high  # a head that comes down swings on a little, and not into the ground
     helps, most = 0.0, min(.5 * len(b.over), 2.1)
-    while helps < 1 and lowest((it := made(helps, most))[2], snout) > 0:
+    while helps < 1 and lowest((it := made(helps, most))[2], snout) > over_it:
         if helps and lowest(it[2], plan.trunk_skin) < .015 * b.high:  # its breast is on the ground
             break
         helps += .05
-    while 1 <= helps < 1.4 and lowest((it := made(helps, most))[2], snout) > 0 and lowest(it[2], plan.trunk_skin) > .1 * b.high:
+    while 1 <= helps < 1.4 and lowest((it := made(helps, most))[2], snout) > over_it and lowest(it[2], plan.trunk_skin) > .1 * b.high:
         # Half of its neck may be in its chest, as a generated skeleton has it: what bones it has there bend more, and it goes deeper on its forelegs.
         helps, most = helps + .05, min(most + .1, 1.6)
     lo, hi = 0.0, most
     for _ in range(24):
         mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if lowest(made(helps, mid)[2], snout) > 0 else (lo, mid)
+        lo, hi = (mid, hi) if lowest(made(helps, mid)[2], snout) > over_it else (lo, mid)
     out = []
     for i in range(1, STEPS + 1):
         pose, over, _, longer = made(helps, hi, _eased(i / STEPS, 0.0, 1.0))
