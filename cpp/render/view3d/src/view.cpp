@@ -390,7 +390,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
       const auto streams = exprnodes::layout_of(draw.kernel);
-      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
+      head.uv[0] = streams.patches ? streams.shares_words() : streams.side_corners(), head.uv[1] = streams.patches ? abi::kInPatches : streams.folds;
     }
     std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
@@ -1179,6 +1179,25 @@ bool addressable(Bytes count, U words, U request = 0) {
   return count && count <= (UINT32_MAX - Bytes(gpu::kBumpInFlight) * std::max(words, request)) / words;
 }
 
+// The pool is shared by the view. A failed allocation does not tell which fragment tipped it over.
+std::string transparency_room(const FrameData& f, U width, U height, Bytes nodes) {
+  std::string what = "transparency at " + std::to_string(width) + "x" + std::to_string(height) + ": ";
+  if (nodes == kUnmeetableDemand)
+    what += "could not follow a pixel's list of see-through fragments to its end";
+  else
+    what += "the frame asks for room for " + std::to_string(nodes) + " see-through fragments; it can address at most " +
+            std::to_string(UINT32_MAX / 8 - gpu::kBumpInFlight);
+  U count = 0;
+  f.source->scene3->each_draw([&](U, const scene::Draw3& d) {
+    if (!d.translucent || ++count > 4) return;
+    what += count == 1 ? ". See-through surfaces: " : ", ";
+    if (d.copied) what += std::to_string(DrawList::rows_of(d)) + " rows of ";
+    what += "entity " + std::to_string(d.entity);
+  });
+  if (count > 4) what += " and " + std::to_string(count - 4) + " more";
+  return what + ". Let fewer translucent surfaces overlap" + (nodes == kUnmeetableDemand ? "." : ", or render at a smaller --size.");
+}
+
 // The ticket queues of a view's lists, for a frame of c's extent: their counts, first in `s`, their bands, and the words
 // of the plane that holds the heads, the lengths and then the tickets. `s.error` where they cannot be addressed.
 Bytes queues(const SizeContext& c, bool apple, bool shaded, Sizes& s, Bytes transparent) {
@@ -1296,12 +1315,12 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const Bytes edges = edge_records(c, lists ? 1 : 0, lit);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   const Bytes nodes = lists ? std::max<Bytes>(1, c.learned[0].value_or(shaded ? pixels / 16 : pixels)) : 0;
-  if (lists && nodes == kUnmeetableDemand) {
-    s.error = "transparency list exceeded its walk limit";
+  if (lists && !addressable(nodes, 8)) {
+    s.error = transparency_room(f, c.width, c.height, nodes);
     return s;
   }
   // The resolve packs its dispatch's origin into 16 bits a side.
-  if (!pixels || c.width > 65535 || c.height > 65535 || (lists && (pixels > UINT32_MAX / 2 || !addressable(nodes, 8))) ||
+  if (!pixels || c.width > 65535 || c.height > 65535 || (lists && pixels > UINT32_MAX / 2) ||
       !addressable(edges, 16)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
@@ -2392,8 +2411,8 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const Bytes pixels = Bytes(width) * height, nodes = pixels == 1 ? 1 : std::max<Bytes>(1, c.learned[0].value_or(pixels / 16));  // of one pixel: the frame has none
-  if (nodes == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
-  else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2 || !addressable(nodes, 8)) s.error = "view exceeds guarded pool addressing";
+  if (!addressable(nodes, 8)) s.error = transparency_room(f, width, height, nodes);
+  else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2) s.error = "view exceeds guarded pool addressing";
   if (!s.error.empty()) return false;
   const Bytes words = queues(view, false, true, s, triangles(f, f.translucent()) + copied_triangles(f, Copied::SeenThrough) + 2 * v.glyphs.size());
   if (!s.error.empty()) return false;

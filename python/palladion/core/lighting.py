@@ -866,7 +866,7 @@ class _Rows:
 
 def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: list, places: list) -> _Rows | None:
     """The rows that `n` is drawn for, those of its parent or where its parent is a Copies its own; None of what is drawn once."""
-    if parent >= 0 and isinstance(over := order[parent][0], Copies):
+    if parent >= 0 and isinstance(over := order[parent][0], Copies) and over.table is not None:
         return _Rows(over, next(k for k, c in enumerate(over.children) if c is n), places[parent])
     return copied[parent] if parent >= 0 else None
 
@@ -1119,6 +1119,17 @@ def _grid(n: N.Surface, cells: int = 8) -> tuple[np.ndarray, np.ndarray]:
     at = np.arange((cells + 1) ** 2).reshape(cells + 1, -1)
     a, b, c, d = (at[i:i - 1 or None, j:j - 1 or None].ravel() for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
     return points, np.concatenate([np.stack([a, b, d], axis=1), np.stack([a, d, c], axis=1)])
+
+
+def coarsest_patches(n: N.Surface) -> tuple[int, int]:
+    """Of a function's surface with triangles by the picture, how many of the coarsest patches it has along u and along v: a
+    patch is about square as the scene starts, and stays that part of the range whatever becomes of the surface."""
+    try:
+        along_u, along_v, _ = curve_lengths(n)
+        longer = round(math.log2(along_u / along_v))
+    except (ValueError, ZeroDivisionError, OverflowError):  # of no size, or one that nobody can tell
+        longer = 0
+    return 2 ** min(max(longer, 0), 6), 2 ** min(max(-longer, 0), 6)
 
 
 def curve_lengths(n: N.Surface, cells: int = 8) -> tuple[float, float, float]:

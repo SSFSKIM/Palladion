@@ -849,6 +849,8 @@ class Compiler(PresenceMixin):
         if "palladion.three_d.roundness" in sys.modules:
             sys.modules["palladion.three_d.roundness"].refine(self)
         bending.place(self)
+        if "palladion.three_d.copies" in sys.modules:
+            sys.modules["palladion.three_d.copies"].assemble(self.core.root)
         if "palladion.three_d.laid" in sys.modules:
             sys.modules["palladion.three_d.laid"].lie(self)
         light.stand(self)

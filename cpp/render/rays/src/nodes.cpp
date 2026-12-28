@@ -36,19 +36,19 @@ struct CopiesPush {
 };
 struct CornersPush {
   std::uint64_t points, indices, to, flags;
-  std::uint32_t cells, row;
+  std::uint32_t cells, row, fold, room;
 };
 struct FlatPush {
   std::uint64_t to;
-  std::uint32_t cells, row;
+  std::uint32_t cells, row, fold, pad;
 };
 namespace layout = shaders::push::scene;
-static_assert(layout::gFlat::size == sizeof(FlatPush) && layout::gFlat::offset::cells == offsetof(FlatPush, cells));
+static_assert(layout::gFlat::size == sizeof(FlatPush) && layout::gFlat::offset::cells == offsetof(FlatPush, cells) && layout::gFlat::offset::fold == offsetof(FlatPush, fold));
 static_assert(layout::gPlace::size == sizeof(PlacePush) && layout::gPlace::offset::count == offsetof(PlacePush, count));
 static_assert(layout::gCopies::size == sizeof(CopiesPush) && layout::gCopies::offset::records == offsetof(CopiesPush, records));
 static_assert(layout::gCorners::size == sizeof(CornersPush) && layout::gCorners::offset::flags == offsetof(CornersPush, flags) &&
-              layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::row == offsetof(CornersPush, row));
-constexpr std::uint32_t kGroup = 64;
+              layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::fold == offsetof(CornersPush, fold));
+constexpr std::uint32_t kGroup = 64, kFold = 32768;  // of a surface's cells: groups in a row
 
 std::uint64_t up(std::uint64_t v, std::uint64_t to) { return (v + to - 1) / to * to; }
 
@@ -282,6 +282,7 @@ struct Way {
     Sheet s;
     exprnodes::StreamsLayout streams;
     std::uint64_t corners = 0;  // the bytes before its own of a step's
+    std::uint32_t cells = 0;    // of its structure: of patches, with room for more
   };
   struct Set {  // the parts of one structure
     std::size_t first = 0, count = 0;
@@ -307,9 +308,10 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& n, bool re
     Way::Set& set = w.sets.emplace_back();
     set.first = w.parts.size(), set.count = sheets.size(), set.scratch = w.scratch;
     for (const Sheet& s : sheets) {
-      const Way::Part& p = w.parts.emplace_back(s, exprnodes::streams_layout(s.u, s.v, of_leaves, false, s.folds), w.corners);
+      const Way::Part& p = w.parts.emplace_back(s, s.patches ? exprnodes::patches_layout(s.patches, s.edges, of_leaves) : exprnodes::streams_layout(s.u, s.v, of_leaves, false, s.folds), w.corners);
+      w.parts.back().cells = w.sheet && s.patches ? exprnodes::kPatchCells * s.room() : p.streams.cells;
       gpu::TriangleDesc t;
-      t.triangles = 2 * p.streams.cells;
+      t.triangles = 2 * p.cells;
       t.vertices = many ? 3 * t.triangles : p.streams.reach();
       t.stride = many ? 12 : 24;
       t.indexed = !many;
@@ -361,9 +363,9 @@ Sizes sizes(const SizeContext& c, bool refitted) {
     s.slots.resize(c.fragment.slots.size());
     std::uint64_t cells = 0;  // of the largest
     for (const Way::Part& p : w.parts) {
-      cells = std::max<std::uint64_t>(cells, p.streams.cells);
-      if ((std::uint64_t(p.streams.cells) + kGroup - 1) / kGroup > c.dispatch_limit && c.dispatch_limit)
-        s.error = "rays: a surface of " + std::to_string(p.streams.cells) + " cells, past what one dispatch covers";
+      cells = std::max<std::uint64_t>(cells, p.cells);
+      if ((std::uint64_t(p.cells) + kGroup - 1) / kGroup > std::uint64_t(kFold) * c.dispatch_limit && c.dispatch_limit)
+        s.error = "rays: a surface of " + std::to_string(p.cells) + " cells, past what one dispatch covers";
     }
     s.counts = {{.name = "cells", .total = cells, .per_dispatch = true}};
   });
@@ -393,7 +395,9 @@ void record(RecordContext& c, bool refitted) {
         p.to = corners + k * w.corners + of.corners;
         p.cells = of.streams.cells;
         p.row = of.s.u;
-        e->dispatch(c.pipelines[0], &p, sizeof p, (p.cells + kGroup - 1) / kGroup);
+        p.fold = kFold * kGroup, p.room = of.cells;
+        const std::uint32_t groups = (p.room + kGroup - 1) / kGroup;
+        e->dispatch(c.pipelines[0], &p, sizeof p, std::min(groups, kFold), (groups + kFold - 1) / kFold);
       }
     e->end();
     return;
@@ -437,7 +441,8 @@ void record(RecordContext& c, bool refitted) {
 // ---- A flat grid ----------------------------------------------------------------------------------------------------
 //
 // The cells of a surface that are near one another in the grid are so on the surface, whatever its formula: a tree over the
-// grid fits it. The grid is of no frame, so what is refitted from it is the same whichever was drawn before.
+// grid fits it. The grid is of no frame, so what is refitted from it is the same whichever was drawn before. Patches lie in the
+// plane along Hilbert's curve, as their list does on the surface (patches/grid.h): what is near in the plane is near there.
 
 namespace sheet {
 
@@ -446,7 +451,7 @@ enum Slot : std::uint32_t { Scratch, Corners };
 gpu::StructureDesc description(const Node& n) {
   gpu::StructureDesc d;
   gpu::TriangleDesc t;
-  t.triangles = 2 * (n.params[0].u - 1) * (n.params[1].u - 1), t.vertices = 3 * t.triangles;
+  t.triangles = 2 * (n.params[1].u ? (n.params[0].u - 1) * (n.params[1].u - 1) : exprnodes::kPatchCells * n.params[0].u), t.vertices = 3 * t.triangles;
   t.stride = 12, t.indexed = false, t.opaque = n.params[2].u != 0;
   d.triangles.push_back(t);
   d.refit = true;
@@ -477,8 +482,9 @@ void record(RecordContext& c) {
   if (!e) return;
   const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
   if (c.tmpl.kind == gpu::PassKind::Compute) {
-    const FlatPush p{e->address(at(0)), d.triangles[0].triangles / 2, c.nodes[0]->params[0].u};
-    e->dispatch(c.pipelines[0], &p, sizeof p, (p.cells + kGroup - 1) / kGroup);
+    const FlatPush p{e->address(at(0)), d.triangles[0].triangles / 2, c.nodes[0]->params[1].u ? c.nodes[0]->params[0].u : 0, kFold * kGroup, 0};
+    const std::uint32_t groups = (p.cells + kGroup - 1) / kGroup;
+    e->dispatch(c.pipelines[0], &p, sizeof p, std::min(groups, kFold), (groups + kFold - 1) / kFold);
   } else {
     const gpu::TriangleData t{gpu::BuildSource::slot(at(1)), {}, {}};
     gpu::BottomBuild b;

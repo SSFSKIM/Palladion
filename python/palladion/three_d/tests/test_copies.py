@@ -241,7 +241,7 @@ def test_copies_are_one_node_that_names_its_table() -> None:
 def test_their_box_holds_them_all() -> None:
     rows = P.Rows(place=AT, size=[1, 2, 1])
     field = P.Copies(P.Cube(1), rows)
-    assert (field.width, field.height) == pytest.approx((6.5, 3.5))
+    assert (field.width, field.depth, field.height) == pytest.approx((6.5, 3.5, 4.5))
     field.shift(P.RIGHT)
     assert field.get_center() == pytest.approx((2.25, .75, 1.25))
     moving = P.Copies(P.Cube(1), P.Rows(3, place=lambda r: (r.number, 0, X.time())))

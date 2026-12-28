@@ -39,6 +39,7 @@ struct Way {
   bool sways = true;    // each has a phase of its own, and goes with the time; else a few leans say all of it
   bool alike = false;   // all lean and sway as one, and the bend of what is copied reads no row
   bool mirror = false;  // the floor is a polished one
+  bool fill = true;     // a light from everywhere, which paths that are followed to their end don't take
   double fast = 5;      // how fast they sway
 };
 struct Film : eval::test::Rows {
@@ -124,9 +125,10 @@ struct Film : eval::test::Rows {
       l.width = 1, l.height = 1;
       base(lamp, P::Translation, constant({1, 1, 6})), base(lamp, P::Power, constant({150}));
     }
-    const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
+    const auto sky = light(0, S::LightKind::Sky);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.7, .8, 1})), base(sky, P::GroundColor, constant({.3, .3, .3}));
-    base(sky, P::Illuminance, constant({1})), base(fill, P::Illuminance, constant({.3}));
+    base(sky, P::Illuminance, constant({1}));
+    if (way.fill) base(light(0, S::LightKind::Fill), P::Illuminance, constant({.3}));
     floor();
     t().root = frames(kFrames);
     if (way.copies) {

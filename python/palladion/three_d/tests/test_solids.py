@@ -91,7 +91,7 @@ def test_reads_are_of_the_points_drawn(name):
         p = drawn(mob)
         lo, hi = p.min(0), p.max(0)
         assert np.abs(mob.get_center() - (lo + hi) / 2).max() < 1e-9
-        assert np.abs(np.array([mob.width, mob.height, mob.depth]) - (hi - lo)).max() < 1e-9
+        assert np.abs(np.array([mob.width, mob.depth, mob.height]) - (hi - lo)).max() < 1e-9
         assert np.abs(mob.get_corner((1, -1, 1)) - (hi[0], lo[1], hi[2])).max() < 1e-9
 
 
@@ -119,7 +119,7 @@ def test_a_line_and_an_arrow_know_their_ends():
 
 def test_a_short_arrow_keeps_its_form():
     arrow = P.Arrow3D((0, 0, 0), (0, 0, 0.3))
-    assert arrow.tip.depth == pytest.approx(0.15) and arrow.depth == pytest.approx(0.3)
+    assert arrow.tip.height == pytest.approx(0.15) and arrow.height == pytest.approx(0.3)
 
 
 def test_like_solids_share_a_mesh():
@@ -221,7 +221,7 @@ def test_what_is_no_solid_says_what_it_did():
 
 def test_an_unchanging_surface_answers_and_a_changing_one_says_how():
     dish = P.ParametricSurface(lambda u, v: (u, v, u * u + v * v), u_range=(-1, 1), v_range=(-1, 1)).shift((0, 0, 1))
-    assert np.allclose(dish.get_center(), (0, 0, 2)) and dish.depth == pytest.approx(2)
+    assert np.allclose(dish.get_center(), (0, 0, 2)) and dish.height == pytest.approx(2)
     wave = P.ParametricSurface(lambda u, v: (u, v, X.sin(u + X.time())))
     with pytest.raises(TypeError, match=r"live"):
         wave.get_center()

@@ -447,6 +447,15 @@ inline const ShaderUse* shader_of(const Draw2& d) { return d.shader ? d.shader.g
 /// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
 inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
+/// The triangles of a formula surface by the picture (render/patches): patches of 16 x 16 cells, and the table by which their
+/// points slide, in the words that shaders/exprnodes/patches.slang reads.
+struct Patches {
+  std::uint32_t count = 0;
+  std::uint32_t edges = 0;  // sides of patches that lie at the end of a range that closes on itself
+  std::vector<std::uint32_t> words;
+  Hash hash;
+};
+
 /// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
 struct FieldSample {
   Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
@@ -498,6 +507,12 @@ struct Kernel {
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
+  /// It asked for triangles by the picture, with so many of the coarsest patches along u and v; else noughts. `patches` are they,
+  /// once a camera and a picture's size have been said (render/patches), and the samples are theirs, 17 and 17 for each patch.
+  /// Until then, and for who doesn't draw such, the samples are an even grid's.
+  std::array<std::uint32_t, 2> bases{};
+  bool wide_cells = false;  // and its smallest cells may be twice as wide as a best picture's
+  std::shared_ptr<const Patches> patches;
   /// The ways that it is folded across, a bit each for u and v (eval::fold_axes): beside a fold its corners have a normal for
   /// each side (render/expr/abi.h). It follows from `kernel` and `outputs`, so no hash holds it, and no FrameSnapshot has it.
   std::uint32_t folds = 0;
@@ -777,6 +792,10 @@ struct Draw3 {
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
+/// Whether light goes through a surface by what this image on it says.
+inline bool lets_light(const Draw3& d, const SurfaceMap& m) {
+  return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha && d.translucent);
+}
 /// Whether what is painted there stops light that the pane lets by: paint, not what is sheer or multiplies.
 inline bool stops_light(const Draw3& d, const DrawMark& m) { return d.glass && !m.mark->sheer && !m.mark->multiplies && m.mark->opacity > 0; }
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.

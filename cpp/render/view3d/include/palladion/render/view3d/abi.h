@@ -141,9 +141,11 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
 // then its images in the order of their kinds, then its lines.
+inline constexpr std::uint32_t kInPatches = 4;
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners
-                                 // it has from side to side of a fold, and the ways across which it is folded (exprnodes/layout.h)
+  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners it has from side to
+                                 // side of a fold, and the ways across which it is folded (exprnodes/layout.h); or of one that is cut by
+                                 // the picture where its shares begin, from the draw's vertices, and kInPatches
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
@@ -287,6 +289,10 @@ struct EdgeRing {
   std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
 };
 static_assert(sizeof(EdgeRing) == 16);
+struct EdgePatches {
+  std::uint32_t count, closed, bases[2];
+};
+static_assert(sizeof(EdgePatches) == 16);
 struct EdgeCounts {
   std::uint32_t asked[3], cut, room[4];  // of triangles, pixels and shares
 };

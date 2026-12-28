@@ -228,7 +228,8 @@ class Copies(Node):
     """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,
     `shown` and `which`: the names of the table's columns that say where a copy stands, how it is turned, how large it is,
     whether it is there and which child it is; None, no column does. A surface below it may have a base_color, metalness,
-    roughness and emission of the copy's row (`table.cell(name)`)."""
+    roughness and emission of the copy's row (`table.cell(name)`). Once a compile makes the copies themselves,
+    `table` is None: the same node, with its tracks and all reads of it, is then a group."""
 
     KIND = fb.NodeKind.Copies
     NAMES = ("table",)
@@ -491,6 +492,9 @@ def refuse_drawn(n: Table, what: str) -> None:
 def write(emitter, n: Table | Copies | Lines) -> tuple[int, int]:
     """The kind of a Table, of a Copies or of a Lines, by the scene's emitter."""
     if isinstance(n, Copies):
+        if n.table is None:
+            fb.GroupStart(emitter.b)
+            return fb.NodeKind.Group, fb.GroupEnd(emitter.b)
         return _write_copies(emitter, n)
     if isinstance(n, Lines):
         return _write_lines(emitter, n)

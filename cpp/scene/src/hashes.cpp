@@ -124,7 +124,7 @@ std::size_t draw3_length(const Draw3& d) {
     n += 32 + 8;
     for (const auto& b : d.shape->bent) n += 8 + sizeof(float) * b->size();
   }
-  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0) + (d.kernel.rest.empty() ? 0 : 8 + 4 * d.kernel.rest.size());
+  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16 + (d.kernel.bases[0] ? 8 + 32 + 1 : 0) + (d.kernel.texture_count ? 4 + 8 + 32 * d.kernel.textures.size() : 0) + (d.kernel.rest.empty() ? 0 : 8 + 4 * d.kernel.rest.size());
   if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + kMapBytes * d.maps.size();
@@ -173,6 +173,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
+    if (k.bases[0]) put(k.bases), put(k.patches ? k.patches->hash : Hash{}), byte(k.wide_cells);
     if (!k.rest.empty()) vec(k.rest);
     if (k.texture_count) {
       put(k.texture_count), put(std::uint64_t(k.textures.size()));

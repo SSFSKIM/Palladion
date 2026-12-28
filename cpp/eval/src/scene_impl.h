@@ -302,6 +302,8 @@ struct KernelInfo {
   /// Whether a shader makes part of what it reads: no processor knows where its points are, only what holds them.
   bool made() const;
   std::uint32_t u_samples = 0, v_samples = 0;
+  std::array<std::uint32_t, 2> patches{};  // of one that asks for triangles by the picture: the coarsest ones, along u and v
+  bool wide_cells = false;                 // and whether for the faster form
   std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
