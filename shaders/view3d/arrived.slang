@@ -14,6 +14,7 @@
 //   way     the mean radiance by sixteen cells of equal area of the half sphere. They only turn `matte` to another normal and
 //           `gloss` to another eye, by their ratio, so that both are exact where they were found, whatever sixteen cells can tell.
 //   close   the mean of one over the distance to what the ways meet: how fast the light changes with the place
+//   near    one over the distance to the nearest thing that they have met: what `close` hardly tells of a chair's leg, whose shade is small
 //
 // All of it is about `axis`, the place's SMOOTH normal, in openFrame(axis): never a normal that an image leans, or neighbours could
 // not stand for each other. A way under the plane of the triangle itself is no way for light: whoever finds it bends such a
@@ -31,7 +32,7 @@ static const float kArrivedSharp = 16.0;  // a lobe narrower than a cell is read
 struct Arrived {
     float3 matte, gloss;
     float4 lobe;    // that `gloss` is of: its way in the place's axes, and s of exp(s (d . way - 1)); s < 0: none was asked for
-    float close;    // 0: nothing is met
+    float close, near;  // 0: nothing is met
     float3 way[kArrivedWays];
 };
 
@@ -57,12 +58,12 @@ float3 cellWay(uint cell) { return arrivedWay((float2(cell % kArrivedSide, cell 
 // What a finder adds its ways to: any number of them by the cosine, and any by the lobe.
 struct Arriving {
     float3 matte, gloss;
-    float ways, share, close;
+    float ways, share, close, near;
     float3 way[kArrivedWays];
     float seen[kArrivedWays];
     // A way taken in proportion to its cosine, in the place's axes; the light that comes by it, and how far off is what sends it (0: none does).
     [mutating] void byCosine(float3 way, float3 light, float far) {
-        matte += light, ways += 1.0, close += far > 0.0 ? 1.0 / far : 0.0;
+        matte += light, ways += 1.0, close += far > 0.0 ? 1.0 / far : 0.0, near = max(near, far > 0.0 ? 1.0 / far : 0.0);
         cell(way, light);
     }
     // A way taken along the lobe, and what the surface mirrors of light by it over how likely it was: the mean of the three colours.
@@ -77,7 +78,7 @@ struct Arriving {
     // `lobe` as Arrived's. A cell that no way fell in is as bright as all of them: black, it would be a hole to who turns to it.
     Arrived mean(float4 lobe) {
         Arrived o;
-        o.matte = matte / max(ways, 1.0), o.close = close / max(ways, 1.0);
+        o.matte = matte / max(ways, 1.0), o.close = close / max(ways, 1.0), o.near = near;
         o.gloss = share > 0.0 ? gloss / share : o.matte, o.lobe = share > 0.0 ? lobe : float4(0, 0, 1, -1);
         for (uint c = 0u; c < kArrivedWays; ++c) o.way[c] = seen[c] > 0.0 ? way[c] / seen[c] : o.matte;
         return o;
@@ -129,17 +130,21 @@ float standsFor(Arrived a, float3 apart, float3 axis, float3 other, float off) {
 // ---- keeping it ------------------------------------------------------------------------------------------------------------------
 // Twelve words:
 //   0  matte, and 1 gloss: nine bits a colour and five of their exponent
-//   2  close, and the lobe's sharpness: halves
+//   2  close and near, a byte each by tenths of a doubling from 2^-12.7 up, 0: none; and the lobe's sharpness, a half
 //   3  the lobe's way: nine bits an axis; then seven bits of `top`, the cells' brightest number, by halves of a stop from 2^-32 up; and
 //      seven for who keeps it: which pixel of its own the place is, 1 and on, or 0: there is none
 //   4  the cells, two in a word: the square root over `top`'s, 5, 6 and 5 bits
+uint nearnessByte(float over) { return over > 0.0 ? uint(clamp(round(10.0 * log2(over)) + 128.0, 1.0, 255.0)) : 0u; }
+float nearnessOf(uint kept) { return kept != 0u ? exp2((float(kept) - 128.0) * .1) : 0.0; }
+float arrivedClose(uint third) { return nearnessOf(third & 255u); }
+float arrivedNear(uint third) { return nearnessOf(third >> 8 & 255u); }
 void packArrived(Arrived a, uint pixel, out uint w[kArrivedWords]) {
     float top = 0.0;
     for (uint c = 0u; c < kArrivedWays; ++c) top = max(top, max(max(a.way[c].r, a.way[c].g), a.way[c].b));
     const uint stop = top > 0.0 ? uint(clamp(ceil(2.0 * log2(top) - 1e-3) + 64.0, 0.0, 127.0)) : 0u;
     const float over = exp2(32.0 - .5 * float(stop));
     w[0] = packRadiance(a.matte), w[1] = packRadiance(a.gloss);
-    w[2] = packHalf2(a.close, max(a.lobe.w, -1.0));
+    w[2] = nearnessByte(a.close) | nearnessByte(a.near) << 8 | packHalf2(max(a.lobe.w, -1.0), 0.0) << 16;
     w[3] = octahedral(a.lobe.xyz, 9) | stop << 18 | pixel << 25;
     for (uint k = 0u; k < kArrivedWays; k += 2u) {
         const uint3 p = uint3(sqrt(saturate(a.way[k] * over)) * float3(31, 63, 31) + .5), q = uint3(sqrt(saturate(a.way[k + 1u] * over)) * float3(31, 63, 31) + .5);
@@ -160,8 +165,7 @@ uint arrivedPlace(DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture
 Arrived unpackArrived(uint w[kArrivedWords]) {
     Arrived o;
     o.matte = radianceOf(w[0]), o.gloss = radianceOf(w[1]);
-    const float2 halves = unpackHalf2(w[2]);
-    o.close = halves.x, o.lobe = float4(fromOctahedral(w[3], 9), halves.y);
+    o.close = arrivedClose(w[2]), o.near = arrivedNear(w[2]), o.lobe = float4(fromOctahedral(w[3], 9), unpackHalf2(w[2] >> 16).x);
     const float top = exp2(.5 * float(w[3] >> 18 & 127u) - 32.0);
     for (uint k = 0u; k < kArrivedWays; ++k) {
         const uint two = w[4u + k / 2u] >> 16u * (k & 1u);

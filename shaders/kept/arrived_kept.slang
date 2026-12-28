@@ -78,7 +78,7 @@ Taken takenFrom(uint key, float bright, Whose whose, float3 at, float3 normal) {
         const float3 off = asfloat(uint3(w[12], w[13], w[14])) - at, axis = fromOctahedral(w[15], 16);
         if (abs(dot(off, then)) > kOff * side) continue;
         const float2 part = saturate(1.0 - abs(middle - float2(q)));
-        const float apart = length(off) * unpackHalf2(w[2]).x + sqrt(max(1.0 - dot(then, axis), 0.0));  // arrived.slang's standsFor
+        const float apart = length(off) * arrivedClose(w[2]) + sqrt(max(1.0 - dot(then, axis), 0.0));  // arrived.slang's standsFor
         by[last] = max(part.x * part.y, 1e-3) * saturate(1.0 - apart / kSaysNothing), o.sum += by[last];
         if (by[last] > by[most]) most = uint(last);
     }
@@ -99,7 +99,7 @@ Taken takenFrom(uint key, float bright, Whose whose, float3 at, float3 normal) {
             continue;
         }
         const float much = by[i];
-        o.light.matte += much * matteAt(a, axis, normal), o.light.close += much * a.close;
+        o.light.matte += much * matteAt(a, axis, normal), o.light.close += much * a.close, o.light.near = max(o.light.near, a.near);
         if (lobe.w >= 0.0 && a.lobe.w >= 0.0) shines += much, o.light.gloss += much * glossAt(a, axis, lobe);
         const float3x3 back = mul(its, transpose(axes));
         for (uint k = 0u; k < kArrivedWays; ++k) {
@@ -153,7 +153,7 @@ void csArrivedKept(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
                         a.light.gloss = lerp(a.light.gloss, b.light.gloss, t);
                     }
                     a.light.lobe = lobe;
-                    a.light.matte = lerp(a.light.matte, b.light.matte, t), a.light.close = lerp(a.light.close, b.light.close, t);
+                    a.light.matte = lerp(a.light.matte, b.light.matte, t), a.light.close = lerp(a.light.close, b.light.close, t), a.light.near = max(a.light.near, b.light.near);
                     for (uint k = 0u; k < kArrivedWays; ++k) a.light.way[k] = lerp(a.light.way[k], b.light.way[k], t);
                 }
             }

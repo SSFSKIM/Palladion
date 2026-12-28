@@ -40,6 +40,7 @@ static const int kArrivedAsks = 2;
 static const uint kJoins = 3u;  // gather.cpp's
 static const int kJoinStrides[kJoins] = { 1, 3, 9 };
 static const float kFarApart = .25;  // kArrivedApart of the passes after the first: their places lie to one side at a wall's end
+static const float kUnlikeNear = 2.0;  // so many doublings between how far off the nearest things are, and one says nothing of another: along a frame all are alike
 static const float kStepsOut = 6.0;  // so many times more than along it a step out of the plane tells: a board before a wall, a seat over a floor
 Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel, uint pass = 0u) {
     const Arrived mine = of.one(at, pixel);
@@ -58,9 +59,11 @@ Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel, uint pass = 0u) {
             const int2 q = int2(at) + int2(x, y);
             if (any(q < 0) || any(q >= wide)) continue;
             uint* w = of.wordsOf(uint2(q));
-            if (arrivedPixel(w[3]) != 0u) close += unpackHalf2(w[2]).x, some += 1.0;
+            if (arrivedPixel(w[3]) == 0u) continue;
+            close += arrivedClose(w[2]), some += 1.0;
+            if (max(abs(x), abs(y)) < 2) o.near = max(o.near, arrivedNear(w[2]));  // the smaller distance of those about it, or it would flicker
         }
-    if (pass == 0u) o.close = max(close / some, mine.close);
+    if (pass == 0u) o.close = close / some;
     for (int y = -kArrivedAsks; y <= kArrivedAsks; ++y)
         for (int x = -kArrivedAsks; x <= kArrivedAsks; ++x) {
             const int2 q = int2(at) + int2(x, y) * stride;
@@ -72,7 +75,9 @@ Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel, uint pass = 0u) {
             const Surface other = of.surface(there);
             a.close = max(a.close, o.close);
             const float3 apart = surfacePoint(of.camera, there, other) - here;
-            const float far = standsFor(a, apart + f.normal * (dot(apart, f.normal) * kStepsOut), f.normal, other.normal, pass == 0u ? kArrivedApart : kFarApart), by = far * far;
+            const float far = standsFor(a, apart + f.normal * (dot(apart, f.normal) * kStepsOut), f.normal, other.normal, pass == 0u ? kArrivedApart : kFarApart);
+            const float near = pass == 0u && a.near < o.near ? 0.0 : abs(log2(max(a.near, 1e-3) / max(o.near, 1e-3)));
+            const float by = far * far * saturate(1.0 - near / kUnlikeNear);
             if (by <= 0.0) continue;
             sum += by, o.matte += by * matteAt(a, other.normal, f.normal);
             if (mine.lobe.w >= 0.0 && a.lobe.w >= 0.0) shines += by, o.gloss += by * glossAt(a, other.normal, lobe);

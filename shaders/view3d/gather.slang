@@ -43,9 +43,6 @@ Asker askerOf(uint2 p, Surface f) {
     return o;
 }
 
-// One leg of a chair hardly moves the mean of what is close, and its shade would be smeared: a place reaches no further than so much of
-// kArrivedApart times how far off the nearest thing is that it has met.
-static const float kNearestTells = .2;
 // What a place's rays have brought, in sums, so that they may be asked in several goes.
 struct Brought {
     float3 matte, gloss, way[kArrivedWays];
@@ -92,7 +89,7 @@ void bring(inout Brought o, Asker v, uint count, uint first, uint seed, uint tot
 }
 Arrived arrivedOf(Brought b, Asker v) {
     Arrived o;
-    o.matte = b.matte / max(b.ways, 1e-9), o.close = max(b.close / max(b.ways, 1e-9), kNearestTells * b.near);
+    o.matte = b.matte / max(b.ways, 1e-9), o.close = b.close / max(b.ways, 1e-9), o.near = b.near;
     const Along lobe = alongLobe(float3(0, 0, 1), mul(v.axes, v.s.toEye), v.s.width);
     o.gloss = b.mirrors > 0.0 ? b.gloss / b.mirrors : o.matte, o.lobe = b.mirrors > 0.0 ? float4(lobe.way, lobe.sharp) : float4(0, 0, 1, -1);
     for (uint k = 0u; k < kArrivedWays; ++k) o.way[k] = b.all[k] > 0.0 ? b.way[k] / b.all[k] : o.matte;
