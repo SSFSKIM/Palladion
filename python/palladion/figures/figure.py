@@ -604,19 +604,21 @@ class Figure:
                 settled |= {f"{name}, {i}": np.concatenate([at, way], 1) for i, (at, _, way) in enumerate(hung)}
             if ("hangs", (name, 0, 0)) in values:
                 hung = lies(lambda i, k: values["hangs", (name, i, k)])
-            before, thick, at, W = R, self._round_as(name) if "breast" in self.card.places else None, first, R
+            before, thick, at, W, free = R, self._round_as(name) if "breast" in self.card.places else None, first, R, R
+            behind = np.einsum("nij,j->ni", R, tips[-1] - starts[0]) * np.array([1.0, 1.0, 0.0]) / sum(longs)
             for i, (bone, (_, O, _)) in enumerate(zip(of["bones"], hung)):
                 by, before = np.einsum("nji,njk->nik", before, O), O
-                if thick is not None:  # one that lies has its tail along the ground, and not in it as that swings
+                if thick is not None:  # one that lies has its tail along the ground, and not in it as that swings; each bone comes up by itself and doesn't throw up those after it
                     F, e, q = B[bone]["rest"][:3, :3], out.get(f"{bone}|rotation_euler"), out.get(f"{bone}|rotation_quaternion")
                     at = at + W @ (starts[i] - starts[i - 1]) if i else at
-                    W = W if q is None else W @ F @ T.from_quat(q) @ F.T
-                    V = W @ by if e is None else W @ by @ F @ T.from_euler(e, "XYZ") @ F.T
-                    now = V @ ways[i]
+                    told, own = np.eye(3)[None] if q is None else F @ T.from_quat(q) @ F.T, np.eye(3)[None] if e is None else F @ T.from_euler(e, "XYZ") @ F.T
+                    free = free @ told @ by @ own
+                    now = free @ ways[i]
                     z = np.minimum(np.maximum((self.card.ground + thick[i] - at[:, 2]) / longs[i], now[:, 2]), .99)
-                    flat = np.sqrt((1.0 - z * z) / np.maximum(1.0 - now[:, 2] ** 2, 1e-4))
-                    raised = _rolled(_turn_to(now, T.unit(np.stack([now[:, 0] * flat, now[:, 1] * flat, z], 1))))
-                    by, W = np.einsum("nji,njk->nik", W, raised @ W) @ by, raised @ V
+                    flat = now * np.array([1.0, 1.0, 0.0]) + 1.5 * (z - now[:, 2])[:, None] * behind  # and backward, also one that hung straight down
+                    flat = flat * (np.sqrt(1.0 - z * z) / np.sqrt((flat * flat).sum(-1) + 1e-8))[:, None]
+                    V = _rolled(_turn_to(now, T.unit(flat + z[:, None] * np.array([0.0, 0.0, 1.0])))) @ free
+                    by, W = np.einsum("nji,njk->nik", W @ told, V) @ np.swapaxes(own, 1, 2), V
                 self._turn(out, bone, by)
 
     @functools.lru_cache(None)

@@ -862,7 +862,7 @@ def _eats(plan: Plan, mouth: Vec, by: str):
         low = its[min(3, len(its) - 1)] if its else 0.0
         return min(low, _skinned(b, it.bones, [Point(mouth, ((by, 1.0),))])[0][2]) if some is snout else low
 
-    over_it = .03 * b.high  # a head that comes down swings on a little, and not into the ground
+    over_it = max(.03 * b.high, .08 * _long(face))  # a head that comes down swings on a little, and not into the ground
     helps, most = 0.0, min(.5 * len(b.over), 2.1)
     bends = all(len(leg.longs) > 1 for leg in b.legs) and not b.sprawls  # on a leg without a joint its trunk stays where it is, and all but on the ground as well
     while bends and helps < 1 and lowest((it := made(helps, most))[2], snout) > over_it:
