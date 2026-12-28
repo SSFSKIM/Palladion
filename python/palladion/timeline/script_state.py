@@ -1352,6 +1352,7 @@ class ScriptState:
                     self._comes_to([leaf for leaf in left if not leaf.begun], order)
                     turns.lay(self._in_order(left, order), order)
                 continue
+            self._notes_how_they_lie(unit[0])
             self._carried.update(map(id, unit))
             settled = self._publish(settled, unit[0] if len(unit) == 1 and _of_a_figure(unit[0].item) else None, order)
             for leaf in unit:
@@ -1365,14 +1366,17 @@ class ScriptState:
             if self.worn and all(leaf.decision.kind != _REPLACE for leaf in unit):
                 self._on_the_drawings([leaf for leaf in unit if leaf.tangle is None])
             self.along.before(unit)
-            if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
+            with self._as_they_lay(unit):
+                as_one = (len(unit) > 1 or unit[0].spans) and self._together(unit, writing)
+            if as_one:
                 self._goes_by(unit, unit[0].kept)
             else:
                 for leaf in unit:
                     if leaf.tangle is not None:
                         self._tangle(leaf, *leaf.tangle)
                     elif self._settle(leaf):
-                        cut = self._prepared(leaf, writing)
+                        with self._as_they_lay([leaf]):
+                            cut = self._prepared(leaf, writing)
                         if cut is not None and _of_a_figure(leaf.item):
                             settled.append((leaf, cut))
                         elif cut is not None:
@@ -1544,6 +1548,29 @@ class ScriptState:
                 continue
             to = np.linalg.solve(np.c_[was, np.ones(3)], now)
             self.frames[k] = to[:2].T @ frame[0], to[:2].T @ frame[1] + to[2]
+
+    def _notes_how_they_lie(self, leaf) -> None:
+        """Before a leaf is carried out, notes how what moves by itself lies in a hand, or on what it is attached to, for each that begins as this one does (`_as_they_lay`)."""
+        from palladion.mobject import membership
+
+        if not membership.HELD[0] or len(self._acting[0]) < 2:
+            return
+        for item in self.together(leaf.item):
+            if "_lay_so" in vars(item) or hasattr(item, "_starts_here"):
+                continue
+            vars(item)["_lay_so"] = lay = {}
+            for of in {id(of): of for m in item.mobjects for h in m.get_family() if (of := vars(h).get("_lent")) is not None and of.hands}.values():
+                with contextlib.suppress(DiagnosticError):
+                    lay[of] = of.now()
+
+    @staticmethod
+    def _as_they_lay(unit):
+        """While it is worked out where these leaves lead: a thing in a hand goes from how it lay there as they began, though the script has come to another by then that moves the hand."""
+        if not (lay := {of: so for leaf in unit for of, so in vars(leaf.item).get("_lay_so", {}).items()}):
+            return contextlib.nullcontext()
+        from palladion.rig.holding import moved_so
+
+        return moved_so(lay)
 
     @staticmethod
     def _as_held(item) -> None:

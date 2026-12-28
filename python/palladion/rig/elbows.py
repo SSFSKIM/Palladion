@@ -240,7 +240,7 @@ class _Moves:
                 side = self._move(last, t, side, word, rows, bent)
             elif is_there and word is not None:
                 side = self._side(word, t)
-                rows.append((max(t - TURNS, last), side, TURNS))
+                rows.append((max(t - TURNS, last), side, TURNS) if there else (last, side, STEP))  # coming to a place, it is on that side as far as it is there yet
             elif side is not None and (not is_there or (hand, "reach") in self.act._poses[t]):  # as it hangs its angles say it
                 side = rows.append((last, None, TURNS))
             there, last = is_there, t

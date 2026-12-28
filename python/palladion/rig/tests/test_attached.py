@@ -183,6 +183,42 @@ def test_a_hat_nods_with_the_head_and_comes_off_by_a_hand(pld_ir, tmp_path) -> N
     assert np.allclose(off[-1], (-1.2, 2.6), atol=.02) and np.linalg.norm(np.diff(x, axis=0), axis=2).max() < .2
 
 
+def test_a_hat_is_taken_off_a_head_that_nods_meanwhile(pld_ir, tmp_path) -> None:  # noqa: F811
+    """The head nods by an act of its own, the hand of somebody else comes for the hat in the same play."""
+    s, g, h = P.Scene(fps=FPS), girl(), girl().shift((-.9, 0, 0))
+    x0, y0, _ = g["head"].get_center()
+    hat = P.Rectangle(width=.5, height=.16, key="hat").move_to((x0, y0 + .5, 0))
+    s.add(g, h, hat)
+    hat.attach_to(g["head"])
+    was = lies(hat)
+    s.play(P.Act(h, {1.0: {L: {"at": hat, "holds": hat}}}), P.Act(g, {.6: {"head": .4}}))
+    s.play(P.Act(h, {.5: {L: {"at": (-1.2, 3.2)}}}))
+    ends = lies(hat)
+    s.wait(.3)
+    assert abs(math.remainder(angle(ends) - angle(was), math.tau) - .4) < .03  # it nodded as he took it
+    told([ends], film(s, tmp_path, pld_ir, hat=was)["hat"], [10**6])
+
+
+@pytest.mark.parametrize("does", ["shift", "move_to", "rotate"])
+@pytest.mark.parametrize("on", ["a tray", "a head"])
+def test_moved_in_the_play_that_moves_what_it_is_on(does, on, pld_ir, tmp_path) -> None:  # noqa: F811
+    """It goes from how it lay as the two began, and along, whichever of them is written first."""
+    says = []
+    for first in (True, False):
+        s, g, _, tray, cup = scene(known=True)
+        if on == "a head":
+            cup.detach()
+            x0, y0, _ = g["head"].get_center()
+            cup.move_to((x0, y0 + .5, 0)).attach_to(g["head"])
+        was, by = lies(cup), {"shift": ((0, .3, 0),), "move_to": ((0, 4.5, 0),), "rotate": (.3,)}[does]
+        them = [P.Act(g, {.6: {"head": .5}}) if on == "a head" else P.Rotate(tray, .5, run_time=.6), getattr(cup.animate(run_time=.6), does)(*by)]
+        s.play(*them if first else them[::-1])
+        says.append(lies(cup))
+        s.wait(.5)
+        told([says[-1]], film(s, tmp_path, pld_ir, cup=was)["cup"], [10**6])
+    assert np.allclose(*says, atol=1e-6) and abs(turned(was, says[0]) - (.8 if does == "rotate" else .5)) < 1e-3
+
+
 def test_upright_it_stands_on_the_part_that_it_touches() -> None:
     """The plate of a tray, and not as high as its rim goes."""
     s = P.Scene(fps=FPS)
