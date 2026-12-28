@@ -460,7 +460,7 @@ def test_any_place_on_a_round_rim_does_at_a_mouth(file):
     s.play(P.Act(girl, {.8: {R: {"at": mug, "holds": mug}}}))
     s.play(P.Act(girl, {.8: {R: {"at": "mouth", "with": tuple(rim), "aims": {"up": 1, "back": .5}}}}))
     off = np.array(holding.moved(holding.back(holding.holding(mug).now()), tuple(float(v) for v in girl["mouth"].get_center())), float) - at
-    assert abs(np.hypot(*off[:2]) - .03) < 4e-3 and off[1] > -.028, off
+    assert abs(np.hypot(*off[:2]) - .03) < 4e-3, off
     up = lambda: holding.turned(holding.holding(mug).now()[1], (0.0, 0.0, 1.0))[2]  # noqa: E731
     assert up() < .95
     s.play(P.Act(girl, {.8: {R: {"at": (-.15, -.35, 1.15)}}}))

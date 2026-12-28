@@ -16,6 +16,7 @@ from palladion.figures import limbs, vrm
 from palladion.figures.card import Card
 from palladion.figures.figure import Figure
 from palladion.figures.divide import Division
+from palladion.rig import people
 
 #: Where each bone stands from its parent, y up and facing z, as VRM 1 has it.
 BONES = {"hips": (None, (0, 1, 0)), "spine": ("hips", (0, .1, 0)), "chest": ("spine", (0, .2, 0)), "neck": ("chest", (0, .2, 0)), "head": ("neck", (0, .08, 0))}
@@ -231,22 +232,51 @@ def test_the_whole_body_goes_for_what_an_arm_does_not_reach(figure, at, gives):
         assert np.allclose(p[0], p[-1], atol=2e-3)
 
 
-def test_an_arm_stretches_out_before_the_body_comes_along(figure):
-    """As recordings of people who reach ahead have it: the shoulder stays where it is until the arm is all but straight, and then the chest turns with it more than it bows."""
+@pytest.mark.parametrize("hands", [("right hand",), ("left hand", "right hand")])
+def test_an_arm_stretches_out_before_the_body_comes_along(figure, hands):
+    """As recordings of people who reach ahead have it (`rig.people.REACHES`), of a figure of any build: the shoulder stays where it is until the arm is all but straight, and then the chest turns
+    with it first and bows for the rest; for two hands it can't turn, and bows."""
     c, B = figure.card, figure.rig.bones
     arm, hand = (B[c.side(c.body[k], "right")]["rest"][:3, 3] for k in ("arm", "hand"))
     long, stands = np.linalg.norm(hand - arm), figure.state({})
-    where = lambda S, k: S.matrix(c.side(c.body[k], "right"))[0, :3, 3]  # noqa: E731
+    where = lambda S, k, side="right": S.matrix(c.side(c.body[k], side))[0, :3, 3]  # noqa: E731
     first, chest = where(stands, "arm"), stands.matrix(c.body["chest"])[0, :3, :3]
     rows = []
-    for far in (.6, .8, 1.0, 1.2):
-        S = figure.state({"right hand": {"at": tuple(float(v) for v in figure._to_scene(first + long * np.array([0.0, -far, -.2]))), "with": "wrist"}})
+    for far, came, *_ in people.REACHES:
+        if far < .9:
+            continue
+        S = figure.state({h: {"at": tuple(float(v) for v in where(stands, "arm", h.split()[0]) + long * np.array([0.0, -far, 0.0])), "with": "wrist"} for h in hands})
         R = S.matrix(c.body["chest"])[0, :3, :3] @ np.linalg.inv(chest)
-        rows.append((float(first[1] - where(S, "arm")[1]) / long, np.linalg.norm(where(S, "hand") - where(S, "arm")) / long, np.degrees(np.arctan2(R[1, 0], R[0, 0])), np.degrees(np.arctan2(-R[1, 2], R[2, 2]))))
-    came, arm, turned, bowed = np.array(rows).T
-    assert came[0] < .06 and came[1] < .11 and .1 < came[2] < .28 < came[3] < .5
-    assert (arm[1:] > .75).all() and arm[2] > .82
-    assert turned[2] > max(bowed[2], 8) and max(turned[0], bowed[0]) < 5
+        assert float(first[1] - where(S, "arm")[1]) / long == pytest.approx(came, abs=.045), far
+        assert np.linalg.norm(where(S, "hand") - where(S, "arm")) / long > .85
+        rows.append((np.degrees(np.arctan2(R[1, 0], R[0, 0])), np.degrees(np.arctan2(-R[1, 2], R[2, 2]))))
+    turned, bowed = np.array(rows).T
+    if len(hands) == 1:
+        assert (turned[1:] > bowed[1:]).all() and turned[0] < 6 and turned[2] > 8
+    else:
+        assert np.abs(turned).max() < 1 and bowed[-1] > 9
+    assert bowed[0] < 3
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_what_one_holds_to_ones_own_ear(tmp_path, side):
+    """The hand comes there from its side, not past chin and mouth; and no head turns after what is there, as it does to what is as far round further off."""
+    vrm.Source(small(tmp_path / "small.vrm")).write(tmp_path / "small")
+    card, x = tmp_path / "small" / "small.card.toml", 1 if side == "left" else -1
+    f = Figure(str(tmp_path / "small"))
+    last = f.card.body["head"][-1][0]  # it has no skin to tell how large its head is
+    middle, half = np.asarray(f.own_places["mouth"](f._at_rest)[0], float) + (0, .09, .05), np.array([.10, .12, .14])
+    ear = (x * half[0] * .7, middle[1] + .3 * half[1], middle[2])
+    card.write_text(card.read_text().replace('"mouth" = ', f'"{side} ear" = ["{last}", {", ".join(f"{v:.4f}" for v in ear)}]\n"mouth" = ', 1))
+    f, hand, t = Figure(str(tmp_path / "small")), f"{side} hand", np.linspace(0, 3, 91)
+    f.__dict__["_room"] = last, middle, half
+    act = f.act({0: {hand: {"at": (0, -.36, 1.2)}}, 1.2: {hand: {"at": f"{side} ear"}}}, alive=0, seconds=3)
+    p = (act.state(t).matrix(f.card.side(f.card.body["hand"], side))[:, :3, 3] - middle) / half
+    beside = p[(np.linalg.norm(p, axis=1) < 1.8) & (t < 1.2)]
+    assert len(beside) and (x * beside[:, 0] > .45).all(), beside.round(2)
+    there = np.asarray(f.own_places[f"{side} ear"](f._at_rest)[0], float)
+    look = lambda to: _yaw(f, f.act({0: {}, .3: {"gaze": tuple(f._to_scene(to))}}, alive=0, seconds=3).state(t), "head")[-1]  # noqa: E731
+    assert abs(look(there + (.03 * x, 0, 0))) < .2 and abs(look(there + (.6 * x, .1, 0))) > .5
 
 
 def test_any_moment_alone_is_the_moment_among_others(figure):

@@ -38,6 +38,15 @@ def _cut(tris, middle, reach, fine):
         fine *= 1.6
 
 
+def _as_one(rows) -> np.ndarray:
+    """Each row of small whole numbers as one number, in the same order: `np.unique` of those is some ten times as fast."""
+    rows = rows - rows.min(0) if len(rows) else rows
+    out = np.zeros(len(rows), np.int64)
+    for k in range(rows.shape[1]):
+        out = out * (int(rows[:, k].max()) + 1 if len(rows) else 1) + rows[:, k]
+    return out
+
+
 def _bodies(tris) -> list:
     """The triangles by the bodies they are of, those that share corners, and whether each is closed: `[(triangles, closed)]`, the open ones as one. A closed
     one's go round the way that has its inside inside, whatever mirrors it is seen through."""
@@ -45,14 +54,14 @@ def _bodies(tris) -> list:
     from scipy.sparse.csgraph import connected_components
 
     size = max(float(np.ptp(tris.reshape(-1, 3), 0).max()), 1e-12)
-    _, one = np.unique(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64), axis=0, return_inverse=True)
+    _, one = np.unique(_as_one(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64)), return_inverse=True)
     f = one.reshape(-1, 3)
     good = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])
     f, tris, n = f[good], tris[good], int(one.max()) + 1
     edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
     _, body = connected_components(coo_matrix((np.ones(len(edges)), edges.T), (n, n)), directed=False)
     body = body[f[:, 0]]
-    _, which, many = np.unique(np.sort(edges, 1), axis=0, return_inverse=True, return_counts=True)
+    _, which, many = np.unique(_as_one(np.sort(edges, 1)), return_inverse=True, return_counts=True)
     alone = np.bincount(np.tile(body, 3), (many[which.ravel()] < 2).astype(float), body.max() + 1 if len(body) else 0)
     all_ = np.bincount(body, minlength=len(alone))
     closed = alone <= .02 * all_
@@ -79,11 +88,11 @@ def capped(tris) -> np.ndarray:
     if not len(tris):
         return tris
     size = max(float(np.ptp(tris.reshape(-1, 3), 0).max()), 1e-12)
-    _, first, one = np.unique(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    _, first, one = np.unique(_as_one(np.round(tris.reshape(-1, 3) / (SAME * size)).astype(np.int64)), return_index=True, return_inverse=True)
     f, at, n = one.reshape(-1, 3), tris.reshape(-1, 3)[first], len(first)
     f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
     edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-    _, which, many = np.unique(np.sort(edges, 1), axis=0, return_inverse=True, return_counts=True)
+    _, which, many = np.unique(_as_one(np.sort(edges, 1)), return_inverse=True, return_counts=True)
     rim = edges[many[which.ravel()] < 2]
     if not len(rim):
         return tris
