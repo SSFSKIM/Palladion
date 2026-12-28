@@ -569,13 +569,27 @@ Still to do: times of this; see-through fragments, which have no neighbours to b
 
 An author changes some lines of Slang and waits for the next picture. The aim is a tenth of a second from the edit to the package, and no edit that takes seconds. `edit-times` (`cpp/shaderc/tests/edit_times.cpp`) says where the time of an edit goes, stage by stage, for nine shaders of all kinds (`edits.h`) or for a file of yours; `editloop.py --file look.slang --build` times the same through the whole script.
 
-@@TABLE@@
+Milliseconds from the request to the compiled shader, all checks but the trial included, on palladion-eng3 with nothing else on it (16 processors, AMD EPYC 7B13), the middle of 15 edits, and of 3 before. "Before" is 28aaa3a892, the state after the doubling. The last column is the first edit of its kind after the engine is built, once.
+
+| An edit of | Before | Now | Processor before | Processor now | Now with Metal's text, beside | The first of its kind |
+|---|---|---|---|---|---|---|
+| a small effect | 94 | 81 | 129 | 115 | 107 | 84 |
+| a data texel | 112 | 90 | 157 | 135 | 115 | 92 |
+| a paint | 198 | 72 | 222 | 145 | 145 | 166 |
+| a surface's material | 909 | 144 | 968 | 294 | 384 | 711 |
+| painted marks | 770 | 212 | 856 | 497 | 503 | 629 |
+| a matter | 947 | 121 | 996 | 251 | 514 | 722 |
+| a formula along a ray | 1875 | 86 | 1891 | 167 | 307 | 1214 |
+| a march of noise | 4981 | 155 | 5117 | 346 | 358 | 150, as Mist's |
+| Mist, three ways | 14766 | 161 | 14869 | 347 | 348 | 166, as the march's |
+
+The trial after it takes 4 to 6 ms, 21 for the march (before: 9 to 27). An Intel Xeon 8581C is a fifth faster in all rows. A whole run of a script that wears a surface's shader (`plate`) went from 1.74 to 0.65 s: the compile begins as the file is saved and is done when the build asks for it (0.2 ms in place of 1021), and what is left is Python's start and imports, 0.49 s, and the package's own data.
 
 **What had doubled Mist** between the 52nd and the 53rd was one commit, 93fa8db9ed (what stands in a cloud is seen as its neighbours are): it made the walk of a body longer (`palladion/body.slang`, `over`, `without`, `take`), which is right and stays. Put back alone it takes the compile from 26.8 to 12.6 s of processor. All of that was SPIRV-Tools' in the shipped kernel. It grew so much because `drawAlong` held nine copies of the author's code, one for each place that asks it, and each march in each copy two copies of the walk.
 
 **What an edit no longer does:**
 
-- **The author's code is asked from one place** (`drawAlong`), and the walk is a function of its own (`walkMet`): 107,000 words of SPIR-V became 49,000. *Any kernel that calls the author's code in several places pays for it as often;* a loop round one call costs the GPU nothing here.
+- **The author's code is called at three places and not nine** (`drawAlong`), and the walk is a function of its own (`walkMet`): 107,000 words of SPIR-V became 85,000, and compiled whole Mist takes 2.7 s and not 15. *Any kernel that calls the author's code in several places pays for it as often.* The two searches, for a ray's end and for its halves, are a loop each: one loop for both kept eight pieces in registers while the end was looked for, and a formula took 1.76 ms a frame in place of 1.22.
 - **The engine's part of a kernel isn't compiled again** (`splice.h`). Of a shipped kernel for a surface nine tenths are the engine's: finding points, edges, records. That part is compiled round a stand-in for the author's type, whose function reads its answer from memory so that nothing is known of it, and is kept (`shells.h`: `~/.cache/palladion/shells`, by its text, the engine's modules and the compiler). An edit compiles the author's function alone, and the two are joined as SPIR-V, by their types' and variables' layout. What a package holds never hangs on whether the part was kept. Where the two don't fit, the kernel is compiled whole and the daemon's log says why; of 167 authors' shaders in this repository none did.
 - **What waited for each other runs side by side**: the author's part beside the examined kernel, the kernel of a light's place beside both, the code of a pass count, the large kernel of an effect with many values.
 - **A long file is compiled from what the type names** (`trim.h`), and checked whole beside that. Slang checks every body in a file, 0.3 ms a line, and once more for each text it is put into: 60 to 130 ms of a film's `look.slang`. Whatever is wrong anywhere is told as before: if the short text meets a fault, the whole one is compiled and speaks.
@@ -587,7 +601,7 @@ An author changes some lines of Slang and waits for the next picture. The aim is
 **What is left**, in the order of what it would bring:
 
 - **The first edit of a kind** takes about a second once for each build of the engine, and again where a shader begins to read something else of its point (`reads`, a lamp, a light's part), as that is another engine's part. The usual ones could be compiled as the engine is built.
-- **A surface, a painted surface and a march** take 0.15 to 0.2 s. Most is Slang's own back end on the examined kernel (45 to 100 ms), which is the author's code with all it calls, twice: for reading, and without optimisation for its loops. One pass of Slang and our own optimiser (`libSPIRV-Tools-opt`, in the SDK) would make both.
+- **A surface, a painted surface and a march** take 0.12 to 0.21 s. Most is Slang's own back end on the examined kernel (70 to 105 ms), which is the author's code with all it calls, twice: for reading, and without optimisation for its loops. One pass of Slang and our own optimiser (`libSPIRV-Tools-opt`, in the SDK) would make both.
 - **A text that calls a large function of its own from many places**, `noise` ten times and more: 7,000 to 11,000 words become 100,000 as they are put in line, and the optimiser takes 2 to 5 s (3 of the 167: `examples/relief`, and two of the engine's own water). Read function by function, without putting them in line, the examined kernel would cost what the author wrote; that is a change of the scan and the runner (`spirv.cpp`, `run.cpp`).
 - **On a Mac** a picture waits for Metal's text, 0.3 to 0.5 s for a surface, as the kernel is compiled whole there. Metal's libraries can be linked from two texts (`MTLLinkedFunctions`, or one text with the engine's part in a namespace), which would do for Metal what the joining does for SPIR-V.
 
