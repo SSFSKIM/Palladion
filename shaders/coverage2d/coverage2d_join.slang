@@ -29,6 +29,7 @@ groupshared uint4 sImage[kMostJoined];  // low0, low1, until | first << 8 | rows
 groupshared uint2 sSets[kSets * kPoints];
 groupshared uint4 sProgram[2u * kOps];
 groupshared uint sBent[kSets];  // of the sets, whether 25 points say too little
+groupshared uint sRounds;
 groupshared uint sNot, sMade, sSlot, sRough;  // whether the tile stays as it is; ops | sets << 16; which sets are of pixels | the first << 10
 
 struct Joined {
@@ -228,7 +229,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     uint images = 0u, rounds = sNot == 0u ? 1u : 0u;
-    if (lane == 0u) sMade = 0u;
+    if (lane == 0u) sMade = 0u, sRounds = 1u;
     if (lane < kSets) sBent[lane] = 0u;
     // `go` stands here once too.
     [loop] for (uint round = 0u; round < rounds; ++round) {
@@ -260,9 +261,10 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             if (n != 0u) InterlockedAdd(joinedAt(J_ROUGH)[0], n, at);
             if (at + n > J_MOST_ROUGH(g.begin)) sNot = 1u;
             sRough = rough | at << kSets;
+            if (n != 0u && sNot == 0u) sRounds = 9u;
         }
         GroupMemoryBarrierWithGroupSync();
-        if (sNot == 0u && sRough != 0u) rounds = 9u;
+        rounds = sRounds;
     }
     const uint ops = sMade & 0xFFFFu, sets = sMade >> 16;
     GroupMemoryBarrierWithGroupSync();
