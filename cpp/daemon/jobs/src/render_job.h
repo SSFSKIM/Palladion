@@ -18,6 +18,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/daemon/core/jobs.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/jobs/jobs.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/ir/diagnostics.h"
@@ -26,6 +27,8 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/render/traced/traced.h"
+#include "bake_progress.h"
 #include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -53,9 +56,11 @@ struct Gpu {
 // (gpu.h, DeviceOptions::pipelineCache): ${XDG_CACHE_HOME:-~/.cache}/palladion/pipelines, made here. "" where there is none,
 // and on a Mac, whose system keeps a program's by itself.
 std::string kept_pipelines();
-// Takes away the files below it that were longest not used, once they are more than `most` bytes in all, down to three
-// quarters of that. How many went.
-std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
+// Where the files below it are more than `most` bytes in all, takes away those longest not used, down to three quarters of that. How
+// many went. One counts as used where a process makes its pipeline, so this is for after a daemon has made its own. What was not used
+// for long is otherwise kept, since whoever comes back to it would wait for minutes: only a "vulkan-" folder, which no build of now
+// reads (palladion/gpu/kept_pipeline.h), loses what nobody used for as long as `unused`.
+std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most, std::chrono::hours unused);
 
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
@@ -104,7 +109,9 @@ ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a 
 /// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
 bool finished(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
-std::uint32_t light_samples(const W::RenderSettings* s);  // 0: without all the light
+/// How good a picture with all of its light is to be; false: without that.
+render::traced::Enough all_light(const W::RenderSettings* s);
+inline constexpr std::uint32_t kMostLightSamples = 1 << 16;  // a pixel, in the mean, after which it is given out as it is
 bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
@@ -137,6 +144,8 @@ const T& request(const JobRequest& q) {
                    ": the client's source tree and the daemon come from different builds");
   return r;
 }
+
+void register_bake_job(JobRegistry& registry);
 
 fs::path resolve(const JobRequest& q, const flatbuffers::String* p, const char* what);
 flatbuffers::Offset<W::Outcome> outcome(flatbuffers::FlatBufferBuilder& fbb, bool ok, const ir::Diagnostics& d);
@@ -187,6 +196,10 @@ bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
+/// Whether the loop's device runs a package's shaders on surfaces. Opens the device.
+bool loop_draws_materials();
+/// And one where a surface has a plain look in the place of its shader's.
+void tell_looks(const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

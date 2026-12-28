@@ -136,7 +136,7 @@ class Model:
                 self.squares[y]["z"] = self.squares[x]["z"]
             for among in (self.lie, self.foreground, *self.members.values()):
                 among[:] = [y if m == x else m for m in among]
-            self.put = self.put - {x} | {y}
+            self.put = {y if m == x else m for m in self.put}  # by itself only where the other was
 
     # -- what is seen
     def box(self, x) -> np.ndarray:
@@ -314,7 +314,7 @@ class Film:
             m.leave(leave)
             m.put -= set(leave)
             now = [d for d in does if d[2] != "FadeOut" and d[0] == t]
-            for d in sorted(now, key=lambda d: d[1]):
+            for d in now:  # of what begins at one moment the later in the list is the later
                 m.do(d[2], d[3], *d[4])
             if t not in blurred:
                 self.pictures.append((self.frame + t, m.picture()))
@@ -344,7 +344,7 @@ class Film:
             m.foreground
 
 
-@pytest.mark.parametrize("seed", range(0, 200, 10))
+@pytest.mark.parametrize("seed", [*range(0, 200, 10), 270])
 def test_a_random_film_is_what_the_model_has(seed, pld_ir, tmp_path):
     for seed in range(seed, seed + 10):
         film = Film(seed)

@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -16,10 +18,12 @@
 #include "loop_seam.h"
 #include "saved_shaders.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/gpu/export.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/package/package.h"
 #include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/lit.h"
@@ -107,11 +111,6 @@ LoopGpu& loop_gpu() {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = kept_pipelines();
-  // A preview's set is 1.4 GB on an L4, a master's more and the 2D functions' and packages' own come to it: a limit that one build's
-  // sets don't fit under has each new daemon compile for minutes what the last one threw out. Two builds share most of theirs.
-  if (!o.pipelineCache.empty())
-    if (const std::size_t went = let_go_of_old(o.pipelineCache, std::uintmax_t(8) << 30))
-      std::fprintf(stderr, "palladiond: %zu kept pipelines longest not used were let go: %s had more than 8 GB\n", went, o.pipelineCache.c_str());
   o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
@@ -140,6 +139,14 @@ bool loop_traces_rays() {
   }
 }
 
+bool loop_draws_materials() {
+  try {
+    return loop_gpu().device->deviceClass() != gpu::DeviceClass::AppleTile;
+  } catch (const JobError&) {
+    return false;
+  }
+}
+
 namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.
@@ -155,7 +162,7 @@ std::string overlay_of(const W::RenderSettings* s) {
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
-  if (light_samples(s)) return {};  // every sample has a moment of its own
+  if (all_light(s)) return {};  // every sample has a moment of its own
   if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
   const bool film = what == LoopRequest::For::Video && finished(s);
@@ -163,13 +170,14 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
-// for, not the job. At 1080p a video that keeps some is faster, up to 2.5 times, and one that keeps none within 2%. At 4K the frames that make the pictures take 6 to 8 GB and it
-// is slower; and a preview is the exact drawing, in half the time that a picture with its layers takes
+// for, not the job. A finished video that keeps some is faster, up to 2.5 times, and one that keeps none within 3%. A
+// preview is the exact drawing, in half the time that a picture with its layers takes
 // (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
 bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
-  constexpr std::uint64_t kMostPixels = 1920 * 1088;
-  return device.deviceClass() == gpu::DeviceClass::VulkanCore && overlay_of(s) == render::coverage2d::kGroup &&
-         preset_name(s) == "master-1080p" && std::uint64_t(s->width()) * s->height() <= kMostPixels;
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || overlay_of(s) != render::coverage2d::kGroup) return false;
+  const std::string preset = preset_name(s);
+  const std::uint64_t most = preset == "master-1080p" ? 1920 * 1088 : preset == "master-4k" ? 4096 * 2176 : 0;
+  return most && std::uint64_t(s->width()) * s->height() <= most;
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
@@ -234,6 +242,16 @@ void when_made(const LoopGpu& g, const graph::Pipelines& set, std::uint64_t befo
   });
 }
 
+// Room in the store, once this daemon has added to it: what it made or took is then the last used, and stays. A daemon that finds all
+// it needs takes nothing away. A build's sets for previews and masters are 70 MB on an L4, and two builds share most of theirs.
+void make_room() {
+  const std::string kept = kept_pipelines();
+  if (kept.empty()) return;
+  if (const std::size_t went = let_go_of_old(kept, std::uintmax_t(2) << 30, 24h * 14))
+    std::fprintf(stderr, "palladiond: %zu kept pipelines were let go: longest not used where %s had more than 2 GB, or an older build's not used for "
+                 "two weeks\n", went, kept.c_str());
+}
+
 // A preset's pipelines, on their way since the first request for them, and begun again where one of them was refused.
 std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, const graph::ResolvedPreset& preset) {
   const std::lock_guard l(g.m);
@@ -245,13 +263,23 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
   for (const auto& [_, drawing] : g.drawings)
     for (const auto& [__, other] : drawing.pipelines) base = other.get();
   const std::uint64_t before = g.device->errorCount();
+  const gpu::Device::PipelineCounts first = g.device->pipelineCounts();
   auto set = source::begin_pipelines(*by.plain, preset, *g.device, base, 0, [&g] { return g.presence.idle(); });
   when_made(
       g, *set, before,
-      [&g, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
+      [&g, first, size = set->size(), made = set->created(), overlay = std::string(preset.group("engine.overlay2d")),
        formulas = schema::EnumNameExprEvaluator(preset.table.settings->expr_evaluator)](double seconds) {
-        std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
-                     size, seconds, made, overlay.c_str(), formulas);
+        // The counts are the device's, so what other sets made meanwhile is in them too.
+        const gpu::Device::PipelineCounts now = g.device->pipelineCounts();
+        std::fprintf(stderr,
+                     "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s; the device compiled "
+                     "%llu meanwhile and took %llu from the store\n",
+                     size, seconds, made, overlay.c_str(), formulas, (unsigned long long)(now.compiled - first.compiled),
+                     (unsigned long long)(now.kept - first.kept));
+        if (const auto missed = now.missed - first.missed)
+          std::fprintf(stderr, "palladiond: the store of pipelines doesn't work with this driver: it was given %llu as kept, and compiled them again\n",
+                       (unsigned long long)missed);
+        if (now.compiled != first.compiled) make_room();
       });
   return by.pipelines[groups] = std::move(set);
 }
@@ -392,6 +420,15 @@ void Running::wait() {
 }
 
 void Running::look() {
+  std::optional<Crowded::Wait> wait;
+  for (const loop::JobId id : jobs_)
+    if (const auto w = wait ? std::nullopt : engine.othersWait(id)) {
+      wait = {w->refused, w->room.others, w->room.card,
+              std::chrono::duration_cast<std::chrono::seconds>(std::chrono::nanoseconds(loop::Config{}.othersForNs))};
+    }
+  const auto who = [&] { return holders(gpu::exportFacts(*by_.g.device).deviceUuid); };
+  if (const auto what = crowded_.look(wait, who, std::chrono::steady_clock::now())) by_.note(*what);
+  if (wait) return;  // the other's words say less of the same
   const gpu::Budget& frames = by_.g.device->frameBudget();
   if (const auto what = squeeze_.look(frames.limit(), frames.bound(), frames.used(), std::chrono::steady_clock::now())) by_.note(*what);
 }
@@ -405,6 +442,9 @@ void Running::refuse_failure(loop::JobId id) const {
   if (!id) id = jobs_.back();
   const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
+  // Another renderer would find no more room.
+  if (const std::string words = crowded_.gave_up(); failure == loop::Failure::OthersHold && !words.empty())
+    throw JobError("gave up waiting for memory: " + words + ". Ask again once they have ended.");
   if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id))
     throw LoopRefusal(engine.failureText(id));
   throw JobError(engine.failureText(id));
@@ -421,20 +461,20 @@ T& timed(Laps* laps, const char* part, T& made) {
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
-      how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)), samples(light_samples(settings)),
+      how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)), light(all_light(settings)),
       quick(quick_light(settings)),
-      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, samples != 0, quick))),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, bool(light), quick))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  // Layers in the world are Vulkan's, by N5's 2D function; elsewhere a frame that shows one is refused by name.
-  const bool worlds = g.device->deviceClass() == gpu::DeviceClass::VulkanCore && preset->group("engine.overlay2d") == render::coverage2d::kGroup;
+  // Layers in the world are drawn by N5's 2D function; under today's a frame that shows one is refused by name.
+  const bool worlds = preset->group("engine.overlay2d") == render::coverage2d::kGroup;
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
-  if (samples) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
+  if (light) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
   lap("preset");
 }
 
@@ -458,6 +498,14 @@ void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
     else line->implementations = {view3d::edge_group(edges == ir::Edges::every ? 2 : view3d::kEdgeContrasts[0])};
   }
 }
+/// How often the shaders on solids are asked at a pixel (render::materials::Often). `--edges every` asks for all of it in a film too.
+void set_asking(schema::PresetT& p, const W::RenderSettings* s, bool video) {
+  namespace materials = palladion::render::materials;
+  const bool every = !video || (s && s->edges() && s->edges()->str() == "every");
+  const std::string group = materials::group_of(every ? materials::Often::Every : finished(s) ? materials::Often::Film : materials::Often::Quick);
+  for (auto& line : p.class_preferences)
+    if (materials::asks(line->node)) line->implementations = {group};
+}
 }  // namespace
 
 std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry, bool flat) const {
@@ -477,6 +525,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
       set_edges(p, settings);
+      set_asking(p, settings, what_ == For::Video);
       if (!kernels_) return;
       p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
       for (const auto& line : p.class_preferences)
@@ -538,7 +587,7 @@ SavedShaders& saved_shaders() {
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
-  const World world = !brought.world || blur.kept == source::Kept::None || samples ? World::None : brought.planes ? World::Planes : World::Upright;
+  const World world = !brought.world || blur.kept == source::Kept::None || light ? World::None : brought.planes ? World::Planes : World::Upright;
   const bool own = world != World::None;
   out.pipelines = pipelines(world);
   lap("pipelines");
@@ -554,7 +603,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("formulas");
@@ -578,7 +627,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the package's own %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("shaders");
@@ -595,7 +644,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.preset = preset_on(*out.registry);
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+    if (out.pipelines->created()) when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
       std::fprintf(stderr, "palladiond: the tables' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("tables");
@@ -664,9 +713,15 @@ LoopRequest::~LoopRequest() {
 std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 std::uint32_t LoopRequest::window() const {
   const auto& of = *preset->table.settings;
-  if (samples) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
-  constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
-  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+  if (light) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
+  return widest_window();
+}
+std::uint32_t LoopRequest::begun() const {
+  // A bound of memory, not of speed. The loop's own count (Event::enough) would begin more of these, and they fill the
+  // frame pool: from there on the driver makes and frees chunks for each. It goes once the frames of a queue use one
+  // scratch in turn (N4's plan, "Open rows").
+  constexpr std::uint32_t kBlurred = 4;
+  return how.two_views && (!how.only_3d || draws_3d_) ? kBlurred : 0;
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
@@ -678,21 +733,56 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   out.renderEpoch = by.epoch;
   out.spec.cls = cls;
   out.spec.window = std::min(window(), positions);
+  out.spec.begun = begun();
   out.spec.streams.push_back({positions, 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
   return out;
 }
 
-std::shared_ptr<source::SumsSource> LoopRequest::in_parts(const Making& by, std::function<std::shared_ptr<loop::JobSource>(std::uint32_t)> of,
-                                                         std::vector<bool> has, loop::Engine& engine) const {
+std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::function<std::shared_ptr<loop::JobSource>(std::uint32_t)> of,
+                                                         std::vector<bool> has, loop::Engine& engine, std::function<void(std::uint32_t, std::uint32_t)> whole) const {
   const std::uint32_t width = preset->table.settings->output_width, height = preset->table.settings->output_height;
-  std::vector<std::uint32_t> ends = render::traced::parts_of(width, height, samples);
-  if (std::uint64_t(has.size()) * ends.size() > UINT32_MAX / 2) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: " + std::to_string(has.size()) + " pictures of " + std::to_string(samples) + " samples are more work than one job counts");
   if (!render::traced::at_once(width, height, g.device->derivedBudget().limit()))
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: this device has no room to keep the light of a picture of " + std::to_string(width) + "x" + std::to_string(height));
   const auto standing = [&engine, preset = by.preset, registry = by.registry, epoch = by.epoch](const loop::Described& d) { return engine.standing(d, *preset, *registry, epoch); };
-  return std::make_shared<source::SumsSource>(source::SumsSource::With{.of = std::move(of), .ends = std::move(ends), .has = std::move(has), .standing = standing});
+  return std::make_shared<source::SumsSource>(source::SumsSource::With{
+      .of = std::move(of), .has = std::move(has), .enough = light, .most = render::traced::most_sums(width, height, kMostLightSamples, by.registry->kind(render::traced::kLightSumMaterials) != nullptr),
+      .most_samples = float(kMostLightSamples), .standing = standing, .whole = std::move(whole)});
+}
+
+ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
+  if (!light) return name;
+  const std::string text = name.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(light.codes)) + " or by samples " + std::to_string(light.samples);
+  return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+}
+
+void LightGrain::add(const source::SumsSource& of, std::uint32_t frames) {
+  for (std::uint32_t k = 0; k < frames; ++k) {
+    const auto light = of.state(k);
+    if (!light) continue;
+    worst = std::max(worst, light->worst), samples = std::max(samples, light->samples);
+    const auto met = of.met(k);
+    if (met == source::SumsSource::Met::Yes) continue;
+    Left& l = met == source::SumsSource::Met::Ended ? ended_ : found_late_;
+    l.samples = l.frames++ ? std::min(l.samples, light->samples) : light->samples, l.worst = std::max(l.worst, light->worst);
+  }
+}
+void LightGrain::tell(ir::Diagnostics& d, const render::traced::Enough& asked, const std::string& what) const {
+  const auto tenth = [](float x) {
+    char t[32];
+    std::snprintf(t, sizeof t, "%.1f", x);
+    return std::string(t);
+  };
+  const auto left = [&](const Left& l, const std::string& why) {
+    if (!l.frames) return;
+    const std::string codes = tenth(asked.codes) + " codes", samples = std::to_string(asked.samples) + " samples a pixel";
+    d.add(ir::code("LIGHT_GRAIN_LEFT"), std::to_string(l.frames) + " " + what + (l.frames == 1 ? " was" : "s were") + " given out with places that are off by up to " + tenth(l.worst) + " codes, after " +
+                                            std::to_string(std::lround(l.samples)) + " samples a pixel" + (l.frames == 1 ? "" : " at the least") + ", where " +
+                                            (asked.codes > 0 && asked.samples ? codes + " or " + samples : asked.codes > 0 ? codes : samples) + " were asked for: " + why);
+  };
+  left(ended_, "a " + what + " of this size gets no more");
+  left(found_late_, "the last of them met light that none before had; asked for with less grain, it goes on from there");
 }
 
 void LoopRequest::refuse_on_errors() const {
@@ -737,6 +827,16 @@ std::atomic<bool> next_video{true};  // whether it is expected to be the loop's
 }
 void loop_makes_videos(bool so) { next_video = so; }
 
-Beside loop_beside() { return loop_state().presence.videos() ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
+namespace {
+std::atomic<std::uint32_t> computing{0};
+}  // namespace
+Computing::Computing()
+    : device(*loop_gpu().device),
+      name(std::string(gpu::backendName(device.facts().backend)) + " " + device.facts().adapter + " " + device.facts().driver) {
+  ++computing;
+}
+Computing::~Computing() { --computing; }
+
+Beside loop_beside() { return loop_state().presence.videos() || computing ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
 
 }  // namespace palladion::daemon::jobs::detail

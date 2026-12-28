@@ -37,6 +37,7 @@ from palladion.video_files import VideoFile
 
 PROVIDER = "openrouter"
 VIDEO_MODEL = "alibaba/wan-3.0"
+IMAGE_MODEL = "openai/gpt-image-2.6-flare"
 ASSET_ID = ("an asset id is one or more '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters, "
             "none ending in .json (C6's grammar)")
 
@@ -90,6 +91,8 @@ def _source(scene, ref, role: str, drop: str, asset_id=None) -> dict:
         return {"kind": "render", "frame": ref.descriptor}
     if isinstance(ref, _Generated):
         if ref.scene is not scene:
+            if hasattr(ref.scene, "_source_for"):  # the project's own
+                return ref.scene._source_for(scene, ref, role)
             raise ValueError(f"{role} {ref.asset_id!r} is an asset of another scene, and a conditioning asset is "
                              f"declared in the same scene: {drop}")
         if role in ("first", "last") and isinstance(ref, GeneratedVideo):
@@ -286,17 +289,22 @@ def _validator_drop(request: dict, where: str, message: str) -> str | None:
 
 def _status(request: dict, entry, lock_dir, store):
     """C6's binding status, its conditioning inputs checked as C6's driver checks them
-    (`Conditioner.input_fresh`) for the blob and asset sources this verb takes: a changed
-    reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
+    (`Conditioner.input_fresh`) for the blob and asset sources this verb takes, the project's
+    own in the project's lock: a changed reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
     a blob not in the store), or a changed image whose pixels cannot be compared here, leaves
     the status unchecked, as the driver leaves an input it cannot read."""
     from palladion_materializer.codes import MaterializerError
     from palladion_materializer.conditioning import Conditioner, ConditioningUnavailable
     from palladion_materializer.formats import LockDirectory, binding_status
+    from palladion_materializer.formats.lockfile import lock_dir_for
+    from palladion_materializer.formats.made import sources
+    from palladion_materializer.formats.project import assets_script, project_of_directory
 
-    if entry is None or not request.get("conditioning"):
+    inputs = sources(request)
+    if entry is None or not inputs:
         return binding_status(request, entry, store)
-    inner = Conditioner(store).input_fresh(request, LockDirectory(lock_dir), remember=False)
+    conditioner = Conditioner(store)
+    inner = conditioner.input_fresh(request, LockDirectory(lock_dir), remember=False)
 
     def fresh(i, pin) -> bool:
         try:
@@ -304,6 +312,8 @@ def _status(request: dict, entry, lock_dir, store):
         except ImportError:  # a changed reference image, whose pixels need the materializer's image
             raise ConditioningUnavailable("no image comparison here") from None  # libraries: unchecked
     try:
+        if any("scope" in i["source"] for i in inputs) and (own := assets_script(project_of_directory(Path(lock_dir).parent).root)):
+            conditioner.project_lock = LockDirectory(lock_dir_for(own))
         return binding_status(request, entry, store, input_fresh=fresh)
     except (ConditioningUnavailable, MaterializerError):
         return binding_status(request, entry, store)
@@ -348,7 +358,7 @@ def _extend(spec: dict, extra: dict) -> None:
 _PRIMARIES = {"bt709": 1, "bt470bg": 5, "smpte170m": 6, "smpte240m": 7, "bt2020": 9, "smpte432": 12}
 _TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15,
              "smpte2084": 16, "arib-std-b67": 18}
-_MATRIX = {"bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
+_MATRIX = {"rgb": 0, "bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
 _CHROMA = {"left": 0, "center": 1, "topleft": 2}
 
 
@@ -464,13 +474,14 @@ class _Generated:
 
 
 class GeneratedImage(_Generated):
-    """A generated image declared by `Scene.image`: a handle, not a drawn node.
+    """A generated image declared by `Scene.image`: a handle, not a drawn node. `P.ImageMobject(image, height=5)` draws it, and
+    `P.ImagePaint(image)` paints with it.
 
     Carries `.request`, `.status` (C6's binding status), `.bound`, `.size` (the final
     rendition's declared output size, whatever the tier and whether or not bound),
     `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's placeholder) when not."""
 
-    def __init__(self, scene, /, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None,
+    def __init__(self, scene, /, asset_id: str, prompt: str, *, model=IMAGE_MODEL, aspect=None, background=None, seed=None,
                  references=(), tier="draft", quality=None, attempt_cap=None, **extra):
         scene._unique(asset_id)  # before anything else the call could refuse
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "aspect": _aspect(scene, aspect)}
@@ -484,6 +495,10 @@ class GeneratedImage(_Generated):
                                    renditions={"final": {"quality": quality}} if quality is not None else None,
                                    attempt_cap=attempt_cap)
         self._bind(file, line)
+
+    def as_picture(self):
+        """Its pixels for whoever draws it (`ImageMobject`, `ImagePaint`): the bound file's, or its plate's until one is bound."""
+        return pixels(Path(self.scene._lock_sources()[1].get(self.blob or self.plate.blob)), repr(self))
 
     def __repr__(self) -> str:
         return f"GeneratedImage({self.asset_id!r}, {self.status.status})"
@@ -535,7 +550,11 @@ class GeneratedVideo(_Generated, Animation):
         return pixels(Path(self.scene._lock_sources()[1].get(self.plate.blob)), repr(self))
 
     def _file_media(self) -> ClipMedia:
+        from palladion_materializer.ingest import has_alpha
+
         try:
+            if has_alpha(self.entry["media"].get("pix_fmt") or ""):
+                raise ValueError("the file has an alpha, which a generated clip is drawn without; the file itself, as a P.VideoMobject, has it")
             return clip_media(self.entry["media"])
         except ValueError as why:
             raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({self.entry['blob']}): {why}", *self.declared_at) from None

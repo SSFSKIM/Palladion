@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/scene.h"
@@ -21,7 +22,37 @@ namespace palladion::scene {
 /// already what the scene does with a shader. SHADER_FIELD, and nothing, where one of those frames gives a shader what is no
 /// finite number.
 inline constexpr std::size_t kMostMoments = 48;  // of one shader; more where more than 16 nodes share its code
-std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
+struct MetCall {
+  std::shared_ptr<const ShaderCall> call;
+  /// Of a Matter's: what is asked with it, and in which of the frames that were looked at, ascending.
+  struct Body {
+    std::uint32_t node;  // a Surface: its skin, or with `inside` what it bounds, itself or as the first of several
+    bool inside;
+  };
+  struct From {
+    std::shared_ptr<const std::vector<Body>> bodies;
+    std::vector<std::int64_t> frames;
+  };
+  std::vector<From> from;
+};
+std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
+
+/// The calls that surfaces' materials make, for who evaluates the scene by itself and asks no more of it.
+class MaterialCalls {
+ public:
+  /// By ShaderValue node, numbers in place of the scene's.
+  using Own = std::pair<std::uint32_t, std::array<double, 4>>;
+  /// Null with the diagnostics where the build has not compiled a shader of the scene. It keeps `scene` in view, which outlives it.
+  static std::unique_ptr<MaterialCalls> of(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
+  ~MaterialCalls();
+  /// Of Surface node `surface`, whose shader has these numbers (EvaluatedNode's paints).
+  std::shared_ptr<const ShaderCall> at(std::uint32_t surface, std::span<const std::array<double, 4>> numbers, std::span<const Own> own = {}) const;
+
+ private:
+  struct Held;
+  explicit MaterialCalls(std::unique_ptr<Held> held);
+  std::unique_ptr<Held> held_;
+};
 
 /// How far a filter may read in a frame of `height` pixels, in pixels: its reach there, a part of one counted whole.
 std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double frame_height);
@@ -34,6 +65,6 @@ std::vector<float> numbers(const FieldSample& sample, const std::function<std::s
 
 /// The words a kernel is given for a call's `values`: those of a [Color] field made linear light, as the frame's colours
 /// are; the rest as they are.
-std::vector<std::uint32_t> params_words(const schema::BakedShader& shader, const ShaderCall& call);
+std::vector<std::uint32_t> params_words(const schema::BakedShader& shader, const ShaderCall& call, std::size_t moment = 0);
 
 }  // namespace palladion::scene

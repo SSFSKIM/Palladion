@@ -31,7 +31,7 @@ namespace palladion::render::view3d {
 
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
-inline constexpr char kBodiesForm[] = "bodies.v4", kCloudShapesForm[] = "clouds.shape.v10", kCloudsGrownForm[] = "clouds.grown.v6", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodiesForm[] = "bodies.v5", kCloudShapesForm[] = "clouds.shape.v10", kCloudsGrownForm[] = "clouds.grown.v6", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v3", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
@@ -71,8 +71,15 @@ struct CloudLights {
 };
 CloudLights cloud_lights(const scene::Scene3&, const CloudAtlas&, std::uint32_t step);
 
+/// The nodes that make the clouds' shapes and the noise: whoever reads the first reads the second.
+std::array<graph::Input, 2> add_cloud_shapes(graph::GraphBuilder&, const scene::Scene3&, const CloudAtlas&);
 /// Adds what makes the frame's bodies as a step sees them, for the port.
 std::vector<graph::NodeRef> add_bodies(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t step);
+/// What every kind that makes one has as its last pass, and what that records: from where to where in each tile the body lies, for the steps that read
+/// another's walk (body.slang). `area` is the walk's, `pipeline` the one of lie_pipeline.
+graph::PassTemplate lie_pass();
+gpu::ComputePipelineDesc lie_pipeline();
+void record_lie(graph::RecordContext&, const BodyArea& area, gpu::Pipeline* pipeline);
 /// Their form, where the registry has it not yet; whoever reads it asks for it first.
 void ensure_bodies_form(graph::Registry&);
 /// The kinds, their forms and what makes them; after register_today_kinds.

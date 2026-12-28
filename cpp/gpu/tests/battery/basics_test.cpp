@@ -1,9 +1,13 @@
 // The core battery's single-purpose cases (the plan's M2): facts and the manifest; memory of every kind against CPU
 // values; resident memory, the table and every pointer form; location(); copies and fills; draws and dispatches,
 // direct and indirect; a target written in parts and its counter-example; the bump allocator.
+#include "../../src/core.h"  // detail::continueRenderPass
 #include "battery.h"
+#include "palladion/gpu/fills.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -96,6 +100,35 @@ TEST(Memory, StreamScratchReadback) {
     for (uint32_t i = 0; i < kN; ++i) {
         ASSERT_EQ(r[i], (i * 7 + 1) * 3 + 11) << "word " << i;
         ASSERT_EQ(r2[i], mix(i, 0, 5, i)) << "word " << i;
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A module's constants: as the module has them, and as a pipeline fixes them, of every type.
+TEST(Pipelines, AModulesConstantsAreWhatThePipelineSays) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const Constants given[] = {{}, {{"kDoubles", 1}}, {{"kAdds", 7}, {"kScales", std::bit_cast<uint32_t>(3.f)}, {"kTakes", uint32_t(-4)}}};
+    const uint32_t times[] = {1, 2, 1}, adds[] = {5 + 1 + 1, 5 + 1 + 1, 7 + 3 + 4};
+    for (int k = 0; k < 3; ++k) {
+        auto pipe = d->computePipeline({.module = shaders::basics(), .entry = "csConstants", .label = "constants", .constants = given[k]});
+        ASSERT_TRUE(pipe);
+        Builder b;
+        const uint32_t out = b.readback(kN * 4);
+        b.compute({{out, W, kStageCompute}});
+        const PassGraph g = b.build();
+        const auto got = runGraph(*d, g, [&](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush w;
+            w.n = kN, w.dst = e->address(0);
+            e->dispatch(pipe.get(), &w, sizeof w, kN / 64);
+            e->end();
+            return true;
+        }, {out}, {}, [](Frame&) {});
+        ASSERT_EQ(got.size(), 1u);
+        const auto r = words(got[0]);
+        ASSERT_EQ(r.size(), kN);
+        for (uint32_t i = 0; i < kN; ++i) ASSERT_EQ(r[i], times[k] * i + adds[k]) << "form " << k << ", word " << i;
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -244,6 +277,75 @@ TEST(Samplers, LevelsWrapsAndLight) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A pointer into scratch and one into resident memory, moved by an index of 32 bits that is wrong, either way: what is read
+// there is 0, what is written there is gone, and the device and what stands beside go on. A device that doesn't say so is not
+// asked: an NVIDIA GPU without it stands still for seconds, for every process on it, and the device is lost.
+TEST(Memory, AStrayPointerFindsNothing) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const uint64_t reach = d->facts().strayReach;
+    if (!reach) GTEST_SKIP() << "strayReach is 0";
+    ASSERT_GE(reach, uint64_t(1) << 35) << "an index of 32 bits of elements of 16 bytes";
+    Kernels k(*d);
+    auto scaleAdd = k.compute(shaders::basics(), "csScaleAdd"), write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(scaleAdd && write);
+    constexpr uint32_t n = 1024;
+    auto kept = d->allocate(d->residentBudget(), n * 4, "beside");
+    ASSERT_EQ(kept->state(), RangeState::Allocated);
+    {
+        auto st = d->stage(kept);
+        for (uint32_t i = 0; i < n; ++i) reinterpret_cast<uint32_t*>(st->bytes().data())[i] = i * 5 + 1;
+        ASSERT_TRUE(st->commit());
+    }
+    const std::array<uint64_t, 4> strays{uint64_t(1) << 33, uint64_t(0) - (uint64_t(1) << 33), reach - n * 4, uint64_t(0) - reach};
+    Builder b;
+    const uint32_t A = b.scratch(n * 4), out = b.readback(n * 4 * 4 * 2), beside = b.readback(n * 4 * 2);
+    b.compute({{A, W, kStageCompute}});
+    const uint32_t away = b.compute({{A, RW, kStageCompute}});
+    const uint32_t back = b.compute({{A, R, kStageCompute}, {out, W, kStageCompute}, {beside, W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::shared_ptr<Frame> f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    auto captured = Captured::on(r, {out, beside});
+    const Pin pin = r->pin(kept);
+    ASSERT_TRUE(pin.ok());
+    List* l = r->list(0);
+    const auto run = [&](PassEncoder* e, Pipeline* p, uint64_t dst, uint64_t src, uint32_t scale, uint32_t salt) {
+        WritePush w;
+        w.dst = dst, w.src = src, w.n = n, w.scale = scale, w.salt = salt;
+        e->dispatch(p, &w, sizeof w, n / 64);
+    };
+    PassEncoder* e = l->compute(0);
+    ASSERT_TRUE(e);
+    run(e, write.get(), e->address(0), 0, 0, 9);
+    e->end();
+    e = l->compute(away);
+    ASSERT_TRUE(e);
+    for (uint64_t stray : strays)
+        for (uint64_t base : {e->address(0), pin.address}) run(e, write.get(), base + stray, 0, 0, 77);
+    e->end();
+    e = l->compute(back);
+    ASSERT_TRUE(e);
+    for (uint32_t i = 0; i < 4; ++i)
+        for (uint32_t j = 0; j < 2; ++j)
+            run(e, scaleAdd.get(), e->address(1) + uint64_t(2 * i + j) * n * 4, (j ? pin.address : e->address(0)) + strays[i], 3, 100 + 2 * i + j);
+    run(e, scaleAdd.get(), e->address(2), e->address(0), 1, 0), run(e, scaleAdd.get(), e->address(2) + n * 4, pin.address, 1, 0);
+    e->end();
+    ASSERT_TRUE(l->end());
+    const SegmentRef ref{r, 0};
+    d->wait(d->submit({&ref, 1}));
+    const auto got = words(captured->get()[0]), stands = words(captured->get()[1]);
+    ASSERT_EQ(got.size(), 8 * n);
+    ASSERT_EQ(stands.size(), 2 * n);
+    for (uint32_t i = 0; i < 8 * n; ++i) ASSERT_EQ(got[i], 100 + i / n) << "read " << i / n << ", word " << i % n;
+    for (uint32_t i = 0; i < n; ++i) {
+        ASSERT_EQ(stands[i], mix(i, 0, 9, i)) << "scratch, word " << i;
+        ASSERT_EQ(stands[n + i], i * 5 + 1) << "resident memory, word " << i;
+    }
+    f->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // location() of resident byte ranges, mapped and staged: address == bufferAddress(buffer) + offset, and the mapped
 // write and the staged copy both reach a kernel.
 TEST(Location, ResidentRangesMappedAndStaged) {
@@ -349,11 +451,14 @@ TEST(Copies, BuffersTexturesAndFills) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder; on Vulkan their
-// chunk is then several memories), hold what was copied into each: the same bytes as where there is no border.
+// A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder), hold what was
+// copied into each: the same bytes as where there is no border. On Vulkan their chunk is then several memories, each as
+// large as the border, and it refuses a texture that would end past its memory: so one that lay across the border, in a
+// frame's own memory or the queue's, ends the case. No two of the three large ones fit in one memory, so the border costs
+// room in whatever order they are placed, and the case is of textures that had to be moved.
 TEST(Copies, TexturesClearOfABorder) {
     constexpr uint32_t w = 512;
-    const std::vector<uint32_t> rows{300, 300, 100, 512, 200, 60, 400, 290, 512, 7, 333};  // 2 KiB each
+    const std::vector<uint32_t> rows{700, 60, 650, 100, 600, 7};  // 2 KiB each
     Builder b;
     std::vector<uint32_t> stream, tex, back;
     for (uint32_t h : rows) {
@@ -365,9 +470,10 @@ TEST(Copies, TexturesClearOfABorder) {
     const PassGraph g = b.build();
     std::vector<Captures> got;
     uint64_t need[2] = {};
-    for (uint64_t border : {uint64_t(0), uint64_t(2) << 20}) {
+    const auto draw = [&](uint64_t border, bool queue) {
+        SCOPED_TRACE((queue ? "the queue's memory, border " : "the frame's memory, border ") + std::to_string(border));
         DeviceOptions o = testkit::options();
-        o.textureBorder = border;
+        o.textureBorder = border, o.queueMemory = queue;
         PLD_GPU_OPEN(d, o);
         ASSERT_EQ(d->facts().limits.textureBorder, border);
         const Reservation r = d->need(g);
@@ -389,9 +495,11 @@ TEST(Copies, TexturesClearOfABorder) {
             for (uint32_t k = 0; k < r.size(); ++k)
                 ASSERT_EQ(r[k], mix(k, uint32_t(i), 3, k)) << "border " << border << ", texture " << i << ", word " << k;
         }
-    }
+    };
+    for (bool queue : {true, false})
+        for (uint64_t border : {uint64_t(0), uint64_t(2) << 20}) draw(border, queue);
     EXPECT_GT(need[1], need[0]) << "no texture met the border: the case shows nothing";
-    EXPECT_EQ(testkit::difference(got[0], got[1]), "");
+    for (const Captures& c : got) EXPECT_EQ(testkit::difference(got[0], c), "");
 }
 
 // Draws and dispatches, direct and indirect, with indirect arguments the CPU wrote (a Stream slot) and the GPU wrote
@@ -520,6 +628,188 @@ TEST(Targets, AWriteThatDiscardsIsCaughtByThePoison) {
     ASSERT_TRUE(testkit::poisonRuns([](Device& dev) { return halves(dev, false); }, equal));
     EXPECT_FALSE(equal) << "a second pass declared Write and discarding kept the first half under both patterns: the "
                            "poison mode did not catch the header's counter-example";
+}
+
+// Two targets and some byte slots, each written whole, or the one that `faulty` names in part: of a target the second pass throws the
+// first half away, and of words the kernel leaves the last eighth, or the last word of a slot that ends in its middle. What the
+// kernel that reads them does with the words, and which are a product's:
+struct Partly {
+    std::string name;
+    bool product = false, odd = false, held = false;  // `odd`: it ends in the middle of its last word; `held`: read as a share, 0 to 1
+};
+const std::vector<Partly>& partlyWords() {
+    static const std::vector<Partly> all{{"a.words"}, {"b.words"}, {"c.product", true}, {"d.odd", false, true}, {"e.oddProduct", true, true}, {"f.held", false, false, true}};
+    return all;
+}
+std::string partly(Device& d, const std::string& faulty) {
+    Kernels k(d);
+    auto draw = k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint);
+    auto write = k.compute(shaders::basics(), "csWrite"), show = k.compute(shaders::basics(), "csShow");
+    constexpr uint32_t w = 32, h = 16, n = w * h;
+    Builder b;
+    RunOptions o;
+    std::vector<uint32_t> backs;
+    std::vector<RecordFn> passes;
+    std::vector<std::pair<uint32_t, std::shared_ptr<Product>>> products;
+    const auto named = [&](uint32_t s, const std::string& name) { o.labels.slots.resize(s + 1), o.labels.slots[s] = name; };
+    for (const std::string name : {"a.target", "b.target"}) {
+        const bool whole = name != faulty;
+        const uint32_t T = b.texture(kTexColorTarget | kTexCopySrc, Format::R32Uint, w, h);
+        named(T, name);
+        b.render({{T, W, kStageColorTarget}}), b.render({{T, whole ? RW : W, kStageColorTarget}});
+        for (const uint32_t half : {0u, 1u})
+            passes.push_back([&draw, whole, half](List& l, uint32_t p, Frame&) {
+                Attachment a;
+                a.load = half && whole, a.discard = half && !whole;
+                PassEncoder* e = l.render(p, {&a, 1}, RenderArea{half * w / 2, 0, w / 2, h});
+                if (!e) return false;
+                const DrawPush push{0, p + 1, 0};
+                e->draw(draw.get(), &push, sizeof push, 3);
+                e->end();
+                return true;
+            });
+        backs.push_back(b.readback(n * 4)), b.copy(T, backs.back());
+        passes.push_back([](List& l, uint32_t p, Frame&) { return l.copy(p, 0, 0, 0); });
+    }
+    for (const Partly& s : partlyWords()) {
+        const bool whole = s.name != faulty;
+        const uint32_t bytes = n * 4 - (s.odd ? 2 : 0), S = s.product ? b.product(true, bytes) : b.scratch(bytes);
+        named(S, s.name);
+        if (s.product) products.push_back({S, d.product(d.derivedBudget(), {{SlotKind::Bytes, bytes, {}, "words"}}, s.name)});
+        b.compute({{S, W, kStageCompute}});
+        passes.push_back([&write, whole, odd = s.odd](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush push;
+            push.dst = e->address(0), push.n = whole ? n : odd ? n - 1 : n / 8 * 7, push.salt = p;
+            e->dispatch(write.get(), &push, sizeof push, n / 64);
+            e->end();
+            return true;
+        });
+        backs.push_back(b.readback(n * 4)), b.compute({{S, R, kStageCompute}, {backs.back(), W, kStageCompute}});
+        passes.push_back([&show, s](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush push;
+            push.src = e->address(0), push.dst = e->address(1), push.n = n, push.scale = s.odd ? 0xffffu : ~0u, push.salt = s.held;
+            e->dispatch(show.get(), &push, sizeof push, n / 64);
+            e->end();
+            return true;
+        });
+    }
+    const PassGraph g = b.build();
+    o.bindings.slots.resize(g.slots.size());
+    for (const auto& [slot, product] : products) o.bindings.slots[slot].product = product;
+    const Captures all = runGraph(d, g, [&](List& l, uint32_t p, Frame& f) { return passes[p](l, p, f); }, backs, o);
+    if (all.empty()) throw std::runtime_error("nothing was drawn");
+    std::string out;
+    for (const auto& c : all) out.append(c.begin(), c.end());
+    return out;
+}
+
+TEST(Fills, NameTheSlotThatShowsWhatNobodyWrote) {
+    const Fills fills;
+    PLD_GPU_OPEN(d, fills.on(testkit::options()));
+    if (d->facts().backend != Backend::Vulkan) GTEST_SKIP() << "filled on Vulkan alone";
+    PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+    EXPECT_FALSE(d->options().shareMemory);
+    const FillsJudged whole = fills.judge([&] { return partly(*d, ""); });
+    EXPECT_TRUE(whole.equal) << whole.text();
+    EXPECT_EQ(whole.text(), "");
+    std::vector<std::string> names{"a.target", "b.target"};
+    for (const Partly& s : partlyWords()) names.push_back(s.name);
+    EXPECT_EQ(whole.slots, names.size());
+    for (const std::string& name : names) {
+        const FillsJudged j = fills.judge([&] { return partly(*d, name); });
+        EXPECT_FALSE(j.equal) << name;
+        EXPECT_EQ(j.slot, name) << j.text();
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// What differs by itself is blamed on no slot: each draw another, or every second.
+TEST(Fills, BlameNoSlotForWhatChangesByItself) {
+    const Fills fills;
+    PLD_GPU_OPEN(d, fills.on(testkit::options()));
+    if (d->facts().backend != Backend::Vulkan) GTEST_SKIP() << "filled on Vulkan alone";
+    PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+    for (const int turns : {1000, 2, 3}) {
+        int n = 0;
+        const FillsJudged j = fills.judge([&] { return partly(*d, "") + std::to_string(n++ % turns); });
+        EXPECT_FALSE(j.equal) << turns;
+        EXPECT_FALSE(j.steady) << turns;
+        EXPECT_EQ(j.slot, "") << turns;
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The environment, which every device reads, turns no sharing on where the slots are judged.
+TEST(Fills, ShareNoMemoryWhateverTheEnvironmentSays) {
+    const char* const was = std::getenv("PALLADION_GPU_SHARE_MEMORY");
+    const std::string before = was ? was : "";
+    ::setenv("PALLADION_GPU_SHARE_MEMORY", "1", 1);
+    std::string why;
+    auto judged = testkit::open(Fills().on(testkit::options()), &why), plain = testkit::open(testkit::options(), &why);
+    const testkit::Drained a(judged), b(plain);
+    if (was) ::setenv("PALLADION_GPU_SHARE_MEMORY", before.c_str(), 1);
+    else ::unsetenv("PALLADION_GPU_SHARE_MEMORY");
+    if (!judged || !plain) {
+        if (testkit::required()) FAIL() << "no device: " << why;
+        GTEST_SKIP() << "no device: " << why;
+    }
+    PLD_GPU_COMPARES_KERNEL_BYTES(*plain);  // a trace device reads no environment
+    EXPECT_FALSE(judged->options().shareMemory);
+    EXPECT_TRUE(plain->options().shareMemory || testkit::guards(*plain));
+}
+
+// A render pass that the next list continues: what its first half uses first is filled before it begins, and what its second uses
+// last after it has ended.
+TEST(Fills, ReachARenderPassThatTheNextListContinues) {
+    const Fills fills;
+    PLD_GPU_OPEN(d, fills.on(testkit::options()));
+    if (d->facts().backend != Backend::Vulkan) GTEST_SKIP() << "filled on Vulkan alone";
+    PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+    Kernels k(*d);
+    auto draw = k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint);
+    auto show = k.compute(shaders::basics(), "csShow");
+    constexpr uint32_t w = 32, h = 16, n = w * h;
+    Builder b;
+    const uint32_t T = b.texture(kTexColorTarget | kTexCopySrc, Format::R32Uint, w, h), S = b.scratch(n * 4), RT = b.readback(n * 4), RS = b.readback(n * 4);
+    b.render({{T, W, kStageColorTarget}, {S, W, kStageFragment}});  // which writes nothing there
+    b.render({{T, RW, kStageColorTarget}});
+    b.copy(T, RT), b.compute({{S, R, kStageCompute}, {RS, W, kStageCompute}});
+    const PassGraph g = b.lists({1}).build();
+    RunOptions o;
+    o.labels.slots = {"target", "words"};
+    o.prepare = [](Recording& r) { return detail::continueRenderPass(r, 1); };
+    const FillsJudged j = fills.judge([&] {
+        const Captures all = runGraph(*d, g, [&](List& l, uint32_t p, Frame&) {
+            if (p == 2) return l.copy(p, 0, 0, 0);
+            if (p == 3) {
+                PassEncoder* e = l.compute(p);
+                if (!e) return false;
+                WritePush push;
+                push.src = e->address(0), push.dst = e->address(1), push.n = n, push.scale = ~0u;
+                e->dispatch(show.get(), &push, sizeof push, n / 64);
+                e->end();
+                return true;
+            }
+            const Attachment a;
+            PassEncoder* e = l.render(p, {&a, 1});
+            if (!e) return false;
+            const DrawPush push{0, p + 1, 0};
+            e->draw(draw.get(), &push, sizeof push, 3);
+            e->end();
+            return true;
+        }, {RT, RS}, o);
+        if (all.size() != 2) throw std::runtime_error("nothing was drawn");
+        std::string out;
+        for (const auto& c : all) out.append(c.begin(), c.end());
+        return out;
+    });
+    EXPECT_EQ(j.slots, 2u);
+    EXPECT_EQ(j.slot, "words") << j.text();
+    EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 // The bump allocator (palladion/gpu/bump.slang; gpu.h, the bump helper; the plan's residues 31 and 35). A round runs

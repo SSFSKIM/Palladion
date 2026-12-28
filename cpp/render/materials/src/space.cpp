@@ -13,6 +13,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/bodies.h"
@@ -144,7 +145,8 @@ void cpu(const CpuContext& c) {
   std::memset(to + sizeof h, 0xff, listed(a.list.size()));
   std::memcpy(to + sizeof h, a.list.data(), a.list.size() * sizeof(U));
   to += aligned(sizeof h + listed(a.list.size()));
-  std::memcpy(to, call.words.data(), call.words.size() * sizeof(U)), to += call.words.size() * sizeof(U);
+  const auto& words = call.words_at(step);
+  std::memcpy(to, words.data(), words.size() * sizeof(U)), to += words.size() * sizeof(U);
   const auto put = [&](Bytes handle) { std::memcpy(to, &handle, sizeof handle), to += sizeof handle; };
   std::size_t texture = 0, sampler = 0;
   if (const auto* fields = shaders_of(c.frame).package().shaders()[call.shader].row->fields())
@@ -163,6 +165,7 @@ struct Impl {
 };
 
 void record(RecordContext& c, const Impl& im) {
+  if (c.template_index) return view3d::record_lie(c, area_of(c), c.pipelines.back());
   if (c.chunk.end <= c.chunk.begin) return;
   const auto& shaders = shaders_of(c.frame);
   const auto& call = call_of(c.frame, *c.nodes.front());
@@ -203,7 +206,7 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
   Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1)};
   Implementation i;
   i.kind = view3d::kSpace, i.id = "space.rays", i.classes = {cls};
-  std::vector<std::string> texels;
+  std::vector<std::string> texels{pictures::kMapForm};
   for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
   i.forms = {view3d::kBodiesForm, "", {texels}};
   for (std::size_t k = 0; k < package->shaders().size(); ++k) {
@@ -213,6 +216,8 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
     i.exec.modules.push_back(s.module);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{s.module, s.module->entries[0].name, "space." + s.name});
   }
+  i.exec.pipelines.push_back(view3d::lie_pipeline());
+  i.exec.modules.push_back(view3d::lie_pipeline().module);
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     f.cpu = true;
@@ -221,14 +226,13 @@ void add_space(Registry& r, std::shared_ptr<const package::Package> package) {
     for (std::size_t k = 0; k < nodes.front().inputs[0].size(); ++k) walk.uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
     walk.cut = CutAxis{"rows", 1, std::nullopt};
     walk.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"operations", package::operation_price(pc.device_class)}, {"reads", package::read_price()}}};
-    f.passes = {std::move(walk)};
+    f.passes = {std::move(walk), view3d::lie_pass()};
     return f;
   };
   i.exec.sizes = sizes, i.exec.cpu = cpu;
   i.exec.record = [shared = std::make_shared<const Impl>(std::move(im))](RecordContext& c) { record(c, *shared); };
   i.exec.outputs = [](const SizeContext& c) {
-    const view3d::BodyArea a = area_of(c);
-    return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * view3d::kBodyTileBytes}};
+    return std::vector<std::vector<Bytes>>{{0, area_of(c).bytes()}};
   };
   std::string error;
   if (!r.add_implementation(std::move(i), &error) || !r.prefer(view3d::kSpace, cls, {"space.rays"}, &error)) throw std::logic_error("add_space: " + error);

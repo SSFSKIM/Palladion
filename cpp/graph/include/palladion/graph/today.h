@@ -73,8 +73,9 @@ struct TodayRoots {
   bool lit = false;
   /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
-  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
+  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself, but no frame that has lines.
   std::array<std::uint32_t, 2> wide{};
+  std::uint32_t margin = 0;  // how much of that lies past each side of the picture, for a frame that has lines
   /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
   /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, and
   /// what arrives is of that step alone or, `whole`, the mean over all of them: where only lamps change, and for `wide`,
@@ -100,6 +101,7 @@ struct TodayRoots {
   struct Placed {
     std::uint32_t how = 0, opaque = ~0u, sheer = ~0u;
     std::vector<Input> casts;
+    bool once = false;  // ask only at places not already seen by another view of this shutter
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
@@ -127,26 +129,34 @@ struct TodayRoots {
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
   bool cards = true;
+  /// Whether some card is left to its paths, and so to the layer of what is transparent in a view: said with the pictures.
+  bool cards_in_views = true;
+  /// Where each sharp view reads its own pictures, in step order. Equal makers are one graph node.
+  struct CardInputs { std::vector<Params> kept, drawn; };
+  std::vector<CardInputs> card_steps{};
   /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and
   /// no frame filter. Its frame key is then its own, and not the frame's.
   bool ids_alone = false;
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
-  /// Not 0: the 3D is drawn with all of its light, by so many samples a pixel over the whole shutter (cpp/render/traced), in one
-  /// view that `traced` adds. The frame is then described with all_light, and none of what stands for that light is asked for.
-  std::uint32_t samples = 0;
-  /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
-  std::uint32_t sums = ~0u;
-  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
-  /// The pictures of the views that the overlay shows (scene::ViewUse), in the order that its paints count them: each a graph
+  /// Not 0: the 3D is drawn with all of its light, as the first so many of its sums have it (cpp/render/traced, source/sums.h), in one
+  /// view over the whole shutter that `traced` adds. The frame is then described with all_light, and none of what stands for that light is
+  /// asked for.
+  std::uint32_t sums = 0;
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas, const std::vector<Input>& textures)> traced{};
+  /// The pictures of the views that the frame shows (scene::ViewUse), those of the overlay in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {
     const Graph* graph = nullptr;
     std::uint32_t contexts = 1;
     std::array<std::uint32_t, 2> extent{};  // Node::extent
+    bool on_surfaces = false;               // the overlay shows it not; such come last
   };
   std::vector<View> views{};
+  /// Adds the maps of those that surfaces show (FrameDescription::maps), given all of the views' pictures: every reader of the
+  /// frame's surfaces reads them after the surfaces that are made for the frame.
+  std::function<std::vector<NodeRef>(GraphBuilder&, std::span<const NodeRef> views)> maps{};
 };
 using GraftedView = TodayRoots::View;
 /// Whether a draw of the step is painted by a view.
@@ -176,14 +186,15 @@ const char* package_field_kind(schema::TexelFormat f);
 /// One view of a frame with 3D and the overlay over it, as the frame's composite reads them, for what asks for the light
 /// before a look has ended it at white. Either `view`, of the picture's size, in the middle of the shutter; or `wide`, a view
 /// with a margin (engine.lit3d.wide), a quarter into it, with `motion`, how each pixel moves (engine.shutter.need), and over
-/// it `glass` where the frame has something transparent.
+/// it `glass` where the frame has something transparent. `cards`: the pictures of cards that `wide` is without.
 struct Seen {
   Input view, wide, glass, overlay, motion;
   /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
   Params what{};
   std::vector<Input> surfaces{};
-  /// The picture itself, where it holds the pictures of the frame's lines, which are in none of the views (engine.shutter.lookup.lined).
-  Input lined = Input::absent();
+  std::vector<Input> cards{};
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  std::vector<Input> lined{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only
@@ -251,6 +262,7 @@ struct WorldInputs {
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
   std::vector<Params> drawn_layers;
   std::vector<ShaderPaint> drawn_paints;
+  bool drawn_views = false;     // whether any of them shows a view
   struct Plane {
     Params params;  // of its engine.planes2d, and of the lens's
     bool blurred = false;
@@ -259,16 +271,26 @@ struct WorldInputs {
   std::optional<Params> cards;
 };
 
+/// An engine.soft2d, and how many of those before it in their list it reads, from the first on.
+struct BlurredNode {
+  Params params;
+  std::uint32_t reads = 0;
+};
+/// Those nodes in a graph, which has each once however often this is asked.
+std::vector<Input> blurred_nodes(GraphBuilder& b, std::span<const BlurredNode> soft);
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view reads, or the two of
-/// engine.shutter (not where each step is drawn), and `drawn` the parameters of the engine.cards2d that draws the rest of
+/// engine.shutter (card_steps where each step has its own), and `drawn` the parameters of the engine.cards2d that draws the rest of
 /// them, which comes after. `world`: of a description with layers in the world, on planes or not, which is refused without; its frame has nothing
 /// else in 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
-/// which changes no hash. `finish`: for a description that has one or may pass white.
+/// which changes no hash. `soft`: the engine.soft2d nodes that draw the frame's blurred pictures, which every overlay step
+/// then reads (coverage2d/drawn_soft.h); they are in no hash either. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {});
+                        std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {},
+                        std::span<const BlurredNode> soft = {});
 
 }  // namespace palladion::graph

@@ -3,10 +3,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <utility>
 
+#include "palladion_vector.h"
+
+#include "palladion/eval/finish.h"
 #include "standing.h"
 
 namespace palladion::reference {
@@ -157,6 +165,58 @@ std::array<double, 3> background_of(const S::Composition& c, const eval::Evaluat
   return out;
 }
 
+/// Four bytes a pixel of an image that has them, or a file: that is read by the library of imports, as the builder reads one whose
+/// pixels it writes, from the store where it put the file.
+std::vector<std::uint8_t> colours_of(const S::ImageData& data) {
+  if (data.pixels()) return {data.pixels()->begin(), data.pixels()->end()};
+  ir::Hash digest;
+  std::copy(data.file()->bytes()->begin(), data.file()->bytes()->end(), digest.bytes.begin());
+  const auto env = [](const char* name) { const char* v = std::getenv(name); return std::filesystem::path(v ? v : ""); };
+  std::filesystem::path root = env("PALLADION_BLOB_ROOT");
+  if (root.empty() && !env("PALLADION_HOME").empty()) root = env("PALLADION_HOME") / "blobs";
+  if (root.empty()) root = (env("XDG_DATA_HOME").empty() ? env("HOME") / ".local/share" : env("XDG_DATA_HOME")) / "palladion/blobs";
+  const auto path = root / "sha256" / digest.hex().substr(0, 2) / digest.hex();
+  std::ifstream f(path, std::ios::binary);
+  if (!f) throw Refused("a picture's file is not in the store: " + path.string());
+  const std::vector<std::uint8_t> file(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>{});
+  std::vector<std::uint8_t> out(std::size_t(data.width()) * data.height() * 4);
+  if (pld_vector_read_picture(file.data(), file.size(), data.left(), data.top(), data.width(), data.height(), out.data(), out.size()) != PLD_VEC_OK)
+    throw Refused("no picture with those pixels: " + path.string());
+  return out;
+}
+
+CodeOfPaints paint_code;  // what code_of_paints was given
+PicturesOfFootage footage_pictures;
+
+// The packages whose views may be shown, by their containers, each view opened when it is first met.
+struct Openable {
+  std::mutex mutex;
+  std::map<const ir::Container*, std::shared_ptr<const eval::OpenedPackage>> all;
+  std::map<std::pair<const eval::OpenedPackage*, std::uint32_t>, std::shared_ptr<const eval::OpenedPackage>> views;
+  std::map<const ir::Container*, std::vector<std::uint32_t>> through;  // of a view's scene, the nodes that lead to it
+  std::vector<std::uint32_t> leading(const ir::Container& to) {
+    std::scoped_lock lock(mutex);
+    return through[&to];
+  }
+  std::shared_ptr<const eval::OpenedPackage> view(const ir::Container& of, std::uint32_t node) {
+    std::scoped_lock lock(mutex);
+    const auto package = all.find(&of);
+    if (package == all.end()) return nullptr;
+    auto& at = views[{package->second.get(), node}];
+    if (!at) {
+      ir::Diagnostics said;
+      at = eval::OpenedPackage::view(package->second, node, said);
+      if (!at) throw Refused("node " + std::to_string(node) + ": a view that doesn't open: " + (said.items().empty() ? std::string("no reason given") : said.items().front().to_json()));
+      all[&at->container()] = at;
+      std::vector<std::uint32_t> leads = through[&of];
+      leads.push_back(node);
+      through[&at->container()] = std::move(leads);
+    }
+    return at;
+  }
+};
+Openable openable;
+
 struct Maker {
   const ir::Container& package;
   const eval::SceneEvaluator& evaluator;
@@ -170,6 +230,7 @@ struct Maker {
   Of of = Of::Flat;
   std::uint32_t card = kNone;  // of a Card: its node; of a Soft, the source, in whose space it is; of a Layer, its node
   double near = 1.0 / 256;     // the distance within which two points of a stroke are one: 1/256 pixel
+  LaidDown laid = nullptr;     // of a view: what takes its frame's units to pixels
   const standing::Layers* layers = nullptr;                // how nodes stand before the camera (null: all plain flat)
   std::map<std::uint32_t, standing::Seen> apart{};         // the nodes laid down otherwise than by the view group: their maps
   std::vector<std::uint32_t> in_world{};                   // the nodes in the world, left out of this picture, in paint order
@@ -313,6 +374,7 @@ struct Maker {
       }
       case Kind::Mesh:
       case Kind::Kernel: refuse(i, "a surface: 3D");
+      default: refuse(i, "a shape of a kind that isn't drawn here");  // which this schema may have or not
     }
     return {};
   }
@@ -452,11 +514,11 @@ struct Maker {
   }
   std::pair<std::shared_ptr<const Pixels>, Affine> opaque(std::uint32_t i, const ir::Hash& hash, const Affine& place) const {
     const S::ImageData& data = image_data(i, hash);
-    if (!data.pixels()) refuse(i, "a grain or strokes in a picture of numbers");
+    if (!data.pixels() && !data.file()) refuse(i, "a grain or strokes in a picture of numbers");
     auto image = std::make_shared<Pixels>();
     image->width = int(data.width());
     image->height = int(data.height());
-    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
+    image->rgba = colours_of(data);
     for (std::size_t k = 3; k < image->rgba.size(); k += 4)
       if (image->rgba[k] != 255) refuse(i, "a grain or strokes with an alpha");
     const auto back = inverse(place);
@@ -492,15 +554,25 @@ struct Maker {
     p.color = used.color;
     const auto& f = *used.form;
     const std::vector<double>& marks = f.marks->points;
+    const bool plane = !f.pieces->empty() && f.pieces->front().shape == S::FormShape::Plane;
+    if ((plane && !f.casters.empty()) || std::any_of(f.casters.begin(), f.casters.end(), [](const auto& c) { return c.stands != nullptr; }))
+      refuse(i, "a cast shadow or light through a drawing on a plane");
+    if (std::ranges::any_of(f.casters, [](const auto& c) { return c.pieces == nullptr; })) refuse(i, "a shadow, or light, by a drawing's picture");
+    if (plane && f.base) refuse(i, "a plane lit over a base paint");
     auto out = std::make_shared<Paint::Form>();
     out->melt = f.melt;
     for (const auto& c : *f.pieces) {
       if (!c.there(marks)) continue;
       using Shape = Paint::Form::Piece::Shape;
       Paint::Form::Piece q;
-      q.shape = c.shape == S::FormShape::Capsule ? Shape::Capsule : c.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
+      switch (c.shape) {
+        case S::FormShape::Capsule: q.shape = Shape::Capsule; break;
+        case S::FormShape::Swell: q.shape = Shape::Swell; break;
+        case S::FormShape::Picture: q.shape = Shape::Picture; break;
+        case S::FormShape::Plane: q.shape = Shape::Plane; break;
+      }
       std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.from)), 4, q.from.begin());
-      if (q.shape == Shape::Capsule) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
+      if (q.shape == Shape::Capsule || q.shape == Shape::Plane) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
       q.flat = c.flat;
       if (q.shape == Shape::Picture) {
         q.from = {0, 0, q.from[2], 0};  // its place is its own
@@ -617,7 +689,21 @@ struct Maker {
       case Kind::Field:
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
-      case Kind::Shader: refuse(i, "a paint by a shader of the package");
+      case Kind::Shader: {
+        if (of == Of::Card || of == Of::Soft) refuse(i, "a paint by a shader of the package, on a card or in a picture of a drawing");
+        if (used->place != std::array<double, 6>{1, 0, 0, 1, 0, 0}) refuse(i, "a paint by a shader of the package that is laid down by a place of its own");
+        if (!paint_code) refuse(i, "a paint by a shader of the package");
+        p.code = paint_code(package, evaluator, scene, used->source, i);
+        if (!p.code) refuse(i, "a paint by a shader of the package");
+        const auto back = inverse(m);
+        if (!back) {
+          if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke painted by a shader whose plane is seen edge on");
+          return std::nullopt;
+        }
+        p.kind = Paint::Kind::Code, p.to_gradient = *back, p.box = used->box;
+        return p;
+      }
+      default: refuse(i, "a paint of a kind that isn't drawn here");  // which this schema may have or not
     }
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
     p.spread = spread_of(used->spread);
@@ -916,7 +1002,69 @@ struct Maker {
     if (p.source->draws.empty() && !p.inverse) return std::nullopt;
     return p;
   }
+  // What a view shows: a frame of its scene, laid down where the image's unit square would be.
+  std::optional<Paint> viewed(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
+    if (of != Of::Flat && of != Of::Screen) refuse(i, "a view on a card, in a layer in the world or in a picture of a drawing");
+    if (used.net != nullptr || used.tinted || used.wrap_u != S::Spread::Pad || used.wrap_v != S::Spread::Pad) refuse(i, "a view at rest, tinted or repeated");
+    if (node(used.footage).kind_as_Footage()->view()->shot()) refuse(i, "a view of another scene, which has a finish and a rate of its own");
+    if (!scene.domains.empty()) refuse(i, "a view in a package in which something has a time of its own");
+    const Affine to = times(m, used.place);
+    if (!inverse(to)) {
+      if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with a view whose plane is seen edge on");
+      return std::nullopt;
+    }
+    auto view = std::make_shared<View>();
+    view->scene = openable.view(package, used.footage);
+    if (!view->scene) refuse(i, "a view, in a picture that was not given its package (Views)");
+    view->node = used.footage;
+    view->through = openable.leading(package);
+    view->size = used.size;
+    view->laid = times(to, Affine{1 / used.size[0], 0, 0, 1 / used.size[1], 0.5, 0.5});
+    // Its moment is told as the shutter opens: the nearest frame, of two the earlier. The value is 0 where the package states none.
+    const auto& grid = evaluator.grid();
+    const std::int64_t shown = grid.frame_at(scene.time), opens = grid.frame_start(shown);
+    const auto* stated = node(used.footage).properties();
+    const auto* tracks = c.tracks();
+    if ((stated && std::any_of(stated->begin(), stated->end(), [](const auto* q) { return q->id() == S::PropertyId::SampleTime; })) ||
+        (tracks && std::any_of(tracks->begin(), tracks->end(), [&](const auto* t) { return t->node() == used.footage && t->property() == S::PropertyId::SampleTime; }))) {
+      const double seconds = (scene.time == opens ? scene : evaluator.evaluate(opens)).nodes[used.footage][S::PropertyId::SampleTime][0];
+      const double last = double(std::max<std::int64_t>(evaluator.duration(), 1) - 1);
+      view->frame = seconds > 0 ? std::int64_t(std::min(std::ceil(seconds * double(grid.num()) / double(grid.den()) - 0.5 - 1e-6), last)) : 0;
+    } else {
+      view->frame = shown;
+    }
+    Paint p;
+    p.kind = Paint::Kind::View;
+    p.view = std::move(view);
+    p.fade = used.alpha;
+    p.bright = bright(light_of(i));
+    return p;
+  }
+  std::shared_ptr<const Pixels> pixels_of(std::uint32_t i, const ir::Hash& hash) const {
+    const S::ImageData& data = image_data(i, hash);
+    if (!data.pixels() && !data.file()) refuse(i, "painted with a picture of numbers");
+    auto image = std::make_shared<Pixels>();
+    image->width = int(data.width());
+    image->height = int(data.height());
+    image->rgba = colours_of(data);
+    return image;
+  }
+  // The picture that a file's or a clip's footage stands at as the shutter opens, which holds through it.
+  std::shared_ptr<const Pixels> shown_of(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own) const {
+    if (!footage_pictures) refuse(i, "a video's frame");
+    ir::Hash name = used.image;
+    const std::int64_t opens = evaluator.grid().frame_start(evaluator.grid().frame_at(scene.time));
+    if (scene.time != opens) {
+      const eval::EvaluatedScene then = evaluator.evaluate(opens);
+      const auto& paints = then.nodes[i].paints;
+      const auto& at = own == S::PropertyId::StrokeColor ? paints->stroke : paints->fill;
+      if (!at || at->footage != used.footage) refuse(i, "a video under light, over the shutter");
+      name = at->image;
+    }
+    return footage_pictures(package, used.footage, name);
+  }
   std::optional<Paint> imaged(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
+    if (used.footage != kNone && node(used.footage).kind_as_Footage()->view() != nullptr) return viewed(i, used, own, m);
     if (of == Of::Card) refuse(i, "painted with an image, on a card");
     finite_or_refuse(i, {used.alpha}, "an image's alpha");
     for (double v : used.place) finite_or_refuse(i, {v}, "an image's place");
@@ -925,22 +1073,15 @@ struct Maker {
       if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with an image whose plane is seen edge on");
       return std::nullopt;  // and so is a fill
     }
-    const auto bytes = evaluator.resource(used.image);
-    if (!bytes) refuse(i, "its image is not in the package");
-    const S::ImageData& data = *flatbuffers::GetRoot<S::ImageData>(bytes->data());
-    if (!data.pixels()) refuse(i, "painted with a picture of numbers");
-    auto image = std::make_shared<Pixels>();
-    image->width = int(data.width());
-    image->height = int(data.height());
+    const std::shared_ptr<const Pixels> image = used.footage != kNone ? shown_of(i, used, own) : pixels_of(i, used.image);
     if (image->width < 1 || image->height < 1) return std::nullopt;
-    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
     Paint p;
     p.kind = Paint::Kind::Image;
     const auto& v = scene.nodes[i][own];
     p.color = {v[0], v[1], v[2], 1};
-    p.image = std::move(image);
+    p.image = image;
     // It fills (0, 0) to (1, 1), its first row along y = 1.
-    p.to_gradient = times(flipped(double(data.width()), double(data.height())), *back);
+    p.to_gradient = times(flipped(double(image->width), double(image->height)), *back);
     p.fade = used.alpha;
     p.bright = bright(light_of(i));
     p.tinted = used.tinted;
@@ -1002,6 +1143,7 @@ struct Maker {
       out.regions.push_back(std::move(r));
     }
     for (Draw d : inner.draws) {
+      d.node = i;  // who shows it, wherever its source is
       d.region += regions;
       d.group += groups;
       for (std::uint32_t& q : d.clips) q += regions;
@@ -1297,11 +1439,18 @@ struct Maker {
       case S::NodeKind::EdgePlace:
       case S::NodeKind::Shader:
       case S::NodeKind::ShaderValue:
+      case S::NodeKind::Inside:
       case S::NodeKind::Table:
+      case S::NodeKind::SampledField:
+      case S::NodeKind::Cutter:
+      case S::NodeKind::Rig:
+      case S::NodeKind::ColorScale:
       case S::NodeKind::FrameFinish: return;
       case S::NodeKind::Surface:
       case S::NodeKind::Copies:  // of surfaces
-        if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, "a surface: 3D");
+      case S::NodeKind::Density:
+      case S::NodeKind::Lines:
+        if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()) + ": 3D");
         break;
       default:
         if (n.opacity > 0) refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()));
@@ -1391,19 +1540,44 @@ struct Maker {
   void size(int width, int height) {
     out.width = width;
     out.height = height;
+    if (laid != nullptr) {
+      frame = *laid;
+      const auto [a, b, c1, d, x, y] = frame;
+      unit = std::sqrt(std::fabs(a * d - b * c1));
+      // A turn, a mirror and one scale leave a stroke a stroke.
+      if (std::fabs(a * c1 + b * d) > 1e-7 * unit * unit || std::fabs(std::hypot(a, b) - std::hypot(c1, d)) > 1e-7 * unit) throw Refused("a view that is stretched more one way than the other");
+      return;
+    }
     const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
     unit = height / fh;
     if (!(std::fabs(width / fw - unit) <= 1e-6 * unit))
       throw Refused("a size of another shape than the scene's frame, " + std::to_string(fw) + " by " + std::to_string(fh));
     frame = {width / fw, 0, 0, -unit, 0.5 * width, 0.5 * height};
   }
+  /// The first of the draws that lies over the finish: from there on all are fixed to the frame, and no group is cut in two. Layers
+  /// in the world don't count: whatever is flat lies on their picture.
+  std::size_t over_finish() const {
+    const auto* said = c.finish() < c.nodes()->size() ? node(c.finish()).kind_as_FrameFinish() : nullptr;
+    const auto* over = said != nullptr ? said->over() : nullptr;
+    const auto fixed = [&](std::size_t k) {
+      for (std::int64_t i = out.draws[k].node; i >= 0; i = node(std::uint32_t(i)).parent())
+        if ((over != nullptr && std::find(over->begin(), over->end(), std::uint32_t(i)) != over->end()) || (layers != nullptr && layers->fixed(std::uint32_t(i)))) return true;
+      return false;
+    };
+    return eval::over_finish(out.draws.size(), fixed, [&](auto&& take) {
+      for (std::uint32_t g = 1; g < out.groups.size(); ++g) {
+        std::size_t first = out.draws.size(), last = 0;
+        for (std::size_t k = 0; k < out.draws.size(); ++k)
+          for (std::uint32_t in = out.draws[k].group; in != 0; in = out.groups[in].parent)
+            if (in == g) first = std::min(first, k), last = k + 1;
+        if (first < last) take(first, last);
+      }
+    });
+  }
+
   void make(int width, int height) {
     begin();
     size(width, height);
-    if (of == Of::Flat && c.finish() < c.nodes()->size()) refuse(c.finish(), "a finish on the whole frame");  // before 3D it is laid by whoever draws that
-    if (c.effects())
-      for (std::uint32_t k : *c.effects())
-        if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
     in_order(roots, 0, {});
   }
 
@@ -1491,26 +1665,112 @@ Maker maker(const ir::Container& package, const eval::SceneEvaluator& evaluator,
 }  // namespace
 
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                   int width, int height) {
+                   int width, int height, LaidDown laid) {
   const standing::Layers layers(package, evaluator, scene);
   Maker m = maker(package, evaluator, scene);
-  m.layers = &layers;
+  m.layers = &layers, m.laid = laid;
   m.make(width, height);
   if (!m.in_world.empty()) m.refuse(m.in_world.front(), "a layer in the world, in a picture of one instant");
   return std::move(m.out);
 }
 
 Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                       int width, int height, bool above_white) {
+                       int width, int height, bool above_white, LaidDown laid) {
   Maker m = maker(package, evaluator, scene);
-  m.of = Of::Screen;
+  m.of = Of::Screen, m.laid = laid;
   m.out.above_white = above_white;
   m.make(width, height);
   return std::move(m.out);
 }
 
+void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at) {
+  const S::Composition& c = *package.package()->composition();
+  if (c.finish() >= c.nodes()->size()) return;
+  std::string fault;
+  const auto now = eval::finish_at([&](S::PropertyId id, std::size_t k) { return at.nodes[c.finish()][id][k]; }, at.time, &fault);
+  if (now || !fault.empty() || eval::may_shine(c) || eval::may_pass_white(c)) throw Refused("node " + std::to_string(c.finish()) + ": a finish on the whole frame");
+}
+
+void code_of_paints(CodeOfPaints gives) { paint_code = std::move(gives); }
+void pictures_of_footage(PicturesOfFootage gives) { footage_pictures = std::move(gives); }
+
+Views::Views(std::shared_ptr<const eval::OpenedPackage> package) {
+  std::scoped_lock lock(openable.mutex);
+  openable.all[&package->container()] = std::move(package);
+}
+Views::~Views() {
+  std::scoped_lock lock(openable.mutex);
+  openable.all.clear(), openable.views.clear(), openable.through.clear();
+}
+
+void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at) {
+  if (const auto* effects = package.package()->composition()->effects())
+    for (const std::uint32_t k : *effects)
+      if (at.nodes[k][S::PropertyId::Visible][0] != 0) throw Refused("node " + std::to_string(k) + ": an effect on the whole frame, by a shader of the package's own: pld-exact-frame draws it");
+}
+
+namespace {
+// A picture with nothing in it that none of its draws uses: then those that show the same are the same.
+Picture without_the_unused(Picture p) {
+  constexpr std::uint32_t kGone = 0xFFFFFFFFu;
+  std::vector<std::uint32_t> regions(p.regions.size(), kGone), groups(p.groups.size(), kGone), tilts(p.tilts.size(), kGone);
+  groups[0] = 0;
+  for (const Draw& d : p.draws) {
+    regions[d.region] = 0;
+    for (std::uint32_t r : d.clips) regions[r] = 0;
+    for (std::uint32_t g = d.group; g != 0; g = p.groups[g].parent) groups[g] = 0;
+    if (d.tilt >= 0) tilts[std::size_t(d.tilt)] = 0;
+  }
+  for (std::size_t r = 0; r < regions.size(); ++r)
+    if (regions[r] != kGone && p.regions[r].tilt >= 0) tilts[std::size_t(p.regions[r].tilt)] = 0;
+  const auto keep = [](std::vector<std::uint32_t>& of, auto& from) {
+    std::uint32_t n = 0;
+    for (std::size_t k = 0; k < of.size(); ++k)
+      if (of[k] != kGone) {
+        of[k] = n;
+        if (n != k) from[n] = std::move(from[k]);
+        ++n;
+      }
+    from.resize(n);
+  };
+  keep(regions, p.regions), keep(groups, p.groups), keep(tilts, p.tilts);
+  for (Group& g : p.groups) g.parent = groups[g.parent];
+  for (Region& r : p.regions)
+    if (r.tilt >= 0) r.tilt = int(tilts[std::size_t(r.tilt)]);
+  for (Draw& d : p.draws) {
+    d.region = regions[d.region], d.group = groups[d.group];
+    for (std::uint32_t& r : d.clips) r = regions[r];
+    if (d.tilt >= 0) d.tilt = int(tilts[std::size_t(d.tilt)]);
+  }
+  return p;
+}
+
+// `made` makes the same picture whose sums are held at white, or not. What lies over a finish ends at white, what lies under it doesn't.
+template <class Made>
+Parted parted(Made&& made) {
+  Maker above = made(false), under = made(true);
+  if (above.out.draws.size() != under.out.draws.size()) throw std::logic_error("a picture that is not held at white has other drawings");
+  const auto from = std::ptrdiff_t(above.over_finish());
+  above.out.draws.erase(above.out.draws.begin(), above.out.draws.begin() + from);
+  under.out.draws.erase(under.out.draws.begin() + from, under.out.draws.end());
+  above.out.traced.clear(), above.out.traced_times = 0;  // the other tells of them
+  return {without_the_unused(std::move(under.out)), without_the_unused(std::move(above.out))};
+}
+}  // namespace
+
+Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, int width, int height) {
+  const standing::Layers layers(package, evaluator, scene);
+  return parted([&](bool above_white) {
+    Maker m = maker(package, evaluator, scene);
+    m.layers = &layers, m.out.above_white = above_white;
+    m.make(width, height);
+    if (!m.in_world.empty()) m.refuse(m.in_world.front(), "a layer in the world, in a picture of one instant");
+    return m;
+  });
+}
+
 Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter,
-                         int width, int height) {
+                         int width, int height, bool under_finish, LaidDown laid) {
   Before out;
   const std::vector<std::int64_t> steps = evaluator.step_times(frame, shutter);
   const std::int64_t start = evaluator.grid().frame_start(frame);
@@ -1519,13 +1779,22 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   out.world.width = width;
   out.world.height = height;
   if (!layers.any_in_world()) {  // each instant is a picture of its own
+    if (!under_finish) refuse_finish(package, opening);
     for (std::int64_t t : steps) {
       const eval::EvaluatedScene scene = evaluator.evaluate(t);
-      Maker m = maker(package, evaluator, scene);
-      m.layers = &layers;
-      m.make(width, height);
-      m.out.background = background_of(m.c, opening);
-      out.flat.push_back(std::move(m.out));
+      const auto made = [&](bool above_white) {
+        Maker m = maker(package, evaluator, scene);
+        m.layers = &layers, m.out.above_white = above_white, m.laid = laid;
+        m.make(width, height);
+        m.out.background = background_of(m.c, opening);
+        return m;
+      };
+      if (under_finish) {
+        Parted p = parted(made);
+        out.flat.push_back(std::move(p.under)), out.fixed.push_back(std::move(p.over));
+      } else {
+        out.flat.push_back(std::move(made(false).out));
+      }
     }
     return out;
   }
@@ -1538,10 +1807,16 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   }
   const std::array<eval::EvaluatedScene, 3> scenes{opening, evaluator.evaluate(instants[1]), evaluator.evaluate(instants[2])};
   const eval::EvaluatedScene& middle = scenes[1];
-  Maker flat_ones = maker(package, evaluator, middle);
-  flat_ones.layers = &layers;
-  flat_ones.make(width, height);
+  out.half_tan = layers.half_tan(middle);
+  const auto flat_made = [&](bool above_white) {
+    Maker m = maker(package, evaluator, middle);
+    m.layers = &layers, m.out.above_white = above_white, m.laid = laid;
+    m.make(width, height);
+    return m;
+  };
+  Maker flat_ones = flat_made(under_finish);
   out.world.background = background_of(flat_ones.c, opening);
+  if (!under_finish) refuse_finish(package, middle);
   for (const Group& g : flat_ones.out.groups)
     if (g.parent == 0 && !g.is_mask && g.blend != Blend::Normal && g.blend != Blend::Plus)
       flat_ones.refuse(g.node, "a flat drawing that blends otherwise than by Normal or Plus with layers in the world");
@@ -1596,6 +1871,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     m.layers = &layers;
     m.out.above_white = true;
     m.apart.emplace(i, layers.laid(i));
+    m.laid = laid;
     m.begin();
     m.size(width, height);
     const auto drawn = inverse(times(m.frame, m.placed(i)));
@@ -1679,6 +1955,12 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
       all.push_back(std::move(bare));
     }
     all[k].ground = g;
+  }
+  if (under_finish) {
+    Parted p = parted(flat_made);
+    p.under.traced = std::move(flat_ones.out.traced), p.under.traced_times = flat_ones.out.traced_times;  // the layers' among them
+    flat_ones.out = std::move(p.under);
+    out.fixed.push_back(std::move(p.over));
   }
   out.flat.push_back(std::move(flat_ones.out));
   return out;

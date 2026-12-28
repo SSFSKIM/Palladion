@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import re
 import struct
@@ -74,7 +75,10 @@ OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CA
 OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
 OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
+OP_IADD, OP_SHIFT_LEFT = 128, 196
+OP_SPEC_CONSTANT, OP_UCONVERT, OP_CONVERT_PTR_TO_U = 50, 113, 117
 OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER, OP_MEMBER_DECORATE = 28, 30, 32, 72
+OP_TYPE_BOOL, OP_TYPE_FLOAT, OP_TYPE_VECTOR, OP_TYPE_MATRIX, STORAGE_WORKGROUP = 20, 22, 23, 24, 4
 OP_FUNCTION_PARAMETER, OP_FUNCTION_END, OP_FUNCTION_CALL, OP_VARIABLE = 55, 56, 57, 59
 OP_LOAD, OP_STORE, OP_COPY_MEMORY, OP_COPY_MEMORY_SIZED, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN = 61, 62, 63, 64, 65, 66
 OP_COMPOSITE_CONSTRUCT, OP_COMPOSITE_EXTRACT, OP_COMPOSITE_INSERT, OP_COPY_LOGICAL = 80, 81, 82, 400
@@ -134,15 +138,29 @@ def spirv_interface(words: list[int]) -> dict[str, dict]:
 def check_pointer_steps(module: str, words: list[int]) -> None:
     """Refuses a step back from a pointer, `p - 4` or `p - n`, which Slang writes as an access chain whose Element is a
     negative constant or a negated value: valid SPIR-V, for which NVIDIA's driver reaches other memory (kernels hung an L4
-    by each)."""
+    by each). And a step by a signed number widened to 64 bits, which is written to go either way: the sign is the run's, and an
+    L4 drew wrong pictures once it was negative. And an address that goes back by a number that only the run knows,
+    `uint64_t(p) - 8 * n`: Metal's compiler reached other memory by it in a large kernel, and no smaller one showed it."""
     names = spirv_names(words)
-    widths, negative, zeros, function = {}, {}, set(), None
+    widths, negative, zeros, either, function = {}, {}, set(), set(), None
+    fixed, addresses = set(), set()  # what doesn't depend on the run; pointers as numbers
     for _, op, ops in spirv_instructions(words):
         if op == OP_ENTRY_POINT:
             names[ops[1]] = spirv_string(ops[2:])[0]
         elif op == OP_TYPE_INT:
             widths[ops[0]] = ops[1]
-        elif op == OP_CONSTANT and ops[0] in widths:
+        elif op == OP_CONVERT_PTR_TO_U:
+            addresses.add(ops[1])
+        arithmetic = op in (OP_IADD, OP_ISUB, OP_IMUL, OP_SHIFT_LEFT, OP_UCONVERT, OP_SCONVERT, OP_COPY_OBJECT, OP_BITCAST)
+        if op in (OP_CONSTANT, OP_SPEC_CONSTANT) or (arithmetic and fixed.issuperset(ops[2:])):
+            fixed.add(ops[1])
+        elif arithmetic and not addresses.isdisjoint(ops[2:]) and not (op == OP_ISUB and ops[3] in addresses):
+            addresses.add(ops[1])  # and one less another is a distance
+            if (op == OP_ISUB and ops[3] not in fixed) or (op == OP_IADD and any(negative.get(x, 0) is None for x in ops[2:])):
+                raise ShaderError(f"{module}: {function} works out an address back from a pointer by a value: Metal's compiler reads "
+                                  f"other memory by one in some kernels; go back by a constant, then forward by an index: "
+                                  f"((T*)(uint64_t(p) - uint64_t(kMost) * sizeof(T)))[kMost - n]")
+        if op == OP_CONSTANT and ops[0] in widths:
             # Element is read as signed whatever its type's signedness; a narrow literal is in the low bits.
             bits = widths[ops[0]]
             value = sum(w << (32 * i) for i, w in enumerate(ops[2:])) & ((1 << bits) - 1)
@@ -155,6 +173,9 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
               or (op in (OP_IMUL, OP_SDIV) and (ops[2] in negative or ops[3] in negative))
               or (op in (OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST) and ops[2] in negative)):
             negative[ops[1]] = None  # by a number that only the run knows
+        elif ((op == OP_SCONVERT and widths.get(ops[0]) == 64)
+              or (op in (OP_IADD, OP_IMUL, OP_SHIFT_LEFT, OP_COPY_OBJECT, OP_BITCAST) and not either.isdisjoint(ops[2:]))):
+            either.add(ops[1])
         elif op == OP_FUNCTION:
             function = names.get(ops[1], f"%{ops[1]}")
         elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in negative:
@@ -162,6 +183,10 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
             raise ShaderError(f"{module}: {function} steps a pointer {by}: NVIDIA's driver reaches other memory for a "
                               f"negative step (p - n, p[-n]); subtract within one index that is not negative, p[m - n], or "
                               f"work the address out as a number, in bytes: (T*)(uint64_t(p) - 16ull)")
+        elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in either:
+            raise ShaderError(f"{module}: {function} steps a pointer by a signed value: NVIDIA's driver reaches other memory "
+                              f"where it is negative; work the address out as a number, in bytes: (T*)(uint64_t(p) + "
+                              f"uint64_t(by)), or step by an unsigned one")
 
 
 def instruction(op: int, operands: list[int]) -> list[int]:
@@ -1006,6 +1031,20 @@ def gpu_struct_layout(t, path: str, out: list, seen: set, handles: list) -> None
         gpu_struct_layout(t.get("valueType"), path + "->", out, seen, handles)
 
 
+CONSTANT_TYPE = {"bool": "Bool", "uint32": "Uint", "int32": "Int", "float32": "Float"}
+
+
+def gpu_take_constants(module: str, refl: dict) -> list[dict]:
+    """Takes the module's specialisation constants from its parameters, which hold only pushed blocks then: name, id, type."""
+    is_constant = lambda p: (p.get("binding") or {}).get("kind") == "specializationConstant"
+    taken = [p for p in refl.get("parameters", []) if is_constant(p)]
+    refl["parameters"] = [p for p in refl.get("parameters", []) if not is_constant(p)]
+    for p in taken:
+        if p["type"].get("scalarType") not in CONSTANT_TYPE:
+            raise ShaderError(f"{module}: constant {p['name']!r} is no bool, int, uint or float of 32 bits")
+    return [{"name": p["name"], "id": p["binding"]["index"], "type": CONSTANT_TYPE[p["type"]["scalarType"]]} for p in taken]
+
+
 def gpu_push_blocks(module: str, refl: dict, target: str) -> list[dict]:
     """The module's pushed blocks, in declaration order (Metal buffer i is the i-th), refusing any other global."""
     blocks = []
@@ -1328,6 +1367,55 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
     return entries
 
 
+# What every Mac takes, whatever the kernel: a pipeline may be given fewer threads a group than the GPU's 1,024, by the registers of
+# its kernel and by who checks it (an M2 Pro gave three kernels 384 and 448 under shader validation), and one that asks for more is
+# refused there, and with it every frame of the frame loop. So a kernel states no more than the least that Apple gives any.
+METAL_GROUP_THREADS, METAL_GROUP_BYTES = 256, 32768
+
+
+def spirv_group_bytes(words: list[int]) -> dict[str, int]:
+    """Entry -> the bytes of its groupshared memory as Metal lays it out, where a vector of three takes the room of four."""
+    sizes: dict[int, tuple[int, int]] = {}  # a type's size and alignment
+    values, held, group = {}, {}, {}
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_TYPE_BOOL:
+            sizes[ops[0]] = 1, 1
+        elif op in (OP_TYPE_INT, OP_TYPE_FLOAT):
+            sizes[ops[0]] = ops[1] // 8, ops[1] // 8
+        elif op in (OP_TYPE_VECTOR, OP_TYPE_MATRIX) and ops[1] in sizes:
+            n = sizes[ops[1]][0] * (ops[2] if op == OP_TYPE_MATRIX or ops[2] != 3 else 4)
+            sizes[ops[0]] = n, sizes[ops[1]][1] if op == OP_TYPE_MATRIX else n
+        elif op == OP_CONSTANT:
+            values[ops[1]] = ops[2]
+        elif op == OP_TYPE_ARRAY and ops[1] in sizes:
+            sizes[ops[0]] = sizes[ops[1]][0] * values.get(ops[2], 1), sizes[ops[1]][1]
+        elif op == OP_TYPE_STRUCT and all(m in sizes for m in ops[1:]):
+            at = most = 0
+            for m in ops[1:]:
+                at, most = align_up(at, max(sizes[m][1], 1)) + sizes[m][0], max(most, sizes[m][1])
+            sizes[ops[0]] = align_up(at, max(most, 1)), max(most, 1)
+        elif op == OP_TYPE_POINTER:
+            held[ops[0]] = ops[2]
+            if ops[1] != STORAGE_WORKGROUP:
+                sizes[ops[0]] = 8, 8
+        elif op == OP_VARIABLE and ops[2] == STORAGE_WORKGROUP:
+            group[ops[1]] = sizes.get(held[ops[0]], (0, 1))[0]
+    return {name: sum(group.get(v, 0) for v in e["interface"]) for name, e in spirv_interface(words).items()}
+
+
+def check_metal_groups(module: str, entries: list[dict], words: list[int]) -> None:
+    """Refuses a kernel whose groups some Mac would not take, on whatever machine it is compiled."""
+    held = spirv_group_bytes(words)
+    for e in entries:
+        threads = math.prod(e["threads"])
+        if threads > METAL_GROUP_THREADS:
+            raise ShaderError(f"{module}: {e['name']} has groups of {threads} threads, and a Mac may give a kernel no more than "
+                              f"{METAL_GROUP_THREADS}: state fewer, each with more of the work")
+        if held.get(e["name"], 0) > METAL_GROUP_BYTES:
+            raise ShaderError(f"{module}: {e['name']} has {held[e['name']]} bytes of groupshared memory in Metal, where a vector of "
+                              f"three takes the room of four, and a Mac gives a kernel {METAL_GROUP_BYTES}")
+
+
 def metal_functions(code: str) -> dict[str, str]:
     """The functions that Metal text without comments defines, by name: their bodies, those of one name together."""
     out, end = {}, 0
@@ -1425,7 +1513,7 @@ def packed(pack: str, data: bytes) -> bytes:
 GPU_STAGE = {"vertex": "Vertex", "fragment": "Fragment", "compute": "Compute", "tile": "Tile"}
 
 
-def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: list, version: str, no_contract: bool,
+def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: list, constants: list, version: str, no_contract: bool,
                  mutation_safe: bool, pack: str) -> str:
     ns = namespace.replace(".", "::")
     out = [f"// Generated by tools/shaders/pld_shaderc.py (gpu) from {name}.slang (Slang {version}). Do not edit.",
@@ -1447,6 +1535,7 @@ def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: lis
     out += ["        };",
             f"        m->noContract = {'true' if no_contract else 'false'};",
             f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",
+            *[f'        m->constants.push_back({{"{c["name"]}", {c["id"]}u, ShaderConstant::Type::{c["type"]}}});' for c in constants],
             "        return m;", "    }();", "    return module;", "}", f"}}  // namespace {ns}", ""]
     return "\n".join(out)
 
@@ -1521,6 +1610,9 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     version = run([slangc, "-version"]).strip()
     spv_refl = json.loads(refl.read_text())
     msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
+    constants = gpu_take_constants(name, spv_refl)
+    if msl_refl is not None and gpu_take_constants(name, msl_refl) != constants:
+        raise ShaderError(f"{name}: its constants differ between SPIR-V and Metal")
     words = spirv_words(spv.read_bytes())
     check_pointer_steps(name, words)
     gpu_check_descriptors(name, words)
@@ -1549,6 +1641,8 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
         msl.write_text(msl_text + metal)
     blocks = gpu_block_layouts(name, spv_refl, msl_refl)
     entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks], msl_refl)
+    if msl_text:
+        check_metal_groups(name, entries, words)
     if metal:
         entries += gpu_metal_entries(name, source, metal, [b["name"] for b in blocks], [b["size"] for b in blocks], msl_refl,
                                      msl_text)
@@ -1562,7 +1656,7 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     if not push.exists() or push.read_text() != layout:
         push.write_text(layout)
     gen = out_dir / f"{name}.gen.cpp"
-    text = emit_gpu_cpp(name, namespace, spv.read_bytes(), msl_text, entries, version, no_contract,
+    text = emit_gpu_cpp(name, namespace, spv.read_bytes(), msl_text, entries, constants, version, no_contract,
                         bool(MUTATION_SAFE_RE.search(source)), pack)
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)

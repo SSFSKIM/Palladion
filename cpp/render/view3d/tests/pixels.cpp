@@ -984,7 +984,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     impl = tail_implementation(d.deviceClass(), counts,
                                cycle.tail == tail_control::Trial::Parallel ? TailSort::Parallel : TailSort::Serial);
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
-  capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
+  capacities.learn({"engine.view3d", impl, "edges", resolved->key}, graph::light_records(width, height) + count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
   // are separate tests. No more than one ticket per pixel.
   // Roughly twice the 8,427–8,468 tickets measured on this 320px W-3d
@@ -1032,6 +1032,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.device = &d;
   ctx.frame = view.context();
   ctx.lifetime_fill = cycle.fill;
+  ctx.count_dispatches = !cycle.group_limit;  // fewer groups than any device allows take more dispatches than a Cost speaks of
   struct FullLists final : Chooser {
     U choose(std::string_view kind, std::string_view group, std::span<const std::string> members) override {
       if (kind != "engine.view3d") return 0;

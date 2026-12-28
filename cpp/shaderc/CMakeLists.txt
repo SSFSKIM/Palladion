@@ -1,12 +1,13 @@
 # cpp/shaderc/ — C12 N6: the compiler of a package's shaders.
-#   pld_shaderc_code   what the engine reads of compiled code: the scan, the runner, and how often a shader runs (no
-#                      compiler in it)
+#   pld_shaderc_code   what the engine reads of compiled code: the scan, the runner, how often a shader runs, and what it says at
+#                      a place (no compiler in it)
+#   pld_shaderc_answers  what a surface's shader answers at points of it, run by that (no compiler either)
 #   pld-shaderc        the process that holds the Slang compiler (build/<preset>/bin, beside palladiond)
 #   pld_shaderc        the client the build job links, which starts and asks it
 find_package(flatbuffers CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED PATHS "${PALLADION_ENV_SLANG_DIR}" NO_DEFAULT_PATH)
 
-pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp src/passes.cpp)
+pld_library(pld_shaderc_code SOURCES src/spirv.cpp src/loops.cpp src/run.cpp src/passes.cpp src/asked.cpp)
 target_include_directories(pld_shaderc_code SYSTEM PRIVATE "${PALLADION_ENV_VULKAN_SDK}/include")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/shaderc.fbs")
@@ -23,7 +24,7 @@ add_custom_command(
 set(_modules "${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/rounding.slang"
              "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/material_points.slang" "${CMAKE_SOURCE_DIR}/shaders/package/palladion/space.slang"
              "${CMAKE_SOURCE_DIR}/shaders/package/palladion/body.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/space_rays.slang"
-             "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/tables.slang"
+             "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/tables.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/skin_depth.slang"
              "${CMAKE_BINARY_DIR}/shaders/view3d/kernels/found_points.slang")  # shaders/view3d's, bound to the records of the engine's kernels
 set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp)
 list(TRANSFORM _generator PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
@@ -42,9 +43,12 @@ target_include_directories(pld_shaderc_messages SYSTEM PUBLIC $<TARGET_PROPERTY:
 target_include_directories(pld_shaderc_messages PUBLIC "${_gen}")
 target_include_directories(pld_shaderc_messages PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-add_executable(pld-shaderc src/main.cpp src/wrapper.cpp src/compile.cpp src/check.cpp)
+pld_library(pld_shaderc_answers SOURCES src/wrapper.cpp src/answers.cpp PUBLIC_DEPS pld_shaderc_code pld_shaderc_messages)
+target_include_directories(pld_shaderc_answers PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+add_executable(pld-shaderc src/main.cpp src/compile.cpp src/check.cpp)
 target_compile_options(pld-shaderc PRIVATE -Wall -Wextra)
-target_link_libraries(pld-shaderc PRIVATE pld_shaderc_code pld_shaderc_messages slang::slang)
+target_link_libraries(pld-shaderc PRIVATE pld_shaderc_answers pld_shaderc_code pld_shaderc_messages slang::slang)
 set_target_properties(pld-shaderc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 pld_library(pld_shaderc SOURCES src/client.cpp PUBLIC_DEPS pld_shaderc_messages)

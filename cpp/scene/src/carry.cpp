@@ -34,6 +34,7 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
+    case S::NodeKind::Inside:
     case S::NodeKind::ShaderValue:
     case S::NodeKind::FieldPaint:
     case S::NodeKind::FieldSet:
@@ -46,6 +47,10 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Wind:
+    case S::NodeKind::Pin:
+    case S::NodeKind::Vent:
+    case S::NodeKind::Bake:
     case S::NodeKind::Footage:
     case S::NodeKind::Rig:
     case S::NodeKind::FlexContainer:

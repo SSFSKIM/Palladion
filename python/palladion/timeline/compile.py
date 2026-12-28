@@ -5,7 +5,7 @@ It runs inside the core's transaction (`Scene.compiling(also=...)`), writes the 
 and rolls everything back, so the scene is left as it was and can be emitted again.
 The solve is the build's. The compile consults the same solver on its timing table once
 the intervals and pins are written (`solve.solved_frames`, the solve page's B1 and B3),
-where the scene-list model has a `Parallel` to order, and at its end asserts that the later
+where a `Parallel` or a group's overlapping members have to be put in order, and at its end asserts that the later
 requirements moved no interval it read.
 
 **Intervals.** A leaf is a beat of its length; `Sequential` and `Parallel` are the
@@ -36,35 +36,37 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
-from functools import cached_property, cmp_to_key
+from functools import cached_property, cmp_to_key, partial
 
 from palladion import expr as X
 from palladion.claims import nodes_of
-from palladion.core import FROM_CURRENT, Node, Shader
+from palladion.core import FROM_CURRENT, Node
+from palladion.core.clips_by_frame import ClipsByFrame
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring, outline_exprs
 from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, NodeKind
 
-from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
+from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, _lasts, held, played
+from .carried import Carriers
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from . import whole
-from .replacements import _ACTIVE as _REPLACEMENTS
-from .replacements import Replacements
 from . import group_ends
 from . import late_cues
 from . import mapped
-from . import owners
 from . import solve, stale
-from . import footage, moments, moves, stepped, takeover, trails
+from . import footage, moments, moves, rests, stepped, takeover, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
+from .followers import Followers
+from .seats import Seats
 from .stands import Stands, _about_out
 from palladion.expr import Expr
 from palladion.mobject import own_time, spin
@@ -146,7 +148,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     (`oneframe.py`). `last`: nothing uses the scene after it (`Scene.compiling`)."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
-    replaced = None
+    compiler = None
     try:
         whole.place(scene)
         compiler = Compiler(scene, for_build=for_build)
@@ -154,7 +156,6 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from .oneframe import OneFrame
 
             compiler.only = OneFrame(compiler, at)
-        replaced = _REPLACEMENTS.set(compiler.replacements)  # presence's one answer per item (`replacements`)
         core = scene.core
         made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
         also = () if last else compiler.outside() + ([made] if made is not None else [])
@@ -162,12 +163,15 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light, maps
             from palladion.mobject import cuts
+            from palladion.core import bakes
             from palladion.timeline import view as view_of_scene
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
             from palladion.rig import joined, sheet
             from palladion.theme import tokens
 
+            if at is not None and bakes.moves(core.root):
+                raise NotImplementedError("the frames of a simulation follow from those before them, so the scene is written whole")
             light.place(core, compiler)
             tokens.place(scene)
             edge.place(core, compiler)
@@ -182,7 +186,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             light.settle(core, nets)  # it takes the place of what the others settle
             light.lamp.settle(core, compiler)
             view_of_scene.emit(scene, compiler)
-            if (held := sys.modules.get("palladion.figures.holding")) is not None and held._FIGURES:
+            if (stage := sys.modules.get("palladion.figures.stage")) is not None and any(isinstance(f, stage.Figure) for f in stage.holding._FIGURES):
                 from palladion.figures import glints
 
                 glints.settle(core)  # by the camera and the lamps as they are now
@@ -194,6 +198,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             whole.settle(scene)
             maps.settle(core)
             joined.settle(core)
+            bakes.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             if at is None:
                 cuts.check(compiler)
@@ -206,14 +211,12 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     except _Rollback as done:
         return done.wire
     finally:
-        if replaced is not None:
+        if compiler is not None:
             for it in compiler.items:
                 vars(it).pop("_compiler", None)
-            if "lens" in compiler.__dict__:
-                compiler.lens.close()
-            if "shapes" in compiler.__dict__:
-                compiler.shapes.close()
-            _REPLACEMENTS.reset(replaced)
+            for what in ("lens", "shapes"):
+                if what in compiler.__dict__:
+                    compiler.__dict__[what].close()
         whole.done(scene)
         scene.__dict__.pop("_frame_stated", None)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
@@ -257,15 +260,14 @@ class Compiler(PresenceMixin):
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
-        # Each item's replacements, resolved once for the compile and judged as the SDK's own
-        # or not (`replacements`): presence and the proof of the live reads of points read it.
-        self.replacements = Replacements(core=self.core)
-        self.replacements.admit([*self.items, *self.__dict__.get("_wrappers", ())])
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.pinned: list[late_cues.Pin] = []
         self.slips: dict[int, int] = {}  # id(item) -> how many Flicks after its `.at` it starts
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
+        self.turns: dict[int, tuple] = {}  # id of an instant of no item -> (the item with which it comes, or None: before all; a share: of
+        # those with one item the lower ones come first)
+        self.ends: set[int] = set()  # those of `turns` at which that item is over
         self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
         self.fixed_flicks: dict[int, int] = {}  # interval id -> its fixed length in flicks (`beat`)
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
@@ -291,6 +293,11 @@ class Compiler(PresenceMixin):
         return Lens(self)
 
     @cached_property
+    def returns(self):
+        """What comes in again, or is taken off by something else, before it is gone (`takeover.py`)."""
+        return takeover.Returns(self)
+
+    @cached_property
     def _reshapes(self) -> bool:
         """Whether an animation changes a shape."""
         return any(getattr(item, "_changes_shape", False) for item in self.items)
@@ -302,29 +309,37 @@ class Compiler(PresenceMixin):
 
         return Shapes(self)
 
-    @property
-    def owners(self) -> owners.Owners:
-        """Which owners have been edited by each item's start and what they
-        hold then (`owners.py`). The compile makes it once the solve is read (`compile`, step
-        4) for `owners.refuse` and the lens; asked of a compiler that has not
-        compiled, it is made then, from the tree alone."""
-        got = self.__dict__.get("_owners")
-        if got is None:
-            got = self.__dict__["_owners"] = owners.table(self)
-        return got
-
     def _will_solve(self) -> bool:
         """Whether step 3 reads a solve: something only solved frames order (`_needs_solve`), and a
         solver to ask."""
         return _needs_solve(self.root_item) and solve.tool() is not None
 
     def _solve_now(self) -> None:
-        """Step 3 of the compile: the solve of the timing table as it stands. Where no order
-        depends on it, ask only to check what is held to a moment and the groups' ends, and leave
-        the on-time compile alone."""
-        ordering = _needs_solve(self.root_item)
+        """Step 3 of the compile: the solve of the timing table. What is held to a share of how long something lasts goes, once
+        that is solved, by the frames it takes then, till a solve leaves those as they were."""
+        shared = [p for p in self.pinned if getattr(p.point, "_shares", ())]
+        written = len(self.core.constraints())
+        waits = self._solve_table(bool(shared))
+        for _ in range(8 if shared else 0):  # two are enough, but where what lasts so long is itself held to the share
+            self.__dict__["_shared"] = self.model_frames() or {}
+            at = {id(p): int(self.point(p.point)[1]) for p in shared}
+            if all(p.offset == at[id(p)] and p.constraint.lo == p.constraint.hi for p in shared):
+                break
+            self.core.release(written)  # what the solve that was had added
+            self.slips.clear()
+            for p in self.pinned:
+                p.offset = at.get(id(p), p.offset)
+                p.constraint.lo = p.constraint.hi = T.Flicks(p.offset)
+            waits = self._solve_table(True)
+        if waits:
+            late_cues.warn(self, self._solved)
+
+    def _solve_table(self, ordering: bool) -> bool:
+        """The solve of the timing table as it stands. Where no order depends on it, ask only to check what is held to a
+        moment and the groups' ends, and leave the on-time compile alone. Whether something waits past its moment."""
+        ordering = ordering or _needs_solve(self.root_item)
         if not ordering and not self.pinned and not group_ends.could_hold(self):
-            return
+            return False
         warn = False
         try:
             if not ordering:
@@ -333,13 +348,13 @@ class Compiler(PresenceMixin):
                     group_ends.settle(self, got)
                 elif self.for_build:
                     raise solve.NoSolverAnswered(solve.why_missing())
-                return
+                return False
             self.__dict__["_asked_solve"] = True
             got = self._read_solve(self.core.timing_wire)
         except solve.SolveRefused as error:
             if not ordering and not self.pinned:  # asked for the groups' ends alone: the build says it
                 self.__dict__.pop("_solve_refused", None)
-                return
+                return False
             if not self.pinned or error.code not in ("TIMING_CONFLICT", "GRID_INFEASIBLE"):
                 raise
             late_cues.recover(self, error)
@@ -350,18 +365,16 @@ class Compiler(PresenceMixin):
             settled = group_ends.settle(self, got)
             if settled is not got:
                 got = self._read_solve(self.core.timing_wire)
-            if warn:
-                late_cues.warn(self, got)
             self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
         elif self.for_build:
             raise solve.NoSolverAnswered(solve.why_missing())
+        return warn and got is not None
 
     @property
     def order_route(self) -> str:
-        """How the scene-list model orders this compile's `Parallel`s: "solved" (the solver
+        """How this compile orders what a `Parallel` holds: "solved" (the solver
         answered at step 3), "windows" (an order needed the solve and no solver was found,
-        so the model answered from the tree's proved windows, as before the solve was
-        asked), "refused" (the solver answered with a refusal, `solve.SolveRefused`, which
+        so it goes by the windows that the tree proves), "refused" (the solver answered with a refusal, `solve.SolveRefused`, which
         the compile raises), or "none" (no `Parallel` asked an order, or the compile has not
         reached step 3)."""
         if "_solve_refused" in self.__dict__:  # any read of the solve, step 3's, a later one or the end check's
@@ -432,8 +445,7 @@ class Compiler(PresenceMixin):
         return got
 
     def model_frames(self) -> dict | None:
-        """The solved frames the scene-list model orders by: `id(item) -> (start, end)` of
-        every item with an interval, from the compile's step-3 solve; None where none was
+        """`id(item) -> (start, end)`, in frames, of every item with an interval, from the compile's step-3 solve; None where none was
         read (no `Parallel` to order, no solver, or not compiling)."""
         return self.__dict__.get("_model_solved")
 
@@ -466,6 +478,16 @@ class Compiler(PresenceMixin):
             return span
         i = self.__dict__.get("_solved_index", {}).get(id(iv))
         return None if i is None else got.intervals[i]
+
+    @cached_property
+    def _clips_by_frame(self) -> ClipsByFrame:
+        solved = self.__dict__["_solved"]
+        return ClipsByFrame(lambda iv: self._interval_frames(iv, solved))
+
+    def clips_about(self, node: Node, prop: str, first: int, last: int):
+        """The clips on `node.prop`, in the order they were written, but for those that lie apart from the frames `first` to `last`
+        (most of them, where there are many): asked once the solve is read."""
+        return self._clips_by_frame.about(node, prop, first, last)
 
     def require_solve(self) -> "solve.SolvedFrames":
         """The build's solve of the table as it stands, read now where this compile has read
@@ -557,8 +579,8 @@ class Compiler(PresenceMixin):
             where = f"{site[0]}:{site[1]}" if site else "an unknown line"
             c, d = now if now is not None else ("?", "?")
             raise RuntimeError(f"Internal error: the solve placed {what} at {where} on frames {before[0]}–{before[1]} "
-                               f"before the compile's later requirements and on {c}–{d} after them; the scene-list "
-                               "model ordered it by the first.")
+                               f"before the compile's later requirements and on {c}–{d} after them, and it was "
+                               "put in order by the first.")
 
     # -- the nodes the transaction restores --------------------------------------------
     def outside(self) -> list[Node]:
@@ -691,20 +713,10 @@ class Compiler(PresenceMixin):
             if self.only is not None:
                 self.only.leave_the_rest()
             return
-        # The solve page's B1: where the solve is read, the owners' table (the model's first
-        # order question) and its refusal come after it (below); where none is read (nothing
-        # to order, no solver), they come first, so a refusal of the owners' table keeps its
-        # precedence over the intervals'.
-        self.classify_sub_frame_plays()
-        solving = self._will_solve()
-        if self.for_build and not solving and _needs_solve(self.root_item):
-            # a build whose order needs the solve, with no solver: refused before the owners'
-            # table, which on the windows route could tell the author to change a valid scene
+        if self.for_build and _needs_solve(self.root_item) and not self._will_solve():
+            # a build whose order needs the solve, with no solver
             self.__dict__["_asked_solve"] = True
             raise solve.NoSolverAnswered(solve.why_missing())
-        if not solving:
-            self.__dict__["_owners"] = owners.table(self)
-            owners.refuse(self)
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self._fractional_groups: list = []  # (group, beat, windows at its shorter and longer legal lengths)
@@ -729,18 +741,18 @@ class Compiler(PresenceMixin):
             if id(stand) in self.intervals:
                 self.intervals[wid] = self.intervals[id(stand)]
         self.pins()
-        # The solve page's B1: the solve of the table as it stands, then the owners' table (the
-        # model's first order question) and its refusal.
         late_cues.keep_lengths(self)
         self._solve_now()
         for group, beat, short, long in self._fractional_groups:
             start, end = self._interval_frames(beat, self.require_solve())
             n = end - start
             self._member_clocks(group, beat, n, short if n * self.core.frame == beat.min else long)
-        self.returns = takeover.Returns(self)
-        if solving:
-            self.__dict__["_owners"] = owners.table(self)
-            owners.refuse(self)
+        self.seats = Seats(self)
+        if self.lens.changers:
+            self.seats.take()
+        self.carriers = Carriers(self)
+        self.carriers.take()
+        self.returns.settle()
         for h in self._declaring_handles():  # what stays live under an animation, before any clip is written
             declare = getattr(h, "_declare_live", None)
             if declare is not None:
@@ -749,22 +761,30 @@ class Compiler(PresenceMixin):
             stale.refuse(self)
         self._assign_during()
         self._hooks("_plan")
+        if self.lens.changers:
+            self.lens.check_named()
         self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")
+        if "shapes" in self.__dict__:
+            self.shapes.even()
         self.emit_leaves()
         self.properties.make_one(self)  # the clips that overlap, before anything reads them
         if "shapes" in self.__dict__:
             self.shapes.write()  # on what the others have made of the object
+        self.carriers.go_there()
         self.stands.settle()  # what is written at length, for a node that may not stand as its short changes need
         self.moves.make_one(self)  # which measures copies of what the others have painted
         self._updaters("_emit_updaters")
+        self.seats.write()
+        self.carriers.write()
         self._check_clocked()
+        self._check_bends()
         if self.only is None:
             self.stands.check()
         spin.refuse_deep(self._declaring_handles() if self.stands.writes else (), self.stands.tilters)
         self._hooks("_check")
-        if "lens" in self.__dict__:
+        if self.lens.prepared:
             # Presence needs authored operands. Resolve holds first, while
             # builders and nested groups still name their planned subjects;
             # freeze_unwritten can be the first reader of a held channel.
@@ -780,11 +800,11 @@ class Compiler(PresenceMixin):
         self._settle_forms()
         self.maps.apply(self)  # after inspecting authored poses, before presence and trails
         self._check_conditioning()
-        self.presence_items: list = []
-        self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
-        self._walk_presence(root, None)
+        self.carriers.put_aside()
+        self.extra_exprs += self.carriers.exprs()
         self.presence()
+        self.carriers.put_back()
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self._flows()  # after presence, which says when one is there, and before a trail, which may be of one of them
         stepped.emit(self)
@@ -794,6 +814,8 @@ class Compiler(PresenceMixin):
         self.never_on_screen()
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
+        if "lens" in self.__dict__ and self.lens.changers:
+            self.followers = Followers(self).go_over()
         self._stand()
         own_time.lower(self)  # every clip is written, and what the frame reaches goes by it
         self.trackers()
@@ -801,9 +823,12 @@ class Compiler(PresenceMixin):
             from palladion.sound import write_sounds
 
             write_sounds(self)
+        from palladion import light
+
+        light.finer(self)  # by every clip of the film, those that one frame leaves out as well
         if self.only is not None:
             self.only.leave_the_rest()
-        elif "lens" in self.__dict__ or self.owners:
+        elif "lens" in self.__dict__:
             self.lens.check_live()
         if self.only is None:
             self.properties.refuse(self)
@@ -824,9 +849,11 @@ class Compiler(PresenceMixin):
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
-            from palladion.figures import holding
+            from palladion.rig import holding
 
             holding.place(self)
+        if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
+            between.place_round(self.core)
         place(self)
         light.stand(self)
 
@@ -1000,24 +1027,7 @@ class Compiler(PresenceMixin):
                 _, bounds = g.clock(f, frames=n)
                 return list(zip(g._played(), bounds[:-1], bounds[1:], strict=True))
 
-            total = T.to_flicks(g.max_end_time)
-
-            def at(t):
-                return (2 * T.to_flicks(t) * n + total) // (2 * total) if total else 0
-
-            spans = []
-            for a, s, e in branches:
-                if isinstance(a, Succession):
-                    # An independent sequence owns its rounded duration. Only
-                    # branches reaching the enclosing end follow its pin;
-                    # rounding a longer sibling must not retime shorter ones.
-                    start = min(n, self.core.frame_offset(T.to_flicks(s)) // f)
-                    length = self.core.frame_offset(T.to_flicks(a.run_time)) // f
-                    end = n if total and T.to_flicks(e) == total else min(n, start + length)
-                    spans.append((a, start, end))
-                else:
-                    spans.append((a, at(s), at(e)))  # a clip on the shared clock
-            return spans
+            return g.branch_frames(f, branches, frames=n)[1]
 
         short = windows(lo)
         long = short if lo == hi else windows(hi)
@@ -1174,28 +1184,20 @@ class Compiler(PresenceMixin):
         clock (`clock`) is the group's, its window its exact start and end there."""
         found = self._checked_branches(g)
         f = self.core.frame
-        M = Fraction(g.max_end_time)
-        R = Fraction(g.run_time)
-        N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+        N, spans = g.branch_frames(f, found)  # the group's clock: its run time in whole frames
         # `Clock.frames`: N only where the group's length is fixed and whole frames (an
         # elastic group's run time is its lower bound)
-        whole = N if g.length[0] == "fixed" and T.to_flicks(R) == N * f else None
-
-        def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
-            return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
+        whole = N if g.length[0] == "fixed" and T.to_flicks(g.run_time) == N * f else None
 
         clocked = any(not isinstance(a, Succession) for a, _, _ in found)
         iv = self.beat(g, length=("fixed", T.Flicks(N * f))) if clocked else self.beat(g)
         self.leaves.append((g, iv))
         branches = [iv]
-        for a, start, end in found:
+        for (a, start, end), (_, b0, b1) in zip(found, spans, strict=True):
             if isinstance(a, Succession):
-                offset = float(start) / float(M) * float(R) if M else 0.0
-                flicks = T.to_flicks(offset)
-                wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
+                wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
-            b0, b1 = frame_at(start), frame_at(end)
             wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
             ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
             self.intervals[id(a)] = ivm
@@ -1228,7 +1230,10 @@ class Compiler(PresenceMixin):
                 if point is None:
                     continue
                 anchor, offset = self.point(point, it.site)
-                pin = self.core.constrain(anchor, edge, lo=offset, hi=offset, label=f"{type(it).__name__}.{what}",
+                most = offset
+                if getattr(point, "_shares", ()):  # till `_solve_now` knows how long what it has a share of lasts
+                    offset, most = (self.core.frame_offset(n + (getattr(point, "offset", None) or 0)) for n in point._reach(self.core.frame))
+                pin = self.core.constrain(anchor, edge, lo=offset, hi=most, label=f"{type(it).__name__}.{what}",
                                           site=it.site)
                 self.pinned.append(late_cues.Pin(it, point, what, pin, int(offset)))
 
@@ -1255,12 +1260,25 @@ class Compiler(PresenceMixin):
                                      "write the members in a Sequential or Parallel")
                 raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline: put the item in "
                                  "the timeline, or anchor to one that is")
-            return (iv.start if p.which == "start" else iv.end), T.to_flicks(p.later)
+            return (iv.start if p.which == "start" else iv.end), self.after(p)
         n = self.own(p.narration)
         if id(n) not in self.intervals:
             raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
                              "so the speech plays where its words are cued")
-        return self.intervals[id(n)].start, p.offset + T.to_flicks(p.later)
+        return self.intervals[id(n)].start, p.offset + self.after(p)
+
+    def after(self, p) -> int:
+        """How many Flicks a point is later than the edge or the word it names. A share of how long something lasts is one of
+        the frames that takes, once they are known."""
+        if not p._shares:
+            return T.to_flicks(p.later)
+        spans = self.__dict__.get("_shared") or self.model_frames() or {}
+
+        def took(item):
+            span = spans.get(id(item))  # none of what shares the clock of a group, or never plays
+            return _lasts(item)[0] if span is None else Fraction((span[1] - span[0]) * self.core.frame, T.FLICKS_PER_SECOND)
+
+        return p._reach(self.core.frame, took)[0]
 
     def anchor_key(self, p, site=None, item=None) -> tuple:
         """A point's instant as the tree names it, by what persists: an item's interval and
@@ -1384,6 +1402,16 @@ class Compiler(PresenceMixin):
             return _Write.SET if said.sets else _Write.KEEP if said.later else _Write.PERSIST
         if said is None and (item is None or not resumes_binding(node, prop)):
             return _Write.PERSIST
+        mode = self._live_mode(node, prop, interval, by, absolute)
+        if mode in (_Write.OVERRIDE, _Write.OFFSET, _Write.SKIP) and self.maps.took_off(self, node, prop, item):
+            # Nothing is left for the hold to give back: what is written lasts, as that of any number does.
+            writers = by or (item,)
+            return _Write.MAP if by is not None and len(writers) == 1 and prop in writers[0]._mapped_props else _Write.KEEP
+        return mode
+
+    def _live_mode(self, node: Node, prop: str, interval, by: tuple | None, absolute: bool) -> _Write:
+        """The mode of a write to what follows a value."""
+        item = self.current
         writers = by or (item,)
         moves = by is not None and any(mapped.maps(w, prop) for w in writers)
         maps = moves and len(writers) == 1
@@ -1413,6 +1441,10 @@ class Compiler(PresenceMixin):
                 "one clip cannot mix offsets, overrides or a writer that leaves the binding live. "
                 "Play the writers in a Sequential")
         return modes.pop()
+
+    def changed(self, node: Node, prop: str) -> bool:
+        """Whether a play changes `node`'s `prop`, in a clip or in what a line gave it to go by (`Maps`)."""
+        return bool(node.clips(prop)) or (id(node), prop) in self.bound
 
     @staticmethod
     def _one_step(node: Node, prop: str, writers: tuple) -> None:
@@ -1465,80 +1497,6 @@ class Compiler(PresenceMixin):
         if spans is None:
             spans = self.__dict__["_suspender_spans"] = dict(self._suspending())
         return [(a, spans[id(a)][1]) for a in self._suspenders(node)]
-
-    def on_lists(self, handle):
-        """Where Manim's scene list holds `handle`, as the scene-list model plays the timeline
-        (C3 AD17's model, `listpresence.entries`): each `Span(on, off)` over which the handle
-        is in the family of the list's entries (Manim's `get_mobject_family_members`, the
-        objects whose updaters Manim calls), each end an `Edge(child, item, at)`. It
-        comes on at a play's "begin" (after the play's own additions: its introducers, an
-        absent animated object's add), a `Succession` member's "setup" mid-play, a play's
-        "end" (a replacement's target), or the root's "begin" for a handle listed before
-        the timeline; it goes off at a play's "end" (the item whose clean-up it is: a
-        remover's play, a `Succession`'s or a lagged group's play for a member, Manim
-        cleaning members up at the group's end), where a replace edits it out of a listed
-        owner among them. `off` None: to the scene's end. Each `Edge.child` is the root
-        child as `root_child` names it (a `Sequential` reached only through `Sequential`s
-        from the root flattened). Asked once the intervals are made: the model reads the tree,
-        the authored handles and flags and the scene's frame, never an interval.
-
-        Where the model stops (`stop`, a `listpresence.ModelStops` whose `fact` is the stop
-        as a clause), the spans are right up to the stop and nothing after it is known: a
-        span open at the stop ends `STOPPED`. The model is run for this at the first ask,
-        from authored handles and flags; `presence` runs it again as before, and every
-        answer given here is checked against that run (`_check_on_lists`), an internal
-        error where they part, until the lens's contract 6 (the model never sees planning)
-        makes the second run unneeded. The lens's `at` does not subsume it: `at` answers
-        which nodes a handle stands for, this when Manim's lists hold the authored handle;
-        a read needing both calls both."""
-        if "leaves" not in self.__dict__:
-            raise RuntimeError("internal: on_lists is asked before the timeline's intervals are made (ask from "
-                               "Animation._plan on)")
-        if id(handle) in (belongs := self.__dict__.get("_belongs") or {}):  # a value is there while what it belongs to is
-            handle = belongs[id(handle)][1]
-        run = self.__dict__.get("_on_lists_run")
-        if run is None:
-            from . import listpresence as LP
-
-            run = self.__dict__["_on_lists_run"] = LP.entries(self)
-        got = self._on_lists_of(run, handle)
-        self.__dict__.setdefault("_on_lists_asked", {})[id(handle)] = (handle, got)
-        return got
-
-    def _on_lists_of(self, run, handle):
-        """`on_lists`' answer for `handle` from one run of the model (`listpresence.entries`)."""
-        from . import listpresence as LP
-
-        verdicts, spans = run
-
-        def entry(where):
-            item, edge = where
-            return LP.Edge(self.root_child(item), item, edge)
-
-        if isinstance(getattr(handle, "node", None), Shader):  # on no list of objects: it keeps time all through
-            return LP.OnLists((LP.Span(entry((played(self.root_item), "begin")), None),), None)
-        stop = None if verdicts.stop is None else LP.ModelStops(verdicts.fact or verdicts.stop, verdicts.stop)
-        out = tuple(LP.Span(entry(on), entry(off) if off is not None else (LP.STOPPED if stop else None))
-                    for on, off in spans.get(id(handle), ()))
-        return LP.OnLists(out, stop)
-
-    def _check_on_lists(self, run) -> None:
-        """Every answer `on_lists` gave, against the same read on `presence`'s run of the
-        model: an internal error naming the handle where they part (a stop's place
-        included)."""
-        def same(x, y) -> bool:
-            if not (isinstance(x, tuple) and isinstance(y, tuple)):
-                return x is y  # an item, None or STOPPED (an `Edge` against STOPPED included)
-            return len(x) == len(y) and all(a is b or (isinstance(a, str) and a == b) or same(a, b)
-                                            for a, b in zip(x, y))
-
-        for handle, early in self.__dict__.get("_on_lists_asked", {}).values():
-            late = self._on_lists_of(run, handle)
-            if not same(early.spans, late.spans) or (early.stop is None) != (late.stop is None) or (
-                    early.stop is not None and str(early.stop) != str(late.stop)):
-                name = _name(handle.node) if hasattr(handle, "node") else repr(handle)
-                raise RuntimeError(f"internal: on_lists({name}) answered {early!r} while planning and {late!r} at "
-                                   "presence: the scene-list model read something planning changed")
 
     def _suspending(self) -> list:
         """`(id(item), (item, interval))` for every leaf whose clips may suspend a node:
@@ -1619,13 +1577,13 @@ class Compiler(PresenceMixin):
 
     def followed(self, node: Node, item: Item) -> list[str]:
         """The properties of `node` that follow an expression when `item` plays: those it was made with (`_followed`),
-        unless a line has given them another value since, and those a line gave one to follow (`mapped.Bindings`)."""
+        unless a line has given them another value since or a placement took them off it (`mapped.Maps.took_off`), and
+        those a line gave one to follow (`mapped.Bindings`)."""
         made = _followed(node)
         given = [p for (nid, p) in self.bindings.of if nid == id(node)]
-        if not given:
-            return made
         said = {p: self.bindings.at(node, p, item) for p in dict.fromkeys([*made, *given])}
-        return [p for p, at in said.items() if (p in made if at is None else at.live)]
+        return [p for p, at in said.items() if (p in made if at is None else at.live) and not (
+            self.maps.took_off(self, node, p, item))]
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
@@ -2029,14 +1987,20 @@ class Compiler(PresenceMixin):
         live = {self._write_mode(c.node, p, interval, by=c.by) for p in LINEAR if resumes_binding(c.node, p)}
         return mode if not live or c.prop not in LINEAR else _Write.MAP if _Write.MAP in live else live.pop()
 
-    def change(self, c: Change, interval) -> None:
+    def change(self, c: Change, interval, *, known: bool = False):
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
-        where it suspends a followed property."""
+        where it suspends a followed property. One that goes on after it, or takes over what does, waits
+        until who else writes the property is `known` (`rests.write`), which is given its clip."""
+        if not known and (c.goes_on is not None or c.takes):
+            self._go_on.append((self.current, c, interval))
+            return
         node = c.node
         if _draws_nothing(node):
             return
-        self._note(node, c.prop, lambda n, prop=c.prop: self.change(replace(c, node=n, prop=prop), interval))
+        self._note(node, c.prop, lambda n, prop=c.prop, c=c: self.change(self.shapes.on_another(c, n, prop), interval))
+        if "shapes" in self.__dict__:
+            c = self.shapes.as_the_whole(c, node, c.prop)
         if c.form is not None:
             self.stands.note(self.current, c, interval)
         if c.silent:
@@ -2099,6 +2063,8 @@ class Compiler(PresenceMixin):
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
+        if c.goes_on is not None and mode is _Write.PERSIST:
+            c = replace(c, value=c.goes_on.value)
 
         finish = c.finish
 
@@ -2120,6 +2086,7 @@ class Compiler(PresenceMixin):
                                  f"{len(out)}")
             return out
 
+        clip = None
         if inside:
             self.maps.record(self, c, interval, fn, mode.name)
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
@@ -2136,6 +2103,7 @@ class Compiler(PresenceMixin):
             self.moves.record(self, c, interval, None if inside else clip, edit, None if mode is _Write.PERSIST else mode.name)
         elif not inside:
             self.properties.record(self, c, interval, clip, release, record)
+        return clip
 
     def _note(self, node: Node, prop: str, again) -> None:
         """What is written on a leaf a `Transform` gave a part with no partner is written on that too (`shapes.py`)."""
@@ -2408,6 +2376,25 @@ class Compiler(PresenceMixin):
                         "that interval lasts, where the engine holds one clip of a property at a time: play them one "
                         "after the other in a Succession or a Sequential, so each has its own interval")
 
+    def _check_bends(self) -> None:
+        """Refuses two animations that bend one outline at the same time (a wave, a homotopy), which the engine does by one
+        clip at a time."""
+        for (nid, prop), writers in self.absolute_writers.items():
+            if prop != "geometry" or len(writers) < 2 or nid not in self.touched:
+                continue
+            node, its = self.touched[nid][0], list({id(w): w for w in writers}.values())
+            for i, b in enumerate(its):
+                for a in its[:i]:
+                    if self.before(a, b) or self.before(b, a):
+                        continue
+                    spans = self._solved_pair(self._timed(a), self._timed(b))
+                    if spans is None or max(s for s, _ in spans) >= min(e for _, e in spans):
+                        continue
+                    raise DiagnosticError(
+                        "PROPERTY_CONFLICT", f"{_written(a)} and {_written(b)} bend the outline of {_name(node)} at once, and one "
+                        "outline is bent by one at a time.", *b.site[:2], fix=f"{self.put_in_order(a, b)}. Or make the two one, "
+                        "`P.Homotopy(lambda x, y, z, t: ..., mob)`, whose function does both.")
+
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""
         # A compile result, not an edit to a played animation's parameters.
@@ -2593,6 +2580,8 @@ class Compiler(PresenceMixin):
         while n is not None:
             chain.append(n)
             n = n.parent
+        if self.carriers.of:  # and what it goes along with, at any time
+            chain += self.carriers._goes_by([node])
         if any(p in _PLACE for x in chain for p in self.followed(x, item)):
             return True
         ids = {id(x) for x in chain}
@@ -2692,14 +2681,14 @@ class Compiler(PresenceMixin):
         return ends[0] if ends[0] == ends[1] else None
 
     def held(self, node: Node, prop: str, *, at: Item, base=_current,
-             alongside: tuple = (), beyond: int = 0, frame: int | None = None) -> tuple[float, ...] | None:
+             alongside: tuple = (), beyond: int = 0, later=None, frame: int | None = None) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip that ends
         before `at` starts (`before`), in that order. None when that is not a number known at compile:
         an expression, a clip in no order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
-        `beyond` such clips are known to come after `at`.
+        `beyond` such clips are known to come after `at`, and so are those of the leaves of which `later(leaf)` holds.
         `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
         those of the leaves `alongside`, which the tree proves start with `at`, when they
         last (a warp's capture leaves those out; one of no length it takes). `frame`: the one on which `at` starts,
@@ -2740,7 +2729,8 @@ class Compiler(PresenceMixin):
                 continue
             if self.before(leaf, at):
                 before.append((k, leaf, end))
-            elif not self.before(at, leaf) and (prop in TRANSFORM or not self.returns.after(leaf, at)):
+            elif not self.before(at, leaf) and not (later is not None and later(leaf)) and (
+                    prop in TRANSFORM or not self.returns.after(leaf, at)):
                 return None
 
         def ordered(a, b) -> bool:
@@ -2991,29 +2981,79 @@ class Compiler(PresenceMixin):
         self.__dict__["_leaves_emitting"] = True  # `live` is declared before this
         self.suspending = [pair for _, pair in self._suspending()]
         self._covered_holds: set[tuple] = set()  # (node id, property, holding item id) supplied by a writer
-        for a, iv in self.leaves:
-            self.current = a
-            a.emit(self, iv)
-        changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
-        for *_, a, _ in self.remapped:
-            self._record_changes(a, changes[id(a)])
+        self._go_on: list = []  # (animation, change, interval): what goes on after its animation, or takes over what does
+        steps = [((a,), lambda a=a, iv=iv: a.emit(self, iv)) for a, iv in self.leaves]
+        changes = {}
+
+        def asked() -> dict:  # each member once
+            if not changes:
+                changes.update((id(a), self.carriers.changes(a, a.changes())) for *_, a, _ in self.remapped)
+                for *_, a, _ in self.remapped:
+                    self._record_changes(a, changes[id(a)])
+            return changes
+
+        def member(g, k, span, a, iv):
+            for c in asked()[id(a)]:
+                # it ends on its finish, not on the last sample of the group's clock
+                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
+                                    destination=None, goes_on=g.member_goes_on(k, span, c)), iv)
+
         runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:
                 group, token, index = self.fold_of[id(a)]
                 runs.setdefault(token, (group, []))[1].append((index, a, iv))
                 continue
-            self.current = a
-            for c in changes[id(a)]:
-                # it ends on its finish, not on the last sample of the group's clock
-                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
-                                    destination=None), iv)
+            steps.append(((a,), partial(member, g, k, span, a, iv)))
         for group, run in runs.values():
-            self._emit_folded(group, run, changes)
+            steps.append((tuple(a for _, a, _ in run), lambda group=group, run=run: self._emit_folded(group, run, asked())))
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
-            self.current = a
-            a._write_clips(self, iv)
+            steps.append(((a,), lambda a=a, iv=iv: a._write_clips(self, iv)))
+        for items, write in self._in_turn(steps):
+            self.current = items[0]
+            write()
+        rests.write(self, self._go_on)
         self.current = None
+
+    def _in_turn(self, steps: list):
+        """`steps`, `(items, what writes them)`, as listed, but for a move of what follows a value: that is written before
+        any of the same object that the film plays after it, which is written by what the move left (`Maps.took_off`)."""
+        def subjects(items) -> dict:
+            return {id(n): n for a in items for n in type(a).subjects(a)}  # an author's own may keep something else by that name
+
+        def moves(items) -> set:
+            todo, props = list(items), set()
+            while todo:
+                a = todo.pop()
+                props.update(p for p in TRANSFORM if mapped.maps(a, p))
+                todo.extend(getattr(a, "animations", ()))
+            return {i for i, n in subjects(items).items() if any(resumes_binding(n, p) for p in props)} if props else set()
+
+        play = {id(x): i for i, x in enumerate(self._root_children()[0])}  # each play of the root begins as the last is over
+
+        def nth(items) -> int:
+            return play.get(id(self.root_child(items[0])), 0)
+
+        live = sorted(((nth(items), k, items, of) for k, (items, _) in enumerate(steps) if k and (of := moves(items))),
+                      key=lambda x: x[:2], reverse=True)
+        done = set()
+
+        def write(k):
+            if k in done:
+                return
+            done.add(k)
+            while live and live[-1][1] in done:
+                live.pop()
+            items = steps[k][0]
+            if live and live[-1][0] <= (here := nth(items)):
+                its = subjects(items).keys()
+                for _, j, first, of in list(itertools.takewhile(lambda x: x[0] <= here, reversed(live))):
+                    if j not in done and of & its and any(self.before(x, a) for x in first for a in items):
+                        yield from write(j)
+            yield steps[k]
+
+        for k in range(len(steps)):
+            yield from write(k)
 
 
 def _seconds(x) -> str:
@@ -3055,17 +3095,14 @@ def _sampled_group(g: Succession, k: int, a, exact: bool, f: int, first: int, la
 def _proved_frames(root, frame: int) -> dict:
     """The windows route's frames (`Compiler.solved_frame` with no solver): `id(item) ->
     ((lo, hi), (hi_lo, hi_hi))`, each edge's window of frames from the scene's start, for
-    every item whose edge the tree alone places, as `scenelist._windows` proves a timed
-    `Parallel`'s from its start. Only a tree with no anchor, no `.until` and no empty
-    group anywhere (`scenelist._pinned`: nothing the solve holds a group for) is proved;
+    every item whose edge the tree alone places. Only a tree with no anchor, no `.until` and no empty
+    group anywhere (`_pinned`: nothing the solve holds a group for) is proved;
     in it, plain `Sequential`s and `Parallel`s place their children, and an item of a
     fixed length (no narration) ends a length later. An edge after anything else (an
     elastic item, a narration) is not proved, and nothing inside a lagged group is; nor is
     the end of a group that places members on intervals of its own (`_placed_inside`), or
     any edge after it."""
     from palladion.narration.narration import Narration
-
-    from .scenelist import _frames, _pinned, _plain
 
     out: dict = {}
     if root is None or _pinned(root):
@@ -3075,7 +3112,7 @@ def _proved_frames(root, frame: int) -> dict:
         """Places `it` at [lo, hi] (None: not proved); returns its end's window or None."""
         it = played(it)
         start = (lo, hi) if lo is not None else (None, None)
-        if isinstance(it, (Sequential, Parallel)) and not _plain(it):
+        if isinstance(it, (Sequential, Parallel)) and type(it) not in (Sequential, Parallel):
             out[id(it)] = (start, (None, None))
             return None
         if isinstance(it, Sequential):
@@ -3089,8 +3126,8 @@ def _proved_frames(root, frame: int) -> dict:
                 (max((e[0] for e in ends), default=lo), max((e[1] for e in ends), default=hi))
         elif isinstance(it, Animation) and not isinstance(it, Narration) and it.length[0] == "fixed" \
                 and lo is not None and not _placed_inside(it):
-            a, b = _frames(it.length[1], frame)
-            end = (lo + a, hi + b)
+            n, rest = divmod(T.to_flicks(it.length[1]), frame)
+            end = (lo + n, hi + n + (rest != 0))  # what is not whole frames is a window
         else:
             end = None
         out[id(it)] = (start, end if end is not None else (None, None))
@@ -3099,6 +3136,22 @@ def _proved_frames(root, frame: int) -> dict:
     root_ = played(root)
     walk(root_, 0, 0)
     return out
+
+
+def _pinned(root) -> bool:
+    """Whether the tree of `root` holds an anchor (`.at`, `.until`) or a group with nothing in it, which the compile
+    writes as a wait. The solve measures a wait from the content before it, and to shorten it buys a hold on that path
+    (timing.h), so a group before one of these can end after its last child."""
+    stack = [root]
+    while stack:
+        its = [it := stack.pop(), played(it)]
+        if any(x._at is not None or x._until is not None for x in its):
+            return True
+        it = its[1]
+        if isinstance(it, (Sequential, Parallel)) and not it.items or isinstance(it, Succession) and not it.animations:
+            return True
+        stack.extend(held(it))
+    return False
 
 
 def _placed_inside(a) -> bool:
@@ -3116,20 +3169,14 @@ def _placed_inside(a) -> bool:
         return True  # refused where the compile places it
 
 def _needs_solve(root) -> bool:
-    """Whether the scene-list model has something only solved frames order (the solve
-    page's B6): a `Parallel` whose plays the model takes as two or more (`scenelist.
-    from_timeline`: leaves of one fixed length with no anchor are one play, a narration or
-    a call between plays none), so its branches must be related; or one whose leaves are
-    all one play of several, whose clean-up sits on the `Parallel` only where the solve
-    ends both on one frame (`listpresence._together`); or a group with members on intervals
-    of their own beside others, whose leaves the tree leaves unordered (`_gap`)."""
+    """Whether the order of something may rest on solved frames alone (the solve page's B6): a `Parallel` of two animations
+    or more; or a group with members on intervals of their own beside others, whose leaves the tree leaves unordered
+    (`_gap`)."""
     from palladion.narration.narration import Narration
-
-    from .scenelist import _no_play
 
     def plays(it) -> bool:
         it = played(it)
-        if _no_play(it) or isinstance(it, Narration):
+        if it._no_play or isinstance(it, Narration):
             return False
         if isinstance(it, (Sequential, Parallel)):
             return any(plays(c) for c in it.items)
@@ -3142,7 +3189,7 @@ def _needs_solve(root) -> bool:
             # members on intervals of their own (`_branches`: a Succession, a member writing
             # clips of its own) beside other members: their leaves are unordered by the tree,
             # and a suspension cluster across them (`_gap`) spans their solved frames
-            members = [a for a in it._played() if not _no_play(a)]
+            members = [a for a in it._played() if not a._no_play]
             if not isinstance(it, Succession) and len(members) > 1:
                 try:
                     if it._branches():
@@ -3155,7 +3202,7 @@ def _needs_solve(root) -> bool:
             lengths, merged, other = {}, 0, 0
             for c in it.items:
                 c = played(c)
-                if _no_play(c):
+                if c._no_play:
                     continue
                 if isinstance(c, Animation) and c._at is None and c._until is None and c.length[0] == "fixed":
                     lengths[c.length[1]] = lengths.get(c.length[1], 0) + 1

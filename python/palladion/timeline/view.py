@@ -286,11 +286,14 @@ def emit(scene, compiler=None) -> None:
     Runs inside `compile.wire`'s transaction, after the compile; puts nothing in while the
     camera has not moved. Refuses, first, anything on the group the camera's calls did not
     write and any read of it but the zoom."""
-    from palladion.mobject import inset
+    from palladion.mobject import inset, stage
 
     root = scene.core.root
     fixed = scene.core.in_frame = _in_frame.sides(root)
-    frames = inset.place(scene, compiler)  # of the views that show a part of the picture: each beside the group
+    frames, others = inset.place(scene, compiler)  # of the views that show a part of the picture: each beside the group; of a stage
+    for f in others:
+        f.parent = root
+        root.children.append(f)
     g = scene.__dict__.get("_view")
     if g is None:
         if not fixed and not frames:
@@ -307,6 +310,7 @@ def emit(scene, compiler=None) -> None:
     if fixed:
         _holds(root, fixed)
         if not changed and not frames and in_world(root) is not None:  # flat things lie over the 3D ones as it is
+            inset.leave_out(root, fixed)
             _elide(root, g)
             _paint_last(root, fixed)
             return
@@ -320,12 +324,13 @@ def emit(scene, compiler=None) -> None:
         raise ValueError("internal: the scene's root states nothing (it is the identity, with stroke scale 1), and "
                          "the view group hangs directly from it")
     # What sees layers in the world is a camera beside the picture, not in it.
+    stages = [*stage.spaces(root), *others]
     cameras = [c for c in root.children if isinstance(c, Camera)] if layers else []
     _screen_only(root, changed, cameras=not cameras)
     cameras += [c for c in root.children if c is scene.core.finish]  # nor is what is done to the whole of it
     g.stroke_scale = stroke_scale_of(g)
     effects = [c for c in root.children if isinstance(c, Shader)]  # done to the picture, not in it
-    apart = {id(c) for c in (*fixed, *cameras, *effects)}
+    apart = {id(c) for c in (*fixed, *cameras, *effects, *stages)}
     content = [c for c in root.children if id(c) not in apart]
     for c in content:
         c.parent = g
@@ -333,7 +338,7 @@ def emit(scene, compiler=None) -> None:
     g.parent = root
     for f in frames:
         f.parent = root
-    root.children[:] = [g, *frames, *cameras, *effects, *fixed]
+    root.children[:] = [g, *frames, *cameras, *effects, *fixed, *stages]
     _choose_frames(root, g)
     scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
 
@@ -371,13 +376,14 @@ def _elide(root: Node, g: Node) -> None:
 
 
 def in_world(root: Node, itself: bool = False, cameras: bool = True) -> tuple | None:
-    """The first node under `root` (or `root` too) that is not screen 2D content, and what it is. `cameras`: a camera is
-    not."""
+    """The first node under `root` (or `root` too) that is not screen 2D content, and what it is; none of a stage beside it.
+    `cameras`: a camera is not."""
     from palladion.core import Density, Light, Lines, Surface
 
     kinds = {Surface: "a Surface", Light: "a Light", Density: "light or mist in the air", Lines: "lines in space",
              **({Camera: "a Camera"} if cameras else {})}
-    for n in _subtree(root):
+    stages = {id(c) for c in root.children if isinstance(c, Group) and c.space is not None}  # beside it, each a scene of its own
+    for n in _subtree(root) if not stages else [root, *(x for c in root.children if id(c) not in stages for x in _subtree(c))]:
         if n is root and not itself:
             continue
         what = next((w for k, w in kinds.items() if isinstance(n, k)), None)
@@ -666,16 +672,16 @@ def _exprs_of(n: Node) -> list:
                    [_fields(c) for c in n.clips()], n.expressions() if isinstance(n, Table) else ()], [])
 
 
-def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None,
+def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = None, alone: bool = False,
                   numbers: bool = False) -> None:
     """Each read in any value the nodes under `root` hold (their properties, geometry,
     layout members, clips and formulas of rows) replaced by `leaf(read)` where that is not None; by
     `of_node(node)(read)` where what it becomes depends on the node that holds it. `known`: whole
-    expressions with what is written for each, by id, before its reads are replaced. `numbers`: a
-    property left with nothing that varies is written as the numbers it comes to."""
+    expressions with what is written for each, by id, before its reads are replaced. `alone`: of `root` itself only.
+    `numbers`: a property left with nothing that varies is written as the numbers it comes to."""
     from palladion.mobject.values import fold
 
-    nodes = _subtree(root)
+    nodes = [root] if alone else _subtree(root)
 
     def made(exprs, leaf) -> dict:
         stated = X.replace_leaves(exprs, lambda e: None, known) if known else exprs

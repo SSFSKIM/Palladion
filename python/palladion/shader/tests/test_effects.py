@@ -18,7 +18,7 @@ from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.shader import source
+from palladion.shader import effects, source
 
 LOOK = Path(__file__).parent / "look" / "look.slang"
 WALL = np.arange(48, dtype=np.uint8).reshape(3, 4, 4)
@@ -530,8 +530,8 @@ struct Look : IFrameEffect {
         s.camera.add_effects(e, e.copy())
         s.wait(1)
         w = Wire(s)
-        textures = {t.Field().decode(): t for t in (w.shader(w.effects[0]).Textures(i) for i in range(2))}
-        assert w.shader(w.effects[1]).Textures(1).Node() == textures["table"].Node()  # a copy reads the same one
+        textures, copied = ({t.Field().decode(): t for t in (w.shader(k).Textures(i) for i in range(2))} for k in w.effects)
+        assert copied["table"].Node() == textures["table"].Node()  # a copy reads the same one
         grid = w.table(textures["table"].Node(), fb.SampledField)
         assert [grid.Axes(i).Count() for i in range(grid.AxesLength())] == [held.shape[1], held.shape[0]]
         data = fb.ColumnData.GetRootAs(w.wire.resources[grid.Columns(textures["table"].Column()).Data().Index()][1])
@@ -590,3 +590,32 @@ def test_a_word_that_is_no_field_stays_the_engines_and_the_two_are_told_apart(tm
     with pytest.raises(ValueError, match="declares a field `size` too"):
         pl.ShaderTexture(file, "Look", size=(8, 8), ink=pl.RED)
     assert pl.ShaderTexture(file, "Look", size=(8, 8), ink=pl.RED, values={"size": .5}).node.size == (8, 8)
+
+
+def test_a_field_given_a_value_that_goes_on_changing_at_a_line_after_a_play_says_what_to_write():
+    s, look, v = pl.Scene(fps=10), smear(), pl.ValueTracker(.3)
+    s.camera.add_effects(look)
+    s.add(v, pl.Square())
+    s.wait(.5)
+    with pytest.raises(NotImplementedError, match=r"(?s)x\.animate\(run_time=0\)\.set\(.*ValueTracker"):
+        look.set(radius=v.value)
+        s.to_wire()
+    s, look = pl.Scene(fps=10), smear()  # and what it says is taken
+    s.camera.add_effects(look)
+    s.add(pl.Square())
+    s.wait(.5)
+    s.play(look.animate(run_time=0).set(radius=look.radius + .1))
+    s.wait(.5)
+    s.to_wire()
+
+
+def test_what_a_slang_text_says_beside_its_other_types() -> None:
+    text = """
+struct Params { float a; };  // one { that opens nothing
+struct One : ISurfaceMaterial { float f() { if (a) { b(); } } float base; };
+struct Two : ISurfaceMaterial { int g() { return 1; } }
+struct Three : IMatter { };
+struct Open : ISurfaceMaterial { int h() { """
+    said = effects._said_by(text, "Two", "ISurfaceMaterial|IPaintedSurface")
+    assert "struct Two : ISurfaceMaterial { int g() { return 1; } }" in said and "struct Three : IMatter { };" in said
+    assert "One" not in said and "base" not in said and "Open" not in said and "h()" not in said and "opens nothing" not in said

@@ -10,8 +10,9 @@
 # `pld-scene verify --all-modes` and `pld-scene sheet` on each scene of examples/SUPPORTED as `replay` kept it
 # (<scene>/run/scene.pldn); the workloads of D9 built here and verified the same way; D2's tripwire on the mirrored
 # regions of cpp/eval/ with D19's readers' census. Its summary is scene-values.txt in the artifacts.
-# What each host runs (C12's recommendation, placed by the Phase 1 writer, 2026-12-16): `cross` runs everything in full
-# (about 7-9 minutes); `mac` runs the SUPPORTED scenes in full and each workload over its first frames
+# What each host runs (C12's recommendation, placed by the Phase 1 writer, 2026-12-16): `cross` runs every scene and the
+# tripwire, and the workloads in full where the change touches what these values come from (cpp/scene, cpp/eval,
+# cpp/ir/schema: ci/areas.toml), else as many frames of each as show each kind of step; `mac` runs the SUPPORTED scenes in full and each workload over its first frames
 # (`--workload-frames first`) with no tripwire (`--no-tripwire`; `unit` runs it on mac), about 1.5-2 minutes of the
 # mini's one slot in place of 6-7. Parity: what mac alone proves is that a description's bytes equal production's
 # on arm64 under Apple's toolchain (floating-point contraction, the NEON hash path, the standard library's
@@ -27,13 +28,21 @@ groups = ["premerge"]
 timeout = 60
 
 [[job]]
-# The same on Linux over both hosts' packages, everything in full: what `replay` kept on `mac` and on `l4`, each
-# verified here.
+# The same on Linux over both hosts' packages: what `replay` kept on `mac` and on `l4`, each verified here, once where
+# the two are the same bytes.
 name = "scene-values"
 hosts = ["cross"]
 consumes = [{ job = "replay", hosts = ["mac", "l4"] }]
-run = 'bash cpp/scene/tools/m4/scene_values.sh "$PALLADION_ARTIFACTS" "$PALLADION_GATE_INPUTS/replay/mac/replay" "$PALLADION_GATE_INPUTS/replay/l4/replay"'
+run = 'bash cpp/scene/tools/m4/scene_values.sh --workload-frames auto "$PALLADION_ARTIFACTS" "$PALLADION_GATE_INPUTS/replay/mac/replay" "$PALLADION_GATE_INPUTS/replay/l4/replay"'
 groups = ["premerge"]
+timeout = 60
+
+[[job]]
+# The whole length of every workload, whatever changed: in no group, `tools/gate run scene-values-full`.
+name = "scene-values-full"
+hosts = ["cross"]
+consumes = [{ job = "replay", hosts = ["mac", "l4"] }]
+run = 'bash cpp/scene/tools/m4/scene_values.sh "$PALLADION_ARTIFACTS" "$PALLADION_GATE_INPUTS/replay/mac/replay" "$PALLADION_GATE_INPUTS/replay/l4/replay"'
 timeout = 60
 
 [[job]]

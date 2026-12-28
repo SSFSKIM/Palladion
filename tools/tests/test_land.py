@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -140,6 +141,23 @@ def test_a_status_cannot_stand_in_for_the_hosted_check(world):
     assert r.returncode != 0 and "premerge (linux) (check run absent)" in r.stderr
 
 
+@pytest.mark.parametrize("runs, lands", [
+    (["success", "skipped"], True),  # started by hand on the commit, before another pull request at it skipped its own
+    (["skipped", "success"], True),
+    (["failure", "skipped"], False),
+    (["success", "failure", "skipped"], False),  # of those that ran, the latest
+    (["skipped"], False),
+])
+def test_a_skipped_hosted_check_says_nothing_of_the_commit(world, runs, lands):
+    wt, head = world.branch("a")
+    world.green(head, checks={"premerge (linux)": runs})
+    r = world.land(wt, "a", "--dry-run")
+    assert (r.returncode == 0) is lands, r.stderr
+    if not lands:
+        assert f"premerge (linux) (check run {runs[-2] if len(runs) > 1 else 'skipped'})" in r.stderr
+        assert ("gh workflow run gate --ref a" in r.stderr) is (runs == ["skipped"])
+
+
 def test_a_candidate_cannot_drop_a_context_trunk_requires(world):
     weaker = "\n".join(l for l in HOSTS.splitlines() if not l.startswith("status"))
     wt, head = world.branch("a", "ci/hosts.toml", weaker)
@@ -174,6 +192,125 @@ def test_second_candidate_on_one_tip_waits_until_it_merged_main_and_passed_again
     world.green(head_b2)
     r = world.land(wt_b, "b")
     assert r.returncode == 0, r.stderr
+
+
+@pytest.fixture
+def merges_trees(world):
+    if subprocess.run(["git", "merge-tree", "--write-tree", "HEAD", "HEAD"], cwd=world.main, capture_output=True).returncode:
+        pytest.skip("git merge-tree --write-tree is git 2.38's; without it a landing is refused")
+
+
+def after_the_landing_before(world):
+    """`b` is built on `a`'s head and passes there; then `a` lands, by a merge commit that `b` lacks."""
+    wt_a, head_a = world.branch("a", "a.txt")
+    wt_b, _ = world.branch("b", "b.txt")
+    sh("git", "merge", "-q", "--no-edit", "a", cwd=wt_b)
+    wt_b, head_b = world.push(wt_b, "b")
+    world.green(head_a)
+    world.green(head_b)
+    assert world.land(wt_a, "a").returncode == 0
+    return wt_b, head_b
+
+
+def on_main(world, path, text):
+    write(world.main, path, text)
+    world.commit(world.main, f"{path} on main")
+    sh("git", "push", "-q", "origin", "main", cwd=world.main)
+
+
+@pytest.mark.usefixtures("merges_trees")
+def test_a_head_that_contains_the_landing_before_it_lands_as_it_was_tested(world):
+    wt, head = after_the_landing_before(world)
+    on_main(world, "docs/notes.md", "more notes\n")
+    r = world.land(wt, "b")
+    assert r.returncode == 0 and "changes nothing in" in r.stdout, r.stdout + r.stderr
+    got = sh("git", "diff", "--name-only", head, "main", cwd=world.main).stdout.split()
+    assert got == ["docs/notes.md"]
+
+
+@pytest.mark.usefixtures("merges_trees")
+@pytest.mark.parametrize("path, text, said", [
+    ("src.txt", "one line more\n", "src.txt"),  # code
+    ("a.txt", "x\ny\n", "a.txt"),  # code, in what the landing before brought
+    ("cpp/CLAUDE.md", "new\n", "cpp/CLAUDE.md"),  # a document's name, and none of the documents
+    ("b.txt", "another\n", "b.txt (a conflict)"),
+    (" docs/run.py", "new\n", " docs/run.py"),  # code, for all that its name is near a document's
+    ("docs/guide.md", "new\n", "docs/guide.md (read by unit@linux)"),
+    ("docs/theirs.md", "new\n", "docs/theirs.md (read by unit)"),
+])
+def test_one_line_that_the_head_was_not_tested_with_forces_a_retest(world, path, text, said):
+    on_main(world, "ci/areas.toml", '[reads]\n"docs/guide.md" = ["unit@linux"]\n')
+    wt_a, head_a = world.branch("a", "a.txt")
+    wt, _ = world.branch("b", "b.txt")
+    sh("git", "merge", "-q", "--no-edit", "a", cwd=wt)
+    write(wt, "ci/areas.toml", '[reads]\n"docs/theirs.md" = ["unit"]\n"src.txt" = []\n')  # its own table takes no line of trunk's away
+    world.commit(wt, "a table of its own")
+    wt, head = world.push(wt, "b")
+    world.green(head_a)
+    world.green(head)
+    assert world.land(wt_a, "a").returncode == 0
+    on_main(world, path, text)
+    before = world.origin_main()
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and said in r.stderr and "pass premerge again" in r.stderr, r.stdout + r.stderr
+    assert world.origin_main() == before
+
+
+def test_a_git_that_can_t_say_what_the_merge_brings_lands_nothing(world):
+    wt, _ = after_the_landing_before(world)
+    write(world.tmp, "bin/git", '#!/bin/sh\n[ "$1" = merge-tree ] && { echo "usage: git merge-tree" >&2; exit 129; }\n'
+                                f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+    (world.tmp / "bin/git").chmod(0o755)
+    before = world.origin_main()
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "what this git can't say (usage: git merge-tree)" in r.stderr, r.stdout + r.stderr
+    assert world.origin_main() == before
+
+
+@pytest.mark.usefixtures("merges_trees")
+def test_a_writer_that_came_between_without_the_lock_is_told_of(world):
+    wt, _ = after_the_landing_before(world)
+    world.set_state({**world.gh_state(), "between": "src.txt"})
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "main now has what was not tested" in r.stderr and "src.txt" in r.stderr, r.stdout + r.stderr
+
+
+def test_so_is_one_that_came_between_a_head_and_the_main_it_was_built_on(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    world.set_state({**world.gh_state(), "between": "src.txt"})
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "main now has what was not tested" in r.stderr and "src.txt" in r.stderr, r.stdout + r.stderr
+
+
+@pytest.mark.usefixtures("merges_trees")
+def test_the_settings_of_this_machine_s_git_hide_nothing_of_main(world):
+    """Such as a merge that keeps the head's side of a file that both changed."""
+    lines = [f"{i}\n" for i in range(20)]
+    on_main(world, "both.txt", "".join(lines))
+    wt_a, head_a = world.branch("a", "a.txt")
+    wt, _ = world.branch("b", "both.txt", "".join(["b\n", *lines[1:]]))
+    sh("git", "merge", "-q", "--no-edit", "a", cwd=wt)
+    wt, head = world.push(wt, "b")
+    world.green(head_a)
+    world.green(head)
+    assert world.land(wt_a, "a").returncode == 0
+    on_main(world, "both.txt", "".join([*lines[:-1], "main\n"]))
+    for k, v in (("merge.default", "ours"), ("merge.ours.driver", "true"), ("diff.ignoreSubmodules", "all")):
+        sh("git", "config", k, v, cwd=world.main)
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "not tested there: both.txt." in r.stderr, r.stdout + r.stderr
+
+
+@pytest.mark.usefixtures("merges_trees")
+def test_a_landing_before_that_was_changed_as_it_landed_forces_a_retest(world):
+    """What main has of it is not what the head contains: a line was taken back after it."""
+    wt, _ = after_the_landing_before(world)
+    sh("git", "rm", "-q", "a.txt", cwd=world.main)
+    world.commit(world.main, "take it back")
+    sh("git", "push", "-q", "origin", "main", cwd=world.main)
+    r = world.land(wt, "b")
+    assert r.returncode != 0 and "a.txt" in r.stderr, r.stdout + r.stderr
 
 
 def test_commits_on_main_that_touch_only_docs_do_not_force_a_retest(world):

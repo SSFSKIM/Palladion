@@ -85,11 +85,16 @@ struct CopyHead {
   std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
 static_assert(sizeof(CopyHead) == 112);
-/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's.
+/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's, with
+/// kBareParam where it may be infinite or no number (scene::Copied::Param::bare).
 struct CopyParam {
   std::uint32_t at, width;
 };
+inline constexpr std::uint32_t kBareParam = 1u << 31;
 inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
+// The words that the arguments of a kind's draw begin at, four a kind: all its copies; and the same in one of two places, by whether no
+// copy of the kind mirrors or some do, with nothing to draw in the other.
+inline constexpr std::uint32_t kCopiesFacing = 20, kCopiesAsking = 36, kCopiesChunks = 52;  // and then the chunks
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
@@ -119,7 +124,7 @@ struct SortCards {
   std::uint64_t shaded, bins, runs;
   std::uint32_t card, product;
   std::uint32_t x0, y0, x1, y1;
-  std::uint32_t x, y, across, pad;
+  std::uint32_t x, y, across, apart;
 };
 static_assert(sizeof(SortCards) == 64);
 inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
@@ -136,7 +141,8 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
 // then its images in the order of their kinds, then its lines.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from `skin`
+  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners
+                                 // it has from side to side of a fold, and the ways across which it is folded (exprnodes/layout.h)
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
@@ -204,7 +210,7 @@ inline constexpr std::uint32_t kNear = 4;  // fragments.slang's
 inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;
 // csPixels' the same (and its end in width, columns and then rows);
-// csLimited's and csPixelsLimited's first row (and its end in width); a page's ticket capacity, of a tail or of lists.
+// a page's ticket capacity, of a tail or of lists.
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
@@ -217,8 +223,9 @@ static_assert(sizeof(Resolve) == 128);
 // lines_over.slang: the picture of a view's lines, of those that are light and of those that are shown as they are.
 struct LinesSeen {
   std::uint64_t light[2], more[2];  // handles
-  std::uint32_t pictures, pad;      // a bit for each that there is
+  std::uint32_t pictures, pad;      // a bit for each that there is; kLinesLater: the pass that lays cards over a lit view lays them too
 };
+inline constexpr std::uint32_t kLinesLater = 4;
 static_assert(sizeof(LinesSeen) == 40);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
@@ -230,12 +237,12 @@ struct EdgeFrame {
   float depth[2], pixel, perspective;
   std::uint32_t shades;
   float exposure, peak;
-  std::uint32_t pad;
+  std::uint32_t width;
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
   std::uint64_t sides;
-  std::uint32_t across, cells;
+  std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
 };
 static_assert(sizeof(EdgeRing) == 16);
 struct EdgeCounts {

@@ -498,6 +498,7 @@ Graph frame_of_two(const RegistrySnapshot& r, std::uint32_t steps, bool also) {
   return built(b.build());
 }
 
+/// Its device's slots lie apart: what is measured here is what the graph itself saves by recycling.
 struct RWorld {
   Registry r;
   gpu::DeviceClass cls;
@@ -508,7 +509,9 @@ struct RWorld {
 
   RWorld(gpu::DeviceClass c, const Options& o) : cls(c) {
     register_world(r, o);
-    td = gpu::trace::TraceDevice::create(c);
+    gpu::DeviceOptions d;
+    d.shareMemory = false;
+    td = gpu::trace::TraceDevice::create(c, d);
     snap = r.freeze();
     std::string e;
     warmed = Pipelines::warm(*snap, td->device(), nullptr, &e);
@@ -2576,7 +2579,7 @@ TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
       RWorld w(cls, o);
       const auto m = make(w, sh, c.tuning);
       ASSERT_TRUE(m->in.instance) << m->in.error;
-      got.push_back(c.name + " " + gpu::className(cls) + " " + m->planned.plan->hash().hex().substr(0, 16) + " " +
+      got.push_back(c.name + " " + gpu::className(cls) + " " + short_hash(m->planned.plan->print()) + " " +
                     short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
     }
   const std::vector<std::string> pinned{
@@ -3129,7 +3132,7 @@ TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
       RWorld w(cls, o);
       const auto m = make(w, sh, c.tuning);
       ASSERT_TRUE(m->in.instance) << m->in.error;
-      got.push_back(c.name + " " + gpu::className(cls) + " " + m->planned.plan->hash().hex().substr(0, 16) + " " +
+      got.push_back(c.name + " " + gpu::className(cls) + " " + short_hash(m->planned.plan->print()) + " " +
                     short_hash(m->in.instance->print()));
     }
   const std::vector<std::string> pinned{
@@ -3187,7 +3190,7 @@ TEST(RecycleUndeclared, InstancePrintsArePinned) {
   for (const Case& c : cases)
     for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
       for (std::size_t t = 0; t < tunings.size(); ++t) {
-        World w(c.standins, cls);
+        World w(c.standins, cls, {}, false);
         const Graph g = c.make(*w.snapshot());
         const ResolvedPreset pr = w.preset(tunings[t], c.steps);
         const Planned p = plan_of(g, pr, w.r);

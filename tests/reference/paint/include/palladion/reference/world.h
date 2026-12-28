@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -70,14 +71,35 @@ struct WorldImage {
   std::vector<double> light;               // three a pixel, linear, not cut at white
   std::vector<float> error;                // the same shape: in codes of that light encoded, by a curve carried on above white
   std::vector<std::uint8_t> level;
-  /// Not zero where a drawing on a plane changes places with another or with an upright layer within the pixel: there the
-  /// page has each ray meet each with its own cover, and here each has its mean of the pixel. Empty without planes.
-  std::vector<std::uint8_t> meet;
+  /// Not zero where, at some moment, each ray has to meet each drawing on a plane at its own place (rays.h). Empty without planes.
+  std::vector<std::uint8_t> by_ray;
   int moments = 1;                         // the most that a pixel is the mean of
 };
 
 /// `only`: a byte a pixel, not zero to draw it (null: all); the others stay 0.
 WorldImage draw_layers(const World& world, OverlayOptions options = {}, const std::uint8_t* only = nullptr);
+
+/// What a finish asks of each place and moment (flat_frame.h): four numbers by the light that is seen there.
+struct Gives {
+  std::function<Rgba(const std::array<double, 3>& light)> of;
+  double from = 0;  // all four are 0 where no channel is above this
+};
+/// Their means over the pixels and the shutter.
+struct LayersGiven {
+  struct Means {
+    std::vector<double> mean, change, off;  // four a pixel; by how much what was halved last changed them, with its sign; and how far they may be off
+    std::vector<float> parts;               // of each of `cells` by `cells` parts of a pixel, row by row, four: its share, so that they sum to the mean
+  };
+  std::vector<Means> of;  // by `gives`
+  std::vector<std::uint8_t> by_ray;  // not zero where, at some moment, a place asked each ray by itself for what it meets
+  int moments = 1;
+};
+/// The light at a place and moment is the mean over the lens there: of each upright layer the light and cover, laid on one another; and where
+/// drawings on planes change places among a place's rays, or one's cover goes with another's light, of each ray's own. `over`, a picture of the frame's
+/// pixels, is laid on that light's encoded values. `enough`: how far a pixel's numbers may be off; `steep`: by how many times as much as the light they change
+/// at most, about.
+LayersGiven give_layers(const World& world, const Picture& over, const std::vector<Gives>& gives, int cells, const std::vector<double>& enough,
+                        double steep, OverlayOptions options = {}, const std::uint8_t* only = nullptr);
 
 /// The parabola through a map's three, at `s` from 0 to 1.
 std::array<double, 6> seen_at(const WorldLayer& layer, double s);

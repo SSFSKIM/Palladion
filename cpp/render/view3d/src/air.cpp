@@ -381,10 +381,71 @@ struct Slabs {
 double least_of(std::span<const Density* const> of) {
   return std::ranges::any_of(of, [](const Density* c) { return c->shader && !c->boxed; }) ? kEverywhere : kInside;
 }
+// Whether the light that these clouds are lit by is, at the step `to`, what it comes to over all of these: a walk has the light of
+// its own step. So a sun that sets, or a lamp that is turned up, is seen as at the middle of the time, which is the mean of it but for
+// a fraction of a percent; and a flash that falls into one step of eight is not left out, nor held for the others.
+constexpr double kUneven = .01;  // of all the light there is
+bool lit_evenly(const scene::Scene3& s, std::span<const Density* const> of, U first, U last, U to) {
+  std::uint64_t lamps = 0;
+  bool lit = false;
+  for (const Density* c : of)
+    if (c->lit) lamps |= c->lamps, lit = true;
+  if (!lit) return true;
+  const auto& pose = of.front()->pose;
+  const auto& stands = (pose.size() == 1 ? pose.front() : pose.at(to)).at;
+  // What light there is at a step, of each kind, and how far to the side it stands for the first of them.
+  const auto at = [&](U k) {
+    std::vector<V3> out;
+    const auto take = [&](const auto& v, double by = 1) { out.push_back({v[0] * by, v[1] * by, v[2] * by}); };
+    take(s.sky.at(k).overhead), take(s.sky.at(k).horizon), take(s.sky.at(k).ground), take(s.fill.at(k).color);
+    for (std::size_t n = 0; n < s.lamps.size(); ++n) {
+      if (!(lamps >> n & 1)) continue;
+      const auto& l = s.lamps[n];
+      const auto& v = l.value.at(k);
+      const double much = double(v.strength) * std::max({v.color[0], v.color[1], v.color[2]});
+      V3 way{v.direction[0], v.direction[1], v.direction[2]};
+      double by = 1;
+      if (l.kind != schema::LightKind::Directional) {
+        const auto place = scene::lamp_place(s, l.kind == schema::LightKind::Ball ? v.at.data() : v.place.data() + 12);
+        const V3 off{place[0] - stands[0], place[1] - stands[1], place[2] - stands[2]};
+        const double r = std::max(std::sqrt(dot(off, off)), 1e-3);
+        const double size = l.kind == schema::LightKind::Ball ? v.radius : std::hypot(l.width, l.height);
+        way = 1 / r * off, by = 1 / (r * r + size * size);
+      }
+      take(v.color, v.strength * by), take(way, much * by);
+    }
+    return out;
+  };
+  const auto middle = at(to);
+  std::vector<V3> mean(middle.size());
+  double most = 0;
+  for (U k = first; k <= last; ++k) {
+    const auto now = at(k);
+    double all = 0;
+    for (std::size_t n = 0; n < now.size(); ++n) {
+      mean[n] = mean[n] + 1. / (last - first + 1) * now[n];
+      if (n < 4 || n % 2 == 0) all += std::max({now[n][0], now[n][1], now[n][2]});  // from the fifth on, each other one is a way
+    }
+    most = std::max(most, all);
+  }
+  for (std::size_t n = 0; n < mean.size(); ++n)
+    for (std::size_t j = 0; j < 3; ++j)
+      if (std::fabs(mean[n][j] - middle[n][j]) > kUneven * most) return false;
+  return true;
+}
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
+  // Of a formula that doesn't say where along a ray its light lies nobody knows how far that goes in the picture.
+  if (first < last && std::ranges::any_of(of, [](const Density* a) { return a->shader && a->shader->without_place; })) return {};
+  // A change of coordinates can carry a walk to another view, not to another shader input. Half the shutter has one walk all the
+  // same, by its middle's inputs, a fourth of the shutter off at the most: a volume that time drives would be walked at every step.
+  for (const Density* a : of)
+    if (a->shader && a->shader->moments() > 1 && 2 * (last - first + 1) > scene::scene3_steps(d))
+      for (U k = first + 1; k <= last; ++k)
+        if (a->shader->values_at(k) != a->shader->values_at(first)) return {};
   // Whatever the picture's size, since the graph asks before that is known.
   const AirPicture p{U(std::lround(4096. * d.view->frame_size[0] / d.view->frame_size[1])), 4096};
   const U to = (first + last + 1) / 2;
+  if (!lit_evenly(*d.scene3, of, first, last, to)) return {};
   const Sight b = sight(at_step(d.view->steps, to), p);
   const auto [marks, size] = marks_of(d, of, b, to);
   if (marks.empty()) return Served{to};
@@ -561,7 +622,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
     }
   if (a.nothing = a.list.empty(); a.nothing) a.list.push_back(0);  // a pass has to write something
   a.walked = U(a.list.size());
-  const bool shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
+  const bool shared = a.shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
   for (U y = 0; y < down && !a.nothing; ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
@@ -596,7 +657,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   }
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
   a.middle = middle_of(marks, d, own, read);
-  if (by.slabs > 1) {
+  {
     Slabs all{.deep = own.perspective, .least = least_of(of)};
     bool inside = false;
     for (const Marks& one : marks) {
@@ -671,7 +732,9 @@ std::vector<BodyArea> body_areas(const scene::FrameDescription& d, const AirPict
 U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
   const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
-  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
+  const float much = std::clamp(d.scene3->air_exposure, 0x1p-24F, 65504.F);
+  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0) +
+         (much == 1 ? 0 : U(std::bit_cast<std::uint16_t>(_Float16(much))) << 16);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
@@ -716,7 +779,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     const BodyArea& a = bodies[i];
     const auto word = [](U v) { return std::bit_cast<float>(v); };
     put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u),
-               1.f / float(a.divide), word(i), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
+               1.f / float(a.divide), word(i | a.walked << 12), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, way_of(a));
     for (std::size_t t = 0; t < a.shows.size(); ++t)
       if (a.shows[t]) bits[words * t + i / 32] |= 1u << (i % 32);
   }
@@ -760,10 +823,10 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
 
 AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step, std::span<const U> among) {
   const U across = tiles(p.width), columns = (p.width + 7) / 8, rows = (p.height + 7) / 8;
-  std::vector<bool> has(std::size_t(across) * tiles(p.height));
+  std::vector<bool> has(std::size_t(across) * tiles(p.height)), walked(has.size());
   const Sight e = sight(at_step(d.view->steps, step), p);
   for (const BodyArea& a : body_areas(d, p, step))
-    for (std::size_t t = 0; t < has.size(); ++t) has[t] = has[t] || a.shows[t];
+    for (std::size_t t = 0; t < walked.size(); ++t) walked[t] = walked[t] || a.shows[t];
   for (const Density& a : d.scene3->densities) {
     if (is_walked(a)) continue;
     Map m = placed(a, d.scene3->origin, step);
@@ -772,8 +835,11 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
     for (U y = t.y0; y < t.y1; ++y) std::fill_n(has.begin() + std::ptrdiff_t(y * across + t.x0), t.x1 - t.x0, true);
   }
   AirTiles out;
-  const auto put = [&](U x, U y) { (has[y / 2 * across + x / 2] ? out.some : out.none).push_back(y * columns + x); };
-  if (!d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
+  const auto put = [&](U x, U y) {
+    const std::size_t t = y / 2 * across + x / 2;
+    (walked[t] ? out.bodies : has[t] ? out.some : out.none).push_back(y * columns + x);
+  };
+  if (p.lines && !d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
   if (among.empty())
     for (U y = 0; y < rows; ++y)
       for (U x = 0; x < columns; ++x) put(x, y);
