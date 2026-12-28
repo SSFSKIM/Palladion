@@ -12460,8 +12460,18 @@ class LiquidSolver(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # LiquidSolver
+    def Sea(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = LiquidSea()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def LiquidSolverStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def LiquidSolverAddCell(builder, cell):
     builder.PrependFloat64Slot(0, cell, 0.0)
@@ -12484,7 +12494,176 @@ def LiquidSolverAddWets(builder, wets):
 def LiquidSolverAddThick(builder, thick):
     builder.PrependFloat64Slot(5, thick, 0.0)
 
+def LiquidSolverAddSea(builder, sea):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(sea), 0)
+
 def LiquidSolverEnd(builder):
+    return builder.EndObject()
+
+
+
+# An open sea of which a box is worked out, whose sides and bottom go as the sea's waves do. What it gives is a Surface that is open where the
+# box ends, and `top`. Metres.
+class LiquidSea(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LiquidSea()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLiquidSea(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LiquidSeaBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LiquidSea
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LiquidSea
+    def Level(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidSea
+    def Depth(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 100000.0
+
+    # LiquidSea
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LiquidSea
+    def Wide(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LiquidSea
+    def Waves(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LiquidSea
+    def Lots(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # LiquidSea
+    def LotsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # LiquidSea
+    def LotsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LiquidSea
+    def LotsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
+    # LiquidSea
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # LiquidSea
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # LiquidSea
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LiquidSea
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
+    # A SampledField, Bake.gives' second: over the cells of the box, an axis for x and one for y, both Repeat, so that a cell lies at its number in
+    # the scene; one Sampled Number column 3 wide: how high above the level the water stands there, how much of the place foam covers, and how young that is.
+    # LiquidSea
+    def Top(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def LiquidSeaStart(builder):
+    builder.StartObject(8)
+
+def LiquidSeaAddLevel(builder, level):
+    builder.PrependFloat64Slot(0, level, 0.0)
+
+def LiquidSeaAddDepth(builder, depth):
+    builder.PrependFloat64Slot(1, depth, 100000.0)
+
+def LiquidSeaAddHigh(builder, high):
+    builder.PrependFloat64Slot(2, high, 0.0)
+
+def LiquidSeaAddWide(builder, wide):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(wide), 0)
+
+def LiquidSeaAddWaves(builder, waves):
+    builder.PrependStructSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(waves), 0)
+
+def LiquidSeaAddLots(builder, lots):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(lots), 0)
+
+def LiquidSeaStartLotsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LiquidSeaAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def LiquidSeaStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LiquidSeaAddTop(builder, top):
+    builder.PrependUint32Slot(7, top, 4294967295)
+
+def LiquidSeaEnd(builder):
     return builder.EndObject()
 
 

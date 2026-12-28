@@ -35,7 +35,7 @@ from palladion.three_d.sky import ClearSky, Sky
 from palladion.three_d.coloring import SurfaceHandle, surface_look
 from palladion.three_d.materials import worn_material
 
-from . import afloat, riding, wakes
+from . import afloat, riding, splash, wakes
 from . import spectrum as W
 from .kept import kept
 from .riding import shaped, slopes_of
@@ -286,6 +286,7 @@ class Sea(SurfaceHandle):
         found = {k: (how.hull, how.wake) for k, how in riding.goers(self, there).items()}
         found |= {id(thing): (hull, much) for thing, much, hull in self._story.felt if id(thing) in ids}
         largest = sorted(found.items(), key=lambda f: -f[1][1] * math.prod(f[1][0].half) * (f[1][0].high - f[1][0].low))[:wakes.MOST]
+        self.__dict__["_splashes"] = splash.of(self, there)
         self.__dict__["_goers"] = {k: self._story.once(("goer", k, *said), lambda: wakes.Goer(*said)) for k, said in largest}
 
     def _settled(self) -> None:
@@ -300,6 +301,8 @@ class Sea(SurfaceHandle):
             body = afloat.Body()
             level = self._moves(self._groups(body), lean=True)(*afloat.rest(self._moves(self._groups(body)), x, y))[2]
             goer.says(*self._passed(x, y, body, False, 0.0), level - box[2], *wakes.facing(hull, node))
+        for _, part in self.__dict__.get("_splashes", ()):
+            part.settled()
 
     def _bears(self, x, y, body: afloat.Body, drifts: bool, seconds) -> tuple:
         """How a body placed at (x, y) is carried after so many seconds, along x, y and up, and how it leans along x and y.
@@ -370,9 +373,10 @@ class Sea(SurfaceHandle):
             root = root.parent
         if root is scene.core.root or in_play:
             sun, given = self._sun(scene), worn_material(self.node)
-            drawn = story.once(("drawn", len(states), len(story.asked), sun, id(given), *map(id, self._goers.values())), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun, given))
+            drawn = story.once(("drawn", len(states), len(story.asked), sun, id(given), *map(id, self._goers.values()), *((id(p), *p.wide()) for _, p in self._splashes)), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun, given))
             self.__dict__["_as_said"] = self.node.components, self.node.shader
-            self.node.components, self.node.shader = drawn
+            self.node.components, self.node.shader, looks, high = drawn
+            splash.put(self, self._splashes, looks, [part.of_sea(self, high) for _, part in self._splashes])
             eye = scene.camera.node
             if not isinstance(eye.far, (int, float)) or eye.far < 2e5:  # it sees the horizon
                 self.__dict__["_as_far"] = eye, eye.far
@@ -382,6 +386,9 @@ class Sea(SurfaceHandle):
         """What was made of it for a film goes again, and what a script has said of it stands."""
         if (said := self.__dict__.pop("_as_said", None)) is not None:
             self.node.components, self.node.shader = said
+        splash.taken(self)
+        for _, part in self.__dict__.pop("_splashes", ()):
+            part.taken_away()
         for node, value in self.__dict__.pop("_as_asked", ()):
             node.value = value
         for goer in self.__dict__.pop("_goers", {}).values():
@@ -453,6 +460,9 @@ class Sea(SurfaceHandle):
         goers = [*self._goers.values()]
         gone = wakes.Wakes(goers, scene.core.frame, depth, chop) if goers else None
         nu, nv = self._resolution
+        parts = [part for _, part in self._splashes]
+        for part in parts:
+            part.of_sea(self, top)
 
         def surface(u, v):
             x, y, cell, away = _place(lay, u, v, nu, nv)
@@ -466,6 +476,8 @@ class Sea(SurfaceHandle):
                 p = [p[0] + c * m[0] - z * m[1], p[1] + z * m[0] + c * m[1], p[2] + m[2]]
             if gone is not None:
                 p = [a + b for a, b in zip(p, gone.lift(x, y, cell))]
+            for part in parts:
+                p = part.over(p, cell)
             return tuple(p)
 
         if given is None or isinstance(given, PaintedMaterial):
@@ -473,8 +485,13 @@ class Sea(SurfaceHandle):
             spare = kinds + [(0.0, 0.0)] * (5 - len(kinds))
             squeeze = np.stack([*(np.max([f["small_lost"][i] for f in told], axis=0) for i in range(3)),
                                 np.max([f["small_lost"][0] for f in told_asked], axis=0) if asked else np.zeros(8)]) * chop**2
-            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), past=past, lace=story.once("lace", lambda: ShaderTexture(
-                SHADERS, "Lace", size=(2048, 2048), cells=8)), values=dict(
+
+            def looks(kind: str, own: int = -1) -> ShaderMaterial:
+                return ShaderMaterial(SHADERS, kind if given is None else "Painted" + kind, values=dict(numbers, own=own), **pictures)
+
+            pictures = dict(smooth=ShaderSampler(wrap="repeat"), past=past, lace=story.once("lace", lambda: ShaderTexture(
+                SHADERS, "Lace", size=(2048, 2048), cells=8)))
+            numbers = dict(
                 **{f"{name}{i}": fields[i if i < len(fields) else 0][j] for i in range(5) for j, name in enumerate(("moved", "slopes"))},
                 turns=[(math.cos(k[1]), math.sin(k[1])) for k in spare], lengths=[k[0] for k in spare],
                 slope_lost=[tuple(map(float, r)) for r in lost.reshape(-1, 4)],
@@ -484,10 +501,15 @@ class Sea(SurfaceHandle):
                 foam=(mixed([b[0] for b in begins]), mixed([b[1] for b in begins]), 5.0, mixed([float(np.clip(.1 * math.sqrt(p), .12, 1.6)) for p in peaks])),
                 clock=(t - moment * every, every), wind=wind,
                 streaks=mixed([float(np.clip((s.speed - 9) / 11, 0, 1)) * min(s.foam, 1.0) for s in states]), shaped=self._shape_by is not None,
-                cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay, **(gone.told() if gone is not None else story.once("no wakes", wakes.none))))
+                cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay, **(gone.told() if gone is not None else story.once("no wakes", wakes.none)),
+                **splash.told(parts, story))
+            self._look, *splashed = [looks("Water"), *(looks("Splash", k) for k in range(len(parts)))]
+            worn = [look.node for look in (self._look, *splashed)]
+        else:
+            worn = [self.node.shader] * (1 + len(parts))
         self.__dict__["report"] = (f"peak {np.round(peaks, 1)} m, tiles {np.round([k[0] for k in kinds], 2)}, top {top:.2f} m, every {every:.2f} s, "
                                    f"fold {np.round(begins, 3).tolist()}")
-        return trace(surface, 2), (self.node.shader if given is not None and not isinstance(given, PaintedMaterial) else look.node)
+        return trace(surface, 2), worn[0], worn[1:], top
 
     def _bed(self) -> dict:
         """What the water's shader is told of the ground."""

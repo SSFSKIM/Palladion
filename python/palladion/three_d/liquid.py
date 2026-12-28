@@ -63,6 +63,10 @@ class Liquid(SurfaceHandle):
     vessel: all that lies in the skin of the thing is liquid as the scene begins, and falls, `P.Liquid(block, whole=True, touches=floor)`. The
     thing itself is seen only if you add it to the scene. Several things in a list are filled each to that level.
 
+    Or it is a part of a `P.Sea`, for what falls into that, breaks through it or lies in it near the camera: `P.Liquid(sea, touches=ball)` splashes, where a
+    sea alone has waves. A box of the sea about the first thing that it touches is worked out, wherever that goes, and beyond it the sea goes on. `size=(along x,
+    along y, how deep)` is another box, in metres, `around=` a place (x, y) or a thing that it is about. It looks as its sea does. `finest` is then a hundred-and-twentieth of the box.
+
     Or it comes out of a `P.Tap`, for as long as that is open: `P.Liquid(tap, "water", touches=basin)`, `P.Liquid([basin, tap], level=.3, touches=floor)`.
 
     `touches` is what else it meets, one or a list: the glass it is poured into, the table, the floor, moving or not. What isn't named lets it
@@ -74,9 +78,12 @@ class Liquid(SurfaceHandle):
 
     def __init__(self, fills, kind: str = "water", *, level=None, litres=None, whole: bool = False, touches=None, finest: float | None = None, thick: float | None = None,
                  settle: float = 0, color=None, clear=None, material=None, metalness=0.0, roughness=ROUGHNESS, opacity=None, casts_shadows: bool = True,
-                 key: str | None = None, **over):
+                 around=None, size=None, key: str | None = None, **over):
         bakes.made = True
         what = type(self).__name__
+        sea = fills if isinstance(fills, SurfaceHandle) and hasattr(type(fills), "_bears") else None
+        if sea is None and (around is not None or size is not None):
+            _refuse(f"P.{what}(around=, size=): they say which part of a P.Sea is worked out, P.Liquid(sea, touches=...)")
         if kind not in KINDS:
             _refuse(f"P.{what}(kind={kind!r}): there are {', '.join(KINDS)}")
         k = KINDS[kind]
@@ -88,6 +95,11 @@ class Liquid(SurfaceHandle):
             _refuse(f"P.{what}(settle={settle!r}): seconds, a number not below 0")
         if (level is not None) + (litres is not None) + bool(whole) > 1:
             _refuse(f"P.{what}: level=, litres= and whole=True each say how much of it there is. Give one of them")
+        if sea is not None:
+            said = dict(level=level, litres=litres, whole=whole, thick=thick, settle=settle, color=color, clear=clear, material=material, **over)
+            if given := [name for name, v in said.items() if v not in (None, False, 0)] + (["kind"] if kind != "water" else []):
+                _refuse(f"P.{what}(sea, {given[0]}=...): a part of a sea is that sea's water, as deep and of its look: say it of the P.Sea")
+            return self._begins_in(sea, touches, around, size, finest, opacity, key)
         things, touched = list(fills) if isinstance(fills, (list, tuple)) else [fills], _nodes(touches) or ()
         if not things or not all(isinstance(t, (Mobject, Node)) for t in things):
             _refuse(f"P.{what}({fills!r}): what it fills, a solid, a mesh, a model or a group of them, one or a list")
@@ -113,9 +125,7 @@ class Liquid(SurfaceHandle):
             touched, things = (*touched, *(n for t in things if not isinstance(t, Tap) for n in _nodes(t))), taps
         each = tuple(bakes.Fill(tuple(_nodes(t)), bool(whole), float(litres or 0), 0. if whole or litres else float(.8 if level is None else level)) for t in things if not isinstance(t, Tap))
 
-        node = Surface(mesh=(np.zeros(9), np.arange(3, dtype=np.uint32), np.zeros(0)), double_sided=True, casts_shadows=casts_shadows, key=key, type_name=what)
-        node.shape = shapes.Shape(None, shapes.write_own([shapes.NOTHING], normals="smooth", crease=None, exact=False), 1, False, ())
-        node.sample_time = X.time()
+        node = _drawn_by_run(what, casts_shadows, key)
         cell = max(size / (fine * _DRAFT / _FINE if invocation.draft() else fine), _LEAST) if finest is None else float(finest)
         node.liquid = bakes.Liquid(cell=cell, fills=each, weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick if thick is None else float(thick), settle=float(settle), touches=tuple(touched), taps=tuple(t._vent for t in taps), draft=invocation.draft() and finest is None)
         if clear is None and material is None and roughness is ROUGHNESS:
@@ -126,6 +136,37 @@ class Liquid(SurfaceHandle):
             node.opacity = opacity
         super().__init__(node)
         self._filled, self._stuff = first, [t for t in things if isinstance(t, Mobject)] if whole else []
+
+    def _begins_in(self, sea, touches, around, size, finest, opacity, key) -> None:
+        """As a part of a sea."""
+        from palladion.water.splash import Part
+
+        what = type(self).__name__
+        things = list(touches) if isinstance(touches, (list, tuple)) else [] if touches is None else [touches]
+        touched = _nodes(touches) or ()
+        if not all(isinstance(t, Node) for t in touched) or not all(isinstance(t, Mobject) for t in things):
+            _refuse(f"P.{what}(touches={touches!r}): solids and meshes of the scene, one or a list")
+        if not things and around is None:
+            _refuse(f"P.{what}(sea): touches= names what falls into it or lies in it, or around= the place that it is about")
+        if around is not None and not isinstance(around, Mobject):
+            around = tuple(around) if isinstance(around, (tuple, list, np.ndarray)) else (around,)
+            if len(around) not in (2, 3):
+                _refuse(f"P.{what}(around={around!r}): a place of the sea, (x, y), or a thing")
+        size = () if size is None else tuple(size) if isinstance(size, (list, tuple)) else (size,)
+        if len(size) > 3 or any(is_expr(v) or not (math.isfinite(v) and v > 0) for v in size):
+            _refuse(f"P.{what}(size={size!r}): metres along x, along y and downwards, numbers above 0")
+        for thing in things:
+            if thing.__dict__.get("_rides") is None and all(f[0] is not thing for f in sea._story.felt):
+                sea.feels(thing)
+        node = _drawn_by_run(what, False, key)
+        k = KINDS["water"]
+        node.liquid = bakes.Liquid(cell=float(finest or 1.), fills=(), weight=k.weight, tension=k.tension, wets=k.wets, thick=k.thick, touches=tuple(touched), draft=invocation.draft() and finest is None)
+        surface_look(node, what, material=None, color=None, default=WHITE)
+        if opacity is not None:
+            node.opacity = opacity
+        super().__init__(node)
+        self.__dict__.update(_of_sea=sea, _part=Part(things, around, size, None if finest is None else float(finest), invocation.draft()))
+        self._filled, self._stuff = around if isinstance(around, Mobject) else things[0] if things else sea, []
 
     def get_critical_point(self, direction):
         """Of what it fills, the first of several, wherever that goes: nobody knows where the liquid itself will be."""
@@ -166,6 +207,14 @@ class _Stuff:
 
 
 whole_scene.MAKERS.append(_Stuff)
+
+
+def _drawn_by_run(what: str, casts_shadows: bool, key) -> Surface:
+    """The surface of what a run will give, nothing until then."""
+    node = Surface(mesh=(np.zeros(9), np.arange(3, dtype=np.uint32), np.zeros(0)), double_sided=True, casts_shadows=casts_shadows, key=key, type_name=what)
+    node.shape = shapes.Shape(None, shapes.write_own([shapes.NOTHING], normals="smooth", crease=None, exact=False), 1, False, ())
+    node.sample_time = X.time()
+    return node
 
 
 def _side(thing) -> float | None:

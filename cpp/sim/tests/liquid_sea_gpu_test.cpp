@@ -75,7 +75,8 @@ Shown shown(const fs::path& at, const Plan& plan) {
       EXPECT_EQ(of.size(), 3u);
       out.meshes.push_back(liquid_mesh(of.at(0), of.at(1)));
       const auto* high = flatbuffers::GetRoot<schema::ColumnData>(of.at(2).data())->singles();
-      out.tops.emplace_back(high->begin(), high->end());
+      auto& top = out.tops.emplace_back();
+      for (std::uint32_t k = 0; k < high->size(); k += 3) top.push_back(high->Get(k));
     }
   return out;
 }

@@ -2215,7 +2215,7 @@ class PresenceMixin:
         shader that a surface is made of is one.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
-        from palladion.core import Inside, Shader, Tracker
+        from palladion.core import Inside, Shader, Tracker, bakes
         from palladion.core.fields import SampledField
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
@@ -2231,7 +2231,7 @@ class PresenceMixin:
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
-        stack += [m for f in fields for m in (*f.makers(), *f.follows)]
+        stack += [m for f in fields for m in (*f.makers(), *f.follows)] + bakes.goes_by(self.core.root)
         seen, others, trackers = set(), [], []
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:

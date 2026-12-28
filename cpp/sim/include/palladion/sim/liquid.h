@@ -79,7 +79,8 @@ struct LiquidGiven {
 };
 
 /// What is drawn of a part of a sea are its points and faces as below, but open where the sea's own sheet is to go on, and a third block: a ColumnData whose
-/// singles say how high above the level the water stands over each cell of the box, as `lqSeaTop` has it.
+/// singles are three for each cell of the box, as `lqSeaTop` has them in their order: how high above the level the water stands there, how much of the
+/// cell foam covers, and how young that is.
 /// What is drawn of it at a moment is a closed mesh, by two blocks: its points (ir/shape_block.h) and its faces (resources.fbs ShapeMesh). Here as
 /// numbers, for tests and tools.
 struct LiquidPoint {

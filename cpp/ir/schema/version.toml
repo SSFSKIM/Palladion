@@ -133,5 +133,6 @@
 # 87 (the number is given at the merge): liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
 #     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
 #     And how values went over the film, as a field over its seconds: SampledField.followed (Followed).
+#     And a part of an open sea: LiquidSolver.sea (LiquidSea).
 version = 87
 fingerprint = "949986ced25bd5c268cc5b5e95901b7b03b724754524ff3d4414c6438c28cac5"

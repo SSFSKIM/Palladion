@@ -1,6 +1,7 @@
 """Liquids (`P.Liquid`): what a script says of one and what the package then holds. What the engine makes of it is
 cpp/daemon/jobs/tests/bakes_test.cpp's and cpp/sim/tests/liquid_gpu_test.cpp's."""
 
+import numpy as np
 import pytest
 
 import palladion as P
@@ -154,3 +155,34 @@ def test_what_it_fills_has_to_be_there():
     s.wait(1)
     with pytest.raises(Exception, match="fills"):
         s.to_wire()
+
+
+def test_a_part_of_a_sea_goes_with_what_splashes():
+    sea, ball = P.Sea(3, fetch=2e3, current=(.5, 0)), P.Sphere(radius=.15).shift((P.time(), 2, 1))
+    s = P.Scene()
+    s.add(sea, ball, P.Liquid(sea, touches=ball, finest=.03, size=(1.5, 1.2, .9)))
+    s.wait(1)
+    p = Package(s)
+    at, bake = p.of("Bake")
+    solver = p.table(fb.LiquidSolver, bake.Solver())
+    of = solver.Sea()
+    assert solver.FillsLength() == 0 and [of.Wide().X(), of.Wide().Y(), of.Wide().Z()] == [1.5, 1.2, .9] and of.High() > 0
+    assert bake.GivesLength() == 2 and bake.Gives(1) == of.Top()
+    top = p.table(fb.SampledField, p.nodes[of.Top()].Kind())
+    assert [(top.Axes(k).Count(), top.Axes(k).Past(), top.Axes(k).Step()) for k in range(2)] == [(50, fb.Spread.Repeat, .03), (40, fb.Spread.Repeat, .03)]
+    assert top.Axes(0).First() == pytest.approx(.015) and top.SampleStep() == bake.Step() and top.Columns(0).Width() == 3
+    assert of.LotsLength() == 1 and of.OfLength() == 6 and all(p.nodes[of.Of(k)].KindType() == fb.NodeKind.Tracker for k in range(6))
+    waves = np.frombuffer(fb.ColumnData.GetRootAs(p.resources[of.Waves().Index()]).SinglesAsNumpy(), np.float32).reshape(-1, 6)
+    assert len(waves) == of.Lots(0) > 50 and np.hypot(waves[:, 0], waves[:, 1]).max() * .12 < 2 * np.pi, "none shorter than four cells"
+    assert len(p.reads(bake)) == 1, "the ball is what it goes round"
+    assert sum(p.nodes[k].TypeName() == b"Went" for k in range(len(p.nodes))) == 1, "and it makes rings beyond"
+
+
+@pytest.mark.parametrize("say, why", [
+    (lambda sea, x: P.Liquid(sea, "milk", touches=x), "that sea's water"), (lambda sea, x: P.Liquid(sea, level=.5, touches=x), "that sea's water"),
+    (lambda sea, x: P.Liquid(sea), "touches= names what falls"), (lambda sea, x: P.Liquid(sea, touches=x, size=(1, -1)), "above 0"),
+    (lambda sea, x: P.Liquid(x, size=2), "which part of a P.Sea"), (lambda sea, x: P.Liquid(sea, around=3, touches=x), "a place of the sea"),
+])
+def test_a_part_of_a_sea_that_cannot_be_is_refused(say, why):
+    with pytest.raises(Exception, match=why):
+        say(P.Sea(3), P.Box(1, 1, 1))

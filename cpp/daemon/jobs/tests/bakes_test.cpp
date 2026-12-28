@@ -844,6 +844,93 @@ TEST(Poured, TheBuildPutsInWhatTheStoreHas) {
   EXPECT_EQ(names(some), all);
 }
 
+/// A part of a sea, 24 by 26 cells: what `Poured` fills is none of it, and goes through it.
+struct Splashing : Poured {
+  std::uint32_t top, first;  // the field, and the first of the trackers that say how it goes
+
+  explicit Splashing(const sim::Digest& dry = kDry, const sim::Digest& skin = kDryFaces) : Poured(dry, 512, skin, kSkin.size(), 30, 0) {
+    using palladion::eval::test::axis;
+    using palladion::eval::test::column_data;
+    top = grid({axis(24, .025, .05, S::Spread::Repeat), axis(26, .025, .05, S::Spread::Repeat)}, frame);
+    grid_column(top, "top", 3);
+    grid_samples(top, 1, {column_data(std::vector<float>(24 * 26 * 3))});
+    along_time(top);
+    for (int k = 0; k < 6; ++k) {
+      S::NodeKindUnion t;
+      t.Set(S::TrackerT{});
+      const std::uint32_t at = add(std::move(t), 0, "Tracker");
+      if (k == 0) first = at;
+      base(at, P::Value, k == 5 ? expr({b.time().id, b.constant(0).id}) : constant({k == 4 ? 1. : .1 * k, 0}));
+    }
+    auto sea = std::make_unique<S::LiquidSeaT>();
+    sea->high = .1, sea->wide = std::make_unique<S::Vec3>(1.2, 1.3, 1.2), sea->lots = {2}, sea->top = top;
+    sea->waves = std::make_unique<S::ResourceRef>(ref(column_data(std::vector<float>{1, 0, 3, 1, .05f, 0, 0, 2, 4, 1, 0, .02f})));
+    for (std::uint32_t k = 0; k < 6; ++k) sea->of.push_back(first + k);
+    solver().fills.clear(), solver().sea = std::move(sea);
+    run().gives.push_back(top);
+  }
+};
+
+TEST(Splashing, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  Splashing good;
+  EXPECT_EQ(refused(good), "");
+  const std::vector<std::pair<std::function<void(Splashing&)>, std::string>> cases = {
+      {[](Splashing& f) { f.run().gives.pop_back(); }, "gives not two things"},
+      {[](Splashing& f) { f.solver().sea->top = f.water; }, "no field of two axes"},
+      {[](Splashing& f) { f.grid_of(f.top).columns[0]->width = 2; }, "no field of two axes"},
+      {[](Splashing& f) { f.solver().sea->depth = 0; }, "is a part of no sea there is"},
+      {[](Splashing& f) { f.solver().sea->wide = nullptr; }, "is a part of no sea there is"},
+      {[](Splashing& f) { f.solver().sea->of.pop_back(); }, "a Tracker for each number"},
+      {[](Splashing& f) { f.solver().sea->of[1] = f.floor; }, "which has none"},
+      {[](Splashing& f) { f.solver().sea->lots = {3}; }, "waves of its sea"},
+      {[](Splashing& f) { f.solver().sea->lots.assign(13, 0), f.solver().sea->of.assign(30, f.first); }, "12 at most"},
+      {[](Splashing& f) { f.run().settle = 3; }, "going for a while"},
+  };
+  for (const auto& [change, why] : cases) {
+    Splashing f;
+    change(f);
+    const std::string said = refused(f);
+    EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+}
+
+TEST(Splashing, TheBuildPutsInHowHighItStands) {
+  Folder f;
+  const sim::Digest dry = f.put(202, 512), skin = f.store.put(kSkin);
+  Splashing sea(dry, skin);
+  const Built none = packed(sea, f.at);
+  const auto all = names(none);
+  ASSERT_EQ(all.size(), 31u);
+  const auto high = [](std::uint32_t n) {
+    std::vector<float> v(24 * 26 * 3);
+    for (std::size_t k = 0; k < v.size(); ++k) v[k] = float(1000 * n + k);
+    return v;
+  };
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 5; ++n) {
+      const auto top = palladion::eval::test::column_data(high(n));
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here";
+      e.samples.push_back({f.put(std::uint8_t(n)), 64, {0, 0, 0}, {1, 1, 1}, {2, 2, 2}});
+      e.samples.push_back({skin, kSkin.size(), {}, {}, {}});
+      e.samples.push_back({f.store.put(top), top.size(), {}, {}, {}});
+      list.add(e);
+    }
+  }
+  const Built some = packed(sea, f.at);
+  const auto& nodes = *some.container->package()->composition()->nodes();
+  EXPECT_EQ(nodes.Get(sea.water)->kind_as_Surface()->source_as_SampledMesh()->samples()->size(), 5u);
+  const auto& samples = *nodes.Get(sea.top)->kind_as_SampledField()->samples();
+  ASSERT_EQ(samples.size(), 1u);
+  EXPECT_EQ(samples.Get(0)->count(), 5u);
+  const auto held = some.container->resource(samples.Get(0)->values()->Get(0)->index());
+  const auto* v = flatbuffers::GetRoot<S::ColumnData>(held.data())->singles();
+  ASSERT_EQ(v->size(), 5u * 24 * 26 * 3);
+  EXPECT_EQ(v->Get(4 * 24 * 26 * 3 + 7), 4007.f);
+  EXPECT_EQ(names(some), all);
+}
+
 // ---- Stiff bodies --------------------------------------------------------------------------------------------------------
 
 std::vector<ir::Hash> stiff_names(const std::function<void(Blocks&)>& change = {}, std::int64_t until = 0) {

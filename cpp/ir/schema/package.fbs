@@ -2150,6 +2150,23 @@ table LiquidSolver {
   fills:[LiquidFill] (id: 3);     // where it is as it begins
   wets:double = 0.7 (id: 4);      // the cosine of the angle in which its surface meets what it touches: 1, it creeps over all; -1, it draws up into a ball
   thick:double (id: 5);           // pascal seconds: how hard its parts drag on each other. Oil .07, honey 8
+  sea:LiquidSea (id: 6);          // or it is a part of one, and fills nothing
+}
+/// An open sea of which a box is worked out, whose sides and bottom go as the sea's waves do. What it gives is a Surface that is open where the
+/// box ends, and `top`. Metres.
+table LiquidSea {
+  level:double (id: 0);           // where it stands at rest,
+  depth:double = 100000 (id: 1);  // how deep it is,
+  high:double (id: 2);            // and how far its waves go above that at most
+  wide:Vec3 (id: 3);              // the box: along x and y, and from the level downwards
+  waves:ResourceRef (id: 4);      // ColumnData, singles, six a wave: kx and ky, one by metres; radians a second; how much further to and fro than up and down it
+                                  // takes the water at the surface; re and im, metres: it lifts the water at rest at x by re cos p - im sin p, p = kx x + ky y - its radians of its lot's seconds
+  lots:[uint] (id: 5);            // how many of these, in their order, come and go together: 12 lots at most
+  of:[uint] (id: 6);              // Trackers whose Values are: where the box's middle is, x and y; how far the sea has gone as a whole, x and y; then of each lot how much
+                                  // there is of it, and its seconds
+  /// A SampledField, Bake.gives' second: over the cells of the box, an axis for x and one for y, both Repeat, so that a cell lies at its number in
+  /// the scene; one Sampled Number column 3 wide: how high above the level the water stands there, how much of the place foam covers, and how young that is.
+  top:uint = 4294967295 (id: 7);
 }
 table LiquidFill {
   of:[uint] (id: 0);              // Surfaces, one at least

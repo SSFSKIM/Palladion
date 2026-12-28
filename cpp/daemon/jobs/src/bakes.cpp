@@ -1349,6 +1349,23 @@ LiquidRun liquid_run(const Setup& u, const S::LiquidSolver& solver, const StiffR
   const S::Vec3* const g = b.gravity();
   if (g && (g->x() != 0 || g->y() != 0)) not_yet("is pulled sideways, which is not done yet; a liquid falls along z");
 
+  if (const S::LiquidSea* of = solver.sea()) {
+    if (b.metres() != 1) not_yet("is a part of a sea in a scene whose units are not metres, which is not done yet");
+    if (b.settle()) not_yet("is a part of a sea and has been going for a while when it is first seen, which is not done yet; leave settle= out");
+    sim::LiquidSea& to = liquid.sea;
+    to.level = of->level(), to.depth = of->depth(), to.high = of->high(), to.wide = {of->wide()->x(), of->wide()->y(), of->wide()->z()};
+    std::uint32_t lot = 0, all = 0;
+    for (std::uint32_t k = 0; of->lots() && k < of->lots()->size(); ++k) all += of->lots()->Get(k);
+    const std::span<const float> waves = all ? singles(u.container, of->waves(), 6ull * all, "the waves of its sea") : std::span<const float>{};
+    for (std::uint32_t k = 0, left = all ? of->lots()->Get(0) : 0; k < all; ++k, --left) {
+      while (!left) left = of->lots()->Get(++lot);
+      const std::span<const float> n = waves.subspan(6ull * k, 6);
+      for (std::uint32_t c = 0; c < 6; ++c)
+        if (!std::isfinite(n[c])) refuse("is a part of a sea, a wave of which is no number");
+      to.waves.push_back({n[0], n[1], n[2], n[3], n[4], n[5], lot});
+    }
+  }
+
   std::vector<std::uint32_t> nodes;
   std::vector<char> body, whole;
   std::vector<std::uint32_t> taps;
@@ -1420,6 +1437,9 @@ LiquidRun liquid_run(const Setup& u, const S::LiquidSolver& solver, const StiffR
   std::vector<std::pair<std::uint32_t, S::PropertyId>> values;
   for (const std::uint32_t t : taps)
     for (const S::PropertyId p : {S::PropertyId::Velocity, S::PropertyId::Outward, S::PropertyId::Strength}) values.push_back({t, p});
+  const std::size_t of_sea = values.size();
+  if (const S::LiquidSea* of = solver.sea())
+    for (const std::uint32_t t : *of->of()) values.push_back({t, S::PropertyId::Value});
   Times see(u.evaluator, all, values, {}, taps, formulas, b);
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
@@ -1476,6 +1496,18 @@ LiquidRun liquid_run(const Setup& u, const S::LiquidSolver& solver, const StiffR
         (end ? f.open1 : f.open0) = now_.shown[k] ? float(std::clamp(now_.values[3 * k + 2][0], 0., 1.)) : 0.f;
       }
       now.flows.push_back(f);
+    }
+    for (std::size_t end = 0; end < 2 && solver.sea(); ++end) {
+      const auto& now_ = see[u.moment(n - 1 + std::uint32_t(end))].values;
+      const auto at = [&](std::size_t k) { return now_[of_sea + k][0]; };
+      sim::LiquidSeaAt& to = now.sea.emplace_back();
+      for (std::size_t a = 0; a < 2; ++a) {
+        to.at[a] = at(a), to.drift[a] = at(2 + a);
+        to.drift_by[a] = (see[u.moment(n)].values[of_sea + 2 + a][0] - see[u.moment(n - 1)].values[of_sea + 2 + a][0]) / liquid.step;
+      }
+      for (std::size_t k = 0; 2 * k + 4 < solver.sea()->of()->size(); ++k) to.amount[k] = at(4 + 2 * k), to.seconds[k] = at(5 + 2 * k);
+      const auto sound = [](const auto& v) { return std::ranges::all_of(v, [](double x) { return std::isfinite(x); }); };
+      if (!sound(to.at) || !sound(to.drift) || !sound(to.amount) || !sound(to.seconds)) refuse("is a part of a sea that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
     }
     if (!all_finite(now.flows)) refuse("comes out of a tap that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
     if (!all_finite(now.poses)) refuse("goes round something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
@@ -2399,6 +2431,36 @@ void put_rows(ir::PackageBuild& build, S::TableT& table, const std::vector<std::
   }
 }
 
+/// Of a run that gives a part of a sea: how high that stands is no shape.
+void top_of(BakeRun& run, const S::Bake& b) {
+  const S::LiquidSolver* liquid = b.solver_as_LiquidSolver();
+  if (!liquid || !liquid->sea()) return;
+  run.top = liquid->sea()->top();
+  std::erase(run.shapes, run.top);
+}
+/// Puts how high it stands, moment after moment, into the package, in pieces as above.
+void put_top(ir::PackageBuild& build, S::SampledFieldT& field, std::uint32_t count, const std::function<std::vector<float>(std::uint32_t)>& of) {
+  std::size_t places = 3;
+  for (const auto& a : field.axes) places *= a->count;
+  constexpr std::uint32_t kPiece = 64;
+  field.samples.clear();
+  for (std::uint32_t from = 0; from < count; from += kPiece) {
+    auto piece = std::make_unique<S::TableSamplesT>();
+    piece->count = std::min(kPiece, count - from);
+    std::vector<float> all;
+    all.reserve(places * piece->count);
+    for (std::uint32_t n = from; n < from + piece->count; ++n) {
+      const std::vector<float> one = of(n);
+      if (one.size() != places) throw std::runtime_error("how high its sample " + std::to_string(n) + " stands is said over " + std::to_string(one.size() / 3) + " places, and its field has " + std::to_string(places / 3));
+      all.insert(all.end(), one.begin(), one.end());
+    }
+    flatbuffers::FlatBufferBuilder fbb(4 * all.size() + 64);
+    fbb.Finish(S::CreateColumnDataDirect(fbb, &all));
+    piece->values.push_back(S::ResourceRef(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()})));
+    field.samples.push_back(std::move(piece));
+  }
+}
+
 // Every place in a package that names a blob by its number (package.fbs, "an index into ScenePackage.blobs").
 template <class F>
 void each_blob(S::ScenePackageT& p, F&& f) {
@@ -2441,6 +2503,7 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
       const S::StiffSolver* const stiff = b->solver_as_StiffSolver();
       if (stiff) run.rows.tables.assign(b->gives()->begin(), b->gives()->end());
       else run.shapes.assign(b->gives()->begin(), b->gives()->end());
+      top_of(run, *b);
       run.state.own_time = own_clock(comp, run.as_of) >= 0;
       const Setup u{comp, container, evaluator, blobs, *b, i};
       if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) {
@@ -2463,10 +2526,11 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
           if (own_clock(comp, as_of(c)) != own_clock(comp, run.as_of)) not_yet("has another time of its own than the loose things that it meets");
           const Setup v{comp, container, evaluator, blobs, c, at};
           run.shapes.assign(c.gives()->begin(), c.gives()->end());
+          top_of(run, c);
           run.state.called = called(comp, run.shapes[0]) + " with " + run.state.called;
           if (const S::LiquidSolver* liquid = c.solver_as_LiquidSolver()) {
             LiquidRun water = liquid_run(v, *liquid, &its);
-            at = i, run.rows.sample = 2;  // behind its points and its faces
+            at = i, run.rows.sample = run.top == kNone ? 2 : 3;  // behind its points and its faces
             run.plan = sim::afloat_plan({std::move(water.liquid), std::move(its.run), std::move(water.floats)}, std::move(water.given), std::move(its.given), &overlaps);
           } else {
             ClothRun cloth = cloth_run(v, *c.solver_as_ClothSolver(), &its);
@@ -2587,6 +2651,20 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
             std::memcpy(all.data(), file.bytes.data(), all.size() * sizeof(float));
             return all;
           });
+      } catch (const std::runtime_error& e) {
+        d.add(ir::code("LOCK_BLOB_MISSING"), "what was worked out of " + run.state.called + " can't be read: " + e.what()).node_id = container->package()->composition()->nodes()->Get(run.state.node)->id();
+        return false;
+      }
+    }
+    if (run.top != kNone) {
+      try {
+        put_top(build, *object.composition->nodes[run.top]->kind.AsSampledField(), run.state.done, [&](std::uint32_t n) {
+          const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(2).digest});
+          flatbuffers::Verifier sound(file.bytes.data(), file.bytes.size());
+          if (!sound.VerifyBuffer<S::ColumnData>(nullptr)) throw std::runtime_error("sample " + std::to_string(n) + " is not what was worked out");
+          const auto* v = flatbuffers::GetRoot<S::ColumnData>(file.bytes.data())->singles();
+          return v ? std::vector<float>(v->begin(), v->end()) : std::vector<float>{};
+        });
       } catch (const std::runtime_error& e) {
         d.add(ir::code("LOCK_BLOB_MISSING"), "what was worked out of " + run.state.called + " can't be read: " + e.what()).node_id = container->package()->composition()->nodes()->Get(run.state.node)->id();
         return false;

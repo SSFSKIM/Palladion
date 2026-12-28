@@ -27,6 +27,7 @@ struct BakeRun {
   std::vector<std::uint32_t> bakes;   // whose run it is: one, or stiff bodies' and that of the cloth that they meet
   std::uint32_t as_of = 0;            // the node in whose time it goes
   std::vector<std::uint32_t> shapes;  // the cloth or the smoke that it gives, whose samples come first
+  std::uint32_t top = 0xFFFFFFFFu;    // of a part of a sea the field of how high it stands, whose samples are each moment's third
   std::unique_ptr<sim::Plan> plan;
   std::unique_ptr<const sim::Names> names;  // of it
   BakeRows rows;                            // of stiff bodies

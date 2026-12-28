@@ -11,6 +11,7 @@ import numpy as np
 
 from palladion.ir import schema_fb as fb
 
+from .fields import SampledField
 from .nodes import Density, Group, Node, Prop, Surface, Tracker
 from .tables import Copies, Table
 from .timing import FLICKS_PER_SECOND
@@ -159,6 +160,20 @@ class Fill:
     level: float = 0.
 
 
+@dataclass(frozen=True, eq=False)
+class OfSea:
+    """The part of an open sea that is worked out: package.fbs LiquidSea."""
+
+    wide: tuple[float, float, float]
+    waves: np.ndarray  # n x 6
+    lots: tuple[int, ...]
+    of: tuple[Tracker, ...]
+    top: SampledField
+    level: float = 0.
+    depth: float = 1e5
+    high: float = 0.
+
+
 @dataclass(frozen=True)
 class Liquid:
     """What is said of a surface that is a liquid's: `Surface.liquid`. The numbers are package.fbs LiquidSolver's."""
@@ -173,6 +188,7 @@ class Liquid:
     touches: tuple[Node, ...] = ()
     taps: tuple[Vent, ...] = ()  # and what more of it comes out of
     draft: bool = False
+    sea: OfSea | None = None  # in place of `fills`
 
 
 @dataclass(eq=False)
@@ -384,6 +400,8 @@ def settle(core) -> None:
             n.shape.step = with_it.step if with_it else step
             run = Bake(n, [], step=n.shape.step, settle=math.ceil(liquid.settle * FLICKS_PER_SECOND / n.shape.step - 1e-6), beside=with_it, type_name=n.type_name)
             run.site = n.site
+            if liquid.sea is not None:
+                liquid.sea.top.step = n.shape.step
             if with_it:
                 with_it.beside = run
             core.root.add(run)
@@ -536,7 +554,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))
     reads = emitter.vector(fb.BakeStartReadsVector, reads)
     given = emitter.node_index[id(n.gives)]
-    gives = b.CreateNumpyVector(np.array([given], np.uint32))
+    gives = b.CreateNumpyVector(np.array([given, *([emitter.node_index[id(liquid.sea.top)]] if liquid and liquid.sea is not None else [])], np.uint32))
     fb.BakeStart(b)
     fb.BakeAddSolverType(b, fb.BakeSolver.LiquidSolver if liquid else fb.BakeSolver.ClothSolver if cloth else fb.BakeSolver.GasSolver)
     fb.BakeAddSolver(b, solver)
@@ -781,6 +799,7 @@ def _liquid(emitter, n: Bake, read) -> int:
         fb.LiquidFillAddLevel(b, f.level)
         fills.append(fb.LiquidFillEnd(b))
     fills = emitter.vector(fb.LiquidSolverStartFillsVector, fills)
+    sea = None if liquid.sea is None else _sea(emitter, liquid.sea)
     fb.LiquidSolverStart(b)
     fb.LiquidSolverAddCell(b, liquid.cell)
     fb.LiquidSolverAddWeight(b, liquid.weight)
@@ -788,7 +807,35 @@ def _liquid(emitter, n: Bake, read) -> int:
     fb.LiquidSolverAddWets(b, liquid.wets)
     fb.LiquidSolverAddThick(b, liquid.thick)
     fb.LiquidSolverAddFills(b, fills)
+    if sea is not None:
+        fb.LiquidSolverAddSea(b, sea)
     return fb.LiquidSolverEnd(b)
+
+
+def _sea(emitter, s: OfSea) -> int:
+    b, waves = emitter.b, _numbers(emitter, s.waves)
+    lots, of = (b.CreateNumpyVector(np.array(v, np.uint32)) for v in (s.lots, [emitter.node_index[id(t)] for t in s.of]))
+    fb.LiquidSeaStart(b)
+    fb.LiquidSeaAddLevel(b, s.level)
+    fb.LiquidSeaAddDepth(b, s.depth)
+    fb.LiquidSeaAddHigh(b, s.high)
+    fb.LiquidSeaAddWide(b, fb.CreateVec3(b, *s.wide))
+    fb.LiquidSeaAddWaves(b, fb.CreateResourceRef(b, waves))
+    fb.LiquidSeaAddLots(b, lots)
+    fb.LiquidSeaAddOf(b, of)
+    fb.LiquidSeaAddTop(b, emitter.node_index[id(s.top)])
+    return fb.LiquidSeaEnd(b)
+
+
+def goes_by(root: Node) -> list[Tracker]:
+    """The trackers that the liquids under `root` go by, which nothing else need read."""
+    out, stack = [], [root] if made else []
+    while stack:
+        n = stack.pop()
+        if (liquid := n.__dict__.get("liquid")) is not None and liquid.sea is not None:
+            out += [*liquid.sea.of, liquid.sea.top]
+        stack.extend(n.children)
+    return out
 
 
 # What a smoke is before it has been worked out: a file with nothing in it (cpp/ir/include/palladion/ir/field_block.h).

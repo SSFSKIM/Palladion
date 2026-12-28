@@ -366,6 +366,13 @@ struct Water : ISurfaceMaterial {
         Field2<float4> way, wake_moved, wake_slopes;
         Field2<float2> band;
         int wakes;
+        // Its parts that are worked out as a liquid (splash.py): over the cells of each how high the water stands there, how much foam covers it and how young that
+        // is; the middle and half the sides of each; its cell, and from which cell inwards from its sides its rim goes over into it, and to which.
+        Field2<float3> top0, top1, top2, top3;
+        float4 boxes[4];
+        float3 rims[4];
+        int splashes;
+        int own;            // which of them this is; -1: the sheet
     };
     static const uint reads = kReadsUv | kAskedOnce;  // waves and threads finer than a pixel are in what it answers
 
@@ -400,12 +407,23 @@ struct Water : ISurfaceMaterial {
                             c * z * (s.z - s.w) + (c * c - z * z) * m.w);
     }
 
+    // How far the water that is at rest at x is brought from there, by the waves of which a cell so wide knows.
+    static float2 brought(Params p, float2 x, float wide) {
+        float2 o = 0.0;
+        for (int i = 0; i < 5; ++i) {
+            const float L = p.lengths[i];
+            if (L <= 0.0 || wide > 0.2 * L) continue;
+            o += back(movedOf(p, i).mean(into(x, p.turns[i]), wide).xy, p.turns[i]);
+        }
+        return o;
+    }
+
     // What the things that go through it add to a place, and how much white water they have left there, and how young. The smallest
     // tile that a place is in says that best.
-    static float2 wakes(Params p, float2 x, float2 right, float2 below, inout Seen o) {
+    static float2 wakes(Params p, float2 x, float2 right, float2 below, float3 seas, inout Seen o) {
         float2 white = 0.0;
         float3 squeeze = 0.0;
-        for (int b = 0; b < p.wakes; ++b) {
+        for (int b = 0; b < clamp(p.wakes, 0, 8); ++b) {
             float2 left = 0.0;
             for (int s = 2; s >= 0; --s) {
                 const float4 tile = p.way.sample(int2(0, 2 * (3 * b + s)));
@@ -425,9 +443,24 @@ struct Water : ISurfaceMaterial {
         }
         o.squeeze += squeeze;
         // Where its waves, on those of the sea, draw the water together too far, they break.
-        const float room = 1.0 + o.squeeze.x + o.squeeze.y, breaks = smoothstep(0.6, 0.35, room) * smoothstep(0.03, 0.15, -squeeze.x - squeeze.y);
+        const float room = 1.0 + seas.x + seas.y + squeeze.x + squeeze.y, breaks = smoothstep(0.6, 0.35, room) * smoothstep(0.03, 0.15, -squeeze.x - squeeze.y);
         return breaks > white.x ? float2(breaks, 1.0) : white;
     }
+
+    static Field2<float3> topOf(Params p, int i) { return i == 0 ? p.top0 : i == 1 ? p.top1 : i == 2 ? p.top2 : p.top3; }
+    // How much a place of the scene is a part's, 0 where it is the sea's alone.
+    static float isOf(Params p, int i, float2 at) {
+        const float2 in_ = p.boxes[i].zw - abs(at - p.boxes[i].xy);
+        return smoothstep(p.rims[i].y, p.rims[i].z, min(in_.x, in_.y) / p.rims[i].x);
+    }
+    // What was worked out of a place over so wide a cell: which way the water leans there, how much foam covers it, and how young that is.
+    static float4 workedOut(Params p, int i, float2 at, float wide) {
+        const Field2<float3> top = topOf(p, i);
+        const float e = max(wide, p.rims[i].x);
+        const float3 a = top.at(at + float2(e, 0.0)), b = top.at(at - float2(e, 0.0)), c = top.at(at + float2(0.0, e)), d = top.at(at - float2(0.0, e));
+        return float4(float2(a.x - b.x, c.x - d.x) / (2.0 * e), 0.25 * (a.yz + b.yz + c.yz + d.yz));
+    }
+    static const float kKnown = 4.0;  // cells across the shortest waves of which a part's own cells know
 
     // How far into the foam a place lies, 0 at its edge: threads round cells of three sizes, which are the thinner the less there
     // is of it, so that old foam is lace.
@@ -498,24 +531,55 @@ struct Water : ISurfaceMaterial {
         float2 covered;  // before it is drawn as lace, and how young
     };
     static Here here(Params p, MaterialPoint at) {
-        Sheet sheet;
-        sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
-        const float2 stands = sheet.place(at.uv), right = sheet.place(at.uv + at.uvX) - stands, below = sheet.place(at.uv + at.uvY) - stands;
+        const bool sheeted = p.own < 0, leans = !sheeted || p.shaped != 0;
+        float2 stands, right, below, across, on;
+        int which = p.own;    // which of the parts this place is of,
+        float much = 1.0;   // and how much
+        if (sheeted) {
+            Sheet sheet;
+            sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
+            stands = sheet.place(at.uv), right = sheet.place(at.uv + at.uvX) - stands, below = sheet.place(at.uv + at.uvY) - stands;
+            // With a form of the author's own under the waves, once more over the mesh's cell: what the mesh leans beyond that is the form's.
+            across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - stands : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - stands : below;
+            much = 0.0;
+            [ForceUnroll] for (int i = 0; i < 4; ++i) {
+                const float is_ = i < p.splashes ? isOf(p, i, at.position.xy) : 0.0;
+                if (is_ > much) much = is_, which = i;
+            }
+        } else {
+            // The water that is here is the one that waves have brought: where that is at rest.
+            const float wide = kKnown * p.rims[p.own].x;
+            right = at.positionX.xy * min(length(at.positionX) / max(length(at.positionX.xy), 1e-9), 8.0), below = at.positionY.xy * min(length(at.positionY) / max(length(at.positionY.xy), 1e-9), 8.0);
+            across = float2(wide, 0.0), on = float2(0.0, wide);
+            stands = at.position.xy;
+            [loop] for (int turn = 0; turn < 3; ++turn) stands = at.position.xy - brought(p, stands - p.adrift, wide);
+        }
         const float2 x = stands - p.adrift;  // among the waves
-        // With a form of the author's own under the waves, once more over the mesh's cell: what the mesh leans beyond that is the form's.
-        const float2 across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - stands : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - stands : below;
-        Seen seen = {}, mesh = {};
+        Seen seen = {}, mesh = {}, made = {};
         for (int i = 0; i < 5; ++i)
             if (p.lengths[i] > 0.0) add(p, i, x, right, below, seen);
-        for (int i = 0; i < 5 && p.shaped != 0; ++i)
+        for (int i = 0; i < 5 && leans; ++i)
             if (p.lengths[i] > 0.0) add(p, i, x, across, on, mesh);
         float2 white = 0.0;
-        if (p.wakes > 0) {
-            white = wakes(p, x, right, below, seen);
-            if (p.shaped != 0) wakes(p, x, across, on, mesh);
+        if (p.wakes > 0 && much < 1.0) {  // what is worked out has its own
+            white = wakes(p, x, right, below, seen.squeeze, made) * (1.0 - much);
+            seen.up += made.up * (1.0 - much), seen.squeeze += made.squeeze * (1.0 - much), seen.lift += made.lift * (1.0 - much);
+            Seen own = {};
+            if (p.shaped != 0) wakes(p, x, across, on, mesh.squeeze, own), mesh.up += own.up, mesh.squeeze += own.squeeze;
         }
         float2 up = seen.up;
         const float3 squeeze = seen.squeeze, lift = seen.lift;
+        if (much > 0.0) {
+            const float4 worked = workedOut(p, which, at.position.xy, max(length(right), length(below)));
+            if (sheeted) {  // over the rim, in place of the sea's own
+                Seen coarse = {};
+                const float wide = kKnown * p.rims[which].x;
+                for (int i = 0; i < 5; ++i)
+                    if (p.lengths[i] > 0.0) add(p, i, x, float2(wide, 0.0), float2(0.0, wide), coarse);
+                up += much * (worked.xy * max(1.0 + 0.5 * (coarse.squeeze.x + coarse.squeeze.y), 0.2) - coarse.up);
+            }
+            white = max(white, worked.zw * float2(much, 1.0));
+        }
         Here o;
         o.fine = seen.fine + p.under;
         const float narrow = min(length(right), length(below)), wide = max(length(right), length(below));
@@ -524,17 +588,19 @@ struct Water : ISurfaceMaterial {
             if (sharp > 0.0) up += rings(p, stands) * sharp;
             o.fine += 0.02 * p.rain.x * (1.0 - sharp * sharp);
         }
-        if (p.shaped != 0) {
+        if (sheeted && p.shaped != 0) {
             const float3 m = at.normal * (at.normal.z < 0.0 ? -1.0 : 1.0);
             up += clamp(-m.xy / max(m.z, 0.05), -8.0, 8.0) * max(1.0 + 0.5 * (mesh.squeeze.x + mesh.squeeze.y), 0.2) - mesh.up;
         }
         const float3 tx = float3(1.0 + squeeze.x, squeeze.z, up.x), ty = float3(squeeze.z, 1.0 + squeeze.y, up.y);
         float3 n = cross(tx, ty);
         n = n.z > 0.02 * length(n) ? normalize(n) : normalize(float3(n.xy, 0.02 * length(n)));
+        // The skin of what was worked out stands any way there is: with the short waves on it that it knows nothing of.
+        if (!sheeted) n = normalize(at.normal - float3(seen.up - mesh.up, 0.0) * max(at.normal.z, 0.0));
         const float facing = dot(n, at.toEye);
         if (facing < 0.02) n = normalize(n + at.toEye * (0.02 - facing));  // a slope turned away isn't seen
         o.n = n;
-        o.high = saturate(0.5 + 0.5 * lift.z / p.top);
+        o.high = saturate(0.5 + 0.5 * (sheeted ? lift.z : at.position.z) / p.top);
         o.deep = p.clear.x < 0.0 ? p.body : bedSeen(p, stands, n, at.toEye, right, below, p.body);
 
         // Foam.
@@ -601,6 +667,13 @@ struct Water : ISurfaceMaterial {
     }
 };
 
+// Of the same water the skin of a part that is worked out.
+struct Splash : ISurfaceMaterial {
+    typealias Params = Water.Params;
+    static const uint reads = kAskedOnce;
+    static Material eval(Params p, MaterialPoint at) { return Water.eval(p, at); }
+};
+
 // Water as a painter has it: his darkest colour where one looks into it, the lighter ones where it mirrors the sky or stands
 // before the light, and the last for foam.
 struct PaintedWater : IPaintedSurface {
@@ -619,4 +692,11 @@ struct PaintedWater : IPaintedSurface {
             if (k < n - 1) c = mixed(c, p.colors[k], smoothstep(p.edges[k - 1] - 0.5 * width, p.edges[k - 1] + 0.5 * width, s));
         return shown(mixed(c, p.colors[n - 1], smoothstep(0.35 - 0.5 * p.softness, 0.65 + 0.5 * p.softness, w.foam.x + 0.25 * w.foam.y)));
     }
+};
+
+struct PaintedSplash : IPaintedSurface {
+    typealias Params = Water.Params;
+    static const uint reads = kAskedOnce;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return PaintedWater.eval(p, at, light); }
 };

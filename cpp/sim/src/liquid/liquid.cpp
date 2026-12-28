@@ -157,7 +157,7 @@ Fixed fixed_of(Liquid l) {
     if (l.step * l.thick / (l.weight * l.cell * l.cell) > kThick) throw std::runtime_error("what is as thick as this makes no sea that can be worked out yet");
     double all = 1;
     for (std::size_t a = 0; a < 3; ++a) {
-      const double n = a < 2 ? std::ceil(s.wide[a] / l.cell) : std::ceil((s.level + s.high) / l.cell) + 2 - std::floor((s.level - std::min(s.wide[2], s.depth)) / l.cell);
+      const double n = a < 2 ? std::ceil(s.wide[a] / l.cell - 1e-6) : std::ceil((s.level + s.high) / l.cell) + 2 - std::floor((s.level - std::min(s.wide[2], s.depth)) / l.cell);
       all *= n;
       if (!(all * 8 <= l.particles)) throw std::runtime_error("the part of the sea that is worked out has too many cells of " + std::to_string(l.cell) + " m: make them longer, or the part smaller");
       out.box[a] = std::max(std::int32_t(n), 24);
@@ -571,16 +571,18 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
   }
   Measures measures() const override { return measures_; }
 
-  // How high the water stands over the cells of its box.
+  // Of each cell of its box how high the water stands there, how much of it foam covers, and how young that is.
   Bytes tops() {
     const std::uint64_t n = std::uint64_t(f_.box[0]) * std::uint64_t(f_.box[1]);
     if (n > std::uint64_t(room_.flows) * 192) throw std::runtime_error("the part of the sea is too flat to be told");
     run(k_.sea_top, {}, by64(n));
     std::vector<float> high(n);
     back(Known0, 0, n * 4, reinterpret_cast<std::uint8_t*>(high.data()));
-    flatbuffers::FlatBufferBuilder fbb(4 * n + 256);
+    std::vector<float> all(3 * n);
+    for (std::size_t i = 0; i < n; ++i) all[3 * i] = high[i];
+    flatbuffers::FlatBufferBuilder fbb(12 * n + 256);
     fbb.ForceDefaults(true);
-    const auto singles = fbb.CreateVector(high);
+    const auto singles = fbb.CreateVector(all);
     schema::ColumnDataBuilder b(fbb);
     b.add_singles(singles);
     fbb.Finish(b.Finish());

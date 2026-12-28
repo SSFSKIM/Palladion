@@ -157,7 +157,8 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
           const schema::Node* to = b->gives()->Get(k) < nodes->size() ? nodes->Get(b->gives()->Get(k)) : nullptr;
           const schema::SampledMesh* mesh = to && to->kind_as_Surface() ? to->kind_as_Surface()->source_as_SampledMesh() : nullptr;
           const schema::GasOf* gas = to && to->kind_as_Density() ? to->kind_as_Density()->gas() : nullptr;
-          more = more || (mesh && count(mesh->samples()) > 1) || (gas && count(gas->samples()) > 1);
+          const schema::SampledField* field = to ? to->kind_as_SampledField() : nullptr;
+          more = more || (field && count(field->samples()) > 1) || (mesh && count(mesh->samples()) > 1) || (gas && count(gas->samples()) > 1);
         }
         if (more) {
           invalid(diagnostics, "node " + std::to_string(i) + ": the wire has a simulation worked out, which only the build puts in (FD4)");
