@@ -449,6 +449,7 @@ def test_a_line_does_not_say_where_it_is_once_what_the_other_follows_moves(stage
 def test_what_moves_by_itself(monkeypatch) -> None:
     """One goes along with a thing that falls, to a place that no line knows; with cloth or a rope nothing does, and what falls doesn't go along."""
     from palladion.core import bakes
+    from palladion.timeline import carried
 
     monkeypatch.setattr(bakes, "made", False)  # as it is again for the tests after these
 
@@ -464,7 +465,10 @@ def test_what_moves_by_itself(monkeypatch) -> None:
     s, flag = built(lambda floor: P.Loose(P.Sphere(radius=.1).shift((0, 0, 1)), touches=floor), lambda loose: loose[0])
     with pytest.raises(DiagnosticError, match="falls and rolls by itself"):
         flag.get_center()
+    write, moved = carried.Carriers.write, []
+    monkeypatch.setattr(carried.Carriers, "write", lambda self: (write(self), moved.extend([bool(n.clips(prop)) for prop in ("translation", "rotation")] for n in self.nodes()))[0])
     s.to_wire()
+    assert moved == [[True, True]] * 2  # it is moved, and turned in space, though no clip moves the ball
     for make, why in ((lambda floor: P.Cloth(width=1, depth=1, spacing=.2).shift((0, 0, 1)), "every point goes its own way"),
                       (lambda floor: P.Loose(P.Rope((0, 0, 2), (0, 0, 1)), touches=floor), "a rope's rods")):
         with pytest.raises(AttachRefused, match=why):

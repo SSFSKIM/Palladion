@@ -674,3 +674,25 @@ def test_parts_that_go_one_after_the_other_go_so_while_the_whole_turns(n, layer,
     middle = (end.min(0) + end.max(0)) / 2
     c, s = np.cos(1.), np.sin(1.)
     np.testing.assert_allclose(turned, (end - middle) @ np.array([[c, s], [-s, c]]) + middle, atol=1e-4)
+
+
+@pytest.mark.parametrize("where, starts, ends", [
+    # what each piece comes out of, and where it goes, from the back to the front
+    ("together", (0, .5, 0, .5), (-1, -2, -3, -4)),
+    ("a layer", (0, .5, 0, .5), (-1, -2, -3, -4)),
+    ("around another", (0, 0, 5, .5, .5), (-1, -3, 5, -2, -4)),  # each over the one it comes out of
+    ("the other way round", (.5, .5, 0, 0), (-2, -4, -1, -3)),  # as they lay
+])
+def test_the_pieces_of_a_group_lie_in_the_order_of_the_new_one(where, starts, ends, release, tmp_path, pld_ir):
+    def at(x):
+        return sq(fill_opacity=.5).shift(x * RIGHT)
+
+    s, first, second = Film(), at(0), at(.5)
+    s.scene.add(*{"a layer": lambda: [P.Layer(first, second)], "around another": lambda: [first, at(5), second],
+                  "the other way round": lambda: [second, first]}.get(where, lambda: [first, second])())
+    s.play(P.ReplacementTransform(P.VGroup(P.VGroup(first, second)), P.VGroup(P.VGroup(at(-1), at(-2)), P.VGroup(at(-3), at(-4)))))
+    s.rest()
+    ev, a, b = _run(s.scene, tmp_path, pld_ir), np.array(starts), np.array(ends)
+    during, after = ([(p[:, 0].min() + p[:, 0].max()) / 2 for _, p, _ in ink(ev, f)] for f in (1, s.at))
+    np.testing.assert_allclose(after, b, atol=1e-5)
+    np.testing.assert_allclose(during, a + (during[0] - a[0]) / (b[0] - a[0]) * (b - a), atol=1e-5)
