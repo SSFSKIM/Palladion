@@ -4,6 +4,8 @@
 >
 > **What we aim at next:** *every lesson-length shot that agents write* under 0.1 s on that machine. Our eight scenes were the aim before, and they are kinder than what authors do: the edit there changes one colour and moves no line. The way there is the script, 50 to 85% of such a shot's wait. #1050 takes a third off it where an edit moves the lines and a tenth where it doesn't, and #1074 another eighth. The profile is flat after them, so the next gain asks for a design: placed texts and equations that keep their boxes until something writes to them (reads of boxes are a seventh of the script), then the state after each play (a ninth). For a flat scene of 10,000 shapes it is a picture drawn from what the last edit left; for a film's edit 0.5 s, 1 s where its sound moves. Reaching one is a reason to set the next.
 >
+> **On pause since 28 December, at the owner's word.** What is open, in the order I would take it up, is at the end: "When the work goes on".
+>
 > **Since 27 December cinematic 2D and 3D shots count as much as lessons.** Palladion is an engine for any animation and effect, and all our figures were of lessons. Measured, such shots are far slower: "Cinematic shots", below.
 
 **The owner's rulings, 2026-12-22.**
@@ -56,6 +58,7 @@ The same lesson-length shots **on the Mac mini** (M2 Pro, the mini to itself, th
 | a fresh Python instead | 394 | 228 | 35 | 4 | 12 | 0 |
 
 - Half of them lie between 100 and 160 ms, the slowest takes 615. The script is the half that is left, and no single cost in it stands out.
+- From the 52nd to the 54th these shots became some 8% slower (17 of them by turns on one build machine, the least of eight runs each, script and compile together, median 114, 120 and 122 ms). A shot's own work makes 5% more Python calls. What grew most is the import, 562 to 640 modules, which a ready process has done before the save and `python3 scene.py` has not.
 - *Classroom* took 403 ms there, where the 50th had 135: its copy for the one frame was stopped after a second, and the picture was the whole build's. Since the 54th such a copy is waited for. Why it took over a second on the Mac isn't known yet.
 - On the L4 the slowest are two: 1,652 ms, of which 1,397 are its script, and 1,225 with a thousand bands over each other, which take 528 to draw.
 - **#1074** (some twenty small savings, no package changed): the script of 43 of these lessons 82.6 → 72.3 ms on palladion-cpu, a mean ratio of 0.886.
@@ -97,6 +100,34 @@ The whole wait, from the save to the picture, on a quiet L4 host in the 53rd (4d
 - **What a large scene's frame asked for twice is kept now** (#1184, the 55th): the pipelines of its own shaders and lights, the package's file that the daemon had just written and read back whole, and a count over all that changes for each stretch of light. The daemon's whole request on a shared L4, old and new by turns, medians in ms: hub_gear 158 → 94, container_port 219 → 124, reading_room 479 → 334, saddle 397 → 320; no difference above the noise for classroom, gearbox and lens_aperture.
 - **Later films by agents mark their slow functions themselves.** Of the eleven that run of the wide set (`perf/c11/wide/1`), ten use `@P.cached`. The script of a later run takes 0.02 to 1.8 s where the first took up to 42, in all but one (`drawn_and_strange`, 5.3 s, three functions that the run names). So keeping every slow function without a mark, which would have to trust more than it can see, would gain little: still set aside.
 - A new daemon's first look at such a shot takes 1 to 26 s, most of it the script and functions that `@P.cached` keeps afterwards.
+
+**In the 55th's line the light is what most cinematic films wait for** (the 54th at fc814012c1 with #1169 and #1184; an L4 of the pool with other jobs beside it, 1080p, one colour changed at each save, medians of four in ms):
+
+| | picture | script | compile | build | of it light | frame |
+|---|---:|---:|---:|---:|---:|---:|
+| buildings and cities | 54,996 | 52,662 | 285 | 1,439 | 1,165 | 526 |
+| container_port, again | 16,992 | 1,341 | 116 | 15,386 | **15,311** | 303 |
+| food | 16,511 | 4,546 | 648 | 11,055 | **10,688** | 176 |
+| music | 11,551 | 944 | 155 | 10,025 | **9,120** | 353 |
+| life and the body | 10,279 | 919 | 460 | 8,355 | **7,883** | 409 |
+| before_play | 7,133 | 1,029 | 135 | 5,714 | **5,629** | 291 |
+| mathematics in space | 6,929 | 2,373 | 287 | 4,140 | **3,808** | 116 |
+| reading_room, again | 6,896 | 779 | 308 | 5,428 | **5,270** | 428 |
+| medicine | 6,846 | 1,001 | 647 | 4,749 | **3,985** | 329 |
+| hub_gear, again | 6,696 | 1,586 | 433 | 4,218 | **3,993** | 358 |
+| saddle, again | 3,578 | 1,594 | 66 | 1,423 | 1,334 | 378 |
+| language and letters | 3,310 | 556 | 194 | 2,070 | 1,872 | 390 |
+| animals and people | 3,278 | 2,566 | 255 | 349 | 90 | 60 |
+| after_rain | 2,111 | 477 | 58 | 1,337 | 1,300 | 184 |
+| hub_gear | 1,614 | 907 | 252 | 154 | 83 | 137 |
+| lens_aperture | 1,398 | 343 | 342 | 428 | 394 | 269 |
+| history | 1,091 | 708 | 56 | 72 | 22 | 267 |
+| earth and weather | 301 | 39 | 28 | 31 | 0 | 192 |
+| noon | 173 | 45 | 31 | 8 | 0 | 79 |
+
+- container_port's light took 0.6 s earlier in the 54th. 3d-light looks for the cause before that landing's gate.
+- *Buildings and cities* computes its statue anew because the colour that was changed is used inside the kept function. An edit elsewhere takes its script 0.2 s.
+- *Drawn and strange* was left out: its preview failed there. Why, I haven't looked.
 
 **What authors ask for is mostly not `--at`.** Of 202 runs that agents started to look at shots of theirs (23 to 26 December, counted in their transcripts), 93 asked for `--strip A-B`, mostly with `--lint`, 40 for `--at`, 39 for `--storyboard` and 5 for a sheet alone. Only 18 went through `palladion preview`, all of them `--at`; the others were `python3 scene.py`. And an agent sees nothing before the command ends. So these are the waits that count next. Eight lesson-length shots on a quiet L4 host (the 51st's line, medians of 3, then of the eight, start of the command to its end, in ms):
 
@@ -203,3 +234,14 @@ The whole wait, from the save to the picture, on a quiet L4 host in the 53rd (4d
 - **The daemon keeping what is unchanged,** as a step of its own: with step 3 the package is small.
 - **A smaller first picture** (960x540). It saves 15–30 ms (70 on the 10,000 shapes). Keep it as the existing `--size`, not the default.
 - **Waking the GPU at the save,** while the script still runs. An L4 that has nothing to do lets its clock fall within two seconds, and the picture is then drawn at the low one. Keeping it busy from the save on didn't bring the picture forward on the L4. On the Mac a pause costs little: after 12 s without an edit the picture comes 13 ms later than after 1 s for expr_surface and no later for live_tangent (medians of 4, the mini quiet), and asking macOS for its fastest processors on every thread changes nothing.
+
+## When the work goes on
+
+In this order, each with what it is expected to give:
+
+1. **The light that surfaces send on, for one frame** (3d-light's): half or more of the wait in ten of the nineteen films above, 1 to 15 s. An edit of a colour should measure only what that colour changes. The build for the one frame and the whole build beside it also work out the same light twice; one could wait for the other's answer.
+2. **An aim in numbers for cinematic shots,** once the Mac's figures are there. They wait in the mini's queue: `~/.local/share/edit-preview/films.py` there times 24 films by the newest tree built in `~/c1/54-landing`, into `films-mini/rows.jsonl`.
+3. **A colour inside a kept function.** The run could say that the function's result is lost to a colour it only multiplies in, or the guide could tell authors to put colours outside.
+4. **What a large scene's frame still does by itself:** opening it takes 120 to 170 ms for saddle and reading_room (`Varies::index_presence`, `AroundTimes::place_keys`), and writing its package 95 to 140 ms before the build answers, which could follow the answer.
+5. **A lesson's script:** placed texts and equations that keep their boxes until something writes to them (a seventh of the script), then the state after each play (a ninth).
+6. *Classroom on the Mac:* why its copy for the one frame takes over a second there.
