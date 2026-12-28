@@ -54,7 +54,7 @@
 //   - The shadows of copies that move are where the parabola through their places at the three steps has them, as the copies are.
 //   - What turns by more than a quarter turn while the shutter is open, about an axis that points aside of the camera, as a propeller seen
 //     aslant, has a place in the view that no depth near its own leads to: such a frame is drawn at every step (render/source, turns_aslant).
-//     Copies' turns the GPU alone knows: of more than a third of a turn in the shutter they leave patches, as from two views.
+//     Copies' turns the GPU alone knows: past about a third of a turn in the shutter they leave patches, as from two views.
 //   - Cards read as pictures, lines in space and cards drawn from their paths have no such view: their frames are drawn as without it.
 //
 // A frame that has no such view is drawn from two, or at every step, and says why (scene::FrameDescription::not_one).
