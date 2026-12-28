@@ -112,7 +112,7 @@ class InPicture:
             fix: dict = {}
             r, middle = replace(merged[end], to=mine.to, part=mine.part, level=mine.level), s.parent[end]
             own = moves.turn.get(end, 0.0) * s.side[end]
-            k = self._aspect(end)
+            k, shown = self._aspect(end), self._shown(end)
             side, way = s.drawn_side(end) if r.bend is None else r.bend, X.where(k < 0, -1.0, 1.0)
             faces = hanging(s.side[end]) if end not in {leg[-1] for leg in self._legs()} else lambda x, y, m, side=s.side[end]: .3 * side
             faces = self._kept_side(end, faces, True)
@@ -133,17 +133,17 @@ class InPicture:
                 return places
 
             here = ends((placed[top].x, placed[top].y), r)
-            part = None if r.part is None else (abs(k) * r.part[0], r.part[1])
-            there = ends((way * seen_at[0], seen_at[1]), replace(r, to=(way * to[0], to[1]), bend=bend, part=part))
+            part = None if r.part is None else (abs(shown) * r.part[0], r.part[1])
+            there = ends((way * seen_at[0], seen_at[1]), replace(r, to=(way * to[0], to[1]), bend=bend, part=part), abs(shown) * own)
             for j, (x, y, turn), (u, v, seen) in zip((middle, end), here, there):
                 sx, sy = self._is_seen(j, x, y)
                 if hips is not None and (aside := self._goes_aside(j)):
                     sx = sx + aside * hips
                 if j == end and r.level is not None:
                     lies, held = r.level
-                    turn, seen = turn + own + held * wrapped(lies - turn), way * seen + k * own + held * wrapped(self._level_of(end, seen=True)[0] - way * seen)
+                    turn, seen = turn + own + held * wrapped(lies - turn), way * seen + shown * own + held * wrapped(self._level_of(end, seen=True)[0] - way * seen)
                 elif j == end:
-                    turn, seen = turn + own, way * seen + k * own
+                    turn, seen = turn + own, way * seen + shown * own
                 else:
                     if sum(p == top for p in s.parent.values()) == 1:
                         a, b = here[0][2], there[0][2]

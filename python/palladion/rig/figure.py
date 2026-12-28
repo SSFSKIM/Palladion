@@ -1098,10 +1098,10 @@ class Rig(Elbows, DrawnHands, Drapes, Breathes, InPicture, Stages, Feels, Sees, 
         ox, oy = (v + by if isinstance(by, X.Expr) or by else v for v, by in zip((ox, oy), self._off_there(name)))
         x, y = self._by_stances("off", name, True, () if self._views is None else self._frame_of(self._joint_under(name)))
         for on, share in m.by.items():
-            in_picture = on in placed and self._goes_by_told(on)  # a hand that is at a place is turned as it is seen
+            in_picture = on in placed and (self._goes_by_told(on) or self._is_whole(on))  # a hand that is at a place, or that is drawn whole, is turned as it is seen
             j, turn, (rx, ry) = placed[on], stands[on].turn if on in stands and not in_picture else placed[on].turn, self._rest(on)
             dx, dy, c, s = m.at[0] - rx + ox, m.at[1] - ry + oy, _cos(turn, X), _sin(turn, X)
-            seen = 1.0 if self._views is None else aside(self._joint_under(on))
+            seen = 1.0 if self._views is None else self._shown(self._joint_under(on))
             if in_picture:
                 dx = seen * dx
             along = j.x + c * dx - s * dy if self._views is None or in_picture else j.x + seen * (c * dx - s * dy)

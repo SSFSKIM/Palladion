@@ -109,7 +109,7 @@ def _placed(figure, hand: str) -> tuple:
     turn, part = node.read("angle"), figure._reaching(hand).get("part", (0.0, 0.0))
     c, d = X.cos(turn), X.sin(turn)
     if len(to) > 2:  # it is posed otherwise than it is seen
-        part = figure._aspect(hand) * part[0], part[1]
+        part = figure._shown(hand) * part[0], part[1]
     at = [node.read("translation", i) + v for i, v in enumerate((c * part[0] - d * part[1], d * part[0] + c * part[1]))]
     figure._unsettled = unsettled
     end = hand if s.parent[hand] is not None else next((leg[-1] for leg in figure._legs()), next(j for j, up in s.parent.items() if up == hand))  # the hips, which the legs keep

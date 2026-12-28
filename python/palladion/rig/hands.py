@@ -242,7 +242,7 @@ class DrawnHands(Hands):
         held = held if kept is None else self._as_taken(name, 3, held)
         drawn = self._way_drawn(name)
         if seen:
-            k = self._aspect(name)
+            k = self._shown(name)
             drawn, kept = seen_way(drawn, k), None if kept is None else (k * kept[0], *kept[1:])
         if kept is None:
             return None if (name, "points") not in self._said else (self._way_said(name, seen) - drawn, points)
@@ -279,7 +279,7 @@ class DrawnHands(Hands):
         c, s = X.cos(t), X.sin(t)
         out, seen, looks = there, None, 1.0
         if len(there) > 2:  # it is turned as it is seen, and the palm is seen there
-            looks = self._aspect(name)
+            looks = self._shown(name)
             t = self._level_of(name, seen=True)[0] + looks * self._own_turn(name)
             seen = X.cos(t), X.sin(t)
         if part is not None:

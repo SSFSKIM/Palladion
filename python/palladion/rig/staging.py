@@ -1015,14 +1015,26 @@ class Stages:
     def _turns_over(self) -> None:
         """What a joint carries whole, a hand or a buckle, is seen as in a mirror from the other side, as all that the figure does is there. A face has sides of its own, and a
         hat goes by it."""
+        for held, j in self._whole_things():
+            if j not in self._overs:
+                self._overs[j] = self._own(ValueTracker(1.0))
+            write(self._overs[j].node, "value", (X.where(self._sideways(j) < -1e-6, -1.0, 1.0), 0.0))
+            if held._over is None:
+                held.goes_over(self._overs[j], write)
+
+    def _whole_things(self) -> list[tuple]:
+        """What its joints carry whole, and which joint each."""
         faces = {held._joint.name for held in self._submobjects if isinstance(held, Carried) and any(isinstance(m, Acting) for m in held.get_family())}
-        for held in self._submobjects:
-            if isinstance(held, Carried) and held.alike and (j := self._joint_under(held._joint.name)) not in faces:
-                if j not in self._overs:
-                    self._overs[j] = self._own(ValueTracker(1.0))
-                write(self._overs[j].node, "value", (X.where(self._sideways(j) < -1e-6, -1.0, 1.0), 0.0))
-                if held._over is None:
-                    held.goes_over(self._overs[j], write)
+        return [(held, j) for held in self._submobjects if isinstance(held, Carried) and held.alike and (j := self._joint_under(held._joint.name)) not in faces]
+
+    def _shown(self, j: str):
+        """How what is on a joint is seen beside it: a hand that is drawn whole as it was drawn, 1, or as in a mirror, -1, however far the figure is turned, and so are its palm and any mark on it;
+        else as far as the plane is turned to the picture in which the figure is posed."""
+        return X.where(self._sideways(j) < -1e-6, -1.0, 1.0) if self._is_whole(j) else self._sideways(j)
+
+    def _is_whole(self, j: str) -> bool:
+        """Whether a joint is a hand or a foot that is drawn whole."""
+        return self._views is not None and j in self.skeleton.ends and any(j == on for _, on in self._whole_things())
 
     def _part_turned(self, name: str) -> Frame:
         """By which of its parts a drawing on it is turned: what lies on the body by where the middle of it is, what lies on a limb by the end of that, a leg by the foot that stands."""

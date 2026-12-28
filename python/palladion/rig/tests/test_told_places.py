@@ -15,6 +15,7 @@ from palladion.rig.misses import ReachWarning
 
 from . import test_attached
 from .test_clasp import seen, watch, where
+from .test_figure import values
 
 FPS = test_attached.FPS
 R, L, F = "right hand", "left hand", "right foot"
@@ -106,8 +107,26 @@ def test_fingers_point_by_the_picture_or_by_a_word_of_his(turn, pld_ir, tmp_path
         x = seen(s, tmp_path, pld_ir, "palm", "right mitten", "hand")[-1]
         points = math.atan2(*(x[0, :2] - x[2, :2])[::-1])  # from its joint to its palm, as from the other side too, where its drawing is turned over
         assert math.degrees(math.remainder(points - math.radians(angle), math.tau)) == pytest.approx(0, abs=1), way
-        assert math.degrees(math.remainder(math.atan2(-.15, .03 * math.sin(turn)) + x[1, 2] - points, math.pi)) == pytest.approx(0, abs=1), way
+        assert math.degrees(math.remainder(math.atan2(-.15, math.copysign(.03, turn)) + x[1, 2] - points, math.pi)) == pytest.approx(0, abs=1), way
         assert np.allclose(x[0, :2], (.5, 3.1), atol=.02), way
+
+
+@pytest.mark.parametrize("sides", ("three", "his own two"))
+@pytest.mark.parametrize("turn", (RIGHT, .4, -.4, LEFT))
+def test_what_is_drawn_in_a_hand_is_where_a_mark_on_it_is_from_the_other_side_too(turn, sides, pld_ir, tmp_path) -> None:  # noqa: F811
+    """The ring drawn in a fist, and the mark at which a strap ends."""
+    j, k, s = SIDE[R], (SIDE[R][0] + .2, SIDE[R][1] - .16), P.Scene(fps=FPS)
+    g = porter() if sides == "three" else P.Rig(joints=SIDE, chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"}, profile="right", sides=("arm", "leg")).drawn("front", FRONT, turn=0)
+    hand = lambda n: P.VGroup(P.Circle(.12, key=f"{n} palm").move_to((*j, 0)), P.Circle(.04, key=f"{n} ring").move_to((*k, 0)))  # noqa: E731
+    g.add(P.Drawings({"flat": P.Circle(.12).move_to((*j, 0)), "keys": hand("keys")}), on=R)
+    g.mark({"held ring": k}, on=R)
+    s.add(g)
+    watch(s, mark=g["held ring"])
+    s.play(P.Act(g, {.5: {"turn": turn, R: {"at": (.5, 3.0), "turn": .3}}, .9: {R: "keys"}}))
+    s.wait(.6)
+    row = values(s, tmp_path, pld_ir)[-1]
+    mark, ring = (np.reshape([float.fromhex(v) for v in row[n]["world"]], (4, 4)).T for n in ("mark", "keys ring"))
+    assert np.allclose((ring @ (*k, 0, 1))[:2], mark[:2, 3], atol=.02)
 
 
 def test_a_thing_goes_where_it_is_told(pld_ir, tmp_path) -> None:  # noqa: F811
