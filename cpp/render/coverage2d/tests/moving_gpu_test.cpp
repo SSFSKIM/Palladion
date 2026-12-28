@@ -208,6 +208,28 @@ std::vector<Shot> shots() {
     for (int k = 80; k >= 0; --k) c.push_back({-120 + 3. * k, 30 * std::sin(.1 * k + .3 * t) + jump - 30 - 2});
     return Moment{{shape({c}, white, 1)}, {}};
   }, 0, 0});
+  // y = tan x, stroked: cut anew at every moment, and thousands of pixels out near its poles.
+  const auto tangent = [=](double t, int points) {
+    const double k = 44 * std::exp(.3 * t);
+    std::vector<std::vector<V>> branches;
+    for (const int pole : {-1, 0, 1}) {
+      std::vector<V> c;
+      for (int i = 1; i < points; ++i) {
+        const double x = M_PI * (pole + double(i) / points - .5);
+        if (std::fabs(k * x) < 163) c.push_back({k * x, k * std::tan(x)});
+      }
+      if (c.size() > 1) branches.push_back(std::move(c));
+    }
+    std::vector<uint8_t> verbs;
+    std::vector<scene::Vec2> at;
+    for (const auto& c : branches)
+      for (size_t i = 0; i < c.size(); ++i) verbs.push_back(i ? 1 : 0), at.push_back({float(c[i][0]), float(c[i][1])});
+    scene::Draw2 d = shape({}, warm, 1);
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::move(verbs), std::move(at)));
+    d.stroke = scene::Stroke{5};
+    return d;
+  };
+  out.push_back({"a plot with poles", [=](double t) { return Moment{{tangent(t, 400 + int(60 * t))}, {}}; }, .4, 8});
   out.push_back({"a grid that brightens", [=](double t) {
     std::vector<std::vector<V>> bars;
     for (int k = 0; k < 14; ++k) bars.push_back(box(-130 + 20 * k, 0, 1.2, 150));

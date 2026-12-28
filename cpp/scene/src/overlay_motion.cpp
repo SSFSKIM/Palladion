@@ -714,13 +714,27 @@ std::optional<std::array<Path32, 3>> cut_alike(const std::array<Path32, 3>& outl
     return as_cut(cut[1], other, alike ? is : matched(cut[1], other, here, here));
   };
   std::array<Path32, 3> out;
-  const std::vector<std::uint8_t> verbs = verbs_of(cut[1]);
+  // Every contour's last line is there by itself: who packs an outline leaves out one that closes what ends where it began, and at one
+  // of the three times it may.
+  std::vector<std::uint8_t> verbs;
+  for (const Contour& c : cut[1]) {
+    verbs.push_back(std::uint8_t(schema::PathVerb::MoveTo));
+    verbs.insert(verbs.end(), c.points.size() - 1, std::uint8_t(schema::PathVerb::LineTo));
+    if (c.closed) verbs.push_back(std::uint8_t(schema::PathVerb::Close));
+  }
   for (std::size_t k = 0; k < 3; ++k) {
     const auto points = k == 1 ? std::optional(points_of(cut[1])) : as(cut[k]);
     if (!points) return std::nullopt;
     out[k].verbs.assign(verbs.begin(), verbs.end());
-    out[k].points.reserve(points->size());
-    for (const V& v : *points) out[k].points.push_back({float(v[0]), float(v[1])});
+    out[k].points.reserve(points->size() + cut[1].size());
+    std::size_t first = 0;
+    for (const Contour& c : cut[1]) {
+      for (std::size_t i = 0; i < c.points.size(); ++i) {
+        const V& v = (*points)[first + (i + 1 == c.points.size() && c.closed ? 0 : i)];
+        out[k].points.push_back({float(v[0]), float(v[1])});
+      }
+      first += c.points.size() - (c.closed ? 1 : 0);
+    }
   }
   return out;
 }
