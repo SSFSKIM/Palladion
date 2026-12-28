@@ -132,7 +132,7 @@ struct AirNode { float4 a, b, c, d; };
 groupshared AirNode gNodes[2u * kNodes];
 groupshared float gNears[256];
 groupshared uint gRough;
-AirNode nodeOf(AirKnot k) { return { float4(k.sent, k.left), float4(k.weight, k.open, k.mixed, 0.0), float4(k.plain, 0.0), float4(k.hides, 0.0) }; }
+AirNode nodeOf(AirKnot k) { return { float4(k.sent, k.left), float4(k.weight, k.open, k.mixed, k.swell), float4(k.plain, 0.0), float4(k.hides, 0.0) }; }
 AirNode mixed(float4 of, AirNode a, AirNode b, AirNode c, AirNode d) {
     return { of.x * a.a + of.y * b.a + of.z * c.a + of.w * d.a, of.x * a.b + of.y * b.b + of.z * c.b + of.w * d.b, of.x * a.c + of.y * b.c + of.z * c.c + of.w * d.c,
              of.x * a.d + of.y * b.d + of.z * c.d + of.w * d.d };
@@ -149,7 +149,7 @@ AirKnot betweenNodes(uint first, uint2 at) {
     const float middle = 1.0 - 2.0 * max(from.x, from.y);
     const float4 a = flat.a + middle * (its.a - four.a), b = flat.b + middle * (its.b - four.b), c = flat.c + middle * (its.c - four.c), d = flat.d + middle * (its.d - four.d);
     AirKnot k = AirKnot();
-    k.sent = max(a.xyz, 0.0), k.left = saturate(a.w), k.weight = saturate(b.x), k.open = max(b.y, 0.0), k.mixed = saturate(b.z), k.plain = max(c.xyz, 0.0), k.hides = saturate(d.xyz);
+    k.sent = max(a.xyz, 0.0), k.left = saturate(a.w), k.weight = saturate(b.x), k.open = max(b.y, 0.0), k.mixed = saturate(b.z), k.swell = max(b.w, 1.0), k.plain = max(c.xyz, 0.0), k.hides = saturate(d.xyz);
     return k;
 }
 bool nodesOff(uint first, uint cell, float exposed) {
@@ -246,13 +246,17 @@ void csAirOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint thread
             to = AirKnot();
             to.left = 0.0, to.hides = float3(0);
             const float share = 1.0 / float(each);
+            float squares = 0.0;
             [loop] for (uint i = 0; i < each; ++i) {
                 AirHead* air = airMoment(g.air, momentOf(part * each + i, often));
                 const AirSum a = airSum(air, place, airFar(air, n));
                 const float3 sent = a.light + a.adds;
-                to.sent += share * sent, to.left += share * a.left, to.weight += share * a.weight, to.open += share * a.open * lightLuminance(sent);
+                const float y = lightLuminance(sent);
+                to.sent += share * sent, to.left += share * a.left, to.weight += share * a.weight, to.open += share * a.open * y, squares += share * y * y;
                 to.plain += share * a.plain, to.hides += share * a.hides, to.mixed += airMixes(a) ? share : 0.0;
             }
+            const float mean = lightLuminance(to.sent);
+            to.swell = mean > 1e-12 ? squares / (mean * mean) : 1.0;
         }
         if (far == 0u) {
             if (!smooth) continue;
