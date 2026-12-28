@@ -29,6 +29,7 @@ struct FrontArrives : IArriving {
     Surface at;
     bool found;
     bool leans;  // an image leans the surface from its normal
+    bool asked;  // and rays were asked by that (shadows/trace.slang, normalTo)
     // Of a far side, `at` is the near one. A surface is lit from the side that it is seen from, and what stands about it on that
     // side is the thing itself: light that comes to a far side has gone through the thing's near wall once, wherever its
     // lamp stands, unless that is in the thing.
@@ -51,6 +52,7 @@ struct FrontArrives : IArriving {
     }
     bool own(out float3 normal) {
         normal = at.normal;
+        if (asked) return false;
 #ifdef VIEW_LAYERS
         return found && (leans || any(sLayers.coatNormal != 0.0));
 #else
@@ -90,6 +92,7 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
 #ifdef VIEW_MATERIALS
     arriving.leans = arriving.leans || sBent;
 #endif
+    arriving.asked = leansBy(d.meta.x) && (lit->kinds & kManyLit << 1) == 0u;
     if (sDraw != kNoDraw && (lit->kinds & kFrontLit << arriving.side) != 0u) {
         arriving.front = frontOf(lit);
         const TrianglesOf whose = { gScene.shaded };

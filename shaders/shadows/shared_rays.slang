@@ -339,7 +339,7 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
                     const CastLamp at = lampAt(f, j, a);
                     const float side = sideTo(at, then);
                     float weight;
-                    const float3 way = towards(at, from, a.lamp, then.normal * side, far, weight);
+                    const float3 way = towards(at, from, a.lamp, normalTo(at, then), far, weight);
                     if (weight <= 0.0) continue;
 #ifdef MOVES
                     const uint mask = 1u << momentOf(a);
@@ -460,7 +460,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     const Spot then = spotThen(f, spot, momentOf(a));
                     float far, weight;
                     const CastLamp l = lampAt(f, j, a);
-                    towards(l, then.start(a.pixel), a.lamp, then.normal * sideTo(l, then), far, weight);
+                    towards(l, then.start(a.pixel), a.lamp, normalTo(l, then), far, weight);
                     if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
 #ifdef GLASS

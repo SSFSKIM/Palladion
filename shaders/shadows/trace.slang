@@ -65,8 +65,8 @@ struct ShadowFrame {
     uint reach;     // bytes from here to view3d::chunk_draws' words with, in the place of a draw's number, which of the node's
                     // lamps light it, a bit each; 0: all of them everything. In MANY to the ManyLamps, which has the lamps then
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
-    uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
-                    // its own (scene::answers_light); 0 where none does. In MANY its ManyThing says so
+    uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk what its draw asks for (kAnswers,
+                    // kLeans); 0 where none does. In MANY its ManyThing says the first, and the second isn't known
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -101,6 +101,7 @@ struct Spot {
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a leaf that light falls through
+    bool leans;           // and as seen from its own side: its relief may face the lamp
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
@@ -114,12 +115,14 @@ struct Spot {
 // whose material bends its normal after these passes must have its flat one, or a lamp that the bent one faces would be
 // taken as skipped, which is to say as arriving whole.
 float3 answering(Surface s) { return s.normal; }
-// Of a frame that has some.
+// Of a frame that has some. It answers light by colours of its own (scene::answers_light); a normal image leans it.
+static const uint kAnswers = 1u, kLeans = 2u;
 #ifdef MANY
-bool answersLight(ShadowFrame* f, Surface s) { return (thingOf(f, s.triangle).tint >> 8 & 1u) != 0u; }
+uint asksFor(ShadowFrame* f, Surface s) { return thingOf(f, s.triangle).tint >> 8 & kAnswers; }
 #else
-bool answersLight(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->answers)), s) != 0u; }
+uint asksFor(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->answers)), s); }
 #endif
+bool answersLight(ShadowFrame* f, Surface s) { return (asksFor(f, s) & kAnswers) != 0u; }
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
@@ -132,7 +135,8 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), s.lift * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
-    o.both = f->answers != 0u && answersLight(f, s);
+    const uint how = f->answers != 0u ? asksFor(f, s) : 0u;
+    o.both = (how & kAnswers) != 0u, o.leans = how == kLeans;
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -178,19 +182,30 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
 float sideTo(CastLamp l, Spot s) {
     return s.both && dot(l.kind == kCastSun ? -l.away : l.at - s.at, s.normal) < 0.0 ? -1.0 : 1.0;
 }
+// The normal that the lamp's points are weighed by. A relief faces lamps that its surface doesn't: where the lamp is low over the
+// surface, or behind, the normal is leant towards it, no more than it takes. What is in the way is asked along the triangle then (above).
+static const float kLow = .25, kUnseen = -.95;  // past the second a relief would have to lean by 70 degrees and more
+float3 normalTo(CastLamp l, Spot s) {
+    const float3 n = s.normal * sideTo(l, s);
+    if (!s.leans) return n;
+    const float3 way = l.kind == kCastSun ? -l.away : normalize(l.at - s.at);
+    const float up = dot(n, way);
+    return up < kLow && up > kUnseen ? normalize(n + way * (kLow - up)) : n;
+}
 // Whether any of the lamp can light the surface.
 bool faces(CastLamp l, Spot s) {
     if (s.both) return l.kind != kCastRectangle || dot(l.at - s.at, l.away) < 0.0;
-    if (l.kind == kCastSun) return dot(l.away, s.normal) < max(l.halfU, l.halfV);
+    const float3 normal = normalTo(l, s);
+    if (l.kind == kCastSun) return dot(l.away, normal) < max(l.halfU, l.halfV);
     const float3 d = l.at - s.at;
     if (l.kind == kCastBall) {
-        if (dot(d, s.normal) <= -l.halfU) return false;
+        if (dot(d, normal) <= -l.halfU) return false;
         // Beyond the rim of its cone by the pixels that the filter reaches over: one that is not asked counts as lit.
         const float one = rsqrt(max(dot(d, d), 1e-30));
         const float3 off = d * one + l.away;
         return length(off) <= l.v.x + 5.0 * one * sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
     }
-    return dot(d, s.normal) + abs(dot(l.u, s.normal)) * l.halfU + abs(dot(l.v, s.normal)) * l.halfV > 0.0 &&
+    return dot(d, normal) + abs(dot(l.u, normal)) * l.halfU + abs(dot(l.v, normal)) * l.halfV > 0.0 &&
            (l.kind == kCastTwoSided || dot(d, l.away) < 0.0);
 }
 // A panel's point `on`, from -1 to 1 each way, spread evenly by the angle that the panel is seen under and not over its
@@ -482,7 +497,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     const float3 at = s.start(a.pixel);
     float far, weight;
     const float side = sideTo(l, s);
-    const float3 way = towards(l, at, a.lamp, s.normal * side, far, weight);
+    const float3 way = towards(l, at, a.lamp, normalTo(l, s), far, weight);
     if (weight <= 0.0) return;
 #ifdef MANY
     // By what this point brings to the eye, matte and mirrored together: the near end of a long lamp more than the far one, and
@@ -544,7 +559,7 @@ CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
         float far, weight;
         const Spot then = spotThen(f, s, momentOf(a));
         const CastLamp l = lampAt(f, lamp, a);
-        towards(l, then.at, a.lamp, then.normal * sideTo(l, then), far, weight);
+        towards(l, then.at, a.lamp, normalTo(l, then), far, weight);
         if (weight > 0.0) return a;
         a = pointAt(f, table, (k & ~63u) | (k + q * 37u & 63u), s);
     }

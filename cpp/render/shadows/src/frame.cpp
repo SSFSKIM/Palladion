@@ -282,10 +282,24 @@ std::vector<std::uint32_t> answering(const scene::Scene3& s) {
   if (copies) out.push_back(s.draw_count);  // what view3d::chunk_draws says of every copy, whichever draw's it is
   return out;
 }
+std::vector<AskedApart> asked_apart(const scene::Scene3& s) {
+  std::vector<AskedApart> out;
+  std::uint32_t copies = 0;
+  s.each_draw([&](std::uint32_t i, const scene::Draw3& d) {
+    const bool leans = std::ranges::any_of(d.maps, [](const scene::SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Normal; });
+    const std::uint32_t how = (scene::answers_light(d) ? 1u : 0u) | (leans ? 2u : 0u);
+    if (how) out.push_back({i, how}), copies |= d.copied ? how : 0u;
+  });
+  if (copies) out.push_back({s.draw_count, copies});
+  return out;
+}
 std::size_t answers_bytes(std::size_t chunks) { return aligned(4 * chunks); }
-std::size_t put_answers(std::span<const std::uint32_t> draws, std::span<const std::uint32_t> chunks, std::byte* to) {
+std::size_t put_answers(std::span<const AskedApart> draws, std::span<const std::uint32_t> chunks, std::byte* to) {
   std::vector<std::uint32_t> of(chunks.begin(), chunks.end());  // the first is not a chunk's
-  for (std::size_t k = 1; k < of.size(); ++k) of[k] = std::ranges::binary_search(draws, of[k]);
+  for (std::size_t k = 1; k < of.size(); ++k) {
+    const auto at = std::ranges::lower_bound(draws, of[k], {}, &AskedApart::draw);
+    of[k] = at != draws.end() && at->draw == of[k] ? at->how : 0u;
+  }
   std::memcpy(to, of.data(), of.size() * 4);
   return answers_bytes(of.size());
 }

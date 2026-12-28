@@ -22,6 +22,7 @@ struct ArrivesAt : IArriving {
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
+    bool asked;  // an image does, and rays were asked by that (shadows/trace.slang, normalTo)
     ManyKnown known;
     uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
     float2 share(uint lamp) {
@@ -30,6 +31,7 @@ struct ArrivesAt : IArriving {
     }
     bool own(out float3 normal) {
         normal = at.normal;
+        if (asked) return false;
 #ifdef VIEW_LAYERS
         return leans || any(sHeld.coatNormal != at.normal);
 #else
@@ -122,7 +124,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
-    ArrivesAt arriving = { lit, f, p, leans };
+    ArrivesAt arriving = { lit, f, p, leans, (lit->kinds & kManyLit) == 0u && leansBy(chunkOf(SHADED, f.triangle).looks) };
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
     return float4(roundHalf3(litLight(lit, s,
 #ifdef VIEW_LAYERS

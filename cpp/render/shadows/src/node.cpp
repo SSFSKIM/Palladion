@@ -280,7 +280,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   }
   if (some_answer(n)) {
     f.answers = U(sizeof f + more);
-    more += put_answers(answering(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
+    more += put_answers(asked_apart(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
   }
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   return sizeof f + more;
@@ -581,7 +581,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   // The kernels of what goes past read the table of what moves; where lamps alone do it is one of nothing.
   if (!changes_of.empty() && reads.moving == ir::Hash{}) reads.moving = hash_of("lamps", 5);
   ir::Hash answers{};
-  if (const std::vector<U> draws = answering(*d.scene3); !draws.empty()) answers = hash_of(draws.data(), draws.size() * sizeof(U));
+  if (const auto draws = asked_apart(*d.scene3); !draws.empty()) answers = hash_of(draws.data(), draws.size() * sizeof(AskedApart));
   if (taken && taken->shares.size() != nodes.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
   std::vector<NodeRef> out;
   for (U node = 0; node < nodes.size(); ++node) {

@@ -96,8 +96,14 @@ void register_many(graph::Registry&);
 /// what is left of its grain shows, and they may shine where the lamp stands behind them. Those are asked from its side.
 /// Where copies are among them, draw_count too, which stands for every copy.
 std::vector<std::uint32_t> answering(const scene::Scene3&);
-/// Of each of view3d::chunk_draws' chunks whether its draw is one of them; a multiple of 16 bytes, given back.
-std::size_t put_answers(std::span<const std::uint32_t> draws, std::span<const std::uint32_t> chunks, std::byte* to);
+/// Those, and the draws that a normal image leans, whose relief may face a lamp that they stand with their back to; ascending.
+/// `how`: trace.slang's kAnswers and kLeans.
+struct AskedApart {
+  std::uint32_t draw, how;
+};
+std::vector<AskedApart> asked_apart(const scene::Scene3&);
+/// Of each of view3d::chunk_draws' chunks its draw's `how`, or 0; a multiple of 16 bytes, given back.
+std::size_t put_answers(std::span<const AskedApart> draws, std::span<const std::uint32_t> chunks, std::byte* to);
 std::size_t answers_bytes(std::size_t chunks);
 
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
