@@ -176,9 +176,9 @@ def _sent(order: list[tuple[N.Node, int]], what, fill: float | None, clean: bool
         return None
     if what is not None or all(n.filled for n in lights):  # each a `P.Lamp`
         return 1.0
-    if not DEFAULT_FILL or _brighter_than_white(order):
+    if not DEFAULT_FILL:
         return None
-    return 0.0 if clean else 1.0
+    return 0.0 if clean or _brighter_than_white(order) else 1.0  # 0 also has what glows light nothing where no light casts
 
 
 def _brighter_than_white(order: list[tuple[N.Node, int]]) -> bool:

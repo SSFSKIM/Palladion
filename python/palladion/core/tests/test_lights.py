@@ -541,7 +541,10 @@ def test_surfaces_send_light_on_in_every_scene_in_light_unless_its_author_says_o
         out = surface()
         out.base_color = (30, 20, 10)  # light that the author has worked out himself, drawn as a colour that gives back more than it gets
         return out
-    assert much(Light(), surface()) == [1] and much(Light(), baked()) == [] and much(Light(), baked(), fill_light=1) == [1]
+    assert much(Light(), surface()) == [1] and much(Light(), baked()) == [0] and much(Light(), baked(), fill_light=1) == [1]
+    neon = surface()
+    neon.emission = (4, .5, 2)  # what shines may be brighter than white: that is no colour which gives back more than it gets
+    assert much(Light(), neon) == [1]
 
 
 def test_lines_and_the_shadow_a_surface_throws():
