@@ -74,7 +74,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   pass(BinCurves, {own(Constants, Read), own(Draws, Read), own(Paths, Read), own(Work, ReadWrite), own(Report, ReadWrite)}, 300);
   pass(BinCount, {own(Constants, Read), own(Draws, Read), own(Paths, Read), own(Work, ReadWrite), own(Report, ReadWrite)}, 1000);
   pass(BinRows, {own(Constants, Read), own(Draws, Read), own(Work, ReadWrite), own(Report, ReadWrite)}, 300);
-  pass(BinScan, {own(Constants, Read), own(Work, ReadWrite), own(Report, ReadWrite)}, 200);
+  pass(BinScan, {own(Constants, Read), own(Draws, Read), own(Work, ReadWrite), own(Report, ReadWrite)}, 200);
   pass(BinPlace, {own(Constants, Read), own(Draws, Read), own(Paths, Read), own(Work, ReadWrite), own(Report, ReadWrite)}, 1000);
   pass(FoldTiles, {own(Constants, Read), own(Draws, Read), own(Work, ReadWrite), own(Report, ReadWrite), own(Cover, Write)}, 1000);
   pass(FoldDeep, {own(Constants, Read), own(Draws, Read), own(Work, ReadWrite), own(Report, ReadWrite), own(Cover, ReadWrite)}, 1000);
