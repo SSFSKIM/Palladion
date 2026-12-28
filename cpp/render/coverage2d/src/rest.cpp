@@ -325,11 +325,9 @@ std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2
   return net;
 }
 
-uint32_t Nets::lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within) {
+std::optional<std::vector<uint32_t>> plane_words(const scene::OnPlane& plane, const scene::Affine2d& px) {
   const auto back = maps::inverse(px);
-  if (!back) return 0;
-  PlacedNet net;
-  net.leans = true, net.within = within, net.fine = plane.fine;
+  if (!back) return std::nullopt;
   std::vector<uint32_t> words(PLANE_WORDS, 0);
   const auto row = [&](size_t from, size_t to, double less) {  // of a pixel's number, less so much of Q
     const auto& m = *back;
@@ -340,7 +338,14 @@ uint32_t Nets::lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint
   };
   row(6, PLANE_Q, 0), row(0, PLANE_U, .5), row(3, PLANE_V, .5);
   words[PLANE_LEAST] = std::bit_cast<uint32_t>(float(plane.least)), words[PLANE_FINE] = std::bit_cast<uint32_t>(float(plane.fine));
-  net.words = std::move(words);
+  return words;
+}
+
+uint32_t Nets::lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within) {
+  auto words = plane_words(plane, px);
+  if (!words) return 0;
+  PlacedNet net;
+  net.leans = true, net.within = within, net.fine = plane.fine, net.words = std::move(*words);
   placed.push_back(std::move(net));
   return uint32_t(placed.size());
 }

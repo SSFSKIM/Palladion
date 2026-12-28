@@ -187,6 +187,8 @@ struct RestPlace {
   std::array<float, 4> turn{1, 0, 0, 1};
 };
 RestPlace rest_at(std::span<const uint32_t> net, float x, float y);
+// The words of a plane's (paint_layout.h PLANE_*), `px` taking the picture's places to pixels. Nullopt: it is seen from its edge.
+std::optional<std::vector<uint32_t>> plane_words(const scene::OnPlane& plane, const scene::Affine2d& px);
 // Where a pixel of the output lies: in the frame that the draw is laid out in, which is the output's or on a plane; and in
 // its paint, through its own net. `bent`: what that net alone gives.
 struct PixelPlace {

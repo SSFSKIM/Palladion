@@ -392,7 +392,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const bool plane = !pieces.empty() && pieces.front().shape == Shape::Plane;
   // What stands in the light of a plane is read in the cells that its shadow can fall on, as blurred as it is there.
   std::optional<CastReach> reaching;
-  if (shaded && !plain_shadows.everywhere && (plane || pieces.empty()) && std::ranges::any_of(f.casters, [](const auto& c) { return c.picture && c.stands; }))
+  if (shaded && !plain_shadows.everywhere && !(net && net->leans && !net->words.size()) && (plane || pieces.empty()) && std::ranges::any_of(f.casters, [](const auto& c) { return c.picture && c.stands; }))
     reaching.emplace(plane ? &pieces.front() : nullptr, t, f.shadow_lift, far * std::clamp(stroke_share, 0., 1.), net);
   // Of a sheet the pictures from the first on to before the second.
   const auto levels_read = [&](const scene::FormCaster& c, const Affine2d& read, const std::vector<PictureShows>& levels) -> std::array<size_t, 2> {
