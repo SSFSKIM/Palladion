@@ -324,6 +324,9 @@ bool inList(inout uint group, uint which, uint2 part) {
     return part.y == 0u || group < g.lists[4u * which];
 }
 uint2 wordsOf(uint64_t v) { return uint2(uint(v), uint(v >> 32)); }
+// Of a block with a surface that shares with nobody and with no other edge: its tile is looked through, and nobody takes it for a
+// distance.
+static const float kLoneEdge = 65504.0;
 float2 edgeAt(int2 b) {
     const uint w = g.edge[b.y * int(blocks().x) + b.x];
     return floats(w);
@@ -1231,7 +1234,6 @@ float2 turnOf(uint2 tile) {
 // less than kLone of it shares with nobody (a blade of grass, a twig, a thread): the rays that others would share are not asked
 // for it, and it is marked as one that asks for itself, and that has nothing to lend.
 static const float kLone = .5;
-static const float kLoneEdge = 65504.0;  // of a block with such a one that has no other edge: its tile is looked through, and nobody takes it for a distance
 float ownPart(uint2 id, uint2 key) {
     float2 side;
     const Plane m = planeOf(id, key, side);
