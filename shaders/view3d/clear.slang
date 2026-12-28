@@ -834,6 +834,7 @@ struct Walk {
         Face s;
         s.at = stands.point(drawnIn(body, c.point(w))), s.flat = normalize(cross(stands.way(c.pb - c.pa), stands.way(c.pc - c.pa)) * stands.side), s.n = normalize(stands.normal(c.normal(held)));
         s.facet = all(na == nb) && all(nb == nc) ? mixed(octahedral(s.flat, 16) & 0xfff8fff8u) : 0u;
+        if (any(w < -1e-4) && !asSeen(s, body, g.frame->moment)) s.at = stands.point(drawnIn(body, c.point(held)));
         const SurfaceCamera eye = *camera();
         const float3 v = eye.perspective != 0.0 ? normalize(eye.origin - s.at) : -normalize(eye.ahead);
         if (dot(s.flat, v) < 0.0) s.flat = -s.flat, s.n = -s.n;
