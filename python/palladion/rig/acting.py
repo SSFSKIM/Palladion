@@ -25,10 +25,11 @@ from .paces import LATE, PACES, Going, Legs, Paces, as_fast, blend, over
 from .gaze import GAZE
 from .places import STEP, is_place, is_rest
 from .reads import _script, current_value, now
-from .pose import Controls, Pose, Way, _is_number, _slopes, act
+from .pose import TURN, Controls, Pose, Way, _is_number, _slopes, act
 from .posed import Posable
 from .skeleton import _list
 from .stance import EASY
+from .views import DOWN
 
 #: Rows a second of what an act or a walk says: between two of them a hand is right to a twentieth of a pixel of a 4K frame.
 RATE = 240
@@ -202,7 +203,7 @@ class Act(Animation):
         """Another time that it is done: with a timing of its own, and the script has not come to it yet."""
         new = super()._copy_tree(made)
         new.__dict__["_how"] = {**self._how, **self._rig._by_order()}
-        for name in ("_comes", "_known", "_short"):
+        for name in ("_comes", "_known", "_short", "_others"):
             new.__dict__.pop(name, None)
         return new
 
@@ -318,6 +319,10 @@ class Act(Animation):
         for x, w, over, at in others:  # who has what this one takes comes first
             if not over and not w.begun and at < 1e-6 and self._rig._takes_from(self._poses, when, w):
                 state.begins_with(x)
+        self.__dict__["_others"] = [x for x, over, *_ in state.acts_with(self) if not over]
+        for x, over, at, _ in state.acts_with(self):  # where a walk goes from is known as it begins
+            if isinstance(x, Walk) and not over and at < 1e-6 and not x._known:
+                state.begins_with(x)
         self._learns()
         beside = [self, *(x for x, _, over, _ in others if not over)]
         for _ in range(4 * len(beside)):  # each round has one more taking of the play right, in their order
@@ -349,7 +354,24 @@ class Act(Animation):
         self._settles_elbows()
         from .misses import misses
 
-        self.__dict__["_short"] = misses(self)
+        self.__dict__["_short"] = misses(self)  # and how it is then, where all that plays beside it is known
+
+    def _beside(self, second: float) -> dict:
+        """What walks and other acts of its play have made of their values by a second of it: of its own figure, and of one whose hand it goes to."""
+        out, when = {}, self._how.get("when")
+        others = self.__dict__.get("_others", ()) if when is not None and when.play is not None else ()
+        for x in others:
+            if hasattr(x, "_values_at") and (share := _gone(x, when.seconds(second))) > 0:
+                out |= {t.node.read("value", 0).owner: v for t, v in x._values_at(share).items()}
+            if isinstance(x, Walk) and (went := x._rig._itself._went) is not None:
+                (x0, y0, z0), (x1, y1, z1) = x._rig._itself._gone_now(), x._goes_over((self, *others), when.seconds(second))
+                out |= {t.node.read("value", i).owner: v for t, i, v in ((went[0], 0, x0 + x1), (went[0], 1, y0 + y1), (went[1], 0, z0 + z1))}
+        return out
+
+    def _values_at(self, share: float) -> dict:
+        """Its controls and what they are at a share of its time."""
+        said, t = self._rig._all_said(), self._told_at(share)
+        return {said[c]: float(w(np.array([t]))[0]) for c, w in self._ways.items() if c in said}
 
     def _settles_elbows(self) -> None:
         """How its elbows go, where the hands' ways alone have them go badly (`elbows`)."""
@@ -368,11 +390,13 @@ class Act(Animation):
         self.__dict__.update(_ways={**self._ways, **ways}, _table=None)
 
     def _has_played(self) -> None:
-        """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
+        """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now, or if that was known of its own moment."""
+        others = self.__dict__.pop("_others", None)
         if short := self.__dict__.pop("_short", None):
             from .misses import misses, warn
 
-            warn(self, misses(self, short))
+            known = {k: v for k, v in short.items() if v.sure}
+            warn(self, known | (misses(self, unsure) if (unsure := short.keys() - known.keys()) else {}))
         if getattr(self._rig, "_shoves", None):
             from .shoved import comes_past
 
@@ -812,9 +836,7 @@ class Walk(Animation):
         """How far it has gone in its own space at so many seconds of its play, and after that until it rests."""
         whole = self.length[1] if self.length[0] == "fixed" else self.seconds
         p = np.linspace(0.0, 1.0 / self._stood, max(math.ceil(whole / self._stood * 60), 2) + 1)
-        share = p * self._stood if not self._eased else np.array([float(self.alpha(float(v))) for v in p])
-        x = self._rows.get("x", np.full(2, self._was["x"]))
-        return p * whole, np.interp(share, np.linspace(0.0, 1.0, len(x)), x)
+        return p * whole, self._row("x", p) if "x" in self._rows else np.full(len(p), self._was["x"])
 
     def _set_apart(self, together: list) -> bool:
         """Of walks that set out together, each with as many steps a second, every one after the first sets out so much later. Whether it goes otherwise than it was worked out to."""
@@ -835,8 +857,35 @@ class Walk(Animation):
         whole = self.length[1] if self._made is None and self.length[0] == "fixed" else self.seconds - sum(self._apart_by)
         return whole / self._walk.parts[-1].closed
 
+    def _goes_over(self, beside, until: float = math.inf) -> tuple:
+        """How far one that is seen from several sides goes over the paper by a second of the walk's play, frame by frame as the film has it: to where it is turned just then, which acts `beside`
+        the walk may say. Across, up, and on its feet alone."""
+        state, rig, turn = _script(), self._rig._itself, (TURN, "view")
+        (begins, ends), rate = state.times(self), float(state._scene().frame_rate)
+        rests = ends if self._eased else begins + (ends - begins) / self._stood
+        at = np.arange(math.ceil(begins * rate - 1e-6), math.ceil(min(rests, until) * rate - 1e-6) + 1) / rate
+        if not len(at) or "x" not in self._rows:
+            return 0.0, 0.0, 0.0
+        looks, x = np.full(len(at), float(now([rig._turned_to()], "a turn")[0])), self._row("x", [_gone(self, float(t)) for t in at])
+        turned = sorted((a for a in beside if isinstance(a, Act) and a._rig is rig and turn in a._ways), key=lambda a: state.times(a)[0])
+        for k, a in enumerate(turned):
+            goes = np.array([_gone(a, float(t)) for t in at])
+            looks = np.where((goes > 0) | (k == 0), [a._values_at(float(g))[rig._said[turn]] for g in goes], looks)
+        on = rig.skeleton.profile * np.diff(x, prepend=self._was["x"])
+        return float((on * np.sin(looks)).sum()), float((-DOWN * on * np.cos(looks)).sum()), float(x[-1] - self._was["x"])
+
+    def _in_play(self, play: int, later: float, about) -> None:
+        """The script has come to the play of it, and works out when all of that begins (`ScriptState.played`)."""
+
+    def _has_played(self) -> None:
+        """The script has come past the walk: how far it took one that is seen from several sides."""
+        others, rig = self.__dict__.pop("_others", ()), self._rig._itself
+        if rig._views is not None:
+            rig._walked[id(_script()), id(self)] = self._goes_over(others)
+
     def _starts_here(self, state) -> None:
         """The script has come to where the walk starts (`ScriptState`)."""
+        self.__dict__["_others"] = [x for x, over, *_ in state.acts_with(self) if not over]
         if self._along is not None and not self._along._known:  # whichever of the two is said first
             self._along._starts_here(state)
         apart, row = self._set_apart(state.together(self)), self._stands()
@@ -905,6 +954,15 @@ class Walk(Animation):
         self.__dict__.update(_rows=moving, _moving=tuple(moving), _table=None, _end={n: float(v[-1]) for n, v in rows.items()}, _stood=stood, _late_ones=late, seconds=whole * stood,
                              _fades={n: 1 - _smooth(q / wide) for n, wide in (("held", .25), ("", .7))} if self._takes else {})
 
+    def _values_at(self, share: float) -> dict:
+        """Its numbers and what they are at a share of its time."""
+        return {self._rig._step(n): float(self._row(n, share)) for n in self._rows}
+
+    def _row(self, n: str, share):
+        """One of its numbers at a share of its time, or at several."""
+        row = self._rows[n]
+        return np.interp(np.vectorize(self.alpha)(share) if self._eased else np.multiply(share, self._stood), np.linspace(0, 1, len(row)), row)
+
     def _ends_so(self, row: dict) -> bool:
         return all(abs(row[n] - v) < 1e-6 for n, v in self._end.items())
 
@@ -932,6 +990,15 @@ class Walk(Animation):
             out.append(Change(rig._step(n).node, "value", lambda p, cur, at=at: at(self.alpha(p), cur), destination=there, goes_on=on, takes=takes,
                               finish=on and (lambda _, there=there: there)))
         return out
+
+
+def _gone(x, second: float) -> float:
+    """How much of an act's or a walk's own time has gone by a second of the play that the script has come to; over 1 for what comes to rest after it (`GoesOn`)."""
+    share = _script().gone(x, second)
+    if share < 1 or x.rate_func is not linear:
+        return share
+    begins, ends = _script().times(x)
+    return max((second - begins) / (ends - begins), 1.0) if ends > begins else 1.0
 
 
 def by_step(how: list, leg: float, sole, far: float) -> list:

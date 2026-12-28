@@ -778,6 +778,7 @@ class ScriptState:
         self.item_unknown: dict[int, _Unknown] = {}
         self.poses_unknown: dict[int, _Unknown] = {}  # id(a figure) -> what left its pose not known, whatever else is not known of it
         self._acting: tuple = (), None  # the leaves of the play that is taken, and their order
+        self._came_past: tuple = (), None  # and of the last one, while its animations are told that it is over
         self._carried: set = set()  # the ids of those that are over by now
         self.ahead: float | None = None  # the second of the play as of which it answers for now (`meanwhile`)
         self.cut = None  # the edit being taken (`settled.Cut`): a box is then read where it starts
@@ -1382,9 +1383,11 @@ class ScriptState:
         self.witnesses.clear()
         self._answers.clear()
         self._standing.clear()
+        self._came_past = acting, order
         for leaf in acting:
             if (then := getattr(leaf.item, "_has_played", None)) is not None:
                 then()
+        self._came_past = (), None
 
     def _have_gone(self, unit: list) -> None:
         """Has what goes by where the objects of `unit` stand go with what those leaves, which the script knows the ends of now, did."""
@@ -1655,8 +1658,13 @@ class ScriptState:
 
     def times(self, item) -> tuple[float, float]:
         """How many seconds after its play an animation of the one that the script has come to begins, and is over, at the least."""
-        acting, order = self._acting
+        acting, order = self._acting if self._acting[0] else self._came_past
         return self._seconds(next(leaf for leaf in acting if leaf.item is item), order)
+
+    def gone(self, item, seconds: float) -> float:
+        """How much of its own time an animation of the play that the script has come to has gone by a second of that, at the pace of the groups that it is in."""
+        acting, order = self._acting if self._acting[0] else self._came_past
+        return self._share(next(leaf for leaf in acting if leaf.item is item or leaf.given is item), order, seconds)
 
     def acts_with(self, item) -> list:
         """What else is in the play that an animation of it is in, each with its times as this one begins: `[(that, "over" by then or None, its start less this one's,

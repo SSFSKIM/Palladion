@@ -790,7 +790,7 @@ class _Ahead:
             it._value(c)
         it._settle()
         read = lambda t, i=0: t.node.read("value", i).owner  # noqa: E731
-        instead = {read(it._value(c)): float(w(np.array([s]))[0]) for c, w in ways.items() if it._has(c)}
+        instead = {read(it._value(c)): float(w(np.array([s]))[0]) for c, w in ways.items() if it._has(c)} | self.beside(s)
         for (of, hand), grip in self.grips.items():
             n = of.number(it, hand)
             instead |= {read(of.kept[KEEP, n, i]): float(v(np.array([s]))[0]) if callable(v) else v for i, v in enumerate(grip)}
@@ -806,7 +806,7 @@ class _Ahead:
         """The same of an act that has been worked out. `without`: controls that are left as they are at this line."""
         ways = {c: w for c, w in {**act._stay, **act._ways}.items() if c[1] not in without}
         it = cls(act._rig._itself, None, act._start, lambda plain: ways)
-        it.when, it.ways = act._how.get("when"), ways
+        it.when, it.ways, it.beside = act._how.get("when"), ways, act._beside
         for c, w in ways.items():
             if c[0] == "holds" and c[1][2] == holding.GRIP and c[1][3] < 3:
                 of, n, _, i = c[1]
@@ -815,6 +815,11 @@ class _Ahead:
         return it
 
     when = None
+
+    @staticmethod
+    def beside(s: float) -> dict:
+        """What else of its play has made of the values by then."""
+        return {}
 
     def lies(self, s: float) -> dict:
         """Where the things are at a second that its figure's hands are ever on, for each of these, by all that is known of the hands that have them in this play."""

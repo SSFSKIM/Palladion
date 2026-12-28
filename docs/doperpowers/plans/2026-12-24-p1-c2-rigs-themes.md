@@ -82,6 +82,8 @@ Blinks go by what was drawn of a face alone, so that a head that is bent in anot
 
 **D27. `attach_to` is one word over two mechanisms** (2026-12-28, `rig/attached.py`, `mobject/handle.py`). The film's own nodes carry what goes along (`timeline/carried.py`), and what hands have goes by the numbers of the taking, because a hand may take it from there and put it back. Which of the two it is, the script never says: a part of a figure and whatever a hand ever comes for is of the second kind, all else of the first, and as a pose first names a thing to take, the first kind ends at that line and the second begins where it stood. Left: the first kind grows with what it is on and its copies go along with nothing, the second the other way round.
 
+**D28. The script knows a moment inside a play** (2026-12-28, `rig/acting.py` `_beside`, `rig/misses.py`; the maker of "The night porter" had dozens of warnings of hands that lay where they should, and a real one lost among them). What an act asks of a second of its own, how far a hand is from its place, which way an elbow goes best, is answered with what the walks, acts and edits of the same play have done by then, by the frames as the film counts them. What nobody can say of that second is looked at as before, by where all stands before the play and after it. How far one of several sides has gone over the paper is found frame by frame in the film, to where he is turned just then; the script adds up the same frames (`Walk._goes_over`), and so knows where his hands are after a walk.
+
 ## What is there
 
 On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paints that bend and themes on `c2/lit-rigs`, which has `c2/face` and `light-transport`'s and `C2-shapes-svg`'s branches in it.

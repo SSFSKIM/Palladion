@@ -30,7 +30,7 @@ from .places import GROUND
 from .passing import Joined, Laid, Mixture, Over, Side, _painted, as_outline, cut, going_over
 from .posed import Posed
 from .pose import TURN
-from .reads import Pair, now, write
+from .reads import Pair, _script, now, write
 from .skeleton import SIDES, Moves, Placed, Reach, _near
 from .skin import Added, OnJoint
 from .stances import AROUND, Between, Chooser, Stance, _features, _round, _turned, halfway, of_stance, own_stance, pose_of, stance
@@ -131,6 +131,7 @@ class Stages:
         self._middles: dict[str, tuple] = {}  # where the middle of a part is, of those that have a drawing for each side
         self._pairs_of: list[tuple] = []  # what is on one of two limbs, whose place in the order of painting goes by that: its nodes, a joint of it, whether it is the left one, whether it is first as drawn, and the place of the other's
         self._went: tuple | None = None  # how far it has gone over the paper on its feet, and how far on these alone
+        self._walked: dict[tuple, tuple] = {}  # of each walk that the script has come past, the same: `{(the script's state, the walk): (across, up, on its feet)}`
         self._found: dict[tuple, Over] = {}  # of a part and two of its stances: how its drawings go over into one another
         self._ends: dict[tuple, Ending] = {}  # of a part that lies along a chain, and a stance: how that drawing ends at the last joint
         self._apart: dict[str, dict] = {}  # of a part whose drawings each have a way of their own, by the stance: that way, the paths, each with how it was drawn and its outline, and by which ways it goes toward the others
@@ -885,7 +886,16 @@ class Stages:
         """What keeps how far it has gone over the paper, of one that poses turn: it goes to where it is turned just then; and how far on its feet alone."""
         if self._went is None and (TURN, "view") in self._said:
             self._went = self._own(Pair()), self._own(Pair())
+        if self._went is not None:  # the film finds it frame by frame, and a line of the script by the walks that it has come past
+            for t, says in zip(self._went, (self._gone_now, lambda: (self._gone_now()[2], 0.0))):
+                t.node._says_now = says
         return self._went
+
+    def _gone_now(self) -> tuple:
+        """How far it has gone over the paper on its feet by this line of the script, across and up, and how far on these alone."""
+        state = _script()
+        over = [by for (of, _), by in self._walked.items() if of == id(state)]
+        return tuple(sum(by[i] for by in over) for i in (0, 1, 2))
 
     def _seen_from(self, placed: Mapping[str, Placed], moves: Moves, put) -> dict:
         """Where the joints are seen that are at `placed` in the plane in which the figure is posed, by `moves`."""

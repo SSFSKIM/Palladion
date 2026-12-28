@@ -1469,7 +1469,7 @@ scene.play(P.Act(smith, {.8: {"right hand": {"at": mug, "holds": mug}},         
 - **Which way a hand points:** `"fingers": "up"`, `"forward"`, `{"down": 1, "in": .3}`, whatever its forearm does. `"with": "fingers"` or `"pinch"` puts these on the place and not the palm, once `hand(fingers=, pinch=)` has said where they are.
 - **What lies before what:** a thing in a hand is painted over the palm and under the parts of `over=`. `"lies": "before"` or `"behind"` puts it before or behind the whole hand. `sword.set_order(in_front_of=girl["body"])` puts a thing between any two parts of a figure, at any moment, and `sword.set_order()` back where it was.
 - **Its elbow goes by itself**, outwards under a low hand and down under one that is held out, and evenly from the one pose to the next. `"right elbow": "down"` beside the hand's place says otherwise, for as long as the hand is there: `"up"`, `"down"`, `"out"` or `"in"` of one who faces us, `"forward"` or `"back"` of one from the side.
-- A `ReachWarning` names the hand, the second and how far it stops short. Lean the figure (`"chest"`, `{"hips": {"shift": ...}}`) or bring the thing nearer. Of a hand that takes an end of cloth none is given, for where that is by then shows only in the frame.
+- A `ReachWarning` names the hand, the second and how far it stops short of its place as all is at that second, whoever walks there in the same play. Lean the figure (`"chest"`, `{"hips": {"shift": ...}}`) or bring the thing nearer. Of a hand that takes an end of cloth none is given, for where that is by then shows only in the frame.
 
 ### Names for poses
 
