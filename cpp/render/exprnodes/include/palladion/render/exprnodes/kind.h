@@ -22,6 +22,10 @@ namespace palladion::render::exprnodes {
 inline constexpr char kKind[] = "engine.expr_surface";
 
 /// Declares the kind. Throws std::logic_error when the registry refuses it.
-void register_kind(graph::Registry& r);
+/// Where the points of a frame's meshes go from where engine.shapes puts them (scene::Shape::bend), by the same evaluators: its
+/// input and its output are posed.points.v1, and its parameter what shapes::group_hash says of the group.
+inline constexpr char kBend[] = "engine.bend";
+
+void register_kind(graph::Registry& r);  // both
 
 }  // namespace palladion::render::exprnodes

@@ -69,6 +69,7 @@ struct Lit {
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
+    LitRound behind;        // `around` at the other side of the thin sheets that light goes through
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -96,6 +97,11 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     if (leans) o.part = leantSky(o.part, s.normal.z, up);
     return o;
 }
+// The same at a sheet's other side; `up`: its shaded normal's z there.
+Round behindIn(LitRound at, int2 p, Surface s, bool leans, float up) {
+    s.normal = -s.normal, s.flat = -s.flat;
+    return roundIn(at, p, s, leans, up);
+}
 float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     if (uint64_t(at.rest) == 0u) return 0.0;
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
@@ -117,6 +123,7 @@ struct FrontLit {
     LampShares shares[2];
     ManyShares many[2];
     LitRound around[2];
+    LitRound behind[2];
     LitMirror clear;
 };
 static const uint kFrontLit = 1u << 8, kClearLit = 1u << 14;  // of Lit::kinds: class 0's, and the next bit class 1's; and class 2's
@@ -171,6 +178,7 @@ interface IArriving {
     float3 thrown(Lit* lit);
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
+    Round behind(Lit* lit, float up);  // at its other side, of a sheet; `up`: its normal's z there
     float4 mirrored(Lit* lit);
 #endif
 }
@@ -180,6 +188,7 @@ struct AllArrives : IArriving {
     float3 thrown(Lit* lit) { return 0.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
+    Round behind(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
 #endif
 }
@@ -305,6 +314,12 @@ float3 allRoundLayers(AroundLight* c, bool apart, GlintLight* glints, Over over,
 }
 #endif
 
+// Whether some surface may be a thin sheet that light goes through: a run with one is drawn by the modules for images.
+#ifdef VIEW_IMAGES
+static const bool kSheets = true;
+#else
+static const bool kSheets = false;
+#endif
 // What a surface sends: its own light, that of all sides, of which its images let `open` in, and each lamp's as it arrives.
 // `flat`: the plane that the pixel lies on. `thing`: whose surface it is, a draw's number.
 #ifdef VIEW_LAYERS  // with what lies over it and how its gloss is drawn out
@@ -329,6 +344,9 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         shapeLobe(lobe, s, table);
     }
     float3 light = s.emitted;
+    float3 through = 0.0;
+    if (kSheets) through = matteShare(s.through, lobe.reflected);
+    const bool sheet = kSheets && any(through > 0.0);
 #ifdef VIEW_ALL_ROUND
     GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
 #endif
@@ -343,6 +361,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     float own = s.widthAlong > 0.0 ? 0.0 : 1.0;
     if (lies) {
         over = layersOver(s, layers);
+        through *= over.under;
         if (over.coated > 0.0) own *= saturate(2.0 - .5 * max(s.width / over.coat.width, over.coat.width / s.width)) * saturate(20.0 * dot(over.coat.normal, s.normal) - 19.0);
     }
     light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, from, float4(asked.rgb, asked.w * own)) * open;
@@ -356,7 +375,14 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #elif defined(VIEW_ALL_ROUND)
     if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit)) * open;
 #endif
+#ifdef VIEW_ALL_ROUND
+    if (round && sheet) {
+        const Round other = arriving.behind(lit, -s.normal.z);
+        light += through * (around->overhead.rgb * other.part.x + around->horizon.rgb * other.part.y + around->ground.rgb * other.part.z + filled(around, other, s.position, -s.normal, s.diffuse)) * open;
+    }
+#endif
     if (!round) light += evenLight(s, lobe, env * open).total();
+    if (!round && sheet) light += through * env * open;
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
@@ -364,12 +390,15 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         const float2 share = arriving.share(k);
+        // It stands on one side of a sheet, whose share is asked from there; of one that both sides see it is held to be the same.
+        const float3 behind = sheet ? lampBehind<kLitLamps>(s, through, lamps[k], pixel) : 0.0;
 #ifdef VIEW_LAYERS
         const float3 above = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel) : 0.0;
         if (one.cosine > 0.0 || any(above > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + above * share.y;
 #else
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
+        if (sheet && any(behind > 0.0)) light += behind * share.x;
     }
     if (uint64_t(lit->thrown.rest) != 0u) light += lobe.matte * arriving.thrown(lit);
     return light;

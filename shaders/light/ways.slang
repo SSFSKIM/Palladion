@@ -1,7 +1,7 @@
 // The ways along which a surface (lamps.slang's Scattering) sends light on, for whatever follows light from place to place: one
 // taken at random about as thickly as light goes there, how thickly it lay, and what of the light along any way the
 // surface sends to the eye. The same function as the lamps' (lampLight): GGX with what bounces more than once, and
-// under it the matte part.
+// under it the matte part; and of a thin sheet, by the cosine to its other side, what it scatters of the light there.
 #pragma once
 #include "lamps.slang"
 
@@ -22,6 +22,8 @@ struct Ways {
     float width;
     float under;      // Smith's sum for the eye
     float mirrored;   // the share of the ways that are taken by the lobe; the others lie as the cosine does
+    float3 past;      // over pi, of what comes to a sheet's other side
+    float beyond;     // the share of all ways that go there: 0 for what is no sheet
 };
 float smithSum(float width, float z) { return .5 * sqrt(1.0 + width * width * max(1.0 / (z * z) - 1.0, 0.0)) - .5; }
 Ways waysOf(Scattering s, Lobe lobe) {
@@ -33,11 +35,14 @@ Ways waysOf(Scattering s, Lobe lobe) {
     o.under = smithSum(s.width, o.eye.z);
     const float glint = dot(lobe.reflected * lobe.bounces, float3(1)), even = dot(max(lobe.matte, 0.0), float3(1));
     o.mirrored = even <= 1e-4 * glint ? 1.0 : clamp(glint / (glint + even), .1, .9);
+    const float3 through = any(s.through > 0.0) ? matteShare(s.through, lobe.reflected) : 0.0;
+    const float past = dot(max(through, 0.0), float3(1));
+    o.past = through / kLampPi, o.beyond = past > 0.0 ? clamp(past / (glint + even + past), .1, .9) : 0.0;
     return o;
 }
 
 // What of the light along `way` goes to the eye, times that way's cosine, in its two parts, since a light may give each another share of
-// it; and how thickly the ways that `taken` gives lie there, to the unit of solid angle. Nothing where the way is behind the surface.
+// it; and how thickly the ways that `taken` gives lie there, to the unit of solid angle. Nothing where the way is behind what is no sheet.
 struct Sends {
     float3 matte, mirrored;
     float density;
@@ -50,6 +55,10 @@ struct Sends {
 Sends sendsAlong(Ways w, float3 way) {
     Sends o = { 0.0, 0.0, 0.0 };
     const float3 to = mul(w.axes, way);
+    if (to.z < 0.0 && w.beyond > 0.0) {
+        o.matte = w.past * -to.z, o.density = w.beyond * -to.z / kLampPi;
+        return o;
+    }
     if (to.z <= 0.0) return o;
     const float3 half = normalize(to + w.eye);
     const float a2 = w.width * w.width, d = half.z * half.z * a2 + dot(half.xy, half.xy);  // the usual form's 1 is lost beside a mirror's a2
@@ -58,6 +67,7 @@ Sends sendsAlong(Ways w, float3 way) {
     const float3 fresnel = w.f0 + (w.f90 - w.f0) * (edge2 * edge2 * edge);
     o.mirrored = fresnel * w.bounces * (seen / (1.0 + w.under + smithSum(w.width, to.z))), o.matte = w.matte * to.z;
     o.density = w.mirrored * seen / (1.0 + w.under) + (1.0 - w.mirrored) * to.z / kLampPi;
+    if (w.beyond > 0.0) o.density *= 1.0 - w.beyond;
     return o;
 }
 // One of the ways, by three numbers from 0 to 1: by the slopes that the eye sees (Dupuy and Benyoub, "Sampling Visible GGX Normals with
@@ -65,6 +75,14 @@ Sends sendsAlong(Ways w, float3 way) {
 bool taken(Ways w, float3 of, out float3 way) {
     float3 to;
     const float turn = 2.0 * kLampPi * of.x;
+    if (w.beyond > 0.0) {
+        if (of.z < w.beyond) {
+            const float r = sqrt(of.y);
+            way = normalize(mul(float3(r * cos(turn), r * sin(turn), -sqrt(max(1.0 - of.y, 0.0))), w.axes));
+            return of.y < 1.0;
+        }
+        of.z = (of.z - w.beyond) / (1.0 - w.beyond);
+    }
     if (of.z < w.mirrored) {
         const float3 stretched = normalize(float3(w.eye.xy * w.width, w.eye.z));
         const float z = (1.0 - of.y) * (1.0 + stretched.z) - stretched.z, side = sqrt(saturate(1.0 - z * z));

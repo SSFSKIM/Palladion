@@ -46,6 +46,7 @@ def wear_material(node, what: str, material, color=None) -> None:
 
     pictured = any(m.kind == "emission" for m in node.maps)
     node.color_by, node.color_scale, node.maps, node.cut, node.lines = None, None, (), 0.0, None
+    node.no_sheet()
     tidy(node)
     if pictured or not material.node.matter:
         clear(node)

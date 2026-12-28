@@ -505,11 +505,14 @@ struct Kernel {
   /// at each step, as many steps as `params`. No FrameSnapshot holds them.
   std::uint32_t texture_count = 0;
   std::vector<FrameTexture> textures;
+  std::vector<std::uint32_t> rest;  // of a surface that is bent and has a shader: where its point is at rest, among the outputs' graph
   /// The shutter steps it has values for: 1 where it holds still.
   std::uint32_t steps() const {
     return texture_count ? std::uint32_t(textures.size() / texture_count) : leaf_count ? std::uint32_t(params.size() / leaf_count) : 1;
   }
 };
+/// 1 where the leaves are the same at every shutter step, or there are none; else the frame's shutter steps.
+inline std::uint32_t leaf_steps(const Kernel& k) { return k.steps(); }
 
 /// A mesh whose points are data over time (package.fbs SampledMesh) or come from a rig (SkinnedMesh), at each shutter step.
 struct Shape {
@@ -531,6 +534,9 @@ struct Shape {
   bool carried = false;       // schema::ShapeBetween::Carried
   float uv_area = 0;          // SampledMesh.uv_area
   std::uint32_t value = 0xFFFFFFFFu;  // which of the numbers at each point the draw's shader reads, which says itself whether it does
+  /// Where its points go from there (package.fbs Surface.bend): a kernel of the place, whose leaves have steps of their own. No
+  /// outputs: they stay.
+  Kernel bend;
   /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
   /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
   /// rest, in place of `rest`.
@@ -542,11 +548,21 @@ struct Shape {
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };
 
+inline bool bent(const Shape& s) { return !s.bend.outputs.empty(); }
+/// At how many of the frame's steps its points are told: 1 where they are the same at them all.
+inline std::uint32_t shape_steps(const Shape& s) { return std::max(std::uint32_t(s.at.size()), bent(s) ? leaf_steps(s.bend) : 1u); }
+
 struct Material {
   Vec4 base_color{};
   float metalness = 0, roughness = 0;
   Vec3 emission{};
   float specular = 1;  // 0 or more; no FrameSnapshot holds another
+  /// Of a thin sheet (is_sheet) the share, 0 to 1, of what it scatters evenly that goes on through it, 0 of all others; and the
+  /// colour of that light, linear, from 0 to 1: with `through_own` what of the surface's own colour at the place, else alone. No
+  /// FrameSnapshot holds one.
+  float through = 0;
+  Vec3 through_color{1, 1, 1};
+  bool through_own = true;
   float throws = 1;    // so many times what is seen of its emission it lights other things (package.fbs, lights_others); nor another of this
   /// Of a small solid that shines, the share of its emission that the eye has from a soft ball in the air before it
   /// (Writer::small_lamps). `emission` is all of it, for whatever else meets the solid: a mirror, a ray, a renderer that draws nothing in the air.
@@ -560,7 +576,7 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
-  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; Vertex of a Shape: which of its values; no FrameSnapshot holds it
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; Vertex of a Shape: which of its values, or from kRestPlace on the x, y or z of the place at rest; no FrameSnapshot holds it
   /// Of a ColorScale (package.fbs), whose colour is the list's own at every place and not a table's of it. `low` and `high`
   /// say nothing beside its edges. No FrameSnapshot holds one.
   struct Scale {
@@ -571,6 +587,8 @@ struct ValueColor {
   };
   std::optional<Scale> scale;
 };
+
+inline constexpr std::uint32_t kRestPlace = 0xFFFFFFFCu;
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
 struct SurfaceMap {
@@ -677,6 +695,27 @@ struct Copied {
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 struct ShaderCall;
 
+/// What lies painted on surfaces (package.fbs SurfaceMark), as it looks at a frame, its values as they are stated.
+struct Mark {
+  std::array<float, 3> color{}, emission{};
+  float opacity = 1, metalness = 0, roughness = .5F, coat = 0, coat_roughness = 0;
+  bool colors = true, metals = true, roughens = true, glows = true, coats = true, coat_roughens = true;  // which of them it changes: all, but of a sheer one what it states
+  bool sheer = false, multiplies = false;
+  bool shades = false;  // it multiplies the light that leaves the surface
+  schema::MarkSides sides = schema::MarkSides::Front;
+  std::array<float, 2> size{};       // 0: no edge
+  float near = 0, far = 0, soft = 0;  // near and far may be infinite
+  float full = 0, none = 0;          // cosines
+  std::optional<SurfaceMap> image;   // of kind Color, over (0, 0) to (1, 1) of its size
+};
+/// One that lies on a draw. `into`: at each shutter step, or at all of them, from the draw's own space to the mark's, or where it is
+/// `from_scene`, as of one that lies on what is copied and not in it, from the scene's.
+struct DrawMark {
+  std::shared_ptr<const Mark> mark;
+  std::vector<CutterPlace> into;
+  bool from_scene = false;
+};
+
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1, Shape = 2 };
   Kind kind = Kind::Mesh;
@@ -723,6 +762,12 @@ struct Draw3 {
   };
   std::optional<InBody> in_body{};
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
+  /// What lies painted on it, the lowest first; no FrameSnapshot holds any. `sheet`: it bounds no body and isn't closed, so its two
+  /// sides are told apart. `shared_fade`: of `glass` that has some, how much of its opacity fades what lies on it too.
+  std::vector<DrawMark> marks;
+  std::optional<std::array<double, 6>> marks_room;  // the box round it, lowest corner first, where one holds at every step; it follows from the rest and is hashed nowhere
+  bool sheet = false;
+  float shared_fade = 1;
   /// Of a cut face that wears its body's `cut_shader`, or else its `shader`, which it does unless `cut_color` states a colour that
   /// the shader's code doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
   std::optional<std::uint32_t> inside_of;
@@ -734,6 +779,8 @@ struct Draw3 {
   std::optional<Clear> clear;  // no FrameSnapshot holds one
   std::uint32_t entity = 0;
 };
+/// Whether light that falls on one side of it comes out on the other: a lamp behind it lights it, too.
+inline bool is_sheet(const Draw3& d) { return d.material.through > 0; }
 /// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
 /// package holds and every renderer has by this name. Its one draw is as large as the camera sees far and stands wherever
 /// that does, turned as the sky is, so that it moves over the picture as any other thing. Its image is the sky's, read by
@@ -746,6 +793,8 @@ inline bool bends(const Draw3& d) { return d.clear && !d.clear->thin; }
 /// The share that one face of a clear solid takes from light that comes from all sides: what it sends back, and half of what the body
 /// keeps, which has two; of a thin sheet, what the whole of it takes. For those who ask no ray through it.
 float clear_takes(const Draw3&);
+/// Whether what is painted there stops light that the pane lets by: paint, not what is sheer or multiplies.
+inline bool stops_light(const Draw3& d, const DrawMark& m) { return d.glass && !m.mark->sheer && !m.mark->multiplies && m.mark->opacity > 0; }
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return !d.cut_by.empty() || std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });
@@ -783,7 +832,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool sampled = false;      // is a Shape,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool images = false;       // or images on it, something painted onto it, lines, or a colour by numbers or colours of its own, or is a sheet (is_sheet),
   bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),
   bool cut = false;          // or names a cutter,
   bool clear = false;        // is a clear solid
@@ -1349,6 +1398,8 @@ struct Section {
 
 /// Whether the section has light: a lamp, a sky or a fill.
 bool lit(const Scene3& s);
+/// Whether a sheet (is_sheet) is see-through, of glass or not: one that a view's nearest transparent surfaces have.
+bool sheet_in_front(const Scene3& s, bool glass);
 
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
 /// each layer in the world from back to front, each overlay step in step order.
@@ -1356,7 +1407,8 @@ std::vector<Section> sections(const FrameDescription& d);
 /// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
 /// surface went; not of one that is no copy.
 bool rows_move(const Draw3& d);
-/// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change.
+/// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change,
+/// or what lies painted on it moves over it.
 bool paint_changes(const Draw3& d);
 /// Whether a surface has another shape at some step of the shutter: by its formula's leaves, by a field that a shader makes, or
 /// as a mesh whose points are given over time.

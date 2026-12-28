@@ -847,10 +847,10 @@ class Compiler(PresenceMixin):
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
     def _stand(self) -> None:
-        """How each object stands before the camera, and the lamps by the solids, once every clip is written (`mobject/world.py`,
-        `light/lamp.py`)."""
+        """How each object stands before the camera, copies on what they lie on, how finely what is round is cut, what is bent, and the lamps by the solids, once every
+        clip is written (`mobject/world.py`, `three_d/roundness.py`, `mobject/bending.py`, `three_d/laid.py`, `light/lamp.py`)."""
         from palladion import light
-        from palladion.mobject import membership
+        from palladion.mobject import bending, membership
         from palladion.mobject.world import place
 
         if membership.HELD[0]:
@@ -860,6 +860,13 @@ class Compiler(PresenceMixin):
         if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
             between.place_round(self.core)
         place(self)
+        if "palladion.three_d.strewn" in sys.modules:
+            sys.modules["palladion.three_d.strewn"].stand(self)
+        if "palladion.three_d.roundness" in sys.modules:
+            sys.modules["palladion.three_d.roundness"].refine(self)
+        bending.place(self)
+        if "palladion.three_d.laid" in sys.modules:
+            sys.modules["palladion.three_d.laid"].lie(self)
         light.stand(self)
 
     def _flows(self) -> None:

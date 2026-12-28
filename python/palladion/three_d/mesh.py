@@ -35,6 +35,8 @@ class Mesh(SurfaceHandle):
     or one normal a vertex, as an imported model has them.
     `uvs` (n x 2, v upwards) says where on an image each vertex lies: `color`, `roughness`, `metalness` and `specular` may each be an
     `ImagePaint`, and `normal` and `occlusion` are.
+    `translucent`, from 0 to 1, is how much of the light goes on through a thin sheet to its other side, a leaf or a cloth,
+    in `translucent_color`, its own colour unless one is given; each may be an `ImagePaint` too.
     `emission` is light of its own, a colour or an image, times `emission_strength`; `unlit=True` shows its colour as written.
     `opacity` below 1 lets light through; a closed mesh then shows its far side with `double_sided=True`.
     `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`, and
@@ -47,7 +49,7 @@ class Mesh(SurfaceHandle):
     `coat`, `coat_roughness`, `coat_normal`, `anisotropy`, `anisotropy_turn`, `sheen` and `sheen_roughness`, a varnish over it, a gloss
     drawn out one way and the soft rim of cloth, are the properties of these names (`SurfaceHandle`).
     `material` is a `ShaderMaterial`, which gives all of its look; it reads `vertex_colors`, and `values`, a number of yours
-    for each vertex, where its type asks for them.
+    for each vertex, where its type asks for them. The rows of `P.Rows.on` read both, `r.color` and `r.value`.
     `clear="ruby"`, or a `P.Clear`, makes it a clear solid that bends what is seen through it, in place of a colour. The mesh is then the
     skin of a body, closed all round: small holes are filled, and one that is inside out is turned. One sheet that stands for a
     pane or a bubble is `clear=P.Clear("glass", thin=True)`."""
@@ -56,13 +58,13 @@ class Mesh(SurfaceHandle):
                  color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=ROUGHNESS, specular=1.0, normal=None, occlusion=None, emission=None,
                  emission_strength=1, unlit: bool = False, double_sided: bool = False,
                  casts_shadows: bool = True, lights_others: float = 1, material=None, clear=None, closed: bool | None = None, inside=None, key: str | None = None, **over):
-        if values is not None and material is None:
+        if values is not None and material is None and color is None and vertex_colors is None:
             raise TypeError(f"{type(self).__name__}(values=...): numbers for a material to read, and there is none; "
-                            "color_by=numbers colours a mesh by them")
+                            "color_by=numbers colours a mesh by them. For the rows that lie on it (r.value of P.Rows.on) say its color= too")
         if clear is not None and (vertex_colors is not None or values is not None):
             refuse_beside_clear(type(self).__name__, "values" if vertex_colors is None else "vertex_colors", clear)
-        own = values if material is not None else None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
-        holes = own is not None and material is None and self._with_holes(own, palette)
+        own = values if material is not None or values is not None and color_by is None else None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
+        holes = own is not None and values is None and material is None and self._with_holes(own, palette)
         node = Surface(values=np.asarray(own, float) if holes else own, holes=holes, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="Mesh", uvs=uvs)
         surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
@@ -92,7 +94,7 @@ class Mesh(SurfaceHandle):
     @classmethod
     def from_samples(cls, fps, samples, faces, *, sliding: bool = False, time=None, exact: bool = False, normals: str = "smooth",
                      crease: float | None = None, uvs=None, vertex_colors=None, color=None, color_by=None, palette=None,
-                     color_range=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
+                     color_range=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, translucent=None, translucent_color=None, double_sided: bool = False,
                      casts_shadows: bool = True, material=None, key: str | None = None) -> Mesh:
         """A mesh that bends as data says: water, cloth, a simulation, a surface that was solved elsewhere.
         `Mesh.from_samples(24, points, faces)`: `points` are moments by points by x, y, z, `fps` moments a second from the
@@ -156,7 +158,8 @@ class Mesh(SurfaceHandle):
         node.shape, node.colors = shape, None if held.colors is None else held.colors.reshape(-1)
         node.sample_time = X.time() if time is None else time
         surface_look(node, what, material=material, color=color, default=BLUE if colors is None else WHITE, color_by=color_by, palette=palette,
-                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion,
+                     **{k: v for k, v in (("translucent", translucent), ("translucent_color", translucent_color)) if v is not None})
         if opacity is not None:
             node.opacity = opacity
         if strayed:

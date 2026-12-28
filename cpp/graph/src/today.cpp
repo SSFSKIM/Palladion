@@ -174,8 +174,10 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
     for (const scene::FrameTexture& t : made_of(s, g)) fields.push_back(made_texture(b, t));
     out.push_back(Input::of(b.add(kExprSurface, {Value::of(group_hash(s, g)), Value::boolean(textured(s, g))}, {std::move(fields)})));
   }
-  for (const render::shapes::Group& g : render::shapes::groups_of(s))
-    out.push_back(Input::of(b.add(render::shapes::kKind, {Value::of(render::shapes::group_hash(s, g))})));
+  for (const render::shapes::Group& g : render::shapes::groups_of(s)) {
+    const NodeRef posed = b.add(render::shapes::kKind, {Value::of(g.bent() ? render::shapes::rest_hash(s, g) : render::shapes::group_hash(s, g))});
+    out.push_back(Input::of(g.bent() ? b.add(kExprBend, {Value::of(render::shapes::group_hash(s, g))}, {{Input::of(posed)}}) : posed));
+  }
   return out;
 }
 
@@ -326,7 +328,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // shutter; the light from all round as the view's own step has it.
   // `taken`: where a pair's first view leaves what its second one takes from.
   using First = std::optional<TodayRoots::FirstView>;
-  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, First* taken = nullptr, std::optional<float> nearest = {}) {
+  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, First* taken = nullptr, std::optional<float> nearest = {}, bool behind = true) {
     std::pair<std::vector<Input>, std::vector<Input>> out;
     const TodayRoots::FirstView* first = taken && *taken ? &**taken : nullptr;
     std::vector<NodeRef> shares;
@@ -334,6 +336,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const NodeRef n : shares) out.first.push_back(Input::of(n));
     if (roots.around)
       if (const auto n = roots.around(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
+    if (!out.second.empty() && behind && roots.behind)
+      if (const auto n = roots.behind(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
@@ -351,6 +355,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   using Opened = std::optional<std::vector<Input>>;
   const auto fronts = [&](const char* kind, NodeRef drawn, const Params& what, const LitBy& lit, std::uint32_t step, std::uint32_t light, bool whole, Fronts* taken = nullptr, const Opened& opened = {}) {
     std::array<std::vector<Input>, 4> out;
+    std::vector<Input> behind;  // of each class that has sheets, after the rest
     enum { Fading, Glass, Clear };  // view3d's FrontClass
     for (const std::uint32_t glass : {Fading, Glass, Clear}) {
       if (glass == Clear && !roots.clear) continue;
@@ -367,13 +372,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       of_view.push_back({Input::of(drawn)});
       out[0].push_back(Input::of(b.add(kind, std::move(of), std::move(of_view))));
       if (glass == Clear) {
-        out[3].push_back(Input::of(roots.clear(b, surfaces, out[0].back().node, drawn, lit[0], lit[1], lit[2], lit[3], step, light, whole && !opened)));
+        out[3].push_back(Input::of(roots.clear(b, surfaces, out[0].back().node, drawn, lit[0], lit[1].empty() ? lit[1] : std::vector<Input>{lit[1][0]}, lit[2], lit[3], step, light, whole && !opened)));
         continue;
       }
-      const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity);
+      const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity, scene::sheet_in_front(s3, glass == Glass));
       out[1].insert(out[1].end(), shares.begin(), shares.end());
-      out[2].insert(out[2].end(), around.begin(), around.end());
+      if (!around.empty()) out[2].push_back(around[0]);
+      behind.insert(behind.end(), around.begin() + !around.empty(), around.end());
     }
+    out[2].insert(out[2].end(), behind.begin(), behind.end());
     return out;
   };
   // What is walked through, as a step sees it: for the last port of its view.

@@ -279,7 +279,8 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
+  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula, or of a bent one any)
+  std::array<std::uint32_t, 3> rest{kNone, kNone, kNone};  // and where the point is at rest, of a bent one whose shader may ask
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
   /// read's index in the scene (C3 AD6), kShareLeaf | a field's, or the output of `values` it is; in the kernel a
   /// Read's index is its place here.
@@ -310,8 +311,8 @@ inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
 /// And, asked for, the outputs of KernelInfo::values.
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads, std::vector<double>* tables = nullptr);
-/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid.
-void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads, std::vector<double>& out);
+/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid, and `bend` of it, or null.
+void surface_points(const Program& surface, const Program* bend, const KernelInfo& k, double seconds, std::span<const double> reads, std::vector<double>& out);
 
 class FormulaTable;  // formulas.h
 
@@ -635,6 +636,8 @@ struct NodePrep : SourcePrep {
     /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
     /// has `rows` too, of where the copies stand, where something reads a box that holds them.
     bool flat = false;
+    bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
+    bool moves = false;  // where they are, how large and which show may change
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {
@@ -651,6 +654,7 @@ struct NodePrep : SourcePrep {
     }
   };
   std::shared_ptr<const CopiesPrep> copies;
+  bool holds_mark = false;  // it is a SurfaceMark or above one: its PaintRank says which mark lies over which
   /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
   /// nothing; and what the node says itself.
   struct SpaceLinesPrep : RowsPrep {
@@ -704,11 +708,16 @@ struct NodePrep : SourcePrep {
   bool clipped_curve = false;  // some instant may draw it cut to the box about the view (scene.cpp clips_curve; clipped())
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
-  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach, and its bend's; likewise the next two
   bool surface_varies = false;
+  bool form_varies = false;  // but for the number that its colour follows
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
-  std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too
+  /// Where the points of a surface of any source go (package.fbs Surface.bend), over the place where they are at rest; and the
+  /// kernel of it alone where they are data over time. A formula's `kernel` has both.
+  std::shared_ptr<const Program> bend;
+  KernelInfo bend_kernel;
+  std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too and nothing bends it
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {
     std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
@@ -746,6 +755,7 @@ struct NodePrep : SourcePrep {
     bool thin = false;
   };
   std::optional<ClearPrep> clear;  // a clear solid's (package.fbs ClearBody)
+  bool own_through = true;  // package.fbs Surface.own_through
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -753,6 +763,7 @@ struct NodePrep : SourcePrep {
     float width = 0;
   };
   std::optional<LinesPrep> lines;
+  bool coated = false;    // a mark that may have a coat lies on it
   bool overlaid = false;  // a Surface that states what lies over it or how its gloss is drawn out (Coat to SheenRoughness), or an image of it
 
   bool glyph = false;  // a Glyph node (glyph_nodes.h)
@@ -967,14 +978,16 @@ struct NodePrep : SourcePrep {
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
+  bool sheet = false;  // a Surface that bounds nothing, whose two sides are told apart
   bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
   Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
-  /// The box that the camera is in or not, of a closed one, `n`.
-  const Bounds& closed_in(const EvaluatedNode& n) const { return closed_box.empty() ? n.local_bounds : closed_box; }
   bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
   std::uint32_t body_with = kNone;     // of another of them, that first one
   std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
   S::CutterShape cutter = S::CutterShape::HalfSpace;
+  std::vector<std::uint32_t> marks;    // of a Surface what lies painted on it: places in Impl::marks, ascending
+  /// The box that the camera is in or not, of a closed one, `n`, at the time and with the reads that it sees.
+  Bounds closed_in(const EvaluatedNode& n, std::int64_t time, std::span<const double> reads) const;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
@@ -1423,6 +1436,29 @@ struct SceneEvaluator::Impl {
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;
+  /// What of a SurfaceMark holds for good; its look, its place and its order are its node's at the frame.
+  struct Mark {
+    std::uint32_t node = 0;
+    std::int64_t laid_at = 0;  // the instant
+    /// package.fbs LaidOn and TakenAlong, at instants.
+    std::vector<std::pair<std::uint32_t, std::array<double, 12>>> laid;
+    struct Taken {
+      std::int64_t since = 0, until = 0;
+      std::uint32_t by = 0;
+      std::optional<std::array<double, 12>> way;
+      std::vector<std::uint32_t> on;  // ascending
+    };
+    std::vector<Taken> taken;
+    bool sticks = true, sheer = false, multiplies = false;  // `sticks` is false too where what places it goes along with what it lies on
+    bool shades = false;                                    // it is no paint but takes from the light that leaves, after all paint
+    std::uint32_t copies = kNone;                           // the Copies that has it once a row, on what stands elsewhere
+    S::MarkSides sides = S::MarkSides::Front;
+    std::array<double, 2> size{};  // 0: it has no edge and no picture
+    double near = 0, far = 0, full = 0, none = 0, soft = 0;
+    std::array<bool, 7> states{};  // by Mark::kStates: its node does, or a track moves it; of BaseColor an image too
+    static constexpr std::array kStates{S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission, S::PropertyId::Coat, S::PropertyId::CoatRoughness, S::PropertyId::Opacity};
+  };
+  std::vector<Mark> marks;  // in the nodes' order
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
@@ -1573,14 +1609,18 @@ struct SceneEvaluator::Impl {
   bool materials = false;  // or a surface's formula reads a field of its own
   /// A mesh whose points are given over time, which none holds either.
   bool shapes = false;
+  /// A surface has a bend, and is coloured by where it is at rest, which none holds either.
+  bool bends = false;
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
   /// A surface is a clear solid, which none holds either.
   bool clears = false;
+  /// A surface is a thin sheet that light goes through (Translucency), which none holds either.
+  bool sheets = false;
   /// A surface states its Specular or what lies over it, which none holds either.
   bool glosses = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !clears && !shapes && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !clears && !shapes && !bends && !rows && !densities && !cutters && marks.empty() && !scales && !glosses && !sheets && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1860,10 +1900,10 @@ struct SceneEvaluator::Impl {
     const DomainState& at = scene.domains[domain_of[node]];
     return {at.time, at.reads.empty() ? scene.reads : at.reads};
   }
-  /// A formula surface's inputs (leaf_values) in `scene`.
+  /// A formula surface's inputs (leaf_values) in `scene`, or those of the bend of a mesh.
   std::vector<double> surface_values(std::uint32_t node, const EvaluatedScene& scene) const {
     const auto [time, reads] = taken_by(node, scene);
-    return leaf_values(nodes[node].kernel, time, reads);
+    return leaf_values(nodes[node].shape ? nodes[node].bend_kernel : nodes[node].kernel, time, reads);
   }
   /// What a clip takes once is computed one at a time in a package with domains; `making` are those under way.
   mutable std::recursive_mutex own_memos;

@@ -204,10 +204,10 @@ A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
   const std::vector<U> lamps = asked_of(*d.scene3, n).lamps;
   const bool some = lights_some(*d.scene3, lamps), answer = some_answer(n);
-  const std::size_t chunks = some || answer || some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0;
-  return sizeof(Frame) + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
+  const std::size_t chunks = view3d::chunk_draws(view_of(frame)).size();
+  return sizeof(Frame) + (4 * chunks + 15) / 16 * 16 + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
          after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers_of(n, d) : Movers{}, some_moves(n) ? chunks : 0) +
-         (answer ? answers_bytes(chunks) : 0);
+         (answer ? answers_bytes(chunks) : 0) + (view3d::has_sheet(*d.scene3) ? answers_bytes(chunks) : 0);
 }
 
 Sizes sizes(const SizeContext& c, const Rays& rays) {
@@ -237,9 +237,9 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   return s;
 }
 
-// `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves; `record`: bytes of a surface in `rest`. What it
-// wrote, in bytes.
-A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U copies, U record = 4) {
+// `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves; `record`: bytes of a surface in `rest`.
+// What a kind has of its own there lies past values_room.
+void upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U copies, U record = 4) {
   const auto& d = *regions::FrameContext::from(c.frame).description;
   const Node& n = *c.nodes[0];
   const Asked a = asked_of(*d.scene3, n);
@@ -282,8 +282,17 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     f.answers = U(sizeof f + more);
     more += put_answers(answering(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
   }
+  f.every = d.scene3->draw_count;
+  if (view3d::has_sheet(*d.scene3)) {
+    const auto& owns = view3d::chunk_draws(view);
+    f.owns = U(sizeof f + more), more += answers_bytes(owns.size());
+    std::memcpy(c.stream[0].data() + f.owns, owns.data(), 4 * owns.size());
+  }
+  if (const std::vector<U> starts = view3d::chunk_starts(view, f.camera, a.step); !starts.empty()) {
+    f.starts = U(sizeof f + more), more += (4 * starts.size() + 15) / 16 * 16;
+    std::memcpy(c.stream[0].data() + f.starts, starts.data(), 4 * starts.size());
+  }
   std::memcpy(c.stream[0].data(), &f, sizeof f);
-  return sizeof f + more;
 }
 
 void record(RecordContext& c) {
@@ -331,12 +340,12 @@ void record(RecordContext& c) {
   if (more < c.uses.size() && !n.inputs.at(kCopies).empty()) p.between = e->address(c.uses[more++][0]);
   // Of csFirst too, which looks whether anything translucent is on a way.
   if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
-  gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
+  gpu::Pipeline* pipeline = of_sheets(c, some_moves(n) * steps().size() + mine[at]);
   const auto itself = [&] {
     const auto& d = *regions::FrameContext::from(c.frame).description;
     return std::string_view(s.entry) == "csOwn" && some_moves(n) && sheer_moves(movers(d, asked_of(*d.scene3, n).step), taken_by(*d.scene3));
   };
-  if (s.behind && behind(n, c.frame) && !itself()) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
+  if (s.behind && behind(n, c.frame) && !itself()) pipeline = of_sheets(c, 2 * steps().size() + 3 * some_moves(n) + std::size_t(std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)));
   const Over over = over_of(s);
   if (over != Over::Whole) {
     A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;
@@ -453,7 +462,7 @@ void record(RecordContext& c) {
     p.light = handle(ULight), p.was_light = handle(UWasLight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
     p.was_k = handle(UWasK), p.was_more = handle(UWasMore), p.turn = address(U(c.uses.size() - 1));
     if (copies) p.copies = address(U(c.uses.size()) - 2);
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->dispatch(of_sheets(c, 0), &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   } else {
     shadows::Push p{};  // no `spare`: nothing is shared after these rays
     p.frame = address(UValues), p.own = address(UOwn), p.rest = address(URest), p.others = address(UOthers);
@@ -462,7 +471,7 @@ void record(RecordContext& c) {
     const U scenes = U(n.inputs.at(Scenes).size());
     if (scenes) p.scene = handle(UScene + copies), p.glass = handle(UScene + copies + scenes - 1);
     p.tiles = address(U(c.uses.size() - 1));
-    e->dispatchIndirect(c.pipelines[1 + variant(n)], &p, sizeof p, c.uses[UOwn][0], 0);
+    e->dispatchIndirect(of_sheets(c, 1 + variant(n)), &p, sizeof p, c.uses[UOwn][0], 0);
   }
   e->end();
 }
@@ -524,7 +533,8 @@ Sizes sizes(const SizeContext& c) {
 }
 
 void cpu(const CpuContext& c) {
-  const A after = upload(c, kRays[0], c.nodes[0]->inputs.at(Scenes).size(), List, Copied, kRecord);
+  upload(c, kRays[0], c.nodes[0]->inputs.at(Scenes).size(), List, Copied, kRecord);
+  const A after = values_room(*c.nodes[0], c.frame);
   const regions::Box& box = regions::FrameContext::from(c.frame).producers.rays->moving_box();
   Moving m{};
   std::ranges::copy(box.lo, m.low), std::ranges::copy(box.hi, m.high);
@@ -699,6 +709,7 @@ void register_shadows(Registry& r) {
     // Step::behind's.
     for (const auto& [module, entry] : {std::pair{1u, "csClear"}, {0u, "csRestBehind"}, {0u, "csOwnBehind"}, {3u, "csClear"}, {2u, "csRestBehind"}, {2u, "csOwnBehind"}})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[module], entry, std::string("shadows.behind.") + entry});
+    by_sheets(x);
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(kScenes).size(), U(Of::Own), kCopies); };
@@ -716,11 +727,13 @@ void register_shadows(Registry& r) {
     y.modules.insert(y.modules.begin(), shaders::from_first());
     y.pipelines = {gpu::ComputePipelineDesc{y.modules[0], "csFromFirst", "shadows.from_first"}};
     for (std::size_t v = 1; v < y.modules.size(); ++v) y.pipelines.push_back(gpu::ComputePipelineDesc{y.modules[v], "csOwn", "shadows.own"});
+    by_sheets(y);
     y.plan = second::plan;
     y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     y.cpu = [asked](const CpuContext& c) {
       const Node& n = *c.nodes[0];
-      const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      const A after = values_room(n, c.frame);
       const auto& d = *regions::FrameContext::from(c.frame).description;
       const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;

@@ -23,6 +23,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/shape_block.h"
 #include "palladion/ir/snapshot.h"
 #include "rig_build.h"
@@ -1309,9 +1310,10 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
     for (const auto& c : p) out.insert(out.end(), c.begin(), c.end());
     return out;
   };
-  enum class As { Plain, Data, Lost };
+  enum class As { Plain, Data, Lost, Bent };
   KeptSentLight kept;
-  // The block stands at `along` samples from x = -4 to x = 4, or goes there within the film.
+  // The block stands at `along` samples from x = -4 to x = 4, or goes there within the film. Bent, it stays at x = -4 and its bend
+  // takes it there.
   const auto sent = [&](As as, std::optional<double> along) {
     Package s;
     Blocks blobs;
@@ -1354,7 +1356,12 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
       }
       for (auto& k : samples) m.samples.push_back(std::make_unique<S::ShapeSampleT>(std::move(k.second)));
       s.pkg->composition->nodes[block]->kind.AsSurface()->source.Set(std::move(m));
-      s.base(block, P::SampleTime, along ? constant({*along}) : expr({s.b.time().id}));
+      const bool bent = as == As::Bent;
+      s.base(block, P::SampleTime, bent ? constant({0}) : along ? constant({*along}) : expr({s.b.time().id}));
+      if (bent) {
+        auto& to = s.pkg->composition->nodes[block]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
+        to->outputs = {(s.b.param(0) + (along ? s.b.constant(8 * *along) : s.b.time() * 8.0)).id, s.b.param(1).id, s.b.param(2).id};
+      }
     }
     s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
     s.t().root = s.frames(along ? 1 : 60);
@@ -1379,6 +1386,9 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
   EXPECT_FALSE(same(sent(As::Data, .75), plain));
   EXPECT_FALSE(same(sent(As::Lost, .25), plain));
   EXPECT_GT(sent(As::Data, std::nullopt).frames.size(), 1u) << "it goes from one end to the other";
+  EXPECT_TRUE(same(sent(As::Bent, .25), plain));
+  EXPECT_FALSE(same(sent(As::Bent, .75), plain));
+  EXPECT_GT(sent(As::Bent, std::nullopt).frames.size(), 1u) << "its bend takes it there";
 }
 
 // And one that a rig bends: a camera that sees nothing else has light to measure, and other light once it is bent.
@@ -1399,6 +1409,43 @@ TEST(SentLight, ABodyThatARigBendsSendsOnToo) {
   const auto out = bake_sent_light(*open, d, {.threads = 4, .most_places = 4});
   ASSERT_TRUE(out) << messages(d);
   EXPECT_FALSE(out->places.empty());
+}
+
+// A thin sheet under a sun lights what lies below it by what of its even part goes on through it, in the colour it has there.
+TEST(SentLight, ASheetSendsOnWhatFallsOnItsOtherSide) {
+  const auto sent = [](double share, bool own) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 1}));
+    const auto plate = [&](double z, std::vector<double> color) {
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data({-60, -60, z, 60, -60, z, 60, 60, z, -60, 60, z}, {0, 1, 2, 0, 2, 3});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    plate(0, {.1, .1, .1});
+    const auto sheet = plate(2, {1, 1, .25});
+    s.base(sheet, P::Translucency, constant({share})), s.base(sheet, P::TranslucentColor, constant({1, .5, 1}));
+    s.pkg->composition->nodes[sheet]->kind.AsSurface()->own_through = own;
+    s.base(s.light(0, K::Directional), P::Illuminance, constant({1}));  // straight down
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && !out->numbers.empty()) << messages(d);
+    std::array<double, 3> up{};  // what a surface that faces up gets, for each lux
+    if (out) for (std::size_t c = 0; c < 3; ++c) up[c] = out->numbers[0][c][0] + out->numbers[0][c][3];
+    return up;
+  };
+  const auto none = sent(0, true);
+  for (const double v : none) EXPECT_LT(v, .01);
+  for (const bool own : {true, false}) {
+    std::array<float, 3> color{1, .5f, own ? .25f : 1};
+    color = ir::to_light(color);
+    const auto got = sent(.8, own);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(got[c], .8 * .96 * color[c] / std::numbers::pi, .01) << own << c;
+  }
 }
 
 }  // namespace

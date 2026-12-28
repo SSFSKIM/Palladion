@@ -902,6 +902,8 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   const auto work_out = [&](std::optional<Formula>& formula, const S::ExprRef& f, std::uint32_t params) {
     formula.emplace();
     if (!(formula->program = compile(f, params))) return false;
+    std::vector<ir::Hash> contents;  // of the sampled functions it reads, by which its part names them
+    std::map<std::uint32_t, std::shared_ptr<const SampledTable>> functions;
     Graph part = part_of(graph, {f.outputs()->data(), f.outputs()->size()}, formula->outputs, [&](ExprNode& n) {
       Leaf leaf{Leaf::Kind::Time, 0, {}};
       switch (n.op) {
@@ -909,13 +911,23 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
         case ExprOp::Time: break;
         case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
         case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
-        case ExprOp::Sampled: leaf = {Leaf::Kind::Table, n.resource, ir::blake3(resources.bytes(n.resource))}; break;
+        case ExprOp::Sampled: {
+          leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))};
+          const auto at = std::ranges::find(contents, leaf.hash);
+          const std::uint32_t k = std::uint32_t(at - contents.begin());
+          if (at == contents.end()) contents.push_back(leaf.hash), formula->functions.push_back(n.resource);
+          if (const auto t = graph.tables.find(n.resource); t != graph.tables.end()) functions.emplace(k, t->second);
+          n.resource = k;
+          formula->leaves.push_back(leaf);
+          return;
+        }
         case ExprOp::Field: leaf = {Leaf::Kind::Table, n.index, graph.fields.at(n.index)->key()}; break;  // the program is compiled
         default: return;
       }
-      (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
+      n.index = std::uint32_t(formula->leaves.size());
       formula->leaves.push_back(leaf);
     });
+    part.contents = std::move(contents), part.tables = std::move(functions);
     part.scales = graph.scales;  // by the package's numbers, which go with the leaves: a kernel and a key have the colours
     std::vector<std::uint32_t> ahead;
     part = without_scales(part, formula->outputs, &ahead);
@@ -929,18 +941,20 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       formula->ahead = std::make_shared<const Program>(std::move(*program));
       const std::vector<std::uint32_t> of = formula->outputs;
       const std::vector<Leaf> had = std::exchange(formula->leaves, {});
+      Graph with = std::exchange(part, {});
       const auto leaf = [&](ExprNode& n) {
-        if (n.op != ExprOp::Time && n.op != ExprOp::Read && n.op != ExprOp::Column && n.op != ExprOp::Sampled && n.op != ExprOp::Field) return;
-        std::uint32_t& at = n.op == ExprOp::Sampled ? n.resource : n.index;
-        formula->leaves.push_back(had[at]);
-        at = std::uint32_t(formula->leaves.size() - 1);
+        if (n.op == ExprOp::Sampled) return formula->leaves.push_back({Leaf::Kind::Table, 0, with.contents[n.resource]});
+        if (n.op != ExprOp::Time && n.op != ExprOp::Read && n.op != ExprOp::Column && n.op != ExprOp::Field) return;
+        formula->leaves.push_back(had[n.index]);
+        n.index = std::uint32_t(formula->leaves.size() - 1);
       };
-      part = part_of(part, of, formula->outputs, leaf, [&](std::uint32_t x) -> std::optional<ExprNode> {
+      part = part_of(with, of, formula->outputs, leaf, [&](std::uint32_t x) -> std::optional<ExprNode> {
         const auto k = std::find(ahead.begin(), ahead.end(), x);
         if (k == ahead.end()) return std::nullopt;
         formula->leaves.push_back({Leaf::Kind::Ahead, std::uint32_t(k - ahead.begin()), {}});
         return ExprNode{.op = ExprOp::Read, .type = ExprType::F64, .index = std::uint32_t(formula->leaves.size() - 1)};
       });
+      part.contents = std::move(with.contents), part.tables = std::move(with.tables);
     }
     Preimage whole("palladion.table.formula");
     for (std::uint32_t o : formula->outputs) whole.u32(o);
@@ -996,7 +1010,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   return out;
 }
 
-RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user, bool worn) {
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user, bool looks) {
   const auto& nodes = *comp.nodes();
   RowSources out;
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
@@ -1013,6 +1027,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     table(t);
     const S::Table& of = *nodes[t]->kind_as_Table();
     if (c >= size_of(of.columns()) || !met.insert({t, c}).second) return;
+    out.sampled = out.sampled || of.columns()->Get(c)->source() == S::ColumnSource::Sampled;
     if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
   };
   const S::Copies* copies = nodes[user]->kind_as_Copies();
@@ -1029,7 +1044,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     if (lines) named(line_columns(*lines));
     else named(cloud_columns(*nodes[user]->kind_as_Density()->cloud()));
   }
-  std::vector<char> below(copies && worn ? nodes.size() : 0, 0);
+  std::vector<char> below(copies && looks ? nodes.size() : 0, 0);
   for (std::uint32_t i = user + 1; i < below.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
     below[i] = up >= std::int32_t(user) && (std::uint32_t(up) == user || below[std::size_t(up)]);

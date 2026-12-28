@@ -70,9 +70,13 @@ public void writeThrough(uint* to, int2 pixel, float depth, float3 flat, uint sa
 }
 public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xfffffffu); }
 
+// Beside the interface's kReads*, of a kernel whose code looks at `ownX` or `ownY`, or that is asked for `own` at several places of a pixel: the point says them where its triangle's
+// corners have been moved, each by its own way (a bend, a skin), so that they don't follow from its plane; else they are 0.
+public static const uint kReadsOwnWays = 64u;
+
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
-    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 6u : 0u) + ((reads & kReadsValue) != 0u ? 3u : 0u);
+    return ((reads & kReadsOwnWays) != 0u ? 16u : 13u) + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 6u : 0u) + ((reads & kReadsValue) != 0u ? 3u : 0u);
 }
 // Where a point's record goes: the first surface of a pixel, or another by its place among the others.
 public static const uint kOfRest = 1u << 31;
@@ -105,8 +109,8 @@ float2 fromHalves(uint v) {
     }
 }
 
-// `at.position` in the view's space, not the scene's; the changes of the two positions, `toEye`, and what `reads` leaves out are
-// not written.
+// `at.position` in the view's space, not the scene's; the changes of `position`, `toEye`, and what `reads` leaves out are not
+// written, and those of `own` where kReadsOwnWays asks.
 public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, MaterialPoint at) {
     to[0] = target;
     to[1] = look | (at.front ? 1u << 31 : 0u);
@@ -130,7 +134,8 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
         to[n + 4u] = halves(at.colorY.x, at.colorY.y), to[n + 5u] = halves(at.colorY.z, at.colorY.w);
         n += 6u;
     }
-    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value), to[n + 1u] = asuint(at.valueX), to[n + 2u] = asuint(at.valueY);
+    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value), to[n + 1u] = asuint(at.valueX), to[n + 2u] = asuint(at.valueY), n += 3u;
+    if ((reads & kReadsOwnWays) != 0u) to[n] = halves(at.ownX.x, at.ownX.y), to[n + 1u] = halves(at.ownX.z, at.ownY.x), to[n + 2u] = halves(at.ownY.y, at.ownY.z);
 }
 
 // On a flat tile the normal is constant. In its place keep the changes in
@@ -273,7 +278,7 @@ public Arriving arrivingAside(Arriving at, float2 way, float finer) {
 
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
 
-// The rest of a point follows from the view and the look.
+// The rest of a point follows from the view and the look, and so do the changes of `own` where it has none.
 public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook look) {
     // Where the lines of sight through the next pixels meet the surface's plane. One that it is seen from its edge in lies far
     // away, and not at infinity.
@@ -285,7 +290,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     const float3 x = view.across * depth, y = view.down * depth;
     at.positionX = x - way * (dot(x, at.flatNormal) / edge);
     at.positionY = y - way * (dot(y, at.flatNormal) / edge);
-    at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+    if (all(at.ownX == 0.0) && all(at.ownY == 0.0)) at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // else it says them
     at.toEye = -normalize(way);
     at.frame = length(x) * view.high;
     at.steps = 1.0;
@@ -322,12 +327,16 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
         at.colorX = float4(fromHalves(from[n + 2u]), fromHalves(from[n + 3u])), at.colorY = float4(fromHalves(from[n + 4u]), fromHalves(from[n + 5u]));
         n += 6u;
     }
-    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]), at.valueX = asfloat(from[n + 1u]), at.valueY = asfloat(from[n + 2u]);
+    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]), at.valueX = asfloat(from[n + 1u]), at.valueY = asfloat(from[n + 2u]), n += 3u;
+    if ((reads & kReadsOwnWays) != 0u) {
+        const float2 d = fromHalves(from[n]), e = fromHalves(from[n + 1u]), f = fromHalves(from[n + 2u]);
+        at.ownX = float3(d, e.x), at.ownY = float3(e.y, f);
+    }
     at = completed(at, *view, look);
     if ((from[8] & kTileFootprint) != 0u) {
         at.positionX = at.normalX, at.positionY = at.normalY;
         at.normalX = at.normalY = 0.0;
-        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // no such tile's corners are moved each by its own way
     }
     return at;
 }

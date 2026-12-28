@@ -35,8 +35,11 @@ bool has(const scene::Scene3& s, schema::LightKind kind) {
 bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
+bool has_sheet(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& p) { return p.run->images && std::ranges::any_of(p.run->draws, scene::is_sheet); });
+}
 bool needs_lit(const scene::Scene3& s) {
-  return s.lamps.size() > kMaxLights || has_panel(s) || reach_bytes(s) || lit_apart(s) || has_layers(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
+  return s.lamps.size() > kMaxLights || has_panel(s) || has_sheet(s) || reach_bytes(s) || lit_apart(s) || has_layers(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
            return (l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize)) ||
                   std::ranges::any_of(l.value.values, [](const scene::LampValue& v) { return v.specular != 1 || v.diffuse != 1; });
          });
@@ -155,13 +158,14 @@ struct Lit {
   Bytes moved = 0;                              // an address, or null
   Mirror mirror, thrown;
   Bytes through_heads = 0, through_entries = 0, through_looks = 0;
+  Round behind;
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces); of the clear solids', what is seen in them
   Surfaces surfaces[kFrontClasses];
   LampShares shares[kFrontClear];
   ManyShares many[2];
-  Round around[kFrontClear];
+  Round around[kFrontClear], behind[kFrontClear];
   Mirror clear;
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
@@ -177,6 +181,12 @@ std::vector<U> classes(const FrameData& f, bool clear) {
   std::vector<U> out;
   for (U of = 0; of < (clear ? kFrontClasses : kFrontClear); ++of)
     if (f.front(of).count || f.front_copies(of)) out.push_back(of);
+  return out;
+}
+// And those of them that have sheets, for each of which one more product comes after the others' light from all round.
+std::vector<U> sheet_classes(const FrameData& f) {
+  std::vector<U> out = classes(f, false);
+  std::erase_if(out, [&](U glass) { return !scene::sheet_in_front(*f.source->scene3, glass != 0); });
   return out;
 }
 constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kManyShare[] = {ManyLight, ManyRest, ManyTables},
@@ -216,7 +226,7 @@ bool makes_through(std::string_view kind) { return kind == kThroughMaterials || 
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
   const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = many_lamps(*f.source->scene3) ? 1 : share_nodes(*f.source->scene3).size();
-  if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
+  if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : has_sheet(*f.source->scene3) ? 2u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
   if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > in[AllRound].size())
     return "a lit view has " + std::to_string(in[Mirrored].size()) + " products of what is mirrored of the light from all round, and " + std::to_string(in[AllRound].size()) + " of that light";
@@ -227,7 +237,7 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
       return "a lit view has " + std::to_string(front) + " products of its nearest transparent surfaces, not one for each class that it has";
     if (clear && (clear > 1 || !front || which.back() != kFrontClear))
       return "a lit view has " + std::to_string(clear) + " products of what is seen in its clear solids";
-    if ((shares && shares != (front - clear) * want) || (around && (around != front - clear || f.view3d.around.empty())))
+    if ((shares && shares != (front - clear) * want) || (around && (around != front - clear + (front ? sheet_classes(f).size() : 0) || f.view3d.around.empty())))
       return "a lit view's transparent surfaces have " + std::to_string(shares) + " products of lamps' shares and " + std::to_string(around) + " of the light from all round, which are not theirs";
   }
   if (!have || (have == want && have <= kMostNodes)) return "";
@@ -235,7 +245,8 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
 }
 
 std::string needed(const FrameData& f) {
-  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle or a Ball light is drawn where shadows are, by engine.lit3d alone" : "";
+  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle or a Ball light is drawn where shadows are, by engine.lit3d alone"
+         : has_sheet(*f.source->scene3) ? "a thin sheet that light goes through is drawn where shadows are, by engine.lit3d alone" : "";
 }
 
 namespace {
@@ -417,7 +428,9 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   const auto where = [&](LampShares& of) { if (nodes_hold(*f.source->scene3)) of.where = shares_where(*f.source->scene3); };
   if (many && !in.at(Shares).empty()) lit.many = many_of(Shares, 0), lit.kinds |= kMany, where(lit.shares);
   else lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
+  // What arrives at sheets' other sides comes after the rest.
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
+  if (in[AllRound].size() > 1) lit.behind = round(AllRound, 1);
   if (!in.at(Mirrored).empty()) lit.mirror = beside(Mirrored);
   if (in.size() > Thrown && !in[Thrown].empty()) lit.thrown = beside(Thrown);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
@@ -445,10 +458,12 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
       else front.shares[of] = shares(FrontShares, k * each, each);
       if (!in.at(FrontAround).empty()) front.around[of] = round(FrontAround, k);
     }
+    if (const auto sheets = sheet_classes(f); !in[FrontAround].empty())
+      for (U k = 0; k < sheets.size(); ++k) front.behind[sheets[k]] = round(FrontAround, fronts - clear + k);
     std::memcpy(words.data() + words.size() - kLitWords - kFrontWords, &front, sizeof front);
     for (U glass = 0; glass < 2 && makes_through(kind_of(*c.nodes.front())); ++glass) {
       Lit of = lit;
-      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass], of.moved = 0;
+      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass], of.behind = front.behind[glass], of.moved = 0;
       of.kinds = (lit.kinds & ~kMany) | (lit.kinds & kMany << 1 ? kMany : 0);
       std::memcpy(words.data() + glass * kLitWords, &of, sizeof of);
     }

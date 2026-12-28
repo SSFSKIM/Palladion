@@ -137,9 +137,10 @@ struct Code {
 struct Slab {
   U x = 64, y = 0, z = 1, runs = 0;
 };
-// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 51, so that the most that one group asks
+// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 61, so that the most that one group asks
 // for, 256 points, stays within what a guarded pool may be asked for (gpu.h, kBumpInFlight).
-constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kAskedOnce = 16, kPainted = 1u << 31, kLampsFrom = 8;
+constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kAskedOnce = 16, kReadsOwnWays = 64, kPainted = 1u << 31, kLampsFrom = 8;
+using eval::kReadsDepth;
 constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request
 /// Code::reads of a shader.
@@ -149,7 +150,7 @@ constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told
 constexpr U kThroughWords = 5;  // of a fragment that the author's kernel finds
 constexpr U point_words(U told, bool through) {
   if (!(told & kPainted)) return through ? kThroughWords : 1;  // a pixel's goes on its shader's list, and in the pool where that is full
-  return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 6 : 0) + (told & kReadsValue ? 3 : 0) + arriving_words(told);
+  return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 6 : 0) + (told & kReadsValue ? 3 : 0) + (told & kReadsOwnWays ? 3 : 0) + arriving_words(told);
 }
 struct FindPush {
   Bytes shaded, camera, tables, pool, points, counts, slabs, runs;
@@ -938,11 +939,15 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       const auto place = f.residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
       head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
-      if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
+      if (const auto* posed = f.view3d.list->surface(look.draw)) {
+        head.value = posed->posed.values_at();
+        if (posed->posed.rested) head.place[0] = posed->posed.rest_at(), head.place[1] = 3;
+      }
     } else if (!tiles) {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
       const auto streams = exprnodes::layout_of(draw.kernel);
       head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
+      if (const U rest = exprnodes::rest_words(draw, streams)) head.place[0] = rest, head.place[1] = 6;
     }
     if (draw.inside_of) head.bits = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);

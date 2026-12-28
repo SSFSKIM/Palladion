@@ -17,7 +17,7 @@ from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
 from palladion.paint.node import shaded
-from palladion.theme.colors import srgb_to_linear
+from palladion.theme.colors import linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.scale import ColorScale
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
@@ -26,7 +26,7 @@ from .clear import ROUGHNESS, Clear, clear_of, make_clear, make_plain, refuse_lo
 from .clear import refuse_beside as refuse_beside_clear
 from .depth import Deep
 from .emission import renew
-from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
+from .images import ImagePaint, finish, lay, lean, shine, shone, through_color, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -318,6 +318,34 @@ class SurfaceHandle(Deep, SpaceHandle):
     @sheen_roughness.setter
     def sheen_roughness(self, value) -> None:
         self._set_shine("sheen_roughness", value)
+
+    @property
+    def translucent(self):
+        """How much of the light that it scatters goes on through it, a thin sheet, to its other side, from 0 to 1: a number,
+        or an `ImagePaint` that says it at each place."""
+        return self._shine("translucency")
+
+    @translucent.setter
+    def translucent(self, value) -> None:
+        self._set_shine("translucency", value)
+
+    @property
+    def translucent_color(self):
+        """The colour of the light that goes through it, or an `ImagePaint` of it; None is the surface's own colour."""
+        return self._through_color()
+
+    @translucent_color.setter
+    def translucent_color(self, value) -> None:
+        self._set_through_color(value)
+
+    def _through_color(self):
+        node = self.node
+        return None if node.own_through else worn(node, "translucent_color") or linear_to_srgb(node.base("translucent_color"))
+
+    def _set_through_color(self, value) -> None:
+        self._free("translucent_color")
+        through_color(self.node, type(self).__name__, value if value is None or isinstance(value, ImagePaint) else srgb_to_linear(_color(value)),
+                      getattr(self, "_closes", (False, False)))
 
     @property
     def normal(self):

@@ -6,9 +6,11 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Copies as CopiesNode
-from palladion.core import Group
+from palladion.core import Group, Lines, Surface
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
+from palladion.mobject import bending
+from palladion.mobject.collection import Group as Collection
 from palladion.mobject.constant_points import mapped
 from palladion.mobject.cuts import refuse_copied
 from palladion.mobject.frame import is_live
@@ -17,6 +19,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
 from palladion.rows import Row, Rows, of_a_row
 
+from .marks import Mark
 
 _WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, what P.turn gives, or a 3 by 3 rotation matrix"),
           "size": ({"number"}, (1, 3), "one number a row, or one along each axis"),
@@ -43,17 +46,31 @@ class Copy:
         self._copies, self._number = copies, number
 
     def get_center(self) -> np.ndarray:
-        """Where its row puts the thing's origin, at each moment, wherever the whole has been moved and turned to."""
+        """Where its row puts the thing's origin, at each moment, wherever the whole has been moved and turned to, and what bends the
+        copies, if that was said before."""
+        return self._place(bending.within(vars(self._copies).get("_real", self._copies)))
+
+    def _place(self, bent: bool = True) -> np.ndarray:
+        """`bent`: also where a line that is yet to come will have it bent."""
         copies = self._copies if is_view(self._copies) else self._copies.live
         node = copies._real.node
         if (loose := copies.node.__dict__.get("loose")) is not None:  # it is where the engine finds that it went
             place, at = loose.copied.columns[0], copies.rows._row(self._number)
-            place = [copies.rows.table.cell(place, k, row=at) for k in range(3)]
+            at = [copies.rows.table.cell(place, k, row=at) for k in range(3)]
         else:
-            row = copies.rows[self._number]
-            place = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
+            # As they are drawn by it, in a table that a copy of them may have to itself; points of light are drawn by the rows.
+            name = ("place" if "place" in copies.rows.columns() else None) if copies._of_points else node.by["place"]
+            row = (copies.rows if copies._of_points else copies.rows.of(node.table))[self._number]
+            at = [0.0] * 3 if name is None else [row._read(name, k) for k in range(row._rows._column(name)[1])]
+            if bent:
+                one = bending.OfCopy(node, [*at, 0.0][:3])
+                at = [one.read("translation", k) for k in range(3)]
+            else:
+                node.__dict__.setdefault("read_before_bent", call_site())
+            if copies.rows.lies_on:  # its rows say where in the scene
+                return point(at)
         world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
-        return point(mapped(world, [*place, 0.0][:3]))
+        return point(mapped(world, [*at, 0.0][:3]))
 
     def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
         return iter(self.get_center())
@@ -133,7 +150,7 @@ class Copies(Owner):
         names = rows.columns()
         for name, (kinds, widths, what) in _WORDS.items():
             if name in names:
-                kind, width = rows._column(name)
+                kind, width = rows._column(rows._by_name(name))
                 if kind not in kinds or width not in widths:
                     _refuse("COPIES_INVALID", f"Copies: the rows' {name!r} is {what}, and here a {kind} of {width} numbers.")
         for name, what in _LATER.items():
@@ -149,17 +166,26 @@ class Copies(Owner):
                     "Give the rows which=, whole numbers from 0.")
         for m in things:
             refuse_copied(m)
+        family = [h for m in things for h in m.get_family() if h.node is not None]
+        if not any(isinstance(h.node, (Surface, Lines)) for h in family):
+            for h in family:
+                if isinstance(h, Mark):
+                    h._by_rows(rows)
         self.rows = rows
         from .air import PointSource
 
         if all(isinstance(m, PointSource) for m in things):
             self._of_points = True
             node = Group(key=key, type_name="Copies")
+            node.lies_on = rows.lies_on
             node.__dict__["_of_copies"] = True  # read as where they all are (timeline/script_state.py)
             super().__init__(node, *self._each(thing, made, things))
             return
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
-        super().__init__(node, *(m if m.node is not None else _One(Group(type_name="Thing"), m) for m in things))
+        if rows.lies_on:  # they go by the thing, whatever is done to them (`strewn.stand`)
+            node.by |= {w: rows._by_name(w) for w in ("place", "turn", "size")}
+            node.lies_on = rows.lies_on
+        super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))
 
     def _each(self, thing, made, things: list) -> list:
         """A point of light for each row, in a group that stands as the row says: the engine draws one at a time and not by a
@@ -224,6 +250,8 @@ class Copies(Owner):
     def _everywhere(self, member, groups: list) -> list:
         def of(name: str, otherwise):
             c = next((c for c in self.rows.table.columns if c.name == name), None)
+            if self.rows.lies_on and name in ("place", "turn", "size"):  # where they stood on it; moved with it since, if they were
+                return self.rows.stood if name == "place" else np.broadcast_to(np.asarray(otherwise, float), (len(self.rows), len(otherwise)))
             if c is None:
                 return np.broadcast_to(np.asarray(otherwise, float), (len(self.rows), len(otherwise)))
             if c.values is None:

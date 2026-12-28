@@ -115,7 +115,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_casts_become", "_says", "_laid_under", "_laid_over", "_cut_along", "_cut_said", "_own_time", "_said_time"))
+                              "_casts_become", "_says", "_bent_by", "_bent_in", "_laid_under", "_laid_over", "_cut_along", "_cut_said", "_own_time", "_said_time"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
@@ -1443,7 +1443,7 @@ class _View:
                 "TRANSFORM_LIVE: an empty collection has no live box to follow. "
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
         return [c._box(which, role=self._real) if lamp_of(c._real) is None else c._lamp_box() for c in carriers
-                if (c._real is self._real or not is_cutter(c._real)) and lamp_of(c._real) is not False]
+                if (c._real is self._real or not is_cutter(c._real)) and lamp_of(c._real) is not False and (lamp_of(c._real) or c._real._shaped())]
 
     def _lamp_box(self) -> tuple[list, list]:
         """A panel of light has no extent that the engine would know: it is where it stands (`handle.lamp_of`)."""
@@ -2118,12 +2118,12 @@ class _View:
 
         return emission.recorded(self)
 
-    # A surface's roughness and metalness (three_d/coloring.py), the same way.
+    # A surface's roughness, metalness and translucency (three_d/coloring.py), the same way.
     def _shine(self, name: str):
         return self._get_number(name)
 
     def _set_shine(self, name: str, value) -> None:
-        from palladion.three_d.images import ImagePaint, sheen_of, shone
+        from palladion.three_d.images import SAID, ImagePaint, sheen_of, shone
 
         if name == "sheen" and not isinstance(value, ImagePaint) and shone(self._real.node, name) is None:
             self._values[name] = tuple(map(fold, sheen_of(value)))
@@ -2132,11 +2132,27 @@ class _View:
             from palladion.three_d.clear import refuse_beside
 
             refuse_beside(type(self._real).__name__, name, self._real.node._clear_said)
+        said = SAID.get(name, name)
         if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
-            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
-                                      f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
+            raise NotImplementedError(f"`.animate` sets the {said} of {self._real!r}: from a number to a number, not from or "
+                                      f"to an image yet. Give it the image before the timeline, `it.set({said}=...)`")
         self._values[name] = (fold(value),)
 
+    # And the colour of the light that goes through a thin one.
+    def _through_color(self):
+        from palladion.theme.colors import linear_to_srgb
+
+        node, said = self._real.node, self._values.get("translucent_color")
+        return self._real._through_color() if said is None or node.own_through else linear_to_srgb(said)
+
+    def _set_through_color(self, value) -> None:
+        from palladion.theme.colors import color, srgb_to_linear
+        from palladion.three_d.images import ImagePaint
+
+        if self._real.node.own_through or isinstance(self._real._through_color(), ImagePaint) or value is None or isinstance(value, ImagePaint):
+            raise NotImplementedError(f"`.animate` sets the translucent_color of {self._real!r}: from a colour to a colour, not from or to an image "
+                                      "or the surface's own colour yet. Give it a colour before the timeline, `it.set(translucent_color=...)`")
+        self._values["translucent_color"] = tuple(map(fold, srgb_to_linear(color(value))))
     def _put_cut_color(self, color) -> None:
         """The colour of its cut faces (`mobject/cuts.py`)."""
         from .cuts import from_own

@@ -28,6 +28,7 @@ struct ArrivesAt : IArriving {
     float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
+    Round behind(Lit* lit, float up) { return behindIn(lit->behind, p, at, leans, up); }
     float4 mirrored(Lit* lit) { return mirrorIn(lit->mirror, p, at); }
 #endif
 };
@@ -41,14 +42,21 @@ static uint sTurn;
 #ifdef VIEW_LAYERS
 static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
 #endif
+#if defined(VIEW_IMAGES) && defined(VIEW_MATERIALS)
+static float sPainted = 0.0;  // of one whose shader has said its picture: how much of it paint covers, whose Scattering scatteringOf gave
+#endif
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
 // `lit`: what a package's shader made of it lies there.
 Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open, out bool alone) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
+    forgetMarks();
     d = lookOf(chunk);
     leans = leansBy(chunk.looks);
+#if defined(VIEW_IMAGES) && defined(VIEW_MATERIALS)
+    sPainted = 0.0;
+#endif
 #ifdef VIEW_LAYERS
     sLayers = (LayersHere)0;
     bool turned = false;
@@ -87,14 +95,33 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
         const MaterialRecord r = unpackMaterial(words, normal);
         if (r.alone) {
             d.emission = float4(r.emitted, r.shown ? 0.0 : 1.0), alone = true;
+#ifdef VIEW_IMAGES
+            if (sMarked.any) {  // its picture, with paint on it that is lit as paint is
+                d.emission.rgb = r.shown ? painted(sMarked, d.emission.rgb, false) : toLight(fromLight(d.emission.rgb) * sMarked.times) + sMarked.glow;
+                const MarkedPaint on = paintOf(sMarked);
+                if (!r.shown && on.covers > 0.0) {
+                    Look paint = d;
+                    paint.base.rgb = toLight(on.base), paint.params = float4(on.metal, paint.params.yz, 0.0), paint.emission = float4(0.0, 0.0, 0.0, on.rough);
+                    sPainted = on.covers;
+#ifdef VIEW_LAYERS
+                    sHeld = layersHeld(normal, f.normal, turned);
+#endif
+                    return metalRough(paint.base.rgb, paint.params.x, paint.emission.w, paint.emission.rgb, at, normal, toEye, specularOf(paint));
+                }
+            }
+#endif
             return (Scattering)0;
         }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
+#ifdef VIEW_IMAGES
+        if (sMarked.any) wearMarks(d, sMarked, true);
+#endif
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
     }
 #endif
     Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye, specularOf(d));
+    if (isSheet(d)) asSheet(s, sSheet, d.params.x);
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
@@ -112,16 +139,28 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Scattering s = scatteringOf(lit->camera, lit, f, p, d, leans, open, alone);
     s.emitted *= 1.0 - asfloat(d.meta.z);  // the rest comes from the air before it (scene/description.h, Material::in_air)
 #ifdef VIEW_MATERIALS
-    if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
+#ifdef VIEW_IMAGES
+    if (alone && sPainted == 0.0)
+#else
+    if (alone)
 #endif
-    if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
+        return float4(roundHalf3(underShade(d.emission.rgb, d.emission.w == 0.0)), d.emission.w);
+#endif
+    if (!f.lit) {
+        const bool light = ownLight(chunkOf(SHADED, f.triangle).looks);
+        return float4(roundHalf3(underShade(d.base.rgb, !light)), light ? 1.0 : 0.0);
+    }
     ArrivesAt arriving = { lit, f, p, leans };
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
-    return float4(roundHalf3(litLight(lit, s,
+    float3 light = litLight(lit, s,
 #ifdef VIEW_LAYERS
                                        sHeld,
 #endif
-                                       f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
+                                       f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving);
+#if defined(VIEW_IMAGES) && defined(VIEW_MATERIALS)
+    if (alone) light = d.emission.rgb + light * sPainted;
+#endif
+    return float4(roundHalf3(underShade(light)), 1.0);
 }
 
 #ifdef VIEW_MATERIALS
@@ -145,11 +184,11 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     const uint2 k = surfaces.k.Load(int3(p, 0));
     if (k.y >> 28 == 0u) return true;
     const uint2 s = surfaces.s.Load(int3(p, 0));
-    if (k.y >> 28 != 1u || (s.x >> 22 & 127u) != 15u) return false;  // several, or not all of the samples, or a point at one of them
+    if (k.y >> 28 != 1u || samplesCode(s.x) != 15u) return false;  // several, or not all of the samples, or a point at one of them
     Surface f;
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
-    f.lit = isLit(s), f.back = false, f.lift = 0.0, f.triangle = s.y, f.index = kFirstSurface;
+    f.lit = isLit(s), f.back = false, f.sheet = isThrough(s), f.lift = 0.0, f.triangle = s.y, f.index = kFirstSurface;
 #ifdef VIEW_MATERIALS
     sPair = 0u, sTurn = 0u;
 #endif

@@ -1,10 +1,11 @@
 // A small film in which light goes through panes of glass, one behind another, on its way to the floor: each frame is the
 // same bytes whoever draws it, however many at once, and in whatever order its structures were made.
+#include <algorithm>
 #include <set>
 
 #include "../../sky/tests/frames.h"
 #include "palladion/gpu/testkit.h"
-#include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::shadows::test {
 namespace {
@@ -95,6 +96,75 @@ TEST(ShadowFrames, APanesFarSideGetsWhatItsNearOneLetsBy) {
     std::printf("[shadows] a pane of %.2f: %d, for %d; were all of the light to come to both sides, %d\n", a, got[1], want[1], all[1]);
     for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(got[c], want[c], 1);
     EXPECT_GT(all[1], want[1] + 2);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Two thin sheets, each bent along its middle, that pass through one another at a narrow angle; the sun stands behind both.
+struct Crossing : eval::test::Rows {
+  std::shared_ptr<const scene::OpenedScene> open(bool copies) {
+    const auto eye = camera();
+    base(eye, P::Translation, constant({.25, 0, 6})), base(eye, P::ExposureEv100, constant({0}));
+    const auto sun = light();
+    pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
+    base(sun, P::Illuminance, constant({4})), base(sun, P::Rotation, constant({0, 1, 0, 0}));
+    const auto sheet = [&](double x, std::uint32_t parent) {
+      S::MeshResourceT m;
+      m.data = std::make_unique<S::ResourceRef>(ref(eval::test::mesh_data({-1, -1, 0, 0, -1, .15, 1, -1, 0, -1, 1, 0, 0, 1, .15, 1, 1, 0}, {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4})));
+      S::SurfaceT s;
+      s.source.Set(std::move(m)), s.double_sided = true;
+      S::NodeKindUnion k;
+      k.Set(std::move(s));
+      const auto n = add(std::move(k), parent, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+      base(n, P::Translation, constant({x, 0, 0})), base(n, P::BaseColor, constant({.8, .8, .8})), base(n, P::Translucency, constant({.6}));
+    };
+    if (copies) {
+      const auto rows = table(2);
+      column(rows, "at", eval::test::Kind::Place, 3, S::ColumnSource::Sampled);
+      for (int k = 0; k < 2; ++k) samples(rows, {{0, 0, 0, .5, 0, 0}});
+      S::CopiesT c;
+      c.table = rows, c.place = 0;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      sheet(0, add(std::move(k), 0, "Copies"));
+    } else
+      sheet(0, 0), sheet(.5, 0);
+    t().root = frames(1);
+    const auto built = eval::test::build(*this);
+    EXPECT_TRUE(built);
+    ir::Diagnostics d;
+    auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << eval::test::messages(d);
+    return o;
+  }
+};
+// Each lies in the other's shadow right to the line where they pass through one another, whether they are things of their own or
+// copies of one: a ray from the far side of a sheet goes past that sheet and no other.
+TEST(ShadowFrames, SheetsThatCrossShadeOneAnotherUpToWhereTheyMeet) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  for (const bool copies : {false, true}) {
+    const auto scene = Crossing().open(copies);
+    ASSERT_TRUE(scene);
+    std::vector<int> row;
+    sky::test::FramesAsk ask{960, 540, 1};
+    ask.deliver = [&](std::uint32_t, std::span<const std::uint8_t> rgba) {
+      for (std::size_t x = 0; x < 960; ++x) row.push_back(rgba[4 * (270 * 960 + x) + 1]);
+    };
+    ASSERT_EQ(sky::test::make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    ASSERT_EQ(row.size(), 960u);
+    // The two lie over one another in the middle three fifths of what they cover, about the middle of the picture.
+    std::size_t first = 0, last = 959;
+    while (first < 480 && row[first] < 20) ++first;
+    while (last > 480 && row[last] < 20) --last;
+    const std::size_t wide = last - first;
+    ASSERT_GT(wide, 200u);
+    const int lit = row[first + wide / 10], dark = *std::max_element(row.begin() + std::ptrdiff_t(first + wide / 4), row.begin() + std::ptrdiff_t(last - wide / 4));
+    std::printf("[shadows] sheets that cross, %s: %d where the sun comes through one, %d at most where another stands behind it\n", copies ? "copies" : "things", lit, dark);
+    EXPECT_GT(lit, 60);
+    EXPECT_LT(dark, 8);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

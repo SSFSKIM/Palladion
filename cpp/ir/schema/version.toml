@@ -115,6 +115,10 @@
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
+# 86: a surface whose points go on from where its source puts them: Surface.bend.
+#     What is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong; below a
+#     Copies whose rows place it on other things, once a row.
+# 86: light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 #     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
@@ -130,4 +134,4 @@
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     Clear solids: Surface.clear (ClearBody).
 version = 86
-fingerprint = "e6c8e3e547a330c6205a2d3fa17123e60fcad34ebad56df9923bfa825491b6b3"
+fingerprint = "c3ffae9fbf6c92ef37b6cc621e400a5a1fdf3f11082c9af22ddd65b858c82b2d"
