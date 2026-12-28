@@ -31,6 +31,10 @@ TOUCH = .012
 COLOUR, MUCH, LONG, LIES, PLACE, ORDER, KIND, NAMED = (.55, .30), (.7, 1.1), (.4, .8), (.7, .30), (.45, .45), (.12, .5), .35, .5
 #: How much the parts beside it count, each at the most by so much; and what a pair may cost with that before the two are none.
 BESIDE, OTHER, ALIKE = 1.8, .6, 1.9
+#: How much of what touches a part must go where it goes; and what two parts may cost by paint and size alone that are held to be one by all that touches them.
+HELD, KIN = .2, .35
+#: What a part may cost that is a twin of another beside it, and how far it may turn to go behind that.
+TWIN, FOLLOWS = .75, 1.0
 #: How many of the other's parts are looked at for each, how many ways turned, how many beside it, and how often it is passed on, and all of it gone through.
 FEW, WAYS, NEAR, ROUNDS, OFTEN = 9, 4, 7, 7, 3
 
@@ -273,7 +277,7 @@ def lies(a: np.ndarray, b: np.ndarray, closed: bool, ways: int = WAYS) -> Turned
 
 # -- which goes with which ----------------------------------------------------------------------------------------
 class Met(NamedTuple):
-    """`pairs`: numbers of the parts that are one; `turns`: how each of them turns and grows, a complex number; `alone`: what each of the two has besides; `much`: how much of what is seen of each
+    """`behind`: of pairs of which one of the two doesn't show its part, for it lies behind another, `(which of the two, its rank there)`, by the pair's number. `pairs`: numbers of the parts that are one; `turns`: how each of them turns and grows, a complex number; `alone`: what each of the two has besides; `much`: how much of what is seen of each
     the pairs are, by how alike they are; `costs`: what each pair costs."""
 
     pairs: list[tuple[int, int]]
@@ -281,26 +285,72 @@ class Met(NamedTuple):
     alone: tuple[list[int], list[int]]
     much: tuple[float, float]
     costs: list[float]
+    behind: dict = {}
 
 
 def met(first: Looks, second: Looks, same: Sequence[tuple[set, set]] = (), marks: Sequence[tuple] = ()) -> Met:
     """`same`: numbers of parts of the one and of the other known to be the same, taken together; `marks`: places likewise."""
     if not first.parts or not second.parts:
         return Met([], [], (list(range(len(first.parts))), list(range(len(second.parts)))), (0.0, 0.0), [])
-    alike = _Alike(first, second, same, marks)
-    best = None
-    for mirrored in (False, True):
-        got = _agreed(alike, mirrored)
-        if best is None or got[0] < best[0] - 1e-6:
-            best = got
-    _, pairs, turns, costs = best
+    pairs, turns, costs = _held(first, second, *_agreed(_Alike(first, second, same, marks)))
+    behind: dict = {}
+    if len(pairs) > 1:
+        for of in (0, 1):
+            _twins((first, second), of, pairs, turns, costs, behind)
     alone = tuple([k for k in range(len(x.parts)) if k not in {p[of] for p in pairs}] for of, x in enumerate((first, second)))
     much = []
     for of, x in enumerate((first, second)):
         seen = np.array([p.seen for p in x.parts])
-        sure = sum(seen[p[of]] * max(0.0, 1 - (c / ALIKE) ** 2) for p, c in zip(pairs, costs))
+        sure = sum(seen[p[of]] * max(0.0, 1 - (c / ALIKE) ** 2) for k, (p, c) in enumerate(zip(pairs, costs)) if k not in behind)
         much.append(float(sure / max(seen.sum(), 1e-12)))
-    return Met(pairs, turns, alone, tuple(much), costs)
+    return Met(pairs, turns, alone, tuple(much), costs, behind)
+
+
+def _twins(sides: tuple[Looks, Looks], of: int, pairs: list, turns: list, costs: list, behind: dict) -> None:
+    """What only one of the two drawings shows and is like a limb beside it that both show, the other leg of one who stands sideways: it lies behind that in the other drawing. So it goes there."""
+    from scipy.optimize import linear_sum_assignment
+
+    look = sides[of]
+    has = {p[of]: k for k, p in enumerate(pairs) if k not in behind}
+    alone, mine = [k for k in range(len(look.parts)) if k not in {p[of] for p in pairs}], sorted(has)
+    if not alone or not mine:
+        return
+    own = look.masks.reshape(len(look.parts), -1).sum(1)
+    left = set(alone)
+    while left:
+        group = todo = [left.pop()]
+        while todo:
+            on = [m for k in todo for m in left if look.touch[k, m] > 0]
+            left -= set(on)
+            todo = list(dict.fromkeys(on))
+            group = group + todo
+        group = sorted(set(group))
+        much = np.array([look.parts[k].much for k in group])
+        if len(group) < 2 and much[0] < .01 * sum(p.much for p in look.parts):
+            continue
+        fit = lies(*(np.stack([even(look.parts[k].line, look.parts[k].closed) for k in x]) for x in (group, mine)), True)
+        cost, back = np.full((len(group), len(mine)), 9.0), fit.off.argmin(2)
+        for a, k in enumerate(group):
+            for b, m in enumerate(mine):
+                p, q = look.parts[k], look.parts[m]
+                if p.closed == q.closed and p.plain == q.plain and bool(p.wide) == bool(q.wide):
+                    cost[a, b] = 2 * float(np.abs(p.colour - q.colour).max()) + abs(math.log(p.much / q.much)) + .5 * min(float(fit.off[a, b, back[a, b]]), 1) + .1 * abs(k - m) / len(look.parts)
+        i, j = linear_sum_assignment(cost)
+        good = cost[i, j] < TWIN
+        if much[i[good]].sum() < .8 * much.sum():
+            continue
+        its = [(group[a], has[mine[b]], a, b) for a, b in zip(i[good], j[good])]
+        to = [pairs[k][1 - of] for _, k, *_ in its]
+        turn = [turns[k] if of == 0 else 1 / turns[k] for _, k, *_ in its]
+        z = [fit.turn[a, b, back[a, b]] * t for (*_, a, b), t in zip(its, turn)]
+        w = np.array([look.parts[k].much for k, *_ in its])
+        if abs(np.angle(np.sum(w * np.array([x / abs(x) for x in z])))) > FOLLOWS:
+            continue
+        for x, (order, j) in enumerate(sorted(zip([k for k, *_ in its], range(len(its))))):
+            behind[len(pairs)] = 1 - of, min(to) - 1 + (x + 1) / (len(its) + 1)
+            pairs.append((order, to[j]) if of == 0 else (to[j], order))
+            turns.append(complex(z[j] if of == 0 else 1 / z[j]))
+            costs.append(0.0)
 
 
 class _Alike:
@@ -329,6 +379,9 @@ class _Alike:
         pad = lambda x, v: np.concatenate([x, np.full((n, m, round_.turn.shape[2] - 2), v)], 2)  # noqa: E731
         self.turn = np.where(neither[..., None], pad(open_.turn, 0), round_.turn)
         self.off = np.where(neither[..., None], pad(open_.off, 9.0), round_.off)
+        # a line that is told by as many places in the same way goes the same way round
+        told = [[(len(p.line), p.piece.line is not None and p.piece.line.verbs.tobytes()) for p in x.parts] for x in self.sides]
+        self.off[..., 1] += .1 * (neither & np.array([[a == b for b in told[1]] for a in told[0]]))
         self.about = [np.where(c[:, None] == 0, np.stack([o.real, o.imag], 1), np.stack([r.real, r.imag], 1)) for c, o, r in
                       ((self.closed[0], open_.about, round_.about), (self.closed[1], open_.to, round_.to))]
         names = np.array([[bool(p.names & q.names) for q in second.parts] for p in first.parts])
@@ -376,10 +429,49 @@ class _Beside:
         self.how = np.take_along_axis(how, self.of, 1)
         self.how = self.how / np.maximum(self.how.sum(1), .35)[:, None] if k else self.how
         self.at = np.take_along_axis(looks.at, self.of[..., None], 1)
+        flat = looks.masks.reshape(n, -1).astype(np.float32)
+        #: How much of the part lies on each of them.
+        self.inside = np.take_along_axis(flat @ flat.T / np.maximum(own, 1)[:, None], self.of, 1)
 
 
-def _agreed(alike: _Alike, mirrored: bool) -> tuple:
-    """The pairs that cost least with all that touches: what all of it costs, the pairs, how each is turned, and what each costs."""
+def _held(first: Looks, second: Looks, pairs: list, turns: list, costs: list, more: list) -> tuple:
+    """The pairs without those that nothing beside them holds: of a part of which none that touches it goes where it goes; and with those that all beside them would have, `more` of them, the cheapest first,
+    for a limb that is bent much is not alike to itself in anything but what it hangs on."""
+    own = [x.masks.reshape(len(x.parts), -1).sum(1) for x in (first, second)]
+    on = [x.touch / np.maximum(np.minimum(n[:, None], n[None]), 1) for x, n in zip((first, second), own)]
+    much = [np.array([max(p.much, 1e-12) for p in x.parts]) ** .3 for x in (first, second)]
+    to = {i: (j, z, c) for (i, j), z, c in zip(pairs, turns, costs)}
+
+    def held(i: int, j: int) -> float:
+        """How much of what touches a part, in either drawing, touches its partner."""
+        out = []
+        back = {b: a for a, (b, *_) in to.items()}
+        for of, k, m, it in ((0, i, j, {a: b for a, (b, *_) in to.items()}), (1, j, i, back)):
+            w = np.minimum(on[of][k], 1) * much[of]
+            total = w.sum()
+            out.append(sum(w[a] for a in np.flatnonzero(w) if a in it and on[1 - of][m, it[a]] > 0) / total if total else 1.0)
+        return min(out)
+
+    while True:
+        loose = [i for i, (j, *_) in to.items() if held(i, j) < HELD and len(to) > 1]
+        for i in loose:
+            del to[i]
+        if not loose:
+            break
+    grown = True
+    while grown:
+        grown, taken = False, {j for j, *_ in to.values()}
+        for c, i, j, z in more:
+            if i not in to and j not in taken and held(i, j) > .5:
+                to[i] = j, z, min(c, ALIKE)
+                grown = True
+                break
+    its = sorted(to.items())
+    return [(i, j) for i, (j, *_) in its], [z for _, (_, z, _) in its], [c for _, (*_, c) in its]
+
+
+def _agreed(alike: _Alike) -> tuple:
+    """The pairs that cost least with all that touches, how each is turned, and what each costs; and others that are alike by themselves, though they lie on each other badly."""
     from scipy.optimize import linear_sum_assignment
 
     first, second = alike.sides
@@ -387,8 +479,7 @@ def _agreed(alike: _Alike, mirrored: bool) -> tuple:
     beside, how = alike.beside[0], alike.beside[0].how
     few, grows = min(FEW, m), alike.grows
     middles = [np.average(x, axis=0, weights=w) for x, w in zip(alike.middles, alike.much)]
-    flip = np.array([-1.0 if mirrored else 1.0, 1.0])
-    to = middles[1] + (alike.middles[0] - middles[0]) * flip * math.exp(grows)
+    to = middles[1] + (alike.middles[0] - middles[0]) * math.exp(grows)
     known = np.zeros(n, bool)
     much = np.sqrt([p.seen for p in first.parts]), np.sqrt([p.seen for p in second.parts])
     best = None
@@ -418,7 +509,8 @@ def _agreed(alike: _Alike, mirrored: bool) -> tuple:
             same = which[:, :, None] == which[o][:, None]
             touch = second.touch[which[:, :, None], which[o][:, None]] > 0
             twist = np.abs(np.angle(turn[:, :, None] * np.conj(turn[o][:, None]))) / math.pi
-            near.append(np.minimum(1, .7 * np.minimum(off, 1) + .2 * ~touch + .25 * twist) + 2.0 * same)
+            on = np.maximum(beside.inside[:, c], .15)[:, None, None]  # what is painted on another turns with it
+            near.append(np.minimum(1, .7 * np.minimum(off, 1) + .2 * ~touch + 1.2 * on * twist) + 2.0 * same)
         # passed on from what touches, over and over: what the others would have a part be
         say = labels.copy()
         for _ in range(ROUNDS):
@@ -440,14 +532,17 @@ def _agreed(alike: _Alike, mirrored: bool) -> tuple:
         costs = [float(least[a, b]) for a, b in pairs]
         whole = float(sum((c - ALIKE) * weight[a, b] for (a, b), c in zip(pairs, costs)))
         if best is None or whole < best[0]:
-            best = whole, pairs, turns, costs
+            by = alike.painted + MUCH[0] * np.minimum(1, np.abs(alike.ratio - grows) / MUCH[1]) + LONG[0] * np.minimum(1, np.abs(alike.longer - grows) / LONG[1])
+            k = alike.off.argmin(2)
+            more = sorted((float(by[a, b]), int(a), int(b), complex(alike.turn[a, b, k[a, b]])) for a, b in zip(*np.nonzero(by < KIN)))
+            best = whole, pairs, turns, costs, more
         if not pairs:
             break
         # where all would lie by those of its neighbours that have found their own
         grows = _middle(np.array([alike.ratio[a, b] for a, b in pairs]), np.array([max(1e-12, first.parts[a].much) for a, _ in pairs]))
         its = dict(zip([a for a, _ in pairs], zip(turns, [b for _, b in pairs])))
         for a in range(n):
-            here = [(w, *its[o]) + (o,) for o, w in zip(beside.of[a], how[a]) if o in its and w > .05]
+            here = [(w, *its[o], o) for o, w in zip(beside.of[a], how[a]) if o in its and w > .05]
             if here:
                 sure = []
                 for w, z, b, o in here:
@@ -456,7 +551,7 @@ def _agreed(alike: _Alike, mirrored: bool) -> tuple:
                     sure.append((w, alike.about[1][b] + (z.real, z.imag)))
                 w = np.array([x[0] for x in sure])
                 to[a], known[a] = (np.array([x[1] for x in sure]) * w[:, None]).sum(0) / w.sum(), True
-    return best
+    return best[1:]
 
 
 __all__ = ["Looks", "Met", "Part", "looked", "met"]

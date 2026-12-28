@@ -61,8 +61,9 @@ def nearest(angle, to):
 
 
 # -- the same places of two lines ---------------------------------------------------------------------------------
-def _fits(a: np.ndarray, b: np.ndarray, closed: bool, about: float | None) -> tuple[complex, float, float]:
-    """The turn and growth by which the one lies best on the other, of those as good the nearest to the angle `about`; how badly it lies; and how far along the other its beginning lies."""
+def _fits(a: np.ndarray, b: np.ndarray, closed: bool, about: Sequence[tuple], marks: Sequence[tuple] = ()) -> tuple[complex, float, float]:
+    """The turn and growth by which the one lies best on the other, of those as good the nearest to some angles, `about`, each with how much it says; how badly it lies; and how far along the other its
+    beginning lies."""
     n = 256 if closed else 64
     p, q = even(a, closed, n)[None], even(b, closed, n)[None]
     p, q = p - p.mean(), q - q.mean()
@@ -72,18 +73,44 @@ def _fits(a: np.ndarray, b: np.ndarray, closed: bool, about: float | None) -> tu
     else:
         c = np.array([np.vdot(p[0], q[0]), np.vdot(p[0], q[0, ::-1])])
     off = np.sqrt(np.maximum(1 - (np.abs(c) / math.sqrt(max(much * more, 1e-30))) ** 2, 0))
-    cost = off if about is None else off + .12 * np.abs(np.angle(c * np.exp(-1j * about))) / math.pi
+    cost = off + sum(w * np.abs(np.angle(c * np.exp(-1j * x))) / math.pi for x, w in about)
+    if closed:  # and where it is joined to others, by how far round that is
+        for x, y in marks:
+            u, v = (int(np.abs(even(line, True, n) - _z(at)).argmin()) for line, at in ((a, x), (b, y)))
+            far = np.abs((np.arange(n) - (v - u) + n / 2) % n - n / 2) / (n / 2)
+            cost = cost + .5 / len(marks) * far
     k = int(cost.argmin())
     return complex(c[k] / max(much, 1e-30)), float(off[k]), k / len(c) if closed else float(k)
 
 
-def _same_places(a: np.ndarray, b: np.ndarray, closed: bool, about: float | None, slack: float, alike: bool, marks: Sequence[tuple]) -> tuple[np.ndarray, np.ndarray, complex]:
+def _way_of(a: np.ndarray, b: np.ndarray, about: Sequence[tuple], alike: bool, marks: Sequence[tuple]) -> tuple[complex, float, float]:
+    """The same as `_fits` for lines that have ends, which of these go together being told by where the lines are joined too."""
+    def along(line, at) -> float:
+        z = _z(np.array([[np.interp(t, _along(line, False), line[:, c]) for c in (0, 1)] for t in np.linspace(0, 1, 33)]))
+        return float(np.abs(z - _z(at)).argmin()) / 32
+
+    n = 64
+    p, q = even(a, False, n), even(b, False, n)
+    p, q = p - p.mean(), q - q.mean()
+    much, more = float((np.abs(p) ** 2).sum()), float((np.abs(q) ** 2).sum())
+    best = None
+    for back in (0.0, 1.0):
+        c = np.vdot(p, q[::-1] if back else q)
+        off = math.sqrt(max(1 - (abs(c) / math.sqrt(max(much * more, 1e-30))) ** 2, 0))
+        cost = off + sum(w * abs(np.angle(c * np.exp(-1j * x))) / math.pi for x, w in about) + .1 * bool(alike and back)
+        cost += sum(.6 * abs(along(a, x) - abs(back - along(b, y))) for x, y in marks) / max(1, len(marks))
+        if best is None or cost < best[0]:
+            best = cost, (complex(c / max(much, 1e-30)), off, back)
+    return best[1]
+
+
+def _same_places(a: np.ndarray, b: np.ndarray, closed: bool, about: Sequence[tuple], slack: float, alike: bool, marks: Sequence[tuple]) -> tuple[np.ndarray, np.ndarray, complex]:
     """Places of the two lines that go together, a row each, and how the one is turned and grown to lie on the other. `alike`: whether they are told by as many places in the same way."""
     if closed and area(b) * area(a) < 0:
         b = b[::-1]
-    turn, off, begins = _fits(a, b, closed, about)
+    turn, off, begins = _fits(a, b, closed, about, marks) if closed else _way_of(a, b, about, alike, marks)
     if alike and len(a) == len(b):  # the same line, bent by whoever drew it?
-        for q in (b, *([b[::-1]] if not closed else [])):
+        for q in (b,) if closed else (b[::-1] if begins else b,):
             d, e = (np.abs(np.diff(_z(np.vstack([x, x[:1]]) if closed else x))) for x in (a, q))
             long = np.log((e + 1e-9 * e.sum()) / (d + 1e-9 * d.sum()) * d.sum() / max(e.sum(), 1e-30))
             if np.average(np.abs(long), weights=d) < .12:
@@ -92,18 +119,19 @@ def _same_places(a: np.ndarray, b: np.ndarray, closed: bool, about: float | None
                 return a, q, own if off > .05 else turn
     if not closed:
         q = b[::-1] if begins else b
+        if alike and len(a) == len(b) and not begins:  # drawn by as many places in the same way
+            return a, q, turn
         u = [_along(x, False) for x in (a, q)]
         at = np.unique(np.round(np.concatenate(u), 6))
         return (*(_at(x, s, at, False) for x, s in zip((a, q), u)), turn)
     size = math.sqrt(max(abs(area(a)), 1e-30))
     if area(a) < 0:
         a, b = a[::-1], b[::-1]
-        begins = _fits(a, b, True, float(np.angle(turn)))[2]
+        begins = _fits(a, b, True, [(float(np.angle(turn)), .5)])[2]
     # both told in the first one's place and size
-    back = (_z(b) - even(b, True, 256).mean()) / turn + even(a, True, 256).mean()
-    p, q = a / size, _xy(back) / size
-    marks = [(np.asarray(x) / size, np.asarray(y) / size) for x, y in marks]
-    one, two = _Round(p, SMALL), _Round(q, SMALL)
+    lay = lambda y: _xy((_z(y) - even(b, True, 256).mean()) / turn + even(a, True, 256).mean())  # noqa: E731
+    marks = [(np.asarray(x) / size, lay(y) / size) for x, y in marks]
+    one, two = _Round(a / size, SMALL), _Round(lay(b) / size, SMALL)
     if off < STIFF:
         steps = _walked(one, two, begins)
     else:
@@ -217,8 +245,9 @@ def _turns(p: np.ndarray, q: np.ndarray, faces: np.ndarray, closed: bool, first:
     g, _, much = _gradients(p, faces, thin)
     if faces.shape[1] == 2:
         f = (_z(q[faces[:, 1]]) - _z(q[faces[:, 0]])) * g[:, 1]
+        over = np.zeros(len(f))
     else:
-        f = (g * _z(q[faces])).sum(1)
+        f, over = (g * _z(q[faces])).sum(1), np.abs((np.conj(g) * _z(q[faces])).sum(1))
     n = len(faces)
     f = f * np.exp(-1j * np.angle(first))
     # neighbours have a side, or of a line a place, in common
@@ -231,21 +260,39 @@ def _turns(p: np.ndarray, q: np.ndarray, faces: np.ndarray, closed: bool, first:
     k = np.argsort(key, kind="stable")
     two = key[k][1:] == key[k][:-1]
     i, j = own[k][:-1][two], own[k][1:][two]
-    beside = sparse.coo_matrix((np.ones(2 * len(i)), (np.r_[i, j], np.r_[j, i])), (n, n)).tocsr()
-    # what is small and out of shape turns as what is round it
-    v = f * much
-    for _ in range(3):
-        v = .5 * v + .5 * (beside @ v + v) / (np.asarray(beside.sum(1)).ravel() + 1)
-    angle = np.angle(np.where(np.abs(v) < 1e-30, 1, v))
-    done, out = np.zeros(n, bool), angle.copy()
-    for start in np.argsort(-much):
+    # a face that keeps its form says how far it turns; one that doesn't, in the crook of an elbow, turns as those round it
+    size, most = np.abs(f), abs(first)
+    good = (size > .55 * most) & (size < 1.8 * most) & (over < .45 * size)
+    good &= much > .02 * much.max()
+    if not good.any():
+        good = much >= much.max()
+    angle = np.angle(np.where(size < 1e-30, 1, f))
+    cost = lambda x: np.where(good[x], 1.0, 4.0)  # noqa: E731
+    way = sparse.coo_matrix((np.r_[cost(j), cost(i)], (np.r_[i, j], np.r_[j, i])), (n, n)).tocsr()
+    way = way.maximum(way.T)
+    out, done = angle.copy(), np.zeros(n, bool)
+    for start in np.argsort(-(much * good)):
         if done[start]:
             continue
-        order, before = csgraph.breadth_first_order(beside, start, directed=False)
-        for x in order[1:]:
-            out[x] = nearest(out[x], out[before[x]])
-        done[order] = True
-    middle = float(np.average(out, weights=much)) if much.sum() else 0.0
+        far, before = csgraph.dijkstra(way, True, start, return_predecessors=True)
+        by = np.full(n, start)  # the last before each that says something
+        for x in np.argsort(far):
+            if not np.isfinite(far[x]) or x == start:
+                continue
+            k = before[x]
+            by[x] = k if good[k] else by[k]
+            out[x] = nearest(angle[x], out[by[x]])
+        done |= np.isfinite(far)
+    if not good.all():
+        m = len(i)
+        w = 1.0 / np.sqrt(np.minimum(much[i], much[j]) / much.max() + 1e-6)
+        w = 1.0 / w
+        L = sparse.coo_matrix((np.r_[w, w, -w, -w], (np.r_[i, j, i, j], np.r_[i, j, j, i])), (n, n)).tocsr() if m else sparse.csr_matrix((n, n))
+        hold = np.where(good, 1e4, 1e-6)
+        from scipy.sparse.linalg import spsolve
+
+        out = np.asarray(spsolve((L + sparse.diags(hold)).tocsc(), hold * out)).reshape(-1)
+    middle = float(np.average(out, weights=much * good + 1e-12)) if much.sum() else 0.0
     return out - 2 * math.pi * round(middle / (2 * math.pi)) + np.angle(first)
 
 
@@ -309,28 +356,34 @@ class Moved:
         self.pairs = got.pairs
         self.limbs: list[Limb | None] = [None] * n
         self.on: list = [None] * n
-        self.joints = []
-        order = self._tree(got)
-        count = 0
+        self.joints: list = []
+        turns = [float(np.angle(z)) for z in got.turns]
+        marks = list(marks)
+        for k, (i, j) in enumerate(got.pairs):
+            self.limbs[k] = _limb(first.parts[i], second.parts[j], [(turns[k], .1)], slack, self._joined(k), marks)
+            self._place(k)
+        order = self._tree()
         for k, by in order:
+            if by is None:
+                continue
             i, j = got.pairs[k]
-            about = float(np.angle(got.turns[k]))
-            if by is not None:
-                about = nearest(about, self._turn_at(by, self._where(k, by)))
-            limb = _limb(first.parts[i], second.parts[j], about, grows, slack, by is None, self._near(k, by), marks)
-            if by is not None:  # the way round that is nearest to what it is joined to
-                here = self._where(k, by)
-                self.limbs[k] = limb
+            here = self._where(k, by)
+            there = self._turn_at(by, here)
+            on = self._lies_on(k, by)
+            if abs(nearest(self._turn_at(k, here), there) - there) > .7:  # what hangs on another turns with it, if that is as good, and the more so what is painted on it
+                self.limbs[k] = _limb(first.parts[i], second.parts[j], [(turns[k], .1), (there, .1 + .4 * on)], slack, self._joined(k), marks)
                 self._place(k)
-                there, own = self._turn_at(by, here), self._turn_at(k, here)
-                more = 2 * math.pi * round((there - own) / (2 * math.pi))
-                for s in limb.strands:
-                    s.turn = s.turn + more
-                limb.turn += more
+            more = 2 * math.pi * round((there - self._turn_at(k, here)) / (2 * math.pi))  # the way round that is nearest to what it is joined to
+            for s in self.limbs[k].strands:
+                s.turn = s.turn + more
+            self.limbs[k].turn += more
+            self._place(k)
+        count = 0
+        for limb in self.limbs:
             for s in limb.strands:
                 s.at = count
                 count += len(s.ends[0])
-            self.limbs[k] = limb
+        for k in range(n):
             self._place(k)
         self.count = count
         self.most = max((float(np.abs(s.turn).max()) for x in self.limbs for s in x.strands), default=0.0)
@@ -355,6 +408,13 @@ class Moved:
         look = self.looks[of]
         return float(look.touch[i, j]) / max(1.0, min(look.masks[i].sum(), look.masks[j].sum()))
 
+    def _lies_on(self, a: int, b: int) -> float:
+        """How much of a limb lies on another, in the drawing in which that is less."""
+        out = []
+        for look, i, j in zip(self.looks, self.pairs[a], self.pairs[b]):
+            out.append(float((look.masks[i] & look.masks[j]).sum()) / max(1, look.masks[i].sum()))
+        return min(out)
+
     def _where(self, a: int, b: int) -> np.ndarray:
         """Where in the first drawing two limbs touch."""
         i, j = self.pairs[a][0], self.pairs[b][0]
@@ -364,34 +424,63 @@ class Moved:
     def _turn_at(self, k: int, at) -> float:
         return float(self.on[k][0](np.asarray(at)[None])[2][0])
 
-    def _near(self, k: int, by) -> list[tuple]:
-        """Where a limb touches the one it hangs on, in both drawings: the same place of it."""
-        if by is None or not (self._touch(k, by, 0) > 0 and self._touch(k, by, 1) > 0):
-            return []
-        i, j = zip(self.pairs[k], self.pairs[by])
-        return [tuple(look.at[a, b] for look, (a, b) in zip(self.looks, (i, j)))]
+    def _joined(self, k: int) -> list[tuple]:
+        """Where a limb ends at others in both drawings: the same places of it. What it lies over by much of it says nothing of that."""
+        out = []
+        for m in range(len(self.pairs)):
+            if m == k or not (self._touch(k, m, 0) > 0 and self._touch(k, m, 1) > 0):
+                continue
+            its = []
+            for look, i, j in zip(self.looks, self.pairs[k], self.pairs[m]):
+                own = look.masks[i]
+                if look.touch[i, j] > .7 * own.sum() or 4 * look.masks[j].sum() < .06 * own.sum():
+                    break
+                its.append(look.at[i, j])
+            else:
+                out.append(tuple(its))
+        return out
 
-    def _tree(self, got: Met) -> list[tuple[int, int | None]]:
+    def _slid(self, a: int, b: int) -> tuple:
+        """The place at which two limbs that touch move least against one another, and by how much: `_join`'s."""
+        look, (i, j) = self.looks[0], zip(self.pairs[a], self.pairs[b])
+        places = [look.at[i]] if look.touch[i] > 0 else [look.parts[i[0]].middle]
+        if look.touch[i] > 0:
+            y, x = np.nonzero(look.masks[i[0]] & look.masks[i[1]])
+            if len(x):
+                few = np.linspace(0, len(x) - 1, min(len(x), 48)).astype(int)
+                places += list(look.low + (np.stack([x, y], 1)[few] + .5) * look.cell)
+            else:  # they only touch
+                ends = np.concatenate([s.ends[0] for s in self.limbs[a].strands])
+                *_, off = self.on[b][0](ends)
+                places += [x for x, d in zip(ends, off) if d < off.min() + 2 * look.cell][:48]
+        x = np.array(places)
+        one, two = self.on[a][0](x), self.on[b][0](x)
+        first, second = ([(self.on[k][of].ends[of][f] * w[..., None]).sum(1) for (f, w, _, _), k in ((one, a), (two, b))] for of in (0, 1))
+        d, e = _z(first[0] - first[1]), _z(second[0] - second[1])
+        slid = np.abs(e - self.grows * np.exp(1j * two[2]) * d)
+        k = int((slid / self.grows + .15 * np.linalg.norm(x - x[0], axis=1) + np.abs(d)).argmin())
+        return k, one, two, d, e, float(slid[k] / self.grows)
+
+    def _size(self, a: int, b: int) -> float:
+        return math.sqrt(min(self.looks[0].parts[self.pairs[a][0]].much, self.looks[0].parts[self.pairs[b][0]].much))
+
+    def _tree(self) -> list[tuple[int, int | None]]:
         """The limbs in such an order that each hangs on one before it, and on which."""
-        n = len(got.pairs)
+        n = len(self.pairs)
         a = [x.parts for x in self.looks]
-        middle = [np.array([a[of][p[of]].middle for p in got.pairs]).reshape(-1, 2) for of in (0, 1)]
-        z = np.array(got.turns)
-        much = np.array([a[0][i].much + a[1][j].much / self.grows ** 2 for i, j in got.pairs])
+        middle = np.array([a[0][i].middle for i, _ in self.pairs]).reshape(-1, 2)
+        much = np.array([a[0][i].much + a[1][j].much / self.grows ** 2 for i, j in self.pairs])
         by = np.zeros((n, n))
         for k in range(n):
-            for m in range(n):
-                if k == m:
-                    continue
-                t = min(self._touch(k, m, 0), 1.0) + min(self._touch(k, m, 1), 1.0)
-                both = self._touch(k, m, 0) > 0 and self._touch(k, m, 1) > 0
-                at = self._where(k, m)
-                w = [_z(middle[1][x]) + z[x] * (_z(at) - _z(middle[0][x])) for x in (k, m)]
-                size = math.sqrt(min(much[k], much[m])) * self.grows
-                apart = abs(w[0] - w[1]) / max(size + .05 * self.looks[1].size, 1e-12)
-                far = np.linalg.norm(middle[0][k] - middle[0][m]) / self.looks[0].size
-                by[k, m] = (.2 + t) / (1 + 4 * apart ** 2) * (1 + .5 * math.sqrt(much[m] / much.max())) if both else 1e-3 / (1 + far)
-        seen = np.array([a[0][i].seen + a[1][j].seen / self.grows ** 2 for i, j in got.pairs])
+            for m in range(k):
+                t = [self._touch(k, m, of) for of in (0, 1)]
+                if min(t) > 0:
+                    apart = self._slid(k, m)[-1] / (self._size(k, m) + .05 * self.looks[0].size)
+                    w = (.2 + sum(min(x, 1.0) for x in t)) / (1 + 25 * apart ** 2)
+                else:
+                    w = 1e-3 / (1 + np.linalg.norm(middle[k] - middle[m]) / self.looks[0].size)
+                by[k, m], by[m, k] = (w * (1 + .5 * math.sqrt(much[x] / much.max())) if min(t) > 0 else w for x in (m, k))
+        seen = np.array([a[0][i].seen + a[1][j].seen / self.grows ** 2 for i, j in self.pairs])
         root = int((much * (seen > 0) + 1e-9 * much).argmax())
         out, left, best, on = [(root, None)], set(range(n)) - {root}, by[:, root].copy(), np.full(n, root)
         while left:
@@ -404,27 +493,9 @@ class Moved:
 
     def _join(self, a: int, b: int, needed: bool) -> None:
         """Joins two limbs at the place of both that moves least against either."""
-        look, (i, j) = self.looks[0], zip(self.pairs[a], self.pairs[b])
-        n = look.masks.shape[1]
-        places = [look.at[i]] if look.touch[i] > 0 else [look.parts[i[0]].middle]
-        if look.touch[i] > 0:
-            y, x = np.nonzero(look.masks[i[0]] & look.masks[i[1]])
-            if len(x):
-                few = np.linspace(0, len(x) - 1, min(len(x), 48)).astype(int)
-                places += list(look.low + (np.stack([x, y], 1)[few] + .5) * look.cell)
-            else:  # they only touch
-                ends = np.concatenate([s.ends[0] for s in self.limbs[a].strands])
-                *_, off = self.on[b][0](ends)
-                places += [x for x, d in zip(ends, off) if d < off.min() + 2 * look.cell]
-        x = np.array(places)
-        one, two = self.on[a][0](x), self.on[b][0](x)
-        first, second = ([(self.on[k][of].ends[of][f] * w[..., None]).sum(1) for (f, w, _, _), k in ((one, a), (two, b))] for of in (0, 1))
-        d, e = _z(first[0] - first[1]), _z(second[0] - second[1])
-        slid = np.abs(e - self.grows * np.exp(1j * two[2]) * d)
-        size = math.sqrt(min(self.looks[0].parts[self.pairs[a][0]].much, self.looks[0].parts[self.pairs[b][0]].much))
-        k = int((slid / self.grows + .15 * np.linalg.norm(x - x[0], axis=1) + np.abs(d)).argmin())
-        off = slid[k] / self.grows
-        if not needed and off > .06 * size + .004 * look.size:
+        k, one, two, d, e, off = self._slid(a, b)
+        size = self._size(a, b)
+        if not needed and off > .06 * size + .004 * self.looks[0].size:
             return
         # what lies in the other goes with its turn; else it goes with the mean of both
         self.joints.append((a, b, self.on[a][0].at[one[0][k]], one[1][k], self.on[b][0].at[two[0][k]], two[1][k], d[k], e[k], float(two[2][k]), size * size, 1.0 if needed else .2))
@@ -557,13 +628,13 @@ class Moved:
         return held + _xy(d[:, None] * np.exp(1j * turn * (np.array(self.shares) - of))), held
 
 
-def _limb(a: Part, b: Part, about: float, grows: float, slack: float, free: bool, near: Sequence[tuple], marks: Sequence[tuple]) -> Limb:
-    """The two parts as one limb, turned about as far as `about` says (`free`: that is only a guess)."""
+def _limb(a: Part, b: Part, about: Sequence[tuple], slack: float, near: Sequence[tuple], marks: Sequence[tuple]) -> Limb:
+    """The two parts as one limb, turned about as far as `about` says."""
     alike = len(a.piece.line.verbs) == len(b.piece.line.verbs) and np.array_equal(a.piece.line.verbs, b.piece.line.verbs) if a.piece.line is not None and b.piece.line is not None else False
     one, two = _outlines(a), _outlines(b)
     if one[0][1] != two[0][1]:
         one, two = _outlines(a, True), _outlines(b, True)
-    here = [m for m in (*near, *marks) if _in(one[0][0], m[0], .02) and _in(two[0][0], m[1], .02)] if one[0][1] else []
+    here = [m for m in (*near, *marks) if _in(one[0], m[0], .02) and _in(two[0], m[1], .02)] 
     strands, whole = [], None
     others = list(range(1, len(two)))
     for k, (p, closed) in enumerate(one):
@@ -581,7 +652,7 @@ def _limb(a: Part, b: Part, about: float, grows: float, slack: float, free: bool
                 others.remove(j) if j in others else None
                 q = two[j][0]
                 q = q[::-1] if closed and area(q) * area(p) * (1 if area(one[0][0]) * area(two[0][0]) > 0 else 1) < 0 else q
-                p, q, _ = _same_places(p, q, closed, float(np.angle(whole)), slack, alike, [])
+                p, q, _ = _same_places(p, q, closed, [(float(np.angle(whole)), .3)], slack, alike, [])
             else:  # only the one has it: it goes into its place
                 q = _xy(to + 1e-3 * whole * (_z(p) - _z(p.mean(0))))
         strands.append(_strand(p, q, closed, whole if k == 0 else whole, a.wide))
@@ -595,6 +666,9 @@ def _limb(a: Part, b: Part, about: float, grows: float, slack: float, free: bool
 def _in(line, at, slack: float) -> bool:
     from .contour import _off
 
+    line, closed = line
+    if not closed:
+        return True
     return bool(_off(line, np.asarray(at, float)[None])[0] < slack * float(np.ptp(line, 0).max()))
 
 

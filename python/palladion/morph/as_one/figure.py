@@ -29,7 +29,7 @@ from .parts import Looks, Part, _SHARES, even, looked, met, tops_of
 #: So much of what is seen of both drawings must be parts that both have, of the one that has less of it; and one part alone is no figure.
 ENOUGH, LEAST = .5, 2
 #: From where to where of the way what only the first has draws back; what only the second has grows as long before the end. The paint goes over; and how long one comes before another, half of it.
-BACK, OVER, PASSES = (.04, .5), (.2, .8), .09
+BACK, OVER, PASSES = (.04, .5), (.2, .8), .07
 
 
 class Figure:
@@ -60,7 +60,7 @@ class Figure:
     def _riders(self, of: int) -> list:
         """Each such part with the limb it goes with, and where all its lines go: `(of, part, limb, its map)`."""
         look, alone = self.looks[of], self.got.alone[of]
-        limb = {p[of]: k for k, p in enumerate(self.got.pairs)}
+        limb = {p[of]: k for k, p in enumerate(self.got.pairs) if self.got.behind.get(k, (2, 0))[0] != of}
         out, left = [], list(alone)
         mine = np.array(sorted(limb))
         size = look.masks.reshape(len(look.parts), -1).sum(1)
@@ -98,8 +98,10 @@ class Figure:
     # -- from the back to the front -------------------------------------------------------------------------------------
     def _ordered(self) -> list[tuple]:
         """All that is drawn, from the back to the front: `(what, fade)`, `what` the number of a pair, or of a rider after them; `fade`: None, or `(1 or -1, when)`, for what comes or goes there."""
-        pairs, n = self.got.pairs, len(self.got.pairs)
-        much = np.array([self.looks[0].parts[i].much for i, _ in pairs]) + 1e-12
+        n = len(self.got.pairs)
+        pairs = [tuple(self.got.behind[k][1] if k in self.got.behind and self.got.behind[k][0] == of else p[of] for of in (0, 1)) for k, p in enumerate(self.got.pairs)]
+        numbers = self.got.pairs
+        much = np.array([self.looks[0].parts[i].much * (.01 if k in self.got.behind else 1) for k, (i, _) in enumerate(numbers)]) + 1e-12
         by = sorted(range(n), key=lambda k: pairs[k][0])
         # the most that keeps its order
         best, before = {}, {}
@@ -121,7 +123,7 @@ class Figure:
                 continue
             a, b = slots[k]
             between = stays[min(a, b):max(a, b)]
-            over = [any(self.looks[of].touch[pairs[k][of], pairs[s][of]] > 0 for s in between) for of in (0, 1)]
+            over = [any(self.looks[of].touch[numbers[k][of], numbers[s][of]] > 0 for s in between) for of in (0, 1)]
             one, two = (a, 0, pairs[k][0]), (b, 0, pairs[k][1])
             if a == b or not over[1]:
                 key[k] = [(one, None)]
@@ -137,13 +139,12 @@ class Figure:
                     key[k] = [(x, (f[0], key[m][0][1][1])) for x, f in key[k]]
                     break
         out = [((*x, 0, 0), k, f) for k in key for x, f in key[k]]
-        limb = [{p[of]: k for k, p in enumerate(pairs)} for of in (0, 1)]
-        for r, (of, k, *_) in enumerate(self.riders):
-            look = self.looks[of]
-            under = [m for m in limb[of] if m < k and look.touch[k, m] > 0]
-            above = [m for m in limb[of] if m > k and look.touch[k, m] > 0]
-            on, side = (max(under), 1) if under else (min(above), -1) if above else (max((m for m in limb[of] if m < k), default=min(limb[of])), 1)
-            out += [((*x, side, k), n + r, f) for x, f in key[limb[of][on]]]
+        for r, (of, k, host, *_) in enumerate(self.riders):
+            mine = [m for m in range(n) if (slots[m] == slots[host] and m not in stays)] if host not in stays else stays
+            ranks = {pairs[m][of]: m for m in mine}
+            under = max((x for x in ranks if x < k), default=None)
+            on, side = (ranks[under], 1) if under is not None else (ranks[min(ranks)], -1)
+            out += [((*x, side, k), n + r, f) for x, f in key[on]]
         return [(what, fade) for _, what, fade in sorted(out, key=lambda x: x[0])]
 
     def _apart(self, k: int, between: Sequence[int]) -> float:
