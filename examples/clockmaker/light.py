@@ -167,7 +167,7 @@ def main():
         out[n] = dict(file=file, brightness=peak, **s)
         print(n, a.shape, f"peak {peak:.2f} mean light {light.mean((0, 1)).round(3)}", flush=True)
     if o.halo:
-        out["halo"] = {}
+        out["halo"] = {"strength": o.flame or 1}
     (Path(o.out) / "lit.json").write_text(json.dumps(out))
 
 

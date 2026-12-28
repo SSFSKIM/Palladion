@@ -154,7 +154,11 @@ def room(lit, seen=None):
         scene.add(placed(name))
     foot, flame, chimney = S.oil_lamp()
     here = dict(at=(LAMP[0], LAMP[2]), foot=P.ORIGIN, above=BENCH["top"])
-    halo = P.Circle(1.1, fill_color=P.RadialGradient(("#ff9a40", .34), ("#ff8030", .1), ("#ff7020", 0)), blend="plus", **FLAT)
+    # It runs out without an edge: its last tenth has a thousandth of its light.
+    out_, glow = [k / 10 for k in range(11)], said.get("halo") or {}
+    stops = [((255, 154 - 42 * r, 64 - 32 * r), .36 * math.exp(-(1.75 * r) ** 1.5) * (1 - r * r) ** 1.5) for r in out_]
+    halo = P.Circle(1.35, fill_color=P.RadialGradient(*(("#%02x%02x%02x" % tuple(round(c) for c in rgb), round(a, 4)) for rgb, a in stops)), blend="plus", **FLAT)
+    halo.set_brightness(min(glow.get("strength", 1), 2.4) ** .8)
     hx, hy = LAMP[0], LAMP[1]
     if "swing" in said:  # hung from a beam (swing.py)
         t = X.time() - 1.5
