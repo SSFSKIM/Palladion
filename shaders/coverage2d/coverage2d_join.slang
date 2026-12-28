@@ -2,10 +2,11 @@
 // edges) lie gradients, glows, grades and washes, however many, and all of them together are as even as each alone. So one group of
 // 25 points goes through the tile's list once and lays them. What is left for a pixel is a short program: its rough layers, and
 // between them what the even ones come to, as a colour or as what it does to the colour below. A further even layer then costs a
-// tile 25 points, and a pixel nothing. Part of coverage2d_levels.slang.
+// tile 25 points, and a pixel nothing. What isn't even there after all is laid the same way at each of the tile's 256 pixels, once
+// for all kernels that read it. Part of coverage2d_levels.slang.
 //
-//   joinTile        a tile of the lists that `coverage_few` draws, by 32 lanes: writes its program and puts it on the list of
-//                   those (J_LISTS), or, where that has no room or isn't even after all, on that of `coverage_few`'s own
+//   coverage_join   a tile of the lists that `coverage_few` draws, by 32 lanes: writes its program and puts it on the list of
+//                   those (J_LISTS), or, where that has no room, on that of `coverage_few`'s own
 //   coverage_joined draws the first list, 256 lanes a tile, but for its complex pixels, which coverage_joined_complex draws, a lane
 //                   each: groups of 32 that a third list has
 static const uint kOps = 24u, kSets = 10u, kMostJoined = 64u;
@@ -20,16 +21,18 @@ static const float kJoinedOff = 0.002f;
 static const uint kMostGroups = 65535u;  // that every device takes in one dispatch
 
 uint* joinedAt(uint word) { return (uint*)g.products + word; }
+uint2* roughOf(uint n) { return (uint2*)joinedAt(J_LISTS + (J_LISTED + JOINED_WORDS) * g.begin) + kPixels * n; }  // a set of all a tile's pixels
 uint* programOf(uint slot) { return joinedAt(J_LISTS + J_LISTED * g.begin + JOINED_WORDS * slot); }
 
 groupshared uint sWhat[kMostJoined], sRef[kMostJoined];
 groupshared uint4 sImage[kMostJoined];  // low0, low1, until | first << 8 | rows << 16
 groupshared uint2 sSets[kSets * kPoints];
 groupshared uint4 sProgram[2u * kOps];
-groupshared uint sNot, sMade, sSlot;  // whether the tile stays as it is; ops | sets << 16
+groupshared uint sNot, sMade, sSlot, sRough;  // whether the tile stays as it is; ops | sets << 16; which sets are of pixels | the first << 10
 
 struct Joined {
-    uint k, tile;
+    uint k, tile, round;  // 0: point `k`; from 1 on pixel 32 (round - 1) + k, of the sets in `rough` alone
+    uint rough, wild;      // sets of which 25 points don't say enough: in all, and whether the present run is so
     uint ops, sets, room, images;  // written so far; the images' room, and by op which they are
     uint opaque, masks;    // by level, the present one's the lowest bit: whether all it has is opaque; whether it is a mask
     uint run, lone, form;  // even layers since the last op; the entry, where it is one alone; P_SOFT, P_LINE or P_BENT
@@ -42,24 +45,30 @@ struct Joined {
         const Row row = rowOf(sRef[j]);
         if ((what & 15u) == P_PLAIN) return float4(row.color) * asfloat(0x33800000u);
         const uint2 corner = pixelOf(tile, 0u);
-        float4 c = float4(leanAt(row, corner + 4u * uint2(k % 5u, k / 5u))) * asfloat(0x33800000u);
+        float4 c = float4(leanAt(row, corner + (round == 0u ? 4u * uint2(k % 5u, k / 5u) : uint2(k & 15u, 2u * round - 2u + (k >> 4))))) * asfloat(0x33800000u);
         if ((what & 256u) != 0u) c.w = 1.0f;
         return c;
     }
     bool isEven(uint j) { return (sWhat[j] & 512u) == 0u && (sWhat[j] & 15u) <= P_SOFT; }
-    [mutating] uint put(float4 c) {
-        if (sets < kSets) sSets[sets * kPoints + k] = packed16(c);
+    [mutating] uint put(float4 c, uint isWild) {
+        if (round != 0u) {
+            const uint below = sRough & ((1u << (sets & 15u)) - 1u);
+            if (((sRough >> sets) & 1u) != 0u) roughOf((sRough >> kSets) + countbits(below))[32u * round - 32u + k] = packed16(c);
+        } else if (sets < kSets) {
+            sSets[sets * kPoints + k] = packed16(c);
+            rough |= isWild << sets;
+        }
         return sets++;
     }
     [mutating] void op(uint what, uint by, float keep, uint4 own) {
-        if (k == 0u && ops < kOps) sProgram[2u * ops] = uint4(what, by, asuint(keep), 0u), sProgram[2u * ops + 1u] = own;
+        if (k == 0u && round == 0u && ops < kOps) sProgram[2u * ops] = uint4(what, by, asuint(keep), 0u), sProgram[2u * ops + 1u] = own;
         ++ops;
     }
     // An entry as it is, of the colour `c` where it has points.
-    [mutating] void drawn(uint j, uint what, uint by, float4 c) {
+    [mutating] void drawn(uint j, uint what, uint by, float4 c, uint isWild) {
         const uint kind = what & 15u, ref = sRef[j];
         if (kind == P_SOFT) {
-            const uint set = put(c);
+            const uint set = put(c, isWild);
             op(what | set << 16, by, 0.0f, uint4(0u));
         } else if (kind == P_IMAGE) {
             if (ops < 32u) images |= 1u << ops;
@@ -73,22 +82,23 @@ struct Joined {
     }
     [mutating] void end() {
         if (run == 0u) return;
-        if (run == 1u && lone < kMostJoined) drawn(lone, sWhat[lone], 0u, single);
+        if (run == 1u && lone < kMostJoined) drawn(lone, sWhat[lone], 0u, single, wild);
         else {
-            const uint set = put(a);
-            if (form != P_SOFT) put(form == P_BENT ? 0.5f * b : b);
-            if (form == P_BENT) put(float4(0.25f * u + 0.5f, 0.0f));
+            const uint set = put(a, wild);
+            if (form != P_SOFT) put(form == P_BENT ? 0.5f * b : b, wild);
+            if (form == P_BENT) put(float4(0.25f * u + 0.5f, 0.0f), wild);
             op(form | set << 16, 0u, 0.0f, uint4(0u));
         }
         run = 0u;
     }
     // Whether an even layer can join others. (An overlay begins a run, whose bend then lies where the colour below is a half.)
     bool takes(uint mode) { return mode == BLEND_NORMAL || ((opaque & 1u) != 0u && (mode == BLEND_SCREEN || mode == BLEND_MULTIPLY || mode == BLEND_OVERLAY || mode == BLEND_ATOP)); }
-    [mutating] void lay(uint mode, float4 c, uint j) {
+    [mutating] void lay(uint mode, float4 c, uint j, uint isWild) {
         if (mode == BLEND_OVERLAY) end();
-        if (run == 0u) a = float4(0.0f), b = float4(1.0f), u = float3(0.0f), form = P_SOFT;
+        if (run == 0u) a = float4(0.0f), b = float4(1.0f), u = float3(0.0f), form = P_SOFT, wild = 0u;
         lone = run == 0u ? j : kMostJoined;
         single = c;
+        wild |= isWild;
         ++run;
         const float under = 1.0f - c.w;
         if (mode == BLEND_OVERLAY) {
@@ -123,9 +133,9 @@ struct Joined {
     End endOfEntry(uint j) { return endBy(((uint4*)(g.paints + g.ends))[sRef[j]]); }
     // `at` stands here once: it is most of the kernel's code.
     [mutating] void go(uint count) {
-        ops = sets = room = images = run = masks = 0u;
+        ops = sets = room = images = run = masks = wild = 0u;
         opaque = uint(based());
-        uint last = 0u, thing = 0u;  // of the group that is taken whole
+        uint last = 0u, thing = 0u, inside_ = 0u;  // of the group that is taken whole
         bool masked = false;
         float4 on = float4(0.0f), child = on;
         [loop] for (uint i = 0u; i < count; ++i) {
@@ -133,17 +143,19 @@ struct Joined {
             const uint what = sWhat[j], kind = what & 15u, mode = (what >> 4) & 15u;
             float4 c = float4(0.0f);
             if (kind <= P_SOFT) c = at(j);
+            const uint isWild = (what >> 10) & 1u;
             if (last != 0u) {
+                inside_ |= isWild;
                 if (kind == P_MASK) child = on, on = float4(0.0f), masked = true;
                 else if (j == thing) single = c;
                 else if (j != last) on = blendUnits(mode, on, c);
                 else {
                     const End e = endOfEntry(last);
                     const float seen = (!masked ? 1.0f : e.luminance ? (on.x * (13933.0f / 65536.0f) + on.y * (46871.0f / 65536.0f)) + on.z * (4732.0f / 65536.0f) : on.w) * e.opacity;
-                    if (thing == 0u) lay(e.blend, (masked ? child : on) * seen, kMostJoined);
+                    if (thing == 0u) lay(e.blend, (masked ? child : on) * seen, kMostJoined, inside_);
                     else {
-                        const uint by = put(float4(seen));
-                        drawn(thing, (sWhat[thing] & ~0xF0u) | e.blend << 4, by + 1u, single);
+                        const uint by = put(float4(seen), inside_);
+                        drawn(thing, (sWhat[thing] & ~0xF0u) | e.blend << 4, by + 1u, single, inside_);
                         if (e.blend == BLEND_SCALE) opaque &= ~1u;
                     }
                     last = 0u;
@@ -154,14 +166,14 @@ struct Joined {
                 last = whole(j, count, thing);
                 if (last != 0u) {
                     if (thing != 0u) end();
-                    on = child = float4(0.0f), masked = false;
+                    on = child = float4(0.0f), masked = false, inside_ = 0u;
                     continue;
                 }
             }
-            if (kind <= P_SOFT && isEven(j) && takes(mode)) lay(mode, c, j);
+            if (kind <= P_SOFT && isEven(j) && takes(mode)) lay(mode, c, j, isWild);
             else {
                 end();
-                drawn(j, what, 0u, c);
+                drawn(j, what, 0u, c, isWild);
                 if (kind == P_OPEN || kind == P_MASK) opaque <<= 1u, masks = masks << 1u | uint(kind == P_MASK);
                 else if (kind == P_CLOSE) {
                     const uint levels = 1u + (masks & 1u);
@@ -178,7 +190,7 @@ struct Joined {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void coverage_join_start() {
-    [ForceUnroll] for (uint i = 0u; i < J_LISTS; ++i) joinedAt(i)[0] = i % 3u != 0u && i != J_LISTS - 1u ? 1u : 0u;
+    [ForceUnroll] for (uint i = 0u; i < J_LISTS; ++i) joinedAt(i)[0] = i < 11u && i % 3u != 0u ? 1u : 0u;
 }
 
 [shader("compute")]
@@ -207,32 +219,48 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             if (what == P_IMAGE) {
                 const ImageRows rows = ImageRows(ImageLine(g.places + row.at(), 1u), corner.y);
                 sImage[i] = uint4(uint(rows.low0), uint(rows.low1), rows.until | rows.first << 8 | rows.rows << 16, 0u);
-            } else if (what == P_SOFT && !mayBeSoft(row, corner)) sNot = 1u;
+            } else if (what == P_SOFT && !mayBeSoft(row, corner)) what |= 1024u;
             what |= PAINT_BLEND(paint) << 4 | ((paint & PAINT_OPAQUE) != 0u ? 256u : 0u) | (entry >> 31) << 9;
         }
         sWhat[i] = what;
         sRef[i] = ref;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint images = 0u;
-    if (sNot == 0u && lane < kPoints) {
-        Joined all;
-        all.k = lane, all.tile = tile;
-        all.go(count);
-        images = all.images;
-        if (lane == 0u) {
-            sMade = min(all.ops, kOps) | min(all.sets, kSets) << 16;
-            if (all.ops > kOps || all.sets > kSets || EVEN_ROOM * all.sets + all.room > kPool) sNot = 1u;
+    uint images = 0u, rounds = sNot == 0u ? 1u : 0u;
+    if (lane == 0u) sMade = 0u;
+    // `go` stands here once too.
+    [loop] for (uint round = 0u; round < rounds; ++round) {
+        if (round != 0u || lane < kPoints) {
+            Joined all;
+            all.k = lane, all.tile = tile, all.round = round, all.rough = 0u;
+            all.go(count);
+            if (round == 0u) images = all.images;
+            if (round == 0u && lane == 0u) {
+                sMade = min(all.ops, kOps) | min(all.sets, kSets) << 16;
+                sRough = all.rough;
+                if (all.ops > kOps || all.sets > kSets || EVEN_ROOM * all.sets + all.room > kPool) sNot = 1u;
+            }
         }
-    } else if (lane == 0u) sMade = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    const uint ops = sMade & 0xFFFFu, sets = sMade >> 16;
-    [loop] for (uint i = lane; i < 20u * sets; i += 32u) {  // the third differences along the points' lines, which a quadratic has none of
-        const uint l = i / 20u, m = i - 20u * l, line = (m >> 1) % 5u, begin = m & 1u, along = m < 10u ? 1u : 5u;
-        const uint at = kPoints * l + line * (6u - along) + begin * along;
-        const float4 d = (unpacked16(sSets[at]) - unpacked16(sSets[at + 3u * along])) - 3.0f * (unpacked16(sSets[at + along]) - unpacked16(sSets[at + 2u * along]));
-        if (any(abs(d) > kJoinedOff * 65535.0f)) sNot = 1u;
+        if (round != 0u) continue;
+        GroupMemoryBarrierWithGroupSync();
+        [loop] for (uint i = lane; i < 20u * (sMade >> 16); i += 32u) {  // the third differences along the points' lines, which a quadratic has none of
+            const uint l = i / 20u, m = i - 20u * l, line = (m >> 1) % 5u, begin = m & 1u, along = m < 10u ? 1u : 5u;
+            const uint at = kPoints * l + line * (6u - along) + begin * along;
+            const float4 d = (unpacked16(sSets[at]) - unpacked16(sSets[at + 3u * along])) - 3.0f * (unpacked16(sSets[at + along]) - unpacked16(sSets[at + 2u * along]));
+            if (any(abs(d) > kJoinedOff * 65535.0f)) InterlockedOr(sRough, 1u << l);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (lane == 0u && sRough != 0u && sNot == 0u) {
+            const uint n = countbits(sRough);
+            uint at;
+            InterlockedAdd(joinedAt(J_ROUGH)[0], n, at);
+            if (at + n > J_MOST_ROUGH(g.begin)) sNot = 1u;
+            else sRough |= at << kSets;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (sNot == 0u && sRough != 0u) rounds = 9u;
     }
+    const uint ops = sMade & 0xFFFFu, sets = sMade >> 16;
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u) {
         uint parts = 0u, at = 0u;  // of 32 of its complex pixels, a group each
@@ -251,7 +279,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         sSlot = slot;
         if (list == 0u) {
             uint4* head = (uint4*)programOf(slot);
-            head[0] = uint4(ops, sets, images, 0u);
+            head[0] = uint4(ops, sets, images, sRough);
             [loop] for (uint k = 0u; k < parts; ++k) joinedAt(J_LISTS + 4u * g.begin + at + k)[0] = slot | k << 24;
         } else {
             InterlockedAdd(joinedAt(9u)[0], 1u);
@@ -268,7 +296,9 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 
 // The pixels' side.
 groupshared uint4 sOps[2u * kOps];
+static uint rough_;  // sRough of the tile
 float4 evenRaw(uint set, uint q) {  // of 65535ths
+    if (((rough_ >> set) & 1u) != 0u) return unpacked16(roughOf((rough_ >> kSets) + countbits(rough_ & ((1u << set) - 1u)))[q]);
     const uint at = EVEN_ROOM * set + 5u * (q >> 4) + 2u * ((q >> 3) & 1u);
     const float3 along = softWeights(q & 7u);
     return (along.x * heldRaw(at) + along.y * heldRaw(at + 1u)) + along.z * heldRaw(at + 2u);
@@ -287,6 +317,7 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
     const uint2 corner = pixelOf(tile, 0u), p = pixelOf(tile, q);
     uint4* program = (uint4*)programOf(slot);
     const uint3 head = program[0].xyz;
+    rough_ = program[0].w;
     const uint ops = head.x, sets = head.y, images = head.z, beyond = EVEN_ROOM * sets;
     ++program;
     if (q < 2u * ops) sOps[q] = program[q];
@@ -386,6 +417,7 @@ void coverage_joined_flat(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { jo
 
 // The same of the points themselves, and of an image's texels.
 float4 evenThere(uint2* values, uint set, uint q) {
+    if (((rough_ >> set) & 1u) != 0u) return unpacked16(roughOf((rough_ >> kSets) + countbits(rough_ & ((1u << set) - 1u)))[q]);
     const uint2 at = uint2(q & 15u, q >> 4);
     const float3 across = softWeights(at.x & 7u), down = softWeights(at.y & 7u);
     uint2* from = values + (kPoints * set + 10u * (at.y >> 3) + 2u * (at.x >> 3));
@@ -504,6 +536,7 @@ void joinedPieces<let FLAT : bool>(uint3 group, uint lane) {
     Walk w = Walk(pair[1], q);
     uint4* program = (uint4*)programOf(slot);
     const uint ops = program[0].x;
+    rough_ = program[0].w;
     ++program;
     uint2* values = (uint2*)(program + 2u * kOps);
     Pieces top, below[kMostBelow + 1u];  // the last that ended stands above the present one

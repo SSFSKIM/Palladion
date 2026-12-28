@@ -80,8 +80,11 @@
 // layers are joined, of the others, of the first ones' complex pixels by 32 and of the others' (whose tiles are the second list
 // again). At J_LISTS the first two lists, two words a tile, and the third, a tile's place in the first | which 32 << 24; J_LISTED
 // words a tile in all. Then by its place in the first one a tile's program: its ops, its sets of 25 values, by op which are
-// images, -; then room for 24 ops and 10 sets.
-#define J_LISTS 12
+// images, which sets are rough | the first of those << 10; then room for 24 ops and 10 sets. Last the rough sets, a value for each
+// pixel of the tile, of which J_ROUGH counts how many are taken.
+#define J_LISTS 16
+#define J_ROUGH 12
+#define J_MOST_ROUGH(tiles) ((tiles) < 8192u ? (tiles) : 8192u)
 #define J_LISTED 12
 #define JOINED_WORDS 696
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
