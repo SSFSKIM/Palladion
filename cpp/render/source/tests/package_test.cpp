@@ -1096,11 +1096,11 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
   for (const auto on : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
     Parts parts;
     parts.overlay = "coverage2d";
-    const auto upright = add_world(*make_registry(on, parts)), full = add_planes(*upright), quick = add_planes(*upright, false);
+    const auto upright = add_world(*make_registry(on, parts)), full = add_planes(*upright), quick = add_planes(*upright, true);
     EXPECT_NE(full->content_hash(), quick->content_hash());
     auto device = gpu::trace::TraceDevice::running(on);
     EXPECT_EQ(make_preset("preview", *full, *device)->group(graph::kWorld2dPlanes), "world2d");
-    EXPECT_EQ(make_preset("preview", *quick, *device)->group(graph::kWorld2dPlanes), "world2d.means");
+    EXPECT_EQ(make_preset("preview", *quick, *device)->group(graph::kWorld2dPlanes), "world2d.quick");
   }
   const auto sharp = scene(0), soft = scene(.5), glowing = scene(0, true);
   ASSERT_TRUE(sharp && soft && glowing);

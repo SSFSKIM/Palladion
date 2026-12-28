@@ -17,7 +17,7 @@ struct World {
     uint reads;       // products: the kept parts, then
     uint copies;      // the lens copies, then those drawn for the frame
     uint begin;       // the first tile
-    uint count;       // and how many
+    uint count;       // and how many; to world2d.ask and world2d.looks, how many looks a pixel has where more than itself spreads its things
     uint columns;     // groups in a row of the dispatch
     uint planes;      // products: at last the planes' pictures
     uint planesAt;    // their records, in the table
@@ -77,7 +77,7 @@ void lookAt(inout Look look, uint partsAt, uint2 parts, uint first, uint side, f
             // A kept picture's kinds are numbers, a copy's word is as this shader's own.
             const bool kept = side == uint(LAYER_PART), shows = kept ? (word & 7u) != LAYER_EMPTY : (word & SEEN_SHOWS) != 0u;
             look.shows = look.shows || shows;
-            look.fine = look.fine || (kept ? (word & 7u) == LAYER_FULL : (word & SEEN_FINE) != 0u);
+            look.fine = look.fine || (kept ? layerFine(word) : (word & SEEN_FINE) != 0u);
             look.hides = look.hides && shows && (word & 8u) != 0u;
         }
 }

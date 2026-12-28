@@ -919,6 +919,7 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
   const bool all = pixels;
   pixels = pixels && !g.pointwise;
   const P2 user = through(g.to_gradient, p);
+  const auto* plane = !f.pieces.empty() && f.pieces.front().shape == Paint::Form::Piece::Shape::Plane ? &f.pieces.front() : nullptr;
   // The normal at a place of the drawing, `t` being the triangle that says how it is bent, `lies` its place at rest: from
   // the heights beside it.
   double size = 1;
@@ -943,6 +944,10 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
     return height(f, s, through(g.from_rest, rest));
   };
   const auto normal = [&](const Place& a, double n[3]) {
+    if (plane) {
+      std::copy_n(plane->from.begin(), 3, n);
+      return;
+    }
     const double e = 1e-6 * size;
     const double x = (high(a, {e, 0}) - high(a, {-e, 0})) / (2 * e), y = (high(a, {0, e}) - high(a, {0, -e})) / (2 * e), l = std::sqrt(x * x + y * y + 1);
     n[0] = -x / l, n[1] = -y / l, n[2] = 1 / l;
@@ -951,8 +956,17 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
   double n[3], blue = 0.5;
   const double stroke_share = f.stroke_share * (1 - f.torn) + f.torn;
   normal(own, n);
-  const P2 here = through(g.from_rest, user);
-  const double z = high(own, {0, 0});
+  P2 here = through(g.from_rest, user);
+  double z;
+  if (plane) {
+    const auto& e = plane->to;
+    const double x = here.x - e[0], y = here.y - e[1];
+    const double d = n[2] - e[2] * (n[0] * x + n[1] * y);
+    z = -(n[0] * here.x + n[1] * here.y + plane->from[3]) / std::fmax(d, 1e-6);
+    here = here - (z * e[2]) * P2{x, y};
+  } else {
+    z = high(own, {0, 0});
+  }
   std::array<double, 3> lies{here.x, here.y, z};  // where the shadows are read, which the form's lift raises
   if (g.image) {
     Rgba c;
@@ -975,7 +989,7 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
     const Place there{now, centre.rest + way, centre.t};
     normal(there, middle);
     const P2 m = through(g.from_rest, now);
-    const std::array<double, 3> at{m.x, m.y, high(there, {0, 0})};
+    const std::array<double, 3> at = plane ? lies : std::array<double, 3>{m.x, m.y, high(there, {0, 0})};
     for (std::size_t q = 0; q < 3; ++q) {
       lies[q] = (1 - stroke_share) * lies[q] + stroke_share * at[q];
       n[q] = (1 - stroke_share) * n[q] + stroke_share * middle[q];
@@ -1006,7 +1020,7 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
       q = n[0] * l.lamp[0] + n[1] * l.lamp[1] + n[2] * l.lamp[2];
     } else {
       const double x = l.lamp[0] - here.x, y = l.lamp[1] - here.y, up = l.lamp[2] - z, far = std::hypot(x, y, up);
-      q = (n[0] * x + n[1] * y + n[2] * up) / far;
+      if (far > 0) q = (n[0] * x + n[1] * y + n[2] * up) / far;
       if (l.reach > 0) strength *= l.reach * l.reach / (l.reach * l.reach + far * far);
     }
     double share = clip(strength - l.cut);
@@ -1042,6 +1056,12 @@ Straight drawn_by(const Paint& g, P2 p, const std::function<double()>* random, b
   if (g.kind == Paint::Kind::Image) return straight(g, imaged(g, to_own(g, once && !g.pixelated ? centre_of(p) : p), p, random, pixels));
   if (g.kind == Paint::Kind::Field) return fielded(g, p, once);
   if (g.kind == Paint::Kind::Form) return formed(g, p, random, pixels, draws);
+  if (g.kind == Paint::Kind::View) {  // drawn before: what is judged is where it shows and what lies on it
+    if (!g.seen || !pixels) throw Refused("a view in what isn't the frame's own pixels");
+    const std::size_t at = 3 * (std::size_t(p.y) * std::size_t(g.seen->width) + std::size_t(p.x));
+    return {{g.seen->rgb[at], g.seen->rgb[at + 1], g.seen->rgb[at + 2]}, clip(g.fade)};
+  }
+  if (g.kind == Paint::Kind::Code) return straight(g, g.code->at(through(g.to_gradient, p), {g.to_gradient[0], g.to_gradient[1]}, {g.to_gradient[2], g.to_gradient[3]}, g.box));
   return colour(g, p);
 }
 
@@ -1201,6 +1221,19 @@ struct Painter {
         if (!shows) continue;
         const Tilted there(f, d.tilt, this->p);
         const P2 p = there.own;
+        if (d.paint.kind == Paint::Kind::Code) {  // whose colour may be above its alpha
+          const auto& m = d.paint.to_gradient;
+          Rgba c = d.paint.code->at(through(m, p), {m[0], m[1]}, {m[2], m[3]}, d.paint.box);
+          double k = clip(d.alpha);
+          std::array<double, 3> of{1, 1, 1};
+          if (d.edge) {
+            const Straight e = ends(*d.edge, through(d.to_edge, p), {{1, 1, 1}, 1});
+            k *= e.a, of = {e.c[0], e.c[1], e.c[2]};
+          }
+          const double b = k * d.paint.bright;
+          on = laid(on, {c.r * of[0] * b, c.g * of[1] * b, c.b * of[2] * b, c.a * k}, Blend::Normal, white);
+          continue;
+        }
         Straight s = drawn_by(d.paint, p, random, pixels, draws);
         if (d.edge) s = ends(*d.edge, through(d.to_edge, p), s);
         const double a = s.a * clip(d.alpha);

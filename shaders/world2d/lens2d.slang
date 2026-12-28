@@ -78,7 +78,7 @@ struct Source {
             return halves4(overlayRecord((uint4*)g.products[0] + 256u * g.tile, (uint4*)g.products[1] + g.tile, xy, g.width).xy);
         }
         const uint4 ends = ((uint4*)at)[0];
-        return finished(layerWide(ends.xy) + (layerBytes(at[4u + (in.y + LAYER_BORDER) * LAYER_PITCH + in.x + LAYER_BORDER]) * layerWide(ends.zw)) * (1.0f / 255.0f));
+        return finished(layerWide(ends.xy) + (layerBytes(layerCell(word, at + 4, in.x + LAYER_BORDER, in.y + LAYER_BORDER)) * layerWide(ends.zw)) * (1.0f / 255.0f));
     }
 };
 
@@ -101,7 +101,7 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
             const float2 from = max(a, float2(corner)), to = min(b, float2(corner + 16));
             const float part = max(to.x - from.x, least) * max(to.y - from.y, least);
             const Source source = Source(int2(tx, ty));
-            if (source.kind() != LAYER_FULL) {
+            if (!layerFine(source.word)) {
                 v += part * lightOf(source.smooth(0.5f * (from + to) - float2(corner)), g.adding != 0u, g.most), whole += part;
                 continue;
             }

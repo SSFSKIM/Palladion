@@ -13,6 +13,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
@@ -23,6 +24,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
@@ -49,14 +51,14 @@
 namespace palladion::render::source {
 namespace {
 
-// A preset must also choose the makers added later, not just those registered with the base overlay.
+// A preset must also choose the makers added later, not just those registered with the base overlay, on each class that they run on.
 void prefer_coverage(graph::Registry& r, const char* kind) {
   std::string why;
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    if (!r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+    if (std::ranges::any_of(r.members(kind, coverage2d::kGroup), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
-void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards) {
+void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards, bool soft) {
   overlay2d::Options today;
   today.line = name == overlay2d::kGroup;
   overlay2d::register_overlay2d(r, today);
@@ -68,8 +70,9 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   coverage2d::register_coverage2d(r, n5);
   if (layers || cards) coverage2d::register_layer2d(r, n5);
   if (layers) coverage2d::register_parts2d(r, n5);
+  if (soft) coverage2d::register_soft2d(r, n5);
   if (cards) coverage2d::register_cards2d(r, n5);
-  const std::pair<const char*, bool> kinds[] = {{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kCardsKind, cards}};
+  const std::pair<const char*, bool> kinds[] = {{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kSoftKind, soft}, {coverage2d::kCardsKind, cards}};
   for (const auto& [kind, there] : kinds)
     if (there) prefer_coverage(r, kind);
 }
@@ -125,7 +128,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
-  register_overlay(r, parts.overlay, parts.layers, cards);
+  register_overlay(r, parts.overlay, parts.layers, cards, parts.soft);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
@@ -135,6 +138,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   if (parts.two_views) view3d::register_shutter_codes(r, shutter);
   if (parts.rows) rows::add_rows(r, parts.rows);
+  pictures::register_map(r);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
@@ -153,6 +157,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
   materials::add_materials(r, shaders, reads_cards(base));
+  traced::add_materials(r, shaders);
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
 }
@@ -197,10 +202,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   return r.freeze();
 }
 
-std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base, bool looks) {
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base, bool quick) {
   graph::Registry r(base);
   if (!base.kind(coverage2d::kCardsKind)) coverage2d::register_cards2d(r), prefer_coverage(r, coverage2d::kCardsKind);
-  world2d::register_planes2d(r, {.looks = looks});
+  world2d::register_planes2d(r, {.quick = quick});
   return r.freeze();
 }
 

@@ -38,7 +38,8 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
     Laid s = Laid(lane);
     if (!inside) s.left = float3(0.0f);
     Planes planes = Planes(planeWords(tile), found, pixel);
-    const uint stop = planes.list(lane);
+    planes.list(lane);
+    const uint stop = planes.hidden;
     // The planes that are left behind the last layer are a turn of their own of this loop: a compiler writes all of what lays them
     // into each place that asks for it.
     for (uint n = g.layers + 1u; n-- > 0u;) {

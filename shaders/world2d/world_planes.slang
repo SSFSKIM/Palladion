@@ -366,17 +366,21 @@ float3 shareOf(uint n) { return float3(float(n & 2047u), float((n >> 11u) & 2047
 
 // Where nothing but the pixel itself spreads them, a grid of 4 x 4 places is all that there is to ask.
 static const uint kFewLooks = 16u;
+// How far apart the looks lie on the lens, and so in the pictures; 1: as sixty-four do.
+float looksApart() { return g.count > kFewLooks ? 1.0f : 2.0f; }
 
 // ---- What a tile lists --------------------------------------------------------------------------------------------
 
 // Of the frame's planes those that show in the tile, but for what lies behind one that hides all of it: by how far forward they may
 // stand, foremost first, so that a pixel goes over them once and not over all planes at each layer. A plane, and the last figure
-// that it waits for << 16. Of more than there is room for, each is looked for among all.
+// that it waits for << 16. Of more than there is room for, each is looked for among all; and where the frame has so few that this takes less
+// than to make a list.
 #ifdef WORLD_LAYS_NOTHING
 static const uint kListed = 1u;
 #else
 static const uint kListed = 192u;
 #endif
+static const uint kWalked = 8u;
 groupshared uint sListed[kListed];
 groupshared uint sList, sHidden;  // how many show; and behind how many of the layers all is hidden by a plane
 
@@ -387,27 +391,36 @@ struct Planes {
     uint* words;     // foundPlane's
     uint* found;     // the layers'
     uint2 pixel;
-    uint next;       // of the tile's list: those before it are open, or were
-    uint last;       // the one before it
+    uint counted;    // of the tile's list: how many it has, 0 without one;
+    uint hidden;     // and behind how many of the layers a plane hides all that there is
+    uint next;       // those before it are open, or were
+    uint2 now;       // which that is, and what it waits for
     uint many;
     uint first, record;  // of a pixel that asks its looks: its first record and its last, and one; 0 of none
     bool anyWide;        // and whether one of them needs all looks
     float3 light, left;  // what lies before the last by their means
 
     __init(uint* words_, uint* found_, uint2 pixel_) {
-        words = words_, found = found_, pixel = pixel_, next = 0u, last = kNone, many = 0u, first = 0u, record = 0u, anyWide = false, light = float3(0.0f), left = float3(1.0f);
+        words = words_, found = found_, pixel = pixel_, counted = 0u, hidden = 0u, next = 0u, now = uint2(kNone), many = 0u, first = 0u, record = 0u, anyWide = false, light = float3(0.0f), left = float3(1.0f);
     }
     bool shows(uint k) { return ((found[k / 8u] >> (4u * (k % 8u))) & SEEN_SHOWS) != 0u; }
     // Whether plane p may stand further forward than plane o; or as far, and is told first.
     bool sooner(uint p, uint o) { return highOf(words[p]) > highOf(words[o]) || (highOf(words[p]) == highOf(words[o]) && p < o); }
-    bool listed(uint p) { return (words[p] & SEEN_SHOWS) != 0u && highOf(words[p]) >= sHidden; }
-    // Makes the tile's list, all of its lanes together. Behind how many of the layers a plane hides all that there is.
-    uint list(uint lane) {
+    bool listed(uint p) { return (words[p] & SEEN_SHOWS) != 0u && highOf(words[p]) >= hidden; }
+    // Makes the tile's list, all of its lanes together, and finds the first of it.
+    [mutating] void list(uint lane) {
+        if (g.planes <= kWalked) {
+            for (uint p = 0u; p < g.planes; ++p)
+                if ((words[p] & SEEN_HIDES) != 0u && waits(p) == kNone) hidden = max(hidden, lowOf(words[p]));
+            now = following();
+            return;
+        }
         if (lane == 0u) sList = 0u, sHidden = 0u;
         GroupMemoryBarrierWithGroupSync();
         for (uint p = lane; p < g.planes; p += 256u)
             if ((words[p] & SEEN_HIDES) != 0u && waits(p) == kNone) InterlockedMax(sHidden, lowOf(words[p]));
         GroupMemoryBarrierWithGroupSync();
+        hidden = sHidden;
         for (uint p = lane; p < g.planes; p += 256u) {
             if (!listed(p)) continue;
             uint before = 0u;
@@ -417,15 +430,16 @@ struct Planes {
             InterlockedAdd(sList, 1u);
         }
         GroupMemoryBarrierWithGroupSync();
-        return sHidden;
+        counted = sList <= kListed ? sList : 0u;
+        now = following();
     }
-    // The next of the list, and what it waits for.
+    // The one at `next`, and what it waits for: kNone past the last. `now` is the one before it still.
     uint2 following() {
-        if (sList <= kListed) return uint2(sListed[next] & 0xFFFFu, sListed[next] >> 16u);
+        if (counted != 0u) return next < counted ? uint2(sListed[next] & 0xFFFFu, sListed[next] >> 16u) : uint2(kNone);
         uint is = kNone;
         for (uint p = 0u; p < g.planes; ++p)
-            if (listed(p) && (last == kNone || sooner(last, p)) && (is == kNone || sooner(p, is))) is = p;
-        return uint2(is, min(waits(is), kNoWait));
+            if (listed(p) && (now.x == kNone || sooner(now.x, p)) && (is == kNone || sooner(p, is))) is = p;
+        return uint2(is, is == kNone ? kNone : min(waits(is), kNoWait));
     }
     // The hindmost figure of the plane's that may be behind some of it in the tile.
     uint waits(uint p) {
@@ -462,11 +476,10 @@ struct Planes {
     }
     // Opens what may lie in front of layer k. All of the tile's lanes at once.
     [mutating] void ready<let SMEARS : bool>(int k, uint2 corner, uint lane, bool inside) {
-        while (next < sList) {
-            const uint2 of = following();
+        while (now.x != kNone && int(highOf(words[now.x])) > k) {
+            const uint2 of = now;
             const uint p = of.x;
-            if (int(highOf(words[p])) <= k) break;
-            ++next, last = p;
+            ++next, now = following();
             uint4* P = planeOf(p);
             float4 cells[2];
             meanOfPlane<SMEARS>(p, pixel, corner, lane, cells);
@@ -630,7 +643,7 @@ struct Planes {
             if ((flagsOfPlane(P) & PLANE_IS_SMEARED) != 0u) ways[i] = float4(planeGain(P, 0u, q), planeGain(P, 1u, q));
             const float4 disc = asfloat(P[PLANE_DISC / 4]);
             // Cells about as wide as the looks lie apart.
-            const float wide = max(0.35f * min(abs(linear(disc.xyz, q)), disc.w), (1.0f / 48.0f) * length(ways[i].zw - ways[i].xy));
+            const float wide = looksApart() * max(0.35f * min(abs(linear(disc.xyz, q)), disc.w), (1.0f / 48.0f) * length(ways[i].zw - ways[i].xy));
             levels[i] = min(uint(log2(max(wide, 1.0f))), P[PLANE_SHARP / 4].y);
         }
         for (uint i = 0u; i < many; ++i) {
@@ -721,5 +734,5 @@ void askTheirLooks(uint at) {
         most = max(most, planes.many);
         next = R[RECORD_BEHIND];
     }
-    askLooks(record, (one & kLayer) == 0u ? LOOKS_FEW : most > kFewItems ? LOOKS_MANY : LOOKS_ALL);
+    askLooks(record, (one & kLayer) == 0u || g.count <= kFewLooks ? LOOKS_FEW : most > kFewItems ? LOOKS_MANY : LOOKS_ALL);
 }

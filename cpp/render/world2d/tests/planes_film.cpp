@@ -3,7 +3,8 @@
 //   pld-world2d-film PACKAGE DIR WIDTHxHEIGHT POINTS FRAME...
 //   pld-world2d-film PACKAGE - WIDTHxHEIGHT LAPS FRAME...
 // Each frame is drawn at one instant, its layers in the world alone: DIR/FRAME.ppm, and with POINTS over 0 DIR/FRAME-exact.ppm.
-// Or what the passes take of the GPU's time, the least of so many laps, with half a frame's shutter: on a machine of its own.
+// Or what the passes take of the GPU's time, the least of so many laps, with half a frame's shutter and no picture kept from before;
+// `whole` from the frame's submission until it is done, unlike the others with all passes together. On a machine of its own.
 // PLD_WORLD_ROOM as the tests have it.
 #include <cstdio>
 #include <filesystem>
@@ -80,14 +81,17 @@ int run(int argc, char** argv) {
     stage.forget();
     if (times) {
       std::map<std::string, double> best;
+      double whole = 1e30;
       stage.draw(d, width, height);
       for (int lap = 0; lap < points; ++lap) {
-        stage.draw(d, width, height, false, true);
+        stage.forget(), stage.draw(d, width, height);
+        whole = std::min(whole, stage.whole);
+        stage.forget(), stage.draw(d, width, height, false, true);
         std::map<std::string, double> now;
         for (const auto& [pass, us] : stage.times) now[pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1)] += us;
         for (const auto& [pass, us] : now) best[pass] = best.contains(pass) ? std::min(best[pass], us) : us;
       }
-      std::printf("frame %s, %d lines, us:", argv[k], height);
+      std::printf("frame %s, %d lines, us: whole %.0f,", argv[k], height, whole);
       for (const auto& [pass, us] : best)
         if (us >= 20) std::printf(" %s %.0f", pass.c_str(), us);
       std::printf("\n"), std::fflush(stdout);

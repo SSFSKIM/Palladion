@@ -52,9 +52,12 @@ table RenderSettings {
   // By the frame loop on Vulkan with rays; a frame that has what isn't followed yet is refused by name. No video job takes it yet.
   light_samples: uint;
   // How much of its light 3D is drawn with otherwise: "full", as when empty, or "quick": what is polished mirrors none of the
-  // things about it, and shows the sky, the lamps and the light's mean at its place, and planes that cross are laid by what each
-  // covers at a pixel. The two are pictures of their own.
+  // things about it, and shows the sky, the lamps and the light's mean at its place, and a pixel takes
+  // fewer looks at planes that meet. The two are pictures of their own.
   light: string;
+  // light_samples until the picture is good enough: no place of it, but one in a thousand, may be off by more than so many of 255 codes.
+  // With light_samples too, whichever comes first. A frame ends after 65,536 samples a pixel in the mean, whatever it is off by then.
+  light_grain: float;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.
@@ -100,6 +103,18 @@ table StageTime {
   name: string;
   seconds: double;
 }
+// A simulation of the scene (package.fbs Bake), as far as it is worked out: `done` of `of` samples, one a `step` Flicks, the
+// first at `begin` in the scene's time.
+table BakeProgress {
+  node: uint;
+  called: string;      // the first thing that it moves, as a script calls it
+  done: uint;
+  of: uint;
+  begin: long;
+  step: long;
+  before: uint;        // steps that are still to be worked out before the first of them, as it settles
+  own_time: bool;      // it goes by a time of its own, as in a layer that plays slowly: which sample a picture needs `bake` knows
+}
 table BuildReply {
   outcome: Outcome;
   package: string;     // the path written
@@ -112,6 +127,30 @@ table BuildReply {
   stages: [StageTime];   // each stage that ran, in order
   write_seconds: double; // writing the .pldn
   job_seconds: double;   // the whole job in the daemon (what the client measures beyond it is the protocol's)
+  bakes: [BakeProgress];  // the scene's simulations: those that aren't whole hold still from their last sample on
+}
+
+// bake: works out the simulations of a built package, each from where the store's list of it ends, and writes what comes of
+// it into the blob store. The package stays as it is: the next build of the same script finds what there is. Pictures are
+// drawn beside it. It makes room after a while where others wait, and the same request again goes on from there.
+// Replay::Yes: what a run's names and samples are is fixed by the package and the host.
+table BakeRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  until: long = 9223372036854775807;  // no further than the scene's time, in Flicks, that is needed
+  seconds: double;     // leaves off after so long; 0: when it is done
+}
+table BakeReply {
+  outcome: Outcome;
+  bakes: [BakeProgress];  // as far as they are now
+  whole: bool;         // there is all that was asked for
+  worked_out: uint;    // steps, by this job
+  repeated: uint;      // steps that were worked out again on the way from the last kept state, and
+  differed: uint;      // those of them that gave something else than the store has: 0 on a sound machine of the same kind
+  device: string;
+  job_seconds: double;
+  waits_for: string;   // the simulation at which another daemon was still at work when this job left off; empty: none
 }
 
 // render: frames of a built package, raw, to `<out>/frames/<frame, 6 digits>.rgba` (RGBA8,
@@ -149,6 +188,10 @@ table RenderReply {
   cache_stored: ulong;   // entries written
   cache_errors: ulong;   // entries that could not be written (each only a later miss); the first's reason in the diagnostics
   job_seconds: double;   // the whole job in the daemon
+  // Of the frames drawn now with all of their light: by how many of 255 codes one of them is off at most, at all places but one in
+  // a thousand, and the most samples that one took, a pixel in the mean. 0: there were none.
+  light_grain: float;
+  light_samples: float;
 }
 
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
@@ -198,6 +241,8 @@ table SheetReply {
   cached: ulong;
   job_seconds: double;   // the whole job in the daemon
   renderer: string;      // who drew it: "loop", "present", or "both" for parts of several packages
+  light_grain: float;    // as in RenderReply
+  light_samples: float;
 }
 
 // A frame descriptor (C1 FD14), resolved by the daemon through eval::frame_of: the index form
@@ -239,10 +284,20 @@ table KeysReply {
 // lint: the swept checks over the evaluated scene (cpp/daemon/lint), every frame; no device.
 // Its diagnostics are the outcome's, warnings included; `ok` is false only when one is an
 // error. Replay::Yes: it writes nothing.
+// With `alone` nothing is checked but whose those frames are, which a finished video shows alone (the client finds them:
+// cpp/daemon/lint, alone.h).
+struct AloneArea { left: float; top: float; right: float; bottom: float; }  // in parts of the picture
+table AloneFrame {
+  frame: long;           // of the scene
+  beside: string;        // a cut next to it, or the passage it is in, for the message
+  area: AloneArea;
+  called: string;        // how the message names the frame
+}
 table LintRequest {
   jobs_schema: string;
   package: string;
   package_hash: string;
+  alone: [AloneFrame];
 }
 table LintReply {
   outcome: Outcome;
@@ -394,6 +449,8 @@ table FrameReply {
   backend_errors: uint;
   job_seconds: double;   // the whole job in the daemon
   renderer: string;      // who drew it, and named its keys: "loop" or "present"
+  light_grain: float;    // as in RenderReply
+  light_samples: float;
 }
 
 // solve: the timing solve alone of the wire container (resource 0), as `pld-ir solve` gives

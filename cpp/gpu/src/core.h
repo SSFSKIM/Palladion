@@ -892,7 +892,7 @@ struct AttachmentView {
     // Its sample 0 written to `resolve` as the pass ends (Attachment::resolve).
     bool resolves = false;
     SlotView resolve;
-    // Poison (DeviceOptions::poison): a Write that discards clears to the pattern instead.
+    // Poison (DeviceOptions::poison, and fillLives): a Write that discards clears to the pattern instead.
     bool poisonClear = false;
     uint32_t poisonPattern = 0;
 };
@@ -919,10 +919,13 @@ struct PassOpen {
     std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
-    // Slots filled with `pattern` before the pass's work and after it, each time between two full barriers
+    // Slots filled with a pattern before the pass's work and after it, each time between two full barriers
     // (DeviceOptions::fillLives).
-    std::vector<SlotView> fillBefore, fillAfter;
-    uint32_t pattern = 0;
+    struct Filled {
+        SlotView slot;
+        uint32_t pattern = 0;
+    };
+    std::vector<Filled> fillBefore, fillAfter;
     // The texture objects whose contents are dead from the lowered dependency marked Barrier::queue on: the images its
     // recording has in the queue's memory, whose transition out of UNDEFINED is that dependency's.
     std::span<const uint64_t> dead;
@@ -978,6 +981,7 @@ public:
     virtual void draw(Pipeline&, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) = 0;
     virtual void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
                               uint64_t offset) = 0;
+    virtual void cull(CullFaces) {}  // in a Render pass alone
     // `count` uint32 indices at `offset` bytes into `indices` (its buffer, offset and extent as the core resolved them:
     // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
     virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
@@ -1246,7 +1250,7 @@ public:
     virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
     virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
     struct CacheStats {
-        uint64_t hits = 0, misses = 0;
+        uint64_t hits = 0, misses = 0, offeredMisses = 0;  // the last: Device::PipelineCounts::missed
         uint64_t frontEnds = 0, frontEndNs = 0;
         uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
         uint64_t archiveLookups = 0, archiveLookupNs = 0;

@@ -76,6 +76,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -98,12 +99,14 @@ namespace palladion::render::loop {
 
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any.
+  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any. Null: of
+  // a context that only the frames beside it have.
   std::vector<std::shared_ptr<const regions::FrameContext>> contexts;
   // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
   // hash.
   std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
-  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h).
+  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h). A context is a
+  // frame's own first picture or a view that it shows, by that frame's count; one beside it may show more than it does.
   std::vector<std::map<std::int32_t, std::shared_ptr<const regions::FrameContext>>> neighbours;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
@@ -141,6 +144,10 @@ class JobSource {
     (void)stream, (void)pos;
     return 1;
   }
+  // The words that a position's frame has for who asked for it (graph::kToldPoint), once it is committed, on the stream's thread and
+  // in the positions' order; and before the core hears of the commit, so a source that has more to ask for (Engine::extend)
+  // does it before its stream runs dry. No words: its frame had none.
+  virtual void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte> words) { (void)stream, (void)pos, (void)words; }
 };
 
 // The pool's threads when nobody names a count: the CPUs this process may run on, less one each for the scheduler, the
@@ -237,6 +244,8 @@ struct EngineOptions {
   // layer (which refuses so only over a lent chunk larger than its charge, in a budget without room for the rest);
   // `noLoan`: its frame was admitted without a loan.
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
+  // Tests only: true gives the first try of that position no room in any pool whose size is learned, so it overflows.
+  std::function<bool(std::uint32_t pos)> startSmall;
   // Tests only: true refuses that unit's preparation before it asks its frame for anything.
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
@@ -298,11 +307,14 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
-  // How much of what a description makes for later (graph::Form::for_later) is there to go on from: how many products were made,
-  // each from the one before, up to the last one that is stored and trusted; 0: none is. Of several such chains, the least.
+  // How much of what a description makes for later (graph::Form::for_later) is there to go on from, `now`: how many products were
+  // made, each from the one before, up to the last one that is stored and trusted; 0: none is. A store lets the older ones of a chain
+  // go first, so a description that ends before those that are left finds none. `ever`: how far the chain was asked for so far, by any
+  // description, however short this one is: whoever wants to know what is there asks with one as long as that. Of several chains, the least.
   // `preset`, `registry`, `epoch`: its job's. For a source whose positions leave such products to the next one (frames() is 0):
   // of a job that was stopped and is asked for again, those before that one have nothing left to make. Any thread.
-  std::uint32_t standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
+  struct Standing { std::uint32_t now = 0, ever = 0; };
+  Standing standing(const Described& d, const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, const ir::Hash& epoch) const;
   // Whether an error of the kind that can end a job as Impossible or Instantiation came up in it: an answer the layer's
   // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
   // asked for is what ended it, and another renderer may well draw it.
@@ -396,7 +408,6 @@ class Engine {
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
-  std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -427,7 +438,13 @@ class Engine {
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   std::uint64_t chargeOf(const gpu::Reservation&) const;
-  static std::uint64_t chargeOf(const gpu::Frame&);
+  // What a frame's units are charged together: what each has of its own, and beside it their shares of the queue's memory,
+  // the largest of each kind, since they use one chunk in turn (sharingOne).
+  struct Asks {
+    std::uint64_t own = 0, shared = 0;
+    std::uint64_t whole() const { return own + shared; }
+  };
+  Asks asksOf(const graph::Instance& frame) const;
   // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
   // refusal ends the job (the plan, "The composite's views per pass").
   struct Chosen {
@@ -443,10 +460,14 @@ class Engine {
   // Whether what keeps the frame's unit from hosting is over once what it reads is trusted, and it doesn't fit as it is.
   bool fitsLater(const graph::Instance& frame, JobId job, const Resolver&) const;
   // Instantiates; again, with every product hosted that may be, where the frame doesn't fit as it is.
+  static graph::Instantiated sharingOne(graph::Instantiated made, const std::vector<std::shared_ptr<gpu::Frame>>& carried = {});
   graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
-  bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
+  bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const;
+  // Event::enough, for a job whose frames take the GPU so long (0: not known). Under eM_.
+  static std::uint32_t enoughFrames(std::uint64_t gpuNs, const JobRt& job);
+  void worked(const Effect& e, std::uint64_t ns);  // a pool thread's time for one position
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   // What is over and waits to be destroyed, outside every lock. Its memory is on its way back, so whoever finds no room
@@ -478,6 +499,10 @@ class Engine {
   // Under coreM_ and eM_: takes out of `keys` what is for later (Want::chain) and has one after it among them, stored and trusted.
   void leaveLast(std::vector<Key>& keys) const;
   void makeRoomAhead();  // on the reaper's thread: what is missing of a quarter of the store, free for the next request
+  // Under both locks, for the walk of `asks`: if the products that are larger than they have to be, of `among` or of all,
+  // would give `bytes` made again, and a frame like the stream's last has the memory to make them, they leave (Stored::leaves).
+  void leaveLarger(AttemptId asks, std::uint64_t bytes, const std::set<std::pair<Key, std::uint64_t>>* among = nullptr);
+  void learnLarger(const Event& e);
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
@@ -513,6 +538,7 @@ class Engine {
   // Under eM_: moves the holds of an attempt's units into kept_, one record a frame (all, or one frame's).
   void keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame = {});
   KeptSet takeHolds(AttemptId att);
+  std::vector<std::byte> takeTold(AttRt& a);  // under eM_
   // Drops what was taken, outside every lock, then tells the core the charge that came back.
   void dropHolds(AttemptId att, KeptSet kept);
   // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
@@ -533,10 +559,13 @@ class Engine {
   // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the
   // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
+  // The choice alone, where publishing it fits: whether it is kept, and whether for lying under one that is stored.
+  std::pair<bool, bool> choose(const AttRt& a, Key key, const graph::ProductRequest& r);
   // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
   bool mayHost(const AttRt& a, Key key, bool permitted = false) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
-  void trimKept();                            // under eM_
+  void mayAsk(JobRt& j, std::size_t products);  // under eM_: sets the job's `asks`
+  void trimKept();                              // under eM_
 
   gpu::Device& dev_;
   EngineOptions options_;
@@ -594,6 +623,14 @@ class Engine {
     std::uint64_t charge = 0;          // on the derived budget
     std::uint64_t used = 0;            // when it was last answered, by useClock_
     std::vector<std::weak_ptr<gpu::Product>> names;  // whose structures its own name (graph::ProductRequest::names)
+    // It is right and larger than it has to be (graph::Verdict::smaller), and by how much, once somebody has asked for it
+    // since. It goes before others of its kind. Where the store has no room and such products made again would give it,
+    // nobody more reads it (`leaves`): it goes with its last reader, and the next to ask makes it at the size it needs.
+    bool larger = false, leaves = false;
+    std::uint64_t less = 0;
+    void sizeNow(std::uint64_t bytes) {  // as somebody asks for it: what it would be charged if it were made for them
+      if (larger) less = charge - std::min(charge, bytes);
+    }
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
@@ -606,10 +643,12 @@ class Engine {
     std::uint32_t before = 0;
   };
   std::multimap<Key, Want> wants_;  // the products each described position not yet committed can ask for
-  // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
-  // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
-  // shot: a second render of it would then publish every view.
+  // Products kept of late and who kept them, oldest first: as many as this, or twice what the live jobs' whole windows can
+  // ask for, whichever is more, so a product held across frames is found again when its next position asks. By what the
+  // windows can hold and not what is described at the time, or a film whose descriptions come late would draw more. Not as
+  // long as a shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
+  std::size_t windowAsks_ = 0;  // over the live jobs: positions described at once times JobRt::asks
   struct KeptBefore {
     Key key = 0;
     Where at;
@@ -682,6 +721,7 @@ class Engine {
   };
   std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
   std::atomic<std::size_t> discardedHolds_{0};
+  std::map<ir::Hash, std::uint32_t> ever_;  // under eM_, by the key of a chain's first product: Standing::ever
   std::multimap<AttemptId, std::shared_ptr<Kept>> kept_;  // under eM_: output holds out of their units' tracks
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick

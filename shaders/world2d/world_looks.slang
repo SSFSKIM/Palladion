@@ -219,7 +219,7 @@ struct AtLook {
         const float d = tNear[j] - tNear[i], steep = length(slope);
         float reach = (0.25f * 0.25f) * steep * steep;
         if (wide) {
-            const float disc = max(la ? 0.0f : abs(unpackHalf2(told(j, 3u).x).x), lb ? 0.0f : abs(unpackHalf2(told(i, 3u).x).x)), lens = 0.25f * disc * steep, gains = (1.0f / 16.0f) * (p.w - q.w);
+            const float disc = max(la ? 0.0f : abs(unpackHalf2(told(j, 3u).x).x), lb ? 0.0f : abs(unpackHalf2(told(i, 3u).x).x)), lens = 0.25f * looksApart() * disc * steep, gains = (1.0f / 16.0f) * (p.w - q.w);
             reach += lens * lens + gains * gains;
         }
         reach = sqrt(reach);
@@ -329,7 +329,7 @@ void layByLooks<let LIST : uint>(uint3 group, uint lane) {
         uint* R = askedRecords() + (next - 1u);
         const uint4 head = *(uint4*)R;
         const uint many = head.y & 255u;
-        const bool wide = ALL && (head.y & RECORD_WIDE) != 0u, looks = lane < (wide ? kLooks : kFewLooks);
+        const bool wide = (head.y & RECORD_WIDE) != 0u, looks = lane < (ALL && wide ? kLooks : kFewLooks);
         for (uint r = lane; r < kItemRows * many; r += lanes) sTold[r] = ((uint4*)(R + RECORD_ITEMS))[r];
         for (uint k = lane; k < kSummed * many; k += lanes) sAdds[k] = 0u;
         GroupMemoryBarrierWithGroupSync();
@@ -340,7 +340,7 @@ void layByLooks<let LIST : uint>(uint3 group, uint lane) {
         if (!wide) of.look.lens = float2(0.0f), of.look.moment = 0.5f;
         if (looks) of.read();
         GroupMemoryBarrierWithGroupSync();
-        if (looks) of.fit(float(wide ? kLooks : kFewLooks)), of.meet();
+        if (looks) of.fit(float(ALL && wide ? kLooks : kFewLooks)), of.meet();
         GroupMemoryBarrierWithGroupSync();
         next = R[RECORD_BEHIND];
         if (lane == 0u) {
