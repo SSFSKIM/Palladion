@@ -150,7 +150,7 @@ def test_a_services_solid_keeps_its_colours_and_is_made_of_a_picture_without_whi
     old = scene.creature("old", "grey now", based_on=bare)
     assert old.steps[0].request["conditioning"][0]["source"]["id"] == "bare/picture"  # not what was done to it for the solid alone
     nurse = scene.person("nurse", "a night nurse", height=1.68, made_by="hi3d")
-    assert nurse.request["recipe"]["parameters"]["colours"] == "own" and [i["role"] for i in nurse.request["inputs"]] == ["mesh", "near", "picture", "near_picture"]
+    assert nurse.request["recipe"]["parameters"]["colours"] == "led" and [i["role"] for i in nurse.request["inputs"]] == ["mesh", "near", "picture", "near_picture"]
     validate_requests(scene.requests)
 
 

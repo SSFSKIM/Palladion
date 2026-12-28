@@ -216,7 +216,10 @@ def test_a_neck_lies_so_far_in_under_a_beard_that_it_turns_free_of_it():
     hair = np.repeat((np.abs(way) > np.radians(80))[:, None], 80, 1)  # it goes round the front, there further out than at the sides, and ends above
     hair[:, 60:] = False
     far = np.repeat((.45 + .15 * np.clip(-np.cos(way), 0, 1))[:, None], 80, 1)
-    most = neck._under_hair(far, hair, 1.0, (.01, .01))
+    round_way = np.repeat(way[:, None], 80, 1)
+    most = neck._under_hair(far, hair, round_way, 1.0, (.01, .01))
+    behind = neck._under_hair(far, hair, np.zeros_like(far), 1.0, (.01, .01))  # hair that goes round the back is as round as the neck in it
+    assert np.abs(behind - far)[hair].max() < .01
     assert np.isinf(most[~hair]).all() and (most[hair] < far[hair]).all()
     deep = np.abs(way) > np.radians(100)
     for turn in np.radians((-28, 0, 28)):  # half of a wide turn of the head
@@ -276,3 +279,31 @@ def test_skin_ends_at_a_collar_where_the_neck_waits_for_it_and_in_a_hood_a_littl
     its = neck.Neck(neck.Fan(at, np.eye(3), 1.0), way, high, grid, grid > 0, np.full(neck.AROUND, 0.0), grid * np.nan, np.full(neck.AROUND, -.2), grid * 0, np.full(neck.AROUND, hood))
     left, _ = neck.of_head(s, what, its, SimpleNamespace(far=grid), 1.0)
     assert least < left.points[:, 2].min() - edge < most
+
+
+def test_the_skull_is_the_heads_down_to_where_it_goes_over_into_a_neck():
+    high, ears = np.linspace(-.6, 1.4, 200), 1.0
+    flares = np.interp(high, [-.6, -.2, .4, .6, 1.4], [.8, .4, .4, .9, .95])  # shoulders, a neck, the skull
+    hit = lambda far: SimpleNamespace(far=np.tile(far, (neck.AROUND, 1)))  # noqa: E731
+    ends = neck._skull(hit(flares), high, ears, 1.0)
+    assert .38 < ends.min() and ends.max() < .5
+    stout = neck._skull(hit(np.full(200, .5)), high, ears, 1.0)  # as wide as his head
+    assert abs(stout - .75).max() < .01
+    beside = neck._skull(hit(.2 * flares), high, ears, 1.0)  # the axis touches the neck from outside
+    assert abs(beside - .75).max() < .01
+    short = np.where(high < .45, np.nan, flares)  # a head that was made without a neck: ours goes up to where it can end under it
+    assert neck._skull(hit(short), high, ears, 1.0).min() > .55
+    some = flares.copy()
+    some[60] = np.nan  # a hole in a mesh is no skull
+    assert abs(neck._skull(hit(some), high, ears, 1.0) - ends).max() < .01
+
+
+def test_a_bald_skull_that_shows_in_its_hair_is_whole_and_turns_with_the_head(person):
+    h, body, tree, its = person
+    _, rest, ours, _, its_neck = neck.joined(h, body, tree, (None, None))
+    behind = np.abs(its_neck.way) < np.radians(60)
+    ears = np.median(its_neck.fan.of(its.at[[234, 454]])[1])
+    assert its_neck.line[behind].max() < ears - .2 * its.wide
+    skull = h.rest.points[(h.rest.points[:, 1] > its.at[152, 1] + .6 * its.wide) & (h.rest.points[:, 2] > its.at[[234, 454], 2].mean() - .1 * its.wide)]
+    near = S.Near(rest.points, rest.faces)
+    assert len(skull) > 50 and np.linalg.norm(near.at(rest.points, near(skull)) - skull, axis=1).max() < .02 * its.wide

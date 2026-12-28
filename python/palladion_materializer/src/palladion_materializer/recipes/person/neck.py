@@ -228,12 +228,29 @@ def _under_ears(h: Hit, fan: Fan, marks: Marks, way: np.ndarray, high: np.ndarra
     return out
 
 
-def _under_hair(far: np.ndarray, hair: np.ndarray, wide: float, cell: tuple[float, float]) -> np.ndarray:
-    """How far out a neck may lie under a beard, which goes with the head: a neck turns less and would come through it."""
+def _skull(h: Hit, high: np.ndarray, ears: float, wide: float) -> np.ndarray:
+    """How high a neck goes on each way round: where it widens the skull begins, which is the head's, whole, and turns with it. A neck as wide as its head
+    ends some way below the ears (``ears``: how high those are)."""
+    from scipy.ndimage import gaussian_filter1d, median_filter, minimum_filter1d
+
+    far = np.where(np.isfinite(h.far), h.far, 9 * wide)
+    far = median_filter(np.concatenate([far[-9:], far, far[:9]]), (9, 5), mode="nearest")[9:-9]  # it goes round
+    least = np.minimum.accumulate(far, 1)
+    # Less than .2 is no neck: there its axis runs beside the head's own, and what one measures from it says nothing.
+    wider = (far < 9 * wide) & (least > .2 * wide) & (far > np.maximum(1.3 * least, least + .1 * wide)) & (high > ears - wide)
+    out = np.minimum(np.where(wider.any(1), high[wider.argmax(1)] - .03 * wide, np.inf), ears - .25 * wide)
+    # Though no lower than the head has a skin that the neck can reach up under.
+    has = far < 9 * wide
+    out = np.maximum(minimum_filter1d(out, 9, mode="wrap"), np.where(has.any(1), high[has.argmax(1)], -np.inf) + .12 * wide)
+    return gaussian_filter1d(out, 4, mode="wrap")
+
+
+def _under_hair(far: np.ndarray, hair: np.ndarray, way: np.ndarray, wide: float, cell: tuple[float, float]) -> np.ndarray:
+    """How far out a neck may lie under hair; under a beard, which goes with the head and stands far out, so far in that it turns free of it."""
     from scipy.ndimage import minimum_filter
 
     free = minimum_filter(np.where(hair, far, 9.0), (2 * round(AROUND * 35 / 360) + 1, 1), mode=("wrap", "nearest"))
-    k = step(_spread(~hair, cell=cell) / wide, 0, .12)
+    k = step(_spread(~hair, cell=cell) / wide, 0, .12) * step(np.abs(way), np.radians(80), np.radians(110))
     return np.where(hair, far * (1 - k) + free * k - (.006 + .10 * k) * wide, np.inf)
 
 
@@ -267,6 +284,7 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     straight = 1 - step(np.pi - np.abs(way_), ahead.max(), ahead.max() + np.radians(25))
     ends = np.maximum(face - .05 * wide, np.minimum(worn + .05 * wide, face - .015 * wide + (1 - straight) * wide))
     ends = np.minimum(ends, np.maximum(_under_ears(h, fan, marks, way_, high_, wide), worn + .05 * wide))
+    ends = np.minimum(ends, np.maximum(_skull(h, high_, np.median(fan.of(marks.at[[234, 454]])[1]), wide) + straight * 9 * wide, worn + .05 * wide))
     line = _quiet(h, high_, np.minimum(ends, high_[-1] - .16 * wide), np.minimum(np.maximum(worn + .05 * wide, ends - .30 * wide), ends), wide, cell)
     own = inward(shows, .004) & (high > line[:, None])  # there the head's own skin stays
     deep = _spread(~own, cell=cell) / wide
@@ -294,7 +312,7 @@ def made(fan: Fan, marks: Marks, head: Surface, of_head: np.ndarray, body: Surfa
     k = step(into, .02, .12) * step(high - line[:, None], -.45 * wide, -.25 * wide)
     most = np.where(cloth, most * (1 - k) + np.minimum(most, free) * k, most)
     hair = h.is_(HAIR) & ~h.worn & (high < line[:, None] + .1 * wide)
-    most = np.where(hair, np.minimum(most, _under_hair(h.far, hair, wide, cell)), most)
+    most = np.where(hair, np.minimum(most, _under_hair(h.far, hair, way, wide, cell)), most)
     put(cloth & (into > .05), np.where(np.isfinite(most), most, 0), .03 * np.ones_like(aim))
     rows, cols, vals, right, count = [], [], [], [], 0
 

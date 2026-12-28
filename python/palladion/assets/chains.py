@@ -237,7 +237,7 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
     # To its recipe a bird is a bird: only the stand-in is told one by its build.
     parameters = {**stands, "body": "bird" if body == "songbird" else body, **({"wings": wings} if wings else {})} if kind == "creature" else stands
     if kind == "person" and made_by is not None:
-        parameters = {**parameters, "colours": "own"}
+        parameters = {**parameters, "colours": "led"}  # a service's own may be off by a cast; what its solids show is kept
     out.append({"id": rid, "kind": "made", "recipe": {"name": recipe, "version": DEFAULT[recipe].version, "parameters": parameters},
                 "form": form, "inputs": [{"role": "mesh", "source": mesh}, *more], "asked": asked("")})
     return out

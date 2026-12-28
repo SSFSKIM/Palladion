@@ -297,6 +297,19 @@ def test_glasses_are_found_taken_off_and_drawn_anew(face):
     assert frame.points[:, 1].min() < worn.frame.points[:, 1].min() + .15 * its.wide  # one that lay in the skin comes out of it
 
 
+def test_an_iris_has_no_gloss_of_its_own_and_the_white_beside_it_is_wet():
+    """A flat dish with gloss mirrors a whole lamp at once: eyes that go grey as a head turns."""
+    b = within.Ball(np.zeros(3), .012, np.radians(24), .4, np.array([30.0, 5, 8]), np.array([88.0, 1, 4]))
+    ball, front = within.eyeball(b, 0)
+    rough = ball.pictures["rough"]
+    at = (ball.uv.mean(1) * len(rough)).astype(int)
+    of = rough[(len(rough) - 1 - at[:, 1]).clip(0, len(rough) - 1), at[:, 0].clip(0, len(rough) - 1)] / 255
+    middle = ball.points[ball.faces].mean(1)
+    away = np.degrees(np.arccos(-middle[:, 1] / np.linalg.norm(middle, axis=1)))
+    assert of[away < 21].min() > .97 and of[away > 29].max() < .25
+    assert "rough" not in front.pictures  # its glints are those of the clear front
+
+
 def test_the_arms_of_glasses_go_from_their_rims_to_the_ears():
     y = np.r_[np.linspace(.05, .30, 200), np.linspace(.42, .60, 200)]  # it doesn't begin at the rim, and lacks some in the middle and before the ear
     arm = np.stack([.5 + .1 * y, y, .04 * y], 1) + np.random.default_rng(0).normal(0, .003, (400, 3))

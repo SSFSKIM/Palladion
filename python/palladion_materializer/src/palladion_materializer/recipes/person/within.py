@@ -103,11 +103,19 @@ def eyeball(b: Ball, k: int, around: int = 32, each: int = 1) -> tuple[Surface, 
     aside = np.where(iris, np.sin(b.iris) * a / b.iris, np.sin(a))
     ball = made(ahead, aside, np.where(iris, a / b.iris * .25, .25 + (a - b.iris) / (2.0 - b.iris) * .24))
     ball.pictures["colour"] = iris_picture(b, k)
+    ball.pictures["rough"] = wet()
     out = np.clip(1 - c / (b.iris * 1.3), 0, 1)
     q = .994 + .105 * out * out * (3 - 2 * out)  # it rises out of the ball: at its rim it would show through a lid
     front = made(q * np.cos(c), q * np.sin(c), c / c[-1] * .45)
     front.pictures["colour"] = np.full((4, 4, 3), 255, "u1")
     return ball, front
+
+
+def wet(size: int = 256, white: float = .22) -> np.ndarray:
+    """How rough the ball is, laid out as ``iris_picture``. The white is wet. The iris lies in water behind the clear front and has no gloss of its own: it is
+    nearly flat, so with one it mirrors a whole lamp at once, and a head that turns has blind grey eyes for a moment."""
+    y, x = (np.mgrid[:size, :size] + .5) / size - .5
+    return np.round(255 * (1 - (1 - white) * step(np.hypot(x, y) / .25, .96, 1.07))).astype("u1")
 
 
 def iris_picture(b: Ball, k: int, size: int = 768) -> np.ndarray:
