@@ -299,7 +299,8 @@ INSTANTIATE_TEST_SUITE_P(Cards, CopiesOverAShutter,
                                            Case{.name = "small", .shot = cards({.rows = 4000, .large = .03}), .over = 1.2}, Case{.name = "cards_glass", .shot = cards({.rows = 400}), .shutter = {.glass = true}, .over = 1.2},
                                            // A card's edge hides what lets light through behind it by whole halves of a slice, and not by the share of the pixel that it covers.
                                            Case{.name = "mixed", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .largest = 4000, .over = 1.45}, Case{.name = "mixed_glass", .shot = {.rows = 1500, .large = .1, .light = true, .mixed = true, .matte = true}, .shutter = {.glass = true}, .largest = 4000, .over = 1.45},
-                                           Case{.name = "cards_sent", .shot = cards({.rows = 400, .shown = false, .light = true, .matte = true}), .largest = 4000, .over = 1.2, .sends = true}),
+                                           // The confetti in light that surfaces send on.
+                                           Case{.name = "cards_sent", .shot = cards({.rows = 2000, .large = .1, .spin = 1, .shown = false, .light = true, .matte = true}), .largest = 4000, .over = 1.2, .sends = true}),
                          [](const auto& p) { return std::string(p.param.name); });
 INSTANTIATE_TEST_SUITE_P(Copies, CopiesThatGlow,
                          ::testing::Values(Case{.name = "sparks", .shot = lit({.rows = 60, .large = .12, .gives = 30}), .glows = 1}, Case{.name = "sparks_glass", .shot = lit({.rows = 60, .large = .12, .gives = 30}), .shutter = {.glass = true}, .glows = 1},
