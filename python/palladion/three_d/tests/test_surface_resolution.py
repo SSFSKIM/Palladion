@@ -118,8 +118,22 @@ def test_a_folded_surface_has_a_line_of_its_grid_on_every_entry():
     assert samples(lambda u, v: v, v_range=(.5, 6.5)) == (11, 13)  # half a stretch at either end
     assert samples(lambda u, v: v, resolution=(5, 21), **along_v) == (6, 22)  # it has them already
     assert samples(lambda u, v: v, entries=1101, resolution=2000, v_range=(0, 1100)) == (2001, 2001)  # 2,200 would be more than one can have
-    # As it was said: a smooth table, more entries than twice the faces, a place that moves, that both move, or that no even grid meets.
+    # As it was said: a smooth table, more entries on it than twice the faces, a place that moves, that both move, or that no even grid meets.
     tracker = P.ValueTracker(0)
-    for place, kw in ((lambda u, v: v, dict(corners=False)), (lambda u, v: v, dict(entries=40)), (lambda u, v: v + tracker.live.get_value(), {}),
+    for place, kw in ((lambda u, v: v, dict(corners=False)), (lambda u, v: v, dict(entries=40, v_range=(0, 39))), (lambda u, v: v + tracker.live.get_value(), {}),
                       (lambda u, v: u + v, {}), (lambda u, v: v, dict(v_range=(0.123, 6.87)))):
         assert samples(place, **{**along_v, **kw}) == (11, 11)
+
+
+def test_a_surface_over_a_field_with_corners_has_a_line_of_its_grid_on_every_place():
+    heights = np.random.default_rng(3).normal(size=(4, 8))
+
+    def samples(fn, *, resolution=10, **kw):
+        return P.ParametricSurface(fn, u_range=(0, 7), v_range=(-1, 2), resolution=resolution, **kw).node.samples
+
+    roof, hills = P.Field(heights, y=(-1, 2), x=(0, 7), corners=True), P.Field(heights, y=(-1, 2), x=(0, 7))
+    assert samples(lambda u, v: (u, v, roof(u, v))) == (15, 13) and samples(lambda u, v: (u, v, hills(u, v))) == (11, 11)
+    round_ = P.Field(heights, y=(-1, 2), x=(0, 7), wrap="x", corners=True)  # an entry every 7/8 and on past the last
+    assert samples(lambda u, v: (u, v, round_(u - 14, v))) == (17, 13)
+    uneven = P.Field(heights, y=(-1, 2), x=np.arange(8.) ** 1.5, corners=True)  # along x no even grid meets them
+    assert samples(lambda u, v: (u, v, uneven(u, v))) == (11, 13)

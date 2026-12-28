@@ -9,7 +9,7 @@ three_dimensions.py of Manim CE 0.20.1): a count of faces along u and along v, a
 number or a pair, 32 by default, sampled at `faces + 1` points each way
 (`np.linspace(*u_range, u_res + 1)`). The core node counts those samples. A count below
 one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION_INVALID).
-A surface that is folded at the entries of a table (`SampledTable(..., corners=True)`) may get more of
+A surface that is folded at the entries of a table or a field (`corners=True`) may get more of
 them than was said: `_on_folds`.
 """
 
@@ -104,10 +104,24 @@ def _line(e, known: dict) -> tuple[float, float, float] | None:
     return out
 
 
+def _folded_along(e):
+    """What `e` reads that is folded at its entries: for each way through it the place asked for, the first entry, how far it is to the
+    next, how many there are, and what is past them. Nothing of what a flow carries, whose folds go with it."""
+    if e.op == X.Op.Sampled and e.owner.between == "straight":
+        n = len(e.owner.values)
+        yield e.args[0], e.owner.domain_min, (e.owner.domain_max - e.owner.domain_min) / (n - 1), n, "edge"
+    elif e.op == X.Op.Field:
+        field, column = e.owner.table, e.owner.table.columns[e.owner.column]
+        if column.kind == "number" and column.between == "straight" and column.maker is None and field.flow is None:
+            for a, place in zip(field.axes, e.args):  # noqa: B905  (the moment follows the places)
+                if a.count > 1:
+                    yield place, a.first, a.step, a.count, a.past
+
+
 def _on_folds(components, ranges, faces: tuple[int, int]) -> tuple[int, int]:
-    """`faces`, or up to twice as many along a way whose tables have corners, so that a line of the grid lies on every entry: a
-    fold is sharp where one does, and as wide as a face where it falls between two. As they are where no such number does it, or
-    the place in the table moves, or is no straight function of u or v alone, or the surface would have more samples than one can."""
+    """`faces`, or up to twice as many along a way in which it reads a table or a field with corners, so that a line of the grid lies on
+    every entry: a fold is sharp where one does, and as wide as a face where it falls between two. As they are where no such number
+    does it, or the place there moves, or is no straight function of u or v alone, or the surface would have more samples than one can."""
     at: tuple[list, list] = ([], [])  # where the entries lie, from 0 to 1 along each way
     seen, stack, known = set(), list(components), {}
     while stack:
@@ -116,15 +130,21 @@ def _on_folds(components, ranges, faces: tuple[int, int]) -> tuple[int, int]:
             continue
         seen.add(id(e))
         stack.extend(e.args)
-        if e.op != X.Op.Sampled or e.owner.between != "straight" or (line := _line(e.args[0], known)) is None or bool(line[1]) == bool(line[2]):
-            continue
-        way = 0 if line[1] else 1
-        (low, high), table = ranges[way], e.owner
-        if low == high or len(table.values) > 2 * faces[way] + 1:
-            continue
-        entries = np.linspace(table.domain_min, table.domain_max, len(table.values))
-        shares = ((entries - line[0]) / line[1 + way] - low) / (high - low)
-        at[way].append(shares[(shares > 1e-9) & (shares < 1 - 1e-9)])
+        for place, first, step, count, past in _folded_along(e):
+            if (line := _line(place, known)) is None or bool(line[1]) == bool(line[2]):
+                continue
+            way = 0 if line[1] else 1
+            low, high = ranges[way]
+            if low == high:
+                continue
+            ends = sorted((line[0] + line[1 + way] * x - first) / step for x in (low, high))  # of the surface, counted in entries
+            k0, k1 = math.floor(ends[0]), math.ceil(ends[1])
+            if past == "edge":
+                k0, k1 = max(k0, 0), min(k1, count - 1)
+            if not 0 < k1 - k0 <= 2 * faces[way]:
+                continue
+            shares = ((first + step * np.arange(k0, k1 + 1) - line[0]) / line[1 + way] - low) / (high - low)
+            at[way].append(shares[(shares > 1e-9) & (shares < 1 - 1e-9)])
     out = list(faces)
     for way in (0, 1):
         inside = np.concatenate(at[way]) if at[way] else np.zeros(0)
@@ -156,7 +176,7 @@ class ParametricSurface(SurfaceHandle):
     Light and reflections follow the formula itself, finer than its triangles. One that is very long, as a sum of more than
     about 190 waves is, takes them from its triangles' corners: a finer `resolution=` makes up for it.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out.
-    `resolution=` is how many faces it has along u and along v. Along a way that it reads a table with corners it has up to twice as many,
+    `resolution=` is how many faces it has along u and along v. Along a way that it reads a table or a field with corners it has up to twice as many,
     where that puts an edge of its faces on every entry: the light changes there from one side to the other at once."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,

@@ -450,7 +450,7 @@ class Sea(SurfaceHandle):
             if self._ground is not None:
                 x, y = np.meshgrid(self._at[0] + np.linspace(-w / 2, w / 2, n), self._at[1] + np.linspace(-h / 2, h / 2, n))
                 z = _heights(self._ground, x, y)
-            f.constant("height", z)
+            f.constant("height", z, between="curve")
             return f
 
         takes = tuple(a * 14 / self._clear for a in TAKES) if self._ground is not None else (-1.0, 0.0, 0.0)

@@ -212,9 +212,7 @@ class Reference {
     if (!folds_) return true;
     for (int axis : {0, 1}) on_[axis].assign(std::size_t(steps_) * (axis ? gv_ : gu_), false);
     for (const eval::Fold& f : eval::folds_of(graph, outputs)) {
-      const eval::ExprNode& n = graph.nodes[f.node];
-      const eval::SampledTable& t = *graph.tables.at(n.resource);
-      const std::uint32_t place[] = {n.a};
+      const std::uint32_t place[] = {f.place};
       const auto program = eval::Program::compile(graph, place, 2, error);
       if (!program) return false;
       const std::uint32_t lines = f.axis ? gv_ : gu_;
@@ -224,14 +222,14 @@ class Reference {
           const double params[2] = {f.axis ? 0.4 : parameter(0, i), f.axis ? parameter(1, i) : 0.4};
           std::array<eval::Dual, 1> v;
           program->evaluate(eval::Point{step_[s].time, params, step_[s].reads}, v);
-          places.push_back((v[0].v - t.domain_min) / (t.domain_max - t.domain_min) * (t.count() - 1));
+          places.push_back((v[0].v - f.first) * f.scale);
         }
         for (std::uint32_t i = 0; i < lines; ++i) {
           double cell = 1;
           if (i) cell = std::min(cell, std::abs(places[i] - places[i - 1]));
           if (i + 1 < lines) cell = std::min(cell, std::abs(places[i + 1] - places[i]));
           const double entry = std::round(places[i]);
-          if (entry >= 0 && entry < t.count() && std::abs(places[i] - entry) < std::max(1e-6 * t.count(), cell / 256)) on_[f.axis][std::size_t(s) * lines + i] = true;
+          if (entry >= 0 && entry <= f.last && std::abs(places[i] - entry) < std::max(1e-6 * (f.last + 1), cell / 256)) on_[f.axis][std::size_t(s) * lines + i] = true;
         }
       }
     }

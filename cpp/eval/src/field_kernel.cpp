@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <map>
+#include <set>
 #include <tuple>
 
 #include "palladion/eval/expr_ops.h"
@@ -72,17 +73,20 @@ struct Reader {
   }
   static E mixed(E x, E y, E w) { return x + (y - x) * w; }
 
-  /// Component `j` of `of`, a column's texture `t`, mixed at `p`: straight between places, its slopes too, or `smooth`: those
-  /// of the places, each from the two beside it, mixed likewise, so that what is drawn from it is lit as one smooth thing.
-  E value(std::uint32_t t, std::uint32_t of, std::uint32_t j, const Place& p, bool smooth) const {
+  /// Component `j` of `of`, a column's texture `t`, mixed at `p`: straight between places, its slopes too, or `lit`: those
+  /// of the places, each from the two beside it, mixed likewise, so that what is drawn from it is lit as one smooth thing. One that is
+  /// folded at its places has the slopes of its cells however it is asked.
+  E value(std::uint32_t t, std::uint32_t of, std::uint32_t j, const Place& p, bool lit) const {
     const std::uint32_t axes = f.axes();
-    const bool curve = f.curved(of);
+    const bool curve = f.curved(of), folded = f.folded(of), smooth = lit && !folded;
     const bool whole = f.kind(of) == Kind::Whole, light = f.kind(of) == Kind::Light && f.width(of) == 4 && j < 3;
     std::array<std::array<E, 4>, 3> at;  // the samples before, at, after and past the cell's low end
     std::array<E, 3> w, end;
     for (std::uint32_t a = 0; a < axes; ++a) {
       end[a] = last(p, a);
-      const E low = floor(whole ? p.q[a] + 0.5 : p.q[a]);
+      E low = floor(whole ? p.q[a] + 0.5 : p.q[a]);
+      // At an end that is held the slope is still that of the cell inside.
+      if (folded && !p.level && f.axis(a).past == schema::Spread::Pad && f.axis(a).count > 1) low = select(eq(p.q[a], end[a]), end[a] - 1.0, low);
       w[a] = p.q[a] - low;
       for (int k = 0; k < 4; ++k)
         if (curve || smooth || k == 1 || k == 2) at[a][std::size_t(k)] = within(low + double(k - 1), end[a], a);
@@ -211,6 +215,7 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
   for (std::uint32_t k = 0; k < shares.size(); ++k) share.push_back(b.read(k));
   std::vector<std::uint32_t> kept = shares;
   std::size_t leaf = 0;
+  std::set<std::uint32_t> folds;
   std::vector<std::uint32_t> to(kernel.nodes.size(), kNone);
   for (std::uint32_t i = 0; i < kernel.nodes.size(); ++i) {
     const ExprNode& node = kernel.nodes[i];
@@ -235,6 +240,10 @@ Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const s
     Reader::Place p;
     for (std::uint32_t a = 0; a < f.axes(); ++a)
       p.q[a] = min(max((E{&b, to[node.args[a]]} - f.axis(a).first) / f.axis(a).step, b.constant(-kMostPlace)), b.constant(f.axis(a).count + kMostPlace));
+    // What is carried by a flow is folded where it comes from, which is no line of the surface's grid.
+    if (f.folded(of.column) && f.flow() == kNone)
+      for (std::uint32_t a = 0; a < f.axes(); ++a)
+        if (f.axis(a).count > 1 && folds.insert(p.q[a].id).second) b.graph.grid_folds.emplace_back(f.axis(a).count - 1., p.q[a].id, f.axis(a).past != schema::Spread::Pad);
     const E* w = x.share == kNone ? nullptr : &share[x.share];
     E v;
     const auto told = [&](const std::function<E(std::uint32_t)>& component) {

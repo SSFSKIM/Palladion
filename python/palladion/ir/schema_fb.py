@@ -1600,6 +1600,35 @@ def ExprNodeEnd(builder):
 
 
 # Also the root of an expression-kernel resource named by a FrameSnapshot.
+# A grid whose given numbers are straight between its samples (SamplesBetween), read along a surface: the surface is folded
+# where the node `place` is a whole number of steps, from 0 to `last`, or at any whole number where the grid goes on past its ends.
+class KernelFold(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # KernelFold
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # KernelFold
+    def Last(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # KernelFold
+    def Place(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # KernelFold
+    def Endless(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+
+def CreateKernelFold(builder, last, place, endless):
+    builder.Prep(8, 16)
+    builder.Pad(3)
+    builder.PrependBool(endless)
+    builder.PrependUint32(place)
+    builder.PrependFloat64(last)
+    return builder.Offset()
+
+
 class ExprGraph(object):
     __slots__ = ['_tab']
 
@@ -1671,8 +1700,32 @@ class ExprGraph(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # Likewise: where the grids that it reads fold it. A kernel has their texels alone.
+    # ExprGraph
+    def Folds(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 16
+            obj = KernelFold()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ExprGraph
+    def FoldsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ExprGraph
+    def FoldsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def ExprGraphStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def ExprGraphAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -1685,6 +1738,12 @@ def ExprGraphAddTables(builder, tables):
 
 def ExprGraphStartTablesVector(builder, numElems):
     return builder.StartVector(32, numElems, 1)
+
+def ExprGraphAddFolds(builder, folds):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(folds), 0)
+
+def ExprGraphStartFoldsVector(builder, numElems):
+    return builder.StartVector(16, numElems, 8)
 
 def ExprGraphEnd(builder):
     return builder.EndObject()

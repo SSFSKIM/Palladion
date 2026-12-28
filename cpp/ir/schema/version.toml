@@ -130,6 +130,6 @@
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: what samples are between two of them, stated on the samples: SamplesBetween, Column.between, SampledFunction.between, which takes
-#     the place of SampledFunction.corners.
+#     the place of SampledFunction.corners. And of a surface's kernel alone where the grids that it reads fold it: ExprGraph.folds.
 version = 87
-fingerprint = "255adff42df1866dfd58f5eb0c222692ea29331a36fc8580687d26fa1c4c0db2"
+fingerprint = "5ca37258ad45f0c9f3dc8ef3215b1374ddcada716c6455b8825af3f6c0b3cfda"

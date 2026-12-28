@@ -69,6 +69,8 @@ struct Graph {
   std::map<std::uint32_t, std::shared_ptr<const ScaleReading>> scales{};
   /// A surface's kernel only: the content of each table, by the index its Sampled nodes have (ExprGraph.tables).
   std::vector<ir::Hash> contents{};
+  /// A surface's kernel only: the places at which the grids that it reads fold it (ExprGraph.folds).
+  std::vector<schema::KernelFold> grid_folds{};
 };
 
 /// The graph of a schema table (an absent table is an empty graph) with no tables
@@ -148,15 +150,19 @@ std::string sampled_error(const Graph& graph);
 /// NodeFacts::made, once the fields are bound (bind_tables): no processor can work out such a value, only its bounds.
 void find_made(const Graph& graph, std::span<NodeFacts> facts);
 
-/// Where a surface is folded: a Sampled node that its outputs reach, whose table is straight between its samples, read at a place that moves along
-/// one of the surface's own ways alone, `axis` (0: u, 1: v). Its folds are then lines across that way. (One read at a place
-/// that both move, or that goes by the loop around it, is not told: its folds are no lines of a grid.)
+/// Where a surface is folded: at the samples of a table, or of a grid, that is straight between them, read at a place that moves along
+/// one of the surface's own ways alone, `axis` (0: u, 1: v). Its folds are then lines across that way: where `(place - first) scale`
+/// is a whole number of 0 to `last`, or any whole number (`endless`). (One read at a place that both move, or that goes by the
+/// loop around it, is not told: its folds are no lines of a grid. Nor one read at whole places alone, which has no slope.)
 struct Fold {
-  std::uint32_t node = kNone;
+  std::uint32_t place = kNone;  // a node of the graph
   std::uint32_t axis = 0;
+  double first = 0, scale = 1, last = 0;
+  bool endless = false;
   bool operator==(const Fold&) const = default;
 };
-/// All of them, of a valid graph whose tables are bound.
+/// All of them, each once, of a valid graph whose tables are bound. Of grids those of a kernel (Graph::grid_folds): a scene's own graph
+/// tells of none.
 std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> outputs);
 /// The ways that a surface is folded across, a bit for each axis.
 std::uint32_t fold_axes(const Graph& graph, std::span<const std::uint32_t> outputs);

@@ -70,18 +70,14 @@ std::uint64_t tape_run(const std::vector<std::uint32_t>& w, std::uint32_t a, std
 /// A surface's folds. One whose place has no tape, for it holds more than 64 values at a time, is left out: it is lit as smooth across.
 std::vector<Surface::Fold> folds_in(const eval::Graph& graph, std::span<const std::uint32_t> outputs) {
   std::vector<Surface::Fold> out;
-  std::set<std::tuple<std::uint32_t, double, double, std::uint32_t>> met;  // a table's columns are read at one place
   for (const eval::Fold& f : eval::folds_of(graph, outputs)) {
-    const eval::ExprNode& n = graph.nodes[f.node];
-    const eval::SampledTable& t = *graph.tables.at(n.resource);
-    if (!met.emplace(n.a, t.domain_min, t.domain_max, t.count()).second) continue;
     std::string error;
-    const std::uint32_t place[3] = {n.a, n.a, n.a};
+    const std::uint32_t place[3] = {f.place, f.place, f.place};
     const auto lowered = expr::lower(graph, place, 2, error);
     auto tape = lowered ? expr::compile_tape(*lowered, error) : std::nullopt;
     if (!tape) continue;
     expr::put_samples(tape->words, tape->headers(), *lowered);
-    out.push_back({f.axis, std::move(tape->words), float(t.domain_min), float((t.count() - 1) / (t.domain_max - t.domain_min)), float(t.count() - 1)});
+    out.push_back({f.axis, std::move(tape->words), float(f.first), float(f.scale), float(f.last), f.endless});
   }
   return out;
 }
@@ -260,7 +256,7 @@ void put_folds(std::vector<std::uint32_t>& to, const Surface* surface, const sce
         const float place = places[i], entry = std::round(place);
         const float rounded = 0x1p-21f * (f.last + std::abs(place));
         const float cell = std::min(i ? std::abs(place - places[i - 1]) : INFINITY, i + 1 < n ? std::abs(places[i + 1] - place) : INFINITY);
-        if (entry >= 0 && entry <= f.last && std::abs(place - entry) <= std::max(std::min(rounded, .25f), 0x1p-8f * std::min(cell, 1.f))) bits[i / 32] |= 1u << (i % 32);
+        if ((f.endless || (entry >= 0 && entry <= f.last)) && std::abs(place - entry) <= std::max(std::min(rounded, .25f), 0x1p-8f * std::min(cell, 1.f))) bits[i / 32] |= 1u << (i % 32);
       }
     }
 }

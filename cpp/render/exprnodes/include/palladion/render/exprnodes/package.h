@@ -53,12 +53,13 @@ struct Surface {
   std::uint32_t tape_headers = 0, headers = 0;
   ir::Hash structure;                    // Lowered::structure
   std::uint32_t kernel = 0;              // its index in Package::structures()
-  /// Where it is folded (eval/expr_graph.h Fold), each place once: the way that its table is read along, the tape of the place
-  /// in the table (x of its three outputs), its own tables in it, and the table's first place, places to a unit, and last entry.
+  /// Where it is folded (eval/expr_graph.h Fold), each place once: the way that a table or a grid is read along, the tape of the
+  /// place there (x of its three outputs), its own tables in it, the first place, places to a unit, and the last one, or that they go on.
   struct Fold {
     std::uint32_t axis = 0;
     std::vector<std::uint32_t> tape;
     float from = 0, scale = 0, last = 0;
+    bool endless = false;
   };
   std::vector<Fold> folds;
   std::uint64_t operations = 0;          // Kernel: operations a sample (operations_of), the evaluate pass's cost count

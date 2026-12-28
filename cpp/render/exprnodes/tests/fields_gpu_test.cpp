@@ -59,6 +59,7 @@ struct Reading {
   U twin = 0;                     // of a made column: the one that holds the same numbers
   bool slopes = true;             // whether its slope is the mix of those at the places
   bool teeth = false;             // whether kTeeth is added along u, a straight table
+  bool folds = false;             // whether lines of the grid along both ways lie on its folds
 };
 
 class SurfaceFields : public testing::Test {
@@ -147,7 +148,7 @@ class SurfaceFields : public testing::Test {
             want = mean(*field, column, r, at, moment);
           } else {
             want = value(at);
-            if (field->curved(column)) {
+            if (field->curved(column) || field->folded(r.column)) {
               std::array<eval::Dual, 3> q{};
               for (U a = 0; a < at.size(); ++a) q[a] = {at[a], {r.place[a][1], r.place[a][2]}};
               std::array<eval::Dual, 4> d{};
@@ -163,6 +164,28 @@ class SurfaceFields : public testing::Test {
           if (r.teeth) want += teeth(u);
           EXPECT_NEAR(word(2), want, 1e-4) << "at " << j << " of step " << step << ", which is " << at[0];
           most = std::max(most, std::fabs(want));
+          if (r.folds) {  // round each place four sides, each as steep as the cell that lies there, and at the same place
+            ASSERT_EQ(p.layout.folds, 3u);
+            const auto on = [&](U a) { return std::fabs(at[a] - std::round(at[a])) < 1e-6; };
+            for (U side = 1; side <= 4 && (on(0) || on(1)); ++side) {
+              std::array<eval::Dual, 2> q{};
+              bool inside = true;
+              for (U a = 0; a < 2; ++a) {
+                const double near = at[a] + ((side - 1) >> a & 1 ? 1e-9 : -1e-9);
+                inside &= near >= 0 && near <= field->axis(a).count - 1;
+                q[a] = {near, {r.place[a][1], r.place[a][2]}};
+              }
+              if (!inside) continue;
+              eval::Dual d;
+              field->value(column, q, {0, {}}, {&d, 1});
+              const std::size_t at_side = p.layout.draw_offset(step) / 4 + 6 * std::size_t(side * p.layout.side_corners() + j);
+              const double size = std::sqrt(1 + d.d[0] * d.d[0] + d.d[1] * d.d[1]);
+              EXPECT_EQ(words[at_side + 2], words[p.layout.draw_offset(step) / 4 + 6 * j + 2]);
+              for (U k = 0; k < 2; ++k) EXPECT_NEAR(double(std::bit_cast<float>(words[at_side + 3 + k])), -d.d[k] / size, 1e-2) << j << " on side " << side;
+              turn = std::max(turn, std::fabs(d.d[0]));
+            }
+            if (on(0) || on(1)) continue;
+          }
           if (r.teeth) {  // each side of a fold is as steep as its own stretch, and at the same place
             const U x = j % n, each = (n - 1) / 6;
             ASSERT_EQ(p.layout.folds, 1u);
@@ -261,6 +284,16 @@ std::vector<float> numbers(U count, U width, const std::function<double(U, U)>& 
   for (U i = 0; i < count; ++i)
     for (U k = 0; k < width; ++k) v.push_back(float(f(i, k)));
   return v;
+}
+
+// Given numbers that are straight between their places are folded there, along both ways: a terraced hill, not a round one.
+TEST_F(SurfaceFields, AStraightGridIsFoldedAtItsPlaces) {
+  et::Package s;
+  s.camera();
+  const U g = s.grid({et::axis(7, 0, 1), et::axis(5, 0, 1)});
+  s.grid_column(g, "hill", 1, et::column_data(numbers(35, 1, [](U i, U) { return double(i * 11 % 7) / 4; })));
+  read(s, {.name = "hill", .node = g, .place = {{0, 6, 0}, {0, 0, 2}}, .seconds = 0., .folds = true}, 25);
+  draw(s, 1);
 }
 
 TEST_F(SurfaceFields, CurvedAcrossBothAxes) {

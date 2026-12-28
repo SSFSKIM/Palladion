@@ -102,8 +102,8 @@
 // (0.74 px for a circle across a 3840-px frame), plus 2^-18 of the slit's coordinates
 // where they are far from the origin.
 //
-// A fold: a surface that reads a table that is straight between its samples (SampledFunction.between) along u or along v (eval/expr_graph.h Fold)
-// has two slopes where a line of the grid meets one of the table's entries, one on each side, and the evaluators' rule gives
+// A fold: a surface that reads a table, or given numbers on a grid, that are straight between their samples (SamplesBetween) along u or along v (eval/expr_graph.h Fold)
+// has two slopes where a line of the surface's grid meets one of the samples, one on each side, and the evaluators' rule gives
 // the sample one of the two. engine.expr_surface (render/exprnodes) therefore evaluates such a surface once more for each side
 // that a cell can lie on, over a domain moved a 64th of a cell that way, and takes the normals from there: on every line of
 // the grid that meets an entry, each cell's corners have the normal of the cell's own side and the sample's own position, bit

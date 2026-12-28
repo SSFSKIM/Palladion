@@ -68,6 +68,8 @@ Graph from_schema(const schema::ExprGraph* graph) {
   }
   if (const auto* tables = graph->tables())
     for (const schema::Hash256* h : *tables) std::copy(h->bytes()->begin(), h->bytes()->end(), g.contents.emplace_back().bytes.begin());
+  if (const auto* folds = graph->folds())
+    for (const schema::KernelFold* f : *folds) g.grid_folds.push_back(*f);
   return g;
 }
 
@@ -209,6 +211,7 @@ std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
     out->nodes.push_back(std::move(t));
   }
   for (const ir::Hash& h : graph.contents) out->tables.emplace_back(flatbuffers::span<const std::uint8_t, 32>(h.bytes));
+  out->folds = graph.grid_folds;
   return out;
 }
 
@@ -411,7 +414,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
 
 std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> outputs) {
   const auto& nodes = graph.nodes;
-  if (std::ranges::none_of(graph.tables, [](const auto& t) { return t.second && t.second->between == schema::SamplesBetween::Straight; })) return {};
+  if (graph.grid_folds.empty() && std::ranges::none_of(graph.tables, [](const auto& t) { return t.second && t.second->between == schema::SamplesBetween::Straight; })) return {};
   std::vector<std::uint8_t> live(nodes.size(), 0);
   std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
   while (!stack.empty()) {
@@ -424,7 +427,13 @@ std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> ou
   // What each node goes by: u, v, and the leaves of the innermost loop around it.
   constexpr std::uint8_t kWays = 3, kLoop = 4;
   std::vector<std::uint8_t> by(nodes.size(), 0);
+  std::vector<std::uint8_t> rises(nodes.size(), 0);  // whether it has a slope: one that goes from whole number to whole number folds nothing
   std::vector<Fold> out;
+  const auto one_way = [&](std::uint32_t place) { return rises[place] && (by[place] == 1 || by[place] == 2); };
+  const auto put = [&](Fold f) {
+    f.axis = by[f.place] - 1u;
+    if (std::ranges::find(out, f) == out.end()) out.push_back(f);  // a table's columns are read at one place
+  };
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     if (!live[i]) continue;
     const ExprNode& n = nodes[i];
@@ -433,10 +442,21 @@ std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> ou
     if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) by[i] = kLoop;
     for (std::uint32_t k = 0; k < ops.size(); ++k)  // a loop's updates go by its own leaves, and what comes of it does not
       by[i] |= n.op == ExprOp::Loop && 2 * k >= ops.size() ? by[ops[k]] & kWays : by[ops[k]];
-    if (n.op != ExprOp::Sampled || (by[n.a] != 1 && by[n.a] != 2)) continue;
+    switch (n.op) {
+      case ExprOp::Param: rises[i] = 1; break;
+      case ExprOp::Floor:
+      case ExprOp::Ceil: break;
+      case ExprOp::Select: rises[i] = rises[n.b] || rises[n.c]; break;
+      default: rises[i] = n.type != ExprType::Bool && std::ranges::any_of(ops, [&](std::uint32_t o) { return rises[o] != 0; });
+    }
+    if (n.op != ExprOp::Sampled || !one_way(n.a)) continue;
     const auto t = graph.tables.find(n.resource);
-    if (t != graph.tables.end() && t->second && t->second->between == schema::SamplesBetween::Straight) out.push_back({i, by[n.a] == 2 ? 1u : 0u});
+    if (t == graph.tables.end() || !t->second || t->second->between != schema::SamplesBetween::Straight) continue;
+    const double last = t->second->count() - 1.;
+    put({.place = n.a, .first = t->second->domain_min, .scale = last / (t->second->domain_max - t->second->domain_min), .last = last});
   }
+  for (const schema::KernelFold& f : graph.grid_folds)
+    if (f.place() < nodes.size() && live[f.place()] && one_way(f.place())) put({.place = f.place(), .last = f.last(), .endless = f.endless()});
   return out;
 }
 

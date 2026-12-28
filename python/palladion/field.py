@@ -592,11 +592,10 @@ class Field(AlongSamples):
     same. What stands still or jumps in the numbers does so between them, with one exception: two equal samples with a step
     up before and down after them (0 0 1 1 0 0) are taken for a round top, 1/8 of the step above them. Heights rounded to whole
     metres are terraces: smooth them, or give more digits.
-    `corners=True` is straight from place to place, for folds (a roof) and where a round top is not meant, though a surface over it is
-    lit as a round one so far; `expr.SampledTable` has folds, along one way. What is a class (which land, 3 or 7) says `smooth=False`,
-    and is that of the nearest place; an array of true and false is so by itself. Of several columns one is named,
-    `smooth={"use": False}`, `corners={"share": True}`. Colours are mixed straight, and so is what a shader of your own reads of a
-    field, whatever is said here.
+    `corners=True` is straight from place to place, for folds (a roof) and where a round top is not meant, and a surface over it is lit so.
+    What is a class (which land, 3 or 7) says `smooth=False`, and is that of the nearest place; an array of true and false is so by
+    itself. Of several columns one is named, `smooth={"use": False}`, `corners={"share": True}`. Colours are mixed straight, and so
+    is what a shader of your own reads of a field, whatever is said here.
 
     **It is read by x, y, z** whatever the array's order: at numbers; at arrays of them, `relief(*np.meshgrid(lon, lat))`; and at
     values that change, `relief(walk.value, 45)`, wherever a formula stands: a counter, a plot of a cut

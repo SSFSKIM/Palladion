@@ -37,6 +37,12 @@ class GridField {
   const RowTable& rows() const { return rows_; }
   schema::ColumnKind kind(std::uint32_t column) const { return columns_[column].kind; }
   bool curved(std::uint32_t column) const { return columns_[column].between == schema::SamplesBetween::Curve; }
+  /// Whether its samples are folds: given numbers that say Straight. What a shader makes, a Color and a Light are mixed straight too, and
+  /// stand for something smooth.
+  bool folded(std::uint32_t column) const {
+    const Column& c = columns_[column];
+    return c.kind == schema::ColumnKind::Number && c.between == schema::SamplesBetween::Straight && c.least.empty();
+  }
   std::uint32_t width(std::uint32_t column) const { return columns_[column].width; }
   std::uint32_t rate(std::uint32_t column) const { return columns_[column].rate; }  // kNone for none
   std::uint32_t flow() const { return flow_; }                                      // kNone for none
