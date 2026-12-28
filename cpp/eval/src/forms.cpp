@@ -288,21 +288,22 @@ Skin::Skin(std::span<const double> points, std::span<const double> normals, std:
 }
 Skin::~Skin() = default;
 
-void Skin::at(std::span<const double> places, std::span<double> away, std::span<double> normals) const {
+void Skin::at(std::span<const double> places, bool straight, std::span<double> away, std::span<double> out) const {
   share(away.size(), 512, [&](std::size_t k, std::size_t end) {
     for (; k < end; ++k) {
       if (tree_->nodes.empty()) {
         away[k] = std::numeric_limits<double>::infinity();
-        normals[3 * k] = normals[3 * k + 1] = normals[3 * k + 2] = 0;
+        out[3 * k] = out[3 * k + 1] = out[3 * k + 2] = 0;
         continue;
       }
       const Point p{places[3 * k], places[3 * k + 1], places[3 * k + 2]};
       const Tree::Nearest found = tree_->nearest_to(p);
       away[k] = (tree_->winding(p) > .5 ? -1 : 1) * std::sqrt(found.far);
-      Point n{};
-      for (std::size_t c = 0; c < 3; ++c) n = n + (*found.triangle)[c].normal * found.share[c];
+      Point n{}, at{};
+      for (std::size_t c = 0; c < 3; ++c) n = n + (*found.triangle)[c].normal * found.share[c], at = at + (*found.triangle)[c].at * found.share[c];
+      if (straight && std::abs(away[k]) > 1e-9 * tree_->nodes[0].wide) n = (p - at) * (away[k] < 0 ? -1 : 1);
       const double long_ = std::sqrt(dot(n, n));
-      for (std::size_t c = 0; c < 3; ++c) normals[3 * k + c] = long_ > 1e-30 ? n[c] / long_ : 0;
+      for (std::size_t c = 0; c < 3; ++c) out[3 * k + c] = long_ > 1e-30 ? n[c] / long_ : 0;
     }
   });
 }

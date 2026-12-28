@@ -31,8 +31,9 @@ class Skin {
   using Point = std::array<double, 3>;
   Skin(std::span<const double> points, std::span<const double> normals, std::span<const std::uint32_t> triangles);
   ~Skin();
-  /// For each place how far outside of the skin it is, below 0 inside, and the drawn normal at the nearest point of it.
-  void at(std::span<const double> places, std::span<double> away, std::span<double> normals) const;
+  /// For each place how far outside of the skin it is, below 0 inside, and the way out: the normal drawn at the nearest point of
+  /// it, or with `straight` the straight way from there, as what lies at some distance round the body has it.
+  void at(std::span<const double> places, bool straight, std::span<double> away, std::span<double> out) const;
 
  private:
   struct Tree;

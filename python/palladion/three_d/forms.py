@@ -39,7 +39,7 @@ def unit(v: np.ndarray) -> np.ndarray:
 
 
 class Form(NamedTuple):
-    at: Callable  # places (n x 3) -> how far outside of it (n) and the way out there (n x 3)
+    at: Callable  # places (n x 3) -> how far outside of it (n) and the way out there (n x 3), or None with `way=False`
     low: np.ndarray
     high: np.ndarray
     fine: float | None = None  # the smallest radius that it has, if anybody said one
@@ -61,12 +61,13 @@ def _placed(m) -> np.ndarray:
     return out
 
 
-def of_triangles(points, normals, triangles, fine=None) -> Form:
+def of_triangles(points, normals, triangles, fine=None, straight: bool = False) -> Form:
+    """`straight`: the way out is the straight one from the nearest point, for what lies at some distance round it."""
     points, normals = np.ascontiguousarray(points, np.float64), np.ascontiguousarray(normals, np.float64)
     made, ask = compiled("skin")(points, normals, np.ascontiguousarray(triangles, np.uint32)), compiled("skin_at")
 
-    def at(p):
-        away, out = ask(made, np.ascontiguousarray(p, np.float64))
+    def at(p, way=True):
+        away, out = ask(made, np.ascontiguousarray(p, np.float64), straight)
         return np.frombuffer(away), np.frombuffer(out).reshape(-1, 3)
 
     return Form(at, points.min(0), points.max(0), fine)
@@ -76,8 +77,10 @@ def _by_formula(deep, size: float) -> Callable:
     """The way out from how the depth changes, `size` being the thing's own."""
     h = 1e-5 * size
 
-    def at(p):
+    def at(p, way=True):
         x, y, z = p.T
+        if not way:
+            return -deep(x, y, z), None
         out = np.stack([deep(x - h, y, z) - deep(x + h, y, z), deep(x, y - h, z) - deep(x, y + h, z), deep(x, y, z - h) - deep(x, y, z + h)], 1)
         return -deep(x, y, z), unit(out)
 
@@ -88,9 +91,9 @@ def _moved(form: Form, m: np.ndarray, k: float) -> Form:
     """`form` moved by `m`, which makes it `k` times as large and changes its shape in nothing else."""
     turn, back = m[:3, :3] / k, m[:3, 3]
 
-    def at(p):
-        away, out = form.at((p - back) @ turn / k)
-        return away * k, out @ turn.T
+    def at(p, way=True):
+        away, out = form.at((p - back) @ turn / k, way)
+        return away * k, out @ turn.T if way else None
 
     corners = np.array([[(form.low, form.high)[b >> c & 1][c] for c in range(3)] for b in range(8)]) @ m[:3, :3].T + back
     return Form(at, corners.min(0), corners.max(0), None if form.fine is None else form.fine * k)
@@ -120,8 +123,8 @@ def form_of(thing, what: str) -> Form:
         if (own := m.__dict__.get("_form")) is not None and (k := _alike(placed)):
             parts.append(_moved(own, placed, k))
         elif getattr(m, "_deep", None) is not None and not frame.is_live(*m._made[2]) and (k := _alike(_unmade(m, placed))):
-            size = np.array(m._reach(), float)
-            parts.append(_moved(Form(_by_formula(m._deep, float(np.linalg.norm(size))), -size, size, getattr(m, "_fine", None)), _unmade(m, placed), k))
+            low, high = m._box()
+            parts.append(_moved(Form(_by_formula(m._deep, float(np.linalg.norm(high - low))), low, high, getattr(m, "_fine", None)), _unmade(m, placed), k))
         else:
             loose.append((m, placed))
     if loose:
@@ -176,8 +179,10 @@ def _melted(a, b, wide):
     (d, n), (e, o) = a, b
     if not wide:
         first = d <= e
-        return np.where(first, d, e), np.where(first[:, None], n, o)
+        return np.where(first, d, e), None if n is None else np.where(first[:, None], n, o)
     h = np.maximum(wide - np.abs(d - e), 0) / wide
+    if n is None:
+        return np.minimum(d, e) - h * h * h * wide / 6, None
     of_other = (h * h / 2)[:, None]
     first = (d <= e)[:, None]
     of_b = np.where(first, of_other, 1 - of_other)
@@ -193,37 +198,82 @@ def joined(parts: list[Form], radius: float = 0.0) -> Form:
         return parts[0]
     wide = _WIDE * radius
 
-    def at(p):
-        out = parts[0].at(p)
+    def at(p, way=True):
+        out = parts[0].at(p, way)
         for part in parts[1:]:
-            out = _melted(out, part.at(p), wide)
+            out = _melted(out, part.at(p, way), wide)
         return out
 
     more = wide / 6  # a seam may stand out as far
     return Form(at, np.min([p.low for p in parts], 0) - more, np.max([p.high for p in parts], 0) + more, _least([radius, *(p.fine for p in parts)]))
 
 
+def _inside_out(of: tuple) -> tuple:
+    away, out = of
+    return -away, None if out is None else -out
+
+
 def shared(parts: list[Form], radius: float = 0.0) -> Form:
     wide = _WIDE * radius
-    inside_out = lambda dn: (-dn[0], -dn[1])  # noqa: E731
 
-    def at(p):
-        out = inside_out(parts[0].at(p))
+    def at(p, way=True):
+        out = _inside_out(parts[0].at(p, way))
         for part in parts[1:]:
-            out = _melted(out, inside_out(part.at(p)), wide)
-        return inside_out(out)
+            out = _melted(out, _inside_out(part.at(p, way)), wide)
+        return _inside_out(out)
 
     return Form(at, np.max([p.low for p in parts], 0), np.min([p.high for p in parts], 0), _least([radius, *(p.fine for p in parts)]))
 
 
 def without(body: Form, tools: list[Form], radius: float = 0.0) -> Form:
-    turned = [Form((lambda t: lambda p: tuple(-v for v in t.at(p)))(t), body.low, body.high, t.fine) for t in tools]
+    turned = [Form((lambda t: lambda p, way=True: _inside_out(t.at(p, way)))(t), body.low, body.high, t.fine) for t in tools]
     return shared([body, *turned], radius)
 
 
+def through(points: np.ndarray, times: int = 8) -> np.ndarray:
+    """A smooth way through points of any number of columns, `times` steps between two of them (Catmull and Rom's, 1974, by the
+    root of the distance, so that it makes no loops)."""
+    if len(points) < 3:
+        return points
+    p = np.concatenate([2 * points[:1] - points[1:2], points, 2 * points[-1:] - points[-2:-1]])
+    t = np.concatenate([[0], np.cumsum(np.maximum(np.linalg.norm(np.diff(p[:, :3], axis=0), axis=1), 1e-12) ** .5)])
+    out = []
+    for k in range(1, len(points)):
+        a, b, c, d = p[k - 1:k + 3]
+        s, u, v, w = t[k - 1:k + 3]
+        x = np.linspace(u, v, times, endpoint=False)[:, None]
+        ab, bc, cd = ((u - x) * a + (x - s) * b) / (u - s), ((v - x) * b + (x - u) * c) / (v - u), ((w - x) * c + (x - v) * d) / (w - v)
+        l, r = ((v - x) * ab + (x - s) * bc) / (v - s), ((w - x) * bc + (x - u) * cd) / (w - u)
+        out.append(((v - x) * l + (x - u) * r) / (v - u))
+    return np.concatenate([*out, points[-1:]])
+
+
+def tube(points: np.ndarray, radii: np.ndarray) -> Form:
+    way = through(np.column_stack([points, radii]))
+    c, r = way[:, :3], np.maximum(way[:, 3], .25 * radii.min())
+    ahead, more = np.diff(c, axis=0), np.diff(r)
+    long = np.maximum((ahead * ahead).sum(1), 1e-300)
+
+    def at(p, way=True):
+        best, which, share = np.full(len(p), np.inf), np.zeros(len(p), np.int64), np.zeros(len(p))
+        for k in range(len(ahead)):
+            t = np.clip((p - c[k]) @ ahead[k] / long[k], 0, 1)
+            off = p - c[k] - t[:, None] * ahead[k]
+            d = np.sqrt((off * off).sum(1)) - r[k] - t * more[k]
+            near = d < best
+            best[near], which[near], share[near] = d[near], k, t[near]
+        if not way:
+            return best, None
+        out = unit(p - c[which] - share[:, None] * ahead[which])
+        lean = np.where((share > 0) & (share < 1), more[which] / long[which], 0)
+        return best, unit(out - lean[:, None] * ahead[which])
+
+    return Form(at, (c - r[:, None]).min(0), (c + r[:, None]).max(0), float(r.min()))
+
+
 def grown(form: Form, by: float) -> Form:
-    def at(p):
-        away, out = form.at(p)
+    def at(p, way=True):
+        away, out = form.at(p, way)
         return away - by, out
 
     return Form(at, form.low - by, form.high + by, form.fine)
@@ -232,9 +282,9 @@ def grown(form: Form, by: float) -> Form:
 def rounded(form: Form, radius: float, step: float) -> Form:
     """Its outer edges rounded: what a ball of that radius reaches that stays inside of it."""
     core = meshed(grown(form, -radius), step)
-    if not len(core[1]):
+    if not len(core.triangles):
         refuse(f"P.Rounded(..., {radius:g}): the solid is nowhere as thick as a ball of this radius, so nothing would be left", "a smaller radius")
-    return grown(of_triangles(*core[:1], core[2], core[1]), radius)._replace(fine=_least([radius, form.fine]))
+    return grown(of_triangles(core.points, core.normals, core.triangles, straight=True), radius)._replace(fine=_least([radius, form.fine]))
 
 
 # -- the mesh of one -------------------------------------------------------------------------------------------------------------
@@ -247,7 +297,7 @@ def step_of(form: Form, detail, what: str, finest: float | None = None) -> float
         if not detail > 0:
             raise ValueError(f"{what}(detail={detail!r}): a size in metres, above 0")
         return float(detail)
-    ask = _least([form.size / 160, form.fine and form.fine / 3, finest])
+    ask = _least([form.size / 160, form.fine and form.fine / 1.6, finest])
     x, y, z = wide
     return max(ask, math.sqrt(2 * (x * y + y * z + z * x) / _MOST))
 
@@ -258,15 +308,22 @@ _AROUND = np.array([(0, 0), (-1, 0), (-1, -1), (0, -1)])  # the cells about an e
 def _asked(form: Form, places: np.ndarray, way: bool = True):
     """`form.at`, a part at a time, so that a large mesh doesn't take all the memory."""
     if len(places) <= 1_000_000:
-        return form.at(places)
-    parts = [form.at(places[k:k + 1_000_000]) if way else (form.at(places[k:k + 1_000_000])[0],) for k in range(0, len(places), 1_000_000)]
-    return tuple(np.concatenate(v) for v in zip(*parts))
+        return form.at(places, way)
+    away, out = zip(*(form.at(places[k:k + 1_000_000], way) for k in range(0, len(places), 1_000_000)))
+    return np.concatenate(away), np.concatenate(out) if way else None
 
 
-def meshed(form: Form, step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Points, triangles and normals of its skin, in cells `step` wide: one point in each cell that the skin goes through, where the
+class Skin(NamedTuple):
+    points: np.ndarray
+    triangles: np.ndarray
+    normals: np.ndarray
+    same: np.ndarray  # for each point a number that those have in common which stand in one place, on either side of a sharp edge
+
+
+def meshed(form: Form, step: float) -> Skin:
+    """Its skin, in cells `step` wide: one point in each cell that the skin goes through, where the
     planes of the skin about it meet, so that a sharp edge is one (Ju and others, "Dual Contouring of Hermite Data", 2002)."""
-    none = np.zeros((0, 3)), np.zeros((0, 3), np.int64), np.zeros((0, 3))
+    none = Skin(np.zeros((0, 3)), np.zeros((0, 3), np.int64), np.zeros((0, 3)), np.zeros(0, np.int64))
     low = form.low - 1.37 * step  # so that a flat side doesn't lie in a plane of the cells
     cells = np.ceil((form.high + 1.37 * step - low) / step).astype(np.int64)
     if not (cells > 0).all():
@@ -343,7 +400,13 @@ def meshed(form: Form, step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]
         held = size > .08 * size[:, -1:]
         moved = np.einsum("kij,kj->ki", ways, np.where(held, np.einsum("kji,kj->ki", ways, right) / np.where(held, size, 1), 0))
         point[some] = np.clip(mass[some] + moved, -.5, .5)
-    point = low + step * (middle + .5 + point - .0)
+    point = low + step * (middle + point)
+    if sharp.any():  # where the planes meet nowhere near the skin, as in a cell that two of its parts go through
+        lost = some[np.abs(form.at(point[some])[0]) > .1 * step]
+        point[lost] = low + step * (middle[lost] + mass[lost])
+        for _ in range(2):
+            off, out_there = form.at(point[lost])
+            point[lost] -= np.clip(off, -.5 * step, .5 * step)[:, None] * out_there
     even = np.flatnonzero(~sharp)
     normals = unit(mean)
     if len(even):  # onto the skin itself, whose own way out is what light goes by
@@ -359,10 +422,10 @@ def meshed(form: Form, step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     return _split(form, point, triangles, normals, sharp)
 
 
-def _split(form: Form, point, triangles, normals, sharp) -> tuple:
+def _split(form: Form, point, triangles, normals, sharp) -> Skin:
     """Points on a sharp edge stand there once for each side of it, with that side's normal."""
     if not sharp.any():
-        return point, triangles, normals
+        return Skin(point, triangles, normals, np.arange(len(point)))
     row, col = np.nonzero(sharp[triangles])
     v = triangles[row, col]
     middle = point[triangles[row]].mean(1)
@@ -372,8 +435,35 @@ def _split(form: Form, point, triangles, normals, sharp) -> tuple:
     back = back.reshape(-1)
     many = np.bincount(back)
     mean = unit(np.stack([np.bincount(back, out[:, c]) for c in range(3)], 1) / many[:, None])
+    same = np.concatenate([np.arange(len(point)), v[first]])
     triangles = triangles.copy()
     triangles[row, col] = len(point) + back
     point, normals = np.concatenate([point, point[v[first]]]), np.concatenate([normals, mean])
     used, back = np.unique(triangles, return_inverse=True)
-    return point[used], back.reshape(-1, 3), normals[used]
+    return Skin(point[used], back.reshape(-1, 3), normals[used], same[used])
+
+
+# -- noise -----------------------------------------------------------------------------------------------------------------------
+KINDS = ("soft", "ridges", "billows", "cells", "cracks", "pieces")  # as cpp/eval/forms.h counts them
+
+
+def noise(places, size=1.0, kind: str = "soft", *, octaves: int = 4, roughness: float = .5, seed: int = 0) -> np.ndarray:
+    """`P.noise(places, size)`: a number for each place, rows of x, y and z in metres, that goes up and down about once in `size`
+    metres: for a relief of your own, a terrain, the lie of a coat. `size` as three numbers stretches it along the axes, for a
+    grain. `octaves`, each twice as fine as the one before it and `roughness` times as strong, add what is smaller.
+
+    The kinds: "soft", hills and hollows from -1 to 1. "ridges", sharp crests, and "billows", round heads with clefts between
+    them, from 0 to 1. "cells", how far it is to the nearest of points strewn about, 0 at one: dimples, scales. "cracks", how far
+    to the border between two such cells, 0 on it. "pieces", one number for all of a cell, 0 to 1."""
+    if kind not in KINDS:
+        raise ValueError(f"P.noise(kind={kind!r}): one of {', '.join(map(repr, KINDS))}")
+    p = np.asarray(places, float)
+    if p.shape[-1:] != (3,):
+        raise ValueError(f"P.noise(places, ...): places of x, y and z, n x 3, and not of the shape {p.shape}")
+    s = np.broadcast_to(np.asarray(size, float), 3)
+    if not (s > 0).all():
+        raise ValueError(f"P.noise(size={size!r}): metres, above 0")
+    if not 1 <= int(octaves) <= 16:
+        raise ValueError(f"P.noise(octaves={octaves!r}): from 1 to 16")
+    out = compiled("noise")(np.ascontiguousarray(p / s).reshape(-1, 3), KINDS.index(kind), int(seed) & 0xFFFFFFFF, int(octaves), float(roughness))
+    return np.frombuffer(out).reshape(p.shape[:-1]).copy()

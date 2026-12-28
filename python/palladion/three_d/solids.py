@@ -128,6 +128,11 @@ class Solid(_Closed):
     _closes = (False, False)
     _deep = None  # how deep a place lies in it, for one that a formula says it of (`depth.py`)
 
+    def _box(self) -> tuple:
+        """The corners of the box about it, as it was made, in metres along its own axes."""
+        p = np.asarray(self.node.mesh[0], float).reshape(-1, 3) * np.array([float(fold(v)) for v in self._made[2]])
+        return p.min(0), p.max(0)
+
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1,
                  unlit: bool = False, material=None, casts_shadows: bool = True, double_sided: bool | None = None, lights_others: float = 1, glow=None, inside=None, key: str | None = None, **over):

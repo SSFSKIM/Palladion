@@ -16,7 +16,7 @@
 //                          three_d/outlines.py's steps over single points (outlines.h): the first changes `keep` in place,
 //                          the second gives the triangles as a bytearray of int64
 //   body_depth(corners), depths(body, places)
-//   noise(places, kind, seed, octaves, share), skin(points, normals, triangles), skin_at(skin, places)
+//   noise(places, kind, seed, octaves, share), skin(points, normals, triangles), skin_at(skin, places, straight)
 //                          three_d/depth.py's depth in a body of triangles (eval/depth.h): what the first makes, asked for
 //                          places, gives a bytearray of numbers
 //
@@ -763,18 +763,19 @@ PyObject* skin(PyObject*, PyObject* const* a, Py_ssize_t n) {
 }
 
 PyObject* skin_at(PyObject*, PyObject* const* a, Py_ssize_t n) {
-  if (n != 2) return PyErr_Format(PyExc_TypeError, "skin_at takes what skin made, and the places");
+  if (n != 3) return PyErr_Format(PyExc_TypeError, "skin_at takes what skin made, the places, and whether straight away from it");
   return checked([&]() -> PyObject* {
     const auto* of = static_cast<const palladion::eval::Skin*>(PyCapsule_GetPointer(a[0], kSkin));
     if (!of) return nullptr;
     const Numbers<double> places(a[1], 'd');
-    PyObject *away = room(places.all().size() / 3), *normals = room(places.all().size());
-    if (!away || !normals) {
-      Py_XDECREF(away), Py_XDECREF(normals);
+    const bool straight = PyObject_IsTrue(a[2]) == 1;
+    PyObject *away = room(places.all().size() / 3), *out = room(places.all().size());
+    if (!away || !out) {
+      Py_XDECREF(away), Py_XDECREF(out);
       return nullptr;
     }
-    Py_BEGIN_ALLOW_THREADS of->at(places.all(), of_room(away), of_room(normals));
-    Py_END_ALLOW_THREADS return Py_BuildValue("NN", away, normals);
+    Py_BEGIN_ALLOW_THREADS of->at(places.all(), straight, of_room(away), of_room(out));
+    Py_END_ALLOW_THREADS return Py_BuildValue("NN", away, out);
   });
 }
 
