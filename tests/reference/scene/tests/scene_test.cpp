@@ -2414,7 +2414,12 @@ import numbers;
 struct Ground : INumbers {
     float level, rise, step;  // so high, so much higher from one column to the next, and a step up at every other place or so
     float2 sample(int2 at, bool holes) { return float2(level + rise * float(at.x) + (random(1u, 2u, int3(at, 3)) < 0.5 ? step : 0.0), 1.0); }
-    bool inside(int2 at) { return true; }
+    float3 read(float2 q, bool mask) {  // straight between them, and how it changes from one to the next
+        const int2 i = int2(floor(q));
+        const float2 f = q - floor(q);
+        const float a = sample(i, false).x, b = sample(i + int2(1, 0), false).x, c = sample(i + int2(0, 1), false).x, d = sample(i + int2(1, 1), false).x;
+        return float3(lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y), lerp(b - a, d - c, f.y), lerp(c - a, d - b, f.x));
+    }
     bool one() { return false; }
     float2 size() { return 1e4; }
     bool summed() { return false; }
