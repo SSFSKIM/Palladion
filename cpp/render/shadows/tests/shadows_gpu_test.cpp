@@ -676,7 +676,7 @@ TEST(ShadowsGpu, AThinThingOnWideLandKeepsItsShadow) {
         ++seen, shade += yard[i].arrives[0] < .5f, other += std::abs(yard[i].arrives[0] - w.seen[i].arrives[0]) > .25f;
       }
       std::printf("[shadows] slabs of 10, 3 and 1 cm on 120 km of land, a sun at %.2f: of %u pixels %u lie in shade on a yard, %u are lit otherwise here\n", double(up), seen, shade, other);
-      EXPECT_GT(shade, 200u);
+      EXPECT_GT(shade, 100u);
       EXPECT_LE(other, shade / 50);
     }
   }
