@@ -7,7 +7,7 @@
 //   joinTile        a tile of the lists that `coverage_few` draws, by 32 lanes: writes its program and puts it on the list of
 //                   those (J_LISTS), or, where that has no room or isn't even after all, on that of `coverage_few`'s own
 //   coverage_joined draws the first list, 256 lanes a tile
-static const uint kOps = 24u, kSets = 10u, kMostJoined = 64u, kHeldRoom = 2100u;
+static const uint kOps = 24u, kSets = 10u, kMostJoined = 64u;
 static const uint OP_WORDS = 8u;  // what and where: P_* | blend << 4 | opaque << 8 | edged << 9 | place << 16; 1 + the set that it is multiplied by; what it lets through; -;
                                   // and four of its own: a colour, an end, a made paint's number, or an image's row, low0, low1, until | first << 8 | rows << 16
 static const uint EVEN_ROOM = 85u, kPoints = 25u;  // five values a row of the tile, and a seventeenth row; the points are at pixels 0, 4, 8, 12 and 16
@@ -15,16 +15,8 @@ static const uint P_LINE = 8u, P_BENT = 9u;
 //   P_SOFT   a set; P_LINE and P_BENT are laid onto what is opaque
 //   P_LINE   sets a, b: a colour c below comes to a + b c
 //   P_BENT   of an overlay and what follows it, which bends at a half: a, b / 2 and u / 4 + 1/2, for a + b c + u max(c - 1/2, 0)
-static const uint HEAD_ROOM = 84u;  // an image's: as IMAGE_*, in halves
-static const uint HEAD_ACROSS = 32u, HEAD_FIRSTS = 64u, HEAD_TINT = 80u, HEAD_MORE = 82u;
-static const float kHeld = 1.0f / 65535.0f, kJoinedOff = 0.002f;
-static const float kAlongFrom = 64.0f, kAlongUnit = 65535.0f / 384.0f;  // what an image's four texels along a row come to, of 255ths, which a sharp filter takes a little beyond them
+static const float kJoinedOff = 0.002f;
 
-uint2 packed16(float4 c) {
-    const uint4 v = uint4(clamp(c, float4(0.0f), float4(1.0f)) * 65535.0f + 0.5f);
-    return uint2(v.x | v.y << 16, v.z | v.w << 16);
-}
-float4 unpacked16(uint2 v) { return float4(uint4(v.x & 0xFFFFu, v.x >> 16, v.y & 0xFFFFu, v.y >> 16)); }  // of 65535ths
 uint* joinedAt(uint word) { return (uint*)g.products + word; }
 uint* programOf(uint slot) { return joinedAt(J_LISTS + 4u * g.begin + JOINED_WORDS * slot); }
 
@@ -69,7 +61,7 @@ struct Joined {
         } else if (kind == P_IMAGE) {
             if (ops < 32u) images |= 1u << ops;
             op(what | room << 16, by, 0.0f, uint4(ref, sImage[j].xyz));
-            room += HEAD_ROOM + 16u * (sImage[j].z >> 16);
+            room += IMAGE_HEAD + 16u * (sImage[j].z >> 16);
         } else if (kind == P_PLAIN) {
             const Row row = rowOf(ref);
             op(what, by, solidOf(row.color, row.keep(), row.what()).keep.x, asuint(float4(row.color) * asfloat(0x33800000u)));
@@ -215,7 +207,7 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         images = all.images;
         if (lane == 0u) {
             sMade = min(all.ops, kOps) | min(all.sets, kSets) << 16;
-            if (all.ops > kOps || all.sets > kSets || EVEN_ROOM * all.sets + all.room > kHeldRoom) sNot = 1u;
+            if (all.ops > kOps || all.sets > kSets || EVEN_ROOM * all.sets + all.room > kPool) sNot = 1u;
         }
     } else if (lane == 0u) sMade = 0u;
     GroupMemoryBarrierWithGroupSync();
@@ -250,14 +242,11 @@ void coverage_join(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 }
 
 // The pixels' side.
-groupshared uint2 sHeld[kHeldRoom];  // a colour by sixteen bits a channel, or half of what is held whole
 groupshared uint4 sOps[2u * kOps];
-void holdWhole(uint at, uint4 v) { sHeld[at] = v.xy, sHeld[at + 1u] = v.zw; }
-uint4 heldWhole(uint at) { return uint4(sHeld[at], sHeld[at + 1u]); }
 float4 evenRaw(uint set, uint q) {  // of 65535ths
     const uint at = EVEN_ROOM * set + 5u * (q >> 4) + 2u * ((q >> 3) & 1u);
     const float3 along = softWeights(q & 7u);
-    return (along.x * unpacked16(sHeld[at]) + along.y * unpacked16(sHeld[at + 1u])) + along.z * unpacked16(sHeld[at + 2u]);
+    return (along.x * heldRaw(at) + along.y * heldRaw(at + 1u)) + along.z * heldRaw(at + 2u);
 }
 float4 evenAt(uint set, uint q, bool opaque) {
     float4 c = evenRaw(set, q) * kHeld;
@@ -267,13 +256,13 @@ float4 evenAt(uint set, uint q, bool opaque) {
 }
 float4 imageHeld(uint at, uint q) {
     const uint y = q >> 4;
-    const float4 by = asfloat(heldWhole(at + 2u * y)), tint = asfloat(heldWhole(at + HEAD_TINT));
-    const uint row = at + HEAD_ROOM + 16u * sHeld[at + HEAD_FIRSTS + (y >> 1)][y & 1u] + (q & 15u);
-    float4 sum = by.x * unpacked16(sHeld[row]);
-    sum = sum + by.y * unpacked16(sHeld[row + 16u]);
-    sum = sum + by.z * unpacked16(sHeld[row + 32u]);
-    sum = sum + by.w * unpacked16(sHeld[row + 48u]);
-    return imageUnits(sum * (1.0f / kAlongUnit) - kAlongFrom * ((by.x + by.y) + (by.z + by.w)), sHeld[at + HEAD_MORE + IMAGE_FLAGS / 2u][IMAGE_FLAGS % 2u], tint);
+    const float4 by = asfloat(heldWhole(at + 2u * y)), tint = asfloat(heldWhole(at + IMAGE_TINT));
+    const uint row = at + IMAGE_HEAD + 16u * sPool[at + IMAGE_FIRSTS + (y >> 1)][y & 1u] + (q & 15u);
+    float4 sum = by.x * heldRaw(row);
+    sum = sum + by.y * heldRaw(row + 16u);
+    sum = sum + by.z * heldRaw(row + 32u);
+    sum = sum + by.w * heldRaw(row + 48u);
+    return imageUnits(sum * (1.0f / kAlongUnit) - kAlongFrom * ((by.x + by.y) + (by.z + by.w)), sPool[at + IMAGE_MORE + IMAGE_FLAGS / 2u][IMAGE_FLAGS % 2u], tint);
 }
 
 void joinedTile<let FLAT : bool>(uint3 group, uint q) {
@@ -289,7 +278,7 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
     if (q < 2u * ops) sOps[q] = program[q];
     if (q < kPoints * sets) {
         const uint k = q % kPoints;
-        sHeld[EVEN_ROOM * (q / kPoints) + 20u * (k / 5u) + k % 5u] = ((uint2*)(program + 2u * kOps))[q];
+        sPool[EVEN_ROOM * (q / kPoints) + 20u * (k / 5u) + k % 5u] = ((uint2*)(program + 2u * kOps))[q];
     }
     [loop] for (uint n = q; n < 32u * countbits(images); n += 256u) {  // along each image's two axes
         const uint j = nthSetBit(images, n >> 5), at = beyond + placeIn(program[2u * j].x), axis = 1u - ((n >> 4) & 1u), i = n & 15u;
@@ -297,26 +286,26 @@ void joinedTile<let FLAT : bool>(uint3 group, uint q) {
         const Row row = rowOf(own.x);
         uint4* place = g.places + row.at();
         const ImageAxis a = ImageLine(place, axis).at(int((axis == 0u ? corner.x : corner.y) + i) << 8);
-        holdWhole(at + HEAD_ACROSS * (1u - axis) + 2u * i, asuint(a.weights));
+        holdWhole(at + IMAGE_ACROSS * (1u - axis) + 2u * i, asuint(a.weights));
         uint cell = uint(a.cell);
         if (axis != 0u) cell = i < (own.w & 255u) ? cell - own.y : ((own.w >> 8) & 255u) + (cell - own.z);
-        sHeld[at + HEAD_FIRSTS + 8u * (1u - axis) + (i >> 1)][i & 1u] = cell;
-        if ((n & 31u) == 0u) holdWhole(at + HEAD_TINT, row.color), holdWhole(at + HEAD_MORE, place[0]);
+        sPool[at + IMAGE_FIRSTS + 8u * (1u - axis) + (i >> 1)][i & 1u] = cell;
+        if ((n & 31u) == 0u) holdWhole(at + IMAGE_TINT, row.color), holdWhole(at + IMAGE_MORE, place[0]);
     }
     GroupMemoryBarrierWithGroupSync();
     [loop] for (uint n = q; n < 60u * sets; n += 256u) {  // the rows between the points'
         const uint l = n / 60u, m = n - 60u * l, y = 4u * (m / 15u) + (m / 5u) % 3u + 1u, at = EVEN_ROOM * l, of = at + 40u * (y >> 3) + m % 5u;
         const float3 w = softWeights(y & 7u);
-        sHeld[at + 5u * y + m % 5u] = packed16(((w.x * unpacked16(sHeld[of]) + w.y * unpacked16(sHeld[of + 20u])) + w.z * unpacked16(sHeld[of + 40u])) * kHeld);
+        sPool[at + 5u * y + m % 5u] = packed16(((w.x * heldRaw(of) + w.y * heldRaw(of + 20u)) + w.z * heldRaw(of + 40u)) * kHeld);
     }
     [loop] for (uint m = images; m != 0u; m &= m - 1u) {
-        const uint j = firstbitlow(m) & 31u, at = min(beyond + placeIn(sOps[2u * j].x), kHeldRoom - HEAD_ROOM), i = q & 15u;
-        const uint4 own = sOps[2u * j + 1u], more = heldWhole(at + HEAD_MORE);
-        const float4 weights = asfloat(heldWhole(at + HEAD_ACROSS + 2u * i));
-        uint* copy = addressOf(more.xy) + sHeld[at + HEAD_FIRSTS + 8u + (i >> 1)][i & 1u];
+        const uint j = firstbitlow(m) & 31u, at = min(beyond + placeIn(sOps[2u * j].x), kPool - IMAGE_HEAD), i = q & 15u;
+        const uint4 own = sOps[2u * j + 1u], more = heldWhole(at + IMAGE_MORE);
+        const float4 weights = asfloat(heldWhole(at + IMAGE_ACROSS + 2u * i));
+        uint* copy = addressOf(more.xy) + sPool[at + IMAGE_FIRSTS + 8u + (i >> 1)][i & 1u];
         [loop] for (uint r = q >> 4; r < (own.w >> 16); r += 16u) {
             const uint first = (own.w >> 8) & 255u, of = r < first ? own.y + r : own.z + (r - first);
-            sHeld[at + HEAD_ROOM + 16u * r + i] = packed16((imageAlong(copy + of * more.z, weights) + kAlongFrom) * (1.0f / 384.0f));
+            sPool[at + IMAGE_HEAD + 16u * r + i] = packed16((imageAlong(copy + of * more.z, weights) + kAlongFrom) * (1.0f / 384.0f));
         }
     }
     GroupMemoryBarrierWithGroupSync();
