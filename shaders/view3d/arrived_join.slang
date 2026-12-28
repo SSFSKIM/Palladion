@@ -39,10 +39,11 @@ static const float kArrivedApart = .4;
 static const int kArrivedAsks = 2;
 static const uint kJoins = 3u;  // gather.cpp's
 static const int kJoinStrides[kJoins] = { 1, 3, 9 };
-static const float kFarApart = .25;  // kArrivedApart of the passes after the first: their places lie to one side at a wall's end
+static const float kFarApart = .4;  // kArrivedApart of the passes after the first: their places lie to one side at a wall's end
 // Two places that things stand equally close to are lit alike though they are apart, as all along a frame; nearer to it or farther from it
 // they are not. So a step tells the less by itself, kAlong of what it would, and what `close` differs by the more: kUnlike a doubling.
 static const float kAlong = .25, kUnlike = .7;
+static const float kMeans = 2.0;   // so many doublings from its own, and what another has for `close` is no other view of the same: a shore, before and under the water
 static const float kFarOff = .02;  // one over so many cells' widths: whether a thing is farther off than that says nothing here
 static const float kStepsOut = 6.0 / kAlong;  // so many times more than along it a step out of the plane tells: a board before a wall, a seat over a floor
 Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel, uint pass = 0u) {
@@ -68,9 +69,10 @@ Arrived joinedAt(ArrivedCells of, uint2 at, out uint pixel, uint pass = 0u) {
             const Surface other = of.surface(there);
             const float3 apart = surfacePoint(of.camera, there, other) - here;
             if (dot(f.normal, other.normal) < .9 || abs(dot(apart, f.normal)) > .2 * length(apart)) continue;
-            close += arrivedClose(w[2]), some += 1.0;
+            const float its = arrivedClose(w[2]), alike = saturate(1.0 - abs(log2((its + little) / (mine.close + little))) / kMeans);
+            close += alike * its, some += alike;
         }
-    if (pass == 0u) o.close = close / max(some, 1.0);
+    if (pass == 0u) o.close = close / some;
     for (int y = -kArrivedAsks; y <= kArrivedAsks; ++y)
         for (int x = -kArrivedAsks; x <= kArrivedAsks; ++x) {
             const int2 q = int2(at) + int2(x, y) * stride;
