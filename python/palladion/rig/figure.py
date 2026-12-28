@@ -45,6 +45,7 @@ from .loose import Stage, bone
 from .paces import Legs
 from .parts import AT, Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
 from .passing import Joined, Mixture
+from .picture import InPicture, Told
 from .places import is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
@@ -72,7 +73,7 @@ HINGES, NEAR = ("elbow", "knee"), .3
 HANGS, PRESSED = .45, 2.5
 
 
-class Rig(DrawnHands, Breathes, Stages, Sees):
+class Rig(DrawnHands, Breathes, InPicture, Stages, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -960,7 +961,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         placed = s.placed(moves, keep=keep if self._views is None else flat, loose={j: loose(j, *how) for j, how in self._loose.items()})
         aside, stands = 1.0, placed
         if self._views is not None:
-            placed = self._seen_from(stands, moves.at, keep)
+            placed = self._seen_from(stands, moves, keep)
             aside = s.profile * self._facing.node.read("value", 0)
         for name, bones in hung.items():
             on, ground, lands = self._lands[name]
@@ -1067,9 +1068,12 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         ox, oy = (v + by if isinstance(by, X.Expr) or by else v for v, by in zip((ox, oy), self._off_there(name)))
         x, y = self._by_stances("off", name, True)
         for on, share in m.by.items():
-            j, turn, (rx, ry) = placed[on], stands[on].turn if on in stands else placed[on].turn, self._rest(on)
+            in_picture = on in placed and self._goes_by_told(on)  # a hand that is at a place is turned as it is seen
+            j, turn, (rx, ry) = placed[on], stands[on].turn if on in stands and not in_picture else placed[on].turn, self._rest(on)
             dx, dy, c, s = m.at[0] - rx + ox, m.at[1] - ry + oy, _cos(turn, X), _sin(turn, X)
-            along = j.x + c * dx - s * dy if self._views is None else j.x + aside * (c * dx - s * dy)
+            if in_picture:
+                dx = aside * dx
+            along = j.x + c * dx - s * dy if self._views is None or in_picture else j.x + aside * (c * dx - s * dy)
             x, y = x + share * along, y + share * (j.y + s * dx + c * dy)
         if self._on_body({*m.by}):
             x, y = (v + by for v, by in zip((x, y), self._body_goes(m.at)))
@@ -1109,7 +1113,17 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
                 own = own + filled(s, full, back=limbs.back, arms=limbs.arm_chains)
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             own = own + answer(self.skeleton, (pose + own).turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
-        out = pose + own
+        out, self._told_at = pose + own, {}
+        if (s.root, "reach") in self._said:  # the hips are at a place, as far as the legs let them
+            self._goes = out.at
+            to, much = self._placing(s.root)
+            if self._views is not None:
+                self._told_at[s.root] = Told(to[2:], much, None)
+            for i, k in enumerate("xy"):
+                was = posed.get((s.root, k), 0.0)
+                posed[s.root, k] = was + much * (to[i] - s.rest[s.root][i] - out.at[i] - was)
+            pose = Moves.said(posed)
+            out = pose + own
         held, down = self._standing(posed, own, row)
         if down is not None:
             x, y = out.shift.get(s.root, (0.0, 0.0))
@@ -1119,17 +1133,20 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self._until_put_down(held)
 
         def hold(end: str, to, much) -> None:
+            to, seen = to[:2], to[2:]
             soft = read(t) if (t := self._said.get((end, "soft"))) is not None else Reach.soft
             mine = Reach(end, to, weight=much, soft=soft, bend=None if end in held and end in flat else self._side_said(end),
                          turn=(posed.get((end, "turn"), 0.0) if self._declared else 0.0) if end in flat else None, **self._reaching(end))
+            if seen:
+                self._told_at[end] = Told(seen, much, mine)
             held[end] = mine if (before := held.get(end)) is None else _both(before, mine)
 
-        for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks]:
+        for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks and c[0] != s.root]:
             hold(end, *self._placing(end))
         for end, (much, _) in self._hands.items():
             if end in self._marks:
                 continue
-            to = s.rest[end]
+            to = self._stood(end, s.rest[end])
             for there, share in self._goals(end):  # each over those before it
                 to = tuple(a + (b - a) * share for a, b in zip(to, there))
             hold(end, to, read(much))
@@ -1312,7 +1329,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         return X.cos(turn), X.sin(turn)
 
     def _may_reach(self, end: str) -> None:
-        if end not in self._marks:
+        if end not in self._marks and end != self.skeleton.root:
             self.skeleton.solve(reaches=[Reach(end, self.skeleton.rest[end])], m=np)  # which says why it can't
 
     def _turned(self, name: str, captured: bool) -> tuple:

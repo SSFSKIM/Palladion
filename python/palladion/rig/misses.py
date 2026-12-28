@@ -55,11 +55,14 @@ def _off(figure, hand: str, ways: Mapping, t: float) -> tuple[float, float]:
     node, world = figure._places[hand].node, [figure.node.read_world(i) for i in (0, 1, 4, 5)]
     turn, part = node.read("angle"), figure._reaching(hand).get("part", (0.0, 0.0))
     c, d = X.cos(turn), X.sin(turn)
+    if len(to) > 2:  # it is posed otherwise than it is seen
+        part = figure._aspect() * part[0], part[1]
     at = [node.read("translation", i) + v for i, v in enumerate((c * part[0] - d * part[1], d * part[0] + c * part[1]))]
     instead = {figure._said[k].node.read("value", 0).owner: float(w(np.array([t]))[0]) for k, w in ways.items() if k in figure._said}
-    x, y, tx, ty, much, a, b, m, n = now([*at, *to, much, *world], "where a hand is", instead=instead).tolist()
+    x, y, tx, ty, much, a, b, m, n = now([*at, *to[-2:], much, *world], "where a hand is", instead=instead).tolist()
     figure._unsettled = unsettled
-    long = sum(math.hypot(*s.bone(j)) for j in (hand, s.parent[hand]))
+    end = hand if s.parent[hand] is not None else next((leg[-1] for leg in figure._legs()), next(j for j, up in s.parent.items() if up == hand))  # the hips, which the legs keep
+    long = sum(math.hypot(*s.bone(j)) for j in (end, s.parent[end]) if s.parent[j] is not None)
     dx, dy = tx - x, ty - y
     return much * math.hypot(a * dx + m * dy, b * dx + n * dy), long * math.sqrt(abs(a * n - b * m))
 

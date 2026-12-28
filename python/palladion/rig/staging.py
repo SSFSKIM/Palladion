@@ -764,13 +764,12 @@ class Stages:
         said = self._said.get((TURN, "view"))
         return self._views.own if said is None else said.node.read("value", 0)
 
-    def _seen_from(self, placed: Mapping[str, Placed], at: Sequence, put) -> dict:
-        """Where the joints are seen that are at `placed` in the plane in which the figure is posed, and has gone `at` in it."""
-        s, v, turn = self.skeleton, self._views, self._turned_to()
+    def _seen_from(self, placed: Mapping[str, Placed], moves: Moves, put) -> dict:
+        """Where the joints are seen that are at `placed` in the plane in which the figure is posed, by `moves`."""
+        s, turn, at = self.skeleton, self._turned_to(), moves.at
         write(self._facing.node, "value", (X.sin(turn), X.cos(turn)))
         sine, cosine = (self._facing.node.read("value", i) for i in (0, 1))
         self._among(True).write(self)
-        gone = at
         if (TURN, "view") in self._said:  # it goes to where it is turned just then
             if self._went is None:
                 self._went = self._own(Pair()), self._own(Pair())
@@ -778,13 +777,22 @@ class Stages:
             on = s.profile * (at[0] - had.read("value", 0))
             step = Stepped(lambda dt: [(went, lambda n: (n.value[0] + on * sine, n.value[1] - DOWN * on * cosine)), (had, lambda n: (at[0], 0.0))])
             went._stepped = had._stepped = step
-            gone = went.read("value", 0), at[1] + went.read("value", 1)
-        out, root = {}, s.rest[s.root][0]
+        out, fix, hips = {}, {}, self._hips_aside()
         for j, p in placed.items():
-            forward = s.profile * (p.x - at[0] - root)
-            x, y = self._by_stances("out", j, True)
-            place = root + gone[0] + forward * sine + v.across[j] * cosine + x, p.y - at[1] + gone[1] - DOWN * (forward - v.forward(j)) * cosine + y
-            out[j] = Placed(*put("place", j, place), *put("angle", j, (s.profile * p.turn * sine,)))
+            place, angle = self._is_seen(j, p.x, p.y), s.profile * p.turn * sine
+            if hips is not None and (much := self._goes_aside(j)):
+                place = place[0] + much * hips, place[1]
+            if (by := fix.get(j)) is not None:
+                place, angle = (place[0] + by[0], place[1] + by[1]), angle + by[2]
+            elif (up := s.parent[j]) in fix and up in self._told_at:  # what hangs from a hand goes and turns with it
+                by = fix[j] = fix[up]
+                (x, y), c, k = (a - b for a, b in zip(place, self._is_seen(up, placed[up].x, placed[up].y))), X.cos(by[2]), X.sin(by[2])
+                place, angle = (out[up].x + c * x - k * y, out[up].y + k * x + c * y), angle + by[2]
+            place = put("place", j, place)
+            for limb in self._bent_in_picture(placed, moves, place, j) if self._told_at else ():
+                angle = angle + limb.pop(j, 0.0)
+                fix |= limb
+            out[j] = Placed(*place, *put("angle", j, (angle,)))
         return out
 
     def _side_of(self, how) -> object:

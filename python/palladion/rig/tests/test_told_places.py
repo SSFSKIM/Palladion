@@ -1,0 +1,133 @@
+"""A place of the scene is a place of the scene: where a hand, a foot and the hips are told to be of a figure that is drawn from several sides, whichever way it looks and wherever it
+is at that moment."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.rig import Limb
+
+from .test_clasp import seen, watch, where
+
+FPS = 24
+R, L, F = "right hand", "left hand", "right foot"
+SIDE = {"hips": (0, 2.7), "chest": (0, 3.4), "neck": (0, 3.75), "head": (.05, 4.1), "right shoulder": (-.05, 3.5), "right elbow": (-.09, 2.6), "right hand": (-.05, 1.8), "left shoulder": (.05, 3.5),
+        "left elbow": (.02, 2.6), "left hand": (.08, 1.8), "right hip": (-.03, 2.6), "right knee": (0, 1.5), "right foot": (-.02, .24), "left hip": (.05, 2.6), "left knee": (.08, 1.5), "left foot": (.06, .24)}
+FRONT = {"hips": (0, 2.7), "chest": (0, 3.4), "neck": (0, 3.75), "head": (0, 4.1)} | {f"{a} {j}": (s * x, y) for a, s in (("left", 1), ("right", -1)) for j, x, y in (
+    ("shoulder", .27, 3.5), ("elbow", .36, 2.6), ("hand", .36, 1.8), ("hip", .14, 2.6), ("knee", .15, 1.5), ("foot", .15, .24))}
+RIGHT, LEFT = math.pi / 2, -math.pi / 2
+
+
+def porter() -> P.Rig:
+    """One who looks to the right, drawn from the front and from the other side too, with a palm on each hand."""
+    g = P.Rig(joints=SIDE, chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"}, profile="right", sides=("arm", "leg"))
+    g.drawn("front", FRONT, turn=0).drawn("other", {j: (-x, y) for j, (x, y) in SIDE.items()}, turn=LEFT)
+    for a in ("left", "right"):
+        x, y = SIDE[f"{a} hand"]
+        g.add(Limb(width=(.2, .16), key=f"{a} sleeve"), on=f"{a} arm")
+        g.add(Limb(width=(.26, .2), key=f"{a} trouser"), on=f"{a} leg")
+        g.add(P.Rectangle(width=.1, height=.3, key=f"{a} mitten").move_to((x, y - .15, 0)), on=f"{a} hand")
+        g.hand(f"{a} hand", palm=(x + .03, y - .15), fingers=(x, y - .3))
+    return g
+
+
+def told(turn, at, more={}, **says):
+    s, g = P.Scene(fps=FPS), porter()
+    s.add(g)
+    s.play(P.Act(g, {.8: {"turn": turn, R: {"at": at, **more}, **says}}))
+    return s, g
+
+
+@pytest.mark.parametrize("turn", (RIGHT, 1.0, .3, 0.0, -.8, LEFT))
+def test_a_hand_is_at_a_place_of_the_scene_whichever_way_he_looks(turn, pld_ir, tmp_path) -> None:  # noqa: F811
+    for at in ((-.6, 2.9), (.7, 3.2)):
+        s, g = told(turn, at)
+        watch(s, palm=g["right palm"], hand=g[R], elbow=g["right elbow"], shoulder=g["right shoulder"])
+        assert np.allclose(where(g["right palm"]), at, atol=.02)
+        s.wait(1)
+        x = seen(s, tmp_path, pld_ir, "palm", "hand", "elbow", "shoulder")[-1, :, :2]
+        assert np.allclose(x[0], at, atol=.02)
+        assert math.dist(x[2], x[3]) < .95 and math.dist(x[1], x[2]) < .85  # and its arm is an arm
+
+
+def test_it_stays_there_while_he_turns_round_and_is_shifted(pld_ir, tmp_path) -> None:  # noqa: F811
+    """On a crate that stands still, while his place goes over in the same play."""
+    at = .5, 3.0
+    s, g = told(RIGHT, at)
+    watch(s, palm=g["right palm"], hips=g["hips"])
+    s.play(P.Act(g, {1.5: {"turn": LEFT}}), g.animate(run_time=1.5).shift((.7, 0, 0)))
+    assert np.allclose(where(g["right palm"]), at, atol=.02)
+    s.wait(.6)
+    x = seen(s, tmp_path, pld_ir, "palm", "hips")[round(1.4 * FPS):, :, :2]
+    assert np.abs(x[:, 0] - at).max() < 1e-3 and x[-1, 1, 0] == pytest.approx(.7, abs=1e-3)
+
+
+@pytest.mark.parametrize("turn", (RIGHT, 0.0, LEFT))
+def test_a_foot_and_the_hips_are_where_they_are_told(turn, pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = told(turn, None, hips={"at": (-.3, 2.4)}, **{F: {"at": (.4, .5)}})
+    watch(s, hips=g["hips"], foot=g[F], left=g["left foot"])
+    assert np.allclose(where(g["hips"]), (-.3, 2.4), atol=.01) and np.allclose(where(g[F]), (.4, .5), atol=.01)
+    s.wait(1)
+    x = seen(s, tmp_path, pld_ir, "hips", "foot", "left")[:, :, :2]
+    assert np.allclose(x[-1, :2], ((-.3, 2.4), (.4, .5)), atol=.01)
+
+
+@pytest.mark.parametrize("turn", (RIGHT, 0.0, LEFT))
+def test_fingers_point_by_the_picture_or_by_a_word_of_his(turn, pld_ir, tmp_path) -> None:  # noqa: F811
+    ways = {"up": 90, "forward": 0 if turn == RIGHT else 180, (-1, .5): math.degrees(math.atan2(.5, -1)), (1, 1): 45}
+    for way, angle in ways.items():
+        if way == "forward" and not turn:
+            continue
+        s, g = told(turn, (.5, 3.1), {"fingers": way})
+        watch(s, palm=g["right palm"])
+        s.wait(1)
+        x = seen(s, tmp_path, pld_ir, "palm", "right mitten")[-1]
+        drawn = math.atan2(-.15, .03 * math.sin(turn))  # from its joint to its palm, from that side
+        assert math.degrees(math.remainder(drawn + x[1, 2] - math.radians(angle), math.tau)) == pytest.approx(0, abs=1), way
+        assert np.allclose(x[0, :2], (.5, 3.1), atol=.02), way
+
+
+def test_a_thing_goes_where_it_is_told(pld_ir, tmp_path) -> None:  # noqa: F811
+    """What he takes, looking to the left, and carries."""
+    s, g = P.Scene(fps=FPS), porter()
+    cup = P.Square(.2, key="cup").move_to((-.8, 2.6, 0))
+    s.add(g, cup)
+    watch(s, lies=cup)
+    s.play(P.Act(g, {.4: {"turn": LEFT}, 1.0: {R: {"at": cup, "holds": cup}}, 1.8: {R: {"at": (-.5, 3.3)}}}))
+    s.play(P.Act(g, {.8: {R: {"at": (-.7, 3.0), "holds": None}}, 1.4: {R: {"at": None}}}))
+    s.wait(.5)
+    x = seen(s, tmp_path, pld_ir, "lies")[:, 0, :2]
+    assert np.allclose(x[round(.9 * FPS)], (-.8, 2.6), atol=1e-6) and np.allclose(x[round(1.8 * FPS)], (-.5, 3.3), atol=.03) and np.allclose(x[-1], (-.7, 3.0), atol=.02)
+    assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < .12
+
+
+def test_a_palm_that_is_the_wrist_itself_leaves_the_fingers_their_way(pld_ir, tmp_path) -> None:  # noqa: F811
+    """`{"with": "fingers"}` of a hand of which its author wants the wrist at places else."""
+    for turn, whose in ((RIGHT, 1), (LEFT, -1)):
+        s, g = P.Scene(fps=FPS), porter()
+        x, y = SIDE[R]
+        g.hand(R, palm=g[R], fingers=(x + .02, y - .3))
+        s.add(g)
+        watch(s, wrist=g[R])
+        s.play(P.Act(g, {.8: {"turn": turn, R: {"at": (.4, 3.0), "fingers": "up"}}}))
+        s.wait(1)
+        x = seen(s, tmp_path, pld_ir, "wrist", "right mitten")[-1]
+        assert np.allclose(x[0, :2], (.4, 3.0), atol=.01)
+        assert math.degrees(math.remainder(math.atan2(-.3, .02 * whose) + x[1, 2] - math.pi / 2, math.tau)) == pytest.approx(0, abs=1)
+
+
+def test_he_walks_there_and_puts_his_hand_on_it_in_one_play(pld_ir, tmp_path) -> None:  # noqa: F811
+    """The crate is where it is, and neither his way there nor his turn on it is anything that a place has to be worked out for."""
+    s, g = P.Scene(fps=FPS), porter().shift((-3.0, 0, 0))
+    s.add(g)
+    watch(s, palm=g["right palm"], hips=g["hips"])
+    walk = P.Walk(g, by=2.6)
+    s.play(walk, P.Act(g, {walk.seconds + .2: {R: {"at": (.4, 3.0), "fingers": "up"}}, walk.seconds + 1: {"turn": LEFT, R: {"at": (-1.2, 3.1)}}}))
+    s.wait(.8)
+    x = seen(s, tmp_path, pld_ir, "palm", "hips")[:, :, :2]
+    assert np.allclose(x[round((walk.seconds + .3) * FPS), 0], (.4, 3.0), atol=.03) and np.allclose(x[-1, 0], (-1.2, 3.1), atol=.01) and x[-1, 1, 0] == pytest.approx(-.4, abs=.02)

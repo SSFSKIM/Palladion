@@ -222,6 +222,8 @@ class Controls:
             out |= {(name, ("with", k)): float(k == part) for k in PARTS if k != "palm" and k in there}
         if "fingers" in says:
             out |= {(name, "points"): 0.0} if says["fingers"] is None else {(name, "points"): 1.0, (name, "way"): self._points(name, says["fingers"])}
+            if self.view is not None and says["fingers"] is not None and not isinstance(says["fingers"], (str, _Mapping)):
+                out[name, "seen"] = 1.0
         if "aims" in says:
             out[name, "aims"] = self._points(name, says["aims"])
         if "holds" in says:

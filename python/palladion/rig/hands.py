@@ -30,6 +30,7 @@ from . import holding
 from .grips import CURLS, HANDS
 from .grips import GRIPS as PARTS
 from .holding import GRIP, KEEP, TOOK, Hands, Steps, moved, turned
+from .picture import seen_way
 from .places import AT_ONCE, Follow, is_place
 from .pose import Pose, depth
 from .reads import Pair, _script, now, write
@@ -70,7 +71,7 @@ class DrawnHands(Hands):
     def hand(self, name: str, *, palm=None, fingers=None, pinch=None, over=(), holds: str | None = None, drawn: str = "relaxed", curls: int | None = None) -> "DrawnHands":
         """Says what a hand is that takes things: `girl.hand("right hand", palm=(.1, 1.6), over=thumb)`. `palm`, `fingers`, `pinch`: where in the
         picture what it holds lies in it, what it touches with its fingers' tips, and what it holds between two of them, on the figure as it was drawn;
-        `{"at": cup}` puts its palm on the cup then. `over`: the parts of its drawings that lie over what it holds, a thumb, the fingers that close on it;
+        `{"at": cup}` puts its palm on the cup then. It points from its joint to its palm, or to its fingers where the palm is said to be the wrist itself. `over`: the parts of its drawings that lie over what it holds, a thumb, the fingers that close on it;
         for several drawings each its own. `girl["right palm"]` is from then on where its palm is: a rope drawn to that goes where the hand has it. `holds`: which of its drawings it has things in, unless a pose says one; else "hold", "fist" or "pinch", by the thing.
         Fingers that are chains of the figure curl by the same words: `drawn` is as which of them they were drawn, and `curls` 1 where they
         curl to the left of the way they point, -1 to the right; to where the palm is unless it is given."""
@@ -78,7 +79,7 @@ class DrawnHands(Hands):
         if name not in it.skeleton.rest or name not in it.skeleton.ends:
             raise ValueError(f"hand: {name!r} is no hand of the figure; one of {', '.join(map(repr, it.skeleton.ends))}")
         x, y = it.skeleton.rest[name]
-        parts = {k: (float(p[0]) - x, float(p[1]) - y) for k, v in (("palm", palm), ("fingers", fingers), ("pinch", pinch)) if v is not None for p in [as_point(v, k)]}
+        parts = {k: (float(p[0]) - x, float(p[1]) - y) for k, v in (("palm", palm), ("fingers", fingers), ("pinch", pinch)) if v is not None for p in [as_point(v.get_center() if isinstance(v, Mobject) else v, k)]}
         if parts and "palm" not in parts:
             parts = {"palm": next(iter(parts.values()))} | parts
         if holds is not None and holds not in it._controls.drawings.get(name, ()):
@@ -88,7 +89,8 @@ class DrawnHands(Hands):
         over = tuple(over.values()) if isinstance(over, Mapping) else (over,) if isinstance(over, Mobject) else tuple(over)
         if odd := next((h for h in over if not isinstance(h, Mobject)), None):
             raise TypeError(f"hand: over= names the parts of its drawings that lie over what it holds, not {odd!r}")
-        it._grips[name] = Grip(parts, parts.get("palm"), over, holds, drawn, curls)
+        way = next((p for p in (parts.get(k) for k in PARTS) if p is not None and p != (0.0, 0.0)), None)  # a palm on the joint itself has none
+        it._grips[name] = Grip(parts, way, over, holds, drawn, curls)
         it._controls.parts_of[name] = tuple(parts)
         it._unsettled = True
         its = name.removesuffix("hand") + "palm" if name.endswith("hand") else f"{name} palm"
@@ -230,25 +232,34 @@ class DrawnHands(Hands):
                 x, y = x + much * (a - grip.parts["palm"][0]), y + much * (b - grip.parts["palm"][1])
         return x, y
 
-    def _level_of(self, name: str) -> tuple | None:
-        """What a hand's own turn is told against, an angle of the figure's and by how much; None where that is its forearm alone."""
+    def _level_of(self, name: str, seen=False) -> tuple | None:
+        """What a hand's own turn is told against, an angle of the figure's and by how much; None where that is its forearm alone. `seen`: as it is seen, of a figure that is
+        posed in another plane than that."""
         held, points = self._says(name, "level"), self._says(name, "points")
         kept = self._since_taken(name) if (name, "level") in self._said else None
         held = held if kept is None else self._as_taken(name, 3, held)
+        drawn = self._way_drawn(name)
+        if seen:
+            k = self._aspect()
+            drawn, kept = seen_way(drawn, k), None if kept is None else (k * kept[0], *kept[1:])
         if kept is None:
-            return None if (name, "points") not in self._said else (self._way_said(name) - self._way_drawn(name), points)
+            return None if (name, "points") not in self._said else (self._way_said(name, seen) - drawn, points)
         if (name, "points") not in self._said:
             return kept[0], held
         much = 1.0 - (1.0 - held) * (1.0 - points)
-        share, to = X.where(much > 1e-6, points / X.maximum(much, 1e-6), 0.0), self._way_said(name) - self._way_drawn(name)
+        share, to = X.where(much > 1e-6, points / X.maximum(much, 1e-6), 0.0), self._way_said(name, seen) - drawn
         return kept[0] + share * _wrapped(to - kept[0]), much
 
-    def _way_said(self, name: str):
-        """Which way a hand points that is told so, with what that goes on turning with: a wrist that it has hold of."""
+    def _way_said(self, name: str, seen=False):
+        """Which way a hand points that is told so, with what that goes on turning with: a wrist that it has hold of. A word is told of the figure, `"forward"`, and (x, y) of the picture,
+        so of one that has turned the one is `seen` otherwise and the other lies otherwise in the plane in which it is posed."""
         way = self._says(name, "way")
         for on in (c[1][1] for c in self._said if c[0] == name and c[1][0] == "turns"):
             way = way + self._says(name, "turns", on) * on.since(self)
-        return way
+        if self._views is None:
+            return way
+        other, of_picture = seen_way(way, self._aspect()), self._says(name, "seen")
+        return other + of_picture * _wrapped(way - other) if seen else way + of_picture * _wrapped(other - way)
 
     def _own_turn(self, name: str):
         return self.skeleton.side[name] * self._turns.get(name, 0.0)
@@ -264,14 +275,19 @@ class DrawnHands(Hands):
         has = has if isinstance(has, float) else self._as_taken(name, 4, has)
         t = angle + self._own_turn(name)
         c, s = X.cos(t), X.sin(t)
-        out = there
+        out, seen, looks = there, None, 1.0
+        if len(there) > 2:  # it is turned as it is seen, and the palm is seen there
+            looks = self._aspect()
+            t = self._level_of(name, seen=True)[0] + looks * self._own_turn(name)
+            seen = X.cos(t), X.sin(t)
         if part is not None:
             k = much * (1.0 - has)
-            out = out[0] - k * (c * part[0] - s * part[1]), out[1] - k * (s * part[0] + c * part[1])
+            out = self._less(out, k * (c * part[0] - s * part[1]), k * (s * part[0] + c * part[1]),
+                             None if seen is None else (k * (seen[0] * looks * part[0] - seen[1] * part[1]), k * (seen[1] * looks * part[0] + seen[0] * part[1])))
         if not (isinstance(has, float) and has == 0) and (kept := self._since_taken(name)) is not None:
             tip = [self._says(name, k) for k in TIP]  # a place on what it holds goes there, and not the middle of that
-            dx, dy = self._from_scene(*self._aside(c, s, *(k if isinstance(d, float) else k + d for k, d in zip(kept[1:], tip))))
-            out = out[0] - has * dx, out[1] - has * dy
+            dx, dy = self._from_scene(*self._aside(*(seen or (c, s)), *(k if isinstance(d, float) else k + d for k, d in zip(kept[1:], tip))))
+            out = self._less(out, has * dx, has * dy) if seen is None else self._less(out, has * looks * dx, has * dy, (has * dx, has * dy))
         return out
 
     def _aside(self, c, s, x, y) -> tuple:
@@ -307,7 +323,7 @@ class DrawnHands(Hands):
         else:
             write(got.node, "value", (p[0], p[1]))
         got.node._says_now = lambda: it._beside_now(of, name, on, of.aside_now(it, name), {})
-        return self._inwards((got.node.read("value", 0), got.node.read("value", 1)), captured=False, live=True)
+        return self._told(name, self._inwards((got.node.read("value", 0), got.node.read("value", 1)), captured=False, live=True))
 
     def _beside_now(self, of, name: str, on: Follow, how: tuple, instead: Mapping) -> tuple:
         """The same in numbers, the thing being moved so."""
@@ -583,7 +599,7 @@ class DrawnHands(Hands):
             holds.setdefault(hand, []).append((t, what is not None))
         for hand in mine:
             # In the order in which the poses say it: the package has what follows from it so.
-            said = dict.fromkeys(c[1] for says in (start, *plain.values()) for c in says if c[0] == hand and (c[1] in ("points", "lies") or isinstance(c[1], tuple) and c[1][0] in ("with", "turns")))
+            said = dict.fromkeys(c[1] for says in (start, *plain.values()) for c in says if c[0] == hand and (c[1] in ("points", "seen", "lies") or isinstance(c[1], tuple) and c[1][0] in ("with", "turns")))
             said |= dict.fromkeys("points" for (h, _), (_, way) in self._tips.items() if h == hand and way is not None)
             has_ = holds.get(hand) or start.get((hand, "level")) or start.get((hand, "has"))
             if not said and not has_:
