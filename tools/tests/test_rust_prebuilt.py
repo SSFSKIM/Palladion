@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -287,9 +288,27 @@ def test_a_repeated_hit_leaves_no_stray_links(env):
     build(c, env / "t1")
     build(c, env / "t2")
     build(c, env / "t2")
-    assert sorted(p.name for p in (env / "t2/release").iterdir()) == ["demo-tool", "libdemo.a"]
+    assert sorted(p.name for p in (env / "t2/release").iterdir()) == ["demo-tool", "libdemo.a", "libdemo.a.placed"]
     entry = next(e for e in (env / "store").iterdir() if not e.name.startswith("."))
     assert (entry / "out/libdemo.a").stat().st_nlink == 2  # the entry and t2: nothing hidden beside them
+
+
+def test_another_library_shows_as_newer_than_what_was_linked_before_it(env):
+    """One from the store keeps the time it was built, which can be earlier than a link of the library before it."""
+    c = crate(env)
+    build(c, env / "t1")  # fills the store
+    (c / "src/lib.rs").write_text("pub fn f() { 2; }")
+    build(c, env / "t2")
+    lib, placed = env / "t2/release/libdemo.a", env / "t2/release/libdemo.a.placed"
+    linked = lib.stat().st_mtime_ns + 10**6
+    while time.time_ns() < linked + 10**7:
+        time.sleep(0.01)
+    (c / "src/lib.rs").write_text("pub fn f() {}")
+    build(c, env / "t2")  # a hit: t1's library
+    assert lib.stat().st_mtime_ns < linked < placed.stat().st_mtime_ns
+    before = placed.stat().st_mtime_ns
+    build(c, env / "t2")  # the same library again: nothing to link again
+    assert placed.stat().st_mtime_ns == before
 
 
 def test_the_test_run_after_an_edit_retires_the_hit(env):
