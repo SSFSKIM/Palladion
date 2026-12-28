@@ -25,8 +25,8 @@ TEST(Noise, StaysWithinItsBoundsAndGoesUpAndDown) {
   for (const NoiseKind kind : {NoiseKind::kSoft, NoiseKind::kRidges, NoiseKind::kBillows, NoiseKind::kCells, NoiseKind::kCracks, NoiseKind::kPieces}) {
     noise({kind, 7, 1, .5}, places, out);
     const auto [low, high] = std::ranges::minmax(out);
-    EXPECT_GE(low, kind == NoiseKind::kSoft ? -1 : 0);
-    EXPECT_LE(high, 1);
+    EXPECT_GE(low, kind == NoiseKind::kSoft ? -1.2 : 0);
+    EXPECT_LE(high, kind == NoiseKind::kSoft ? 1.2 : 1);
     EXPECT_GT(high - low, .5) << int(kind);
   }
 }

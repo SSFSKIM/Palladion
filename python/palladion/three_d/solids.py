@@ -240,76 +240,38 @@ class Prism(Box):
         super().__init__(*dimensions, **kwargs)
 
 
-def _rounding(bevel, what: str, *size) -> float:
-    b = _number(_size(bevel, what, "bevel", least_open=False), what, "bevel", "a rounded edge changes the shape")
-    if b and is_live(*size):
-        _refuse(f"{what}(bevel={bevel!r}): a size that follows a value would stretch the rounding with it: leave the bevel out, or make the "
-                "sizes numbers and scale the whole")
-    return float(b)
-
-
-def _steps(bevel: float) -> int:
-    """Of a quarter turn of that radius."""
-    return max(2, math.ceil(shapes.sides_for(bevel) / 4))
-
-
 class Cylinder(Solid):
     """`Cylinder(radius=1, height=2, direction=P.OUT)`, about the origin, its axis along `direction`. Closed at its
-    ends. `bevel=` rounds its two edges by that radius, and its own two are then numbers."""
+    ends."""
 
     _HULL = Hull(((-.5, 1., 0.), (.5, 1., 0.)))
 
-    def __init__(self, radius=1, height=2, direction=C.OUT, bevel=0, *, resolution=None, **kwargs):
+    def __init__(self, radius=1, height=2, direction=C.OUT, *, resolution=None, **kwargs):
         what = type(self).__name__
         r, h = _size(radius, what, "radius"), _size(height, what, "height")
-        if (b := _rounding(bevel, what, r, h)):
-            if b > min(r, h / 2) * (1 + 1e-12):
-                _refuse(f"{what}(bevel={bevel!r}): at most its radius and half its height, {min(r, h / 2):g}")
-            super().__init__(shapes.rounded_round(float(r), float(h), b, False, _sides(resolution, r, what), _steps(b)),
-                             turn=_direction(direction, what), **kwargs)
-            self._HULL = Hull(((b - h / 2, r - b, b), (h / 2 - b, r - b, b)))
-            self._edge = float(r), float(h), b
-            return
         super().__init__(shapes.cylinder(_sides(resolution, r, what)), turn=_direction(direction, what), size=(r, r, h),
                          **kwargs)
 
     def _deep(self, x, y, z):
-        if (edge := getattr(self, "_edge", None)) is not None:
-            r, h, b = edge
-            return b + depth.cylinder(x, y, z, r - b, b - h / 2, h / 2 - b)
         r, _, h = self._made[2]
         return depth.cylinder(x, y, z, r, -h / 2, h / 2)
 
 
 class Cone(Solid):
     """`Cone(base_radius=1, height=1, direction=P.OUT)`, its tip towards `direction` and the middle of its height at the
-    origin. Closed at its base; `show_base=False` leaves it open. `bevel=` rounds its rim and its tip by that radius."""
+    origin. Closed at its base; `show_base=False` leaves it open."""
 
     _HULL = Hull(((-.5, 1., 0.), (.5, 0., 0.)))
 
-    def __init__(self, base_radius=1, height=1, direction=C.OUT, show_base: bool = True, bevel=0, *, resolution=None, **kwargs):
+    def __init__(self, base_radius=1, height=1, direction=C.OUT, show_base: bool = True, *, resolution=None, **kwargs):
         what = type(self).__name__
         r, h = _size(base_radius, what, "base_radius"), _size(height, what, "height")
-        if (b := _rounding(bevel, what, r, h)):
-            if not show_base:
-                _refuse(f"{what}(bevel={bevel!r}, show_base=False): an open cone has no rim to round")
-            if b > (most := r * h / (r + math.hypot(r, h))) * (1 + 1e-12):
-                _refuse(f"{what}(bevel={bevel!r}): at most the radius of the ball that fits in it, {most:.3g}")
-            super().__init__(shapes.rounded_round(float(r), float(h), b, True, _sides(resolution, r, what), _steps(b)),
-                             turn=_direction(direction, what), **kwargs)
-            foot, tip = shapes.rounded_foot(r, h, b), h / 2 - b * math.hypot(r, h) / r
-            self._HULL = Hull(((b - h / 2, foot, b), (tip, 0.0, b)))
-            self._edge = float(foot), b - h / 2, float(tip), b
-            return
         super().__init__(shapes.cone(_sides(resolution, r, what), bool(show_base)), turn=_direction(direction, what),
                          size=(r, r, h), **kwargs)
         if not show_base:
             self._show_both_sides()
 
     def _deep(self, x, y, z):
-        if (edge := getattr(self, "_edge", None)) is not None:
-            *cone, b = edge
-            return b + depth.cone(x, y, z, *cone)
         r, _, h = self._made[2]
         return depth.cone(x, y, z, r, -h / 2, h / 2)
 
