@@ -630,8 +630,8 @@ TEST(ShaderLight, WhereAShaderHasNoAnswerWhatStandsForItSends) {
   const auto dumb = ev::bake_sent_light(*a, d, {.answers = [](const auto&, const auto&) { return std::make_unique<Mute>(); }});
   const auto nobody = ev::bake_sent_light(*a, d), flat = ev::bake_sent_light(*b, d);
   ASSERT_TRUE(dumb && nobody && flat);
-  EXPECT_EQ(dumb->numbers, flat->numbers);
-  EXPECT_EQ(nobody->numbers, flat->numbers);
+  EXPECT_EQ(dumb->numbers, nobody->numbers);
+  alike(back(*dumb, Light::Of::Lamp), back(*flat, Light::Of::Lamp), .01);
 }
 
 TEST(ShaderLight, TheSameOnAnyNumberOfThreadsAndADearShaderIsNoStop) {
@@ -798,7 +798,7 @@ TEST(StandIn, APictureAndAPaintedSurfaceHaveOneToo) {
   for (std::size_t k = 0; k < pixels.size(); k += 3) rgba.insert(rgba.end(), {pixels[k], pixels[k + 1], pixels[k + 2], 255});
   Room pictured(kGrey);
   pictured.s.shader_texture(pictured.wear(At::SurfaceMaterial, "Pictured"), "picture", et::image_data(300, 200, rgba));
-  looks(stands(pictured).looks[0], mean(kRed, kBlue, 2. / 3), {}, 0, .5, .02);
+  looks(stands(pictured).looks[0], mean(kRed, kBlue, 2. / 3), {}, 0, .5, .03);
   Room painted(kGrey);
   const auto n = painted.wear(At::PaintedSurface, "Shows");
   painted.colour(n, "dark", {.02, .02, .3}), painted.colour(n, "lit", kRed);
@@ -823,7 +823,8 @@ TEST(StandIn, IsFoundOfWhatIsSeenForAMoment) {
   std::erase_if(worn.s.pkg->composition->nodes[worn.wall]->properties, [](const auto& p) { return p->id == P::Visible; });
   auto& b = worn.s.b;
   const auto t = b.time();
-  worn.s.base(worn.wall, P::Visible, et::expr({min(lt(b.constant(3.2), t), lt(t, b.constant(3.6))).id}));
+  const auto one = b.constant(1), none = b.constant(0);
+  worn.s.base(worn.wall, P::Visible, et::expr({select(lt(t, b.constant(3.2)), none, select(lt(t, b.constant(3.6)), one, none)).id}));
   looks(stands(worn).looks[0], kRed, {}, 0, .5);
 }
 

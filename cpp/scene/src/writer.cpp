@@ -4343,7 +4343,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
     d.shader = worn(i, std::uint32_t(p.shader), given, {.light = {emission[0], emission[1], emission[2]}, .rest = rest()}, shared);
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
     if (i < e_.stand_ins.size() && e_.stand_ins[i]) {
-      const eval::StandLook as = e_.stand_ins[i]->at(e_.grid, sc.time);
+      const eval::StandLook as = e_.stand_ins[i]->at(e_.grid, e_.grid.frame_start(e_.grid.frame_at(sc.time)));  // one for all of a shutter
       const auto vec = [](const std::array<double, 3>& v) { return Vec3{f32(v[0]), f32(v[1]), f32(v[2])}; };
       const bool own = d.shader->point == S::ShaderPoint::Matter;  // how it shines is the body's own
       d.stands = StandsFor{vec(as.color), vec(as.light), own ? d.material.metalness : as.metalness, own ? d.material.roughness : as.roughness};
