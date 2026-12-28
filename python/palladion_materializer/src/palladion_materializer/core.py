@@ -514,7 +514,7 @@ class Materializer:
             if isinstance(res, Ambiguous):  # a stored job no longer answers as one: leave it for recovery
                 self.ledger.transition(row.id, L.SUBMITTED, L.UNKNOWN, note=res.reason)
                 return True, ""
-            if row.id in self._waits:  # tens of MB are read through, stored and pushed: minutes on a busy machine
+            if row.kind == "mesh" and row.id in self._waits:  # tens of MB are read through, stored and pushed: minutes on a busy machine
                 self._still(row, "is done; its files are fetched, checked and stored")
             return self._fetch(row, adapter, res.provider_ids)
         if s == L.UNKNOWN:
