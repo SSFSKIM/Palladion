@@ -88,6 +88,7 @@ struct ReadPush {
 [[vk::push_constant]] ConstantBuffer<ReadPush> g;
 static const uint kPerRow = 64u;   // groups in a row; kept_walks.cpp
 static const uint kNobody = ~0u;   // of a cell
+static const float kHidden = 0.2;  // of what is behind another thing, seen
 static const float kApart = 0.35;  // texels by which two things have to go apart for each to be read where it was
 
 float2 farAt(uint which, int2 p) {  // of the nearer and of the farther of two, or of the one twice
@@ -193,7 +194,8 @@ float2 findPart(Moment m, uint which, float2 q, float s, float split, bool behin
     }
     return at;
 }
-// The picture between its texels, as sharp as it can be read: a cubic through the four about the place each way, by five looks.
+// The picture between its texels, as sharp as it can be read: a cubic through the four about the place each way, by five looks. It goes hardly
+// beyond the four texels right about the place, or a bright edge would have a dark line beside it.
 float4 sharp(uint which, float2 at, float2 size) {
     const float2 whole = floor(at), t = at - whole;
     const float2 a = t * (-0.5 + t * (1.0 - 0.5 * t)), b = 1.0 + t * t * (-2.5 + 1.5 * t), c = t * (0.5 + t * (2.0 - 1.5 * t)), d = t * t * (-0.5 + 0.5 * t);
@@ -202,6 +204,13 @@ float4 sharp(uint which, float2 at, float2 size) {
     float4 sum = seenBy(which, float2(middle.x, low.y)) * w[0] + seenBy(which, float2(low.x, middle.y)) * w[1] + seenBy(which, middle) * w[2] + seenBy(which, float2(high.x, middle.y)) * w[3] +
                  seenBy(which, float2(middle.x, high.y)) * w[4];
     sum /= w[0] + w[1] + w[2] + w[3] + w[4];
+    float4 low4 = float4(1e30), high4 = float4(0);
+    [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+        const float4 near = seenAt(which, clamp(int2(whole) + int2(k & 1u, k >> 1u), int2(0), int2(size) - 1));
+        low4 = min(low4, near), high4 = max(high4, near);
+    }
+    const float4 more = (high4 - low4) / 16.0;
+    sum = clamp(sum, low4 - more, high4 + more);
     return float4(max(sum.rgb, 0.0), saturate(sum.a));
 }
 
@@ -309,6 +318,22 @@ void csRead(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         }
         if (all_[0] > 0.0) light[0] /= all_[0];
         light[1] /= max(left, max(all_[1] / 64.0, 1e-9));
+        // Hidden at both moments, as in a notch between two heads: a little that comes through a thick part says nothing sure of what is behind
+        // it (a record holds shares by some thousandths). Then it is as what is seen now in the same notch then.
+        const float known = left.a / max(kHidden * all_[1], 1e-9);
+        [branch] if (known < 1.0) {
+            float4 beside = float4(0), open = float4(0);
+            float all1 = 0.0;
+            [loop] for (uint k = 0u; k < h->moments; ++k) {
+                const Moment m = h->moment[k];
+                if (!within(m, places[0][k])) continue;
+                const Part of = part(m, k, places[0][k], Line(m, q).there(split), true);
+                const float w = m.on + 1e-3;
+                beside += w * of.light, open += w * of.left, all1 += w;
+                if (known < 0.5) places[1][k] = places[0][k], much[1][k] = w * of.left.g;
+            }
+            if (open.a > kHidden * all1) light[1] = lerp(beside / max(open, 1e-9), light[1], known);
+        }
         light[1].a = saturate(light[1].a);
         const float4 rest = through(light[0].a) * light[1];
         grown = light[0] + rest;
