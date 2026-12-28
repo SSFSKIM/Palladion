@@ -44,8 +44,8 @@ std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, s
 /// (edge_step.h): three 32-bit numbers a triangle, by the sides from corner to corner in their order; the triangle's own
 /// where the surface ends. By the places of the corners, since those of a hard edge are apart. Kept beside the mesh of the
 /// same name, and only for frames that ask.
-inline constexpr char kRingLayout[] = "view3d.mesh.ring";
-loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources);
+inline constexpr char kRingLayout[] = "view3d.mesh.ring", kRungRingLayout[] = "view3d.mesh.ring.rungs";  // the second goes on through the lists of rung_request
+loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources, bool rungs = false);
 std::vector<std::uint32_t> rings_of(std::span<const double> positions, std::span<const std::uint32_t> indices);
 /// And those of the triangles that a posed mesh keeps (schema::ShapeMesh), which says itself which corners share a place.
 inline constexpr char kShapeRingLayout[] = "view3d.shape.ring";

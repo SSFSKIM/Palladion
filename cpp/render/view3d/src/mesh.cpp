@@ -253,15 +253,27 @@ class Loader final : public loop::ResidentLoader {
 
 class RingLoader final : public loop::ResidentLoader {
  public:
-  explicit RingLoader(ResourceFn resources) : resources_(std::move(resources)) {}
+  RingLoader(ResourceFn resources, bool rungs) : resources_(std::move(resources)), rungs_(rungs) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
     loop::ResidentLayout out;
-    out.bytes = std::uint64_t(verified(bytes(id), "view3d.mesh " + id.hex()).indices()->size()) * sizeof(uint32_t);
+    const auto& mesh = verified(bytes(id), "view3d.mesh " + id.hex());
+    out.bytes = (std::uint64_t(mesh.indices()->size()) + (rungs_ ? coarser_of(id, mesh)->indices.size() : 0)) * sizeof(uint32_t);
     return out;
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
     const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes(id).data());
-    const auto rings = rings_of({mesh.positions()->data(), mesh.positions()->size()}, {mesh.indices()->data(), mesh.indices()->size()});
+    const std::span<const double> positions(mesh.positions()->data(), mesh.positions()->size());
+    auto rings = rings_of(positions, {mesh.indices()->data(), mesh.indices()->size()});
+    // Each of the coarser lists is a surface of its own, whose triangles go on after those before it.
+    if (rungs_) {
+      const auto coarser = coarser_of(id, mesh);
+      std::vector<std::uint32_t> all = coarser->indices;
+      if (!mesh.normals() || !mesh.normals()->size())  // whose lists name corners
+        for (std::uint32_t& i : all) i = mesh.indices()->Get(i);
+      const auto own = std::uint32_t(rings.size() / 3);
+      for (const shapes::Rung& r : coarser->rungs)
+        for (const std::uint32_t t : r.count ? rings_of(positions, std::span(all).subspan(r.first, r.count)) : std::vector<std::uint32_t>{}) rings.push_back(own + r.first / 3 + t);
+    }
     if (dst.size() != layout.bytes || dst.size() != std::as_bytes(std::span(rings)).size()) throw std::invalid_argument("view3d.mesh " + id.hex() + ": invalid destination");
     std::memcpy(dst.data(), rings.data(), dst.size());
   }
@@ -269,6 +281,7 @@ class RingLoader final : public loop::ResidentLoader {
  private:
   std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return bytes_of(resources_, id); }
   const ResourceFn resources_;
+  const bool rungs_;
 };
 
 // Sides between the same two places lead round: each to the one before it, the first to the last.
@@ -345,8 +358,8 @@ std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<cons
   return rings_by(place, indices);
 }
 
-loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
-  return {kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources)};
+loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources, bool rungs) {
+  return {rungs ? kRungRingLayout : kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources, rungs)};
 }
 loop::ResidentRequest shape_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
   return {kShapeRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<ShapeRingLoader>(resources)};

@@ -238,7 +238,10 @@ std::string edge_group(float contrast);  // "areas.16", and "samples" for 0
 float edge_contrast(const graph::ResolvedPreset&, bool lit);  // 0 too where the class has no such kind
 /// What such a view reads beside the scene's own: a table, and which triangles lie beside each in its mesh. For FrameData's
 /// `also`, after all else in it.
-std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3&, const ResourceFn&);
+std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3&, const ResourceFn&, std::uint32_t picture_height = 0);
+/// The meshes some copies of which may be drawn by coarser lists of their triangles, in a picture so high (0: none), in the
+/// names' order. Those are asked for by rung_request.
+std::vector<ir::Hash> coarser_meshes(const scene::Scene3&, std::uint32_t picture_height);
 /// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
 bool reads_view(std::string_view kind);
 

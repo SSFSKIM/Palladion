@@ -59,7 +59,13 @@ std::vector<ir::Hash> named_meshes(const scene::Scene3& s) {
   named.erase(std::ranges::unique(named).begin(), named.end());
   return named;
 }
-// Of those, the ones that are asked for with their coarser versions: for a picture so high, some copies of them may be drawn by those.
+std::uint64_t word(const ir::Hash& h) {
+  std::uint64_t w;
+  std::memcpy(&w, h.bytes.data(), sizeof w);
+  return w;
+}
+}  // namespace
+
 std::vector<ir::Hash> coarser_meshes(const scene::Scene3& s, std::uint32_t picture_height) {
   std::vector<ir::Hash> out;
   for (const auto& placed : s.runs)
@@ -70,12 +76,6 @@ std::vector<ir::Hash> coarser_meshes(const scene::Scene3& s, std::uint32_t pictu
   out.erase(std::ranges::unique(out).begin(), out.end());
   return out;
 }
-std::uint64_t word(const ir::Hash& h) {
-  std::uint64_t w;
-  std::memcpy(&w, h.bytes.data(), sizeof w);
-  return w;
-}
-}  // namespace
 
 std::shared_ptr<const DrawSet> DrawSet::of(const scene::Scene3& s, std::uint32_t steps3d, const loop::ResidentSet* residents) {
   auto out = std::make_shared<DrawSet>();
