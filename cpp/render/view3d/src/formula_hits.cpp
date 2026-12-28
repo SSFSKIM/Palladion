@@ -146,7 +146,7 @@ void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) const {
   move.name = "formula hits";
   move.uses[0] = {own(Lists), Read, cs | gpu::kStageIndirect};
   for (const U k : {2u, 3u, 5u}) move.uses[k].access = ReadWrite;
-  for (const auto& use : id_step::uses(n)) tiles.uses.push_back(use), move.uses.push_back(use);
+  for (const auto& use : id_step::uses()) tiles.uses.push_back(use), move.uses.push_back(use);
   // Provisional: the tiles as engine.surfaces' own finding; the hits by what a formula of 300 operations took an L4 for each.
   tiles.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(200'000)}}};
   move.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"formula operations", Cost::Fs::fs(10'000)}}, std::max<U>(1, U(kernel_of_.size()))};

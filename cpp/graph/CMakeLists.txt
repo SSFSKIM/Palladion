@@ -85,6 +85,9 @@ pld_graph_test(pld_graph_absent_test SOURCES tests/absent_test.cpp DEPS pld_grap
 # A slot asked for by its name (RecordContext::use, address, handle): what it gives and what is refused.
 pld_graph_test(pld_graph_slot_name_test SOURCES tests/slot_name_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# What lies where a slot says (Fragment::holds): who reads the slot reads that too.
+pld_graph_test(pld_graph_holds_test SOURCES tests/holds_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 # pld-graph: a graph, its plan and an instance printed; what planning costs on the CPU (the M2 report's figures). Over
 # the test kinds and the stand-ins on the trace device; not a test, and in no production library.
 add_executable(pld-graph tools/pld_graph.cpp)

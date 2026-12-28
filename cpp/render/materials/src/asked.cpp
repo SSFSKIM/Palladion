@@ -156,24 +156,23 @@ void Asked::put(const CpuContext& c, Room room, U step) const {
     }
 }
 
-std::vector<PassTemplate> Asked::begin(const NodeShape& n) const {
+void Asked::begin(Fragment& f, const NodeShape& n) const {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
-  std::vector<PassTemplate> out{{"asked.initialize", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(first_ + Initial), Read, copy}, {SlotRef::own(first_ + Work), Write, copy}}, {}, {}}};
+  f.passes.push_back({"asked.initialize", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(first_ + Initial), Read, copy}, {SlotRef::own(first_ + Work), Write, copy}}, {}, {}});
   if (const std::size_t made = n.inputs[textures_].size()) {
     PassTemplate p{"asked.textures", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(first_ + Work), ReadWrite, cs}, {SlotRef::own(first_ + Made), Read, cs}}, {}, {}, first_ + Made};
     for (std::size_t e = 0; e < made; ++e) p.uses.push_back({SlotRef::input(textures_, std::int32_t(e)), Read, cs});
-    out.push_back(std::move(p));
+    hold(f, SlotRef::own(first_ + Work), p);  // the textures, which the authors' kernels read by the handles in it
+    f.passes.push_back(std::move(p));
   }
-  return out;
 }
 PassTemplate Asked::groups() const {
   constexpr U cs = gpu::kStageCompute;
   return {"asked.groups", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(first_ + Work), ReadWrite, cs}, {SlotRef::own(first_ + Groups), Write, cs}}, {}, {}};
 }
-PassTemplate Asked::answers(const NodeShape& n) const {
+PassTemplate Asked::answers() const {
   constexpr U cs = gpu::kStageCompute;
   PassTemplate p{"asked.answers", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(first_ + Work), ReadWrite, cs}, {SlotRef::own(first_ + Groups), Read, cs | gpu::kStageIndirect}}, {}, {}};
-  for (std::size_t e = 0; e < n.inputs[textures_].size(); ++e) p.uses.push_back({SlotRef::input(textures_, std::int32_t(e)), Read, cs});
   p.cut = CutAxis{"asked slabs", 1, std::nullopt};
   p.cost = Cost{Cost::Fs::fs(500'000), {}, {{"asked operations", package::operation_price(cls_)}, {"asked reads", package::read_price()}}, kMostSlabs};
   return p;

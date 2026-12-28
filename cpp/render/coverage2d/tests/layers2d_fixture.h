@@ -15,6 +15,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
@@ -121,10 +122,11 @@ struct PicturesWorld {
     graph::register_graph_tuning(r);
     register_layer2d(r, options);
     register_layers2d(r, options);
+    register_soft2d(r, options);
     register_pictures_check(r, now);
     std::string error;
     for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-      for (const char* kind : {kLayerKind, kLayersKind})
+      for (const char* kind : {kLayerKind, kLayersKind, kSoftKind})
         if (std::ranges::any_of(r.members(kind, kGroup), [&](const auto* m) { return m->runs_on(cls); }) && !r.prefer(kind, cls, {kGroup}, &error)) throw std::logic_error(error);
     reg = r.freeze();
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
@@ -145,13 +147,15 @@ struct PicturesWorld {
   }
 };
 
-// What a run made: the pictures' words, and which member drew them. `run`: off, it is only instantiated.
+// What a run made: the pictures' words, and which member drew them. `run`: off, it is only instantiated. `soft`: the blurred
+// pictures that paint their draws change with every frame, so the frame draws them for itself (drawn_soft.h).
 struct PicturesRun {
   std::vector<uint32_t> pixels, tiles;
   std::vector<std::vector<Y5>> want;  // the pictures as the CPU draws them
   std::string error, member;
   std::map<std::string, uint64_t> ns;  // of a timed world: by pass, what the node's took; one entry where they are timed together
   uint64_t layer_words = 0;  // a kept layer took more than its first size had: it is run again with this many
+  size_t soft = 0;           // blurred pictures that the frame drew for itself, for the pictures' draws
   std::vector<Y5> picture(const DrawnLayers::Picture& p) const {
     std::vector<Y5> out(size_t(p.width) * p.height);
     std::memcpy(out.data(), &pixels.at(1024 * p.tile), 16 * out.size());
@@ -160,7 +164,7 @@ struct PicturesRun {
 };
 
 inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const DrawnLayers>& drawn, const CpuResources& resources,
-                                std::shared_ptr<LayerStore> store = {}, bool run = true, uint64_t room = 0, bool each_pass = false, bool wanted = true) {
+                                std::shared_ptr<LayerStore> store = {}, bool run = true, uint64_t room = 0, bool each_pass = false, bool wanted = true, loop::ResidentStore* soft = nullptr) {
   PicturesRun out;
   *w.now = drawn;
   scene::DescriptionBuilder empty;
@@ -173,12 +177,27 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
   if (!store) store = std::make_shared<LayerStore>();
   store->draw_on(w.device.deviceClass());
   producers.layers = LayerData::make(drawn->contents(), store);
-  producers.coverage = FrameData::make(frame, nullptr, nullptr, nullptr, LightSteps::Cpu, nullptr, nullptr, nullptr, drawn);
+  std::vector<graph::BlurredNode> blurred;
+  PictureHistory history;
+  if (soft) {
+    std::vector<std::pair<PictureHistory::Draw, ir::Hash>> before;  // as if the frame before had shown others in their places
+    for (uint32_t i = 0; i < drawn->pictures().size(); ++i)
+      for (const scene::Draw2* x : drawn->pictures()[i].frame->overlay[0]->draws)
+        for (uint32_t k = 0; k < 64; ++k) before.push_back({{1u << 31 | i, x->entity, k / 4, k % 4}, {}});
+    history.standing(before);
+    const KeepPictures keep{*soft, history, 16, 16, resources};
+    const auto own = FrameData::open(frame, nullptr, nullptr, nullptr, nullptr, &keep, nullptr, drawn, true);
+    own->settle(LightSteps::Cpu, &keep);
+    if (own->soft()) blurred = soft2d_nodes(*own->soft()), out.soft = own->soft()->pictures().size();
+    producers.coverage = own;
+  } else {
+    producers.coverage = FrameData::make(frame, nullptr, nullptr, nullptr, LightSteps::Cpu, nullptr, nullptr, nullptr, drawn);
+  }
   const regions::FrameContext context(frame, w.settings, resources, producers);
   graph::GraphBuilder b(*w.reg);
   std::vector<graph::Input> read;
   for (const LayerName& n : drawn->names()) read.push_back(graph::Input::of(b.add(kLayerKind, layer_params(n))));
-  const auto made = b.add(kLayersKind, layers2d_params(*drawn), {std::move(read)});
+  const auto made = b.add(kLayersKind, layers2d_params(*drawn), {std::move(read), {}, {}, graph::blurred_nodes(b, blurred)});
   const auto kept = b.add(kPicturesCapture, {graph::Value::u32(uint32_t(drawn->tiles()))}, {{graph::Input::of(made)}});
   b.picture(b.add(kPicturesFrame, {}, {{graph::Input::of(kept)}}));
   auto built = b.build();
@@ -261,7 +280,7 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
     if (!out.error.empty()) return out;
   }
   if (out.layer_words && !room) {
-    PicturesRun again = run_pictures(w, drawn, resources, store, true, out.layer_words, each_pass);
+    PicturesRun again = run_pictures(w, drawn, resources, store, true, out.layer_words, each_pass, wanted, soft);
     again.want = std::move(out.want);
     return again;
   }

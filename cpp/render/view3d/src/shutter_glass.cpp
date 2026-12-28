@@ -84,9 +84,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         return p;
       }
       case Build: {
-        auto p = glass_step::build(pc.device_class, nodes.front(), kOwn);
-        lit_step::front_uses(p, nodes.front(), gpu::kStageFragment);
-        return p;
+        return glass_step::build(pc.device_class, nodes.front(), kOwn);
       }
       case Route: {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None,
@@ -107,6 +105,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         p.uses.push_back(own(kLayer, Read, cs));
         kept(p, ReadWrite);
         std::erase_if(p.uses, [first = true](const UseTemplate& u) mutable { return u.slot == SlotRef::own(raster_step::kDepth) && !std::exchange(first, false); });
+        std::erase_if(p.uses, [](const UseTemplate& u) { return u.slot.space == SlotRef::Space::Input; });  // the layer's slot leads to them
         return p;
       }
       case Report: return glass_step::report(kOwn);
@@ -122,6 +121,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       for (const auto& [own, given] : {std::pair{U(id_step::kIds), U(DrawnIds)}, {U(raster_step::kDepth), U(DrawnDepth)}})
         if (use.slot == SlotRef::own(own)) use.slot = drawn(given);
   }
+  hold(f, SlotRef::own(id_step::kAddresses), f.passes[Addresses]);
+  hold(f, SlotRef::own(kLayer), f.passes[Layer]);
   return f;
 }
 

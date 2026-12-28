@@ -41,8 +41,9 @@ void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false, b
 /// The pass that draws, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
-/// What a pass that shades reads beside the numbers; its kernel gets the address of the first use, kAddresses' slot.
-std::vector<graph::UseTemplate> uses(const graph::NodeShape& view);
+/// What a pass that shades reads beside the numbers, whose first use is kAddresses' slot, of which its kernel gets
+/// the address; the products that the addresses lead to it reads through that, where graph::hold says so of the pass that writes them.
+std::vector<graph::UseTemplate> uses();
 
 /// As raster_step's, whose `fits` and `counts` hold here too. The context's first node is the view's.
 graph::Sizes sizes(const graph::SizeContext&);

@@ -208,7 +208,7 @@ Fragment plan(std::span<const NodeShape> nodes, const materials::Asked* asked) {
     if (!n.inputs[Before].empty())
       for (const U part : parts) p.uses.push_back({SlotRef::input(Before, 0, part), Read, cs});
   };
-  f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}));
+  f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes})), hold(f, SlotRef::own(Addresses), f.passes.back());
   f.passes.push_back({"light.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Work), Write, copy}}, {}, {}});
   auto begin = pass("light.begin");
   uses(begin, {Light, Shown, Squares, PlacesOf}, Write), before(begin, {Light, Shown, Squares, PlacesOf, StateOf});
@@ -221,9 +221,9 @@ Fragment plan(std::span<const NodeShape> nodes, const materials::Asked* asked) {
   uses(recall, {Learned}, Write), before(recall, {Learned});
   f.passes.push_back(std::move(recall));
   if (asked)
-    for (auto& p : asked->begin(n)) f.passes.push_back(std::move(p));
+    asked->begin(f, n);
   auto paths = pass("light.paths");
-  paths.uses = id_step::uses(n);
+  paths.uses = id_step::uses();
   paths.uses.front().slot = SlotRef::own(Addresses);
   paths.uses.push_back({SlotRef::own(Values), Read, cs});
   for (const U port : {U(Seen), U(Casters), U(Veils)})
@@ -241,7 +241,7 @@ Fragment plan(std::span<const NodeShape> nodes, const materials::Asked* asked) {
     further.uses[pieces].access = ReadWrite;
     for (U round = 0; round < n.param("rounds")->u; ++round) {
       f.passes.push_back(paths), paths.uses[pieces].access = ReadWrite;  // the first round's is the first to write them
-      for (U wave = 0; wave < kWaves; ++wave) f.passes.push_back(asked->groups()), f.passes.push_back(asked->answers(n)), f.passes.push_back(further);
+      for (U wave = 0; wave < kWaves; ++wave) f.passes.push_back(asked->groups()), f.passes.push_back(asked->answers()), f.passes.push_back(further);
     }
   } else {
     f.passes.push_back(std::move(paths));

@@ -1228,6 +1228,7 @@ namespace rsh = palladion::graph::rshaders;
 namespace dpush = palladion::graph::rshaders::push::defined;
 namespace tpush = palladion::graph::rshaders::push::table;
 namespace apush = palladion::graph::rshaders::push::absent;
+namespace hpush = palladion::graph::rshaders::push::holds;
 
 namespace {
 
@@ -1272,6 +1273,22 @@ struct PanedPush {
 static_assert(sizeof(PanedPush) == apush::gPaned::size && offsetof(PanedPush, pane) == apush::gPaned::offset::pane &&
               offsetof(PanedPush, input) == apush::gPaned::offset::input &&
               offsetof(PanedPush, output) == apush::gPaned::offset::output);
+struct ColoursPush {
+  std::uint64_t colours;
+  std::uint32_t count, seed;
+};
+static_assert(sizeof(ColoursPush) == hpush::gColours::size && offsetof(ColoursPush, seed) == hpush::gColours::offset::seed);
+struct HandOnPush {
+  std::uint64_t table, at;
+};
+static_assert(sizeof(HandOnPush) == hpush::gPoint::size && offsetof(HandOnPush, at) == hpush::gPoint::offset::at);
+struct FollowPush {
+  std::uint64_t table, second;
+  std::uint32_t extent[2];
+  std::uint64_t input, output;
+};
+static_assert(sizeof(FollowPush) == hpush::gFollow::size && offsetof(FollowPush, second) == hpush::gFollow::offset::second &&
+              offsetof(FollowPush, input) == hpush::gFollow::offset::input && offsetof(FollowPush, output) == hpush::gFollow::offset::output);
 
 }  // namespace
 
@@ -1525,6 +1542,78 @@ void register_lifetime(Registry& r) {
     g.impl(std::move(i), {{absent, "csPane"}, {absent, "csPaned"}});
     g.line(id, id);
   }
+  // g.colours, and g.led with its variants: a list of colours that "follow" finds by the address in the slot `table`. Its last
+  // pass that names it is "point"; "second" then begins a slot of the same size.
+  const auto holds = rsh::holds();
+  const auto colours = [t = threads_1d(holds, "csColours")](RecordContext& c, Pass& p, gpu::Pipeline* pl, std::size_t to, std::uint32_t seed) {
+    const std::uint32_t n = c.width * c.height;
+    dispatch(p, pl, ColoursPush{p.address(to), n, seed}, groups(n, t[0]));
+  };
+  {
+    g.kind(stage6("g.colours", {}, {u32("seed")}));
+    Implementation i;
+    i.kind = i.id = "g.colours";
+    i.forms = {"g.f32b", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return one(pass("make", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)})); };
+    i.exec.record = [colours](RecordContext& c) {
+      with_pass(c, pipe(c, 0), [&](Pass& p) { colours(c, p, pipe(c, 0), 0, c.nodes[0]->params[0].u); });
+    };
+    g.impl(std::move(i), {{holds, "csColours"}});
+    g.line("g.colours", "g.colours");
+  }
+  for (const bool input : {false, true})
+    for (const bool says : {true, false}) {
+      const std::string id = std::string("g.led") + (input ? ".input" : "") + (says ? "" : ".false");
+      std::vector<PortDecl> ports{port("in", display())};
+      if (input) ports.push_back(port("first", display()));
+      g.kind(stage6(id, std::move(ports), {u32("seed")}));
+      Implementation i;
+      i.kind = i.id = id;
+      i.forms = {"g.f32", "", {{"g.f32"}}};
+      if (input) i.forms.inputs.push_back({"g.f32b"});
+      enum : std::uint32_t { Table, Second, First };
+      i.exec.plan = [input, says](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        for (const char* role : {"table", "second", "first"}) {
+          if (input && role == std::string("first")) continue;
+          f.slots.emplace_back().role = role;
+          f.slots.back().lifetime_local = true;
+        }
+        const SlotRef first = input ? SlotRef::input(1) : SlotRef::own(First);
+        if (!input) f.passes.push_back(pass("first", gpu::PassKind::Compute, {use(first, W, kC)}));
+        f.passes.push_back(pass("point", gpu::PassKind::Compute, {use(first, R, kC), use(SlotRef::own(Table), W, kC)}));
+        f.passes.push_back(pass("second", gpu::PassKind::Compute, {use(SlotRef::own(Second), W, kC)}));
+        f.passes.push_back(pass("follow", gpu::PassKind::Compute, {use(SlotRef::own(Table), R, kC), use(SlotRef::own(Second), R, kC),
+                                                                 use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}));
+        if (says) f.holds = {{SlotRef::own(Table), {first}}};
+        return f;
+      };
+      i.exec.sizes = [input](const SizeContext& c) {
+        Sizes s;
+        const std::uint64_t bytes = std::uint64_t(c.width) * c.height * 16;
+        s.slots = {16, bytes};
+        if (!input) s.slots.push_back(bytes);
+        return s;
+      };
+      i.exec.record = [colours, t = threads(holds, "csFollow")](RecordContext& c) {
+        const std::string& name = c.tmpl.name;
+        gpu::Pipeline* pl = pipe(c, name == "point" ? 1 : name == "follow" ? 2 : 0);
+        with_pass(c, pl, [&](Pass& p) {
+          const std::uint32_t seed = c.nodes[0]->params[0].u;
+          if (name == "point") dispatch(p, pl, HandOnPush{p.address(1), p.address(0)}, 1);
+          else if (name == "follow") dispatch(p, pl, FollowPush{p.address(0), p.address(1), {c.width, c.height}, p.handle(2), p.handle(3)}, groups(c.width, t[0]), groups(c.height, t[1]));
+          else colours(c, p, pl, 0, name == "first" ? seed : seed + 1);
+        });
+      };
+      g.impl(std::move(i), {{holds, "csColours"}, {holds, "csPoint"}, {holds, "csFollow"}});
+      g.line(id, id);
+    }
+}
+
+std::array<float, 4> colour_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed) {
+  const std::uint32_t h = mix(y * width + x, seed, 0x5D, 0);
+  const auto q8 = [h](int shift) { return float(h >> shift & 255) / 256.0f; };
+  return {q8(0), q8(8), q8(16), q8(24)};
 }
 
 std::array<float, 4> pane_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed) {

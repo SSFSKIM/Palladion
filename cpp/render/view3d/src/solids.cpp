@@ -108,9 +108,9 @@ Fragment plan_tiles(const NodeShape&) {
   auto views = compute("solids.views", {use(refs, Write)}, {}, 3 * kViews);
   auto of = compute("solids.spans", {use(spans, Write)}, {{"view pixels", Cost::Fs::fs(20'000)}});  // provisional, as all of these
   auto reach = compute("solids.reach", {use(tiles, Write)}, {{"tiles", Cost::Fs::fs(20'000'000)}});
-  for (PassTemplate* p : {&views, &of})
-    for (U v = 0; v < kViews; ++v)
-      for (const U k : kOfSurfaces) add(*p, {seen(v, k)});
+  for (U v = 0; v < kViews; ++v)
+    for (const U k : kOfSurfaces) add(views, {seen(v, k)});
+  hold(f, refs, views);
   for (PassTemplate* p : {&of, &reach}) add(*p, {moves, refs, moved(1, ViewKinds)});
   add(reach, {spans, moved(1, ViewLists)});
   f.passes.push_back(std::move(views)), f.passes.push_back(std::move(of)), f.passes.push_back(std::move(reach));
@@ -219,6 +219,7 @@ Fragment plan(const NodeShape& node) {
   };
   auto views = compute("solids.views", {use(refs, Write)}, {}, 3 * kViews);
   views_of(views);
+  hold(f, refs, views);
   const auto fill = [](const char* name, SlotRef s) { return PassTemplate{name, gpu::PassKind::Fill, 0, Axis::None, {use(s, Write, gpu::kStageCopy)}, {}, {}}; };
   auto gather = compute("solids.gather", {use(asked, ReadWrite), use(queue, ReadWrite)}, {{"tiles", Cost::Fs::fs(1'000'000)}}, readers);
   add(gather, {moves, SlotRef::input(Tiles, 0, SolidTilesOf)});
@@ -226,7 +227,6 @@ Fragment plan(const NodeShape& node) {
   auto pixels = compute("solids.pixels", {use(queue, Read, gpu::kStageCompute | gpu::kStageIndirect), use(SlotRef::output(graph::Port::Main, SolidsSolid), Write), use(SlotRef::output(graph::Port::Main, SolidsVeil), Write)},
                         {{"pixels", Cost::Fs::fs(300'000)}});
   add(pixels, {asked, moves, refs, moved(1, ViewLists), moved(1, ViewKinds)});
-  views_of(pixels);
   f.passes = {std::move(views), fill("solids.clear.asked", asked), fill("solids.clear.queue", queue), std::move(gather), std::move(pixels),
               {"solids.report", gpu::PassKind::Copy, 0, Axis::None, {use(queue, Read, gpu::kStageCopy), use(SlotRef::own(Report), Write, gpu::kStageCopy)}, {}, {}}};
   f.judged = {{"solids", {Report}}};

@@ -126,7 +126,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   for (const U s : {U(Rays), U(More), U(Means), U(Sides)}) f.slots[s].lifetime_local = true;
   const auto shades = [&](const char* name) {
     PassTemplate p{name, gpu::PassKind::Compute};
-    auto uses = id_step::uses(n);
+    auto uses = id_step::uses();
     uses.front().slot = SlotRef::own(Addresses);
     p.uses = std::move(uses);
     p.uses.push_back({SlotRef::own(Values), Read, cs});
@@ -147,7 +147,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   };
   constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16", "mirror.spread"};
   for (const U pass : passes_of(tells, own)) {
-    if (pass == WriteAddresses) f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}));
+    if (pass == WriteAddresses) f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes})), hold(f, SlotRef::own(Addresses), f.passes.back());
     else if (pass == Clear) f.passes.push_back({"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}});
     else if (pass == ClearTiles) f.passes.push_back({"mirror.clear_tiles", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Tiles), Write, copy}}, {}, {}});
     else if (pass == Copy) f.passes.push_back({"mirror.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}});

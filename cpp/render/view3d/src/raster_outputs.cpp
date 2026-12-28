@@ -53,9 +53,10 @@ void shade(FusedForm& f, FusedOutput o) {
     g.slots = id_step::slots();
     g.slots.push_back(step::tables());
     auto inputs = step::raster_uses(kTables, SlotRef::own(id_step::kIds), nodes[kComposite], kComposite);
-    std::ranges::copy(id_step::uses(nodes.front()), std::back_inserter(inputs));
+    std::ranges::copy(id_step::uses(), std::back_inserter(inputs));
     g.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
                 fused::pass(o, pc.device_class, std::move(inputs), kOutput, fused::Backdrop::Shaded)};
+    hold(g, SlotRef::own(id_step::kAddresses), g.passes[Addresses]);
     g.passes[Compose].name = id;
     fused::tell_rows(o, g, fused::Backdrop::Shaded);
     return g;

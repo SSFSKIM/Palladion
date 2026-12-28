@@ -43,9 +43,9 @@ class Asked {
   void sizes(const graph::SizeContext&, Room, graph::Sizes& s) const;
   void put(const graph::CpuContext&, Room, std::uint32_t step) const;  // of the shutter's step whose turns the looks have
 
-  std::vector<graph::PassTemplate> begin(const graph::NodeShape&) const;  // one or two
+  void begin(graph::Fragment&, const graph::NodeShape&) const;  // adds one or two
   graph::PassTemplate groups() const;
-  graph::PassTemplate answers(const graph::NodeShape&) const;
+  graph::PassTemplate answers() const;
   void record_begin(graph::RecordContext&, std::uint32_t which) const;  // which of `begin`
   /// `across`: how many of the asker's own groups are in a row.
   void record_groups(graph::RecordContext&, Room, std::uint32_t turn, std::uint32_t across) const;

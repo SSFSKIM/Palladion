@@ -124,9 +124,11 @@ struct Form {
   std::string rounding;   // the rounding function a kernel stores with ("" for none)
   bool surface = false;   // its components are the planes of an encoder surface: a root into a sink (stage 7)
   /// Its structures name those of its producer's inputs: a top-level structure, whose instances lie in the products
-  /// that its node reads in Structure components, and which holds their addresses and not their content. So:
-  ///   - a pass that asks rays of the product (a Read at kStageCompute) reads those too. The lowering adds the uses, and
-  ///     the kind that asks wires the one product and no other;
+  /// that its node reads in Structure components, and which holds their addresses and not their content. It is the form's
+  /// way to declare what a fragment does with Fragment::holds, of every such input and for whichever member makes it, and
+  /// the lowering makes the same of both (PlanProduct::holds). So, of either:
+  ///   - a pass that asks rays of the product, or reads any holder with a kernel, reads those too. The lowering adds the
+  ///     uses, and the kind that asks wires the one product and no other;
   ///   - the product is stored only over products: where one of those inputs is kept, so is it, and nobody is asked;
   ///   - a stored one is an answer only while it names the very products those inputs have now (ProductRequest::names);
   ///   - a retry carries no private one over from the attempt before it, and makes it again.
@@ -287,6 +289,11 @@ struct UseTemplate {
   std::uint16_t part = 0, parts = 0;
   /// An accumulator: a Write at the run's first repetition and a ReadWrite at every later one.
   bool accumulate = false;
+  /// Of a read of a slot that holds where others lie (Fragment::holds): this pass's kernel reads nothing through it, though it
+  /// reads the slot, or only hands it on. So it is no reader of what lies there. Nothing checks that: where the kernel does read
+  /// through it, or writes what it found there into another slot that isn't said to hold it, the chain is cut here by hand, and
+  /// a review looks at each place that says this. In the plan's print.
+  bool unfollowed = false;
   bool operator==(const UseTemplate&) const = default;
 };
 
@@ -444,7 +451,23 @@ struct PassTemplate {
   /// A Compute, Render or Native pass. In the plan's print. Absent (Sizes::absent), it gives the pass no row.
   std::optional<std::uint32_t> table;
   std::uint32_t tile_width = 0, tile_height = 0;  // a Render pass with a tile stage (gpu::PassDecl::tileWidth)
+  /// What it reads through the holders it reads (Fragment::holds). The lowering writes it when it plans the fragment, and
+  /// nobody else: a use that a template needs is one of its `uses`.
+  struct Through {
+    SlotRef slot;
+    std::uint32_t stages = 0;
+    std::uint32_t by = 0;  // the use that leads there: of `uses`, and past them of `through`
+    bool operator==(const Through&) const = default;
+  };
+  std::vector<Through> through = {};
   bool operator==(const PassTemplate&) const = default;
+};
+
+/// A slot in which a pass writes the addresses, or handles, of others (Fragment::holds).
+struct Holding {
+  SlotRef holder;                // an own slot or an output
+  std::vector<SlotRef> targets;  // own slots, inputs (each element by its number, never kStep) or outputs
+  bool operator==(const Holding&) const = default;
 };
 
 /// Where the implementation is judged: after the last write of these Readback slots, the segment ends (on apple_tile, at
@@ -482,6 +505,24 @@ struct Fragment {
   std::vector<PassTemplate> passes;
   std::vector<JudgedPoint> judged;
   std::vector<Complement> complements;  // sets of cut templates that write slots whole together
+  /// The slots in which its passes write where others lie: their addresses or handles, or indices that lead into their
+  /// memory. Said once, here; who reads the holder follows them, and the graph can't see that it does. So every pass whose
+  /// kernel reads a holder counts as a reader of its targets, at the stages it reads it at, without its template naming
+  /// them: for how long their memory is theirs, for barriers, and for RecordContext::address (not for the places in
+  /// RecordContext::uses). A target that is itself a holder brings its own.
+  ///   - A holder that is an output does the same in every work that reads the product, however far from here
+  ///     (PlanProduct::holds). There the reader can't ask for a target: it has no name for it.
+  ///   - Such a product is stored only over products, is an answer only while it names those very ones, and is never carried
+  ///     over to a retry (Form::names_inputs has the same). One that holds an own slot, or ids, which nobody stores, can't
+  ///     be stored: where it would be, the plan is refused by name.
+  ///   - A holder that a frame has none of (Sizes::absent) brings nothing, nor does a use of one that says it isn't followed
+  ///     (UseTemplate::unfollowed), nor a pass's own Write of a target, which says that it reads nothing of it.
+  /// Refused by name when the fragment is planned: a holder that no pass writes, which a pass's table is too (only the pass
+  /// whose row it is reads it, and names what it wrote there); a target that no pass which writes the holder names, or
+  /// reads through another holder, since it needs the address; a holder that is its own target; and a copy of a holder to a slot
+  /// that isn't said to hold the same, or to hold the copied one, which leads there. Any other omission is not seen,
+  /// but by InstanceContext::lifetime_fill or PALLADION_GPU_FILL_LIVES. In the plan's print.
+  std::vector<Holding> holds;
   /// The capacities its sizes read and its judge reports, by role. A capacity is learned per (kind, implementation,
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
@@ -525,6 +566,18 @@ struct Fragment {
   std::uint32_t row_quantum = 1;
   bool operator==(const Fragment&) const = default;
 };
+
+/// Says of `holder`, a slot into which the pass `filled` writes where others lie, that it leads to all that the pass names beside
+/// it (Fragment::holds), but for own Stream slots, whose memory is theirs all the frame. Nothing is said where that is nothing.
+void hold(Fragment& fragment, const SlotRef& holder, const PassTemplate& filled);
+
+/// The stages at which a pass follows the addresses that it reads: a kernel's, and a build's of structures. A copy hands them
+/// on, so the slot it writes is a holder of its own.
+inline constexpr std::uint32_t kFollows = gpu::kStageCompute | gpu::kStageVertex | gpu::kStageFragment | gpu::kStageTile | gpu::kStageStructure;
+/// What a pass with these uses comes to through the holders it reads (Fragment::holds), theirs included: each at those of
+/// `stages` that the use which leads there is made at, and not through a use that says it isn't followed, unless `stages` is
+/// ~0: then it is all that the pass could have the addresses of. `by` counts through `uses`, and past them through what is returned.
+std::vector<PassTemplate::Through> through(const Fragment& fragment, std::span<const UseTemplate> uses, std::uint32_t stages);
 
 /// A use's slot by its template's name for it, for a refusal: an own slot by role, an output or an input by port.
 std::string slot_ref_name(const Fragment& fragment, const SlotRef& slot);
@@ -931,6 +984,7 @@ struct RecordContext {
   Region needed{};
   std::uint32_t row = 0;  // the pass's row of its table (table())
   const Fragment* fragment = nullptr;  // `tmpl`'s, for the roles in a refusal
+  std::span<const std::vector<std::uint32_t>> through = {};  // as `uses`, per PassTemplate::through
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -950,13 +1004,12 @@ struct RecordContext {
   ///
   /// Refused by name, typed Defect: the recording fails, as with a refused pin, and what the callback records after is
   /// never submitted. The answer is then kNoUse, or 0.
-  ///   - The pass's template names no such slot. Always: a pointer that a kernel reads through 0 hangs a GPU, and no
-  ///     validation layer tells of it.
+  ///   - The pass's template names no such slot, and no holder it reads leads there (Fragment::holds). Always: a pointer
+  ///     that a kernel reads through 0 hangs a GPU, and no validation layer tells of it.
   ///   - The template names it, and this frame has none of it (an absent element, Sizes::absent), unless `ask` says that
   ///     it may be missing.
   ///   - The use became several graph uses (every component of a form that has more, a product in parts, every element),
-  ///     and `ask` names no part, or one past the last. Of structures asked for rays part 0 is their own, and the others
-  ///     are those that they name (Form::names_inputs).
+  ///     and `ask` names no part, or one past the last.
   /// Where a template names a slot twice, the first use that has what is asked answers. The two may differ in their
   /// parts (one of them kPerRepetition), and which of them answered isn't told: name such a slot by its place in `uses`.
   ///

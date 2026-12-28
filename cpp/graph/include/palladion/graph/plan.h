@@ -133,6 +133,16 @@ struct PlanProduct {
   /// A main product a member of its node's group declares recyclable (Fragment::recyclable): printed, so it moves the
   /// plan's hash only where it is declared. Whether it is recycled is the instance's (Unit::recycling).
   bool recyclable = false;
+  /// What lies elsewhere and is reached through it, of whichever member or fused form makes it: what their fragments declare
+  /// of their outputs (Fragment::holds), and the structures that its form's name (Form::names_inputs). Empty of nearly
+  /// every product. Not printed: the fragments, the forms and the wiring are.
+  struct Held {
+    std::uint32_t component = SlotRef::kAll;  // of this product, the holder
+    std::optional<std::uint32_t> product;     // the product that lies there; none: an own slot of who makes this one
+    std::uint32_t target = SlotRef::kAll;     // its component
+    bool operator==(const Held&) const = default;
+  };
+  std::vector<Held> holds;
   bool operator==(const PlanProduct&) const = default;
 };
 
