@@ -37,6 +37,8 @@ EXPRESSIONS: dict[str, dict] = {
     "awed": {"brows": {"up": .5, "afraid": .35}, "eyes": {"wide": .6}, "mouth": {"oh": .3}},
     "moved": {"brows": {"sad": .75}, "eyes": {"wide": .1, "smile": .3}, "mouth": {"smile": .45, "press": .3}},
     "relieved": {"brows": {"sad": .35}, "eyes": {"low": .35, "smile": .2}, "mouth": {"smile": .6}},
+    # Somebody who isn't there: entranced, stunned, far off in thought.
+    "dazed": {"brows": {"lazy": .25}, "eyes": {"low": .30}, "mouth": {"oh": .10}},
 }
 
 __all__ = ["EXPRESSIONS"]

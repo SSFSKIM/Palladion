@@ -49,7 +49,11 @@ if how == "refused" or how == "no film" and film:
     sys.exit("palladion: error RENDER_FAILED: vkCmdPushConstants pushed a null pointer")
 if how == "hangs":
     time.sleep(60)
-if how == "dies once":
+if how in ("dies once", "late", "lost"):
+    if how != "dies once":
+        with (pid.parent / "palladiond.sock.log").open("a") as f:
+            f.write("\\n[gpu][metal] watchdog: submission 352 is outstanding on the device, with no delivery progress for 20.2 s\\n" if how == "late" else
+                    "\\n[gpu] device lost: metal TurnLost serial 352\\n")
     print("palladiond pid 5 went away while running job render, which may have executed; the job is replayable, so running it again", file=sys.stderr)
 if how == "not by the loop" and os.environ["PALLADION_FRAME_PATH"] == "loop":
     sys.exit("palladion: job render: light in the air is not drawn yet; without PALLADION_FRAME_PATH=loop the present renderer draws it")
@@ -93,13 +97,13 @@ def ask(tmp_path):
         (root / f).write_text(text)
         (root / f).chmod(0o755)
 
-    def go(*scenes, **how):
+    def go(*scenes, late=0, **how):
         (root / "how.json").write_text(json.dumps(how))
         for f in ("asked", "stopped"):
             (root / f).unlink(missing_ok=True)
         out = tmp_path / "out"
         shutil.rmtree(out, ignore_errors=True)
-        code = ("import sys; sys.path.insert(0, 'tests/landing'); import first; "
+        code = (f"import sys; sys.path.insert(0, 'tests/landing'); import first; first.LATE = {late}; "
                 "first.FIRST_S = first.LIMIT_S = first.Bounded.limit = 8; sys.exit(first.main())")
         p = subprocess.run([sys.executable, "-c", code, "--out", out, *scenes], cwd=root, capture_output=True, text=True,
                            env={**os.environ, "PYTHONPATH": f"{root}/python", "__GL_SHADER_DISK_CACHE_PATH": "kept"})
@@ -143,6 +147,21 @@ def test_a_scene_that_the_loop_does_not_draw_fails_though_another_renderer_would
     p, _, _ = ask("water", "default", water="not by the loop")
     assert p.returncode == 1 and "FAILED water still: palladion: job render: light in the air" in p.stdout, p.stdout + p.stderr
     assert "FAILED water film" in p.stdout and "drawn default film" in p.stdout, p.stdout
+
+
+def test_on_a_mac_two_pictures_may_be_late_by_the_watchdog_and_a_third_or_a_lost_card_fails(ask):
+    p, out, _ = ask("default", "view", late=2, default="late")
+    assert p.returncode == 0, p.stdout + p.stderr
+    for what in ("still", "film"):
+        assert f"LATE default {what}: drawn at the second try alone: submission 352 is outstanding on the device" in p.stdout, p.stdout
+    assert "all drawn" in p.stdout and "2 late: default still, default film" in p.stdout, p.stdout
+    assert "watchdog" in (out / "daemon-0.log").read_text()
+    p, _, _ = ask("default", "view", late=2, default="late", view="late")
+    assert p.returncode == 1 and "LATE default film" in p.stdout and "FAILED view still: drawn at the second try alone" in p.stdout, p.stdout
+    p, _, _ = ask("default", late=0, default="late")
+    assert p.returncode == 1 and "FAILED default still: drawn at the second try alone" in p.stdout and "submission 352" in p.stdout, p.stdout
+    p, _, _ = ask("default", late=2, default="lost")
+    assert p.returncode == 1 and "FAILED default still: drawn at the second try alone" in p.stdout and "LATE" not in p.stdout, p.stdout
 
 
 def test_every_scene_of_the_list_is_in_the_repository():
