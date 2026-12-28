@@ -286,6 +286,11 @@ Found while drawn figures took over feelings and the walks of the solid ones (20
 | A body whose chest is turned by itself and leans on something | The face of what it leans on is had by the turn of the whole figure | A part turned for itself and resting at once has not been met |
 | A figure of several sides that lands (`lands=`) with what hangs on it | Refused by name | A chain that comes down on it is worked out in one plane |
 | `.points` of a side that is bent | One cubic fitted to what is drawn as many | For reading, not for drawing |
+| What a part of a figure of several sides gets later that is no colour, opacity or width of a line: another outline (`Transform`), another gradient or picture, a member more | It shows on the side that was drawn; the other half stays as it was made (`rig/alike.py`) | Give it to the part before `add`, or draw both sides |
+| A part whose other half was painted by itself (`g["back part 1"]["mirrored"]`) and whose own drawing is painted too | Each keeps its colour | An author who paints a half by itself means it |
+| `figure.remove(part)` of what a joint carries, and `add` again on the back of what was taken off | The one does nothing, the other is refused by name; so on figures of one side too, and before the 55th | It is taken off with `part.visible = False` or a fade |
+| A head in the world whose camera follows what only the film knows | A line of the script reads it as if the camera hadn't gone; `.live` is right | Where such a camera is isn't known to the script; elsewhere a line reads what is seen |
+| Two stiff pieces of which the one is less than a third as high as the other, though they are the same thing | Each goes with the head, and the one takes the other's place | Told apart from a pin beside glasses by that alone |
 
 ## Open
 
