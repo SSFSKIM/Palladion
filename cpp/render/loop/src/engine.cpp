@@ -1107,6 +1107,11 @@ std::string Engine::failureText(JobId job) {
   return core_.failureText(job);
 }
 
+std::optional<Core::OthersWait> Engine::othersWait(JobId job) const {
+  std::lock_guard l(coreM_);
+  return core_.othersWait(job);
+}
+
 std::optional<std::uint32_t> Engine::failedAt(JobId job) {
   std::lock_guard l(coreM_);
   const auto at = core_.failedAt(job);
@@ -1807,10 +1812,17 @@ void Engine::schedulerLoop() {
     {
       std::unique_lock l(in.m);
       requireNonWorker("scheduler inbox");
-      in.cv.wait(l, [&] { return in.closed || !in.q.empty(); });
+      const auto comes = [&] { return in.closed || !in.q.empty(); };
+      if (!dueNs_) in.cv.wait(l, comes);
+      else in.cv.wait_until(l, start_ + std::chrono::nanoseconds(dueNs_), comes);
       if (in.closed) return;
-      e = std::move(in.q.front());
-      in.q.pop_front();
+      if (in.q.empty()) {
+        e.kind = Event::Kind::Tick;
+        e.ns = std::max(in.now(), dueNs_);
+      } else {
+        e = std::move(in.q.front());
+        in.q.pop_front();
+      }
       drained = in.q.empty();
       ++in.stepping;
     }
@@ -1828,6 +1840,7 @@ void Engine::schedulerLoop() {
       std::lock_guard l(coreM_);
       const bool was = core_.loadPaused();
       core_.step(e, out);
+      dueNs_ = core_.dueNs();
       held = core_.loadPaused();
       guard = held != was;
       if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
@@ -2367,7 +2380,7 @@ void Engine::reapJob(JobId job) {
     j->cancelled.clear();
     j->committed.clear();
   }
-  if (const Failure how = failure(job); how == Failure::Impossible || how == Failure::Instantiation) capacities_->forget(job);
+  if (const Failure how = failure(job); how == Failure::Impossible || how == Failure::OthersHold || how == Failure::Instantiation) capacities_->forget(job);
   for (StreamRt* s : streams) {
     {
       std::lock_guard l(s->m);
@@ -2847,6 +2860,7 @@ void Engine::execSched(const Effect& e) {
         // is read after pressure has evicted the store entries no live instance still holds.
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
                             dev_.derivedBudget().used(), dev_.residentBudget().used()};
+        r.room->card = o.systemHeap, r.room->others = o.systemOthers, r.room->used = o.systemUsed;
         // A release can already be visible under the device lock while its callback has not yet
         // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
@@ -3811,7 +3825,7 @@ void Engine::doRecord(const Effect& e) {
   gpu::Recording* raw = rec.get();
   std::weak_ptr<UnitTrack> wt = t;
   rec->onSegment([in = inbox_, wt, raw, sizes = capacities_, sizedAs = keep ? keep->sizedAs : std::string(),
-                  refuse = options_.refuseHold](gpu::SegmentEvent& ev) {
+                  refuse = options_.refuseHold, rejects = options_.onReject](gpu::SegmentEvent& ev) {
     auto tr = wt.lock();
     if (!tr) return;
     const gpu::Completion& c = ev.completion();
@@ -3836,6 +3850,7 @@ void Engine::doRecord(const Effect& e) {
         tr->told.assign(told.begin(), told.end());
       }
       if (so.verdict.reject) {
+        if (rejects) rejects(tr->pos);
         ev.reject("overflowed");
       } else {
         // The output's readback holds (S2): constant work, no copy. A hold refused for good ends the job by name; any

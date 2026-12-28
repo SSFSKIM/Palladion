@@ -848,6 +848,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
       for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.drawn, &s.lists.lit, &s.lists.brush})
         for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
+      uint64_t walk = 0;  // a lane's longest in a complex tile, whose batches have a group each; only the check build's have one for all
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
         const TileCounts& c = s.drawn->counts()[t];
@@ -865,11 +866,10 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         if (c.complex) add(kComplexTiles, 1);
         if (leveled.contains(uint32_t(t))) add(kLevelEntries, std::max(uint32_t(c.levels), kFewLevels) * (e.entries + x.batch_entries));
         add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
-        if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
+        if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]), walk = std::max<uint64_t>(walk, w[4] / w[7]);
       }
-      for (const auto& [name, depth] : {std::pair{kEdgedEntries, kEdgedDepth}, {kComplexEntries, kComplexDepth}})
-        if (const auto at = counts.find(name); at != counts.end())
-          counts[depth] = {depth, *at->second.worst, *at->second.worst, true};
+      if (const auto at = counts.find(kEdgedEntries); at != counts.end()) counts[kEdgedDepth] = {kEdgedDepth, *at->second.worst, *at->second.worst, true};
+      if (walk) counts[kComplexDepth] = {kComplexDepth, walk, walk, true};
       for (const auto& [name, c] : counts)
         if (auto& g = greatest[name]; c.total > g.total) g = c;
       const CostRow* row = nullptr;

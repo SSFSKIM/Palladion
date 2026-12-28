@@ -14,6 +14,7 @@
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
+#include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/render/regions/counters.h"
@@ -182,8 +183,26 @@ TEST(CoverageNode, AChunkMayRunFromOneListIntoTheNext) {
   }
 }
 
-// Tiles for each of the eight lists: draws with and without complex pixels, in groups below one another, some with soft
-// edges, and most of them in one place.
+// An opaque form that covers whole tiles by itself, with strokes or without.
+scene::Draw2 form(float x, float y, float half, bool strokes, uint32_t entity) {
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{x - half, y - half}, {x + half, y - half}, {x + half, y + half}, {x - half, y + half}}));
+  d.transform = {1, 0, 0, 1, 0, 0};
+  d.color = {.2f, .3f, .7f, 1}, d.opacity = 1, d.entity = entity;
+  scene::FormPiece ball;
+  ball.from = ball.to = {x, y, 5, 25};
+  scene::FormUse f;
+  f.form = scene::make_form(4, {ball}), f.base = {.3f, .2f, .5f, 1};
+  scene::FormLight l;
+  l.stops = scene::make_stop_list({{.4f, {1, .8f, .5f, 1}}, {.6f, {1, .8f, .5f, 0}}}, schema::Interpolation::Encoded, false);
+  l.lamp = {x + 40, y + 50, 60}, l.at = .3, l.softness = .2;
+  if (strokes) f.strokes = coverage2d::testing::scene_image(2), f.stroke_reach = 7, f.strokes_place = {1.7, 0, .2, -1.5, -100, 45}, l.grain = .7;
+  f.lights = {l};
+  d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+  return d;
+}
+// Tiles for each of the ten lists: draws with and without complex pixels, in groups below one another, some with soft
+// edges, most of them in one place, some striped, and two forms.
 Frame leveled(int width, int height) {
   std::vector<scene::Draw2> draws;
   for (uint32_t i = 0; i < 90; ++i) {
@@ -191,6 +210,14 @@ Frame leveled(int width, int height) {
     draws.push_back(square(i % 3 ? 4.f : 11.f, {.8f, .6f, -.6f, .8f, near * std::sin(2.4f * t), near * .6f * std::cos(1.7f * t)}, {1, .5f, 0, .5f}, i + 1));
     if (i > 80) draws.back().edge = scene::make_edge({.softness = 2});
   }
+  scene::Gradient stripes;  // which repeat, so that no kernel for the common paints draws them
+  stripes.stops = scene::make_stop_list({{0, {1, 1, 1, .2f}}, {.5f, {.2f, .5f, 1, .9f}}, {1, {1, 1, 1, .2f}}}, schema::Interpolation::Encoded, true);
+  stripes.spread = schema::Spread::Repeat, stripes.from = {0, 0}, stripes.to = {5, 2};
+  for (uint32_t i = 0; i < 6; ++i) {  // above the others, over one another
+    draws.push_back(square(9, {.8f, .6f, -.6f, .8f, 4 * float(i) - 10, .5f * float(height) - 14 + float(i % 2)}, {0, 0, 0, 1}, 100 + i));
+    draws.back().paint = scene::PaintKind::Linear, draws.back().gradient = std::make_shared<scene::Gradient>(stripes);
+  }
+  for (const bool strokes : {false, true}) draws.push_back(form((strokes ? 1.f : -1.f) * (.5f * float(width) - 24), 0, 22, strokes, 200 + strokes));  // beside the draws, in a wide frame
   return testing::KeptScenes::frame(std::move(draws), width, height, {{.first = 5, .last = 40, .opacity = .5f}, {.first = 10, .last = 30, .opacity = .5f}, {.first = 12, .last = 20, .opacity = .5f}});
 }
 // The composite's cut in the one work of `member` that the instance has, and its template.
@@ -205,22 +232,22 @@ std::pair<const graph::PassTemplate*, const graph::PassCut*> compose_cut(const g
 // Every chunk is charged what the tiles hold that it dispatches, to the unit: every tile's record lies first on the axis,
 // then each list as it is dispatched, a tile with complex pixels in two of them, and one picture behind the other.
 TEST(CoverageNode, AChunkIsChargedWhatItsOwnTilesHold) {
-  const Frame d = leveled(160, 96);
+  const Frame d = leveled(256, 160);
   for (const DeviceClass cls : kClasses)
     for (const uint64_t bound : {101'000, 130'000, 400'000, 25'000'000}) {
       SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(bound));
       auto dev = gpu::trace::TraceDevice::running(cls);
       Seen seen;
-      NodeFrame f(*dev, registry(watched(records(), seen)), d, nothing(), {160, 96}, 1, {{"dispatch_ns", bound}});
+      NodeFrame f(*dev, registry(watched(records(), seen)), d, coverage2d::testing::scene_images, {256, 160}, 1, {{"dispatch_ns", bound}});
       ASSERT_TRUE(f.error.empty()) << f.error;
       const auto in = graph::instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
       const StepData* step = f.data->find(d->overlay[0]->hash);
       const TileLists& l = step->lists;
-      const std::map<std::string, uint32_t> lists{{"edged", l.edged.count}, {"few", l.few.count}, {"many", l.many.count}, {"drawn", l.drawn.count},
+      const std::map<std::string, uint32_t> lists{{"edged", l.edged.count}, {"few", l.few.count}, {"many", l.many.count}, {"drawn", l.drawn.count}, {"lit", l.lit.count}, {"brush", l.brush.count},
                                                   {"complex", l.complex.count}, {"few complex", l.few_complex.count}, {"many complex", l.many_complex.count},
                                                   {"drawn complex", l.drawn_complex.count}};
-      for (const auto& [name, count] : lists) ASSERT_GT(count, 0u) << name;
+      for (const auto& [name, count] : lists) EXPECT_GT(count, 0u) << name;
       const auto [pass, cut] = compose_cut(*in.instance, kRecords);
       ChunkWork held;
       add_chunk_work(held, *pass, *cut, axis_work({&step, 1}), bound * 1000, !cut->ends.empty());
@@ -240,7 +267,7 @@ TEST(CoverageNode, AChunkIsChargedWhatItsOwnTilesHold) {
         EXPECT_EQ(seen.tiles[name], every) << name;
       }
     }
-  const std::vector<LayerPicture> list{{d->overlay[0], 160, 96, 1}, {leveled(48, 80)->overlay[0], 48, 80, 1}, {d->overlay[0], 160, 96, 1}};
+  const std::vector<LayerPicture> list{{d->overlay[0], 256, 160, 1}, {leveled(48, 80)->overlay[0], 48, 80, 1}, {d->overlay[0], 256, 160, 1}};
   const auto drawn = DrawnLayers::make(list, coverage2d::testing::scene_images, nullptr);
   size_t looked = 0;
   for (const uint64_t bound : {101'000, 130'000, 400'000, 25'000'000}) {
@@ -271,7 +298,7 @@ TEST(CoverageNode, ADenseSpotShortensNoChunkBesideIt) {
       uint64_t least = 0, whole = 0;  // the estimate of the worst tile, and of the pass
       const auto check = [&](uint64_t bound_ns) {
         SCOPED_TRACE(bound_ns);
-        NodeFrame f(*dev, registry(records()), d, nothing(), size, 1, {{"dispatch_ns", bound_ns}});
+        NodeFrame f(*dev, registry(records()), d, coverage2d::testing::scene_images, size, 1, {{"dispatch_ns", bound_ns}});
         ASSERT_TRUE(f.error.empty()) << f.error;
         const auto in = graph::instantiate(f.ic);
         ASSERT_TRUE(in.instance) << in.error;

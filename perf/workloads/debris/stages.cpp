@@ -12,6 +12,12 @@
 //       (view3d::prepare_view), of all its frame data (the records again, and each draw's mesh found), and for two views of
 //       their motions; and what of describing is hashing (every draw sealed again and the section's hash); the bytes that a
 //       frame's description, its records and the program hold.
+//   pld-frame-stages figures PACKAGE FIRST COUNT WIDTH HEIGHT STEPS
+//       No GPU: per frame the milliseconds of describing it and of bending the meshes of its figures, each at every moment of the
+//       shutter, on one thread and on all; how many meshes, poses, points, joints and shape keys that is, and how many keys are on.
+//   pld-frame-stages described PACKAGE FIRST COUNT WIDTH HEIGHT STEPS
+//       Frames described as the loop has them, on one thread, and none drawn: the milliseconds of the first and of each after it, how many
+//       nodes the last one's graph has, by kind, and on standard error why a shutter is drawn at every step.
 //   pld-frame-stages rate|passes|held PACKAGE FIRST COUNT WIDTH HEIGHT STEPS [POOL WINDOW]
 //       The frame loop on the GPU, the pictures staying there, as for an encoder that takes no time. `rate`: frames a second,
 //       and per frame the pool's threads' time, the writing of what the passes read, the placing and the encoding of
@@ -61,6 +67,7 @@
 
 #include "../../../cpp/render/source/tests/loop_rate.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/skin.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/probe.h"
@@ -174,7 +181,7 @@ class Jobs {
     };
     job.preset = preset(g.steps);
     if (g.film) made.flat = preset(1);
-    if (pipelines) job.pipelines = pipelines_ = source::warm_pipelines(*job.registry, *job.preset, device_, pipelines_.get());
+    if (pipelines) job.pipelines = pipelines_ = source::begin_pipelines(*job.registry, *job.preset, device_, pipelines_.get(), 1, [] { return false; });  // those that a frame asks for, as a film's are
     job.renderEpoch = render::package::render_epoch(source::render_epoch(build_, *base, device_), brought.shaders.get());
     return made;
   }
@@ -240,6 +247,102 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   }
   holds(*middle, row);
   row.add("describe_ms", median(describe)), row.add("make_ms", median(make)), row.add("described", double(describe.size()));
+  require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
+}
+
+// Of a frame's figures alone, no GPU: describing the frame, and bending every mesh that a rig bends at each of the shutter's moments,
+// which shapes::FrameData::make does, on this thread and on all; and how much there is of them.
+void figures(const Given& g, const Scene& scene, Row& row) {
+  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  Jobs jobs(*device);
+  const auto shutter = eval::Shutter::of(*jobs.of(g, source::SceneWorkers(scene).brought, false, false).job.preset->table.settings);
+  scene::Worker worker(scene);
+  std::map<std::string, std::vector<double>> took;
+  std::map<std::string, double> has;
+  struct Pose {
+    const schema::SkinData* skin;
+    const std::vector<float>* bent;
+  };
+  for (U i = 0; i < g.count + 1; ++i) {
+    ir::Diagnostics diagnostics;
+    const auto t0 = Clock::now();
+    const auto d = worker.describe(g.first + i, shutter, diagnostics);
+    const auto t1 = Clock::now();
+    require(d && d->scene3 && !diagnostics.has_errors(), "a frame is not described");
+    has.clear();
+    std::vector<Pose> poses;
+    d->scene3->each_draw([&](U, const scene::Draw3& x) {
+      if (!x.shape || !x.shape->skinned()) return;
+      const scene::Shape& s = *x.shape;
+      const auto* skin = flatbuffers::GetRoot<schema::SkinData>(scene->evaluator().resource(s.skin)->data());
+      has["meshes"] += 1, has["vertices"] += s.vertices, has["triangles"] += s.triangles, has["moments"] += double(s.at.size());
+      for (const auto& at : s.at) {
+        const auto* bent = s.bent[at.from].get();
+        if (!std::ranges::any_of(poses, [&](const Pose& o) { return o.skin == skin && (o.bent == bent || *o.bent == *bent); })) poses.push_back({skin, bent});
+      }
+    });
+    for (const Pose& p : poses) {
+      const std::size_t matrices = p.skin->boxes() ? 2 * std::size_t(p.skin->boxes()->size()) : 0;
+      const auto keys = std::span(*p.bent).subspan(matrices);
+      has["poses"] += 1, has["points"] += double(p.skin->rest()->size() / 3), has["joints"] += double(matrices / 12), has["keys"] += double(keys.size());
+      has["keys_on"] += double(std::ranges::count_if(keys, [](float v) { return v != 0; })), has["told_mb"] += double(p.bent->size()) * 4e-6;
+    }
+    const auto bend = [&](U threads) {
+      const auto from = Clock::now();
+      std::atomic<std::size_t> next{0};
+      const auto some = [&] {
+        std::vector<float> points;
+        for (std::size_t k; (k = next++) < poses.size();) eval::pose_skin(*poses[k].skin, *poses[k].bent, points);
+      };
+      std::vector<std::thread> pool;
+      for (U k = 1; k < threads; ++k) pool.emplace_back(some);
+      some();
+      for (auto& t : pool) t.join();
+      return ms(Clock::now() - from);
+    };
+    const double one = bend(1), all = bend(std::thread::hardware_concurrency());
+    if (!i) {
+      row.add("first_describe_ms", ms(t1 - t0));
+      continue;
+    }
+    took["describe_ms"].push_back(ms(t1 - t0)), took["bend_ms"].push_back(one), took["bend_all_ms"].push_back(all);
+  }
+  for (const auto& [name, v] : took) row.add(name, median(v));
+  for (const auto& [name, v] : has) row.add(name, v);
+  row.add("threads", double(std::thread::hardware_concurrency())), row.add("opened_mb", held_mb());
+}
+
+// Frames described as the loop has them, with those beside them that they read, one after another on this thread, and none drawn.
+void described(const Given& g, gpu::Device& device, Jobs& jobs, const Scene& scene, Row& row) {
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  const auto made = jobs.of(g, workers->brought, false, false);
+  loop::Engine engine(device, {});
+  std::vector<std::int64_t> frames(g.count);
+  std::iota(frames.begin(), frames.end(), std::int64_t(g.first));
+  const auto in_steps = std::make_shared<source::InSteps>();
+  source::PackageSource from(workers, std::move(frames), made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
+                             source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, source::OverlayStores{},
+                             std::shared_ptr<graph::PlanMemo>{}, made.flat, source::Kept::All, in_steps);
+  std::vector<double> took;
+  for (U i = 0; i < g.count; ++i) {
+    const auto t0 = Clock::now();
+    const auto d = from.describe(0, i);
+    took.push_back(ms(Clock::now() - t0));
+    require(d->refusal.empty(), d->refusal);
+    std::cerr << "frame " << g.first + i << ": " << took.back() << " ms\n";
+    if (i + 1 < g.count) continue;
+    std::map<std::string, U> kinds;
+    for (const auto& n : d->graph->nodes()) ++kinds[n.kind->id];
+    row.add("nodes", double(d->graph->nodes().size()));
+    for (const auto& [kind, n] : kinds)
+      if (n > 4) row.add(kind, double(n));
+  }
+  row.add("first_ms", took.front());
+  took.erase(took.begin());
+  row.add("each_ms", median(took));
+  ir::Diagnostics said;
+  in_steps->tell(said);
+  for (const auto& item : said.items()) std::cerr << item.to_json() << '\n';
   require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
 }
 
@@ -922,13 +1025,13 @@ int main(int argc, char** argv) try {
     jobs.emplace(*device);
   };
   const auto answer = [&](const std::vector<std::string>& a) {
-    require(a.size() == 7 || a.size() == 9, "usage: pld-frame-stages ladder|cpu|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v|film [POOL WINDOW], or serve");
+    require(a.size() == 7 || a.size() == 9, "usage: pld-frame-stages ladder|cpu|figures|described|rate|held|passes PACKAGE FIRST COUNT WIDTH HEIGHT 1|8|8v|film [POOL WINDOW], or serve");
     const auto number = [&](std::size_t i) { return U(std::stoul(a[i])); };
     Given g{.mode = a[0], .package = a[1], .first = number(2), .count = number(3), .width = number(4), .height = number(5)};
     g.film = a[6] == "film", g.two_views = g.film || a[6].ends_with('v'), g.steps = g.film ? 8 : number(6);
     if (a.size() == 9) g.pool = number(7), g.window = number(8);
     const bool ladder = g.mode == "ladder";
-    require(ladder || g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);
+    require(ladder || g.mode == "cpu" || g.mode == "figures" || g.mode == "described" || g.mode == "rate" || g.mode == "held" || g.mode == "passes", "no mode " + g.mode);
     Row row;
     row.add("mode", g.mode), row.add("steps", a[6]), row.add("width", g.width);
     ir::Diagnostics diagnostics;
@@ -939,8 +1042,10 @@ int main(int argc, char** argv) try {
     for (const auto& item : diagnostics.items()) why += item.to_json() + "\n";
     require(scene && !diagnostics.has_errors() && g.first + g.count < scene->duration(), "no such package or frames\n" + why);
     if (g.mode == "cpu") return cpu(g, scene, row), row.print();
+    if (g.mode == "figures") return figures(g, scene, row), row.print();
     if (ladder) frames_made(g, scene, row);
     open_device();
+    if (g.mode == "described") return described(g, *device, *jobs, scene, row), row.print();
     if (!ladder) return row.add("adapter", device->facts().adapter), drawn(g, g.mode, *device, *jobs, scene, row), row.print();
     drawn(g, "rate", *device, *jobs, scene, row);
     drawn(g, "held", *device, *jobs, scene, row, "held_");

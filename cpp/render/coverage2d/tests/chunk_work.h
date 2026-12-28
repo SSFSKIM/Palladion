@@ -26,7 +26,7 @@ inline AxisWork axis_work(std::span<const StepData* const> drawn) {
   for (const StepData* s : drawn) {
     const TileLists& l = s->lists;
     out.units += tiles(l);
-    for (const TileList* list : {&l.edged, &l.few, &l.many, &l.drawn, &l.complex, &l.few_complex, &l.many_complex, &l.drawn_complex}) out.units += list->count;
+    for (const TileList* list : {&l.edged, &l.few, &l.many, &l.drawn, &l.lit, &l.brush, &l.complex, &l.few_complex, &l.many_complex, &l.drawn_complex}) out.units += list->count;
   }
   for (const char* name : {kEdgedTiles, kEdgedEntries, kEdgedPayload, kEdgedDepth, kComplexTiles, kComplexEntries, kComplexMasks, kComplexDepth, kLevelEntries})
     out.of[name].resize(out.units);
@@ -35,13 +35,13 @@ inline AxisWork axis_work(std::span<const StepData* const> drawn) {
     const TileLists& l = s->lists;
     at += tiles(l);  // every tile's record
     for (const bool complex : {false, true})
-      for (const TileList* list : complex ? std::array{&l.complex, &l.few_complex, &l.many_complex, &l.drawn_complex} : std::array{&l.edged, &l.few, &l.many, &l.drawn})
+      for (const TileList* list : complex ? std::vector{&l.complex, &l.few_complex, &l.many_complex, &l.drawn_complex} : std::vector{&l.edged, &l.few, &l.many, &l.drawn, &l.lit, &l.brush})
         for (uint32_t k = 0; k < list->count; ++k, ++at) {
           const TileCounts& c = s->drawn->counts()[l.tiles.at(list->first + 2 * k)];
           const uint64_t trips = complex ? uint64_t((c.complex + 31u) / 32) * c.entries : c.entries;
           out.of[complex ? kComplexTiles : kEdgedTiles][at] = 1;
           out.of[complex ? kComplexEntries : kEdgedEntries][at] = trips;
-          out.of[complex ? kComplexDepth : kEdgedDepth][at] = trips;
+          out.of[complex ? kComplexDepth : kEdgedDepth][at] = c.entries;  // a lane's: a batch has a group of its own
           out.of[complex ? kComplexMasks : kEdgedPayload][at] = complex ? 2 * c.masks : c.simple;
           if (list != (complex ? &l.complex : &l.edged)) out.of[kLevelEntries][at] = std::max<uint64_t>(c.levels, 2) * trips;
         }

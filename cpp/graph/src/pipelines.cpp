@@ -17,6 +17,8 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -43,20 +45,34 @@ std::uint32_t said_threads() {
   return v ? std::uint32_t(std::clamp(std::atoi(v), 1, 64)) : 0;
 }
 
+// Whether two declarations make the same pipeline: all alike, of modules that say the same, wherever each was opened.
+// A module with no code is only itself.
+bool alike(const PipelineDesc& a, const PipelineDesc& b) {
+  return a.index() == b.index() && std::visit([&](const auto& x) {
+    const auto& y = std::get<std::decay_t<decltype(x)>>(b);
+    if (x.module == y.module) return x == y;
+    if (!x.module || !y.module || (x.module->spirv.empty() && x.module->msl.empty())) return false;
+    auto of_x = y;
+    of_x.module = x.module;
+    return x == of_x && *x.module == *y.module;
+  }, a);
+}
+
 }  // namespace
 
 struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot> {
   enum class State : std::uint8_t { Waiting, Making, Made, Refused };
 
-  const std::shared_ptr<const void> item;  // holds `desc`
-  const PipelineDesc& desc;
+  // Its own, not the item's: the item of a package's shader holds the package, all its modules with it, for as long as it is kept.
+  const PipelineDesc desc;
   const std::string owner;  // what a refusal says of it
   std::atomic<State> state{State::Waiting};  // changed under the maker's lock
   std::shared_ptr<gpu::Pipeline> made;       // written before `state`
   std::string refused;                       // the same
+  bool further = false;                      // begun by a set with a base: not every request's (Maker::State::lately)
   std::vector<std::pair<std::shared_ptr<Asker>, std::size_t>> askers;  // and the place each gave it. Under the maker's lock
 
-  Slot(std::shared_ptr<const void> i, const PipelineDesc& d, std::string o) : item(std::move(i)), desc(d), owner(std::move(o)) {}
+  Slot(const PipelineDesc& d, std::string o) : desc(d), owner(std::move(o)) {}
   const std::string& label() const override {
     return std::visit([](const auto& d) -> const std::string& { return d.label; }, desc);
   }
@@ -88,12 +104,21 @@ struct Pipelines::Maker {
     std::array<std::uint32_t, 3> threads{};  // on each of the three
     std::weak_ptr<const void> edits;  // there while an edit's frame waits: who asks holds it, and may go before it is told
     std::uint32_t& on(For f) { return threads[std::size_t(f)]; }
-    // What the sets have begun, by the registered item: the newest set's that has it. For as long as somebody holds either.
+    // What the sets have begun, by the registered item: the newest set's that has it. For as long as a set holds it.
     struct Begun {
       std::weak_ptr<const void> item;
       std::vector<std::weak_ptr<Slot>> slots;
     };
     std::map<const void*, Begun> begun;
+    // What further sets had made last, the last used first. A package's items are registered anew at each request, and its
+    // pipelines went with the set: an edit that changed no shader waited 20 ms and more for the driver to give them again.
+    std::deque<std::shared_ptr<Slot>> lately;
+    void keep(std::shared_ptr<Slot> slot) {
+      constexpr std::size_t kLately = 128;  // a shot with shaders of its own has some 25
+      std::erase(lately, slot);
+      lately.push_front(std::move(slot));
+      if (lately.size() > kLately) lately.pop_back();
+    }
     bool stop = false;
   };
   const std::shared_ptr<State> s;
@@ -107,11 +132,12 @@ struct Pipelines::Maker {
   ~Maker() {
     // What the queues still hold goes here, and not with the last thread to leave: the device may go next.
     decltype(s->queues) left;
+    decltype(s->lately) kept;
     std::unique_lock l(s->m);
     s->stop = true;
     s->cv.notify_all();
     s->cv.wait(l, [&] { return s->threads == decltype(s->threads){}; });
-    left.swap(s->queues);
+    left.swap(s->queues), kept.swap(s->lately);
     l.unlock();
   }
 
@@ -171,6 +197,7 @@ struct Pipelines::Maker {
       slot->made = std::move(made);
       if (!slot->made) slot->refused = slot->owner + " was refused by the device" + why;
       slot->state = slot->made ? Slot::State::Made : Slot::State::Refused;
+      if (slot->made && slot->further) s.keep(slot);
       for (auto& [w, at] : slot->askers) {
         if (!slot->made && at < w->first) w->first = at, w->refused = slot->refused;
         if (!--w->left) over.push_back(std::move(w));
@@ -207,6 +234,16 @@ struct Pipelines::Maker {
     const std::lock_guard l(s->m);
     const auto it = s->begun.find(item.get());
     return it == s->begun.end() || it->second.item.lock() != item ? nullptr : it->second.slots[k].lock();
+  }
+
+  // One that a further set had made for the same declaration, though of another item.
+  std::shared_ptr<Slot> made_lately(const PipelineDesc& desc) {
+    const std::lock_guard l(s->m);
+    const auto it = std::ranges::find_if(s->lately, [&](const auto& x) { return alike(x->desc, desc); });
+    if (it == s->lately.end()) return nullptr;
+    const std::shared_ptr<Slot> slot = *it;
+    s->keep(slot);
+    return slot;
   }
 
   void begin(const Body& set, const std::vector<std::shared_ptr<Slot>>& slots, std::uint32_t threads) {
@@ -285,6 +322,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
   auto out = std::make_shared<Pipelines>();
   out->device_ = &device;
   std::vector<std::shared_ptr<Slot>> all;  // each once
+  std::unordered_set<const Slot*> among;   // them
   // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
   // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
   // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
@@ -299,17 +337,19 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
     for (std::size_t k = 0; k < e.pipelines.size(); ++k) {
       std::shared_ptr<Slot> slot = begun && base && base->maker_ ? base->maker_->begun(item, k) : nullptr;
       if (!slot && before) slot = before->slots[k];
+      if (!slot && begun && base && base->maker_) slot = base->maker_->made_lately(e.pipelines[k]);
       const Slot::State state = slot ? slot->state.load() : Slot::State::Refused;
       if (state == Slot::State::Refused || (state != Slot::State::Made && !begun)) {
         const auto it = std::ranges::find_if(all, [&](const auto& x) { return x->desc == e.pipelines[k]; });
         if (it != all.end()) {
           slot = *it;
         } else {
-          slot = std::make_shared<Slot>(item, e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
+          slot = std::make_shared<Slot>(e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
+          slot->further = base != nullptr;
           todo.push_back(slot);
         }
       }
-      if (std::ranges::find(all, slot) == all.end()) all.push_back(slot);
+      if (among.insert(slot.get()).second) all.push_back(slot);
       gpu::Pipeline* const made = slot->pipeline();
       entry.early.push_back(made ? made : slot.get());
       entry.slots.push_back(std::move(slot));
