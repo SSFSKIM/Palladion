@@ -210,6 +210,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       case Views: {
         auto p = compute({own(Refs, Write, cs)}, 2 * views + 1 + U(overlays.size()) + (asked.lines ? U(sizeof(LinedRef) / kOverlayRef) : 0) + (asked.cards ? 1 + 2 * views : 0), 0);
         seen(p);
+        if (asked.glass) p.uses.push_back({motion(ViewLists), Read, cs});  // GivenRef::parted
         if (asked.cards) p.uses.push_back(card(moment_step::Ref, Read));
         // The surfaces given as a formula are in the views already. A form has to name what it is given (graph::FusedForm).
         const auto& surfaces = nodes.front().inputs[Formulas];
