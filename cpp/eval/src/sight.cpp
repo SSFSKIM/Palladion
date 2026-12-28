@@ -85,6 +85,7 @@ names::Solid of_formula(const SceneEvaluator::Impl& e, std::uint32_t node, const
                             k.domain[2] + (k.domain[3] - k.domain[2]) * y / (nv - 1)};
       double q[3];
       p.surface->evaluate(Point{FrameGrid::seconds(time), uv, reads}, std::span<double>(q, 3));
+      if (const double rest[3] = {q[0], q[1], q[2]}; p.bend) p.bend->evaluate(Point{FrameGrid::seconds(time), rest, reads}, std::span<double>(q, 3));
       for (const double c : q) at.push_back(float(c));
       if (const std::uint32_t i = y * nu + x; x && y)
         for (const std::uint32_t t : {i - nu - 1, i - nu, i, i - nu - 1, i, i - 1}) triangles.push_back(t);
@@ -260,6 +261,7 @@ Seeing::Seeing(const SceneEvaluator& evaluator, Takes takes, const Each& each)
     else if (p.surface && !p.surface_varies) t.still = std::make_shared<names::Solid>(of_formula(e_, t.node, *start));
     if (p.copied < 0) return;
     const NodePrep& copies = e_.nodes[std::size_t(p.copied)];
+    if (evaluator_.places_on_card(std::uint32_t(p.copied))) return void(t.too_many = true);
     const std::uint32_t rows = e_.rows->table(copies.copies->table)->rows();
     std::vector<ir::Hash> key = rows_key(std::uint32_t(p.copied), *start);
     const Mat4 at = below_copies(std::uint32_t(i), *start);

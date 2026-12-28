@@ -224,6 +224,8 @@ const char* name(Mutation m) {
     case Mutation::LeftOutStays: return "left-out-stays";
     case Mutation::PackedAgain: return "packed-again";
     case Mutation::AfterOneClean: return "after-one-clean";
+    case Mutation::RetryForNewSizeCounted: return "retry-for-new-size-counted";
+    case Mutation::RetryNeverCounted: return "retry-never-counted";
     case Mutation::RejectedReadAgain: return "rejected-read-again";
     case Mutation::LostTeachesAlone: return "lost-teaches-alone";
     case Mutation::LostCommits: return "lost-commits";
@@ -3857,7 +3859,10 @@ void Core::onSegmentDone(const Event& e) {
   u.errors += e.errors;
   u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.producer);
   u.reject |= e.reject;
+  u.anew |= e.anew;
   u.demand = std::max(u.demand, e.demand);
+  if (e.retry && !e.holdRefused && !e.text.empty() && a->death == Death::None)
+    streams_[a->stream].positions[a->pos].lastDemand = e.text;
   if (e.reject) learnHeld(*a, u);
   if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
   if (e.errors) readCount();
@@ -4063,8 +4068,15 @@ void Core::judge(Attempt& a) {
       return;
     }
   if (retry || reject) {
-    if (++a.retries > config_.retryLimit * streams_[a.stream].positions[a.pos].pictures) {
-      failJob(a, Failure::RetryLimit, "a frame retried past its bound");
+    const bool anew = config_.mutation == Mutation::RetryNeverCounted ||
+                      (std::ranges::any_of(r.units, &Unit::anew) && config_.mutation != Mutation::RetryForNewSizeCounted);
+    // Stages can overflow in sequence instead of together. Give stalled rounds their
+    // own allowance, with a distant stop for a faulty, ever-growing report.
+    const std::uint64_t limit = anew ? 128 : config_.retryLimit;
+    auto& count = anew ? a.growths : a.retries;
+    if (++count > limit * streams_[a.stream].positions[a.pos].pictures) {
+      failJob(a, Failure::RetryLimit, anew ? "a frame's demands kept growing after " + std::to_string(count - 1) + " increases"
+                                         : "a frame retried " + std::to_string(count - 1) + " times without asking for a larger capacity");
       return;
     }
     tally_.add(&CoreCounters::retries);
@@ -4373,6 +4385,7 @@ void Core::onCommitted(const Event& e) {
     unnameSet(pd.stream, pos);
     p.wants.clear();
     p.holdNoLoan.clear();
+    p.lastDemand = {};
     others_.erase({pd.stream, pos});
     if (config_.mutation == Mutation::HoldForgottenAtCommit) holds_.erase(pd.att);
     bindPending_.erase({pd.stream, pos});
@@ -6531,7 +6544,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     // The counters and the bookkeeping that feeds them are the Tally's, which no decision reads (core.h): out of the
     // digest. coverLatch decides only under its mutant, and is digested only there.
     if (config_.mutation == Mutation::CoverWaitLatched) h(a.coverLatch);
-    h(a.retries);
+    h(a.retries | std::uint64_t(a.growths) << 32);
     for (Key k : a.adopted) h(k ^ 0xad00000000ull);
     for (Key k : a.kept) h(k ^ 0xad20000000ull);
     if (a.askAgain != Obstacle::None) h(std::uint64_t(a.askAgain) ^ 0xad10000000ull);
@@ -6565,7 +6578,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         h(std::uint64_t(u.wait) | u.admitted << 8 | u.grownOk << 9 | u.roomSeen << 10 | u.prepared << 11 |
           u.preparing << 12 | u.recording << 13 | u.recorded << 14 | u.recLive << 15 | u.submitting << 16 |
           u.submitted << 17 | u.done << 18 | u.dropped << 19 | u.retry << 20 | u.reject << 21 | u.trustAsked << 22 |
-          u.trusted << 23 | std::uint64_t(u.growDone ? 1 + *u.growDone : 0) << 24 | std::uint64_t(u.outcome) << 28);
+          u.trusted << 23 | std::uint64_t(u.growDone ? 1 + *u.growDone : 0) << 24 | std::uint64_t(u.outcome) << 28 |
+          std::uint64_t(u.anew) << 32);
         if (!u.holdRefused.empty()) h(0x105e0000ull);
         if (u.early) h(0x106e0000ull);
         if (u.noLoanAsked && !u.admitted) h(0x105f0000ull);  // from the admission on, its frame's (above)

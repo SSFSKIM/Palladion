@@ -10,15 +10,15 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from PIL import Image
+from helpers import with_reader
 from test_figures_made import form, rig
 from test_recipes import png
 
 from palladion_materializer import bodies, recipes
 from palladion_materializer.formats.recipes import DEFAULT, FACE_LEAST
-from palladion_materializer.recipes.colour import lab
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
-from palladion_materializer.recipes.person import detect, fit, gaze, head, make, marks, paint, plain, wears, whole, within
+from palladion_materializer.recipes.person import detect, fit, gaze, head, make, marks, paint, plain, wears, within
 from palladion_materializer.recipes.person import surface as S
 
 SKIN = np.array([198, 150, 128], "u1")
@@ -45,6 +45,16 @@ def other(size=1.4, turn=.1, shift=(.3, -.2, .1)):
     s = S.Surface(go(p[used]), f, np.full((len(f), 3, 2), .5), {"colour": np.broadcast_to(SKIN, (16, 16, 3)).copy()})
     view = S.View([s], its[1], 1.4 * float(np.ptp(its[plain.OVAL, 0])), 300)
     return s, marks.Marks(its, np.ones(478), float(np.ptp(its[plain.OVAL, 0])), view.pixels(its)[:, :2], view)
+
+
+def by_colour(picture, middle, side):
+    """What is what in a picture, in place of the net that tells it, which is fetched: clothes are blue, and hair is a dark brown."""
+    small, back = detect._cut(picture, middle, side, 0.0, 256, "nearest")
+    r, g, b = np.moveaxis(small, -1, 0)
+    cloth, hair = b > 1.15 * r, r > 2.2 * b
+    nothing = np.ptp(small, axis=-1) < .02
+    what = np.select([nothing, cloth, hair], [0, 4, 1], 3)
+    return np.eye(6)[what], back
 
 
 def white(surfaces, balls, middle, wide, **shapes):
@@ -118,6 +128,7 @@ def as_glb(s: S.Surface) -> bytes:
     return g.bytes()
 
 
+@with_reader
 def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeypatch):
     theirs, its = other()
     (tmp_path / "body.glb").write_bytes(rig("person"))
@@ -135,6 +146,7 @@ def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeyp
 
     monkeypatch.setattr(marks, "found", found)
     monkeypatch.setattr(detect, "face", lambda picture: None)
+    monkeypatch.setattr(detect, "stuffs", by_colour)
     y, x = np.mgrid[:200, :150]
     who = np.where(((x - 75) ** 2 + (y - 110) ** 2 < 55 ** 2)[..., None], np.where((x // 12 % 2)[..., None] == 1, (150, 95, 70), (60, 40, 90)), 215).astype("u1")
     for name, c in {"seen": who, "unlit": who // 2 + 40, "another": np.where(who == 215, 215, 128 + 60 * (y[..., None] // 9 % 2)).astype("u1")}.items():
@@ -151,7 +163,7 @@ def test_a_person_has_a_face_that_acts_on_the_body_of_a_rigger(tmp_path, monkeyp
     human = g.doc["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"]
     assert {"leftEye", "rightEye", *bodies.NEEDED} <= set(human)
     named = {x["name"]: x for x in g.doc["meshes"]}
-    assert {"body", "head", "face", "left eye", "right cornea", "lashes", "teeth", "tongue"} <= set(named)
+    assert {"body", "neck", "head", "face", "left eye", "right cornea", "lashes", "teeth", "tongue"} <= set(named)
     assert {"eyeBlinkLeft", "eyeBlinkLeft.mid", "jawOpen", "mouthFunnel", "mouthRollOut"} <= set(named["face"]["extras"]["targetNames"])
     assert named["face"]["extras"]["halfway"]["eyeBlinkLeft.mid"] == "eyeBlinkLeft"
     assert "jawOpen" in named["teeth"]["extras"]["targetNames"]
@@ -236,6 +248,7 @@ def test_a_picture_is_worn_by_what_it_shows_alone():
     assert shown(cheek, n)[1] > .9 and shown(its.at[[152]], n)[1] == 0
 
 
+@with_reader
 def test_a_bought_head_keeps_its_own_colours():
     s, its = other(turn=0)
     view = S.View([s], its.at[1], 3 * its.wide, 300)
@@ -264,39 +277,6 @@ def test_a_relief_is_flat_where_its_bake_met_another_skin():
     assert made[100, 202, 0] > .15 and np.abs(made[295:315, 295:315, :2]).max() < .25 and np.abs(made[300:310, 300:310, :2]).max() < .02
 
 
-def test_a_pigtail_that_only_the_body_has_is_drawn_flat():
-    s, its = other()
-    size, middle = its.wide, its.at[1] + (0, .7 * its.wide, -.3 * its.wide)
-    ball = lambda r, up: (lambda t, h: np.stack([r * np.cos(h) * np.cos(t), r * np.cos(h) * np.sin(t), r * np.sin(h) + up], -1).reshape(-1, 3))(*np.meshgrid(np.linspace(0, 2 * np.pi, 81)[:-1], np.linspace(-1.5, 1.5, 60)))  # noqa: E731
-    i, j = np.meshgrid(np.arange(59), np.arange(80), indexing="ij")
-    f = plain.three(np.stack([i * 80 + j, i * 80 + (j + 1) % 80, (i + 1) * 80 + (j + 1) % 80, (i + 1) * 80 + j], -1).reshape(-1, 4))
-    p = ball(.5 * size, 0)
-    tail = (p[:, 1] > .3 * size) & (np.abs(p[:, 0]) < .2 * size) & (np.abs(p[:, 2]) < .3 * size)
-    out = p + np.outer(tail * .3 * size, (0, 1, 0))
-    colours = np.where(tail[:, None], (90, 60, 40), (230, 230, 230))
-    made = lambda q, c: S.painted(S.Surface(q + middle, f, uv, {"colour": np.zeros((256, 256, 3), "u1")}), np.ones(len(f), bool), c / 255)  # noqa: E731
-    k, m = (i.ravel(), j.ravel())
-    uv = np.stack([np.stack([m, m + 1, m + 1, m], 1) / 80, np.stack([k, k, k + 1, k + 1], 1) / 59], -1)
-    uv = np.concatenate([uv[:, [0, 1, 2]], uv[:, [0, 2, 3]]])
-    cut = whole.Cut(middle, np.eye(3), np.full(whole.AROUND, -.2), np.full(whole.AROUND, .5 * size))
-    bare = whole.bared(made(out, colours), made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.ones(c.shape[:-1]))
-    assert (np.linalg.norm(bare.points - middle, axis=1) < .53 * size).all() and lab(bare.colours)[:, 0].min() > 75
-    hair = made(out, colours)
-    assert whole.bared(hair, made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.zeros(c.shape[:-1])) is hair  # long hair that both have
-
-
-def test_a_neck_that_is_open_behind_is_no_wider_than_its_middle():
-    _, its = other()
-    size, at = its.wide, its.at[152] + (0, .45 * its.wide, -.35 * its.wide)
-    i, j = (v.ravel() for v in np.meshgrid(np.arange(30), np.arange(72), indexing="ij"))
-    t, up = np.meshgrid(np.arange(72) * np.pi / 36, np.linspace(-1.2, 1.2, 31))
-    p = np.stack([.35 * size * np.cos(t), .35 * size * np.sin(t), up * size], -1).reshape(-1, 3) + at
-    quads = np.stack([i * 72 + j, i * 72 + (j + 1) % 72, (i + 1) * 72 + (j + 1) % 72, (i + 1) * 72 + j], 1)
-    tube = lambda q: S.Surface(p, f := plain.three(q), np.full((len(f), 3, 2), .5), {"colour": np.broadcast_to(SKIN, (8, 8, 3)).copy()})  # noqa: E731
-    _, whole_, open_ = whole.neck(tube(quads), tube(quads[(j < 9) | (j > 27)]), its, at, at + (0, 0, .5 * size), lambda c: np.ones(c.shape[:-1]))
-    assert np.allclose(whole_, .35 * size, atol=.1 * size) and np.allclose(open_, whole_, atol=.05 * size)
-
-
 def test_glasses_are_found_taken_off_and_drawn_anew(face):
     theirs, its = other()
     of, parts = [theirs], []
@@ -320,6 +300,33 @@ def test_glasses_are_found_taken_off_and_drawn_anew(face):
     assert frame.points[:, 1].min() < worn.frame.points[:, 1].min() + .15 * its.wide  # one that lay in the skin comes out of it
 
 
+def test_an_iris_has_no_gloss_of_its_own_and_the_white_beside_it_is_wet():
+    """A flat dish with gloss mirrors a whole lamp at once: eyes that go grey as a head turns."""
+    b = within.Ball(np.zeros(3), .012, np.radians(24), .4, np.array([30.0, 5, 8]), np.array([88.0, 1, 4]))
+    ball, front = within.eyeball(b, 0)
+    rough = ball.pictures["rough"]
+    at = (ball.uv.mean(1) * len(rough)).astype(int)
+    of = rough[(len(rough) - 1 - at[:, 1]).clip(0, len(rough) - 1), at[:, 0].clip(0, len(rough) - 1)] / 255
+    middle = ball.points[ball.faces].mean(1)
+    away = np.degrees(np.arccos(-middle[:, 1] / np.linalg.norm(middle, axis=1)))
+    assert of[away < 21].min() > .97 and of[away > 29].max() < .25
+    assert "rough" not in front.pictures  # its glints are those of the clear front
+
+
+def test_the_arms_of_glasses_go_from_their_rims_to_the_ears():
+    y = np.r_[np.linspace(.05, .30, 200), np.linspace(.42, .60, 200)]  # it doesn't begin at the rim, and lacks some in the middle and before the ear
+    arm = np.stack([.5 + .1 * y, y, .04 * y], 1) + np.random.default_rng(0).normal(0, .003, (400, 3))
+    parts = wears._mended(arm, np.array([.5, 0, 0]), .8, .01, 1.0)
+    has = np.concatenate([q.points[:, 1] for q in parts] + [arm[:, 1]])
+    assert np.diff(np.sort(np.concatenate([np.linspace(q.points[:, 1].min(), q.points[:, 1].max(), 50) for q in parts] + [arm[:, 1]]))).max() < .03
+    assert has.min() < .01 and .78 < has.max() < .83
+    for q in parts:
+        assert np.abs(q.points - np.stack([.5 + .1 * q.points[:, 1], q.points[:, 1], .04 * q.points[:, 1]], 1)).max() < .02
+    straight = wears._mended(arm * (0, 1, 0) + (.5, 0, 0), np.array([.5, 0, 0]), .8, .01, 1.0)  # one that goes straight back is as thick
+    assert straight and all(np.ptp(q.points[:, k]) > .015 for q in straight for k in (0, 2))
+    assert not wears._mended(arm[:20], np.array([.5, 0, 0]), .8, .01, 1.0)  # of a mesh's arm there is too little to go by
+
+
 def test_hairs_are_combed_and_a_stuff_is_strewn_without_its_square():
     rng = np.random.default_rng(0)
     square = rng.normal(size=(90, 90))
@@ -331,6 +338,36 @@ def test_hairs_are_combed_and_a_stuff_is_strewn_without_its_square():
     both = S.Surface(np.concatenate([s.points, hair.points]), np.concatenate([s.faces, hair.faces + len(s.points)]), np.concatenate([s.uv, hair.uv]), s.pictures)
     combed = S.combed(both, its.wide)
     assert combed.points[combed.faces][..., 1].min() > s.points[:, 1].min() - 1e-6 and len(combed.faces) > .98 * len(s.faces)
+
+
+def test_a_shell_of_hair_that_frays_at_its_rim_is_no_loose_hair():
+    n, m, thick = 360, 24, .012
+    way, down = (v.ravel() for v in np.meshgrid(np.arange(n), np.arange(m), indexing="ij"))
+    k = way * m + down
+    on = (down < m - 1) & ~((way % 4 < 2) & (down > m - 7) & (down % 4 < 2))  # holes along its rim, and what is left between them is as thin as a lock
+    p = lambda r: np.stack([r * np.cos(way / n * 2 * np.pi), r * np.sin(way / n * 2 * np.pi), -.006 * down], 1)  # noqa: E731
+    quads = np.stack([k, k + 1, (k + m) % (n * m) + 1, (k + m) % (n * m)], 1)[on]
+    e = np.concatenate([quads[:, [i, (i + 1) % 4]] for i in range(4)])
+    key = lambda a, b: a * n * m + b  # noqa: E731
+    e = e[~np.isin(key(e[:, 0], e[:, 1]), key(e[:, 1], e[:, 0]))]  # its sides
+    f = plain.three(np.concatenate([quads, quads[:, ::-1] + n * m, np.stack([e[:, 1], e[:, 0], e[:, 0] + n * m, e[:, 1] + n * m], 1)]))
+    shell = S.Surface(np.concatenate([p(.5), p(.5 - thick)]), f, np.zeros((len(f), 3, 2)), {"colour": np.zeros((16, 16, 3), "u1")})
+    assert S.tubes(shell, 1.0, np.ones(len(shell.points), bool), .03)[0].mean() > .1  # it is taken for hairs
+    assert len(S.combed(shell, 1.0).faces) == len(shell.faces)
+    strand = wears._tube(np.array([.495, 0, 0]) + np.outer(np.linspace(0, 1, 40), (.4, 0, .1)), .004, .004, False)
+    both = S.Surface(np.concatenate([shell.points, strand.points]), np.concatenate([f, strand.faces + len(shell.points)]), np.concatenate([shell.uv, strand.uv]), shell.pictures)
+    left = S.combed(both, 1.0)
+    assert left.points[left.faces][..., 0].max() < .51 and len(left.faces) == len(shell.faces)
+
+
+def test_a_head_that_has_nothing_to_lay_a_face_on_is_said(face, monkeypatch):
+    s, its = other()
+    away = S.Surface(s.points + (0, its.wide, 0), s.faces, s.uv, s.pictures)
+    with pytest.raises(S.Nothing, match="no skin where its picture shows a face"):
+        head.headed(face, away, its)
+    monkeypatch.setattr(head, "seen", lambda points, faces, ways: np.zeros(len(points)))
+    with pytest.raises(S.Nothing, match="look inwards"):
+        head.headed(face, s, its)
 
 
 def test_without_a_face_a_person_is_a_figure_and_says_so(tmp_path):
@@ -348,6 +385,16 @@ def test_without_a_face_a_person_keeps_the_colours_that_were_asked_for(tmp_path,
     assert "none that acts" in make.make(job)["tools"]["face"] and given == laid
 
 
+def test_where_nothing_runs_the_detector_a_person_is_refused_with_the_reason(monkeypatch):
+    def none(name):
+        raise detect.PackageNotFoundError(name)
+
+    monkeypatch.setattr(detect, "version", none)
+    with pytest.raises(recipes.NotMade, match="Python 3.11 or later"):
+        detect.reader()
+
+
+@with_reader
 def test_the_head_is_cut_out_of_a_picture_and_a_mask_is_refused(tmp_path, monkeypatch):
     im = np.full((600, 400, 3), 200, "u1")
     im[60:160, 160:240] = (180, 120, 100)

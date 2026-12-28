@@ -38,9 +38,6 @@ TEST(ShapesRefused, NameWhatIsNotDrawnAndTheEntity) {
   EXPECT_EQ(why([](auto& d) { d.maps = {map(Cut)}; }), "");
   EXPECT_EQ(why([](auto& d) { d.maps = {map(Color, true)}; }), "");
   EXPECT_EQ(why([](auto& d) { d.maps = {map(Color), map(MetalRoughness), map(Occlusion), map(Emission), map(Normal)}, d.vertex_colors = true; }), "");
-  const auto copied = std::make_shared<scene::Copied>();
-  copied->places = std::make_shared<const eval::RowWork>(), copied->below.resize(1);
-  EXPECT_TRUE(says(why([&](auto& d) { d.copied = copied; }), "copied for the rows"));
 }
 
 }  // namespace

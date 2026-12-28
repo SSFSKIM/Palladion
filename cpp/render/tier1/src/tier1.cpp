@@ -521,6 +521,7 @@ void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposur
   if (const S::SentAround* s = t.sent()) {
     places = s->places()->size();
     constexpr std::size_t kEach = ir::SentValue::kNumbers;
+    sent.at.resize(places);
     const std::size_t from = 3 * kEach * places * (s->steps() && s->steps()->size() ? s->steps()->Get(step) : 0);
     for (std::size_t i = 0; i < 3 * kEach * places; ++i) sent.at[i / (3 * kEach)][i / kEach % 3][i % kEach] = s->values()->Get(flatbuffers::uoffset_t(from + i));
   }

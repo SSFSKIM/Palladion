@@ -417,6 +417,13 @@ def test_rotating_the_plot_does_not_flatten_secant_labels(ax):
     assert d.df_label.height == pytest.approx(.2)
 
 
+def test_a_secant_label_with_a_solid_fits_the_rise_in_the_picture(ax):
+    label = P.Rectangle(width=.2, height=2).add(P.Box(.1, 1, 5))
+    d = ax.get_secant_slope_group(0., ax.plot(lambda x: x), dx=1., dx_label=label)
+    assert d.dx_label.length_over_dim(1) == pytest.approx(.8)
+    assert d.dx_label.get_center() == pytest.approx((.5, -.8, 0))
+
+
 def test_live_secant_labels_keep_their_authored_size_and_follow_the_legs(ax, executable, tmp_path):
     g = ax.plot(lambda x: x*x)
     pair = P.VGroup(ax, g)

@@ -852,6 +852,13 @@ static std::vector<std::uint8_t> blob(const ir::Container& package, std::uint32_
   return data;
 }
 
+namespace {
+/// Where a pattern lies that a material makes of places is not where the mesh's vertices are (ShapeMesh.owns): not taken in here.
+void refuse_laid(const schema::Surface& surface, const schema::ShapeMesh& mesh) {
+  if (mesh.owns() && mesh.owns()->size() && surface.shader() != eval::kNone) throw Refused("a shader's material on a mesh that says where its pattern lies, as stuff that flows does");
+}
+}  // namespace
+
 std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, double middle, const Choices& choices) {
   const schema::Surface& surface = *package.package()->composition()->nodes()->Get(node)->kind_as_Surface();
   Moved& kept = moves[node];
@@ -867,6 +874,7 @@ std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, c
     if (const std::string why = eval::shape_mesh_problem(file); !why.empty()) throw std::runtime_error("the faces of a sample of a mesh: " + why);
     const schema::ShapeMesh& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(file.data());
     if (mesh.points() != points) throw std::runtime_error("the faces of a sample of a mesh are of other points than the package says");
+    refuse_laid(surface, mesh);
     ShapeAt at = read_shape(block, points, of->values() ? of->values()->size() : 0, which);
     const double since = (now.along - k) * eval::FrameGrid::seconds(of->sample_step());
     Posed posed{std::move(at.places), std::move(at.normals), std::move(at.values)};
@@ -885,6 +893,7 @@ std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, c
   const auto bytes = evaluator.resource(now.resource);
   if (!bytes) throw std::runtime_error("a mesh whose points move, which the package does not hold");
   const schema::ShapeMesh& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes->data());
+  refuse_laid(surface, mesh);
   Posed posed;
   if (bends) {
     const auto held = package.resource(surface.source_as_SkinnedMesh()->skin()->index());
@@ -1099,6 +1108,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const bool surface_node = node.kind_type() == schema::NodeKind::Surface || node.kind_type() == schema::NodeKind::Lines;
     // What the opening's values are held of shows as it did then: a surface, and a card's drawings.
     const eval::EvaluatedNode& shown = surface_node || e.embedding != schema::Embedding::Screen ? then[i] : e;
+    if (const auto* f = node.kind_as_SampledField(); f && f->followed() && !f->followed()->made()) refuse("numbers that follow something over the film, which the build hasn't worked out");
     if (!(surface_node || draws_flat(node.kind_type()) ? shown : e).visible) continue;
     switch (node.kind_type()) {
       case schema::NodeKind::Group:
@@ -1118,6 +1128,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::FormLamp:
       case schema::NodeKind::FormPaint:
       case schema::NodeKind::FormLight:
+      case schema::NodeKind::WideLight:
       case schema::NodeKind::RestMesh:
       case schema::NodeKind::Edge:
       case schema::NodeKind::EdgePlace:
@@ -1164,7 +1175,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows(), .diffuse = matte, .specular = glint};
         switch (light.kind()) {
           case schema::LightKind::Directional:
-            lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size();
+            lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size(), lamp.wide = light.width(), lamp.high = light.height();
             if (lamp.lux > 0) shines(lamp);
             break;
           case schema::LightKind::Rectangle:
@@ -1248,6 +1259,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (surface.bend()) not_drawn("surface that is bent");
         if (!cut_by[i].empty() && below[i].copies != ~0u) not_drawn("copies that a cutter cuts open");
         if (surface.source_type() > schema::SurfaceSource::SkinnedMesh) not_drawn("surface of a kind this renderer does not know");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel, moving = e.geometry.kind == eval::NodeGeometry::Kind::Shape;
@@ -1501,6 +1513,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (!eval::opacity_shows(shown.opacity * (drawn ? shown[PropertyId::StrokeOpacity][0] : 1))) break;
         if (grouped[i]) refuse("lines in a group that shows as one picture");
         else if (lines.casts_shadows()) refuse("lines in space that cast shadows");
+        else if (lines.glow() != schema::LineGlow::None) refuse("lines in space that glow");
         else if (!drawn && says(node, i, scene, PropertyId::BaseColor) && largest(vec(shown[PropertyId::BaseColor])) > 0) refuse("lines in space that lamps light");
         else {
           lined.push_back(i);
@@ -1938,6 +1951,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const std::vector<bool> had = had_by(scene);
   for (std::uint32_t i = 0; i < had.size(); ++i)
     if (const schema::Light* l = had[i] ? nodes[i]->kind_as_Light() : nullptr) {
+      const auto nothing_matte = [](const schema::Property* p) {
+        const schema::Constant* c = p->value_as_Constant();
+        return p->id() == PropertyId::LightDiffuse && c && c->values() && c->values()->size() && c->values()->Get(0) <= 0;
+      };
+      if (l->picture() && l->unseen() && nodes[i]->properties() && std::any_of(nodes[i]->properties()->begin(), nodes[i]->properties()->end(), nothing_matte)) continue;  // mirrored alone
       const bool sky = l->kind() == schema::LightKind::Sky || l->kind() == schema::LightKind::Environment, fill = l->kind() == schema::LightKind::Fill;
       skies = skies || sky, casts = casts || (sky && l->casts_shadows()), stated = stated || (fill && !l->automatic());
       if (fill && l->automatic()) automatic = l;

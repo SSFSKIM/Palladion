@@ -3457,6 +3457,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   } handBack{*resolver, d};
   const auto sizes = std::make_shared<FixedCapacities>(*capacities_, desc->sizedAs, e.job, options_.capacityMargin, sized);
   FixedCapacities& fixed = *sizes;
+  if (const auto* of = ctx.preset ? ctx.preset->table.settings.get() : nullptr) capacities_->drawn_at(ctx.preset->key, std::uint64_t(of->output_width) * of->output_height);
   if (!retry && options_.startSmall && options_.startSmall(e.pos)) fixed.small();
   ctx.capacities = &fixed;
   {
@@ -3912,7 +3913,19 @@ void Engine::doRecord(const Effect& e) {
     d.reject = so.verdict.reject;
     d.holdRefused = !holdRefused.empty();
     d.text = std::move(holdRefused);
-    for (const auto& [capacity, demand] : so.verdict.demands) d.demand = std::max(d.demand, demand);
+    // graph::retry carries the maximum for each CapacityId, not for the unit. A later
+    // stage can overflow a smaller pool in that same unit, or ask for more a second time.
+    for (const auto& [capacity, demand] : so.verdict.demands) {
+      const auto& id = tr->inst->capacities[capacity];
+      const auto it = tr->inst->demands.find(id);
+      const std::uint64_t prior = it == tr->inst->demands.end() ? 0 : it->second;
+      const bool grows = demand > prior;
+      if (!d.holdRefused && (d.text.empty() || (grows && !d.anew)))
+        d.text = "capacity '" + id.role + "' of " + id.implementation + " requested " + std::to_string(demand) +
+                 " (previous demand " + std::to_string(prior) + ")";
+      d.anew |= grows;
+      d.demand = std::max(d.demand, demand);
+    }
     {
       std::lock_guard l(tr->m);
       tr->again |= so.verdict.retry || so.verdict.reject;

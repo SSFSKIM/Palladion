@@ -274,12 +274,12 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         ) + (f"\nin all at most {costs:f} USD" if costs else ""))
         return 0
     if args.cmd == "materialize":
-        from .looks import show_unfit
+        from .looks import show_taken, show_unfit
 
         manifest = load_manifest(args.manifest, m.capabilities)
         pages = Path(args.manifest).resolve().parent / "looks"
         m.where_to_look = _where_to_look(args, pages)
-        m.show_unfit = partial(show_unfit, m, pages, None, {})
+        m.show_unfit, m.show_taken = partial(show_unfit, m, pages, None, {}), partial(show_taken, m, pages)
         m.typed = lambda lock_dir: _materialize_again(args, lock_dir, Path(args.manifest))
         rep = m.materialize(manifest, _lock_dir(args, manifest),
                             ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate, renew=args.renew)
@@ -447,7 +447,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
     from .formats.jsonio import dump_bytes
     from .formats.lockfile import lock_dir_for
     from .formats.project import assets_script, project_of_directory
-    from .looks import looks, show_unfit, shown
+    from .looks import looks, show_taken, show_unfit, shown
     from .orchestrate import RunLog, run, run_assets
 
     env = _engine_env(args, m)
@@ -469,6 +469,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
 
     def one(script: Path, scene: str | None, named: Path, out: Path, env: Mapping[str, str]) -> RunLog:
         m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
+        m.show_taken = partial(show_taken, m, out / "looks")
         builder = ScriptBuilder(script, out, script_python(args.python), env, scene=scene)
         m.typed = lambda lock_dir: _materialize_again(  # what the project shares has a manifest of its own beside the scene's
             args, lock_dir, out / ("requests.json" if Path(lock_dir).name == lock_dir_for(named).name else "project-requests.json"))
@@ -490,6 +491,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
 
     if own is not None and os.path.realpath(own) == str(script):
         m.show_unfit = partial(show_unfit, m, out / "looks", script_python(args.python), env)
+        m.show_taken = partial(show_taken, m, out / "looks")
         m.typed = lambda lock_dir: _materialize_again(args, lock_dir, out / "requests.json")
         try:
             log = run_assets(declared_assets(script, out, script_python(args.python), env), m, lock_dir_for(script))

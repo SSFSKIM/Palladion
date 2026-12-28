@@ -147,21 +147,36 @@ bool onLine(uint2 t) {
 
 uint* bentCounts() { return (uint*)g.view + (g.view->againListed + (g.counts & 0xffffu)); }
 uint* howCounts(uint code) { return bentCounts() + (3u * (g.counts & 0xffffu) + kStrengths * code); }  // between them the points with two places, and the runs
-// `asked`: kAskedAt's of the surface `k` of the pixel. `all`: its answers part, or a line may pass between the places asked first.
-// `strength`: in codes.
-void list(uint of, int2 p, uint k, Surface s, bool all, float4 here, float strength) {
-    const bool byLook = (of & kByLook) != 0u;
-    const uint word = (of & ~(kParts | kByLook)) - 1u, code = g.looks[byLook ? word : g.points[word + 1u] & 0x7fffffffu].code;
-    if (g.twice[code].asks == 0u) return;
-    const uint place = ((Atomic<uint>*)(bentCounts() + code))->add(1u);
-    if (place >= g.view->againRoom) return;  // the frame is drawn again
+// A point that bends.
+struct Bent {
+    uint word, code, how;  // where the point is, whose, and strengthOf
+    bool is;
+};
+// `of`: kAskedAt's of the surface of the pixel. `strength`: in codes.
+Bent bentOf(uint of, int2 p, float strength) {
+    Bent b;
+    b.word = (of & ~(kParts | kByLook)) - 1u, b.code = g.looks[(of & kByLook) != 0u ? b.word : g.points[b.word + 1u] & 0x7fffffffu].code;
     // Two answers that bend alike don't lose their places at one moment, but one after another.
-    const uint how = strengthOf(strength, 1.5 * frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715)))) - 0.75);
-    ((Atomic<uint>*)(howCounts(code) + how / 16u))->add(1u);
-    uint* entry = g.points + (g.view->again + kAgainWords * (g.view->againFirst((g.counts & 0xffffu) + code, 0u, false) + place));
-    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here);
-    entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withOdd(withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how), ((p.x ^ p.y) & 1) != 0);
+    b.how = strengthOf(strength, 1.5 * frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715)))) - 0.75);
+    b.is = g.twice[b.code].asks != 0u;
+    return b;
 }
+// `k`: which of the pixel's surfaces. `all`: its answers part, or a line may pass between the places asked first.
+void list(Bent b, uint place, uint of, int2 p, uint k, Surface s, bool all, float4 here) {
+    if (place >= g.view->againRoom) return;  // the frame is drawn again
+    uint* entry = g.points + (g.view->again + kAgainWords * (g.view->againFirst((g.counts & 0xffffu) + b.code, 0u, false) + place));
+    entry[0] = (of & kByLook) != 0u ? materialPlace(p, k) : b.word, entry[2] = seenWord(here);
+    entry[1] = ((of & kParts) != 0u ? kSurelyParts : 0u) | withOdd(withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), b.how), ((p.x ^ p.y) & 1) != 0);
+}
+void listAlone(Bent b, uint of, int2 p, uint k, Surface s, bool all, float4 here) {
+    if (!b.is) return;
+    ((Atomic<uint>*)(howCounts(b.code) + b.how / 16u))->add(1u);
+    list(b, ((Atomic<uint>*)(bentCounts() + b.code))->add(1u), of, p, k, s, all, here);
+}
+// The pixels of a group are counted at once, since a list's one number is what all groups wait for: those whose first surface wears the material of
+// the lowest number among them, which most often is the only one.
+groupshared Atomic<uint> gCode, gBent[2], gHow[kStrengths];
+groupshared uint gPlace;
 
 // From how strong a bend on, in half octaves from 4 codes, a film's points have 16 places where nothing bounds them: 24 codes, of which they leave
 // two thirds of one, as 8 leave of the half. More places than that nobody sees.
@@ -251,7 +266,8 @@ bool parted(int2 corner, uint k) {
 void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) {
     const int2 corner = int2((g.origin & 0xffffu) + 8u * group.xy), p = corner + int2(t.xy);
     if (i < kAbout) gParts[i].store(0u), gLines[i].store(0u);
-    if (i == 0u) gAny.store(0u), gApart.store(0u);
+    if (i == 0u) gAny.store(0u), gApart.store(0u), gCode.store(~0u), gBent[0].store(0u), gBent[1].store(0u);
+    if (i < kStrengths) gHow[i].store(0u);
     GroupMemoryBarrierWithGroupSync();
     if (i < 9u && !even(corner, i)) gAny.or(4u);
     if (i < 9u && (g.asking & kLooksTwice) != 0u && parted(corner, i)) gAny.or(2u);
@@ -308,8 +324,10 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
             flat = about < kBend && hasA && hasB && hasC && hasD && max(bend(here, true, a, true, b), bend(here, true, c, true, d)) < kBend - 1.0;
         }
     }
-    if (flat) return;
-    for (uint k = 0u; k < count; ++k) {
+    Bent first = {};
+    Surface own = {};
+    float4 shown = 0.0;
+    for (uint k = 0u; k < count && !flat; ++k) {
         const Surface s = surfaceAt(surfaces, p, k);
         const uint of = k == 0u ? word : askedOf(p, k, s.index);
         if (of == 0u) continue;
@@ -322,7 +340,21 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         const float bent = max(k == 0u ? about : 0.0, max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d)));
         if (!sure && bent < kBend) continue;
         // A line that no answer here has met is as strong as what was met of it near by.
-        const float strength = !sure ? bent : k == 0u && line ? max(bent, float(gApart.load())) : max(bent, 24.0);
-        list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), here, strength);
+        const Bent it = bentOf(of, p, !sure ? bent : k == 0u && line ? max(bent, float(gApart.load())) : max(bent, 24.0));
+        if (k == 0u) first = it, own = s, shown = here;
+        else listAlone(it, of, p, k, s, (of & kParts) != 0u, here);
     }
+    if (first.is) gCode.min(first.code);
+    GroupMemoryBarrierWithGroupSync();
+    const bool together = first.is && first.code == gCode.load();
+    if (together) gBent[i / 32u].or(1u << (i & 31u)), gHow[first.how / 16u].add(1u);
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 bits = uint2(gBent[0].load(), gBent[1].load());
+    if (all(bits == 0u)) return;
+    if (i == 0u) gPlace = ((Atomic<uint>*)(bentCounts() + gCode.load()))->add(countbits(bits.x) + countbits(bits.y));
+    if (i < kStrengths && gHow[i].load() != 0u) ((Atomic<uint>*)(howCounts(gCode.load()) + i))->add(gHow[i].load());
+    GroupMemoryBarrierWithGroupSync();
+    const uint before = countbits(bits.x & (i < 32u ? (1u << i) - 1u : ~0u)) + (i < 32u ? 0u : countbits(bits.y & ((1u << (i - 32u)) - 1u)));
+    if (together) list(first, gPlace + before, word, p, 0u, own, line, shown);
+    else if (first.is) listAlone(first, word, p, 0u, own, line, shown);
 }

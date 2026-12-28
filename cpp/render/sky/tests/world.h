@@ -168,6 +168,8 @@ struct World {
   U width = 320, height = 180, steps = 1, step = 0;
   bool whole = false;
   bool front = false;  // of the nearest see-through surfaces that fade, in place of the opaque ones
+  bool second = false;  // as the second view of a blurred frame, the first of which has shown `before`
+  U before = 0;
   U room = 0;  // where not 0, what each capacity begins with
   U attempts = 0;
 
@@ -204,12 +206,17 @@ struct World {
     ASSERT_TRUE(preset) << why;
     const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
 
-    Lit lit = Lit::of(desc, *preset, {});
+    Lit lit = Lit::of(desc, *preset, {}, {}, whole);
     GraphBuilder b(*registry);
     Params what{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)};
     if (front) what.push_back(Value::u32(0));
+    std::optional<TodayRoots::FirstView> first;
+    if (second) {
+      first = TodayRoots::FirstView{b.add(view3d::kSurfaces, {what[0], what[1], Value::u32(before)}, {{}}), {}, before};
+      ASSERT_TRUE(lit.add(b, first->surfaces, before, whole, 1, false));
+    }
     const auto surfaces = b.add(front ? view3d::kFrontSurfaces : view3d::kSurfaces, std::move(what), {{}});
-    const auto light = lit.add(b, surfaces, step, whole, 1, front);
+    const auto light = lit.add(b, surfaces, step, whole, 1, front, first ? &*first : nullptr);
     ASSERT_TRUE(light);
     b.picture(b.add(kRead, {}, {{Input::of(*light)}}));
     const auto built = b.build();

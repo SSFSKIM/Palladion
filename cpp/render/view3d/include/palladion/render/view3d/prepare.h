@@ -25,7 +25,7 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;  // of the lamps in a step's own record, which engine.view3d draws by; engine.lit3d has all
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;  // kFlagGlass alone: a clear solid
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 // Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
@@ -39,8 +39,12 @@ inline constexpr std::uint32_t kWearsShader = 1u << 13;
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
+/// Of a draw's entries, whose first is its head: how many come before what is painted onto it (abi::MarkList).
+inline std::uint32_t before_marks(const scene::Draw3& d) {
+  return 1 + std::uint32_t(d.maps.size()) + (d.lines ? 1 : 0) + (d.layers ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + std::uint32_t(d.cut_by.size()));
+}
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.layers || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z)) ||
+  return d.lines || d.layers || (!d.marks.empty() && !d.shader) || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z)) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
@@ -104,7 +108,12 @@ struct AroundLight {
 // what the surfaces send on, for who darkens nothing (ir::OpenLight).
 struct GlintLight {
   float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+  struct Picture {  // a sky's that is one (pictures.h, sky): SkyPicture there
+    std::uint64_t image, sampler;  // handles, which lit_step::put writes
+    float color[4], turn[3][4];
+  } picture;
 };
+static_assert(sizeof(GlintLight) == 208);
 static_assert(sizeof(AroundLight) == 128);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
@@ -141,10 +150,10 @@ struct DrawList {
   std::vector<std::uint32_t> entities;  // the draws'
   // The draws with triangles, by their original indices, each part ascending: the opaque ones, then the transparent ones.
   // Of these, those whose nearest surfaces engine.surfaces.front finds, which are visible and lit, come first: the ones
-  // that fade, then those of glass (scene::Draw3::glass). Films (see_through.slang), which may be drawn by themselves, end
-  // the first of these parts and the last, and begin that of glass.
+  // that fade, then those of glass (scene::Draw3::glass), then the clear solids (scene::Clear). Films (see_through.slang), which may be
+  // drawn by themselves, end the first of these parts and the last, and begin that of glass.
   std::vector<std::uint32_t> order;
-  std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  std::uint32_t fading = 0, glass = 0, clear = 0, others = 0;  // where in it each part after the opaque ones begins
   std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
   // Whether a draw has images, and whether one, or a cutter, cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
@@ -157,7 +166,7 @@ struct DrawList {
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
   // The draws whose vertices a node of the graph writes for this frame: surfaces given as a formula, but not those with an
   // empty grid, and meshes whose points are data over time. Element `group` of the view's list of products, those of
-  // engine.expr_surface and then of engine.shapes, holds its streams from `offset` on. Ascending by draw.
+  // engine.expr_surface and then of engine.shapes and engine.bend, holds its streams from `offset` on. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
     exprnodes::StreamsLayout layout;  // a formula's
@@ -199,7 +208,7 @@ struct DrawList {
   static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
-  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
+  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Clear, Others, OtherFilm };
   Part part(const scene::Draw3&) const;
   std::vector<Part> parts_;  // per draw
   std::vector<std::uint32_t> rows_;  // likewise: rows_of; empty where nothing is copied
@@ -208,8 +217,15 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Whether a sky's horizon or ground differs from its top.
+bool sky_by_side(const scene::Scene3&);
+/// Of what is painted onto a draw: the way to it at a step from the draw's own space, or from where the view's places are counted.
+abi::CutterPlace mark_place(const scene::DrawMark&, const scene::Vec3d& origin, std::size_t step);
+abi::MarkShape mark_shape(const scene::Mark&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
+/// Whether a picture is its sky that polished things mirror.
+bool mirrors_picture(const scene::Scene3&);
 /// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
 bool has_layers(const scene::Scene3&);
 bool drawn_out(const scene::Scene3&);
@@ -295,6 +311,9 @@ struct ViewPart {
 std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                      std::span<const ViewPart> views);
 
+// Of a cut moving through a surface: where its edge runs on the surface (moved.slang).
+std::vector<std::uint32_t> prepare_rims(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, ViewPart);
+
 // The poses of a frame described at two instants (scene/moments.h), for one view in the middle of its shutter: where a draw
 // has what that view shows of it, at instants evenly spaced over the shutter from its opening to its close, the middle among
 // them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step
@@ -354,6 +373,7 @@ using Pictured = std::function<CardRead(std::uint32_t card, std::uint32_t step)>
 // Whether a card's drawing has anything that its paths don't: a gradient, an image or another paint, a soft edge, a blend
 // mode, or a group that shows as one.
 bool only_as_picture(std::span<const scene::Draw2>, std::span<const scene::DrawGroup>);
+bool card_as_picture(const scene::Card&);
 // `kept`: for each of the scene's runs, kKeptPlaces and kKeptLooks; none: neither of any.
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
                           std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});

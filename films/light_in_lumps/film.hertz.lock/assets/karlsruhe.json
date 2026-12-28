@@ -1,0 +1,47 @@
+{
+  "approval": {"at": "2026-12-26T05:35:35Z", "blob": "sha256:ddb7d00ec185e151b35a3ed9c732c05b8fc0283e787eb70f29cc779a7ccfa5bd", "by": "policy:speech-auto"},
+  "blob": "sha256:ddb7d00ec185e151b35a3ed9c732c05b8fc0283e787eb70f29cc779a7ccfa5bd",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 3112960200, "sample_rate": 24000, "samples": 105883},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-c804a7d05c1b1aa9ade37257f5155c00",
+    "cost": {"amount": "31", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:35:35Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:270e5c70be7e439c0ef9467d77d6796e355aec10ddf4943328c7cb1729035324",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "fVhHZg4Lh01Pf19L2TWq", "request-id": "DQKDGijmJnFNAUzlc7co"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "In Karlsruhe, Heinrich Hertz was setting off a faint spark with a strong one.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:270e5c70be7e439c0ef9467d77d6796e355aec10ddf4943328c7cb1729035324",
+  "size": 211810,
+  "speech": {
+    "alignment_blob": "sha256:1976c89517f1c7365021a0b2b010ac491112beb205d61a0cd25fcbf27cc0b7c9",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 115012800, "w": "In"},
+      {"c0": 3, "c1": 13, "t0": 163699200, "t1": 614577600, "w": "Karlsruhe,"},
+      {"c0": 14, "c1": 22, "t0": 769809600, "t1": 1048521600, "w": "Heinrich"},
+      {"c0": 23, "c1": 28, "t0": 1089446400, "t1": 1294070400, "w": "Hertz"},
+      {"c0": 29, "c1": 32, "t0": 1327233600, "t1": 1400616000, "w": "was"},
+      {"c0": 33, "c1": 40, "t0": 1425312000, "t1": 1622174400, "w": "setting"},
+      {"c0": 41, "c1": 44, "t0": 1646870400, "t1": 1728720000, "w": "off"},
+      {"c0": 45, "c1": 46, "t0": 1761177600, "t1": 1777406400, "w": "a"},
+      {"c0": 47, "c1": 52, "t0": 1826798400, "t1": 1990497600, "w": "faint"},
+      {"c0": 53, "c1": 58, "t0": 2031422400, "t1": 2310134400, "w": "spark"},
+      {"c0": 59, "c1": 63, "t0": 2342592000, "t1": 2432908800, "w": "with"},
+      {"c0": 64, "c1": 65, "t0": 2466072000, "t1": 2482300800, "w": "a"},
+      {"c0": 66, "c1": 72, "t0": 2523225600, "t1": 2711620800, "w": "strong"},
+      {"c0": 73, "c1": 77, "t0": 2761012800, "t1": 2908483200, "w": "one."}
+    ]
+  },
+  "tier": "final"
+}

@@ -62,6 +62,10 @@ std::string kept_pipelines();
 // reads (palladion/gpu/kept_pipeline.h), loses what nobody used for as long as `unused`.
 std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most, std::chrono::hours unused);
 
+// Has the shader compiler's answers (cpp/shaderc) kept beside those pipelines, in palladion/shaders: a new daemon then compiles no author's
+// shader that one of the same build did. Before the first build. Not on a Mac, where an answer has the system's Metal compiler in it.
+void keep_answers();
+
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct ChunkFile;
@@ -203,7 +207,9 @@ struct PackageFacts;  // frame_keys.h
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 /// Whether the loop's device runs a package's shaders on surfaces. Opens the device.
 bool loop_draws_materials();
-/// And one where a surface has a plain look in the place of its shader's.
+/// Whether it follows light through clear solids (engine.clear). Opens the device.
+bool loop_bends_light();
+/// And one where a surface has a plain look in the place of its shader's, and one where a clear solid is a film.
 void tell_looks(const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 

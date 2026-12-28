@@ -115,6 +115,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class, std::optional<U> parts) {
     for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     if (listed(k)) c.dispatches = parts.value_or(apple ? kMostParts : 1);
     if (k == Edged) c.dispatches *= V_ARGS + 1;
+    if (k == MakeForm) c.dispatches *= MADE_CLASSES;
     return c;
   };
   if (apple) {
@@ -143,6 +144,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class, std::optional<U> parts) {
     case GatherReport: return cost(4'000, 0, {});
     case PackLayer: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
+    case MakeForm:
     case Edged: return cost(16'000, 0, {{kFrontTiles, 60'000}});
     default: break;
   }
@@ -160,12 +162,16 @@ std::vector<Count> front_counts(const bin::Upload& u) {
                          {kFrontTiles, tiles_of(u), std::nullopt},
                          {kDeepTiles, b.deep_tiles, std::nullopt}};
   for (const auto& [kernel, name] : kTimes) out.push_back({name, timed(kernel, u).ns, std::nullopt, true});
+  gather_counts(out, u.paints);
   return out;
 }
 void join_counts(std::vector<Count>& all, const std::vector<Count>& of) {
   if (all.empty()) all = of;
   else
-    for (size_t k = 0; k < of.size(); ++k) all[k].total = all[k].per_dispatch ? std::max(all[k].total, of[k].total) : all[k].total + of[k].total;
+    for (size_t k = 0; k < of.size(); ++k) {
+      all[k].total = all[k].per_dispatch ? std::max(all[k].total, of[k].total) : all[k].total + of[k].total;
+      all[k].worst = std::max(all[k].worst, of[k].worst);
+    }
 }
 
 }  // namespace palladion::render::coverage2d::parts

@@ -2,8 +2,8 @@
 #pragma once
 #include "sample_layout.slang"
 
-// Of the frame, after the step's records: cpp's abi::EdgeFrame. Then the meshes' rings, an EdgeRing each, and the tables of
-// the look (finished.slang).
+// Of the frame, after the step's records: cpp's abi::EdgeFrame. Then the meshes' rings, an EdgeRing each, the tables of
+// the look (finished.slang), and EdgePatches.
 struct EdgeFrame {
     uint2* half;        // half planes over the 64 places, by the way they face and by how far the pixel's middle lies in
     float apart;        // from how much on what a pixel's samples show differs visibly (OKLab times 100)
@@ -22,9 +22,17 @@ struct EdgeFrame {
 struct EdgeRing {
     uint* sides;   // three for each, by number in the mesh: itself where a side is the surface's end. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all, twice, and one more where the domain runs backwards (the triangles' corners the other way round)
+    uint cells;    // so many in all, twice, and one more where the domain runs backwards (the triangles' corners the other way round).
+                   // 0 across: it is cut by the picture, and its EdgePatches lie so many words after the EdgeFrame's first
 };
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
+// The patches of a surface (cpp/render/patches/grid.h, Range and Grid::Patch), after this: a level, and where it lies, each. Then their numbers
+// in the order of Z's curve over their first corners, by which one is found that holds a place.
+struct EdgePatches {
+    uint count;
+    uint closed;   // whether u ends where it begins, and twice that for v
+    uint2 bases;
+};
 
 // Every list begins with the groups of the dispatch over it and how many it has: a pass writes the next one's while it
 // reads its own, which have to be in different memory for that. Cleared to zero before.

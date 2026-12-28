@@ -394,7 +394,9 @@ def draft(s: Source, name: str) -> str:
     front = lambda x, z: _front(s, x, z)  # noqa: E731
     v = lambda p: "[" + ", ".join(f"{x:.4g}" for x in p) + "]"  # noqa: E731
     fm = np.array([0, head[1] - .03, mid[2] - .3 * (mid[2] - lips[2])])
-    out += [f"face_middle = {v(fm)}", "", "[body]", 'hips = "hips"', f'chest = "{"upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine"}"']
+    chest = "upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine"
+    out += [f"face_middle = {v(fm)}", f'breath = ["{chest} turn.x -.025"{', "*Shoulder ~turn.y -.03"' if has("Shoulder") else ""}]']
+    out += ["", "[body]", 'hips = "hips"', f'chest = "{chest}"']
     if "neck" in B:
         out += ['neck = "neck"', 'head = [["neck", 0.3], ["head", 0.7]]             # how much of the head\'s turn each takes']
     else:
@@ -413,7 +415,7 @@ def draft(s: Source, name: str) -> str:
         rows |= {"thumb": r} if (r := row("Thumb", "Metacarpal", "Proximal", "Distal")) else {}
         out += ["", "[fingers]", *(f"{f} = {r}" for f, r in rows.items())]
     out += ["", "[places]                                          # a point of the figure at rest, and the bone it goes with"]
-    chest, hips = "upperChest" if "upperChest" in B else "chest" if "chest" in B else "spine", B["hips"]
+    hips = B["hips"]
     drop = mid[2] - lips[2]
     put = lambda n, bone, p: out.append(f'"{n}" = ["{bone}", {v(p)[1:]}')  # noqa: E731
     put("mouth", "head", front(0, lips[2])), put("chin", "head", front(0, lips[2] - .55 * drop)), put("forehead", "head", front(0, mid[2] + .75 * drop))

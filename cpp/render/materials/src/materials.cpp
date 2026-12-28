@@ -96,7 +96,7 @@ bool of_copies(const NodeShape& n) { return !n.inputs[Formulas].empty() && n.inp
 struct Code {
   U reads, shift, runs, slabs;
 };
-// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 51, so that the most that one group asks
+// The points' pool gives blocks of 32 words; and of 64 where painted surfaces' have up to 61, so that the most that one group asks
 // for, 256 points, stays within what a guarded pool may be asked for (gpu.h, kBumpInFlight).
 constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request
@@ -473,8 +473,11 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   // The most points that there can be, and how many there is room for at first.
   // A small picture has room for each of its pixels, a large one at first for half of them.
   // (Beside its points, a request is rounded up to a block, and there is one for each shader that a group shows.)
+  // (Of a small picture `learned` may come from a large one's, which had less room for a pixel, and never takes any of its own.)
+  const bool small = !listed && pixels <= 1u << 20;
+  const Bytes room = (listed ? rest * words : small ? pixels * words * 5 / 4 : pixels * words / 2) / kBlockWords + groups;
   const Bytes blocks = std::min((listed ? rest : 4 * pixels) * (words + kBlockWords - 1) / kBlockWords + (listed ? groups * d.codes().size() : 0),
-                                c.learned[0].value_or((listed ? rest * words : pixels <= 1u << 20 ? pixels * words * 5 / 4 : pixels * words / 2) / kBlockWords + groups) + most_blocks(words, lit));
+                                std::max(c.learned[0].value_or(room), small ? room : 0) + most_blocks(words, lit));
   const Bytes runs = listed ? 4 * groups : std::min(4 * groups + 1, c.learned[1].value_or(groups + groups / 4) + 1);
   if (blocks > UINT32_MAX / kBlockWords || blocks > UINT32_MAX - Bytes(gpu::kBumpInFlight) * most_blocks(words, lit)) {
     s.error = "the points of a view's surfaces that wear shaders exceed guarded pool addressing";
@@ -484,7 +487,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   const Bytes further = changes_in(node) ? std::max<Bytes>(std::min(8 * pixels, c.learned[places_of(node) ? 5 : 4].value_or(std::max<Bytes>(pixels / 16, 256))), 1) : 0;
   // Points of one shader that are listed, of any: those along edges, at a guess at first. One may need far more than the others, whose
   // room is as large, so there is a bound on them all: what is past it lies in the pool, in runs of the group that found it.
-  const Bytes list_room = listed ? 1 : std::max<Bytes>(std::min(most_listed(pixels, d.codes().size()), c.learned[3].value_or(pixels <= 1u << 20 ? pixels : pixels / 8)), 1);
+  const Bytes list_room = listed ? 1 : std::max<Bytes>(std::min(most_listed(pixels, d.codes().size()), std::max(c.learned[3].value_or(pixels / 8), small ? pixels : 0)), 1);
   const Bytes again = again_points(c, d);
   if (blocks * kBlockWords + d.codes().size() * (list_room + 2 * kAgainWords * (again + kAgainRun)) + further * kFurtherStride > UINT32_MAX) {
     s.error = "the points of a view's surfaces that wear shaders exceed what is numbered";
@@ -1333,7 +1336,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package,
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
     const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm, view3d::kManySharesForm}, around = {view3d::kAroundForm, view3d::kKnottedForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};
-    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {view3d::kMirrorForm}, surfaces, shares, around, {view3d::kLampChangesForm}, {listed ? view3d::kThroughForm : view3d::kMaterialsForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
+    if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, {view3d::kAroundForm, view3d::kKnottedForm, view3d::kSentGridForm}, {view3d::kMirrorForm}, surfaces, shares, around, {view3d::kMirrorForm}, {view3d::kMirrorForm}, {view3d::kLampChangesForm}, {listed ? view3d::kThroughForm : view3d::kMaterialsForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}});
     if (tiles) i.forms = {kAnswersForm, "", {{rows::kForm}, {view3d::kCrowdTilesForm}, {rays ? rays::kSceneForm : view3d::kCopiesForm}}};
     i.forms.inputs.push_back(texels);
     auto& x = i.exec;

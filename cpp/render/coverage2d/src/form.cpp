@@ -3,8 +3,10 @@
 #include <bit>
 #include <cmath>
 #include <stdexcept>
+#include <tuple>
 
 #include "form.h"
+#include "wide.h"
 #include "reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/maps.h"
@@ -131,6 +133,123 @@ struct OnPlane {
   }
 };
 
+// How low and how high a form lies in a box of pixels, that `t` takes to its places, in the order that form_read.cpp lays one piece on another.
+Span heights_of(const scene::Form& form, const Affine2d& t, const Box& box, double lift) {
+  if (form.pieces.empty() || form.pieces.front().shape == Shape::Plane) return {0, 0};
+  const Box at = mapped(t, box);
+  Span z{-INFINITY, -INFINITY};
+  for (const auto& p : form.pieces) {
+    const Span one = Bounds(p).within(.5 * (at[0] + at[2]), .5 * (at[1] + at[3]), .5 * std::hypot(at[2] - at[0], at[3] - at[1]));
+    if (p.shape == Shape::Swell) z = {z.lo + one.lo, z.hi + one.hi};
+    else z = {std::max(z.lo, one.lo), std::max(z.hi, one.hi) + .25 * form.melt};
+  }
+  return std::isfinite(z.lo) && std::isfinite(z.hi) ? Span{z.lo + lift, z.hi + lift} : Span{lift, lift};
+}
+
+// What a form's pixels in `box` read of the picture `c` in the way of its lamps, as form_read.cpp goes there: by some of them. `t`: a pixel's
+// place to the form's. On a plane, and where the drawing `leans`, a pixel reads as much of it as it spans, so there its shorter side counts.
+std::optional<Seen> seen_by(const scene::FormUse& f, const scene::FormCaster& c, const Span& heights, const Affine2d& t, const Box& box, bool leans,
+                            const Affine2d& map, const Box& shows) {
+  using P3 = std::array<double, 3>;
+  const auto row = [](const double* r, const P3& p) { return r[0] * p[0] + r[1] * p[1] + r[2] * p[2]; };
+  const scene::FormPiece* plane = !f.form->pieces.empty() && f.form->pieces.front().shape == Shape::Plane ? &f.form->pieces.front() : nullptr;
+  struct Met {
+    std::array<double, 2> at;
+    bool light = true;  // else it only bounds where others read
+  };
+  using P = std::array<double, 3>;  // a pixel, and a height there
+  const auto meets = [&](const P& of, const scene::FormLight& l) -> std::optional<Met> {
+    P3 p{t[0] * of[0] + t[2] * of[1] + t[4], t[1] * of[0] + t[3] * of[1] + t[5], of[2]};
+    if (plane) {
+      const auto &n = plane->from, &e = plane->to;
+      const double d = n[2] - e[2] * (n[0] * (p[0] - e[0]) + n[1] * (p[1] - e[1]));
+      if (!(d > PLANE_HORIZON)) return std::nullopt;
+      p[2] = -(n[0] * p[0] + n[1] * p[1] + n[3]) / d;
+      p = {p[0] - p[2] * e[2] * (p[0] - e[0]), p[1] - p[2] * e[2] * (p[1] - e[1]), p[2]};
+    }
+    P3 v = l.lamp;
+    if (!l.far) for (size_t k = 0; k < 3; ++k) v[k] -= p[k];
+    Met out;
+    if (c.stands) {
+      const double* s = c.stands->data();
+      const double off = -(row(s, p) + s[3]), along = row(s, v);
+      const bool here = c.over_all && off * along <= 0;
+      if (!here && !(off * along > 0 && (l.far || std::fabs(off) < std::fabs(along)))) return std::nullopt;
+      const double by = here ? 0 : off / along;
+      const P3 h{p[0] + by * v[0], p[1] + by * v[1], p[2] + by * v[2]};
+      const double den = row(s + 12, h) + s[15];
+      if (!(den > 1e-9)) return std::nullopt;
+      out.at = {(row(s + 4, h) + s[7]) / den, (row(s + 8, h) + s[11]) / den};
+    } else {
+      // Higher than what stands there it is read nowhere, and lower ones between the place itself and the lamp.
+      const double high = std::max(c.rise - (c.lies ? 0 : p[2]), c.over_all ? 0x1p-20 : 0.);
+      const double way = std::hypot(std::max(v[2], 0.), high * (c.far > 0 ? std::hypot(v[0], v[1]) / c.far : 0));
+      double by = high / way;
+      if (!(high > 0)) by = 0, out.light = false;
+      else if (!l.far && !(high <= way)) by = 1, out.light = false;
+      else if (!(way > high * 0x1p-12)) return std::nullopt;
+      out.at = {p[0] + by * v[0], p[1] + by * v[1]};
+    }
+    out.at = {map[0] * out.at[0] + map[2] * out.at[1] + map[4], map[1] * out.at[0] + map[3] * out.at[1] + map[5]};
+    return out;
+  };
+  const int each = plane ? 8 : c.stands ? 4 : 1, side = each + 1;  // where nothing curves the corners tell all
+  const bool spans = leans || c.stands;
+  Box all{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  const auto take = [&](const std::array<double, 2>& at) { all = {std::min(all[0], at[0]), std::min(all[1], at[1]), std::max(all[2], at[0]), std::max(all[3], at[1])}; };
+  std::array<std::array<double, 2>, 2> pixel{{{INFINITY, INFINITY}, {INFINITY, INFINITY}}};  // of those that read where it shows something, and of all
+  const std::array<double, 4> near{shows[0] - .25 * (shows[2] - shows[0]), shows[1] - .25 * (shows[3] - shows[1]), shows[2] + .25 * (shows[2] - shows[0]), shows[3] + .25 * (shows[3] - shows[1])};
+  const std::array<double, 3> levels{std::min(heights.lo, 0.), 0, std::max(heights.hi, 0.)};
+  for (const scene::FormLight& l : f.lights) {
+    if (c.lamp >= 0 ? int32_t(l.which) != c.lamp : !(l.shadowed > 0)) continue;
+    std::array<std::optional<Met>, 3 * 81> met;
+    const auto place = [&](int i, int j, int k) { return P{box[0] + (box[2] - box[0]) * i / each + .5, box[1] + (box[3] - box[1]) * j / each + .5, levels[size_t(k)]}; };
+    // The farthest that is read between a place that reads it and one that doesn't: towards a horizon that is any way off.
+    const auto between = [&](P reads, P none) {
+      for (int n = 0; n < 12; ++n) {
+        const P half{.5 * (reads[0] + none[0]), .5 * (reads[1] + none[1]), .5 * (reads[2] + none[2])};
+        if (const auto at = meets(half, l)) take(at->at), reads = half;
+        else none = half;
+      }
+    };
+    for (int k = 0; k < 3; ++k) {
+      if (k != 1 && (plane || levels[size_t(k)] == 0)) continue;
+      for (int j = 0; j < side; ++j)
+        for (int i = 0; i < side; ++i) {
+          const P of = place(i, j, k);
+          auto& at = met[size_t((k * side + j) * side + i)] = meets(of, l);
+          const auto beside = [&](int x, int y, int z) {  // one that was asked before
+            const auto& other = met[size_t((z * side + y) * side + x)];
+            if (at && !other) between(of, place(x, y, z));
+            if (!at && other) between(place(x, y, z), of);
+          };
+          if (i > 0) beside(i - 1, j, k);
+          if (j > 0) beside(i, j - 1, k);
+          if (k == 2) beside(i, j, 1);
+          if (k == 1 && !plane && levels[0] != 0) beside(i, j, 0);
+          if (!at) continue;
+          take(at->at);
+          const auto x = meets({of[0] + 1, of[1], of[2]}, l), y = meets({of[0], of[1] + 1, of[2]}, l);
+          if (k == 0 || !at->light || !x || !y) continue;
+          const double a = x->at[0] - at->at[0], b = x->at[1] - at->at[1], g = y->at[0] - at->at[0], h = y->at[1] - at->at[1];
+          std::array<double, 2> one{std::hypot(a, g), std::hypot(b, h)};
+          if (spans) {
+            const auto [most, least] = widths(a, b, g, h);
+            one[0] = one[1] = std::max(least, most / 8);  // as overPixel
+          }
+          const bool in = at->at[0] >= near[0] && at->at[1] >= near[1] && at->at[0] <= near[2] && at->at[1] <= near[3];
+          for (size_t to = in ? 0 : 1; to < 2; ++to)
+            for (size_t n = 0; n < 2; ++n) pixel[to][n] = std::min(pixel[to][n], one[n]);
+        }
+    }
+  }
+  const auto& one = pixel[std::isfinite(pixel[0][0]) ? 0 : 1];
+  for (const double v : {one[0], one[1]})
+    if (!(v > 0x1p-40 && v < 0x1p40)) return std::nullopt;
+  if (!std::ranges::all_of(all, [](double v) { return std::isfinite(v); })) return std::nullopt;
+  return Seen{all, one};
+}
+
 uint32_t word(double v) { return std::bit_cast<uint32_t>(float(v)); }
 bool fits(uint32_t w) { return std::fabs(std::bit_cast<float>(w)) < 0x1p30f; }
 // A far lamp on a plane has one normal and no change of direction over the whole drawing. Without strokes
@@ -146,7 +265,9 @@ bool daylight(PlacedForm& f) {
   for (size_t k = 0; k < 4; ++k) if (std::abs(at(FORM_TURN + k)) > 256.f) return false;
   for (size_t k = 0; k < 3; ++k) if (std::abs(at(plane + k)) > 2.f) return false;
   if (std::abs(at(plane + PIECE_BY + 2)) > 2.f) return false;
-  bool even = true;
+  // The direction of a far lamp is still constant under wide light. Its
+  // colour can be prepared, but the light under it varies across the plane.
+  bool even = !f.wide;
   for (size_t i = 0; i < f.lists.size(); ++i) {
     const size_t l = w[FORM_LIGHTS] + i * LIGHT_WORDS;
     const auto v = [&](size_t k) { return at(l + k); };
@@ -155,6 +276,7 @@ bool daylight(PlacedForm& f) {
       continue;
     }
     if (w[l + LIGHT_WHAT] & LIGHT_SHADED) even = false;
+    if (w[l + LIGHT_WHAT] & LIGHT_ON_BASE) continue;  // needs its original LIGHT_FACTOR
     const float q = (at(plane) * v(0) + at(plane + 1) * v(1)) + at(plane + 2) * v(2);
     const float slope = reads::length(0, 0), by = reads::inverse(std::max(v(LIGHT_SOFTNESS), 0x1p-20f));
     const float t = std::clamp((v(LIGHT_AT) - q) * by, -0x1p20f, 0x1p20f);
@@ -261,11 +383,18 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const double unit = widths(t[0], t[1], t[2], t[3])[0], soft = std::max(f.shadow_softness, unit);
   const double softest = net && net->leans ? std::max(soft, std::sqrt(net->covers) * unit) : soft;  // of any pixel, as form_at has it
   real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
+  const Box reads = widened(*box, far, far);  // the pixels, and as far as a stroke leads
+  const Span heights = shaded ? heights_of(*f.form, t, reads, f.shadow_lift) : Span{0, 0};
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {
       const auto q = inverse(c.place);
       if (q && c.picture) {
-        auto of = place_coverage(*c.picture, *q, c.inverse, resources, store);
+        std::optional<std::tuple<Affine2d, Box, std::optional<Seen>>> known;  // the same for all its blurs
+        const SeenBy seen = [&](const Affine2d& map, const Box& shows) {
+          if (!known || std::get<0>(*known) != map || std::get<1>(*known) != shows) known = {map, shows, seen_by(f, c, heights, t, reads, net && net->leans, map, shows)};
+          return std::get<2>(*known);
+        };
+        auto of = place_coverage(*c.picture, *q, c.inverse, resources, store, seen);
         if (!of) continue;
         Flat one{.picture = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)) | (c.picture->tinted ? 0 : FLAT_COLOUR) | (c.over_all ? FLAT_OVER_ALL : 0), .lamp = c.lamp};
         for (size_t k = 0; k < 6; ++k) one.w[FLAT_TURN + k] = of->to[k];
@@ -292,11 +421,11 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
           };
           add(*c.picture, *of);
           for (const auto& pic : c.softer)
-            if (auto next = place_coverage(*pic, *q, c.inverse, resources, store)) add(*pic, *next);
+            if (auto next = place_coverage(*pic, *q, c.inverse, resources, store, seen)) add(*pic, *next);
           // The author supplies blurs for a light, not for a camera, and a low lamp over relief makes a pixel long. Continue the last
           // until its drawing fits in one cell: even a hard-edged window can be minified.
           for (double factor = 2; last && more; factor *= 2) {
-            auto next = place_coverage(*last, *q, c.inverse, resources, store, factor);
+            auto next = place_coverage(*last, *q, c.inverse, resources, store, seen, factor);
             if (!next) break;
             more = false;
             add(*last, *next);
@@ -569,12 +698,30 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     out.lists.push_back(stops);
   }
   if (!fine) return fail();
+  if (f.wide) {
+    // shown_box includes a pixel beyond the contour. A probe past the foot of
+    // a wall would see the floor from below. Extend the one-sided limit instead.
+    // At the frame boundary, though, the outermost pixel is itself a receiver.
+    auto interior = *box;
+    for (size_t k = 0; k < 2; ++k) {
+      if (interior[k] > 0) interior[k] += .51;
+      if (interior[k+2] < (k ? height : width)-1) interior[k+2] -= 1.51;
+    }
+    out.wide = wide_field(f, t, interior, resources, store);
+  }
+  if (f.returning != scene::FormUse::Return::None) {
+    out.returning = f.returning;
+    out.gives = float(f.gives);
+  }
   p.gradient = uint32_t(to.forms.size());
   p.what |= PAINT_FORM | PAINT_RARE | ((out.under ? out.under->opaque() : f.base[3] == 1) && a == 1 && p.blend() == BLEND_NORMAL ? PAINT_OPAQUE : 0);
-  if (!net && !out.under && !w[FORM_STROKES]) {
+  // In a lit tile the solid row travels with the form; there is no
+  // second paint to evaluate before looking up the field.
+  const bool direct = !out.under || (out.wide && out.under->plain());
+  if (!net && direct && !w[FORM_STROKES]) {
     p.what |= FORM_SIMPLE;
     if (DIRECT_FORM(p.what) && daylight(out)) p.what |= FORM_EVEN;
-  } else if (!out.under && std::ranges::none_of(casts_at, [](uint32_t x) { return x != 0; })) p.what |= FORM_BRUSH;
+  } else if (direct && std::ranges::none_of(casts_at, [](uint32_t x) { return x != 0; })) p.what |= FORM_BRUSH;
   to.forms.push_back(std::move(out));
   return p;
 }

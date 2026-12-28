@@ -335,6 +335,8 @@ enum class Mutation : std::uint8_t {
   GivenForgotten,            // a frame that doesn't make what it was given keeps the claim to it           -> claims
   GivenPastItsWalk,          // a frame is given what its walk has already passed without the store       -> walks
   AfterOneClean,             // a shot that had an overflow is trusted to fit again after one clean unit -> trust
+  RetryForNewSizeCounted,    // each size a frame finds too small for the first time brings it nearer its end -> progress
+  RetryNeverCounted,         // a frame that asks for one size again and again is never given up             -> progress
   RejectedReadAgain,         // a rejected generation still stands, and whoever is drawn again reads it  -> product
   LostTeachesAlone,          // a frame lost with what it read is taken for one rejected in its pack     -> lost
   LostCommits,               // a frame whose source was rejected is committed as it was drawn           -> clean
@@ -630,7 +632,7 @@ struct Event {
     Recorded,        // att, req; refusal (text: a BindNever's reason); value = recording id; flag: a Bind's ticket registered
     Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
                      // copies = the queued copies it carried
-    SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
+    SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand, anew
     RecordingDone,   // att, unit, round; outcome; errors; retry: a segment of it asked for one (the engine's, not read here)
     SerialFinal,     // serial; outcome; errors
     CountRead,       // value = the device's error count; tag = the core's processed-event count when read
@@ -681,6 +683,7 @@ struct Event {
   bool returning = false;  // Reclaimed: the layer still frees or makes something (idle memory it keeps is no return)
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
+  bool anew = false;  // SegmentDone, with retry: a demand above what this attempt carried for that capacity
   // Admitted: nothing was asked for. Frames have needed more since this instance was sized, and it is made again.
   bool outgrown = false;
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
@@ -947,10 +950,8 @@ struct Config {
   std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
-  // Retries of one frame. A frame goes as far as the first of its stages that ran out of room, so a new scene may take one
-  // retry for each: a blurred frame with glass and a sky has eight (its rays' structures and surfaces, the shares and key
-  // views, the sky, the view; and the last four again for what its second view opens). A frame that shows others, as insets or
-  // in a passage, has the stages of each: so many for every one of them (Event::pictures).
+  // Retries per picture without progress. A larger demand (Event::anew) counts separately:
+  // when the input fits, the same stage can need more again. Also bounds refusals before recording.
   std::uint32_t retryLimit = 8;
   bool transferQueue = false;       // a committed copy goes at once in a submission of its own
   // keep_clean_pack_segments (S7): a serial that is not Completed and has no counted incident (a pack's rejection)
@@ -1255,7 +1256,7 @@ class Core {
     std::uint32_t segsDone = 0;
     Outcome outcome = Outcome::Completed;
     std::uint64_t errors = 0;
-    bool retry = false, reject = false;
+    bool retry = false, reject = false, anew = false;
     std::string holdRefused;  // its output's readback hold was refused in the hook: which, by name
     std::uint64_t demand = 0;
     std::uint64_t countBefore = 0;
@@ -1287,7 +1288,7 @@ class Core {
     // The winner's attempt when a deferral began: read only by the CoverWaitLatched mutant, and digested only under it.
     AttemptId coverLatch = 0;
     std::uint32_t leases = 0;     // effects in flight (S4)
-    std::uint32_t retries = 0;
+    std::uint32_t retries = 0, growths = 0;
     Req req;                  // the Instantiate or Retry outstanding
     std::vector<Round> rounds;
     std::int32_t surface = -1;
@@ -1331,6 +1332,7 @@ class Core {
     std::uint32_t pictures = 1;  // Event::pictures
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
+    std::string lastDemand;  // for a refusal, including one on the cold admission after a growth
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
     bool alone = false;          // it lost its work to another's rejection: never packed again
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
@@ -1749,7 +1751,12 @@ class Core {
   void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
   void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
-  void failJob(const Attempt& a, Failure f, const std::string& text) { failAt(jobs_.at(a.job), streams_[a.stream].index, a.pos, f, text); }
+  void failJob(const Attempt& a, Failure f, const std::string& text) {
+    const auto& stream = streams_[a.stream];
+    const auto& demand = stream.positions[a.pos].lastDemand;
+    const bool sizing = f == Failure::RetryLimit || f == Failure::Impossible || f == Failure::Instantiation;
+    failAt(jobs_.at(a.job), stream.index, a.pos, f, !sizing || demand.empty() ? text : text + "; " + demand);
+  }
   void failAt(Job& j, std::uint32_t stream, std::uint32_t pos, Failure f, const std::string& text) {
     if (!j.stopped) j.failedAt.emplace(stream, pos);
     stopJob(j, f, text);

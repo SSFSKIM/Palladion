@@ -1,10 +1,12 @@
 // A package's pictures on the GPU: an ImageData as a texture with its smaller copies, each half the last, kept in the
 // loop's one store (residency.h). One rule for them, whoever samples them.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -40,5 +42,22 @@ using ResourceFn = ir::ResourceFn;
 /// with its name.
 loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources, std::uint8_t cut = 0);
 std::string layout_name(Kind, std::uint8_t cut = 0);  // a request's ResidentRequest::layout
+
+/// A spot of a sky's picture (Light.picture, its `caps`) that a lamp stands for: a unit way in the picture's own space, half an
+/// angle in radians, and the luminance to which what is brighter there is scaled down.
+struct Cap {
+  std::array<float, 3> way;
+  float half_angle, level;
+};
+/// A sky's picture as what is polished mirrors it: its light with the caps filled, and smaller sizes of it, each blurred alike
+/// in every direction by .6 of a texel at its horizon, so that one read is what a lobe of some width finds. As wide as the
+/// largest power of two that the picture has, 4096 at most. Every level is laid out as the picture is.
+loop::ResidentRequest sky(ir::Hash picture, std::vector<Cap> caps, ResourceFn resources);
+std::string sky_layout(const std::vector<Cap>& caps);
+gpu::TextureDesc sky_texture(std::uint32_t width);  // the picture's
+void write_sky(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> halves, std::span<const Cap> caps, std::span<std::byte> to);
+/// A size so many texels wide blurs by a radian as it is read, its own blur and the one between the texels' middles; a
+/// narrower one by as much more (shaders/view3d/around_light.slang).
+inline constexpr float kSkyWidths = 4.7f;
 
 }  // namespace palladion::render::pictures

@@ -1,0 +1,54 @@
+{
+  "approval": {"at": "2026-12-26T19:19:14Z", "blob": "sha256:c673207e95518b30917dbc17f4d35d192c1aa27266aa7740042101a7628b185c", "by": "policy:speech-auto"},
+  "blob": "sha256:c673207e95518b30917dbc17f4d35d192c1aa27266aa7740042101a7628b185c",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4882428600, "sample_rate": 24000, "samples": 166069},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-3fea349891bc41f224966f5872fd5440",
+    "cost": {"amount": "44", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:14Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:52815057c1f8611f6392d5beebe427eb365400d89d2cc50b2a381c9c8357ad42",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "Pg8wNDPlPdYiq7HEV3hO", "request-id": "EyO0x7ZW1DyI3ozGTxTU"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "A box would be easy: multiply. But which width should we take here? This pot has another one at every height.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:52815057c1f8611f6392d5beebe427eb365400d89d2cc50b2a381c9c8357ad42",
+  "size": 332182,
+  "speech": {
+    "alignment_blob": "sha256:47daf65a6091ff95f525f1db0c0aec370a0025c438855d213448efbb98851b16",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 1, "t0": 0, "t1": 65620800, "w": "A"},
+      {"c0": 2, "c1": 5, "t0": 115012800, "t1": 262483200, "w": "box"},
+      {"c0": 6, "c1": 11, "t0": 286473600, "t1": 385257600, "w": "would"},
+      {"c0": 12, "c1": 14, "t0": 409248000, "t1": 467107200, "w": "be"},
+      {"c0": 15, "c1": 20, "t0": 508032000, "t1": 786744000, "w": "easy:"},
+      {"c0": 21, "c1": 30, "t0": 975139200, "t1": 1441540800, "w": "multiply."},
+      {"c0": 31, "c1": 34, "t0": 1720252800, "t1": 1826798400, "w": "But"},
+      {"c0": 35, "c1": 40, "t0": 1851494400, "t1": 1974268800, "w": "which"},
+      {"c0": 41, "c1": 46, "t0": 2015193600, "t1": 2171131200, "w": "width"},
+      {"c0": 47, "c1": 53, "t0": 2195121600, "t1": 2310134400, "w": "should"},
+      {"c0": 54, "c1": 56, "t0": 2334830400, "t1": 2384222400, "w": "we"},
+      {"c0": 57, "c1": 61, "t0": 2416680000, "t1": 2572617600, "w": "take"},
+      {"c0": 62, "c1": 67, "t0": 2605075200, "t1": 2866852800, "w": "here?"},
+      {"c0": 68, "c1": 72, "t0": 3326198400, "t1": 3465201600, "w": "This"},
+      {"c0": 73, "c1": 76, "t0": 3514593600, "t1": 3669825600, "w": "pot"},
+      {"c0": 77, "c1": 80, "t0": 3694521600, "t1": 3768609600, "w": "has"},
+      {"c0": 81, "c1": 88, "t0": 3801067200, "t1": 3973233600, "w": "another"},
+      {"c0": 89, "c1": 92, "t0": 4014158400, "t1": 4104475200, "w": "one"},
+      {"c0": 93, "c1": 95, "t0": 4128465600, "t1": 4177857600, "w": "at"},
+      {"c0": 96, "c1": 101, "t0": 4218782400, "t1": 4366252800, "w": "every"},
+      {"c0": 102, "c1": 109, "t0": 4415644800, "t1": 4652726400, "w": "height."}
+    ]
+  },
+  "tier": "final"
+}

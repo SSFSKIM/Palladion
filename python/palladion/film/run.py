@@ -346,11 +346,23 @@ def music_rows(film: Film, reel: Reel) -> tuple[list[dict], list[str]]:
             what = f"nothing of it plays, from {seconds(start)} to {seconds(end)}"
         elif sum(fades) > end - start:
             what = f"its fades are longer than the {seconds(end - start)} it plays"
+        levels = [[frame(at), max(float(db), -100.)] for at, db in m.levels]
+        for (a, _), (b, _), (at, _) in zip(levels, levels[1:], m.levels[1:]):
+            if a >= b and not what:
+                what = f"gain_db: {at!r} is no later than the place before it"
+        if levels and not what and not 0 <= levels[0][0] <= levels[-1][0] <= total:
+            what = f"gain_db has a place that is not in the film, which is {seconds(total)} long"
         if what:
             wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {what}")
         rows.append({"name": m.name if n == 1 else f"{m.name}-{n}", "blob": None, "start": start, "end": end,
                      "offset": [offset.numerator, offset.denominator], "gain_db": m.gain_db, "fade_in": fades[0],
                      "fade_out": fades[1]})
+        if m.loop is not None:
+            rows[-1]["loop"] = [*Fraction(m.loop).limit_denominator(SAMPLES).as_integer_ratio()]
+        if levels:
+            rows[-1]["gain"] = levels
+        if m.under_speech is not None:
+            rows[-1]["under_speech"] = m.under_speech
     return rows, wrong
 
 
@@ -368,10 +380,11 @@ def _music_blobs(music: tuple[Music, ...], script: Path, store) -> tuple[list[st
         try:
             found.append(files.digest(m.path))
         except (OSError, MaterializerError) as e:
-            if isinstance(e, MaterializerError) and e.code != ASSET_NOT_IMPORTED:
+            named = isinstance(m.path, str)
+            if isinstance(e, MaterializerError) and e.code != ASSET_NOT_IMPORTED and named:
                 raise
             found.append(None)
-            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why(os.path.join(script.parent, m.path), e)}")
+            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why(os.path.join(script.parent, m.path) if named else m.path.asset_id, e)}")
     return found, wrong
 
 

@@ -45,7 +45,10 @@
 // form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
 #define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
 // Those that `coverage_few` knows, which draws the tiles that have no other: a solid, a gradient or a blurred picture that is
-// not PAINT_RARE, and an image with IMAGE_ROWS.
+// not PAINT_RARE, and an image with IMAGE_ROWS. A picture whose blur grows (PICTURE_GROWN) is one of them, and PAINT_RARE where
+// a step of it isn't one of one read; `coverage_many` doesn't know it, so a tile that has it beside other rare paints is a
+// PAINT_DRAWN one's.
+#define PAINT_GROWS(what) (((what) & (15u | PAINT_PLACED | PAINT_RARE | PAINT_BENT | PAINT_EDGE)) == (PAINT_PICTURE | PAINT_PLACED) && !BLEND_FURTHER(PAINT_BLEND(what)))
 #define PAINT_LEAN(what) (((what) & PAINT_RARE) == 0u || (((what) & 15u) == PAINT_IMAGE && ((what) & (IMAGE_ROWS | PAINT_BENT | PAINT_EDGE)) == IMAGE_ROWS))
 // A PAINT_RARE gradient may be as one that is not, all over a tile: with EVEN_NEEDS and none of EVEN_BUT, where the cells are
 // plain that lie within EVEN_REACH times its reach of the tile's middle, as every pixel's centre does: EVEN_CELLS at most.
@@ -53,13 +56,26 @@
 #define EVEN_BUT (PLACE_OUTSIDE | PLACE_BELOW | PLACE_ABOVE | PAINT_BENT | PAINT_EDGE | PAINT_PLACED)
 #define EVEN_REACH 22.0f
 #define EVEN_CELLS 48u
-// A single opaque form over a whole tile, without another paint under its lights. A soft edge or a group
+// A single opaque form over a whole tile, with at most a solid under its lights. A soft edge or a group
 // that took it over drops PAINT_OPAQUE. The two specializations are exclusive; zero takes the general path.
 #define FORM_SIMPLE 0x10000u  // no strokes or net
 #define FORM_BRUSH 0x20000u   // no shadow casters
 #define FORM_EVEN 0x40000u    // an unshadowed plane under far lamps: a single colour over its entire extent
 #define EVEN_PAINT(what) (((what) & 15u) == PAINT_SOLID || ((what) & (15u | FORM_EVEN | PAINT_EDGE)) == (PAINT_FORM | FORM_EVEN))
 #define DIRECT_FORM(what) (((what) & (15u | PAINT_OPAQUE)) == (PAINT_FORM | PAINT_OPAQUE) ? (what) & (FORM_SIMPLE | FORM_BRUSH | FORM_EVEN) : 0u)
+// What stands in a loop costs, whether or not it runs: so no kernel that lays a tile's levels holds the code of a dear paint where it need
+// not. A pass before it makes the colours of these, one paint of one tile at a time, by a kernel for each class (MADE_BY), and the tile's
+// record names them in place of their rows. A tile that has a draw that is PAINT_HERE is drawn by the kernels that know all paints.
+#define PAINT_DEAR(what) (((what) & PAINT_RARE) != 0u || PAINT_DRAWN(what))
+#define PAINT_HERE(what) (((what) & 15u) == PAINT_LAYER || ((what) & 15u) == PAINT_VIEW || ((what) & (15u | PICTURE_POINTS)) == (PAINT_PICTURE | PICTURE_POINTS) || BLEND_FURTHER(PAINT_BLEND(what)))
+#define MADE_BY(what) (((what) & PAINT_EDGE) != 0u ? MADE_PAINT : (DIRECT_FORM(what) & FORM_SIMPLE) != 0u ? MADE_FORM : (DIRECT_FORM(what) & FORM_BRUSH) != 0u ? MADE_BRUSH : ((what) & 15u) == PAINT_IMAGE ? MADE_IMAGE : MADE_PAINT)
+#define MADE_FORM 0u
+#define MADE_BRUSH 1u
+#define MADE_PAINT 2u  // whatever has no class of its own
+#define MADE_IMAGE 3u
+#define MADE_CLASSES 4
+#define MADE_ENTRY 0x20000000u  // in a record's entry, the lower bits the number of what was made; its row lies there (bin_layout.h, V_JOBS)
+#define MADE_WORDS 512          // 256 pixels of sixteen bits a channel
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -77,6 +93,7 @@
 #define PICTURE_POINTS 0x40000u   // over 3D: what it lets through differs at the four positions of its samples
 #define PICTURE_KEPT 0x80000u     // the kept picture counts, and
 #define PICTURE_OWN 0x100000u     // the one on the frame's own pixels: by PICTURE_SHARE, if both do
+#define PICTURE_GROWN PAINT_PLACED  // its blur grows: neither of these; its place is GROWN_*'s, and those of its steps follow
 
 // schema::BlendMode and schema::Spread.
 #define BLEND_NORMAL 0u
@@ -148,7 +165,7 @@
 
 // A net: what its pixels' places at rest are found from, in a frame at rest whose pixels are about as large as the
 // output's. The header; for each square cell of pixels where its triangles begin in the list and how many they are, one at
-// least; the list, whose later ones lie above; and the triangles. Words from the net's start.
+// least, with NET_LAPS and NET_SQUEEZES; the list, whose later ones lie above; and the triangles. Words from the net's start.
 #define NET_HEADER 8
 #define NET_CORNER 0     // int: the first cell's first pixel
 #define NET_COLUMNS 2
@@ -160,6 +177,20 @@
 #define NET_FOLDS_BACK 1u  // the determinant of their shares is below 0
 #define NET_FOLDS_ON 2u
 #define NET_FOLDS 3u
+// Of a cell's count: parts of the drawing may lie over one another in it, and its pixels are shared between two of them; and it has a
+// triangle that is squeezed to less than 1 / NET_SQUEEZED of the whole's size, whose pixels are read at more than one place.
+#define NET_LAPS 0x80000000u
+#define NET_SQUEEZES 0x40000000u
+#define NET_COUNT 0x3fffffffu
+#define NET_SQUEEZED 1.5f
+#define NET_ALONG 8   // at so many places at most the way it is squeezed most,
+#define NET_ACROSS 4  // and across that
+// Behind a net's words, or a plane's, where one of its cells has either: a map of the tiles that such a cell's pixels lie in, or may; they
+// are drawn by kernels of their own. The first tile's x | y << 16; the tiles across | down << 16; and a bit for each, a row beginning a
+// word. A tile past the map's is as the nearest of it, as pixels past the net's cells are.
+#define CREASES_FROM 0
+#define CREASES_SIZE 1
+#define CREASES_BITS 2
 // How places at rest go by a pixel changes from corner to corner, and not at once from triangle to triangle: before the triangles, the last
 // one's first, lies for each corner of one that change by a pixel along x, then along y, the mean of what the triangles about it have.
 #define NET_SMOOTH 4u
@@ -168,7 +199,8 @@
 #define TRIANGLE_WORDS 12
 #define NET_SLACK 0.000244140625f  // 2^-12: a share that is this far below 0 is still inside
 #define NET_BESIDE 0.75f    // so many pixels beside a triangle a border may still be of what it shows
-#define NET_ANOTHER 2.0f    // and this far from one another at rest, in pixels, are places of two limbs
+#define NET_ANOTHER 2.0f    // so far from one another at rest, in pixels, are places of two parts that lie over one another in a pixel,
+#define NET_CREASE 0.25f    // and so far where a net has folded over: at a crease they come together, and a line painted there jumps
 #define NET_FAR 1048576.0f         // 2^20: places at rest end here
 
 // One that has no columns is no net but a plane seen at an angle (scene::OnPlane), whose drawing's frame at rest is laid out
@@ -220,6 +252,29 @@
 #define PICTURE_PER 23     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
 #define PICTURE_HALF 24
 #define PICTURE_FLAT 25
+#define PICTURE_WHAT 26    // whole: of a step of a blur that grows, its own PICTURE_KEPT and PICTURE_OWN
+
+// Of a picture whose blur grows (PICTURE_GROWN): the same picture under several blurs, each sqrt(2) times as wide as the one
+// before, whose places follow this one. At a pixel the blur is q = (a x + b y + c) / (a' x + b' y + c') times as wide as the
+// first of them; the two that q lies between are read, and mixed by the logarithm of the width. Below the first, where
+// GROWN_SHARP is 1, lies the picture without a blur, whose place then comes before it: that is mixed by the square. Binary32
+// unless said.
+#define GROWN_OVER 4       // a, b, c
+#define GROWN_COUNT 7      // whole: the places after this one
+#define GROWN_UNDER 8      // a', b', c'; no colour where it is not above 0
+#define GROWN_SHARP 11     // whole
+#define GROWN_MOST 48u     // of them
+#define GROWN_BEND 0.34f   // of a stretch from 1 to 2, at 1 + x, the logarithm to the base 2 is near x (1 + GROWN_BEND (1 - x))
+
+// A sharp picture on a net: one place per density in increasing order, with the usual first address, FROM (to cell
+// corners, no offset), TURN and SIZE. At the first place the number of levels. Select and filter by the triangle.
+// On a plane that leans, on a net there or not, it is a single picture instead, a blurred one's place, with a read for every two
+// cells that a pixel spans and not for every four, by which a sharp edge is ragged.
+#define PICTURE_SHEET 0x1000u
+// A pixel reads such a sheet once in each part of the drawing that it shows, however squeezed, for that one read takes in all that it covers.
+#define SHEET_READ(what) (((what) & (15u | PICTURE_SHEET)) == (PAINT_PICTURE | PICTURE_SHEET))
+#define SHEET_LEVELS 8
+#define SHEET_RATIO 8.0f
 
 // The place of what a shader of the package makes for a draw, its first address that of the frame's pixels that it shows in, row
 // after row: premultiplied and encoded, 16 bits a channel, 65535 being one, red and green in a word, blue and alpha in the next.
@@ -281,6 +336,7 @@
 #define FORM_FLATS 56     // the flat things that shade it, a whole four of words: first those that take every lamp,
 #define FORM_FLAT_COUNT 57  // so many, then those that take one alone (LIGHT_OWN)
 #define FORM_PLANE 58     // whole: FORM_PIECES for a Plane, zero otherwise; PIECE_FROM its plane, PIECE_BY its eye
+#define FORM_WIDE 59      // 1 + word offset in places of the irradiance field, or 0
 #define PLANE_HORIZON 0.000001f
 // Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
 // they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and

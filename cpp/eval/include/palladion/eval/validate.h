@@ -108,7 +108,7 @@ bool check_narration_overlap(const schema::ScenePackage& package, std::span<cons
 bool check_generated(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// The sound effects (Composition.sounds, C7): each names a blob in range and an interval under Timing.root, at an offset
-/// and a gain a mix can take. Otherwise PACKAGE_INVALID, one diagnostic for each.
+/// and a gain a mix can take, and ends, goes round, fades and follows a Tracker as one can. Otherwise PACKAGE_INVALID, one diagnostic for each.
 bool check_sounds(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// The videos that stand in the picture (C7; package.fbs Footage, ImagePaint.footage): each a bound generated clip or a file,

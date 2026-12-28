@@ -1,8 +1,8 @@
 // A program on a line (src/expr_line.h) gives the program's own numbers: the values bit for bit,
 // the enclosures end for end and mark for mark (a zero end may differ in sign), over the
 // reference expressions, a sum whose terms a tracker switches on, and random graphs of every op. What
-// differs in the last bits is left out there and held by itself: its own sine and cosine against the
-// library's, and sums of tables read at one place against the sum of the reads.
+// differs in the last bits is left out there and held by itself: the enclosures of sine and cosine,
+// and sums of tables read at one place against the sum of the reads.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -28,7 +28,7 @@ bool same(const Interval& a, const Interval& b) {
   return end(a.lo, b.lo) && end(a.hi, b.hi) && a.may_jump == b.may_jump && a.may_be_nan == b.may_be_nan;
 }
 
-/// The kernels with the library's sine and cosine, by the table's rules.
+/// With the table's scalar rules for sine, cosine and their enclosures.
 line::Kernels by_the_rules(const line::Kernels& kernels = line::kernels()) {
   line::Kernels k = kernels;
   k.sine = nullptr, k.sine_points = nullptr;
@@ -353,6 +353,8 @@ TEST(LineLanes, SineAndCosineAreWithinAnUlpOfTheLibrarys) {
     }
     k.sine_points(s, x, true, true, line::kLanes), k.sine_points(c, x, false, true, line::kLanes);
     for (std::size_t i = 0; i < line::kLanes; ++i) {
+      ASSERT_TRUE(same(s[i], op_row(ExprOp::Sin).value(x + i, {}))) << x[i];
+      ASSERT_TRUE(same(c[i], op_row(ExprOp::Cos).value(x + i, {}))) << x[i];
       const double sine = std::sin(x[i]), cosine = std::cos(x[i]);
       if (!std::isfinite(x[i])) {
         ASSERT_TRUE(std::isnan(s[i]) && std::isnan(c[i])) << x[i];

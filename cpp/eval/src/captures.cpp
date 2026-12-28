@@ -103,6 +103,13 @@ std::int32_t constant_choice(const Graph& graph, S::Value type, const void* v) {
 
 // ------------------------------------------------------------------ the clip graph
 
+std::int64_t moment_of(const S::TimeAnchor& at, const S::ScenePackage& pkg, std::span<const S::SolvedInterval> solved) {
+  if (at.kind() == S::TimeAnchorKind::Cue)
+    return FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(pkg.composition()->cues()->Get(at.index())->time());
+  if (at.kind() == S::TimeAnchorKind::SceneStart || at.index() >= solved.size()) return 0;
+  return at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
+}
+
 ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph steps,
                      std::span<const S::SolvedInterval> solved, std::span<const Predecessor> predecessors)
     : steps_(std::move(steps)) {
@@ -139,13 +146,8 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     Layer& l = layers_.emplace_back();
     l.node = i;
     for (const S::WorldLayer* e : *n.world()) {
-      const S::TimeAnchor& at = *e->laid_out_at();  // checked at validation, as its index is
-      std::int64_t moment = 0;
-      if (at.kind() == S::TimeAnchorKind::Cue)
-        moment = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(comp.cues()->Get(at.index())->time());
-      else if (at.kind() != S::TimeAnchorKind::SceneStart && at.index() < solved.size())
-        moment = at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
-      l.entries.push_back({moment, e->as_seen(), e->plane() != S::LayerPlane::Upright});
+      l.entries.push_back({moment_of(*e->laid_out_at(), pkg, solved),  // checked at validation, as its index is
+                           e->as_seen(), e->plane() != S::LayerPlane::Upright});
     }
     std::int32_t base = 0;
     if (const auto* props = n.properties())
@@ -1809,7 +1811,7 @@ std::array<double, 10> SceneEvaluator::Impl::seen(std::uint32_t node, std::uint3
 }
 
 std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
-                                                                                      const Activation& activation) const {
+                                                                                      const Activation& activation, bool sheet) const {
   const S::Composition& comp = *pkg->composition();
   const auto side = [&](std::uint32_t n, bool is_lamp) -> std::optional<Lying> {
     Lying s;
@@ -1833,9 +1835,10 @@ std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::
     // Each by its own place on the plane, but a part drawn as seen, which is lit as the card at its anchor.
     const bool plan = layers[k].entries[choice - 1].plane == S::LayerPlane::InPlan;
     s.plane = laid_plane(memo.laid, on->plane, *on->place, plan, plan || is_lamp ? Vec2d{s.own[4], s.own[5]} : memo.laid.anchor);
+    if (plan && !is_lamp) s.on_plan = std::array{picture_of(memo.laid), s.plane};
     return s;
   };
-  std::optional<Lying> from = side(lamp, true), to = side(part, false);
+  std::optional<Lying> from = side(lamp, !sheet), to = side(part, false);
   if (!from || !to) return std::nullopt;
   if (from->stands != to->stands) from->plane = to->plane = {};  // each as its layout has it, on one plane
   return std::array{*from, *to};
@@ -1874,15 +1877,22 @@ SceneEvaluator::Impl::CasterIn SceneEvaluator::Impl::caster_in(std::uint32_t cas
 
 SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
                                                            const StepScene& scene) const {
-  const auto two = two_of(lamp, part, under, scene);
+  auto two = two_of(lamp, part, under, scene);
   if (!two) return {{std::nan(""), std::nan(""), std::nan("")}};
-  const auto& [from, to] = *two;
+  auto& [from, to] = *two;
   if (!far) return {place_by(*two, lamp, scene, {}), size_between(from.plane, from.own, to.plane, to.own)};
+  // Said of the picture and not of the world, it is as its layout's eye has it, however a plan lies there.
+  if (from.stands != to.stands && to.on_plan) from.plane = (*to.on_plan)[0], to.plane = (*to.on_plan)[1];
   // The direction is in the coordinates of whom the lamp lies under.
   const std::uint32_t up = std::uint32_t(nodes[lamp].parent);
   const std::array<double, 6> above = up == from.space || lamp == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
   const auto& d = scene.node(lamp)[S::PropertyId::Translation];
   return {direction_between(from.plane, above, {d[0], d[1], d[2]}, to.plane, to.own)};
+}
+
+std::optional<std::array<Vec3d, 4>> SceneEvaluator::Impl::room_in(std::uint32_t part, std::uint32_t sheet, const StepScene& scene) const {
+  const auto two = lying(sheet, part, scene, {}, true);
+  return two ? std::optional(space_between((*two)[1].plane, (*two)[1].own, (*two)[0].plane, (*two)[0].own)) : std::nullopt;
 }
 
 std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,

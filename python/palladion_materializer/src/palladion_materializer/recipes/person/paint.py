@@ -13,7 +13,7 @@ from ..colour import lab, looked_up, rgb, step, table, tones
 from ..rays import unit
 from . import gaze
 from .marks import apart
-from .surface import Surface, View, edged, edges, mean_of, normals, smoothed
+from .surface import Surface, View, edged, edges, normals
 
 ON = [i for i in range(468) if i % 3 == 0]
 
@@ -321,27 +321,4 @@ def worn(s: Surface, shown: Shown, log=lambda *_: None, over: bool = False) -> S
     return replace(s, pictures={**s.pictures, "colour": edged(im, s.uv, np.ones(len(s.faces), bool))})
 
 
-def led_into(s: Surface, share: np.ndarray, near, other: Surface) -> Surface:
-    """The surface's picture turned into another's colours, by so much at each of its points. ``near``: the ``Near`` of the other."""
-    on = np.flatnonzero(share[s.faces].max(1) > .01)
-    if not len(on):
-        return s
-    f, its = near(s.points, among=6)
-    alike = np.linalg.norm(lab(looked_up(other.pictures["colour"], (other.uv[f] * its[..., None]).sum(1)) / 255) - lab(s.colours), axis=1)
-    share = share * smoothed(1 - step(alike, 22, 40), mean_of(s.faces, len(s.points)), 4)  # not skin into cloth
-    im = s.pictures["colour"].copy()
-    h, w = im.shape[:2]
-    for part in covered((s.uv[on] * (w, h)).reshape(-1, 2), np.arange(3 * len(on)).reshape(-1, 3), w, h):
-        x, y, t, b, c = part()
-        ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
-        x, y, t = x[ok], y[ok], on[t[ok]]
-        corner = np.stack([1 - b[ok] - c[ok], b[ok], c[ok]], 1)
-        p, k = (s.points[s.faces[t]] * corner[..., None]).sum(1), (share[s.faces[t]] * corner).sum(1)[:, None]
-        f, its = near(p, among=6)
-        theirs = looked_up(other.pictures["colour"], (other.uv[f] * its[..., None]).sum(1))
-        k = k * (1 - step(np.linalg.norm(lab(theirs / 255) - lab(im[y, x] / 255), axis=1), 30, 60))[:, None]
-        im[y, x] = np.clip(im[y, x] * (1 - k) + theirs * k + .5, 0, 255).astype(np.uint8)
-    return replace(s, pictures={**s.pictures, "colour": edged(im, s.uv, np.isin(np.arange(len(s.faces)), on))})
-
-
-__all__ = ["Shown", "as_in_picture", "between", "led_into", "nearer", "step"]
+__all__ = ["Shown", "as_in_picture", "between", "nearer", "step"]

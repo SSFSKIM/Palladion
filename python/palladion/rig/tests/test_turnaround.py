@@ -308,6 +308,83 @@ def test_a_tongue_seen_from_the_side_goes_on_to_the_front_of_the_jaw(shape, way)
     assert area > .25 * tongue.width * tongue.height  # and doesn't cross itself
 
 
+def lens(x: float = 0.0, y: float = .95, w: float = .5) -> P.VMobject:
+    """Glasses pushed up into the hair: a flat plate with corners, so that a bend of it shows."""
+    return P.Polygon((x - w, y - .12, 0), (x, y - .12, 0), (x + w, y - .12, 0), (x + w, y + .12, 0), (x, y + .12, 0), (x - w, y + .12, 0), fill_color="#4466aa", fill_opacity=1, stroke_width=0)
+
+
+def bent_out_of(was, m) -> tuple[float, np.ndarray]:
+    """How far a drawing is from being its first one, moved, turned, slanted and drawn together as a flat piece is; and its corners."""
+    p = np.asarray(m.points, float)[:, :2]
+    A = np.c_[was, np.ones(len(was))]
+    return float(np.abs(A @ np.linalg.lstsq(A, p, rcond=None)[0] - p).max()), p
+
+
+@pytest.mark.parametrize("stiff", [True, False], ids=["stiff", "bends"])
+def test_what_is_stiff_on_a_head_stays_flat_at_every_turn(stiff) -> None:
+    glasses = lens()
+    f = view(0)
+    f.add(glasses, over=1.1, stiff=stiff)
+    was = np.asarray(glasses.points, float)[:, :2].copy()
+    off = []
+    for turn, nod in ((.3, 0), (.7, .3), (-.9, -.2)):
+        f.set(turn=turn, nod=nod)
+        by, p = bent_out_of(was, glasses)
+        off.append(by)
+        assert np.abs(p - was).max() > .1  # and goes round with it
+    assert max(off) < 1e-6 if stiff else max(off) > .02, off
+
+
+def test_glasses_go_over_whole_from_one_drawing_of_a_head_into_the_next() -> None:
+    """Neither view's bend on the way, and where the one gives way to the other their boxes are one."""
+    front, side = lens(), lens(.5, .95, .16)
+    faces = view(0), view(1.57)
+    for f, g in zip(faces, (front, side)):
+        f.add(g, over=1.1, stiff=True)
+    was = [np.asarray(g.points, float)[:, :2].copy() for g in (front, side)]
+    h = P.Head(*faces)
+    apart = {}
+    for turn in np.linspace(0, 1.57, 9):
+        h.set(turn=float(turn))
+        (a, p), (b, q) = (bent_out_of(w, g) for w, g in zip(was, (front, side)))
+        assert max(a, b) < 5e-4, turn  # of a head 2 wide
+        apart[turn] = max(np.abs(p.min(0) - q.min(0)).max(), np.abs(p.max(0) - q.max(0)).max())
+    assert min(apart.values()) < .06, apart
+
+
+def test_where_glasses_change_drawings_both_are_the_mean_of_the_two() -> None:
+    """The lid of a head leans to one side as it is turned from the front, and to the other as it is turned back from a quarter; where the one drawing gives way to the other they are one, corner by corner."""
+    faces, its = [view(0), view(.75)], [lens(), lens()]
+    for f, g in zip(faces, its):
+        f.add(g, over=1.1, stiff=True)
+    h = P.Head(*faces, mirrored=False)
+    off = {}
+    for turn in np.linspace(.2, .55, 36):
+        h.set(turn=float(turn))
+        off[float(turn)] = float(np.abs(np.asarray(its[0].points)[:, :2] - np.asarray(its[1].points)[:, :2]).max())
+    assert min(off.values()) < .02 < .1 < max(off.values()), off
+
+
+@pytest.mark.parametrize("glasses", [True, False])
+def test_a_pin_goes_with_the_head_where_the_next_view_has_glasses_only(glasses) -> None:
+    """It slid down over the forehead onto them, and grew to as large as they are."""
+    faces, (first, its), pin = [view(0), view(.75)], (lens(0, .1), lens(.4, .1, .4)), P.Rectangle(width=.25, height=.08, fill_color="#c02020", fill_opacity=1, stroke_width=0).move_to((.4, .85, 0))
+    if glasses:
+        faces[0].add(first, over=1.1, stiff=True)
+    faces[0].add(pin, over=1.15, stiff=True)
+    faces[1].add(its, over=1.1, stiff=True)
+    h = P.Head(*faces)
+    h.set(turn=min(m[0] for m in h._met if m[0] > 0) - 1e-3)
+    p, a, b = (np.asarray(m.points)[:, :2] for m in (pin, first, its))
+    assert p[:, 1].min() > .75 and .15 < np.ptp(p[:, 0]) < .27 and p[:, 0].min() > .4
+    assert not glasses or np.abs(a - b).max() < .02
+
+
+def test_what_is_stiff_has_no_loose_tips() -> None:
+    with pytest.raises(ValueError, match="stiff"):
+        view(0).add(lens(), over=1.1, stiff=True, loose=P.Spring(2, .3))
+
+
 def test_it_says_what_is_missing_or_too_much() -> None:
     side = dict(eyes={"right": ((.7, .1), (.2, .3))}, brows={"right": [(.56, .36), (.62, .46), (.70, .5), (.76, .48), (.80, .44)]}, mouth=[(.6, -.45), (.7, -.48), (.8, -.46)])
     assert P.Face(skull(), **side).form.view[0] == pytest.approx(math.pi / 2)  # one eye: from its side

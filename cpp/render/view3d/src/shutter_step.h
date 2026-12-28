@@ -37,8 +37,11 @@ struct ShapePush {
   float scale, code;
   U cull, under;
   float ahead;
-  U none = 0;
+  U before = 0;  // an eight-step pose: number of intervals before the view within its half
   Address nearest = 0, given = 0;
+};
+struct ShapeMesh {  // shape.slang's Mesh
+  Address now, from, to, indices;
 };
 struct ShapeCopiesPush {
   Address ends, chunks, meshes, now, from, to;
@@ -57,7 +60,8 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
-  float apart_on_screen, slow, unit, unused;
+  float apart_on_screen, slow, unit;
+  U before_swept;
 };
 inline constexpr U kLayered = 1, kFollows = 2, kSwept = 4, kTimedPaint = 8;  // Params' flags
 static_assert(sizeof(Params) == 128);
@@ -136,7 +140,7 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits follow chunks. How many chunks are the set's and the cards'
+  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits; 16: moving cuts. Count: the set and cards
   Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };
@@ -258,5 +262,6 @@ void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0);
+// `aired`: for frames with something in their air (air_over.h).
+graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0, bool aired = false);
 }  // namespace palladion::render::view3d

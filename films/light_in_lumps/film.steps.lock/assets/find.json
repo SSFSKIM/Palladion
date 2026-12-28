@@ -1,0 +1,45 @@
+{
+  "approval": {"at": "2026-12-26T15:20:30Z", "blob": "sha256:cb4630e2e2f718d50e4530694fced0b7b93d3a6a0060e0ce12440b95360cea13", "by": "policy:speech-auto"},
+  "blob": "sha256:cb4630e2e2f718d50e4530694fced0b7b93d3a6a0060e0ce12440b95360cea13",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2621451000, "sample_rate": 24000, "samples": 89165},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-e434921f25982a8ae64d7a47d63cefe7",
+    "cost": {"amount": "23", "unit": "credits"},
+    "delivered_at": "2026-12-26T15:20:29Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:1db204d7e0e03b94af2e4d245fb2f2139f2b4e9d064c4bb00694ea0e58040f42",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "NGfNEIkfPFtVh2HCiW0B", "request-id": "iGIJguUgqHY5cBawXiKj"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "He finds only one: heat can be taken only in whole steps.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:1db204d7e0e03b94af2e4d245fb2f2139f2b4e9d064c4bb00694ea0e58040f42",
+  "size": 178374,
+  "speech": {
+    "alignment_blob": "sha256:615a2d0d8b868b37af29c05c84648cf954152466c06c74547feb6fa6d3f35cc1",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 106545600, "w": "He"},
+      {"c0": 3, "c1": 8, "t0": 147470400, "t1": 327398400, "w": "finds"},
+      {"c0": 9, "c1": 13, "t0": 360561600, "t1": 491803200, "w": "only"},
+      {"c0": 14, "c1": 18, "t0": 548956800, "t1": 786744000, "w": "one:"},
+      {"c0": 19, "c1": 23, "t0": 982900800, "t1": 1130371200, "w": "heat"},
+      {"c0": 24, "c1": 27, "t0": 1171296000, "t1": 1253145600, "w": "can"},
+      {"c0": 28, "c1": 30, "t0": 1286308800, "t1": 1334995200, "w": "be"},
+      {"c0": 31, "c1": 36, "t0": 1359691200, "t1": 1565020800, "w": "taken"},
+      {"c0": 37, "c1": 41, "t0": 1613707200, "t1": 1769644800, "w": "only"},
+      {"c0": 42, "c1": 44, "t0": 1810569600, "t1": 1859256000, "w": "in"},
+      {"c0": 45, "c1": 50, "t0": 1892419200, "t1": 2039889600, "w": "whole"},
+      {"c0": 51, "c1": 57, "t0": 2064585600, "t1": 2375755200, "w": "steps."}
+    ]
+  },
+  "tier": "final"
+}

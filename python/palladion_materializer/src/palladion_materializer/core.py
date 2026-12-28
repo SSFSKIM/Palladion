@@ -217,20 +217,20 @@ def cap_for(request: Mapping[str, Any], tier: str) -> int:
     cap = request.get("attempt_cap")
     if request["kind"] == made.KIND:
         return UNCAPPED
-    if request["kind"] == "speech":
-        return cap if isinstance(cap, int) else DEFAULT_CAP["speech"]
+    if request["kind"] not in caps.TIERED:
+        return cap if isinstance(cap, int) else DEFAULT_CAP["one"]
     return (cap or {}).get(tier, DEFAULT_CAP[tier])
 
 
 def _policy(row: L.Row) -> str | None:
     """Who approves an attempt's result as it comes: speech, and a step of a thing that says so; ``None``: a person."""
-    if row.kind == "speech":
+    if row.kind in caps.ON_DELIVERY:
         return SPEECH_APPROVER
     return ON_DELIVERY if (row.extra or {}).get("approve") == "on-delivery" else None
 
 
 def _called(row: L.Row) -> str:
-    return row.asset + (f", take {row.ordinal}" if row.kind == "image" or row.ordinal > 1 else "")
+    return row.asset + (f", take {row.ordinal}" if row.kind in ("image", "sound") or row.ordinal > 1 else "")
 
 
 def long(seconds: float) -> str:
@@ -307,6 +307,7 @@ class Materializer:
         self.say_aside: Callable[[str], None] | None = None  # what is of no scene at work, where ``say`` names that; none: ``say``
         self.where_to_look: Callable[[str], str] = lambda project: ""  # the command that shows what waits for a choice in a project
         self.show_unfit: Callable[[LockDirectory, str, str | None, str | None], None] | None = None
+        self.show_taken: Callable[[LockDirectory, str], None] | None = None  # a picture that a program judged in a person's place
         self.command = "palladion-materializer"  # as it is typed again, with the state and the stores that it was told
         self.typed: Callable[[Path], str] = lambda lock_dir: f"{self.command} materialize"  # as it is typed for that lock directory
         self.chain: list[dict] = []  # the requests at hand, in order: what a step waits for is there
@@ -556,7 +557,8 @@ class Materializer:
             if isinstance(rec, NotCreated):
                 self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}", not_created=1)
                 return False, ""
-            return False, f"{adapter.lost(view)}. As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "lost") else ""
+            typed = f". As it is typed: {self.command} resolve {row.asset} --found <its task_id> --by <who found it> --note <where>" if hasattr(adapter, "named") else ""
+            return False, adapter.lost(view) + typed if hasattr(adapter, "lost") else ""
         raise AssertionError(s)
 
     def _contest(self, row: L.Row, job: str, why: str) -> L.Row:
@@ -1061,7 +1063,7 @@ class Materializer:
             floor=entry["provenance"].get("attempts", entry["provenance"]["attempt"]) if entry is not None and entry["tier"] == tier else 0,
             estimate=(est.amount, est.unit), lock_dir=str(lock.path.resolve()),
             lock_base=st.base,
-            needs_go_ahead=kind not in ("speech", made.KIND) and tier == "final",
+            needs_go_ahead=kind in caps.TIERED and tier == "final",
             takes=request.get("takes", 1), extra=extra or None,
             max_in_flight=model.max_in_flight, one_by_one=model.one_by_one, regenerate=anew, max_processing_s=model.max_processing_s,
             refused=refused,
@@ -1113,6 +1115,8 @@ class Materializer:
         report = self.walk()
         self.conditioner.declared = kind_of
         lock = LockDirectory.create(lock_dir, project, scene)
+        if regenerate:
+            manifest = self._unjudged(manifest, lock, ids)
         order = self.chain = topo_order(manifest, shows)
         self.chain_of = project, scene
         deps = depends_on(manifest, shows)
@@ -1142,12 +1146,35 @@ class Materializer:
             if request["kind"] == made.KIND:
                 o = self._fitted(o, request, order, lock, project, scene, report, regenerate=regenerate, renew=rid in renewed,
                                  may=lambda s: (kinds is None or s["kind"] in kinds) and (asked(s) or s["id"] in lent))
+                if o.called and o.outcome == "locked" and RECIPES[request["recipe"]["name"]].yields and self.show_taken:
+                    self.show_taken(lock, rid)
             if left_out:
                 o.message = f"{o.message + '; ' if o.message else ''}without {' and '.join(left_out)}, which it can do without: --renew {rid} gets it"
             report.add(o)
             if rid in renewed and o.outcome not in ("locked", "adopted"):
                 open_.add(rid)
         return report
+
+    @staticmethod
+    def _unjudged(manifest: Mapping[str, Any], lock: LockDirectory, ids: Iterable[str] = ()) -> dict:
+        """What is asked for, past every judge (``RecipeSpec.yields``) that a chain got after something was made of it: what would have been judged is
+        the source of all that goes by the judge's word. It is one chain for all who walk it: a step in its middle that looked for the judge would wait
+        for ever, and what is of another picture than now would not be known as that."""
+        if not lock.header_path.is_file():
+            return dict(manifest)
+        requests, deps = manifest["requests"], depends_on(manifest)
+        there = {r["id"] for r in requests if lock.read_asset(r["id"]) is not None}
+        made_of = {x for i in there for x in under(i, deps)}
+        judges = {r["id"]: next(i["source"] for i in r["inputs"] if i["role"] == "picture") for r in requests
+                  if r["kind"] == made.KIND and RECIPES[r["recipe"]["name"]].yields and r["id"] in made_of - there - set(ids)}
+
+        def past(source: dict) -> dict:
+            while "scope" not in source and source.get("id") in judges:
+                source = judges[source["id"]]
+            return source
+
+        return {**manifest, "requests": [{**r, **{k: [{**i, "source": past(i["source"])} for i in r[k]] for k in ("inputs", "conditioning") if r.get(k)}}
+                                         for r in requests if r["id"] not in judges]}
 
     def _on_what_is_there(self, request: dict, lock: LockDirectory, ids: Iterable[str] = ()) -> tuple[dict, list[str]]:
         """A thing that stands, as its recipe can be asked for it without a purchase: its chain may have got a step since, whose result the recipe
@@ -1315,25 +1342,36 @@ class Materializer:
         """What came of a thing whose recipe named an input that it can't use (``Failed.unfit``). Where that is a take of a bought step of its own that
         nobody chose, the step is asked for again as if that take weren't bound, and the recipe runs again: until it can, or the ledger permits no more.
         Everything that keeps a paid take or a person's word is the ordinary path's (``_prepare``, ``Ledger.reserve``), told which blobs are refused.
-        The ledger has which were, so a run that was cut short goes on where it was; a clone with a ledger of its own counts anew, up to the step's cap."""
+        The ledger has which were, so a run that was cut short goes on where it was; a clone with a ledger of its own counts anew, up to the step's cap.
+        A recipe that ``yields`` takes what there is in the end, and what is wrong with that is said."""
         from .looks import where  # it imports this module
 
         rid, steps, deps = request["id"], {r["id"]: r for r in order}, depends_on({"requests": order})
+        whose, yields = request.get("for", rid), RECIPES[request["recipe"]["name"]].yields
+
+        def all_the_same(its: str, why: str) -> Outcome:
+            self.say(f"{its} is used all the same: {why}. For another: {self.typed(lock.path)} --regenerate {its}, and then --renew {whose}")
+            recipe = request["recipe"]
+            return self._materialize_one({**request, "recipe": {**recipe, "parameters": {**recipe["parameters"], yields: True}}}, lock, project, scene,
+                                         regenerate=regenerate, renew=renew)
+
         while o.outcome == "failed" and (row := self.ledger.find("client_request_id = ?", (o.attempt,))[0]).extra and "unfit" in row.extra:
             why, role = o.message, row.extra["unfit"]
             source = next(i["source"] for i in request["inputs"] if i["role"] == role)
             step = steps.get(source.get("id")) if "scope" not in source else None
-            if (step is None or step.get("for") != rid or step["kind"] == made.KIND or "seed" in step["spec"] or step.get("approve") != "on-delivery"
+            if (step is None or step.get("for") != whose or step["kind"] == made.KIND or "seed" in step["spec"] or step.get("approve") != "on-delivery"
                     or (st := self.status(step, lock)).entry is None):
                 self.say(f"{rid}: failed, {why}")  # the author's own
                 return o
             its = step["id"]
             old = next((r for r in order if r["id"] in {its, *under(its, deps)} and self.status(r, lock).status == S_STALE), None)
+            if yields and old is None and (not self._replaceable(st) or not may(step)):
+                return all_the_same(its, why)
             if old is not None or not self._replaceable(st) or not may(step):
                 self.say(f"{rid}: failed, {why}")
                 if old is not None:  # what is stale waits for the author, and so does whatever would be bought from it
-                    whose = dict.fromkeys((old.get("for", old["id"]), rid))
-                    return replace(o, message=f"{why}. {old['id']} is stale: {self.typed(lock.path)} --renew {' '.join(whose)}")
+                    again = dict.fromkeys((old.get("for", old["id"]), whose))
+                    return replace(o, message=f"{why}. {old['id']} is stale: {self.typed(lock.path)} --renew {' '.join(again)}")
                 return replace(o, message=f"{why}. Another {its} may do: {self.typed(lock.path)} --regenerate {its} {rid}")
             refused = frozenset(i["blob"] for r in self.ledger.find("project = ? AND scene = ? AND asset = ? AND state = ? AND request_hash = ?",
                                                                     (project, scene, rid, L.FAILED, row.request_hash))
@@ -1342,6 +1380,8 @@ class Materializer:
                 take = st.entry["provenance"]["attempt"]
                 self.say(its + (f", take {take}," if take > 1 else "") + f" can't be used: {why}")
             got = self._take_one(step, lock, project, scene, regenerate=regenerate, renew=False, shows=(), bound_before={}, refused=refused)
+            if got.outcome == "unfit" and yields:
+                return all_the_same(its, f"{why}. {got.message}")
             if got.outcome == "unfit":
                 return self._none_fits(o, rid, step, deps, steps, lock, got.message)
             report.outcomes[:] = [x for x in report.outcomes if x.asset != its] + [got]
@@ -1540,10 +1580,10 @@ class Materializer:
     def go_ahead(self, manifest: Mapping[str, Any], asset: str, by: str) -> dict:
         """Record a go-ahead for the request's final tier, bound to its request hash and final rendition."""
         request = self._request(manifest, asset)
-        if request["kind"] == "speech":
-            raise UsageError("speech needs no go-ahead (C6-D1)")
         if request["kind"] == made.KIND:
             raise UsageError("a made step buys nothing and needs no go-ahead; its steps that are bought do")
+        if request["kind"] not in caps.TIERED:
+            raise UsageError(f"{request['kind']} needs no go-ahead (C6-D1)")
         model_caps = self._caps(request)
         rendition = caps.effective_rendition(model_caps, request, "final")
         rec = self.ledger.add_go_ahead(manifest["project"], manifest["scene"], asset, request_hash(request), rendition, by)
@@ -1726,12 +1766,14 @@ class Materializer:
             raise UsageError(str(e)) from None
 
     def accept(self, manifest: Mapping[str, Any], asset: str, by: str, lock_dir: str | os.PathLike[str]) -> Outcome:
-        """Re-pin a stale image or video entry to the current conditioning; no attempt, no spend."""
+        """Re-pin a stale entry (an image, a video, a sound) to what is asked now; no attempt, no spend."""
         request = self._request(manifest, asset)
         if request["kind"] == "speech":
             raise UsageError("accept refuses speech: an edited utterance is UNBOUND and is synthesized again under the cap")
         self.scope(manifest["project"], manifest["scene"], lock_dir)
         lock = LockDirectory(lock_dir)
+        manifest = self._unjudged(manifest, lock, (asset,))
+        request = self._request(manifest, asset)
         st = self.status(request, lock)
         if st.status in S_REJECTED:
             return Outcome(asset, "rejected", st.status, st.reason)

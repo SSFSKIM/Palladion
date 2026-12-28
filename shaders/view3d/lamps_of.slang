@@ -1,6 +1,7 @@
 // The lamps of a view that engine.lit3d draws, for whatever shades a surface of it: an opaque one from its pixels'
 // surfaces (lit.slang), a transparent one or a card where it is drawn (lit_through.slang), which gets all of their light.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "surfaces.slang"
 #ifdef VIEW_LAYERS
 #include "light/layers.slang"
@@ -38,6 +39,16 @@ struct LitMirror {
     uint room, pad0, pad1, pad2;
 };
 
+// The sheets of a view's cards that stand in light (sheet.slang), by their records, and the places at which their light was asked:
+// of each node of lamps the shares there. Without any all of the light arrives.
+struct SheetShares { uint* cells; uint* pixels; };
+struct LitSheets {
+    uint64_t sheets;  // Sheet*
+    uint64_t pixels;  // LightPlaces*
+    SheetShares shares[8];
+    uint room, pad;   // places of `pixels` that all of those have
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -54,9 +65,11 @@ struct Lit {
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     uint* moved;            // moved_place.slang's words of the surfaces; null where nothing that shows reads them
     LitMirror mirror;
+    LitMirror thrown;       // the light that clear solids throw on the surfaces (clear.slang)
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
+    LitSheets sheets;
     SentGrid sent;          // what the scene's surfaces send on, where AroundLight says that there is some
 };
 #ifdef VIEW_ALL_ROUND
@@ -90,16 +103,25 @@ float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
+// The light that clear solids throw on a surface: what a white matte one would send of it.
+float3 thrownIn(LitMirror at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb;
+    if (s.index >= at.room) return 0.0;
+    const uint2 r = at.rest[s.index];
+    return float3(unpackHalf2(r.x), h2f(r.y & 0xffffu));
+}
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
-// The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
-// the Lit where that has either's bit.
+// The nearest transparent surfaces and what arrives at them, by a draw's class (view.h's FrontClass): 1 for one of glass (kFlagGlass),
+// 2 for a clear solid, of which what is seen in it is known. Lies before the Lit where that has a class's bit (kFrontLit, kClearLit).
 struct FrontLit {
-    Surfaces surfaces[2];
+    Surfaces surfaces[3];
     LampShares shares[2];
     ManyShares many[2];
     LitRound around[2];
+    LitMirror clear;
 };
-static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+static const uint kFrontLit = 1u << 8, kClearLit = 1u << 14;  // of Lit::kinds: class 0's, and the next bit class 1's; and class 2's
 static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
@@ -165,6 +187,7 @@ float overOwn(Lamp lamp, float3 at, float3 normal, float3 leant) {
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
     float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
+    float3 thrown(Lit* lit);
     bool own(out float3 normal);  // the normal by which that was asked, where the surface may be shaded by another
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
@@ -174,6 +197,7 @@ interface IArriving {
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
     float2 share(uint lamp) { return 1.0; }
+    float3 thrown(Lit* lit) { return 0.0; }
     bool own(out float3 normal) { normal = 0.0; return false; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
@@ -225,12 +249,23 @@ NearBy nearBy(Round round, float3 normal) {
     }
     return o;
 }
+float3 skyMirrored(GlintLight c, Scattering s, Lobe lobe, bool fibres = false) {
+    const Along widely = { s.normal, 1.0 };
+    if (c.picture.color.w > 0.0) return withBounces(lobe.reflected, lobe.bounces) * pictureAlong(c.picture, fibres ? widely : alongLobe(s.normal, s.toEye, s.width));
+    return skyLight(s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored;
+}
 // What a matte surface of `color` gets of the fill and of what surfaces send on.
 float3 filled(AroundLight* c, SentGrid sent, Round round, float3 at, float3 normal, float3 color) {
     const float3 keeps = openByBounces(round.part.w, color);
     float3 facing = 0.0, from;
     if (c->overhead.w > 0.0) sentBack(c, sent, at, normal, nearBy(round, normal).toward, normal, round.part.w, keeps, facing, from);
     return c->fill.rgb * keeps + facing;
+}
+
+// What a surface mirrors of the whole sky.
+float3 skyMirrored(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lobe lobe, bool fibres = false) {
+    if (!apart) return skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
+    return skyMirrored(*glints, s, lobe, fibres);
 }
 
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
@@ -240,7 +275,7 @@ float3 filled(AroundLight* c, SentGrid sent, Round round, float3 at, float3 norm
 float3 allRound(AroundLight* c, SentGrid sent, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round, float4 asked) {
     const float4 part = round.part;
     const float3 even = max(c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z, 0.0);  // overhead can be below 0 (as_sky)
-    const float3 mirrored = skyLight(s, lobe, apart ? glints->overhead.rgb : c->overhead.rgb, apart ? glints->horizon.rgb : c->horizon.rgb, apart ? glints->ground.rgb : c->ground.rgb).mirrored;
+    const float3 mirrored = skyMirrored(c, apart, glints, s, lobe);
     const NearBy close = nearBy(round, s.normal);
     float3 open = 1.0, glossily = part.w;
     if (round.opens.a.x < .997 * kAllOpen || part.w < .997) {
@@ -271,7 +306,7 @@ float3 allRoundLayers(AroundLight* c, SentGrid sent, bool apart, GlintLight* gli
     if (any(over.fibres.reflected > 0.0)) {
         const float3 whole = openSky(s.normal.z), part = round.part.xyz;
         const float open = saturate((part.x + part.y + part.z) / max(whole.x + whole.y + whole.z, 1e-4));
-        light += skyLight(s, over.fibres, apart ? glints->overhead.rgb : c->overhead.rgb, apart ? glints->horizon.rgb : c->horizon.rgb, apart ? glints->ground.rgb : c->ground.rgb).mirrored * open;
+        light += skyMirrored(c, apart, glints, s, over.fibres, true) * open;
         float3 fill = filled(c, sent, round, s.position, s.normal, s.diffuse);  // as the matte surface under them gets it
         if (apart) fill += (glints->fill.rgb - c->fill.rgb) * round.part.w;
         light += over.fibres.reflected * fill;
@@ -352,5 +387,6 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
         if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
 #endif
     }
+    if (uint64_t(lit->thrown.rest) != 0u) light += lobe.matte * arriving.thrown(lit);
     return light;
 }

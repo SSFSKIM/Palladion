@@ -82,8 +82,13 @@ void tell(float s, float3 light, float3 through) {
         if (gTold == 1u) walkMet(s * gUnit, grownOf(gNow));
     }
 }
-// Apart, so that an author's code, which has a march in several places, has the walk of it once.
-[noinline] void walkMet(float s, float4 grown) { gWalk.met(s, grown); }
+// Apart, so that an author's code, which has a march in several places, has the walk of it once. A kernel that leaves the walk to another says
+// so (cpp/shaderc/src/wrapper.cpp), and then the walk, by far the most of what a march is compiled to, isn't in it.
+public extern static const bool kWalksHere = true;
+[noinline] void walkMet(float s, float4 grown) {
+    if (kWalksHere) gWalk.met(s, grown);
+    else gWalk.begin(s + grown.x);
+}
 float4 grownOf(Along a) { return float4((gTurns ? toLight(a.light) : a.light) * gLight, gCover * (1.0 - coverOf(a.through))); }
 float coverOf(float3 through) { return dot(through, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -182,12 +187,29 @@ public Ray rayOf(float3 from, float3 towards, float near, float far, float width
     return r;
 }
 
-// Whether marches alone, each behind the one before it, tell where along a ray it is what it is: such a type is asked once.
-public bool askedOnce<T : IAlongRay>(T.Params p, Ray ray, uint seed) {
-    gTold = 2u;
+// What a march tells, by a type that stands for an author's (cpp/shaderc/src/wrapper.cpp, stand_in).
+public void toldOf(Ray ray, uint* from) {
+    begin(ray);
+    tell(asfloat(from[0]), ((float3*)from)[1], ((float3*)from)[2]);
+}
+// And round the author's code where it is compiled alone: that what its marches tell comes from somewhere, and goes somewhere.
+public struct Heard { float unit, light, cover, at; uint turns, told, marches, apart; Along now, before; BodyWalk<10> walk; };
+public void hear(Heard* from) {
+    gUnit = from.unit, gLight = from.light, gCover = from.cover, gAt = from.at, gTurns = from.turns != 0u, gTold = from.told, gMarches = from.marches, gApart = from.apart != 0u;
+    gNow = from.now, gBefore = from.before, gWalk = from.walk;
+}
+public void heard(Heard* to) {
+    to.unit = gUnit, to.light = gLight, to.cover = gCover, to.at = gAt, to.turns = gTurns ? 1u : 0u, to.told = gTold, to.marches = gMarches, to.apart = gApart ? 1u : 0u;
+    to.now = gNow, to.before = gBefore, to.walk = gWalk;
+}
+
+// What it is along a ray; and, where that is asked, whether marches alone, each behind the one before it, tell where along a ray it is what it is: such a type is asked once.
+public Along alongOf<T : IAlongRay>(T.Params p, Ray ray, uint seed, bool asked, out bool once) {
+    gTold = asked ? 2u : 0u;
     const Along whole = T.eval(p, ray, seed);
     gTold = 0u;
-    return gMarches > 0u && gApart && !any(isnan(whole.light));  // (it is read, or it would not be worked out)
+    once = gMarches > 0u && gApart && !any(isnan(whole.light));  // (it is read, or it would not be worked out)
+    return whole;
 }
 // How a kernel hands on what T draws along a ray, as body.slang has it: how light and cover have grown at eight places. A march
 // has told of its steps; what T made of its result since then goes for each of them alike. What is a formula is asked again for
@@ -258,8 +280,7 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         [ForceUnroll] for (uint k = 1u; k < kPieces; ++k)
             if (k == which + 1u) piece[k].is = back;
     }
-    BodyWalk<10> walk;
-    walk.begin(ray.near * ray.unit);
+    gWalk.begin(ray.near * ray.unit);
     Along sofar = Along();
     float last = ray.near;
     // Unrolled, so that a piece is let go of as it is met: all of them beside all of the walk are more than a thread has registers for.
@@ -267,8 +288,8 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         if (!(piece[k].to > last)) continue;
         sofar = sofar.over(piece[k].is), last = piece[k].to;
         if (last >= stop) sofar = whole;
-        walk.met(last * ray.unit, grownOf(sofar));
+        walkMet(last * ray.unit, grownOf(sofar));
     }
-    end = walk.end(range, record);
+    end = gWalk.end(range, record);
     return true;
 }
