@@ -10,6 +10,7 @@ numbers, or what follows something outside the group (`standing`)."""
 
 from __future__ import annotations
 
+import itertools
 from functools import partial
 from types import SimpleNamespace
 
@@ -19,7 +20,28 @@ from palladion import expr as X
 from palladion.core import PLACING
 
 from .frame import Turned, _is, add, along_axes, is_live, less, mul
+from .making_order import SEQ
 from .values import fold, is_expr, pack
+
+
+_SAID = itertools.count(1)
+LED = "_palladion_led"  # of a node: `(when, what `follows` noted of what it draws)`, for the lines after a play too
+
+
+def noted(node, said) -> None:
+    """Keeps on `node` itself what `follows` noted of what it draws, with its place in the order of the script's lines."""
+    when = next(SEQ)
+    setattr(node, LED, (*getattr(node, LED, ()), *((when, x) for x in said)))
+
+
+def follows(h, members) -> None:
+    """Notes on each of `members`, what draws `h`, that a value places it from here on: 0 where that was said of the member
+    itself, else a number that `h`, a group, has too (`timeline.led`)."""
+    said = next(_SAID) if h.node is None else 0
+    for x in {id(x): x for x in (*members, *([h] if said else ()))}.values():
+        vars(x)["_follows"] = (*vars(x).get("_follows", ()), said)
+        if x.node is not None:
+            noted(x.node, (said,))
 
 
 def _away(same=()) -> SimpleNamespace:

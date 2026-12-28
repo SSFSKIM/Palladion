@@ -3,10 +3,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <utility>
+
+#include "palladion_vector.h"
 
 #include "palladion/eval/finish.h"
 #include "standing.h"
@@ -156,6 +162,26 @@ std::array<double, 3> background_of(const S::Composition& c, const eval::Evaluat
     out = {color[0], color[1], color[2]};
   }
   for (double& v : out) v = std::clamp(v, 0.0, 1.0);
+  return out;
+}
+
+/// Four bytes a pixel of an image that has them, or a file: that is read by the library of imports, as the builder reads one whose
+/// pixels it writes, from the store where it put the file.
+std::vector<std::uint8_t> colours_of(const S::ImageData& data) {
+  if (data.pixels()) return {data.pixels()->begin(), data.pixels()->end()};
+  ir::Hash digest;
+  std::copy(data.file()->bytes()->begin(), data.file()->bytes()->end(), digest.bytes.begin());
+  const auto env = [](const char* name) { const char* v = std::getenv(name); return std::filesystem::path(v ? v : ""); };
+  std::filesystem::path root = env("PALLADION_BLOB_ROOT");
+  if (root.empty() && !env("PALLADION_HOME").empty()) root = env("PALLADION_HOME") / "blobs";
+  if (root.empty()) root = (env("XDG_DATA_HOME").empty() ? env("HOME") / ".local/share" : env("XDG_DATA_HOME")) / "palladion/blobs";
+  const auto path = root / "sha256" / digest.hex().substr(0, 2) / digest.hex();
+  std::ifstream f(path, std::ios::binary);
+  if (!f) throw Refused("a picture's file is not in the store: " + path.string());
+  const std::vector<std::uint8_t> file(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>{});
+  std::vector<std::uint8_t> out(std::size_t(data.width()) * data.height() * 4);
+  if (pld_vector_read_picture(file.data(), file.size(), data.left(), data.top(), data.width(), data.height(), out.data(), out.size()) != PLD_VEC_OK)
+    throw Refused("no picture with those pixels: " + path.string());
   return out;
 }
 
@@ -488,11 +514,11 @@ struct Maker {
   }
   std::pair<std::shared_ptr<const Pixels>, Affine> opaque(std::uint32_t i, const ir::Hash& hash, const Affine& place) const {
     const S::ImageData& data = image_data(i, hash);
-    if (!data.pixels()) refuse(i, "a grain or strokes in a picture of numbers");
+    if (!data.pixels() && !data.file()) refuse(i, "a grain or strokes in a picture of numbers");
     auto image = std::make_shared<Pixels>();
     image->width = int(data.width());
     image->height = int(data.height());
-    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
+    image->rgba = colours_of(data);
     for (std::size_t k = 3; k < image->rgba.size(); k += 4)
       if (image->rgba[k] != 255) refuse(i, "a grain or strokes with an alpha");
     const auto back = inverse(place);
@@ -528,15 +554,25 @@ struct Maker {
     p.color = used.color;
     const auto& f = *used.form;
     const std::vector<double>& marks = f.marks->points;
+    const bool plane = !f.pieces->empty() && f.pieces->front().shape == S::FormShape::Plane;
+    if ((plane && !f.casters.empty()) || std::any_of(f.casters.begin(), f.casters.end(), [](const auto& c) { return c.stands != nullptr; }))
+      refuse(i, "a cast shadow or light through a drawing on a plane");
+    if (std::ranges::any_of(f.casters, [](const auto& c) { return c.pieces == nullptr; })) refuse(i, "a shadow, or light, by a drawing's picture");
+    if (plane && f.base) refuse(i, "a plane lit over a base paint");
     auto out = std::make_shared<Paint::Form>();
     out->melt = f.melt;
     for (const auto& c : *f.pieces) {
       if (!c.there(marks)) continue;
       using Shape = Paint::Form::Piece::Shape;
       Paint::Form::Piece q;
-      q.shape = c.shape == S::FormShape::Capsule ? Shape::Capsule : c.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
+      switch (c.shape) {
+        case S::FormShape::Capsule: q.shape = Shape::Capsule; break;
+        case S::FormShape::Swell: q.shape = Shape::Swell; break;
+        case S::FormShape::Picture: q.shape = Shape::Picture; break;
+        case S::FormShape::Plane: q.shape = Shape::Plane; break;
+      }
       std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.from)), 4, q.from.begin());
-      if (q.shape == Shape::Capsule) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
+      if (q.shape == Shape::Capsule || q.shape == Shape::Plane) std::copy_n(marks.begin() + std::ptrdiff_t(4 * std::size_t(c.to)), 4, q.to.begin());
       q.flat = c.flat;
       if (q.shape == Shape::Picture) {
         q.from = {0, 0, q.from[2], 0};  // its place is its own
@@ -1006,11 +1042,11 @@ struct Maker {
   }
   std::shared_ptr<const Pixels> pixels_of(std::uint32_t i, const ir::Hash& hash) const {
     const S::ImageData& data = image_data(i, hash);
-    if (!data.pixels()) refuse(i, "painted with a picture of numbers");
+    if (!data.pixels() && !data.file()) refuse(i, "painted with a picture of numbers");
     auto image = std::make_shared<Pixels>();
     image->width = int(data.width());
     image->height = int(data.height());
-    image->rgba.assign(data.pixels()->begin(), data.pixels()->end());
+    image->rgba = colours_of(data);
     return image;
   }
   // The picture that a file's or a clip's footage stands at as the shutter opens, which holds through it.

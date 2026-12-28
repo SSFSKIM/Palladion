@@ -96,8 +96,9 @@ std::int64_t pipeline_of(const Impl& im, const Shader& shader) {
 }  // namespace
 
 std::vector<std::string> texel_forms() {
-  std::vector<std::string> all{pictures::kMapForm};  // and the map of a view
+  std::vector<std::string> all;  // by TexelFormat, as register_held reads them
   for (std::size_t f = 0; f < kTexels; ++f) all.push_back(texel_form(f));
+  all.push_back(pictures::kMapForm);  // and the map of a view
   return all;
 }
 
@@ -490,7 +491,9 @@ void register_kinds(Registry& r) {
     k.reuse = Reuse::Shared;
     require(r.add_kind(std::move(k), &error), error);
   }
-  register_held(r, texel_forms());
+  std::vector<std::string> made;  // by TexelFormat: a view's map, which texel_forms has too, is no field's
+  for (std::size_t f = 0; f < kTexels; ++f) made.push_back(texel_form(f));
+  register_held(r, made);
 }
 
 void add_shaders(Registry& r, std::shared_ptr<const Package> package) {

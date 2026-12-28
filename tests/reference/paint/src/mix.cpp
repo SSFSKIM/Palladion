@@ -369,7 +369,7 @@ Rgba Shader::fill(double x, double y, int level) const {
 // Where in [lo, hi] the colour jumps or bends.
 bool Shader::places(double lo, double hi, std::vector<double>& out) const {
   const Paint& p = draw_->paint;
-  constexpr double kMost = 4;  // finer stripes than these are left to the integral
+  constexpr double kMost = 12;  // finer stripes than these are left to the integral, which says of them that it isn't sure (area.h, kMostPeriods)
   if (p.spread == Paint::Spread::Pad) {
     for (const auto& s : p.stops)
       if (s.place >= lo && s.place <= hi) out.push_back(s.place);

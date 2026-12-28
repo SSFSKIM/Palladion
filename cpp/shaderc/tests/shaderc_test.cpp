@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <functional>
 #include <thread>
 
+#include "palladion/shaderc/asked.h"
 #include "palladion/shaderc/client.h"
 #include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/passes.h"
@@ -950,7 +952,10 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   EXPECT_EQ(c.point, 3);
   EXPECT_EQ(c.reads, 3u | 1u << 28);  // and it draws by its place
   EXPECT_EQ(c.kernel, surface_kernel());
-  ASSERT_EQ(c.codes.size(), 2u);
+  ASSERT_EQ(c.codes.size(), 4u);  // for both targets the kernel of all places, and after it the one for first answers
+  EXPECT_EQ(c.codes[0]->kernel, "");
+  EXPECT_EQ(c.codes[2]->kernel, std::string(surface_kernel()) + kFirst);
+  EXPECT_LT(c.codes[2]->code.size(), c.codes[0]->code.size());
   EXPECT_GT(c.operations, 100u);
   EXPECT_GE(c.texture_reads, 21u);
   const std::string path = ::testing::TempDir() + "pld_material_" + std::to_string(::getpid()) + ".spv";
@@ -1034,7 +1039,8 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.lamps, 1);
   EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase | 1u << 28);  // and what of the light it looks at, by itself, and whether at its surface's colour
   EXPECT_EQ(c.kernel, painted_kernel());
-  EXPECT_EQ(c.codes.size(), 2u);
+  EXPECT_EQ(c.codes.size(), 4u);
+  EXPECT_EQ(surface(painted("return shown(1.0);", "0", "float x;", "kAskedOnce"))->compiled->codes.size(), 1u) << "asked once, it has the first alone";
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
@@ -1200,6 +1206,21 @@ TEST(ShadercSpace, WhatOneAskingCannotSayIsPricedByHowOftenItIsAsked) {
   EXPECT_GT(through, 30 * one);
 }
 
+TEST(ShadercSpace, WhatSaysNothingOfWhereItLiesIsToldToItsAuthor) {
+  constexpr std::uint32_t kWithoutPlace = 1u << 26;
+  const auto sky = space(in_space("        return Along(p.x * max(ray.towards.z, 0.0), 1.0);"));
+  EXPECT_TRUE(said(sky->compiled->messages).starts_with("look.slang:2: looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid")) << said(sky->compiled->messages);
+  ASSERT_EQ(sky->compiled->messages.size(), 1u);
+  EXPECT_FALSE(sky->compiled->messages[0]->error);
+  EXPECT_EQ(sky->compiled->codes.size(), 1u);
+  EXPECT_EQ(sky->compiled->reads, kWithoutPlace);
+  // It is asked three times and not twenty-one.
+  const auto far = space(in_space("        return Along(ray.far > 1e29 ? p.x * max(ray.towards.z, 0.0) : 0.0, 1.0);"));
+  EXPECT_EQ(said(far->compiled->messages), "");
+  EXPECT_LT(4 * sky->compiled->operations, far->compiled->operations);
+  for (const char* body : {kSmoke, kBall}) EXPECT_EQ(space(in_space(body))->compiled->reads, 0u);
+}
+
 TEST(ShadercSpace, ItIsTriedAlongRays) {
   EXPECT_EQ(space_says(in_space(kSmoke)), "");
   EXPECT_EQ(space_says(in_space(kBall)), "");
@@ -1272,6 +1293,73 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
   }
 }
 
+TEST(ShadercMatter, WhatItSaysAtAPlaceIsToldWithoutAGpu) {
+  const auto asked = [](const std::string& body, std::vector<std::uint32_t> words, const std::string& fields = "float x;", std::vector<RunResource> with = {}) {
+    const auto r = matter(made_of(body, fields));
+    EXPECT_TRUE(r->compiled && !r->compiled->examined.empty()) << (r->compiled ? said(r->compiled->messages) : "");
+    return Asked::matter(r->compiled->examined, std::move(words), std::move(with));
+  };
+  // Its colour by the place, the time and the depth; and light only on one side.
+  const auto one = asked("        Matter m = Matter(float3(at.place.x, p.x * at.seconds, at.depth));\n        if (at.place.y > 0.0) m.light = float3(at.width, 0.0, 300.0);\n        return m;", {bits(0.25f)});
+  ASSERT_TRUE(one);
+  const auto a = one->inside({{0.5f, -1, 0}, 0.1f, 2, 0.09f}), b = one->inside({{0.5f, 1, 0}, 40, 0, 3});
+  ASSERT_TRUE(a && b);
+  ASSERT_TRUE(a->color && !a->light && b->color && b->light);
+  // As light, whose primaries are others than the colour's: what the two add up to is told by white.
+  const auto white = asked("        return Matter(float3(0.25));", {bits(1)})->inside({});
+  ASSERT_TRUE(white && white->color);
+  for (const float c : *white->color) EXPECT_NEAR(c, 0.25f, 1e-3f);
+  EXPECT_GT((*a->color)[0], 0.3f);
+  EXPECT_LT((*a->color)[2], 0.2f);
+  EXPECT_NEAR((*b->color)[2], 1, 0.15f);
+  EXPECT_NEAR((*b->light)[2], 300, 40);
+  EXPECT_GT((*b->light)[0], 20.f);
+  // One that leaves both unsaid, and one that is no number there.
+  const auto none = asked("        Matter m;\n        m.way = p.x;\n        return m;", {bits(1)})->inside({});
+  ASSERT_TRUE(none);
+  EXPECT_FALSE(none->color || none->light);
+  EXPECT_FALSE(asked("        return Matter(p.x / at.place.x);", {bits(1)})->inside({}));
+  // A table, by many at once.
+  std::vector<RunResource> table(1);
+  table[0].texture = RunTexture{8, 1, 1, [](std::uint32_t, std::uint32_t x, std::uint32_t) { return std::array{bits(float(x) / 8), 0u, 0u, bits(1)}; }};
+  const auto by = asked("        return Matter(p.t.Load(int3(int(at.place.x), 0, 0)).xxx);", {}, "Tex2D t;", std::move(table));
+  ASSERT_TRUE(by);
+  std::vector<std::thread> all;
+  std::atomic<int> wrong = 0;
+  for (int t = 0; t < 8; ++t)
+    all.emplace_back([&, t] {
+      for (int k = 0; k < 200; ++k)
+        if (const auto s = by->inside({{float(t) + 0.5f, 0, 0}}); !s || !s->color || std::fabs((*s->color)[1] - float(t) / 8) > 2e-3f) ++wrong;
+    });
+  for (auto& t : all) t.join();
+  EXPECT_EQ(wrong, 0);
+}
+
+TEST(Shaderc, WhatASurfaceLooksLikeIsToldWithoutAGpu) {
+  const auto asked = [](const std::string& body, std::vector<std::uint32_t> words) {
+    const auto r = surface(material(body));
+    EXPECT_TRUE(r->compiled && !r->compiled->examined.empty()) << (r->compiled ? said(r->compiled->messages) : "");
+    return Asked::surface(r->compiled->examined, std::move(words), {});
+  };
+  const auto one = asked("return metalRough(at.own, p.x, 0.25).emitting(at.position.xxx).withOpacity(0.5);", {bits(1)});
+  ASSERT_TRUE(one);
+  EXPECT_FALSE(one->by_eye());
+  const auto a = one->on({.position = {300, 0, 0}, .own = {0.5f, 0.5f, 0.5f}});
+  ASSERT_TRUE(a);
+  for (const float c : a->color) EXPECT_NEAR(c, 0.5f, 2e-3f);
+  for (const float c : a->light) EXPECT_NEAR(c, 300, 1);
+  EXPECT_EQ(a->metal, 1);
+  EXPECT_NEAR(a->roughness, 0.25f, 3e-3f);
+  EXPECT_NEAR(a->opacity, 0.5f, 1e-2f);
+  const auto alone = asked("return Material::lightOnly(float3(1.0 - dot(at.toEye, at.normal)) * 80.0);", {bits(1)});
+  ASSERT_TRUE(alone);
+  EXPECT_TRUE(alone->by_eye());
+  const auto rim = alone->on({.to_eye = {1, 0, 0}});
+  ASSERT_TRUE(rim);
+  EXPECT_NEAR(rim->light[1], 80, 0.1f);
+  EXPECT_EQ(rim->color[0], 0);
+}
+
 TEST(ShadercMatter, WhatItCannotBeIsToldAtTheLine) {
   EXPECT_NE(said(matter(effect("return c;"))->compiled->messages).find("E is no IMatter, which what a body is made of is"), std::string::npos);
   const std::string below = matter_says(made_of("        return Matter(0.5, at.place.x);"));
@@ -1315,7 +1403,7 @@ TEST(Shaderc, EveryShaderMayAskAFormula) {
       {"a surface with a table", material("return metalRough(p.rows[int(at.own.x) & 127], 0.0, saturate(p.way.at(at.own.xy) * p.x));", way + rows), surface_of},
       {"a painted surface", painted("return shown(p.way.at(at.own.xy) * light.lamps[0].lit.value * p.x);", "1", way), surface_of},
       {"marks that say their light's place", strokes_by_it, surface_of},
-      {"in space", in_space("return Along(p.way.at(ray.at(1.0).xy) * p.x, 0.5);", way), [](wire::CompileT& q) { q.space = true; }},
+      {"in space", in_space("return Along(p.way.at(ray.at(ray.near).xy) * p.x, 0.5);", way), [](wire::CompileT& q) { q.space = true; }},
       {"a body", made_of("return Matter(p.way.at(at.place.xy) * p.x);", way), [](wire::CompileT& q) { q.matter = true; }},
   };
   for (const Case& c : cases) {

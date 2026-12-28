@@ -103,6 +103,27 @@ def test_two_edits_that_may_share_a_frame_leave_the_reader_unknown():
     assert "P.Wait of a frame between" in _refused(a.get_center)
 
 
+@pytest.mark.parametrize("rate", [P.linear, P.smooth, P.rush_from], ids=lambda r: r.__name__)
+@pytest.mark.parametrize("long", [.2, .5, .7, 1.1, 1.3, 2, 2.9])
+def test_a_succession_at_a_pace_of_its_own_leaves_each_member_what_the_one_before_left(pld_ir, long, rate):
+    """Where each is on for some frames; the others are not known, or are as the package has them."""
+    s = P.Scene(fps=10)
+    a, b = P.Square(1, key="a").shift(P.LEFT), P.Dot(key="b")
+    s.add(a, b)
+    moves = a.animate(run_time=.4).shift(P.UP).scale(2), b.animate.move_to(a), a.animate(run_time=.6).move_to(b).shift(P.RIGHT)
+    s.play(P.Succession(*moves, run_time=long, rate_func=rate))
+    try:
+        got = {"a": a.get_center(), "b": b.get_center()}
+    except DiagnosticError as e:
+        assert e.code == "PLAY_READ_UNKNOWN" and long < (2 if rate is P.linear else 2.9)
+        return
+    assert long > .5 or long == .5 and rate is P.rush_from  # its last member has most of the time
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for key, center in got.items():
+        np.testing.assert_allclose(_middle(ev, key), center, atol=1e-9, err_msg=key)
+
+
 def test_half_a_frame_is_no_frame(pld_ir):
     s = P.Scene(fps=10)
     a, b = P.Square(1, key="a").shift(P.RIGHT), P.Dot(key="b")
@@ -137,7 +158,7 @@ def test_an_instant_scale_of_a_new_shape_keeps_its_place(pld_ir):
 
 
 def test_words_that_slip_keep_two_steps_on_two_frames(pld_ir):
-    """The read took the first step's operand before the second moved it, and the build keeps that."""
+    """The first waits for what is before it, and the second comes at its own moment: the read finds the frames that the film has, and has nothing wait."""
     from palladion_materializer.blobstore.local import BlobStore
 
     s = P.Scene(fps=10)
@@ -149,7 +170,7 @@ def test_words_that_slip_keep_two_steps_on_two_frames(pld_ir):
     s.play(voice, P.Sequential(P.Wait(.5), a.animate(run_time=0).move_to(b).at(word)),
            b.animate(run_time=0).shift(P.UP).at(word + .2))
     got = a.get_center()
-    np.testing.assert_allclose(got, (1, 0, 0), atol=1e-9)
+    np.testing.assert_allclose(got, (1, 1, 0), atol=1e-9)
     s.wait(.1)
     with pytest.warns(UserWarning, match="one"):
         ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
@@ -172,14 +193,23 @@ def test_a_step_that_a_cue_leaves_no_frame_turns_in_place(pld_ir):
 
 
 @pytest.mark.parametrize("more", [False, True])
-def test_a_group_edited_where_its_member_is_replaced_is_not_known(more):
+def test_a_group_edited_as_its_member_is_replaced_moves_what_came(more, pld_ir):
     s = P.Scene(fps=10)
-    a, b, new = P.Dot(), P.Dot(P.RIGHT), P.Square().shift(P.UP)
+    a, b, new = P.Dot(key="a"), P.Dot(P.RIGHT, key="b"), P.Square(key="new").shift(P.UP)
     group = P.VGroup(a, b)
     s.add(group)
     paint = [group.animate(run_time=.4).set_fill(P.RED)] if more else []
     s.play(group.animate(run_time=.2).move_to(P.DOWN), P.ReplacementTransform(a, new, run_time=0), *paint)
-    assert "which of the two shapes" in _refused(b.get_center)
+    _reads_what_is_drawn(s, pld_ir, a, b=b, new=new)
+
+
+def _reads_what_is_drawn(s, pld_ir, a, **its):
+    got = {k: h.get_center() for k, h in its.items()}
+    np.testing.assert_array_equal(a.get_center(), got["new"])
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for k, center in got.items():
+        np.testing.assert_allclose(_middle(ev, k), center, atol=1e-7, err_msg=k)
 
 
 def test_steps_of_a_succession_on_one_frame_do_not_lose_a_live_move():
@@ -193,14 +223,14 @@ def test_steps_of_a_succession_on_one_frame_do_not_lose_a_live_move():
 
 
 @pytest.mark.parametrize("more", [False, True])
-def test_a_group_read_where_its_member_is_replaced_is_not_known(more):
+def test_a_group_read_as_its_member_is_replaced_is_read_with_what_came(more, pld_ir):
     s = P.Scene(fps=10)
-    a, b, new = P.Dot(), P.Dot(P.RIGHT), P.Square().shift(P.UP)
+    a, b, new = P.Dot(key="a"), P.Dot(P.RIGHT, key="b"), P.Square(key="new").shift(P.UP)
     group = P.VGroup(a, b)
     s.add(group)
     swap = P.ReplacementTransform(a, new, run_time=0)
     s.play(P.Sequential(swap, a.animate(run_time=0).shift(P.UP)) if more else swap, b.animate.move_to(group))
-    assert "which of the two shapes" in _refused(b.get_center)
+    _reads_what_is_drawn(s, pld_ir, a, b=b, new=new)
 
 
 @pytest.mark.parametrize("held", ["the group", "a sibling", "a sibling in a sequence", "a step"])

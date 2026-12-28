@@ -1,0 +1,47 @@
+"""What a film has in numbers, in a few that hold on every machine: the last digit of a sine is another on another processor, so a digest of them all is, too."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from typing import Iterable, Iterator
+
+import numpy as np
+
+#: How near to what they were such sums are, on any machine.
+NEAR = 2e-5
+
+
+def sums(numbers: Iterable) -> tuple[int, tuple[float, ...]]:
+    """How many numbers there are, and six sums of them all, in each of which every number is added or taken away as a coin falls: one that is
+    another by .001 moves each sum by as much, and two hardly undo each other in all six."""
+    all_of = [np.asarray(v, float).ravel() for v in numbers]
+    v = np.nan_to_num(np.concatenate([np.empty(0), *all_of]), nan=2.0, posinf=3.0, neginf=-3.0)
+    coins = np.random.RandomState(0)  # whose numbers stay the same from one numpy to the next
+    return len(v), tuple(round(float(np.sum(np.where(coins.randint(0, 2, len(v)), v, -v))), 6) for _ in range(6))
+
+
+def evaluated(wire: bytes, pld_ir: str, tmp) -> Iterator[float]:
+    """All numbers of what the engine evaluates at every frame. What it names by a digest of its bytes has none, nor has a property that is as
+    where nobody says it: so one that the engine learns to know later changes no film that doesn't use it."""
+    (tmp / "w.wire").write_bytes(wire)
+    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
+    run("build", str(tmp / "w.wire"), "-o", str(tmp / "w.pldn"))
+    unset = {p["name"]: [float(v) for v in p["unset"]] for p in map(json.loads, run("properties").splitlines())}
+    todo = [json.loads(line)["nodes"] for line in run("evaluate", str(tmp / "w.pldn")).splitlines()][::-1]
+    while todo:
+        it = todo.pop()
+        if isinstance(it, dict):
+            todo += [v for k, v in reversed(it.items()) if k not in ("kind", "resource", "verbs") and not (k in unset and _read(v) == unset[k])]
+        elif isinstance(it, list):
+            todo += reversed(it)
+        else:
+            yield _number(it)
+
+
+def _number(v) -> float:
+    return float.fromhex(v) if isinstance(v, str) else float(v)
+
+
+def _read(v) -> list | None:
+    return [_number(x) for x in v] if isinstance(v, list) and not any(isinstance(x, (list, dict)) for x in v) else None

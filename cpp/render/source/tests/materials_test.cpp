@@ -15,10 +15,13 @@
 
 #include "block_build.h"
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/shader_says.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/scene/frame_program.h"
 #include "drawn_frames.h"
 #include "scene_build.h"
+#include "shader_stage.h"
 #include "table_build.h"
 
 namespace palladion::render::source::test {
@@ -87,6 +90,23 @@ struct Told : ISurfaceMaterial {
         good = good && leans(at, n, float2(dot(up, at.ownX), dot(up, at.ownY)));
         good = good && n.spread >= 0.0 && at.uneven(200.0, 0.001, 3).spread > at.uneven(200.0, 0.0005, 3).spread;
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
+    }
+};
+// Bright wherever something of a point is wrong that holds from wherever it is seen: with all the light it is asked about from other things too.
+struct Anywhere : ISurfaceMaterial {
+    typealias Params = Told.Params;
+    static const uint reads = kReadsUv;
+    static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
+    static Material eval(Params p, MaterialPoint at) {
+        bool good = near(at.position, Told::placed(p, at.own) + p.at, 1e-3) && at.steps == 1024.0;
+        // Written in halves of the longest: and where a plane is seen from its edge that is many metres.
+        good = good && near(at.positionX * at.steps, Told::placed(p, at.ownX) * at.steps, 2e-3 * (1.0 + at.pixel) + 1e-3 * length(at.positionX) * at.steps);
+        good = good && near(at.positionY * at.steps, Told::placed(p, at.ownY) * at.steps, 2e-3 * (1.0 + at.pixel) + 1e-3 * length(at.positionY) * at.steps);
+        good = good && dot(at.flatNormal, at.toEye) >= -1e-3 && abs(length(at.toEye) - 1.0) < 1e-3 && dot(at.normal, at.flatNormal) > 0.8;
+        good = good && abs(dot(at.positionX, at.flatNormal)) <= 1e-3 * length(at.positionX) + 1e-7 && at.pixel > 0.0 && at.frame > 0.0;
+        good = good && near(float3(at.uv * 4.0 - 2.0, 0.0), float3(at.own.xy, 0.0), 2e-3);
+        good = good && near(float3(at.uvX * 4.0, 0.0) * at.steps, float3(at.ownX.xy, 0.0) * at.steps, 4e-3 + 0.01 * length(at.ownX) * at.steps);
+        return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(2000.0);
     }
 };
 // The skin of a block has one colour and where it is cut open another, `flesh` or the colour that the block's inside was given,
@@ -388,7 +408,7 @@ struct MatterTold : IMatter {
         good = good && all(at.place >= p.low - at.width) && all(at.place <= p.high + at.width) && at.width > 0.3 * p.wide && at.width < 3.0 * p.wide;
         Matter m;
         if (good) m.color = p.base;
-        else m.light = 20.0;
+        else m.color = float3(0.0, 1.0, 0.0);  // no light: the build asks too, by cells of the body, and finds what glows
         return m;
     }
 };
@@ -396,7 +416,8 @@ struct MatterTold : IMatter {
 struct MatterInside : IMatter {
     struct Params { float3 base, low, high, on, out; float wide; };
     static Matter at(Params p, InsidePoint at, uint seed) {
-        const bool good = all(at.place >= p.low - p.wide) && all(at.place <= p.high + p.wide) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
+        bool good = all(at.place >= p.low - p.wide) && all(at.place <= p.high + p.wide) && abs(dot(at.place - p.on, p.out)) < 1e-3;
+        good = good && (p.wide == 0.0 || (at.width > 0.2 * p.wide && at.width < 5.0 * p.wide));
         return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
@@ -445,7 +466,7 @@ struct Look {
 };
 const Look kClay{{root10(800), root10(500), root10(300)}, 0, 153. / 255}, kBrass{{root10(900), root10(760), root10(420)}, 1, 51. / 255};
 
-enum class By { Own, Same, Told, Matter, MatterTold, MatterLeft };
+enum class By { Own, Same, Told, Anywhere, Matter, MatterTold, MatterLeft };
 struct Ask {
   By by = By::Own;
   bool moves = false;
@@ -458,6 +479,7 @@ struct Ask {
   bool rays = true;        // where the device has them
   std::shared_ptr<const shapes::testing::Blobs> blobs = nullptr;  // of the points that are data over time
   materials::Often often = materials::Often::Every;
+  U sums = 0;  // not 0: with all the light (Drawing)
 };
 
 /// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
@@ -524,7 +546,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
       }
       return;
     }
-    const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : "Told", kLook);
+    const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : ask.by == By::Told ? "Told" : "Anywhere", kLook);
     of.shader = shader;
     if (ask.by == By::Told) of.lights_others = 0;
     s.shader_value(shader, "base", look.base);
@@ -576,7 +598,7 @@ class Materials : public ::testing::Test {
   static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
     draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = ask.steps, .frames = ask.frames, .dispatch_ns = ask.dispatch_ns,
-                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs, .often = ask.often}, out, refused);
+                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs, .often = ask.often, .sums = ask.sums}, out, refused);
   }
 
   static inline gpu::Device* device = nullptr;
@@ -598,6 +620,59 @@ TEST_F(Materials, APointHoldsWhatTheInterfaceSays) {
   expect_alike(own, told);
 }
 
+using Values = std::vector<std::pair<std::string, std::vector<double>>>;
+// How far a picture's codes are from another's in the mean, and the root of the mean square.
+std::pair<double, double> off(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+  double sum = 0, squares = 0;
+  for (std::size_t k = 0; k < std::min(a.size(), b.size()); ++k) sum += a[k] - b[k], squares += (a[k] - b[k]) * (a[k] - b[k]);
+  return {sum / double(a.size()), std::sqrt(squares / double(a.size()))};
+}
+// With all the light a shader is asked where paths meet its surface too, and what it says there goes on as an engine's own surface does. The two pictures
+// are made of the same samples: they differ by a record's rounding, which now and then ends another path.
+TEST_F(Materials, AllTheLightAsksWhereARayLands) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  constexpr U kSums = 7;  // 512 samples a pixel
+  const auto plain = [](const char* type, Values values, std::function<void(eval::test::Package&, U)> own, bool shadows = true) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* light = n->kind.AsLight()) light->casts_shadows = shadows;
+      for (const U n : {hills, card}) {
+        if (own) own(s, n);
+        if (!type) continue;
+        const U shader = s.shader(At::SurfaceMaterial, type, kLook);
+        for (const auto& [name, value] : values) s.shader_value(shader, name, value);
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+      }
+    };
+  };
+  const auto set = [](eval::test::Package& s, U n, std::vector<std::pair<P, std::vector<double>>> of) {  // in place of what `built` gave them
+    auto& all = s.pkg->composition->nodes[n]->properties;
+    for (auto& [id, value] : of) std::erase_if(all, [&](const auto& p) { return p->id == id; }), s.base(n, id, constant(value));
+  };
+  const auto thin = [&](eval::test::Package& s, U n) { set(s, n, {{P::Opacity, {.5}}, {P::BaseColor, kClay.base}, {P::Metalness, {0}}, {P::Roughness, {kClay.rough}}}); };
+  const auto lamp = [&](eval::test::Package& s, U n) { set(s, n, {{P::BaseColor, {0, 0, 0}}, {P::Specular, {0}}, {P::Emission, {2, 1, .5}}}); };
+  const std::vector<std::tuple<const char*, Ask, Ask>> pairs{
+      {"constants", {.sums = kSums}, {.by = By::Same, .sums = kSums}},
+      {"the point", {.sums = kSums}, {.by = By::Anywhere, .sums = kSums}},
+      {"in motion", {.moves = true, .steps = 4, .sums = kSums}, {.by = By::Same, .moves = true, .steps = 4, .sums = kSums}},
+      {"a matter", {.sums = kSums}, {.by = By::Matter, .sums = kSums}},
+      // What a shader lets light through throws no lamp's shadow (NodePrep::lets_through), and one with an opacity of its own throws that share.
+      {"half there", {.more = plain(nullptr, {}, thin, false), .sums = kSums}, {.more = plain("Veil", {{"base", kClay.base}, {"metal", {0}}, {"rough", {kClay.rough}}, {"share", {.5}}}, {}, false), .sums = kSums}},
+      {"light alone", {.more = plain(nullptr, {}, lamp), .sums = kSums}, {.more = plain("Shines", {{"light", {2, 1, .5}}}, {}), .sums = kSums}},
+  };
+  for (const auto& [name, own, by] : pairs) {
+    Pictures a, b;
+    ASSERT_NO_FATAL_FAILURE(draw(own, a)) << name;
+    ASSERT_NO_FATAL_FAILURE(draw(by, b)) << name;
+    ASSERT_EQ(a.size(), b.size());
+    const auto [mean, root] = off(a.at(0), b.at(0));
+    std::printf("[asked] %s: %.3f codes in the mean, %.3f rms\n", name, mean, root);
+    EXPECT_LT(std::abs(mean), .1) << name;
+    EXPECT_LT(root, 1.5) << name;
+    EXPECT_GT(*std::ranges::max_element(a.at(0)) - *std::ranges::min_element(a.at(0)), 60) << name;
+  }
+}
+
 TEST_F(Materials, WhatIsCarvedOutOfAMatterIsLitAsASurfaceOfItsColour) {
   Pictures own, same;
   ASSERT_NO_FATAL_FAILURE(draw({}, own));
@@ -606,6 +681,92 @@ TEST_F(Materials, WhatIsCarvedOutOfAMatterIsLitAsASurfaceOfItsColour) {
   ASSERT_NO_FATAL_FAILURE(draw({.moves = true, .steps = 4, .frames = 2}, own));
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Matter, .moves = true, .steps = 4, .frames = 2}, same));
   expect_alike(own, same);
+}
+
+// What the build asks a Matter on this processor (eval/shader_says.h) is what a frame draws of it there: a sheet carved out of one, and
+// the same sheet in the colours that were asked, one for each pixel.
+TEST_F(Materials, AMatterSaysToTheBuildWhatItIsDrawnAs) {
+  const std::string marble = R"(import palladion.shader;
+struct Marble : IMatter {
+    struct Params { [Color] float3 light, vein; float each; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float n = noise(seed, at.place * p.each, at.width * p.each, 5);
+        return Matter(lerp(p.light, p.vein, saturate(0.5 + 1.6 * (n - 0.5) + 0.2 * sin(3.0 * at.place.x))));
+    }
+};
+)";
+  constexpr double kHeight = 5, kSide = 2 * std::numbers::sqrt2 - 2;  // half of what a metre before the eye covers of the picture's height
+  constexpr double kPixel = 2 * kSide / 2 * (kCamera - kHeight) / kHigh;
+  U shader = 0;
+  std::vector<std::uint8_t> wire;
+  const auto place = [](U x, U y) { return std::array{float((x + .5 - kWide / 2.) * kPixel), float((kHigh / 2. - y - .5) * kPixel), 0.f}; };
+  // A corner at the middle of each pixel, over all else.
+  const auto sheet = [&](std::vector<float> colors) {
+    return [&, colors = std::move(colors)](eval::test::Package& s, U, U) {
+      schema::MeshDataT m;
+      for (U y = 0; y < kHigh; ++y)
+        for (U x = 0; x < kWide; ++x) {
+          for (const float v : place(x, y)) m.positions.push_back(v);
+          if (const U k = y * kWide + x; x + 1 < kWide && y + 1 < kHigh) m.indices.insert(m.indices.end(), {k, k + kWide, k + kWide + 1, k, k + kWide + 1, k + 1});
+        }
+      m.colors = colors;
+      const U on = s.mesh(0);
+      flatbuffers::FlatBufferBuilder b;
+      b.ForceDefaults(true);
+      s.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+      s.base(on, P::Translation, constant({0, 0, kHeight})), s.base(on, P::BaseColor, constant({1, 1, 1})), s.base(on, P::Roughness, constant({1})), s.base(on, P::Metalness, constant({0}));
+      if (!colors.empty()) return;
+      shader = s.shader(At::Matter, "Marble", marble);
+      s.shader_value(shader, "light", {0.9, 0.85, 0.7});
+      s.shader_value(shader, "vein", {0.1, 0.25, 0.5});
+      s.shader_value(shader, "each", {2.5});
+      s.pkg->composition->nodes[on]->kind.AsSurface()->shader = shader;
+      wire = s.wire();
+    };
+  };
+  Pictures drawn, asked;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = sheet({})}, drawn));
+  ir::Diagnostics d;
+  auto build = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(build && ir::validate_stage(*build, d)) << eval::test::messages(d);
+  daemon::jobs::detail::ShaderStage stage(*build);
+  ASSERT_TRUE(ir::solve_stage(*build, d) && ir::resolve_stage(*build, d) && ir::moving_stage(*build, d) && stage.write(*build, d) && ir::entity_stage(*build, d)) << eval::test::messages(d);
+  const auto closed = build->finish(d);
+  ASSERT_TRUE(closed) << eval::test::messages(d);
+  const auto package = ir::parse_container(closed->file, ir::Verify::Full, d);
+  const auto evaluator = package ? eval::SceneEvaluator::create(*package, d) : std::nullopt;
+  ASSERT_TRUE(evaluator) << eval::test::messages(d);
+  const auto now = evaluator->evaluate(0);
+  const auto opens = stage.says();
+  const auto all = opens->of(*evaluator);
+  ASSERT_TRUE(all);
+  const auto says = all->says(shader, [&](U v, U k) { return now.nodes[v][P::ShaderElement][k]; });
+  ASSERT_TRUE(says && says->opens());
+  std::vector<float> colors;
+  for (U y = 0; y < kHigh; ++y)
+    for (U x = 0; x < kWide; ++x) {
+      const auto told = says->inside(place(x, y), float(kPixel), 0);
+      ASSERT_TRUE(told.color);
+      for (const auto c : ir::from_light(*told.color)) colors.push_back(float(c));
+    }
+  ASSERT_NO_FATAL_FAILURE(draw({.more = sheet(std::move(colors))}, asked));
+  std::array<std::size_t, 4> off{};  // how many parts are apart by 0, 1, 2 and more steps of 255
+  int most = 0;
+  std::array<int, 2> range{255, 0};
+  const std::size_t each = drawn.at(0).size() / (kWide * kHigh);
+  for (U y = 1; y + 1 < kHigh; ++y)  // the sheet ends in the middle of the outermost pixels
+    for (U x = 1; x + 1 < kWide; ++x)
+      for (std::size_t k = 0; k < 3; ++k) {
+        const std::size_t at = (y * kWide + x) * each + k;
+        const int a = drawn[0][at], b = asked.at(0)[at], apart = std::abs(a - b);
+        ++off[std::size_t(std::min(apart, 3))], most = std::max(most, apart), range = {std::min(range[0], a), std::max(range[1], a)};
+      }
+  const std::size_t parts = off[0] + off[1] + off[2] + off[3];
+  std::printf("a Matter drawn and asked: of %zu parts, from %d to %d, %zu alike, %zu one step of 255 apart, %zu two, %zu more; the most %d\n", parts, range[0], range[1], off[0], off[1], off[2], off[3], most);
+  EXPECT_GT(range[1] - range[0], 60);
+  // Where a vein ends within a pixel the frame asks at more places of it and shows their mean; it was asked for the middle alone.
+  EXPECT_LE(most, 16);
+  EXPECT_LT(off[3], parts / 100);
 }
 
 TEST_F(Materials, AMatterIsToldItsPlaceItsWidthAndTheTime) {
@@ -740,6 +901,37 @@ struct Glass : IPaintedSurface {
         EXPECT_NEAR(clear[2], 0, 2);
       }
     }
+  }
+}
+
+TEST_F(Materials, EachStepOfAShutterHasItsShareOfChangingPaint) {
+  // Nine columns on a plate that stands still: each of the first eight is white at one step alone, the ninth always.
+  const auto scene = built({.more = [](eval::test::Package& s, U, U) {
+    const U n = s.mesh(0);
+    s.resources.back() = eval::test::mesh_data({-9, -6, 2, 9, -6, 2, 0, 12, 2}, {0, 1, 2});
+    const U shader = s.shader(At::PaintedSurface, "Steps", R"(import palladion.shader;
+struct Steps : IPaintedSurface {
+    struct Params { float now; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const int column = clamp(int(floor(at.position.x / 0.8 + 4.5)), 0, 8), step = int(floor(p.now + 0.01));
+        return shown(float3(column == 8 || column == step ? 1.0 : 0.0));
+    }
+};)");
+    s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    const U now = s.shader_value(shader, "now", {0});
+    s.pkg->composition->nodes[now]->properties.clear();
+    const auto zero = s.b.constant(0.);
+    s.base(now, P::ShaderElement, eval::test::expr({(s.b.time() * 480.).id, zero.id, zero.id, zero.id}));
+  }});
+  Pictures out;
+  ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8}, out));
+  ASSERT_EQ(out.size(), 1u);
+  const auto each = out[0].size() / (kWide * kHigh);
+  for (int k = 0; k < 9; ++k) {
+    const int x = int(kWide) / 2 + int(std::lround((k - 4) * 0.8 * 19.4));
+    EXPECT_NEAR(out[0][std::size_t(int(kHigh) / 2 * int(kWide) + x) * each], k == 8 ? 255 : 99, 2) << "step " << k;
   }
 }
 
@@ -882,7 +1074,6 @@ const auto kPaint = [](const std::string& type, const auto& values, std::vector<
     }
   };
 };
-using Values = std::vector<std::pair<std::string, std::vector<double>>>;
 
 TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
   // A sun turned by 0.5 about x and one by 0.7 about y; both shine along their own -z.
@@ -1078,10 +1269,11 @@ struct Block {
   bool hollow = false, glows = false;
   bool missed = false;  // the plane passes above it
   bool tinted = false;  // by its corners, and nothing says what colour it has inside
+  bool carried = false;  // it moves, and what cuts it moves along
   double rim = -1;  // of one that is told its depth: how deep another colour goes, with a hard edge
 };
 std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const Block& ask = {}) {
-  const auto [hollow, glows, missed, tinted, rim] = ask;
+  const auto [hollow, glows, missed, tinted, carried, rim] = ask;
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, missed ? 9 : 1.25};
@@ -1105,12 +1297,18 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
     s.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
     s.base(n, P::Rotation, constant({0, 0, std::sin(kAngle / 2), std::cos(kAngle / 2)}));
     s.base(n, P::Scale, constant({kSize, kSize, kSize}));
-    s.base(n, P::Translation, constant(at));
+    const auto stand = [&](U node, const std::vector<double>& p, std::vector<double> by) {
+      for (std::size_t c = 0; c < 3; ++c) by[c] += p[c];
+      s.tween(node, P::Translation, s.t().root, constant(p), constant(by));
+    };
+    if (carried) stand(n, at, {0.8, 0, 0.3});
+    else s.base(n, P::Translation, constant(at));
     schema::NodeKindUnion k;
     k.Set(schema::CutterT{});
     const U cutter = s.add(std::move(k), 0, "HalfSpace");
     s.base(cutter, P::Rotation, constant({std::sin(kLean / 2), 0, 0, std::cos(kLean / 2)}));
-    if (moves) s.tween(cutter, P::Translation, s.t().root, constant(on), constant({on[0], on[1], on[2] - 0.5}));
+    if (carried) stand(cutter, on, {0.8, 0, 0.3});
+    else if (moves) stand(cutter, on, {0, 0, -0.5});
     else s.base(cutter, P::Translation, constant(on));
     s.pkg->composition->nodes[n]->cut_by = {cutter};
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
@@ -1147,7 +1345,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
           }
           const double across = std::sin(kLean), up = std::cos(kLean);
           s.shader_value(shader, "base", flesh), s.shader_value(shader, "low", {-1.01, -2.11, -.251}), s.shader_value(shader, "high", {3.01, 2.11, .251});
-          s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {2 * 6.5 / kHigh / kSize});
+          s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {carried ? 0 : 2 * 6.5 / kHigh / kSize});  // paths ask by other widths than a view's
           s.shader_value(shader, "out", moves ? std::vector<double>{0, 0, 0} : std::vector<double>{-std::sin(kAngle) * across / 2, -std::cos(kAngle) * across / 3, up * 2});
         }
       }
@@ -1193,7 +1391,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, {.hollow = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, {.hollow = true}));
     {
-      SCOPED_TRACE("hollow");
+      SCOPED_TRACE(testing::Message() << "hollow" << (moves ? ", moving" : ""));
       expect_alike(plain, deep);
     }
     // An edge by the depth has no steps: a pixel on it is asked at places of its own, each as deep as it lies.
@@ -1238,6 +1436,20 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     SCOPED_TRACE("missed");
     expect_alike(whole, missed);
   }
+}
+
+// With all the light each ray knows the block where its own moment has it, and a place in the cut is told as one of the body whichever that is.
+TEST_F(Materials, AllTheLightAsksInTheCutOfWhatMoves) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  Pictures still, own, told;
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Inside, false), .sums = 7}, still));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Inside, false, {.carried = true}), .sums = 7}, own));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Matter, false, {.carried = true}), .sums = 7}, told));
+  EXPECT_GT(apart(still.at(0), own.at(0)).second, 1000u);
+  const auto [mean, root] = off(own.at(0), told.at(0));
+  std::printf("[asked] the cut of what moves: %.3f codes in the mean, %.3f rms\n", mean, root);
+  EXPECT_LT(std::abs(mean), .1);
+  EXPECT_LT(root, 1.5);
 }
 
 // A wide panel in the place of the sun, and before it a card that throws a soft shadow on what lies under it.
@@ -2156,6 +2368,24 @@ struct Line : IAlongRay {
         return ray.empty ? Along() : Along(good ? p.ink : float3(1.0, 0.0, 1.0), 0.0);
     }
 };
+struct Lines {  // thin and bright, on the plane z = 0
+    static Along at(float3 ink, float every, Ray ray, float s) {
+        const float x = ray.at(s).x / every, off = abs(x - round(x)) * every / max(ray.pixel(s), 0.01 * every);
+        return Along(ink * exp(-off * off), 1.0);
+    }
+    static float far(Ray ray) { return -ray.from.z / min(ray.towards.z, -1e-6); }
+};
+struct Curtains : IAlongRay {
+    struct Params { float3 ink; float every, tick; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        const float s = Lines::far(ray);
+        return s >= ray.near && s < ray.far ? Lines::at(p.ink, p.every, ray, s) : Along();
+    }
+};
+struct CurtainsAnywhere : IAlongRay {  // which don't say how far away they are
+    struct Params { float3 ink; float every, tick; };
+    static Along eval(Params p, Ray ray, uint seed) { return Lines::at(p.ink, p.every, ray, Lines::far(ray)); }
+};
 )";
 /// A gas of that type in the box -1 to 1, scaled and turned, beside what stands there.
 struct Gas {
@@ -2309,6 +2539,40 @@ TEST_F(Materials, ALineInWhatAShaderDrawsIsSeenThroughWhatIsBeforeIt) {
       EXPECT_LE(most, 2) << what;
       EXPECT_GT(dimmed, 20) << what;
     }
+}
+
+TEST_F(Materials, WhatSaysNothingOfWhereItLiesIsBlurredAsItGoes) {
+  // Its light is told alike for every part of the ray. The eye is in the box, which passes by sideways, or at rest.
+  const auto scene = [](double size, bool goes, bool apart) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      Gas g{.type = "CurtainsAnywhere", .values = {{"ink", {0.1, 0.6, 0.2}}, {"every", {0.6 / size}}}, .size = size};
+      g.more = [&](eval::test::Package& s, U shader) {
+        const U v = s.shader_value(shader, "tick", {0});
+        if (!apart) return;
+        const auto zero = s.b.constant(0);  // a number that changes: then each step is asked for itself
+        s.pkg->composition->nodes[v]->properties.clear();
+        s.base(v, P::ShaderElement, eval::test::expr({s.b.time().id, zero.id, zero.id, zero.id}));
+      };
+      with(g)(s, hills, card);
+      if (!goes) return;
+      const U n = U(s.pkg->composition->nodes.size()) - 1;
+      for (U k = n; k > 0; --k)
+        if (s.pkg->composition->nodes[k]->kind.AsDensity()) {
+          std::erase_if(s.pkg->composition->nodes[k]->properties, [](const auto& p) { return p->id == P::Translation; });
+          s.tween(k, P::Translation, s.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+          break;
+        }
+    };
+  };
+  for (const double size : {kCamera + .6, 4. * kCamera}) {
+    SCOPED_TRACE(size);
+    Pictures still, one, each;
+    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = scene(size, false, false)}, still));
+    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = scene(size, true, false)}, one));
+    ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = scene(size, true, true)}, each));
+    EXPECT_LE(apart(one.at(0), each.at(0)).first, 2);  // the lamps' grain is another in another scene
+    EXPECT_GT(apart(still.at(0), one.at(0)).second, 1000u);
+  }
 }
 
 TEST_F(Materials, AThingInSpaceIsTheSameDrawnInPartsAndNearlySoAtHalfTheSize) {
