@@ -4,6 +4,7 @@
 
 #include "corpus.h"
 #include "palladion/scene/moments.h"
+#include "rig_build.h"
 #include "shape_build.h"
 
 namespace palladion::scene::test {
@@ -13,7 +14,7 @@ using eval::test::Sheet;
 
 struct Film {
   std::shared_ptr<const OpenedScene> scene;
-  explicit Film(Sheet& s) {
+  explicit Film(eval::test::Package& s) {
     const auto b = eval::test::build(s);
     ir::Diagnostics d;
     if (b) scene = OpenedScene::open(b->file, d, {});
@@ -49,7 +50,6 @@ TEST(SceneShapes, AFrameNamesTheSamplesRoundItsMoments) {
   ASSERT_EQ(draw.kind, Draw3::Kind::Shape);
   EXPECT_EQ(shape(*d).samples, (std::vector<Hash>{blob(1), blob(2)}));
   EXPECT_EQ(shape(*d).at, (std::vector<At>{{0, 1, .5f}}));
-  EXPECT_EQ(shape(*d).rest, blob(0));
   EXPECT_EQ(shape(*d).step, 1);
   EXPECT_TRUE(shape(*d).carried);
   EXPECT_EQ(shape(*d).points, 4u);
@@ -61,6 +61,27 @@ TEST(SceneShapes, AFrameNamesTheSamplesRoundItsMoments) {
   EXPECT_EQ(shape(*on).samples, std::vector<Hash>{blob(2)}) << "at a sample it needs no other";
   EXPECT_EQ(shape(*on).at, (std::vector<At>{{0, 0, 0}}));
   EXPECT_NE(on->digest, d->digest);
+}
+
+// What a structure is refitted from goes on once a second, by where the shape is along its samples, whatever was drawn before.
+TEST(SceneShapes, RestsAtTheSampleNearestToItsSecond) {
+  Sheet s;
+  s.along(expr({s.b.time().id}));
+  const Film f(s);
+  ASSERT_TRUE(f.scene);
+  for (const auto& [frame, sample] : {std::pair{100, 2u}, {0, 0u}, {29, 0u}, {30, 1u}, {89, 1u}, {90, 2u}, {239, 3u}, {29, 0u}}) EXPECT_EQ(shape(*f.at(frame)).rest, blob(sample)) << frame;
+  EXPECT_EQ(shape(*f.at(89, 4)).rest, blob(1)) << "of all steps of a frame one";
+}
+
+TEST(SceneShapes, AMeshThatARigBendsRestsAsItIsNearby) {
+  eval::test::BentSheet s;  // a bone turns by .5 a second
+  const Film f(s);
+  ASSERT_TRUE(f.scene);
+  for (const auto& [frame, second] : {std::pair{0, 0}, {29, 0}, {30, 1}, {100, 2}, {60, 1}}) {
+    const auto d = f.at(frame, 2);
+    ASSERT_TRUE(shape(*d).bent_rest);
+    EXPECT_EQ(*shape(*d).bent_rest, *shape(*f.at(60 * second)).bent[0]) << frame;
+  }
 }
 
 TEST(SceneShapes, AShutterAcrossASampleReadsThree) {

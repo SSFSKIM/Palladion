@@ -690,11 +690,18 @@ class Writer {
   };
   std::vector<Kernel3> kernels3_;
   std::vector<Shading> shading3_;
+  /// What rays' structure of one is refitted from (Shape::rest, bent_rest): a sample, or what its rig gives.
+  struct Nearby {
+    std::size_t sample = 0;
+    std::shared_ptr<const std::vector<float>> bent;
+  };
+  Nearby nearby(const Scene& sc, std::uint32_t i) const;
   struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<double> along;
     std::vector<float> bend;  // and what its bend's leaves are
     std::vector<std::shared_ptr<const std::vector<float>>> bent;  // or, of one that a rig bends, by what
+    Nearby rest;
     std::optional<eval::RowWorking> told;  // what its bend reads of its copies' rows
   };
   std::vector<Shape3> shapes3_;
