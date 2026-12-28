@@ -2064,12 +2064,16 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     countDriver(DriverOp::Made, DriverClass::Texture);
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
-        vkBindImageMemory(dev, t.image, mem, offset);
         t.bound = mem;
     } else {
-        VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(dev, t.image, &req);
-        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        VkMemoryDedicatedRequirements alone{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+        VkMemoryRequirements2 req2{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &alone};
+        const VkImageMemoryRequirementsInfo2 which{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, t.image};
+        vkGetImageMemoryRequirements2(dev, &which, &req2);
+        const VkMemoryRequirements& req = req2.memoryRequirements;
+        const bool wantsOwn = alone.requiresDedicatedAllocation || alone.prefersDedicatedAllocation;
+        const VkMemoryDedicatedAllocateInfo forIt{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, t.image, VK_NULL_HANDLE};
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, wantsOwn ? &forIt : nullptr};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
         countDriver(DriverOp::Made, DriverClass::Memory);
@@ -2078,8 +2082,13 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
             t.image = VK_NULL_HANDLE;
             return false;
         }
-        vkBindImageMemory(dev, t.image, t.own, 0);
         t.bound = t.own;
+    }
+    if (const VkResult br = vkBindImageMemory(dev, t.image, t.bound, mem ? offset : 0); br != VK_SUCCESS) {
+        if (br == VK_ERROR_DEVICE_LOST) lostOnError(br, 0, "binding a texture's memory failed");
+        noteRefusal(std::string("its memory (vkBindImageMemory returned ") + vkResultName(br) + ")", outOfMemory(br));
+        undoMade(t);
+        return false;
     }
     // The whole-image view the descriptors name, made only for a usage that has one: a view of an image whose usage
     // allows none (a copy-only texture) is invalid (VUID-VkImageViewCreateInfo-image-04441). Attachments have their
