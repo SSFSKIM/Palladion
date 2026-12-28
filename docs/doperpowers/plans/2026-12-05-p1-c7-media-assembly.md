@@ -204,3 +204,15 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
   | 3840x2160 | 1,032 MB | 603 MB | 239 MB | 1,014 MB | 36 MB | 15.6 s |
 
   The client's is the mix, held whole: 8.91 minutes of stems, the track and its measures.
+- [ ] (2026-12-28) For the 55th, as one head `c7/for-55`: a sound as a stretch of the timeline (#1162), music under speech (#1174), sounds and music from words (`D23`, #1183), one structure for rays of a scene and its views (#1171), a video's pictures several times as fast (#1189), and a video's own sound as speech or under it (#1187).
+
+## Backlog
+
+What comes next, with what it is expected to give; nothing of it is begun (the owner's pause, 2026-12-28).
+
+1. *Hearing and seeing a film as a step of its making:* the first cut of `C10`'s opening with made sounds had, by ear, a fire bed cut off at a scene's end, a snap without a cause, a rub that nobody heard and an ending cut short; no measurement had said so. `C10`'s `M2b` is judged that way too.
+2. *Footage on the GPU:* conversion and smaller copies as one compute pass from the decoder's planes, about 1 ms a 4K picture in place of about 20 on a core, once a film is seen to wait for it.
+3. *Views:* fewer passes a view; nothing drawn of a scene that an opaque view covers whole; no solve for live views in `timeline/footage.py`; ids of entities in frames that show views; pictures and gradients on planes that lean; an inset with all the light judged by eye; a flat view paint with spread "pad" whose own area lies off the screen; `sent_light` takes a cut-out card for a whole one.
+4. *Sounds:* made to a picture or to a beat (`conditioning`); a paid sound found again by its request's hash in another scene; a bed that goes on across a cut; an overlap longer than half the file is refused only when the video is made.
+5. *A damaged video:* a frame that its decoder leaves out moves those after it up by one, as long as they are read in order.
+6. *Interpolation (RIFE)* as a clip's option; *`closure export`*.
