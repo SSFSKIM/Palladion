@@ -498,15 +498,28 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
       for (std::uint32_t d : own[node])
         if (e_.order[d].kind == kind) to.push_back(d);
     };
+    const auto order_of = [&](std::uint32_t node) {
+      for (const std::uint32_t d : own[node])
+        if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::Order) to.push_back(d);
+    };
     switch (step.kind) {
       case Kind::Property: break;
       case Kind::Transform:
         properties(kTransformProps);
+        properties(std::span<const P>({P::Choice}));  // where a glyph's chosen item is placed
         if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Transform);
         break;
       case Kind::Paint:
         properties(kPaintProps);
         if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Paint);
+        // Beside whom it stands, and whether that one shows, which its parent's paint step says (eval's place_follows).
+        if (p.ordered) {
+          order_of(step.node);
+          for (const std::uint32_t by : p.ordered->reach) {
+            order_of(by);
+            if (e_.nodes[by].parent >= 0) step_of(std::uint32_t(e_.nodes[by].parent), Kind::Paint);
+          }
+        }
         break;
       case Kind::Geometry:
         properties(kGeometryProps);
