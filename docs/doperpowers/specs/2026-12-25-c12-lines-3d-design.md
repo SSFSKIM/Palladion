@@ -152,7 +152,7 @@ Known there, each rare or a pixel wide:
 - `white=` lays a white line over the line, so one that is half transparent hides a little more with it than without (.66 for .5 at `white=.65`); 2D's doesn't.
 - Past strength 2 or so the glow at a line's ends is up to .15 off 2D's, and a short line that flips through no length at all up to .10 while it does.
 - Some pixels inside the rim of a round thing before a glow there may be a very faint edge.
-- Mist and shafts of light don't dim a glow in a moving frame drawn from two views, nor do they dim the lines there.
+- A frame that moves, with something in its air and a line that glows, is drawn at every step of its shutter, right and slow, and its author is told so (`ShutterRefuses::AirGlow`). From two views `engine.air.before` lays the air over the lines alone. For the glow it needs the picture's light times what the air leaves on the way to its lines, and so the lines' distance in both of the glow's pictures; and `linesLaid` has to know how much of it shown mist lets through.
 - Without a finish the picture's 8 bits show as steps in a faint wide glow; the finish dithers them.
 - A tube takes no glow and says so, by the two ways above; nor does a glow with `mix="linear"`.
 - Metal has the halo's kernels and no picture of them yet.
