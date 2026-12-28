@@ -45,7 +45,7 @@ HANGS = .30
 #: How much farther apart the feet of a figure stand that is seen from the side: nearer, and its two legs are one thick one.
 ASIDE = 1.8
 #: How far the body goes over the foot that carries it with a step to the side, in legs.
-ASIDE_SWAYS = .055
+ASIDE_SWAYS = .085
 #: How far a hip goes back as the shoulders are turned by a radian, in legs: the hips turn half as far, the other way.
 HIPS = HALF / 2
 

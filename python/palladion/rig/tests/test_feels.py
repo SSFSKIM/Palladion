@@ -68,6 +68,15 @@ def test_a_feeling_that_is_said_again_is_one_feeling():
     assert {c for c in both if c[0] == "feels"} == {("feels", ("it", "happy")), ("feels", ("hides",))}
 
 
+def test_what_it_feels_already_strikes_it_no_more():
+    """It lets show what it hid: no lids start open, and the mouth lets go sooner than for something new."""
+    ways = through(face(), {1.0: {"feels": "sad", "hides": .8}, 5.0: {"feels": "sad", "hides": 0}})
+    wide = lambda a, b: max(weights(ways, "left eye", t).get("wide", 0.0) for t in np.linspace(a, b, 60))  # noqa: E731
+    assert wide(1.0, 1.6) > .1 > .02 > wide(4.5, 8.0)
+    frown = lambda t: weights(ways, "mouth", t).get("frown", 0.0)  # noqa: E731
+    assert frown(6.3) > 2 * frown(4.9)
+
+
 def test_words_that_are_none():
     f = face()
     with pytest.raises(ValueError, match="hides"):
