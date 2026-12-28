@@ -169,7 +169,8 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 ///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added); where it isn't 1,
 ///   f32 specular (u8 domain has then 4 added), and f32 throws (8); of layers, the f32x8 of SurfaceLayers (16); of a sheet, f32 through,
 ///   f32x3 through_color, u8 through_own (128); of copies, their places' hash (eval RowWork), u32 child,
-///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; then zeros until the domain and
+///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; of a body that light wanders in, u8 1 and Wanders'
+///   f32x3 color, f32x3 way, f32 forward, f32x3 size, f64x12 place; then zeros until the domain and
 ///   all of this fill whole 64-byte blocks, which lets many be hashed
 ///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_hash(const Draw3& d, Bytes* preimage = nullptr);

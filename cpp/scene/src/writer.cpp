@@ -4575,6 +4575,19 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
       }
     }
   }
+  // Light wanders in what says how far it goes in there, but by a shader, which tells no such thing yet.
+  if (p.inside >= 0 && p.matter < 0 && p.inside_values[1] != eval::kNone && !d.translucent && d.domain == S::RadiometricDomain::SceneReferred && d.kind != Draw3::Kind::Kernel) {
+    const auto value = [&](std::size_t k, std::size_t x) { return f32(given(p.inside_values[k], {}, std::uint32_t(x))); };
+    Wanders w;
+    w.way = {value(1, 0), value(1, 1), value(1, 2)};
+    if (std::ranges::all_of(w.way, [](float x) { return x > 0; })) {
+      const auto& cut = n[P::CutColor];
+      const bool stated = p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0;
+      for (std::size_t x = 0; x < 3; ++x) w.color[x] = f32(clamp01(p.inside_values[0] != eval::kNone ? value(0, x) : stated ? f32(cut[x]) : d.material.base_color[x]));
+      w.forward = f32(p.inside_forward), w.size = {f32(size[0]), f32(size[1]), f32(size[2])}, w.place = p.at_rest;
+      d.wanders = std::make_shared<const Wanders>(w);
+    }
+  }
   d.sheet = !p.marks.empty() && p.sheet;
   if (!p.marks.empty() && d.translucent) d.shared_fade = alpha;
   d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;

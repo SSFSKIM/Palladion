@@ -637,6 +637,16 @@ struct SurfaceLayers {
   float sheen_roughness = 0;
   bool operator==(const SurfaceLayers&) const = default;
 };
+/// What a body is of that light goes into and comes out of elsewhere (package.fbs Inside), where a thick piece of it sends back `color`
+/// of what falls on it, linear: how far light goes in there before it meets something, by channel, in metres of the body at rest, and how
+/// much of it goes on ahead where it does. `place` and `size` as Draw3::InBody has them.
+struct Wanders {
+  Vec3 color{}, way{};
+  float forward = 0;
+  Vec3 size{1, 1, 1};
+  std::array<double, 12> place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  bool operator==(const Wanders&) const = default;
+};
 struct SurfaceLines {
   std::uint32_t u = 0, v = 0;  // how many of constant u and v
   Vec4 color{};                // sRGB-encoded, straight alpha
@@ -779,6 +789,8 @@ struct Draw3 {
   /// And where that shader looks at how deep a place lies: the body's skin at rest, before `size`, as render/cuts makes it and
   /// brings it with the frame (eval::BodyDepth::words); zero for none. No FrameSnapshot holds one.
   Hash skin{};
+  /// The light that wanders in it: its matte part then is what comes out there. Null: none. No FrameSnapshot holds it.
+  std::shared_ptr<const Wanders> wanders{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
   std::uint32_t entity = 0;
