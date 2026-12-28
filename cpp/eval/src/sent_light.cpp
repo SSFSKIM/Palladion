@@ -1225,7 +1225,7 @@ class Gatherer {
   };
   std::map<std::uint32_t, Batch> batches_, arguments_;
 
-  RowTables::Instant moment(const Instant& in) const { return {evaluator_.grid().frame_start(in.frame), in.reads}; }
+  RowTables::Instant moment(const Instant& in) const { return {evaluator_.grid().frame_start(in.frame), in.reads, {}}; }
   std::size_t arguments(Instant& in) {
     if (in.shader_stamp) return *in.shader_stamp;
     std::size_t h = 0;
@@ -1260,7 +1260,7 @@ class Gatherer {
   void copies(std::uint32_t node, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& of, const std::map<std::uint32_t, Shape*>& worn,
               const EvaluatedScene& now, Instant& out, Wear&& wear) {
     const auto* c = package_.package()->composition()->nodes()->Get(node)->kind_as_Copies();
-    const RowTables::Instant at{now.time, now.reads};
+    const RowTables::Instant at{now.time, now.reads, {}};
     const RowTable* table = e_.rows ? e_.rows->table(c->table()) : nullptr;
     if (!table) return;
     struct Part {
@@ -1337,15 +1337,18 @@ class Gatherer {
         }
         if (p.metal != kNone && value(p.metal, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
         if (p.rough != kNone && value(p.rough, {own.data(), 1})) other().rough = std::clamp(float(own[0]), 0.f, 1.f);
-        if (watching_ && !p.own.empty()) {
-          out.deferred[first + std::size_t(&p - parts.data())].rows.push_back(row);
-        } else if (!p.own.empty()) {
+        if (!watching_ && !p.own.empty()) {
           std::vector<SurfaceAnswers::Own> all;
           for (const auto& [node, column] : p.own)
             if (std::array<double, 4> v{}; value(column, std::span(v).first(e_.rows->width(c->table(), column)))) all.push_back({node, v});
           other().own = std::make_shared<const std::vector<SurfaceAnswers::Own>>(std::move(all));
         }
+        const auto before = out.bodies.size();
         wear(worn.at(p.surface), look, p.surface, multiply(there, p.below));
+        // A singular transform (for instance size zero) leaves no body. Two coincident
+        // copies can take turns being visible with only their shader arguments to tell them apart.
+        if (watching_ && !p.own.empty() && out.bodies.size() != before)
+          out.deferred[first + std::size_t(&p - parts.data())].rows.push_back(row);
       }
     }
   }
