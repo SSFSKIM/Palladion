@@ -24,7 +24,7 @@ add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 # A trial's, by PLD_TRIAL_OUT (cpp/render/loop/src/trial_out.h): the same pass without the overlay's stored pixels, and with the
 # overlay's tiles counted in the cells' place.
 set(_trial "")
-foreach(how no_read count)
+foreach(how no_read count flat_free)
   string(TOUPPER "TRIAL_${how}" _define)
   set(_src "${CMAKE_CURRENT_BINARY_DIR}/trial/fused_bytes_${how}.slang")
   file(CONFIGURE OUTPUT "${_src}" CONTENT "#define ${_define} 1\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/fused_bytes.slang\"\n")

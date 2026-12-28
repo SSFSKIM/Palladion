@@ -45,11 +45,23 @@ struct FusedBytesPush {
 #include "row_cells.slang"
 
 uint stride() { return g.flags >> 16; }
+#ifdef TRIAL_FLAT_FREE
+bool trialFlat(uint2 xy) {
+    if ((g.flags & HAS_VIEW) != 0u) return false;
+    return (g.flags & HAS_OVERLAY) == 0u || overlayTile(g.overlayTiles, min(xy, source() - 1u), low(g.extent)).x < OVERLAY_OPAQUE;
+}
+#endif
 
 void fusedRgba8(uint3 t) {
     const uint width = low(g.extent);
     if (t.x >= width || t.y >= high(g.chunk)) return;  // the local row, before the base
     const uint2 xy = uint2(t.x, low(g.chunk) + t.y);
+#ifdef TRIAL_FLAT_FREE  // a trial's bound: a tile of one value costs its writing alone
+    if (trialFlat(xy)) {
+        g.bytes[xy.y * width + xy.x] = asuint(g.yRow.x);
+        return;
+    }
+#endif
     const Composed picture = {};
     g.bytes[xy.y * width + xy.x] = rgba8Word(picture, xy);
 }
@@ -96,7 +108,18 @@ void fusedBlocks10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
     const VideoRows rows = videoRows(512.0);
     const bool mine = blockInside(t);
     Kept42 kept;
+#ifdef TRIAL_FLAT_FREE
+    const uint2 flatWords = asuint(g.yRow.xy);
+    const bool flat = mine && trialFlat(uint2(t.x * 4u, pair * 2u));
+    if (flat) {
+        const uint at = 2u * pair * stride() + 2u * t.x;
+        g.bytes[at] = flatWords.x, g.bytes[at + 1u] = flatWords.x;
+        g.bytes[at + stride()] = flatWords.x, g.bytes[at + stride() + 1u] = flatWords.x;
+    }
+    if (mine && !flat) {
+#else
     if (mine) {
+#endif
         Block42 b;
         float3 linear;
         if (flatAbout(uint2(t.x * 4u, pair * 2u), video.topLeft(), linear)) b = flat42(video.encoded(linear));
@@ -108,6 +131,13 @@ void fusedBlocks10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 
     if (mine) {
         const int2 first = int2(uint2(t.x * 2u, pair) - place * uint2(2u, 1u)), whole = int2(even() / 2u);
         uint2 words[3];
+#ifdef TRIAL_FLAT_FREE
+        if (flat) {
+            words[0] = words[1] = flatWords.xx, words[2] = flatWords.yy;
+            const uint at = even().y * stride() + pair * stride() + t.x * 2u;
+            g.bytes[at] = flatWords.y, g.bytes[at + 1u] = flatWords.y;
+        } else
+#endif
         write42<64>(kept, video.topLeft(), place, first, whole, g.bytes, stride(), even().y * stride(), pair, t.x, words);
 #ifdef TRIAL_COUNT  // a trial's count of the overlay's tiles, by their first blocks: empty, of one value, opaque pixels, other pixels
         part = uint4(0u);

@@ -551,7 +551,10 @@ private:
         if (!path || !same_.empty()) return {};
         std::ifstream in(path, std::ios::binary);
         std::vector<uint8_t> bytes(surfaceBytes());
-        for (uint32_t i = 0; i < n; ++i) {
+        // Each twice: a session that reads surfaces has one mapped once at a time, and as many as the ring has may wait.
+        const uint32_t all = std::max(2 * n, uint32_t(slots.size() + n - 1) / std::max(n, 1u) * n);
+        for (uint32_t i = 0; i < all; ++i) {
+            if (i && i % n == 0) in.clear(), in.seekg(0);
             if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return std::string(path) + ": fewer pictures than asked for";
             Slot& to = same_.emplace_back();
             if (std::string why = cuda_.check("cuMemAlloc", cuda_.f->cuMemAlloc(&to.at, bytes.size())); !why.empty()) return why;

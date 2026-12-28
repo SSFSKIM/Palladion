@@ -346,6 +346,7 @@ FusedForm fused_output(FusedOutput o) {
   if (linear(o)) f.classes = {gpu::DeviceClass::VulkanCore};
   const auto module = planar(o)                          ? shaders::fused_planes()
                       : trial_out() == TrialOut::NoRead ? trial::fused_bytes_no_read()
+                      : trial_out() == TrialOut::FlatFree ? trial::fused_bytes_flat_free()
                       : trial_out() == TrialOut::Count  ? trial::fused_bytes_count()
                                                         : shaders::fused_bytes();
   f.exec.modules = {module};

@@ -24,6 +24,7 @@ import time
 ARMS = {  # what is drawn how
     "today": {},
     "no_read": {"PLD_TRIAL_OUT": "no_read"},
+    "flat_free": {"PLD_TRIAL_OUT": "flat_free"},
     "small": {"PLD_TRIAL_STORE": "small"},
     "none": {"PLD_TRIAL_STORE": "none"},
     "small+no_read": {"PLD_TRIAL_STORE": "small", "PLD_TRIAL_OUT": "no_read"},
@@ -84,7 +85,7 @@ def main():
     p.add_argument("--pool", type=int, default=13)
     p.add_argument("--window", type=int, default=16)
     p.add_argument("--arms", nargs="+", default=list(ARMS))
-    p.add_argument("--file-arms", nargs="+", default=["real", "today", "no_read", "small", "small+no_read", "none+no_read"])
+    p.add_argument("--file-arms", nargs="+", default=["real", "today", "no_read", "flat_free", "small", "small+no_read", "none+no_read"])
     p.add_argument("--no-hold", action="store_true")
     p.add_argument("--frames", type=int, required=True, help="the film's; fewer are a check and no row")
     a = p.parse_args()
@@ -134,6 +135,7 @@ def main():
         lines = [list(map(int, line.split()[1:])) for line in path.read_text().splitlines()][-drawn:]
         path.unlink()
         every = ((width + 15) // 16) * ((height + 15) // 16)
+        lines = [x if sum(x) else [every, 0, 0, 0] for x in lines]  # a frame with nothing drawn has no overlay
         if any(sum(x) != every for x in lines):
             raise ValueError(f"tiles do not add up: {lines[0]} of {every}")
         kinds = ("empty", "one value", "opaque pixels", "other pixels")
@@ -148,7 +150,7 @@ def main():
         """Every dispatch by itself (PLD_EACH_PASS), so that each pass's time is its own."""
         table = done["passes"] = {}
         for form, more in {"encoder's": {"PLD_SURFACE": "10"}, "RGBA8": {}}.items():
-            arms = a.arms if form == "encoder's" else [x for x in ("today", "no_read") if x in a.arms]
+            arms = a.arms if form == "encoder's" else [x for x in ("today", "no_read", "flat_free") if x in a.arms]
             taken = {arm: [] for arm in arms}
             for lap in range(a.pass_laps):
                 for arm in arms if lap % 2 == 0 else arms[::-1]:
