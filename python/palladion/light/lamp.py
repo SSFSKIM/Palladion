@@ -1086,10 +1086,15 @@ class _Place:
         """The lumens of one at a place that burns so strongly."""
         return much if self.lamp._unit == "power" else mul(much, mul(ONE if self.lamp._unit is None else 1.0, self._measured()))
 
+    @staticmethod
+    def _to_all_sides(angle) -> bool:
+        """Whether a ball shines to all sides, and so has no way that it is turned."""
+        return not is_expr(angle) and angle == _ROUND
+
     def _ball(self, things: dict) -> Light:
         lamp = self.lamp
         radius, angle, soft = mul(_now(lamp._radius), self._larger()), _now(lamp._angle), _now(lamp._soft)
-        cone = {} if not is_expr(angle) and angle == _ROUND else {
+        cone = {} if self._to_all_sides(angle) else {
             "cone": X.minimum(X.maximum(angle, 1e-3), _ROUND) if is_expr(angle) else angle, "softness": X.minimum(soft, 1.0) if is_expr(soft) else soft}
         holds, casts = lamp._holder(), lamp.casts_shadows
         # What it is placed at may be a point that is not in the scene; what somebody names has to be.
@@ -1097,7 +1102,7 @@ class _Place:
         return Light(kind="ball", radius=radius, stands_in=node, casts_shadows=casts, **cone, **things)
 
     def _turn(self, out: Light) -> None:
-        if self.lamp._kind == "ball" and N.P.ConeAngle not in out._props:  # it shines to all sides
+        if self.lamp._kind == "ball" and self._to_all_sides(_now(self.lamp._angle)):
             return
         z = self.back
         if not any(map(is_expr, z)):
