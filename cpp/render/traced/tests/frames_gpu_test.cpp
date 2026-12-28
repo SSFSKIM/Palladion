@@ -78,7 +78,7 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
-  /// lets that light in by a twentieth of what bounds it. `pictured`: it is of a picture that isn't seen.
+  /// lets that light in by a twentieth of what bounds it. `pictured`: of a picture that isn't seen.
   enum class Even { One, Many, Room };
   std::shared_ptr<const scene::OpenedScene> even(Even what, bool pictured = false) {
     const auto eye = camera();
@@ -393,7 +393,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const auto [what, pictured] : {std::pair{Film::Even::One, false}, {Film::Even::Many, false}, {Film::Even::Room, false}, {Film::Even::Many, true}}) {
+  for (const auto [what, pictured] : {std::pair{Film::Even::One, false}, {Film::Even::Many, false}, {Film::Even::Many, true}, {Film::Even::Room, false}}) {
     const auto scene = Film().even(what, pictured);
     ASSERT_TRUE(scene);
     FramesAsk ask;
