@@ -13823,6 +13823,41 @@ TEST(Device, ADroppedProductsMemoryServesTheNextOfItsSizes) {
     frame->release();
 }
 
+// A loop whose products fill their budget, and which lets go just what the next one needs: a large one for some small ones,
+// then the small ones for a large one. Once each size was made, no frame of it asks the device for memory or gives any back,
+// and what is kept past the limit stays within a quarter of it.
+TEST(Device, AFullBudgetsProductsTakeEachOthersPlacesWithoutTheDevice) {
+    DeviceOptions o;
+    o.budgets.derived = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = f.d().derivedBudget();
+    auto frame = f.admit(256);  // in flight throughout, as a loop's frames are
+    const auto make = [&](uint64_t n) {
+        auto p = f.d().product(b, {ComponentDesc{SlotKind::Bytes, n, {}, "bytes"}}, "product");
+        EXPECT_EQ(p->state(), ProductState::Empty) << p->refusal();
+        return p;
+    };
+    const std::shared_ptr<Product> stays = make(12 * MiB);  // a frame's others
+    detail::resetInstruments();
+    for (int round = 0; round < 8; ++round) {
+        std::vector<std::shared_ptr<Product>> small;
+        for (int k = 0; k < 4; ++k) small.push_back(make(1 * MiB));
+        small.clear();
+        ASSERT_TRUE(f.d().reclaim());
+        std::shared_ptr<Product> large = make(4 * MiB);
+        EXPECT_EQ(b.used(), b.limit());
+        EXPECT_LE(f.d().outstanding().spareBytes, b.limit() / 4);
+        large.reset();
+        ASSERT_TRUE(f.d().reclaim());
+    }
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Product)], 5u);
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Product)], 0u);
+    b.setLimit(b.used() + 1 * MiB);
+    EXPECT_LE(f.d().outstanding().spareBytes, 1 * MiB + b.limit() / 4) << "a lowered limit left kept memory past its share";
+    frame->release();
+}
+
 // The memory of a product its owner dropped, or resized, serves no other while a list that names it is open or a
 // submission that names it is in flight; once they have ended it does.
 TEST(Device, AProductsMemoryServesNoOtherWhileWorkNamesIt) {
@@ -13892,7 +13927,7 @@ TEST(Device, ProductsDroppedByTheirBytesLeaveRoomForAsMany) {
         live.push_back(std::move(p));
         if (i > 50) least = std::min(least, b.used());
         ASSERT_TRUE(f.d().reclaim());
-        ASSERT_LE(f.t->liveBytes() - before, b.limit() / 8 * 9) << "product " << i;
+        ASSERT_LE(f.t->liveBytes() - before, b.limit() / 8 * 9 / 4 * 5) << "product " << i;
     }
     EXPECT_GT(least, 12 * MiB) << "the budget was never full: the case says nothing";
     frame->release();

@@ -141,8 +141,8 @@ struct BudgetLimits {
     // opens; a machine may cap it in machine.env. The frame budget's default is met by as much of what the system leaves
     // this process, reading by reading (Room, "The system's budget"); a limit an owner sets is not.
     // The fractions are tuning, N4's to set for production: frames a half, the other three an eighth each. They leave room
-    // for what a budget does not count: size classes and kept memory hold at most 9/8 of a limit (Budget), so with the
-    // defaults the device holds at most about 0.92 of its memory. On Vulkan the memory the CPU maps on the device, of
+    // for what a budget does not count: size classes and kept memory hold at most 9/8 of a limit (Budget), and of the
+    // products' a quarter more (Release), so with the defaults the device holds at most about 0.95 of its memory. On Vulkan the memory the CPU maps on the device, of
     // which there can be much less (10.5 GB of an L4's 24), takes streams and at most 9/8 of the resident limit. New
     // fractions keep both.
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
@@ -948,8 +948,9 @@ struct SurfaceAnswer {
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
 //  - the kept memory's own bound and age, with frames in flight or not. The kept ranges are held beside what the
-//    budgets are charged, so a root's, each counted as it was last charged, never exceed what its limit leaves of it: a
-//    charge, a credit or a lowered limit that puts them past it sends the longest kept to their free at once, on no
+//    budgets are charged, so a root's, each counted as it was last charged, never exceed what its limit leaves of it (for
+//    the products' budget, that and a quarter of the limit: a film's is always full, and what makes room for a product
+//    of another size is asked for again a frame later): a charge, a credit or a lowered limit that puts them past it sends the longest kept to their free at once, on no
 //    thread but the reclaim step's, and no request is refused or waits for it (the device holds more than the limit
 //    until that step, by what was sent). Idle staging is no budget's: with what copies hold it stays within the most
 //    they held at once lately, or within 16 MiB, so that a loop's uploads find theirs again however full the resident

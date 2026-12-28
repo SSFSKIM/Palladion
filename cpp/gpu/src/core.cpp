@@ -1032,11 +1032,17 @@ public:
     bool fitsBeside(uint64_t bytes, Joins) const;
     void join(QueueChunk& c, uint64_t charge);
     void leave(QueueChunk& c, uint64_t charge, bool undone);
-    // A root's: what was charged to it of KeptMemory. Never more than its limit leaves beside what is charged now, so
-    // that what a full budget lets go is kept for what takes its place: whatever a charge, a credit or a lowered limit
-    // puts past that goes to its free, the longest kept first.
+    // A root's: what was charged to it of KeptMemory. Never more than its limit leaves beside what is charged now and
+    // `keptShare` of the limit more: whatever a charge, a credit or a lowered limit puts past that goes to its free, the
+    // longest kept first. A budget that is always full leaves nothing: what a loop lets go to make room for something of
+    // another size would go to the device and be made again for the next frame, and that share is what it is kept in.
     uint64_t kept = 0;
-    bool keptWithin() const { return !kept || within(used_, kept, lim()); }
+    uint32_t keptShare = 0;  // one part in so many of the limit; 0: none
+    bool keptWithin() const {
+        if (!kept) return true;
+        const uint64_t most = lim(), beside = keptShare ? most / keptShare : 0;
+        return kept <= satAdd(most - std::min(most, used_), beside);
+    }
     void boundKept();
     // Memory came back (credit): the root's credits and marks move (E3 and E1: gpu.h, "Room"), and decide() answers
     // the waiters once the hold ends; their calls run on the crediting thread once it releases the lock, before its
@@ -3453,8 +3459,10 @@ public:
     // The default limits, each a fraction of the device's memory: a half for frames, an eighth each for the rest.
     static constexpr uint64_t kFrameShare = 2, kOtherShare = 8;
     // What of the device's memory may wait for its free in one step that lets submits go first (freeNow). Beside the
-    // default limits a twelfth is left (gpu.h, BudgetLimits).
+    // default limits a twentieth is left (gpu.h, BudgetLimits).
     static constexpr uint64_t kBacklogShare = 64;
+    // What products may keep past their budget's limit (BudgetImpl::keptShare).
+    static constexpr uint32_t kProductsKeptShare = 4;
     uint64_t defaultFrameLimit_ = 0;  // the frame budget's where no owner sets one: its bound then follows the same share
     bool systemShort_ = false;        // the process held more than its budget, and the limit does not fit yet
     // While the frame pool's bound is lowered (BudgetImpl::systemBound), when a step is due to read the system's budget again.
@@ -6855,6 +6863,7 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     auto pick = [](uint64_t set, uint64_t dflt) { return set ? set : dflt; };
     resident_ = std::make_unique<BudgetImpl>(this, "resident", pick(o.budgets.resident, total / kOtherShare), nullptr);
     derived_ = std::make_unique<BudgetImpl>(this, "derived", pick(o.budgets.derived, total / kOtherShare), nullptr);
+    derived_->keptShare = kProductsKeptShare;
     frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(o.budgets.frame, total / kFrameShare), nullptr);
     if (!o.budgets.frame) defaultFrameLimit_ = total / kFrameShare;
     surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / kOtherShare), nullptr);
