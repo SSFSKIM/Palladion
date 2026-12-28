@@ -399,13 +399,18 @@ TEST_F(LampsGpu, AStripIsMirroredAsItIsAtFlatAngles) {
       for (const double a : angles) std::printf(" | %14.0f", a);
       for (const double rough : roughs) {
         std::printf("\n[lamps]   %5.1f", rough);
-        for ([[maybe_unused]] const double a : angles) {
+        for (const double angle : angles) {
           double is = 0, off = 0, most = 0;
           for (int i = 0; i < each; ++i, ++j) {
             const double e = got[j].mirrored[0] - want[j];
             is += want[j], off += e, most = std::abs(e) > std::abs(most) ? e : most;
           }
           std::printf(" | %4.0f %+4.0f %+4.0f", 1e3 * is / each, 100 * off / is, 100 * most / (is / each));
+          // What is less than this of a lamp isn't seen beside the matte part, which plastic has.
+          const double by = std::max(is / each, metal ? .0004 : .003);
+          if (rough < .2 || angle > 85) continue;
+          EXPECT_LT(std::abs(off / each), .06 * by) << place << " " << rough << " " << angle;
+          EXPECT_LT(std::abs(most), .2 * by) << place << " " << rough << " " << angle;
         }
       }
       std::printf("\n");

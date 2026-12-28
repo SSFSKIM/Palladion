@@ -34,6 +34,7 @@
 //
 // What a ray meets is lit as the view has it where the node is given that and the view shows the place, and by rays of its own
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
+#define LAMPS_FITTED
 #define VIEW_AROUND
 #include "scene_types.slang"
 #include "common/palladion/even_numbers.slang"
