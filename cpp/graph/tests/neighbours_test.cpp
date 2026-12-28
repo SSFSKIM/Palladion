@@ -9,6 +9,7 @@
 
 #include "palladion/graph/key.h"
 #include "palladion/graph/plan.h"
+#include "palladion/ir/self_check.h"
 #include "support.h"
 
 namespace palladion::graph::test {
@@ -39,11 +40,12 @@ struct Records : World {
       for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) EXPECT_TRUE(r.prefer(id, c, {id}, &e)) << e;
     }
   }
-  /// A frame that shows `light` in 3D, none for nothing, under a label at `label`.
-  Graph frame(std::optional<float> light, float label) const {
+  /// A frame that shows `light` in 3D, none for nothing, under a label at `label`. `on`: how many nodes of that light its record stands on.
+  Graph frame(std::optional<float> light, float label, int on = 0) const {
     GraphBuilder b(*snapshot());
     NodeRef shown = b.add("t.fill", {Value::u32(1)});
     if (light) {
+      for (int k = 0; k < on; ++k) shown = b.add("t.tint", {Value::f32s(std::array<float, 3>{*light, .1f * float(k), .5f})}, {{Input::of(shown)}}, "under " + std::to_string(k));
       const NodeRef record = b.add(kRecord, {Value::f32s(std::array<float, 3>{*light, .5f, .5f}), Value::u32(0)}, {{Input::of(shown)}}, kRecordPlace);
       shown = b.add("t.reader", {Value::f32(1)}, {{Input::of(shown)}, {Input::of(record)}, {}}, "reader");
     }
@@ -57,7 +59,10 @@ struct Records : World {
     std::vector<Neighbour> near;
     const auto from = frames_beside(at, std::int64_t(scene.size()), jumps);
     for (std::size_t k = 0; k < from.size(); ++k) near.push_back({kRecordOffsets[k], from[k] == kNoFrame ? nullptr : &scene[std::size_t(from[k])]});
+    const bool was = ir::self_check();
+    ir::set_self_check(true);  // made by a builder too, and compared
     BuildResult out = beside(scene[std::size_t(at)], *snapshot(), near, at);
+    ir::set_self_check(was);
     EXPECT_TRUE(out.graph) << all(out);
     return std::move(*out.graph);
   }
@@ -93,6 +98,26 @@ TEST(Neighbours, EachBringsItsOwnContentUnderTheSetOfItsPlace) {
   for (const std::int64_t k : {3, 4, 5}) EXPECT_EQ(read_by(w.among(still, k)), five) << k;
   // One content on both sides of another.
   EXPECT_EQ(read_by(w.among(turns, 4)), (std::vector<Read>{{0, .4f, 4}, {-3, .2f, 1}, {-1, .2f, 3}, {1, .2f, 0}, {3, .2f, 2}}));
+}
+
+// What a neighbour's record stands on comes with it, once for all who have the same; and it is of the nearest of them.
+TEST(Neighbours, WhatARecordStandsOnIsThereOnce) {
+  const Records w;
+  std::vector<Graph> moving, turns, still;
+  for (int k = 0; k < 9; ++k) {
+    moving.push_back(w.frame(.1f * float(k), 0, 3));
+    turns.push_back(w.frame(k % 2 ? .2f : .4f, 0, 3));
+    still.push_back(w.frame(.5f, float(k), 3));
+  }
+  const auto under = [](const Graph& g) {
+    std::vector<std::int32_t> frames;
+    for (const Node& n : g.nodes())
+      if (n.kind->id == "t.tint") frames.push_back(n.frame);
+    return frames;
+  };
+  EXPECT_EQ(under(w.among(moving, 4)), (std::vector<std::int32_t>{0, 0, 0, -3, -3, -3, -1, -1, -1, 1, 1, 1, 3, 3, 3}));
+  EXPECT_EQ(under(w.among(turns, 4)), (std::vector<std::int32_t>{0, 0, 0, -1, -1, -1}));
+  EXPECT_EQ(under(w.among(still, 4)), (std::vector<std::int32_t>{0, 0, 0}));
 }
 
 TEST(Neighbours, OneOutsideTheSceneOrWithoutARecordCountsAsThisFrame) {
