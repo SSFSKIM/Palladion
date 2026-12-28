@@ -134,7 +134,7 @@ struct CopiesOf {
   std::uint32_t coarser;          // where its words may say that a copy is coarser than its mesh, the structure of the first such one; else 0
   // Of a frame of two moments (Choice::between), those are of the nearer step, and these of the other one; with how much of the way
   // from the first to the last has gone by, under 0 before that and over 1 after it. A row that both show is there as scene::Between
-  // has it, and one that the nearer one alone shows stays (view3d/between.slang). The shape is the nearer step's.
+  // has it, and one that the nearer one alone shows stays (view3d/between.slang).
   std::uint32_t alone;            // 1: nothing of it is in between
   std::uint32_t other, other_which;
   float gone;

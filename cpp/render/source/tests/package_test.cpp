@@ -31,6 +31,7 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
@@ -1340,7 +1341,7 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
 
 // Things that are copied leave a dense surface beside them at its two moments, whether their rows stand still or move.
 TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
-  for (const bool go : {false, true}) {
+  for (const auto& [go, bends] : {std::pair(false, false), std::pair(true, false), std::pair(true, true)}) {
     eval::test::Rows p;
     p.t().root = p.frames(10);
     p.camera();
@@ -1356,7 +1357,11 @@ TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
     c.table = rows, c.place = 0, c.turn = 1, c.size = 2;
     schema::NodeKindUnion kind;
     kind.Set(std::move(c));
-    p.mesh(p.add(std::move(kind), 0, "Copies"));
+    const auto thing = p.mesh(p.add(std::move(kind), 0, "Copies"));
+    if (bends) {
+      auto& bend = p.pkg->composition->nodes[thing]->kind.AsSurface()->bend = std::make_unique<schema::ExprRefT>();
+      bend->outputs = {u.id, v.id, (p.b.param(2) + u * p.b.time()).id};
+    }
     const auto package = eval::test::build(p);
     ASSERT_TRUE(package);
     ir::Diagnostics diag;
@@ -1366,6 +1371,19 @@ TEST_F(PackageTest, CopiesAskForNoMoreMoments) {
     ASSERT_TRUE(d) << eval::test::messages(diag);
     ASSERT_TRUE(std::ranges::any_of(d->scene3->runs, [](const auto& placed) { return placed.run->copied; }));
     EXPECT_EQ(scene::scene3_steps(*d), 2u) << (go ? "moving" : "still");
+    // Rays meet a copy on its way between the two, but one that bends too in the shape and at the place of the nearer: the light on it
+    // is asked for there.
+    const auto casters = rays::Casters::of(d, 2, rays::kMoments, {.between = true});
+    ASSERT_TRUE(casters);
+    ASSERT_EQ(casters->copies.size(), !go ? 1u : bends ? 2u : 8u);
+    EXPECT_EQ(std::ranges::count(casters->copies, 1u, &rays::CopiesOf::alone), std::ptrdiff_t(!go ? 1 : bends ? 2 : 0));
+    if (bends) {
+      const rays::CopiesOf &first = casters->copies[0], &last = casters->copies[1];
+      EXPECT_EQ(first.index >> 24, 0x0Fu);
+      EXPECT_EQ(last.index >> 24, 0xF0u);
+      EXPECT_NE(first.what, last.what);  // a shape each
+      EXPECT_NE(first.matrices, last.matrices);
+    }
   }
 }
 
