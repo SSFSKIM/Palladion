@@ -77,6 +77,8 @@ enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords =
 /// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can leave its colour unsaid (and of a surface's: it looks at the
 /// surface's own), it can say a way, and it draws by where a point lies.
 constexpr std::uint32_t kAskedOnce = 1u << 4, kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
+/// Of what is drawn along a ray: its code looks neither at where the ray begins nor at where it ends (eval/shaders.h).
+constexpr std::uint32_t kWithoutPlace = 1u << 26;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
 /// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {
