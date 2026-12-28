@@ -117,7 +117,7 @@ struct FieldRule {
   /// x to y, a share w of the way.
   static T between(const T& x, const T& y, const T& w) { return x + (y - x) * w; }
 
-  std::optional<Values> mixed(std::uint32_t column, std::uint32_t k, const Place& q) const {
+  std::optional<Values> mixed(std::uint32_t column, std::uint32_t k, const Place& q, bool inward = false) const {
     const std::uint32_t axes = f.axes(), width = f.width(column);
     const bool whole = f.kind(column) == schema::ColumnKind::Whole;
     std::array<double, 3> low{};
@@ -126,6 +126,9 @@ struct FieldRule {
       const auto at = cell(whole ? q[a] + 0.5 : q[a]);
       if (!at) return {};
       low[a] = *at;
+      // A straight auxiliary of a curved column has the inward slope at a held endpoint too.
+      if (inward && !f.curved(column) && f.axis(a).past == schema::Spread::Pad && f.axis(a).count > 1 &&
+          low[a] == f.axis(a).count - 1 && at_start(q[a] - low[a])) --low[a];
       if (!whole) way[a] = q[a] - low[a];
     }
     if (f.curved(column)) {
@@ -175,7 +178,7 @@ struct FieldRule {
       v = mixed(column, k, q);
       if (!v) return v;
     } else if (f.flow() != kNone) {
-      const auto was = mixed(f.flow(), k, q), is = mixed(f.flow(), k + 1, q);
+      const auto was = mixed(f.flow(), k, q, f.curved(column)), is = mixed(f.flow(), k + 1, q, f.curved(column));
       if (!was || !is) return {};
       Place x = q, y = q;
       const T left = T::of(1) - *w;
@@ -194,7 +197,7 @@ struct FieldRule {
       if (f.rate(column) == kNone) {
         for (std::uint32_t j = 0; j < width; ++j) (*v)[j] = between((*v)[j], (*to)[j], *w);
       } else {
-        const auto a = mixed(f.rate(column), k, q), b = mixed(f.rate(column), k + 1, q);
+        const auto a = mixed(f.rate(column), k, q, f.curved(column)), b = mixed(f.rate(column), k + 1, q, f.curved(column));
         if (!a || !b) return {};
         const T left = T::of(1) - *w, ease = *w * *w * (T::of(3) - *w * 2);
         for (std::uint32_t j = 0; j < width; ++j)

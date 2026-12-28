@@ -86,7 +86,9 @@ struct Reader {
     std::array<E, 3> w, end;
     for (std::uint32_t a = 0; a < axes; ++a) {
       end[a] = last(p, a);
-      const E low = floor(whole ? p.q[a] + 0.5 : p.q[a]);
+      E low = floor(whole ? p.q[a] + 0.5 : p.q[a]);
+      if (!curve && f.curved(main) && f.axis(a).past == schema::Spread::Pad && f.axis(a).count > 1)
+        low = select(eq(p.q[a], end[a]), end[a] - 1., low);
       w[a] = p.q[a] - low;
       for (int k = 0; k < 4; ++k)
         if ((!curve && smooth) || k == 1 || k == 2) at[a][std::size_t(k)] = within(low + double(k - 1), end[a], a);

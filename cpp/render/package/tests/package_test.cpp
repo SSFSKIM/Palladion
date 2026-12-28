@@ -820,7 +820,7 @@ struct Relief : IFrameEffect {
         const float2 q = float2(at.pixel) * 0.125 - 2.0;
         const float3 v = p.f.reading(q, 0);
         const float2 w = p.line.reading(q.x);
-        return float4(v, (at.pixel.y & 1) != 0 ? w.y : w.x);
+        return float4(v, saturate(0.5 + 0.125 * ((at.pixel.y & 1) != 0 ? w.y : w.x)));
     }
 };
 )";
@@ -857,7 +857,7 @@ struct Relief : IFrameEffect {
     for (U i = 0; i < kWide; ++i) {
       const eval::Dual q[]{{i * .125 - 2, {1}}, {-2 * (j * .125 - 2), {0, -2}}, {.375, {}}}, x[]{q[0], q[2]};
       const auto v = a.value(q), w = b.value(x);
-      const double want[]{v.v, v.d[0], v.d[1], (j & 1) ? w.d[0] : w.v};
+      const double want[]{v.v, v.d[0], v.d[1], .5 + .125 * ((j & 1) ? w.d[0] : w.v)};
       for (U k = 0; k < 4; ++k)
         ASSERT_NEAR(got.picture[j * kWide + i][k], want[k], .002) << i << ", " << j << " part " << k;
     }
@@ -872,7 +872,7 @@ struct Seam : IFrameEffect {
     static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
         const float2 q = float2(at.pixel) * 0.125 - 2.0;
         const float3 a = p.map.reading(q, 7), b = p.ring.reading(q, 0);
-        return float4(a - b, b.x);
+        return float4(a - b, saturate(b.x));
     }
 };
 )");
