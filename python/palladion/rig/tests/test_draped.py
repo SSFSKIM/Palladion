@@ -153,7 +153,7 @@ def test_a_hand_that_comes_no_farther_leaves_it_where_it_lies():
 def test_a_hand_gathers_what_it_has_and_its_corners_hang_down():
     r, at = rope(), lambda t: (0.0, -.6 + .9 * ease(t, .5, 1.2))
     a = film(r, **lying(ridge=lambda t: (RAIL, 1.0 - ease(t, .5, .2), .15, .05), hands=[(7, at, lambda t: .3 < t < 3)]), seconds=5)
-    layer = lambda state, held: S.shown(state, r, [(0.0, 0.0)] * 9, [(1.0, 0.0)] * 9, 0.0, M, held=[(7, held, .2)])[0]  # noqa: E731
+    layer = lambda state, held, which=0: S.shown(state, r, [(0.0, 0.0)] * 9, [(1.0, 0.0)] * 9, 0.0, M, held=[(7, held, .2)])[which]  # noqa: E731
     up = layer(a[24 * 3 - 6], True)  # all but a short end of it hangs from the hand, on that side
     wide = lambda j: sum(k * abs(up[min(j + i, 8)][1][0]) for i, k in ((-1, 1), (0, 4), (1, 1))) / 6  # noqa: E731
     assert .15 < wide(7) < .25 and .3 < wide(6) < .8 and wide(2) == pytest.approx(1, abs=.02), [wide(j) for j in range(9)]
@@ -165,8 +165,9 @@ def test_a_hand_gathers_what_it_has_and_its_corners_hang_down():
         line = seen(np.c_[np.full(60, x), np.linspace(-2.3, -1.2, 60)])
         turns = np.angle(np.exp(1j * np.diff(np.angle((np.r_[outline, outline[:1]][None] - line[:, None]) @ (1, 1j)), axis=1))).sum(1) / math.tau
         assert np.all(abs(turns) > .5) or np.abs(line[abs(turns) <= .5][:, None] - outline[None]).max(2).min(1).max() < .04  # which its fist covers
-    corner = seen(np.array([(-.3, -2.4), (0.0, -2.1)]))
-    assert corner[0, 1] < corner[1, 1] - .1  # and the corners of an end hang lower than where it is held
+    end = np.array([(-.3, -2.4), (0.0, -2.4), (0.0, -2.1)])  # its short end, which is on the other side of the hand
+    corner, middle, hand = end + way.weights(end) @ way.moved(layer(a[24 * 3 - 6], True, 1))
+    assert corner[1] < middle[1] - .02 < hand[1] - .2, (corner, middle, hand)  # and the corners of it hang the lowest
     assert not any(a[-1][S.JOINT * 9 + S.REST:])  # and nothing is left of that once it is let go of
 
 
