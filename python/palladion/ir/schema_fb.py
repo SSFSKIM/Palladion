@@ -20379,26 +20379,15 @@ class SampledFunction(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
-    # Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
-    # they stand for a smooth curve, and the surface is lit as one. The values are the same.
-    # It goes, as the last step of the landing that brings `between`, once every reader follows that and the SDK writes it:
-    # Straight then says it alone. Until then it stands beside Straight only, and Straight without it is lit as above.
-    # SampledFunction
-    def Corners(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
-        return False
-
     # SampledFunction
     def Between(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
 def SampledFunctionStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(5)
 
 def SampledFunctionAddDomainMin(builder, domainMin):
     builder.PrependFloat64Slot(0, domainMin, 0.0)
@@ -20415,11 +20404,8 @@ def SampledFunctionAddValues(builder, values):
 def SampledFunctionStartValuesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
 
-def SampledFunctionAddCorners(builder, corners):
-    builder.PrependBoolSlot(4, corners, 0)
-
 def SampledFunctionAddBetween(builder, between):
-    builder.PrependUint8Slot(5, between, 0)
+    builder.PrependUint8Slot(4, between, 0)
 
 def SampledFunctionEnd(builder):
     return builder.EndObject()

@@ -110,11 +110,9 @@ float sinhValue(float x, uint divided) { return oddValue(x, 1.0 / 6.0, sinh(x), 
 // cannot make it NaN; a signed zero and NaN pass through.
 float tanhValue(float x) { return (isnan(x) || x == 0.0) ? x : tanh(clamp(x, -10.0, 10.0)); }
 
-// A column at x, its header at word h (columns.h). A curve's slope is its own; for legacy straight tables
-// mix the slopes unless folded. At either end x may be a rounding outside, past it the slope is zero.
+// A column at x, its header at word h (columns.h). Its slope is its own, a curve's or the segment's. At either end x may be a rounding outside, past it the slope is zero.
 float sampledValue(uint h, float x, out float slope) {
     uint at = gExpr.aux[h], word = gExpr.aux[h + 1u], count = word & 0x1FFFFFFFu;
-    bool smooth = word < 0x80000000u;  // else the table has corners: its segment's own slope
     float scale = asfloat(gExpr.aux[h + 3u]), last = float(count) - 1.0;
     float free = (x - asfloat(gExpr.aux[h + 2u])) * scale;
     float s = 0.0 < free ? (free < last ? free : last) : 0.0;
@@ -125,19 +123,18 @@ float sampledValue(uint h, float x, out float slope) {
         slope = 0.0;
         return finite_(x) ? (f < 0.5 ? a : b) : kNaN;
     }
-    bool curve = (word & 0x20000000u) != 0u;
-    bool left = smooth && i > 0u, right = smooth && i + 2u < count;
-    float prev = left ? asfloat(gExpr.aux[at + i - 1u]) : a;
-    float next = right ? asfloat(gExpr.aux[at + i + 2u]) : b;
-    float before = left && (!curve || finite_(prev)) ? 0.5 * (b - prev) : rise;
-    float after = right && (!curve || finite_(next)) ? 0.5 * (next - a) : rise;
     bool inside = abs(free - s) <= 0x1p-20 * (last + abs(x) * scale);
-    if (curve) {
+    if ((word & 0x20000000u) != 0u) {
+        bool left = i > 0u, right = i + 2u < count;
+        float prev = left ? asfloat(gExpr.aux[at + i - 1u]) : a;
+        float next = right ? asfloat(gExpr.aux[at + i + 2u]) : b;
+        float before = left && finite_(prev) ? 0.5 * (b - prev) : rise;
+        float after = right && finite_(next) ? 0.5 * (next - a) : rise;
         float q = 3.0 * rise - 2.0 * before - after, r = before + after - 2.0 * rise;
         slope = inside ? (before + f * (2.0 * q + f * (3.0 * r))) * scale : 0.0;
         return finite_(x) ? (f < 1.0 ? a + f * (before + f * (q + f * r)) : b) : kNaN;
     }
-    slope = inside ? (before + f * (after - before)) * scale : 0.0;
+    slope = inside ? rise * scale : 0.0;
     return finite_(x) ? (f < 1.0 ? a + f * rise : b) : kNaN;
 }
 

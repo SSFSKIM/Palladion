@@ -448,10 +448,10 @@ TEST(SampledExpr, CostBesideAdd) {
   }
 }
 
-// A surface's folds are the places of its tables with corners that go by one of its ways alone, those that its outputs reach.
-TEST(SampledExpr, ASurfaceIsFoldedAcrossTheWayThatATableWithCornersIsReadAlong) {
+// A surface's folds are the places of its straight tables that go by one of its ways alone, those that its outputs reach.
+TEST(SampledExpr, ASurfaceIsFoldedAcrossTheWayThatAStraightTableIsReadAlong) {
   const auto sharp = table(0, 2, 1, {0, 1, 0}), smooth = table(0, 2, 1, {0, 1, 0});
-  sharp->corners = true;
+  smooth->between = schema::SamplesBetween::Curve;
   Builder b;
   const E u = b.param(0), v = b.param(1), t = b.time();
   const E along_u = b.sampled(sharp, 0, 2.0 * u + t), along_v = b.sampled(sharp, 0, b.sampled(smooth, 1, v));

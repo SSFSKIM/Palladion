@@ -411,7 +411,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
 
 std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> outputs) {
   const auto& nodes = graph.nodes;
-  if (std::ranges::none_of(graph.tables, [](const auto& t) { return t.second && t.second->corners; })) return {};
+  if (std::ranges::none_of(graph.tables, [](const auto& t) { return t.second && t.second->between == schema::SamplesBetween::Straight; })) return {};
   std::vector<std::uint8_t> live(nodes.size(), 0);
   std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
   while (!stack.empty()) {
@@ -435,7 +435,7 @@ std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> ou
       by[i] |= n.op == ExprOp::Loop && 2 * k >= ops.size() ? by[ops[k]] & kWays : by[ops[k]];
     if (n.op != ExprOp::Sampled || (by[n.a] != 1 && by[n.a] != 2)) continue;
     const auto t = graph.tables.find(n.resource);
-    if (t != graph.tables.end() && t->second && t->second->corners) out.push_back({i, by[n.a] == 2 ? 1u : 0u});
+    if (t != graph.tables.end() && t->second && t->second->between == schema::SamplesBetween::Straight) out.push_back({i, by[n.a] == 2 ? 1u : 0u});
   }
   return out;
 }

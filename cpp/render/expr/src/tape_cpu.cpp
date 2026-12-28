@@ -65,7 +65,6 @@ float chance(std::uint32_t seed, float x, float y, float z) {
 R sampled(std::span<const std::uint32_t> t, const std::uint32_t* h, const R& A) {
   const auto at = [&](std::uint32_t k) { return std::bit_cast<float>(t[h[0] + k]); };
   const std::uint32_t count = h[1] & (kCurve - 1);
-  const bool smooth = h[1] < kCorners;
   const float scale = std::bit_cast<float>(h[3]), last = float(count - 1u);
   const float free = (A.v - std::bit_cast<float>(h[2])) * scale;
   const float s = 0.0f < free ? (free < last ? free : last) : 0.0f;
@@ -73,18 +72,16 @@ R sampled(std::span<const std::uint32_t> t, const std::uint32_t* h, const R& A) 
   const std::uint32_t i = std::uint32_t(low);
   const float a = at(i), b = at(i + 1), rise = b - a;
   if (h[1] & kNearest) return {std::isfinite(A.v) ? (f < .5f ? a : b) : std::nanf("")};
-  const bool curve = (h[1] & kCurve) != 0;
-  const bool left = smooth && i > 0, right = smooth && i + 2 < count;
-  const float prev = left ? at(i - 1) : a, next = right ? at(i + 2) : b;
-  const float before = left && (!curve || std::isfinite(prev)) ? .5f * (b - prev) : rise;
-  const float after = right && (!curve || std::isfinite(next)) ? .5f * (next - a) : rise;
   const bool inside = std::fabs(free - s) <= 0x1p-20f * (last + std::fabs(A.v) * scale);
-  if (curve) {
+  if (h[1] & kCurve) {
+    const float prev = i > 0 ? at(i - 1) : a, next = i + 2 < count ? at(i + 2) : b;
+    const float before = i > 0 && std::isfinite(prev) ? .5f * (b - prev) : rise;
+    const float after = i + 2 < count && std::isfinite(next) ? .5f * (next - a) : rise;
     const eval::SampleCurve<float> p(a, b, before, after);
     return chain(A, std::isfinite(A.v) ? (f < 1 ? p.value(f) : b) : std::nanf(""), inside ? p.slope(f) * scale : 0.f);
   }
   const float v = std::isfinite(A.v) ? (f < 1.0f ? a + f * rise : b) : std::nanf("");
-  return chain(A, v, inside ? (before + f * (after - before)) * scale : 0.0f);
+  return chain(A, v, inside ? rise * scale : 0.0f);
 }
 
 }  // namespace

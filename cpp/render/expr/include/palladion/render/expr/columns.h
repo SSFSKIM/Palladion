@@ -15,7 +15,6 @@
 namespace palladion::render::expr {
 
 inline constexpr std::uint32_t kColumnHeader = 4;  // words
-inline constexpr std::uint32_t kCorners = 0x80000000u;
 inline constexpr std::uint32_t kCurve = 0x20000000u, kNearest = 0x40000000u;  // SamplesBetween << 29; count <= 2^24
 
 /// The samples of a column, f32 bits.

@@ -400,7 +400,7 @@ TEST(Copies, APlaceFromACurvedGridAndTable) {
   const std::vector<double> samples{0, 1, 0};
   s.grid_column(g, "wave", 1, column_data(samples)).between = S::SamplesBetween::Curve;
   flatbuffers::FlatBufferBuilder fbb;
-  fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 2, 1, &samples, false, S::SamplesBetween::Curve));
+  fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 2, 1, &samples, S::SamplesBetween::Curve));
   const auto resource = s.resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()});
   const E u = s.b.param(0) / 16.;
   s.formula(t, "place", {s.b.field(nullptr, s.reads(g, 0), std::array{u, s.b.constant(0)}), s.b.sampled(nullptr, resource, u)}, Kind::Place);

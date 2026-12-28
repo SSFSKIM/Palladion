@@ -66,8 +66,8 @@ TakesOf takes_of(const eval::Graph& graph, std::span<const std::uint32_t> output
 std::string read_otherwise(const eval::Graph& graph, const SaysBetween& says);
 
 /// The graph whose slopes give the normal that a surface is lit by (the light page, "A formula that reads samples along the surface"):
-/// the same values, but where one that depends on the surface's place reads a table without corners, or a column on a grid that is mixed
-/// between its places, its slope is mixed between the samples' own. A sample's own slope along an axis is the difference of its two
+/// the same values, but where one that depends on the surface's place reads a column on a grid that is mixed straight between its places,
+/// its slope is mixed between the samples' own. (A table that is straight is folded at its samples.) A sample's own slope along an axis is the difference of its two
 /// neighbours by the reading's rule for its ends over how far apart they are; past an end that is held it is 0. Between two samples of
 /// time the slopes are mixed as the values are, along a rate too; what a flow carries has those of the place that it comes from, by the
 /// chain rule through its way, the flow's own slopes mixed as any reading's.

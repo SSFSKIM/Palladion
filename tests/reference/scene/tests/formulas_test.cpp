@@ -212,23 +212,12 @@ TEST(ExactFormulas, SamplesAlongASurfaceAreLitAsASmoothThing) {
   }
 }
 
-TEST(ExactFormulas, ATableIsLitAsFoldedOnlyWhereItSaysSo) {
-  for (const bool corners : {false, true}) {
-    auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = -1, .domain_max = 2, .dims = 2, .values = {0, 5, 1, 5, 4, 5, 2, 5}, .corners = corners});
-    eval::Builder b;
-    const std::array outputs{b.sampled(table, 0, b.param(0) * 2.0, 0).id};
-    std::string error;
-    const auto facts = eval::validate(b.graph, error);
-    const Smoothed smooth(b.graph, facts, outputs, 0);
-    ASSERT_EQ(smooth.outputs.empty(), corners);
-    if (corners) continue;
-    // Its samples' own slopes are 1, 2, 1/2 and -2, a unit apart.
-    for (const auto& [at, value, slope] : {std::array{-.75, .25, 1.25}, std::array{.5, 2.5, 1.25}, std::array{1.75, 2.5, -1.375}, std::array{2.5, 2., 0.}, std::array{-3., 0., 0.}}) {
-      const eval::Dual got = lit_at(smooth, 0, {at / 2, 0});
-      EXPECT_NEAR(got.v, value, 1e-9) << at;
-      EXPECT_NEAR(got.d[0], 2 * slope, 1e-9) << at;
-    }
-  }
+TEST(ExactFormulas, AStraightTableIsLitAsFolded) {
+  const auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = -1, .domain_max = 2, .dims = 2, .values = {0, 5, 1, 5, 4, 5, 2, 5}});
+  eval::Builder b;
+  const std::array outputs{b.sampled(table, 0, b.param(0) * 2.0, 0).id};
+  std::string error;
+  EXPECT_TRUE(Smoothed(b.graph, eval::validate(b.graph, error), outputs, 0).outputs.empty());
 }
 
 // Samples over time, a second apart: along rates by the cubic, and carried by a flow, whose own slopes move the place that is asked.
@@ -478,27 +467,32 @@ TEST(ExactFormulas, AReadingThatIsNotAsSaidIsNamed) {
 
 // However small the numbers are, and in a loop.
 TEST(ExactFormulas, SlopesOfSmallNumbersAreAsGood) {
-  auto table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = 1e-13, .dims = 1, .values = {0, 1e-13, 4e-13}});
+  std::mt19937 random(11);
+  const Grid1or2 near({{3, S::Spread::Pad, 0, 5e-14}}, 1, S::ColumnKind::Number, random), wide({{9, S::Spread::Pad, 0, 1}}, 1, S::ColumnKind::Number, random);
+  const auto read = [](eval::Builder& b, const Grid1or2& g, eval::E at) {
+    const eval::E place[] = {at, b.constant(0)};
+    return b.field(std::make_shared<const eval::FieldReading>(eval::FieldReading{g.grid, 0, 0}), 0, place);
+  };
   eval::Builder b;
-  const eval::E one = b.sampled(table, 0, b.param(0) * 1e-13) * 1e13;
   const auto two = b.loop(3, {b.constant(0)}, [&](eval::E k, std::span<const eval::E> s) { return std::vector{s[0] + eval::sin(b.param(0) + k) * 0.5}; });
-  const std::array outputs{(one + two[0]).id};
+  const std::array outputs{(read(b, near, b.param(0) * 1e-13) + two[0]).id};
   std::string error;
   const auto facts = eval::validate(b.graph, error);
   ASSERT_EQ(error, "");
-  const Smoothed smooth(b.graph, facts, outputs, 0);
-  const double u = .25;  // half way along the first piece: between the slopes 2 and 4 of its samples
-  const eval::Dual got = lit_at(smooth, 0, {u, 0});
-  EXPECT_NEAR(got.d[0], 3 + .5 * (std::cos(u) + std::cos(u + 1) + std::cos(u + 2)), 1e-9);
-  EXPECT_NEAR(got.v, .5 + .5 * (std::sin(u) + std::sin(u + 1) + std::sin(u + 2)), 1e-9);
+  const double u = .25;  // half way along the first piece: between the slopes of its two samples
+  const eval::Dual got = lit_at(Smoothed(b.graph, facts, outputs, 0), 0, {u, 0});
+  const auto& v = near.numbers;
+  EXPECT_NEAR(got.d[0], ((v[1] - v[0]) / .5 + (v[2] - v[0])) / 2 + .5 * (std::cos(u) + std::cos(u + 1) + std::cos(u + 2)), 1e-9);
+  EXPECT_NEAR(got.v, (v[0] + v[1]) / 2 + .5 * (std::sin(u) + std::sin(u + 1) + std::sin(u + 2)), 1e-9);
 
-  auto wide = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = 8, .dims = 1, .values = {0, 1, 4, 9, 16, 25, 36, 49, 64}});
   eval::Builder c;
-  const auto sum = c.loop(3, {c.constant(0)}, [&](eval::E k, std::span<const eval::E> s) { return std::vector{s[0] + c.sampled(wide, 0, c.param(0) + k)}; });
+  const auto sum = c.loop(3, {c.constant(0)}, [&](eval::E k, std::span<const eval::E> s) { return std::vector{s[0] + read(c, wide, c.param(0) + k)}; });
   const std::array out{sum[0].id};
   const auto known = eval::validate(c.graph, error);
   ASSERT_EQ(error, "");
-  EXPECT_NEAR(lit_at(Smoothed(c.graph, known, out, 0), 0, {1.25, 0}).d[0], 2 * (1.25 + 2.25 + 3.25), 1e-6);
+  double want = 0;
+  for (std::size_t k = 1; k < 4; ++k) want += (wide.numbers[k + 1] - wide.numbers[k - 1]) / 2 * .75 + (wide.numbers[k + 2] - wide.numbers[k]) / 2 * .25;
+  EXPECT_NEAR(lit_at(Smoothed(c.graph, known, out, 0), 0, {1.25, 0}).d[0], want, 1e-6);
 }
 
 // Where nothing counts by its alpha there is nothing, whatever the sums round by.

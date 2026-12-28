@@ -148,7 +148,7 @@ std::string sampled_error(const Graph& graph);
 /// NodeFacts::made, once the fields are bound (bind_tables): no processor can work out such a value, only its bounds.
 void find_made(const Graph& graph, std::span<NodeFacts> facts);
 
-/// Where a surface is folded: a Sampled node that its outputs reach, whose table has corners, read at a place that moves along
+/// Where a surface is folded: a Sampled node that its outputs reach, whose table is straight between its samples, read at a place that moves along
 /// one of the surface's own ways alone, `axis` (0: u, 1: v). Its folds are then lines across that way. (One read at a place
 /// that both move, or that goes by the loop around it, is not told: its folds are no lines of a grid.)
 struct Fold {

@@ -40,7 +40,7 @@ double rule(double lo, double hi, std::uint32_t dims, const std::vector<double>&
 TEST(SampledInPackages, BetweenTheSamples) {
   const auto table = [](const std::vector<double>& v, S::SamplesBetween by) {
     flatbuffers::FlatBufferBuilder fbb;
-    fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, double(v.size() - 1), 1, &v, false, by));
+    fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, double(v.size() - 1), 1, &v, by));
     return std::make_shared<const SampledTable>(*sampled_table({fbb.GetBufferPointer(), fbb.GetSize()}));
   };
   const auto wave = table({0, 1, 0, -1}, S::SamplesBetween::Curve), steps = table({0, 1, 0, -1}, S::SamplesBetween::Nearest);
@@ -192,16 +192,14 @@ TEST(SampledInPackages, TheBuildRefusesATableItCannotEvaluate) {
   EXPECT_NE(short_table.find("(Sampled)"), std::string::npos) << short_table;
   EXPECT_NE(short_table.find("fewer than 2 samples"), std::string::npos) << short_table;
 
-  const auto between = [&](S::SamplesBetween by, bool corners) {
+  const auto between = [&](S::SamplesBetween by) {
     flatbuffers::FlatBufferBuilder fbb;
     const std::vector<double> v{0, 1, 0};
-    fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 1, 1, &v, corners, by));
+    fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 1, 1, &v, by));
     return sampled_expression_problem({fbb.GetBufferPointer(), fbb.GetSize()});
   };
-  for (const auto by : {S::SamplesBetween::Straight, S::SamplesBetween::Curve, S::SamplesBetween::Nearest}) EXPECT_EQ(between(by, false), "");
-  EXPECT_EQ(between(S::SamplesBetween::Straight, true), "");
-  EXPECT_NE(between(S::SamplesBetween::Curve, true).find("has corners"), std::string::npos);
-  EXPECT_NE(between(S::SamplesBetween(3), false).find("unknown way"), std::string::npos);
+  for (const auto by : {S::SamplesBetween::Straight, S::SamplesBetween::Curve, S::SamplesBetween::Nearest}) EXPECT_EQ(between(by), "");
+  EXPECT_NE(between(S::SamplesBetween(3)).find("unknown way"), std::string::npos);
 
   const std::string component =
       refusal([&](Package& s) { translate(s, sampled(s, 0, 1, 2, {0, 1, 2, 3}, s.b.time(), 2)); });

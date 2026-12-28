@@ -71,7 +71,7 @@ class Reference {
     r.steps_ = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
     r.folds_ = k.folds;
     for (const eval::ExprNode& node : lowered->graph.nodes) r.inverses_ |= node.op == eval::ExprOp::Asin || node.op == eval::ExprOp::Acos;
-    for (const auto& [index, table] : graph.tables) r.smooth_ |= table && !table->corners;
+    for (const auto& [index, table] : graph.tables) r.smooth_ |= table && table->between == schema::SamplesBetween::Curve;
     // The leaves' order is the lowering's; what a leaf is, its node says.
     for (std::uint32_t s = 0; s < r.steps_; ++s) {
       Step step;
@@ -409,7 +409,7 @@ class Reference {
         const Sample& sample = at_[std::size_t(side * steps_ + s) * count + i];
         const V3 normal = cross(sample.d(0), sample.d(1)), n = w.n(c);
         if (!finite(n) || !(std::abs(length(n) - 1) <= 1e-5 || n == V3{})) ++out.a, out.say(where + "A: a normal of no length");
-        // Off its line a table with corners has one slope, and here no bound is asked for, which allows a coarse table's to be
+        // Off its line a straight table has one slope, and here no bound is asked for, which allows a coarse table's to be
         // mixed. A smooth one's is; and outside of the surface there may be nothing.
         if (smooth_ || !finite(normal) || !(length(normal) > 1e-6 * length(sample.d(0)) * length(sample.d(1)))) continue;
         ++out.sides;
@@ -553,7 +553,7 @@ class Reference {
   std::array<std::vector<bool>, 2> on_;  // of the lines across u and across v at each step, whether one lies on a fold
   std::array<float, 4> domain_{};
   bool inverses_ = false;  // asin or acos is in the graph
-  bool smooth_ = false;    // and a table without corners
+  bool smooth_ = false;    // and a table that is a curve
   std::vector<Step> step_;
   std::vector<Sample> at_;
 };

@@ -247,15 +247,13 @@ TEST(Tape, BetweenTheSamples) {
   check(palladion::schema::SamplesBetween::Nearest, 1, 0);
 }
 
-/// What a table's column gives in f32: the samples themselves at the ends and past them, nothing where the argument is no
-/// number, and a slope that goes from segment to segment without a step, the end's own at both ends and none past them.
+/// What a straight table's column gives in f32: the samples themselves at the ends and past them, nothing where the argument is
+/// no number, and the slope of its segment, at a sample that of the segment after it, the end's own at both ends and none past them.
 TEST(Tape, ATablesColumn) {
-  const auto smooth = samples(5, 0, 4, [](double x) { return x * x; });  // 0 1 4 9 16
-  auto folded = std::make_shared<pe::SampledTable>(*smooth);
-  folded->corners = true;
-  const auto at = [&](double u, bool corners = false) {
+  const auto table = samples(5, 0, 4, [](double x) { return x * x; });  // 0 1 4 9 16
+  const auto at = [&](double u) {
     pe::Builder b;
-    const auto y = b.sampled(corners ? folded : smooth, 0, b.param(0));
+    const auto y = b.sampled(table, 0, b.param(0));
     std::string err;
     const auto l = lower(b.graph, std::vector<std::uint32_t>{y.id, y.id, y.id}, 1, err);
     auto tape = compile_tape(*l, err);
@@ -265,18 +263,12 @@ TEST(Tape, ATablesColumn) {
     return std::pair(r.p[0], r.du[0]);
   };
   using R = std::pair<float, float>;
-  EXPECT_EQ(at(0), R(0, 1));
-  EXPECT_EQ(at(0.5), R(0.5f, 1.5f));  // between its segment's own slope, 1, and the 2 at the next sample
-  EXPECT_EQ(at(1), R(1, 2));
-  EXPECT_EQ(at(2.5), R(6.5f, 5));
+  for (double u : {0.0, 0.5}) EXPECT_EQ(at(u), R(float(u), 1));
+  EXPECT_EQ(at(1), R(1, 3));
+  EXPECT_EQ(at(2.75), R(7.75f, 5));
   EXPECT_EQ(at(4), R(16, 7));
   EXPECT_EQ(at(std::nextafter(4.0f, 5.0f)), R(16, 7));
   EXPECT_EQ(at(4.5), R(16, 0));
-  // With corners a segment has one slope, and a sample the slope of the segment after it.
-  for (double u : {0.0, 0.5}) EXPECT_EQ(at(u, true), R(float(u), 1));
-  EXPECT_EQ(at(1, true), R(1, 3));
-  EXPECT_EQ(at(2.75, true), R(7.75f, 5));
-  EXPECT_EQ(at(4, true), R(16, 7));
   EXPECT_EQ(at(-1), R(0, 0));
   EXPECT_EQ(at(1e30), R(16, 0));
   for (double u : {double(NAN), double(INFINITY), -double(INFINITY)}) EXPECT_TRUE(std::isnan(at(u).first)) << u;

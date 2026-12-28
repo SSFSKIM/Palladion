@@ -58,7 +58,7 @@ struct Reading {
   double width = 0;               // of a mean
   U twin = 0;                     // of a made column: the one that holds the same numbers
   bool slopes = true;             // whether its slope is the mix of those at the places
-  bool teeth = false;             // whether kTeeth is added along u, a table with corners
+  bool teeth = false;             // whether kTeeth is added along u, a straight table
 };
 
 class SurfaceFields : public testing::Test {
@@ -77,9 +77,9 @@ class SurfaceFields : public testing::Test {
     E z = b.field(nullptr, U(all.size() - 1), at);
     if (r.teeth) {
       const auto t = std::make_shared<eval::SampledTable>();
-      t->domain_min = 0, t->domain_max = 6, t->dims = 1, t->values = kTeeth, t->corners = true;
+      t->domain_min = 0, t->domain_max = 6, t->dims = 1, t->values = kTeeth;
       flatbuffers::FlatBufferBuilder fbb;
-      fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 6, 1, &kTeeth, true));
+      fbb.Finish(S::CreateSampledFunctionDirect(fbb, 0, 6, 1, &kTeeth));
       z = z + b.sampled(t, s.resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}), 6.0 * u, 0);
     }
     s.surface(0, u, v, z, samples);

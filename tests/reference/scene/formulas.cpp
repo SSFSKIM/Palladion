@@ -138,7 +138,7 @@ Tables tables(const Along& x, const Along& y, const std::function<double(std::ui
       if (i) n(i, j, 1) = n(i - 1, j, 1) + (n(i - 1, j, 0) + n(i, j, 0)) / 2;
       if (j) n(i, j, 2) = n(i, j - 1, 2) + (n(i, j - 1, 0) + n(i, j, 0)) / 2, n(i, j, 3) = n(i, j - 1, 3) + (n(i, j - 1, 1) + n(i, j, 1)) / 2;
     }
-  out.table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = double(across * down - 1), .dims = 4, .values = std::move(v), .corners = true});
+  out.table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = double(across * down - 1), .dims = 4, .values = std::move(v)});
   return out;
 }
 
@@ -292,18 +292,6 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
   return {held, &*held->grid};
 }
 
-/// The slopes at a table's samples, of every component.
-std::shared_ptr<const eval::SampledTable> slopes_of(const eval::SampledTable& t) {
-  auto out = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = t.domain_min, .domain_max = t.domain_max, .dims = t.dims});
-  const std::size_t n = t.count();
-  const double step = (t.domain_max - t.domain_min) / double(n - 1);
-  for (std::size_t i = 0; i < n; ++i) {
-    const std::size_t low = i ? i - 1 : 0, high = std::min(i + 1, n - 1);
-    for (std::size_t j = 0; j < t.dims; ++j) out->values.push_back((t.values[high * t.dims + j] - t.values[low * t.dims + j]) / (double(high - low) * step));
-  }
-  return out;
-}
-
 /// Readings of samples as formulas over their numbers at whole places.
 struct Curves {
   eval::Graph& graph;
@@ -401,7 +389,7 @@ struct Curves {
   std::uint32_t of(const eval::SampledTable& t, const eval::ExprNode& n, schema::SamplesBetween between) {
     const double last = t.count() - 1.;
     const auto [entry, fresh] = tables.try_emplace(&t, next_table);
-    if (fresh) graph.tables[next_table++] = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = last, .dims = t.dims, .values = t.values, .corners = true});
+    if (fresh) graph.tables[next_table++] = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = last, .dims = t.dims, .values = t.values});
     const auto at = [&](std::uint32_t k) { return pen.put({.op = Op::Sampled, .a = k, .index = n.index, .resource = entry->second}); };
     const std::uint32_t q = pen.held(pen.mul(pen.op(Op::Div, pen.sub(n.a, pen.number(t.domain_min)), pen.number(t.domain_max - t.domain_min)), pen.number(last)), 0, last);
     if (between == schema::SamplesBetween::Nearest) return at(least(pen.op(Op::Floor, pen.add(q, pen.number(.5))), pen.number(last)));
@@ -494,7 +482,7 @@ bool knows(schema::SamplesBetween between) {
   for (int k = -3; k <= 23; ++k) places.push_back({k * .2 + .03});
   const std::vector<double> numbers{0, 5, 1, -2, 1, 7, 3, 7, 0, 1};
   flatbuffers::FlatBufferBuilder of_table;
-  of_table.Finish(schema::CreateSampledFunctionDirect(of_table, 0, 4, 2, &numbers, false, between));
+  of_table.Finish(schema::CreateSampledFunctionDirect(of_table, 0, 4, 2, &numbers, between));
   auto table = eval::sampled_table({of_table.GetBufferPointer(), of_table.GetSize()});
   if (!table) return false;
   const auto held = std::make_shared<const eval::SampledTable>(std::move(*table));
@@ -626,7 +614,6 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
   const auto smooth = [&](std::uint32_t i) {
     const eval::ExprNode& n = from.nodes[i];
     if (!reached[i] || (i < own.size() && own[i])) return false;
-    if (n.op == Op::Sampled) return depends(n.a) && !from.tables.at(n.resource)->corners;
     if (n.op != Op::Field) return false;
     const eval::FieldReading& reading = *from.fields.at(n.index);
     if (reading.field->kind(reading.column) == schema::ColumnKind::Whole || n.args.size() > reading.field->axes() + 1) return false;
@@ -636,7 +623,7 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
   for (std::uint32_t i = 0; i < from.nodes.size(); ++i) any |= smooth(i);
   if (!any) return;
   graph = from;
-  std::uint32_t next = from.fields.empty() ? 0 : from.fields.rbegin()->first + 1, next_table = from.tables.empty() ? 0 : from.tables.rbegin()->first + 1;
+  std::uint32_t next = from.fields.empty() ? 0 : from.fields.rbegin()->first + 1;
   Pen pen{graph};
   std::map<std::uint32_t, std::uint32_t> known_held;
   // The value of a node of the graph as it was, without a slope: worked out beforehand and read. Within a loop there is no beforehand: it is
@@ -657,7 +644,6 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
     }
     return pen.put({.op = Op::Select, .a = in, .b = x, .c = pen.number(0)});
   };
-  std::map<const eval::SampledTable*, std::uint32_t> tables;
   std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t, bool>, std::uint32_t> fields;  // the first of its entries
   std::vector<std::uint32_t> to(from.nodes.size());
   for (std::uint32_t i = 0; i < from.nodes.size(); ++i) {
@@ -677,15 +663,6 @@ Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> kno
     }
     // The value at the places that were asked, and how far each has gone from there, which is nothing, times the slope there.
     const auto gone = [&](std::uint32_t v, std::uint32_t slope, std::uint32_t at, std::uint32_t stood) { return pen.add(v, pen.mul(slope, pen.sub(at, stood))); };
-    if (was.op == Op::Sampled) {
-      const eval::SampledTable& t = *from.tables.at(was.resource);
-      const auto [entry, fresh] = tables.try_emplace(&t, next_table);
-      if (fresh) graph.tables[next_table++] = slopes_of(t);
-      const bool in_loop = known[was.a].free;
-      const std::uint32_t stood = still(was.a, in_loop), slope = within(was.a, pen.put({.op = Op::Sampled, .a = was.a, .index = was.index, .resource = entry->second}), t.domain_min, t.domain_max);
-      to[i] = gone(still(i, in_loop), still(slope, in_loop), to[was.a], stood);
-      continue;
-    }
     const eval::FieldReading& reading = *from.fields.at(was.index);
     const eval::GridField& field = *reading.field;
     const std::uint32_t axes = field.axes(), moment = was.args[axes];

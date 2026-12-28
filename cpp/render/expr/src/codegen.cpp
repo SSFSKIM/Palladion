@@ -35,7 +35,7 @@ struct Walker {
   // Where an argument lies among a table's samples: columns of one table at one argument share it.
   struct Place {
     V i, f, last, scale;  // the sample before it, how far past that, the last sample
-    V slope, smooth;      // whether it has a slope, and whether that is the samples' or the segment's
+    V slope;              // whether it has a slope
   };
   V texture_base;                                              // of the step
   std::map<std::array<std::uint32_t, 4>, std::uint32_t> texels;  // by scope, the texture, the two places
@@ -213,7 +213,6 @@ struct Walker {
       p.i = T.un(Un::FToU, low);
       p.f = T.bin(Bin::FSub, held, low);
       if (curve || any(x)) {
-        p.smooth = T.bin(Bin::ULt, words, T.ulit(kCorners));
         // At the domain's two ends the argument may be a rounding outside: the end's own slope holds there.
         const V reach = T.bin(Bin::FAdd, p.last, T.bin(Bin::FMul, T.un(Un::FAbs, x.v), p.scale));
         p.slope = T.bin(Bin::FLe, T.un(Un::FAbs, T.bin(Bin::FSub, free, held)), T.bin(Bin::FMul, T.flit(0x1p-20f), reach));
@@ -230,15 +229,15 @@ struct Walker {
     const auto step = [&](V u, V v) { return add(u, mul(p.f, v)); };
     const auto value = [&](V v) { return guard(T.sel(T.bin(Bin::FLt, p.f, one), v, b)); };
     if (!curve && !any(x)) return {value(step(a, rise)), {}};
-    const V one_before = T.bin(Bin::And, p.smooth, T.bin(Bin::ULt, T.ulit(0), p.i));
+    const auto result = [&](V v, V d) { return chain(x, value(v), T.sel(p.slope, mul(d, p.scale), zero())); };
+    if (!curve) return result(step(a, rise), rise);
+    const V one_before = T.bin(Bin::ULt, T.ulit(0), p.i);
     const V before = bits_at(T.sel(one_before, whole(start, 0xFFFFFFFFu), start));
-    const V more = T.bin(Bin::And, p.smooth, T.bin(Bin::FLt, T.un(Un::UToF, whole(p.i, 1)), p.last));
+    const V more = T.bin(Bin::FLt, T.un(Un::UToF, whole(p.i, 1)), p.last);
     const V after = bits_at(T.sel(more, whole(start, 2), start));
-    const auto have = [&](V inside, V v) { return curve ? T.bin(Bin::And, inside, T.un(Un::Not, endless(v))) : inside; };
+    const auto have = [&](V inside, V v) { return T.bin(Bin::And, inside, T.un(Un::Not, endless(v))); };
     const V m0 = T.sel(have(one_before, before), mul(half, sub(b, before)), rise);
     const V m1 = T.sel(have(more, after), mul(half, sub(after, a)), rise);
-    const auto result = [&](V v, V d) { return chain(x, value(v), T.sel(p.slope, mul(d, p.scale), zero())); };
-    if (!curve) return result(step(a, rise), step(m0, sub(m1, m0)));
     const V two = T.flit(2), three = T.flit(3);
     const V q = sub(sub(mul(three, rise), mul(two, m0)), m1), r = sub(add(m0, m1), mul(two, rise));
     return result(step(a, step(m0, step(q, r))), step(m0, step(mul(two, q), mul(three, r))));

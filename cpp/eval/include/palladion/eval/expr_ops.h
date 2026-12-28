@@ -96,7 +96,6 @@ struct SampledTable {
   double domain_min = 0, domain_max = 1;
   std::uint32_t dims = 1;
   std::vector<double> values;
-  bool corners = false;  // a surface over it is lit as folded at its samples, not as smooth: K8's tangent
   schema::SamplesBetween between = schema::SamplesBetween::Straight;
   /// The least and the greatest of each component in every whole block of kBlock samples, then in every kBlock of those, and so on:
   /// what a box that spans millions of samples reads in place of them. Empty: they are all read. sampled_table fills it.
@@ -135,7 +134,7 @@ struct OpContext {
 /// Sampled is component `index` of its table at x; NaN at a nonfinite x, the exact end samples at and
 /// past the ends. Inside, s = (x - min) / (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i,
 /// in that order. Straight clamps v[i] + f * (v[i+1] - v[i]) to the samples and takes the slope of
-/// segment i (0 outside [min, max)); its legacy f32 tangent mixes the samples' slopes unless folded.
+/// segment i (0 outside [min, max)).
 /// Curve uses common.fbs's polynomial and its derivative, including the one-sided slope at either end.
 /// Nearest steps at f = 1/2 and has no slope. A rounded s that lies just below a knot belongs to the
 /// segment before it. The box holds both sides of each corner and the range between the samples too.

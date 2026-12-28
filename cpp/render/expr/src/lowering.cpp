@@ -88,10 +88,7 @@ constexpr LowerRow kRows[] = {
     {ExprOp::Sampled, "Sampled", op_tape(ExprOp::Sampled), F::Composite, 0, "aux[at + i], floor, *, +, ?:",
      "a column of a table (columns.h): s = (a - min) scale held to [0, n - 1], i = min(floor(s), n - 2), f = s - i, "
      "the stated cubic and its slope, nearest with no slope, or straight; v[i+1] where f is 1, NaN where a is not finite. "
-     "For straight the tangent is not that line's: "
-     "the slopes at its two samples, each the mean of the segments beside it, mixed by f, so that a surface over a "
-     "smooth function's samples is lit as smooth, as a mesh of them is; the first and last segment's own at the ends, 0 outside. "
-     "A table with corners has its segment's own slope"},
+     "Straight has its segment's own slope, and past either end the slope is 0"},
     {ExprOp::Column, "Column", T::None, F::CpuOnly, 0, "none",
      "a value of a table of rows: a load where a column is worked out for every row (lower_rows, rows.h); validation refuses "
      "it in a parametric surface, and lower() in any graph it is given"},

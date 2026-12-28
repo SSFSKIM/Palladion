@@ -83,7 +83,6 @@ std::string sampled_expression_problem(std::span<const std::uint8_t> bytes) {
   if (!(f->domain_min() < f->domain_max() && std::isfinite(f->domain_max() - f->domain_min())))
     return "has a domain that is not finite with its minimum below its maximum and a finite width";
   if (f->between() > S::SamplesBetween::MAX) return "goes from sample to sample in an unknown way";
-  if (f->corners() && f->between() != S::SamplesBetween::Straight) return "has corners at its samples, and is not straight between them";
   const auto& v = *f->values();
   for (std::uint32_t k = 0; k < v.size(); ++k) {
     if (!std::isfinite(v[k])) return "holds a sample that is not finite";
@@ -101,7 +100,6 @@ std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes) {
   t.domain_max = f->domain_max();
   t.dims = f->dims();
   t.values.assign(f->values()->begin(), f->values()->end());
-  t.corners = f->corners();
   t.between = f->between();
   t.find_ranges();
   return t;
