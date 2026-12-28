@@ -500,7 +500,7 @@ void set_near_light(schema::PresetT& p, const W::RenderSettings* s) {
   const std::string_view kind = group.starts_with("paths.") ? render::traced::kLightArrived : render::sky::kGather;
   bool there = false;
   for (auto& line : p.class_preferences)
-    if (line->node == kind && line->device_class == schema::DeviceClass::VulkanCore) line->implementations = {group}, there = true;
+    if (line->node == kind && line->device_class == schema::DeviceClass::vulkan_core) line->implementations = {group}, there = true;
   if (!there) throw std::runtime_error("light \"near\" is found on Vulkan alone, by a device that traces rays");
 }
 }  // namespace
