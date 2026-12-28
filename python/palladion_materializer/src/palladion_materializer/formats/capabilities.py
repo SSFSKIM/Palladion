@@ -141,7 +141,7 @@ LIBRARY: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
         spec_fields={**_BASE_FIELDS, "name": "string", "resolution": "one:1k,2k,4k,8k"}),
 })
 
-# Services that make a mesh of one picture, a paid call each (``adapters/hi3d.py``, ``adapters/tripo.py``). Prices, limits and names are those of their
+# Services that make a mesh of one picture, a paid call each (``adapters/services.py``). Prices, limits and names are those of their
 # documents on 2026-12-28; a name that moves ("latest") isn't taken. Neither promises the same mesh for the same request.
 _SERVICE = {"kind": "mesh", "max_inputs": {"view_front": 1}, "as_is": True, "renditions": _ONE, "allowed_renditions": {"draft": {}, "final": {}}, "most_bytes": 20_000_000}
 SERVICES: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
