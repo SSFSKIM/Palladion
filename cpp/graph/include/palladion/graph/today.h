@@ -75,7 +75,7 @@ struct TodayRoots {
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
   /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself, but no frame that has lines.
   std::array<std::uint32_t, 2> wide{};
-  std::uint32_t margin = 0;  // how much of that lies past each side of the picture, for a frame that has lines
+  std::uint32_t margin = 0;  // how much of that lies past each side of the picture, for a frame that has lines, or copies that stand apart
   /// With `wide`, of a frame that is described with the middle of its shutter: the next surface behind each pixel's nearest
   /// one is drawn and lit too, in the tiles where something may be seen past an edge (engine.surfaces.behind.wide). How much
   /// farther it lies at the least, in the raster's depth. Such a frame may hold still.
@@ -121,13 +121,15 @@ struct TodayRoots {
   /// And the one that says where its lines are in the view (view3d::kLines), of a frame that has some.
   std::function<NodeRef(GraphBuilder&)> lines{};
   /// With `wide`, of a frame with a step in the middle of its shutter whose copies of flat pictures stand apart
-  /// (scene::with_crowds): adds the nodes that draw them (cpp/render/view3d/crowd.h), behind the view's surfaces, which have their raster or are taken along
-  /// their motion (`need`: the view's engine.shutter.need), and parted by its transparent layer where it has one. What engine.shutter.lookup reads of them: the list, and what is laid, the slabs and the coarse
-  /// layer.
+  /// (scene::with_crowds): adds the nodes that draw them (cpp/render/view3d/crowd.h), against what stands at the picture's pixels: `tiles` and `solids` are
+  /// engine.solids.tiles and engine.solids; `parted`: some of it lets the copies through. What engine.shutter.lookup reads of them: the list, and what is laid, the
+  /// slabs and the coarse layer.
   struct Crowd {
-    std::vector<Input> copies, slabs, coarse, hides, cards;  // `hides` with a coarse layer where something moves: what stands before it
+    std::vector<Input> copies, slabs, coarse, cards;
   };
-  std::function<Crowd(GraphBuilder&, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass)> crowd{};
+  std::function<Crowd(GraphBuilder&, NodeRef tiles, NodeRef solids, bool parted)> crowd{};
+  /// And before that the one that says in which tiles they ask engine.solids for its pixels (view3d::kCrowdAsks).
+  std::function<NodeRef(GraphBuilder&, NodeRef tiles)> crowd_asks{};
   /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
   /// tests of what frames share, by kinds of their own. None: nothing.
   std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};

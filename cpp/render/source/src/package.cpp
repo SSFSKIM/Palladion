@@ -1133,17 +1133,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
   const view3d::CrowdView hides{margin, 1};
   if (view3d::has_crowd(*description))
-    roots.crowd = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, graph::NodeRef need, std::optional<graph::NodeRef> glass) {
+    roots.crowd = [&](graph::GraphBuilder& b, graph::NodeRef tiles, graph::NodeRef solids, bool parted) {
       view3d::CrowdShares shares;
       if (!casters.empty() && registry_->kind(shadows::kPlacedLight))
         shares = [&](graph::GraphBuilder& of, graph::NodeRef list) { return shadows::add_crowd_light(of, *description, list, add_casters(of), hides.step); };
-      const view3d::CrowdNodes n = view3d::add_crowd_on(b, *description, settings.output_width, settings.output_height, hides, surfaces, need, glass, shares);
+      const view3d::CrowdNodes n = view3d::add_crowd(b, *description, settings.output_width, settings.output_height, hides, view3d::CrowdBehind{tiles, solids}, parted, shares);
       graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}, {}, {}};
       if (n.low) out.coarse.push_back(graph::Input::of(*n.low));
-      if (n.low && n.hides) out.hides.push_back(graph::Input::of(*n.hides));
       if (n.cards) out.cards.push_back(graph::Input::of(*n.cards));
       return out;
     };
+  roots.crowd_asks = [&](graph::GraphBuilder& b, graph::NodeRef tiles) { return view3d::add_crowd_asks(b, *description, hides, tiles); };
   roots.copies = [&](graph::GraphBuilder& b) {
     // Of opaque cards the small ones are the crowd's, which says which they are.
     const bool shared = std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->crowd && std::ranges::any_of(p.run->draws, [](const scene::Draw3& w) { return w.flat && !w.apart(); }); });

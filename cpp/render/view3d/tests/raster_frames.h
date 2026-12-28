@@ -29,6 +29,7 @@
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
+#include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/shutter.h"
 #include "scratch.h"
@@ -460,6 +461,8 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces, kWideBehindSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
     capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
+    const auto [across, down] = solid_tiles(ask.width, ask.height);
+    for (const char* member : {"", ".middle"}) capacities.learn({kSolids, std::string(kSolids) + member, "tiles", preset.key}, A(across) * down);
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
@@ -498,7 +501,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
-  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
+  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin}, roots.margin = producers.shutter->margin;
   if (ask.more) ask.more(desc, *settings, store, producers, roots);
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;

@@ -28,8 +28,8 @@ struct CrowdHead {
     uint2 size, beside;                // of the picture; how many slices lie beside one another in the targets, and below
     float focal, near;                 // px: x / z times it, from `middle`
     float2 middle;
-    float2 depth;                      // of what hides: x + y / z is the raster's depth at a distance
-    uint2 margin;                      // where the frame begins in the picture that has it where nothing moves
+    float2 depth;                      // x + y / z is the depth at a distance in the raster of the opaque ones
+    uint2 tiles;                       // of the picture, as engine.solids has them (crowd_behind.slang)
     uint coarse, units;                // px a side of a texel of the coarse layer; 0: no copy goes there
     uint2 low, lowBeside;              // that layer's size, and its levels beside one another
     float dense;                       // so many screens they cover before they are drawn in parts
@@ -82,7 +82,8 @@ struct CrowdFound {                    // after the head
     uint cells[kCrowdGrids];           // how many pieces there would be on each of the grids, at most
     uint pieces, cards, nothing;       // and how many there are; and how many opaque copies, which come after the others in `copies`
     uint4 drawn;                       // indirect draws of those, one for each picture of crowd_cards.slang's
-    uint4 lit;                         // a dispatch over the copies seen, 64 a group and 1024 groups a row
+    uint4 lit;                         // a dispatch over the copies seen, 64 a group and 1024 groups a row,
+    uint4 asks;                        // and over all that `copies` has
 };
 // What engine.crowd.light leaves: the most that any copy shows, a float, and three words of nothing; then for each copy that is
 // seen and each of its poses three words of halves: what its colour is times to be the light that it sends, and what it sends besides
@@ -106,7 +107,7 @@ static const uint kCrowdNone = 0xFFFFFFFFu;
 CrowdFound* crowdFound(CrowdHead* head) { return (CrowdFound*)(head + 1); }
 CrowdWear* crowdWears(CrowdHead* head) { return (CrowdWear*)(crowdFound(head) + 1); }
 float distanceOf(uint key) { return asfloat((key & 0x3FFFFFFFu) << 1); }
-// What hides copies, of each 8 x 8 pixels of the frame the least and the most depth, for a slice after another.
+// How near the opaque cards are, of each 8 x 8 pixels of the frame the least and the most, for a slice after another.
 uint2 crowdSquares(CrowdHead* head) { return (head->size + 7u) / 8u; }
 uint crowdSquare(CrowdHead* head, uint2 square, uint slice) { const uint2 n = crowdSquares(head); return (slice * n.y + square.y) * n.x + square.x; }
 // Which of a pixel's places the opaque cards stand on at some moment of the shutter: behind the squares of engine.crowd.cards' `about`, a word

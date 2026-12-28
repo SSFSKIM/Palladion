@@ -27,5 +27,3 @@ float4 crowdLowBetween(CrowdHead* head, DescriptorHandle<Texture2D<float4>> sums
     const float4 all = crowdLow(head, sums, at, to), before = crowdLow(head, sums, at, from);
     return before.a < 1e-4 ? float4(0, 0, 0, 1) : float4(max(all.rgb - before.rgb, 0.0), all.a) / before.a;
 }
-// How far away what has this depth in the picture that hides copies is; 0 for the depth of nothing.
-float crowdDistance(CrowdHead* head, float depth) { return depth > 0 ? head->depth.y / (depth - head->depth.x) : 0.0; }

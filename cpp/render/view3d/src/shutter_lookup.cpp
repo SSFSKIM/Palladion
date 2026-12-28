@@ -17,6 +17,7 @@
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lines_tiles.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_crowd_shaders.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
@@ -36,7 +37,7 @@ static_assert(sizeof(FinishGivenPush) == shaders::push::view_motion::given::size
 namespace posed = shaders::push::view_moved_posed;
 static_assert(sizeof(PosedMoved) == posed::g::size && offsetof(PosedMoved, tiles) == posed::g::offset::tiles && offsetof(PosedMoved, bent) == posed::g::offset::bent &&
               offsetof(PosedMoved, k) == posed::g::offset::k && offsetof(PosedMoved, motion) == posed::g::offset::motion);
-enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Seen, Pictures, Lines, Copies, Slabs, Coarse, Hidden, Touched };
+enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Seen, Pictures, Lines, Copies, Slabs, Coarse, Stands, Touched };
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 // In the member for draws that change their shape, last, what draws the motion of those in the layer under the nearest.
@@ -62,8 +63,8 @@ static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == til
 struct CrowdRef {
   Address head = 0;
   U flags = 0, pad = 0;
-  Address low = 0, light = 0, second = 0, under = 0, under_second = 0, then = 0, cards = 0;
-  U pad2[10]{};
+  Address low = 0, light = 0, second = 0, under = 0, under_second = 0, tiles = 0, asked = 0, solid = 0, veil = 0, cards = 0;
+  U pad2[4]{};
 };
 static_assert(sizeof(CrowdRef) == 112);
 struct CrowdTilesPush {
@@ -101,11 +102,11 @@ struct Member {
   Address lined_at() const { return overlays_at() + kRefsEnd + kCardsRef; }
 };
 struct Asked {
-  bool below, glass, shapes, codes, cards, middle, crowd, low, hidden, touched;
+  bool below, glass, shapes, codes, cards, middle, crowd, low, touched;
   U lines;  // how many pictures of lines
   template <class N>
   Asked(const N& n, const Member& m) : below(!n.inputs[Below].empty()), glass(!n.inputs[Layer].empty()), shapes(m.draws_shapes()), codes(m.bits > 0), cards(!n.inputs[Pictures].empty()), middle(m.middle),
-                                       crowd(!n.inputs[Copies].empty()), low(!n.inputs[Coarse].empty()), hidden(!n.inputs[Hidden].empty()), touched(!n.inputs[Touched].empty()), lines(U(n.inputs[Lines].size())) {}
+                                       crowd(!n.inputs[Copies].empty()), low(!n.inputs[Coarse].empty()), touched(!n.inputs[Touched].empty()), lines(U(n.inputs[Lines].size())) {}
 };
 std::vector<Pass> order(const Asked& a) {
   std::vector<Pass> out;
@@ -204,7 +205,10 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
     for (U k = 0; k < (1u + more) * (1u + parted); ++k)
       if (all || k % (1u + more) == 0) p.uses.push_back({SlotRef::input(Slabs, 0, k), Read, cs});
     if (asked.low) p.uses.push_back({SlotRef::input(Coarse), Read, cs});
-    if (all && asked.hidden) p.uses.push_back({SlotRef::input(Hidden, 0, HidesThen), Read, cs});
+    if (all && asked.low) {
+      p.uses.push_back({SlotRef::input(Stands, 0, SolidTilesOf), Read, cs});
+      for (const U k : {SolidsAsked, SolidsSolid, SolidsVeil}) p.uses.push_back({SlotRef::input(Stands, 1, k), Read, cs});
+    }
     if (all && asked.touched) p.uses.push_back({SlotRef::input(Touched, 0, CardsAbout), Read, cs});
   };
   const auto seen = [&](PassTemplate& p) {
@@ -381,7 +385,7 @@ std::string mismatch(const SizeContext& c, const Member& member) {
   const bool crowd = has_crowd(*f.description), low = crowd && f.producers.crowd && f.producers.crowd->head.coarse;
   if (crowd && (!member.middle || !f.producers.crowd || f.producers.crowd->view != view)) return "the shutter lays copies of flat pictures on one view alone, and takes what was prepared for them";
   if (n.inputs[Copies].size() != U(crowd) || n.inputs[Slabs].size() != U(crowd) || n.inputs[Coarse].size() != U(low)) return "the shutter takes a frame's copies of flat pictures, their slabs and their coarse layer where it has any";
-  if (n.inputs[Hidden].size() != U(low && f.producers.crowd->head.slices > 1)) return "the shutter takes what hides the coarse layer of its copies where something moves";
+  if (n.inputs[Stands].size() != (low ? 2 : 0)) return "the shutter takes what solid stands before the coarse layer of its copies";
   if (n.inputs[Touched].size() != U(crowd && CrowdPlan::of(*f.description, c.width, c.height).cards)) return "the shutter takes which places the opaque copies of flat pictures stand on where a frame has some";
   if (n.inputs[Lines].size() != std::size_t(std::popcount(lined_of(*f.description)))) return "the shutter takes a picture of each kind of lines that the frame has";
   return "";
@@ -626,7 +630,10 @@ void record(RecordContext& c, const Member& member) {
       if (asked.glass) p.under = slab(1 + more);
       if (asked.glass && more) p.under_second = slab(3);
       if (asked.low) p.low = by.handle(SlotRef::input(Coarse));
-      if (asked.hidden) p.then = by.handle(SlotRef::input(Hidden, 0, HidesThen));
+      if (asked.low) {
+        const auto of = [&](U component) { return by.address(SlotRef::input(Stands, 1, component)); };
+        p.tiles = by.address(SlotRef::input(Stands, 0, SolidTilesOf)), p.asked = of(SolidsAsked), p.solid = of(SolidsSolid), p.veil = of(SolidsVeil);
+      }
       if (asked.touched) p.cards = by.address(SlotRef::input(Touched, 0, CardsAbout));
       put_record(*e, c.pipelines[CsRefs], refs + member.overlays_at() + kRefsEnd, p);
     }
@@ -801,16 +808,16 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   light.name = "light", light.list = true;
   below.name = "under", below.list = true;
   glass.name = "glass", glass.list = true;
-  PortDecl seen, copies, slabs, coarse, hidden, touched;
+  PortDecl seen, copies, slabs, coarse, stands, touched;
   seen.name = "seen", seen.list = true;  // the views' own surfaces with their raster, where cards are read as pictures
   lines.name = "lines", lines.list = true;
   // The frame's copies of flat pictures, which stand in no view (crowd.h).
   copies.name = "copies", copies.structure = Structure::Records, copies.list = true;
   slabs.name = "slabs", slabs.list = true;
   coarse.name = "coarse", coarse.list = true;
-  hidden.name = "hides", hidden.list = true;
+  stands.name = "stands", stands.structure = Structure::Records, stands.list = true;
   touched.name = "touched", touched.list = true;
-  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, seen, whole->inputs.at(2), lines, copies, slabs, coarse, hidden, touched};
+  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, seen, whole->inputs.at(2), lines, copies, slabs, coarse, stands, touched};
   require(r.add_kind(std::move(k), &error));
   ensure_lines_drawn_form(r);
   // The first for the frames without a surface that changes its shape, and the same two for one view in the middle; and of the frames with
@@ -826,12 +833,15 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
     i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}, {kDrawnForm}, {coverage2d::kLayerForm}, {kLinesDrawnForm}, {kCrowdListForm},
-                {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}, {kCrowdHidesForm}, {cards_form(false, false), cards_form(true, false), cards_form(false, true), cards_form(true, true)}}};
+                {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}, {kSolidTilesForm, kSolidsForm}, {cards_form(false, false), cards_form(true, false), cards_form(false, true), cards_form(true, true)}}};
     i.exec = lookup_executable(shapes, middle, with);
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {with.middle ? kOneViewGiven : kTwoViewsGiven}, &error));
-  if (r.kind(view3d::kLines)) register_lines_tiles(r, with.middle || with.crowds);
+  std::vector<std::string> ask;  // what solid stands at the picture's pixels
+  if (r.kind(kLines)) register_lines_tiles(r), ask.push_back(kLineTilesForm);
+  if (with.crowds) ask.push_back(kCrowdAsksForm);
+  if (!ask.empty()) register_solids(r, std::move(ask), with.given_middle());
 }
 
 }  // namespace palladion::render::view3d

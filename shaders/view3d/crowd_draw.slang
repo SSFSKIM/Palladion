@@ -10,16 +10,19 @@
 import palladion.gpu.push;
 #include "crowd_over.slang"
 #include "crowd_colour.slang"
+#include "crowd_behind.slang"
 struct Push {
     CrowdHead* head;
     float* copies;
     uint batch, flags;                          // the batch to draw, or kWhole; kNearest...
-    [MayBeNull] float2* about;                  // what hides, by squares (crowdSquare); not read without kHides
     [MayBeNull] uint* light;                    // engine.crowd.light's; not read with kNearest
-    DescriptorHandle<Texture2DMS<float, 4>> solids;  // it itself where nothing moves
-    DescriptorHandle<Texture2D<float2>> then;   // and else: for each slice two depths, of its halves; then of what parts the crowd, for two slices each
+    [MayBeNull] SolidTile* tiles;               // what stands there (CrowdBehind); not read without kHides
+    [MayBeNull] SolidAsked* asked;
+    [MayBeNull] SolidPixel* solid;
+    [MayBeNull] VeilPixel* veil;
+    [MayBeNull] float2* about;                  // how near the opaque cards are, by squares (crowdSquare); not read without kCards
+    DescriptorHandle<Texture2D<float2>> then;   // and at each pixel, for each slice of its halves
     DescriptorHandle<Texture2D<float4>> low;    // what the coarse layer adds up to; in fsShut the target
-    DescriptorHandle<Texture2D<float2>> parts;  // where nothing moves, in x the depths of what stands in the crowd and lets it through; none above 0: nothing
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
 static const uint kWhole = 0xFFFFFFFFu;
@@ -27,14 +30,16 @@ static const uint kNearest = 1u;  // draw what has weight alone
 static const uint kCoarse = 2u;   // the coarse layer's copies
 static const uint kUnderLow = 4u;  // there are coarse copies
 static const uint kBoth = 8u;      // of the copies some are light and some are shown as they are
-static const uint kParted = 16u;   // Push::parts is there
-static const uint kHides = 32u;    // something solid is there
+static const uint kParted = 16u;   // some of what stands there lets them through
+static const uint kHides = 32u;    // Push::tiles and the others are there
+static const uint kCards = 64u;    // Push::about and `then` are
 static const float kWeight = 0.5;     // the opacity from which on a copy parts what lies before it from what lies behind
 static const float kLeast = 4.0;      // and the least it has to be on the picture, px
 static const float kAcross = 0.577;
 
 CrowdFound* found() { return crowdFound(gPush.head); }
 CrowdWear* wears() { return crowdWears(gPush.head); }
+CrowdBehind behind() { return { gPush.tiles, gPush.asked, gPush.solid, gPush.veil }; }
 static const uint kFlagDisplay = 2u;  // of a look: shown as it is
 
 struct Varying {
@@ -161,38 +166,43 @@ Part stretch(float2 a, float2 b, float2 x, float2 y, float2 texel) {
 }
 
 // ---- what hides a copy
-float rasterDepth(float distance) { return gPush.head->depth.x + gPush.head->depth.y / distance; }
 int2 hidingPixel(float2 at) { return clamp(int2(floor(at)), 0, int2(gPush.head->size) - 1); }
 bool still() { return gPush.head->poses < 2; }
 // 1: before all that is solid thereabouts, 0: behind it all, -1: that has to be asked.
 int seenAtOnce(float2 at, float nearest, float farthest, uint slice) {
-    if ((gPush.flags & kHides) == 0) return 1;
-    const float2 about = gPush.about[crowdSquare(gPush.head, uint2(hidingPixel(at)) / 8, slice)];
-    return rasterDepth(farthest) > about.y ? 1 : rasterDepth(nearest) <= about.x ? 0 : -1;
+    const uint2 px = uint2(hidingPixel(at));
+    float2 about = 0.0;
+    if ((gPush.flags & kHides) != 0) {
+        const SolidTile tile = gPush.tiles[crowdTile(gPush.head, px)];
+        about = float2(tile.least, tile.most);
+    }
+    if ((gPush.flags & kCards) != 0) about = max(about, gPush.about[crowdSquare(gPush.head, px / 8, slice)]);
+    return 1.0 / farthest > about.y ? 1 : 1.0 / nearest <= about.x ? 0 : -1;
 }
 // `slope`: how one over its distance goes from pixel to pixel, for what is solid is known at places of the pixel: a stroke that lies on a
 // floor lies on it at each of them.
 // `z0`, `z1`: how far it is as its slice opens and as it closes.
 float seen(float2 at, float z0, float z1, uint slice, Part part, float2 slope) {
     CrowdHead* head = gPush.head;
-    float4 there;
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) there[s] = head->depth.y * dot(slope, kCrowdPlaces[s] - 0.5);
-    if (!still()) {  // shutter_hides.slang has the slice's two halves at two places that lie across from one another
-        const float2 then = gPush.then.Load(int3(hidingPixel(at) + int2(head->size * uint2(slice & 1, slice >> 1)), 0));
-        // In either half of its stay at the pixel.
-        const float half = 0.25 * min(part.cover, 1.0);
-        const float2 its = float2(rasterDepth(lerp(z0, z1, part.when - half)), rasterDepth(lerp(z0, z1, part.when + half))) + ((slice & 1) == 0 ? there.xw : there.yz);
-        return (its.x > then.x ? part.early : 0.0) + (its.y > then.y ? 1.0 - part.early : 0.0);
-    }
+    const int2 px = hidingPixel(at);
+    const bool hides = (gPush.flags & kHides) != 0;
+    StandsThere there = {};
+    if (hides) there = standsThere(behind(), head, uint2(px));
     float n = 0;
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) n += rasterDepth(z0) + there[s] > gPush.solids.Load(hidingPixel(at) + int2(head->margin), s) ? 0.25 : 0.0;
+    if (still()) {  // the first half of the shutter has all four places
+        [ForceUnroll] for (uint m = 0; m < 4; ++m) n += 1.0 / z0 + dot(slope, kCrowdPlaces[placeInEighth(m)] - 0.5) > (hides ? there.near(m) : 0.0) ? 0.25 : 0.0;
+        return n;
+    }
+    // In either half of its stay at the pixel.
+    float2 cards = 0.0;
+    if ((gPush.flags & kCards) != 0) cards = gPush.then.Load(int3(px + int2(head->size * uint2(slice & 1, slice >> 1)), 0));
+    const float half = 0.25 * min(part.cover, 1.0);
+    [ForceUnroll] for (uint h = 0; h < 2; ++h) {
+        const uint m = 2 * slice + h;
+        const float its = 1.0 / lerp(z0, z1, part.when + (h == 0 ? -half : half)) + dot(slope, kCrowdPlaces[placeInEighth(m)] - 0.5);
+        if (its > max(hides ? there.near(m) : 0.0, cards[h])) n += h == 0 ? part.early : 1.0 - part.early;
+    }
     return n;
-}
-// The depth of what parts the crowd at a pixel.
-float partsAt(float2 at, uint slice) {
-    CrowdHead* head = gPush.head;
-    if (still()) return gPush.parts.Load(int3(hidingPixel(at) + int2(head->margin), 0)).x;
-    return gPush.then.Load(int3(hidingPixel(at) + int2(head->size * uint2(slice >> 1, 2)), 0))[slice & 1];
 }
 
 // A piece is no more of the copy than what lies in its square.
@@ -211,7 +221,7 @@ Shown shown(Varying i, float2 at, bool hides) {
     const float3 m = 0.5 * (i.q0 + i.q1), mx = ddx(m), my = ddy(m);  // before what ends some pixels of four and not others
     if (!(i.q0.z > 0 && i.q1.z > 0) || !mine(i, at)) return r;
     const float z0 = 1 / i.q0.z, z1 = 1 / i.q1.z;
-    const int known = hides ? seenAtOnce(at, min(z0, z1), max(z0, z1), i.what.y) : 1;
+    const int known = hides && (gPush.flags & (kHides | kCards)) != 0 ? seenAtOnce(at, min(z0, z1), max(z0, z1), i.what.y) : 1;
     if (known == 0) return r;
     const float2 uv = m.xy / m.z, x = (mx.xy - uv * mx.z) / m.z, y = (my.xy - uv * my.z) / m.z;
     const uint flags = d->flags;
@@ -237,9 +247,9 @@ Shown shown(Varying i, float2 at, bool hides) {
     }
     float parts = 0;
     if ((gPush.flags & kParted) != 0) {
-        const float d = partsAt(at, i.what.y);
-        r.under = rasterDepth(distance) < d;
-        if (r.under) parts = crowdDistance(head, d);
+        const float pane = veilsThere(behind(), head, uint2(hidingPixel(at)))[i.what.y];
+        r.under = 1.0 / distance < pane;
+        if (r.under) parts = 1.0 / pane;
     }
     if ((gPush.flags & kUnderLow) != 0 && o.a > 0) {
         const float4 before = crowdLowBetween(head, gPush.low, at, parts, distance);

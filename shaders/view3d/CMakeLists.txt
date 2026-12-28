@@ -89,7 +89,7 @@ add_dependencies(pld_view3d_layers_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact} INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
 # Copies of flat pictures (cpp's crowd.h).
 pld_gpu_shader_library(pld_crowd_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
-  SOURCES crowd_list.slang crowd_sort.slang crowd_solids.slang crowd_draw.slang crowd_light.slang crowd_cards.slang crowd_lay.slang crowd_tiles.slang INCLUDES "${_gen}" "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
+  SOURCES crowd_list.slang crowd_sort.slang crowd_sums.slang crowd_asks.slang crowd_draw.slang crowd_light.slang crowd_cards.slang crowd_lay.slang crowd_tiles.slang INCLUDES "${_gen}" "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_crowd_shaders pld_view3d_shaders)
 # What surfaces mirror of the light from all round (cpp/render/sky/mirror.h): rays along their lobes, which their own shading says.
 pld_gpu_shader_library(pld_mirror_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")

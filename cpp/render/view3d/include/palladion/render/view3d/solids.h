@@ -44,6 +44,8 @@ enum SolidsComponent : std::uint32_t { SolidsAsked, SolidsSolid, SolidsVeil };
 inline constexpr std::uint32_t kSolidTile = 16;
 constexpr std::array<std::uint32_t, 2> solid_tiles(std::uint32_t width, std::uint32_t height) { return {(width + kSolidTile - 1) / kSolidTile, (height + kSolidTile - 1) / kSolidTile}; }
 
+/// The two forms alone, for who reads them where nothing makes them.
+void ensure_solids_forms(graph::Registry&);
 /// The forms of whoever asks: component 0 of each is a word for each of the picture's tiles. `middle`: from one view in the middle of the shutter too
 /// (ShutterOptions::middle).
 void register_solids(graph::Registry&, std::vector<std::string> readers, bool middle = false);

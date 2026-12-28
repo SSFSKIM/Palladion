@@ -19,8 +19,6 @@
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
-// HIDES (MOTION, POSED): what stands before a frame's copies of flat pictures at moments of its shutter (shutter_hides.slang).
-//
 // CROWD: for the tiles with copies of flat pictures, which are laid on each moment's light (shutter_crowd.slang).
 // POSED: one view in the middle of the shutter, in which each moment finds a thing by the thing's own pose (shutter_pose.slang).
 //
@@ -169,15 +167,8 @@ struct LookupPush {
     OverlayRef* overlays;
     [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill")]  // read with several overlays
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
-#ifdef HIDES
-    float2* about;  // for a slice after another of each 8 x 8 pixels the least and the most depth
-#endif
     DescriptorHandle<RWTexture2D<float4>> picture;
-#ifdef HIDES
-    DescriptorHandle<RWTexture2D<float2>> then;  // two slices beside one another, and two below; then the glass'
-#else
     DescriptorHandle<Texture2D<float4>> drawn;  // the same for csCodes to read
-#endif
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
@@ -2210,8 +2201,6 @@ void csPlaces(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) { shadePlaces<GENE
 void csPlacesGlass(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) { shadePlaces<GLASS>(gid.x, i); }
 #endif
 #endif
-#elif defined(HIDES)
-#include "shutter_hides.slang"
 #else  // MOTION
 
 // The pixels of a tile with several motions, as csGeneral will look them up, but without their light: place() marks the

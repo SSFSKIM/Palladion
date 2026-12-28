@@ -58,9 +58,9 @@ LinedRef lined_ref(std::uint32_t pictures, Handle&& handle) {
   return r;
 }
 
-/// The forms alone, for who reads one where no such node is; then the kinds and their implementations, for Vulkan alone as yet, with engine.solids'. After
-/// register_shutter_lookup and register_lines. `middle`: register_solids'.
+/// The forms alone, for who reads one where no such node is; then the kinds and their implementations, for Vulkan alone as yet. After register_lines; engine.solids has
+/// kLineTilesForm among its readers.
 void ensure_lines_drawn_form(graph::Registry&);
-void register_lines_tiles(graph::Registry&, bool middle = false);
+void register_lines_tiles(graph::Registry&);
 
 }  // namespace palladion::render::view3d

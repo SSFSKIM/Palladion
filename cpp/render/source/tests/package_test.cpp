@@ -794,7 +794,7 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
       const auto nodes = of(moves, pane);
       EXPECT_TRUE(nodes.contains(view3d::crowd_kind(true, pane))) << moves << pane;
       EXPECT_TRUE(nodes.contains(view3d::kShutterLookup)) << moves << pane;
-      EXPECT_EQ(nodes.contains(view3d::kCrowdHides), moves) << pane;
+      EXPECT_TRUE(nodes.contains(view3d::kCrowdAsks)) << moves << pane;
       EXPECT_FALSE(nodes.contains(view3d::kCopies)) << moves << pane;
     }
   for (const auto& nodes : {of(true, false, true), of(true, false, false, true, schema::Projection::Perspective, 100)}) {  // beside other copies, and opaque ones, whose large ones a view has

@@ -3,30 +3,37 @@
 #include "crowd_flock.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/ir/light_colour.h"
+#include "palladion/render/view3d/solids.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
-constexpr char kRead[] = "check.crowd", kWords[] = "check.crowd.words", kPane[] = "check.crowd.pane", kThen[] = "check.crowd.then";
-constexpr U kMargin = 16;
+constexpr char kRead[] = "check.crowd", kWords[] = "check.crowd.words", kTiles[] = "check.crowd.tiles", kStands[] = "check.crowd.stands";
 
-/// Its products read back as one picture: the list's two, the slabs one after another, the coarse layer's sums.
+/// Its products read back as one picture: the list's two, the slabs one after another, the coarse layer's sums, and what it asks.
 struct Layout {
-  A head = 0, copies = 0, slabs = 0, slab = 0, low = 0, all = 0;
+  A head = 0, copies = 0, slabs = 0, slab = 0, low = 0, asks = 0, all = 0;
   U count = 0;
   static Layout of(const Crowd& c, const CrowdPlan& p) {
     Layout l;
     l.copies = (c.head_bytes() + 255) / 256 * 256, l.slabs = l.copies + (c.copy_bytes() + 255) / 256 * 256;
     l.slab = A(p.size[0]) * p.size[1] * 8, l.count = (1 + p.more) * (1 + p.parted);
-    l.low = l.slabs + l.count * l.slab, l.all = l.low + (p.low ? A(p.low_size[0]) * p.low_size[1] * 8 : 0);
+    l.low = l.slabs + l.count * l.slab, l.asks = l.low + (p.low ? A(p.low_size[0]) * p.low_size[1] * 8 : 0), l.all = l.asks + A(4) * c.head.tiles[0] * c.head.tiles[1];
     return l;
   }
 };
 struct Asked {
   CrowdPlan plan;
-  float pane = 0;  // its depth
-  std::vector<std::array<float, 2>> then, about;  // what hides in each slice
-  std::array<U, 2> then_size{};
+  // What stands there, as engine.solids.tiles and engine.solids have it (solids.h.slang), of all tiles.
+  struct Tile { float least, most, farthest; U veiled; float lean; };
+  struct Word { U word; float nearest, octaves; };
+  struct Pixel { std::uint16_t near[8]; std::uint8_t lean[8][2]; };
+  struct Veil { std::uint16_t of[4][2]; };
+  std::vector<Tile> tiles;
+  std::vector<Word> words;
+  std::vector<Pixel> solid;
+  std::vector<Veil> veil;
+  bool stands = false;
 } asked;
 
 void register_reader(Registry& r) {
@@ -40,7 +47,7 @@ void register_reader(Registry& r) {
       p.name = name, p.domain = Domain::Data, p.structure = structure, p.list = true;
       return p;
     };
-    k.inputs = {port("list", Structure::Records), port("slabs", Structure::PerPixel), port("low", Structure::PerPixel)};
+    k.inputs = {port("list", Structure::Records), port("slabs", Structure::PerPixel), port("low", Structure::PerPixel), port("asks", Structure::Records)};
     k.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, {}});
     ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
     Component c;
@@ -50,7 +57,7 @@ void register_reader(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kRead;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kWords, "", {{kCrowdListForm}, {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}}};
+  i.forms = {kWords, "", {{kCrowdListForm}, {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}, {kCrowdAsksForm}}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     const auto pass = [&](SlotRef from) {
@@ -62,6 +69,7 @@ void register_reader(Registry& r) {
     pass(SlotRef::input(0, 0, CrowdListHead)), pass(SlotRef::input(0, 0, CrowdListCopies));
     for (U k = 0; k < (1 + asked.plan.more) * (1 + asked.plan.parted); ++k) pass(SlotRef::input(1, 0, k));
     if (asked.plan.low) pass(SlotRef::input(2));
+    if (asked.stands) pass(SlotRef::input(3));
     return f;
   };
   i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{Layout::of(Crowd::of_frame(c.frame), asked.plan).all}}; };
@@ -72,82 +80,54 @@ void register_reader(Registry& r) {
     if (pass == 0) c.list.copy(c.pass, 0, 0, crowd.head_bytes());
     else if (pass == 1) c.list.copy(c.pass, 0, l.copies, crowd.copy_bytes());
     else if (pass < 2 + l.count) c.list.copy(c.pass, 0, l.slabs + (pass - 2) * l.slab, l.slab, 0, asked.plan.size[0] * 8);
-    else c.list.copy(c.pass, 0, l.low, l.all - l.low, 0, asked.plan.low_size[0] * 8);
+    else if (asked.plan.low && pass == 2 + l.count) c.list.copy(c.pass, 0, l.low, l.asks - l.low, 0, asked.plan.low_size[0] * 8);
+    else c.list.copy(c.pass, 0, l.asks, l.all - l.asks);
   };
   ASSERT_TRUE(r.add_implementation(i, &why)) << why;
   ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {kRead}, &why)) << why;
-  // A pane that fills the picture.
-  {
+  // What engine.solids and its tiles make of a frame's own things, here as the test has it.
+  for (const bool tiles : {true, false}) {
+    const char* const id = tiles ? kTiles : kStands;
     NodeKind k;
-    k.id = kPane;
+    k.id = id;
     k.stage = Stage::Data;
-    for (const char* side : {"width", "height"}) {
-      ParamDecl p;
-      p.name = side, p.type = ParamType::U32, p.shape = true;
-      k.params.push_back(p);
-    }
-    k.output = [](const TypeArgs& a) {
-      ProductType t{Domain::Data, Structure::PerPixel, graph::Coverage::None, {}};
-      t.raster.grid = Grid::extent(a.params[0].u, a.params[1].u);
-      return t;
-    };
-    NodeKind then = k;
+    k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
     ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
-    then.id = kThen;
-    ASSERT_TRUE(r.add_kind(std::move(then), &why)) << why;
+    Implementation t;
+    t.kind = t.id = t.group = id;
+    t.classes = {gpu::DeviceClass::VulkanCore};
+    t.forms = {tiles ? kSolidTilesForm : kSolidsForm, "", {}};
+    const auto parts = [tiles] {
+      using Bytes = std::span<const std::byte>;
+      return tiles ? std::vector<Bytes>{std::as_bytes(std::span(asked.tiles))} : std::vector<Bytes>{std::as_bytes(std::span(asked.words)), std::as_bytes(std::span(asked.solid)), std::as_bytes(std::span(asked.veil))};
+    };
+    t.exec.plan = [n = tiles ? 1u : 3u](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.cpu = true;
+      for (U k = 0; k < n; ++k) {
+        f.slots.push_back({"stands", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+        f.passes.push_back({"stands", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(k), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, k), gpu::Access::Write, gpu::kStageCopy}}, {}, {}});
+      }
+      return f;
+    };
+    t.exec.sizes = [parts](const SizeContext&) {
+      Sizes s;
+      for (const auto& p : parts()) s.slots.push_back(p.size());
+      return s;
+    };
+    t.exec.outputs = [parts, tiles](const SizeContext&) {
+      std::vector<A> bytes;
+      for (const auto& p : parts()) bytes.push_back(p.size());
+      if (tiles) bytes.push_back(16);
+      return std::vector<std::vector<A>>{bytes};
+    };
+    t.exec.cpu = [parts](const CpuContext& c) {
+      for (std::size_t k = 0; const auto& p : parts()) std::memcpy(c.stream[k++].data(), p.data(), p.size());
+    };
+    t.exec.record = [parts](RecordContext& c) { c.list.copy(c.pass, 0, 0, parts()[c.template_index].size()); };
+    ASSERT_TRUE(r.add_implementation(t, &why)) << why;
+    ASSERT_TRUE(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &why)) << why;
   }
-  // What engine.crowd.hides makes of a frame's own things, here as the test has it.
-  Implementation t;
-  t.kind = t.id = t.group = kThen;
-  t.classes = {gpu::DeviceClass::VulkanCore};
-  t.forms = {kCrowdHidesForm, "", {}};
-  t.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
-    Fragment f;
-    f.cpu = true;
-    f.slots = {{"then", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"about", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
-    for (U k = 0; k < 2; ++k) {
-      PassTemplate p;
-      p.name = k ? "about" : "then", p.kind = gpu::PassKind::Copy;
-      p.uses = {{SlotRef::own(k), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, k), gpu::Access::Write, gpu::kStageCopy}};
-      f.passes.push_back(std::move(p));
-    }
-    return f;
-  };
-  t.exec.sizes = [](const SizeContext&) {
-    Sizes s;
-    s.slots = {asked.then.size() * 8, asked.about.size() * 8};
-    return s;
-  };
-  t.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0, asked.about.size() * 8}}; };
-  t.exec.cpu = [](const CpuContext& c) {
-    std::memcpy(c.stream[0].data(), asked.then.data(), asked.then.size() * 8), std::memcpy(c.stream[1].data(), asked.about.data(), asked.about.size() * 8);
-  };
-  t.exec.record = [](RecordContext& c) {
-    if (c.template_index) c.list.copy(c.pass, 0, 0, asked.about.size() * 8);
-    else c.list.copy(c.pass, 0, 0, asked.then.size() * 8, 0, asked.then_size[0] * 8);
-  };
-  ASSERT_TRUE(r.add_implementation(t, &why)) << why;
-  ASSERT_TRUE(r.prefer(kThen, gpu::DeviceClass::VulkanCore, {kThen}, &why)) << why;
-  Implementation p;
-  p.kind = p.id = p.group = kPane;
-  p.classes = {gpu::DeviceClass::VulkanCore};
-  p.forms = {kGlassForm, "", {}};
-  p.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
-    Fragment f;
-    PassTemplate t;
-    t.name = "pane", t.kind = gpu::PassKind::Render;
-    t.uses = {{SlotRef::output(Port::Main, GlassNear), gpu::Access::Write, gpu::kStageColorTarget}};
-    f.passes = {t};
-    return f;
-  };
-  p.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0, 0, 0, 16, 0, 0, 0, 64}}; };
-  p.exec.record = [](RecordContext& c) {
-    gpu::Attachment near;
-    near.use = c.use(SlotRef::output(Port::Main, GlassNear)), near.clear[0] = asked.pane;
-    if (auto* e = c.list.render(c.pass, std::span<const gpu::Attachment>(&near, 1))) e->end();
-  };
-  ASSERT_TRUE(r.add_implementation(p, &why)) << why;
-  ASSERT_TRUE(r.prefer(kPane, gpu::DeviceClass::VulkanCore, {kPane}, &why)) << why;
 }
 
 float half(std::uint16_t h) {
@@ -271,29 +251,62 @@ class CrowdOnTheGpu : public ::testing::Test {
     }
   }
 
-  /// The panel and the pane as engine.crowd.hides has them: of each half of a slice the depth in its middle, at one of the pixel's places.
-  static void hide(const Shot& s, const abi::CrowdHead& head) {
+  /// The panel and the pane as engine.solids has them: in the middle of each eighth of the shutter how near the panel is, at one of the pixel's places.
+  static void stand(const Shot& s) {
     static constexpr double kPlaces[4] = {.375, .875, .125, .625};
-    const U w = s.width, h = s.height, across = (w + 7) / 8, down = (h + 7) / 8;
-    asked.then_size = {2 * w, (s.pane > 0 ? 3 : 2) * h};
-    asked.then.assign(std::size_t(asked.then_size[0]) * asked.then_size[1], {asked.pane, asked.pane});
-    asked.about.assign(std::size_t(4) * across * down, {2, 0});
-    const float solid = s.solid > 0 ? float(head.depth[0] + head.depth[1] / s.solid) : 0;
-    for (U slice = 0; slice < 4; ++slice)
-      for (U y = 0; y < h; ++y)
-        for (U x = 0; x < w; ++x)
-          for (U half = 0; half < 2; ++half) {
-            const double when = (slice + .5 * half + .25) / 4, px = x + kPlaces[slice % 2 ? 1 + half : 3 * half];
-            const float depth = px < w / 2. + s.slide * (when - .5) ? solid : 0;
-            asked.then[std::size_t(y + h * (slice / 2)) * 2 * w + x + w * (slice % 2)][half] = depth;
-            auto& about = asked.about[(slice * down + y / 8) * across + x / 8];
-            about = {std::min(about[0], depth), std::max(about[1], depth)};
+    const U w = s.width, h = s.height;
+    const auto [across, down] = solid_tiles(w, h);
+    const float solid = s.solid > 0 ? float(1 / s.solid) : 0;
+    asked.tiles.assign(across * down, {1e30f, 0, 1e30f, s.pane > 0, 0}), asked.words.clear();
+    asked.solid.assign(std::size_t(256) * across * down, {}), asked.veil.assign(asked.solid.size(), {});
+    for (U k = 0; k < across * down; ++k) asked.words.push_back({(k + 1) << 2 | 3, std::max(solid, 1e-20f), 0});  // one distance: its code is the last one
+    for (U y = 0; y < h; ++y)
+      for (U x = 0; x < w; ++x) {
+        const U tile = y / 16 * across + x / 16;
+        const std::size_t own = std::size_t(tile) * 256 + y % 16 * 16 + x % 16;
+        for (U m = 0; m < 8; ++m) {
+          const double when = s.moves ? (m + .5) / 8 : .5, px = x + kPlaces[m / 2 % 2 ? 1 + m % 2 : 3 * (m % 2)];
+          const float near = px < w / 2. + s.slide * (when - .5) ? solid : 0;
+          asked.solid[own].near[m] = near > 0 ? 65535 : 0;
+          auto& t = asked.tiles[tile];
+          t.least = std::min(t.least, near), t.most = std::max(t.most, near), t.farthest = near > 0 ? near : t.farthest;
+        }
+        if (s.pane > 0)
+          for (auto& of : asked.veil[own].of) of[0] = half_of(float(1 / s.pane)), of[1] = half_of(float(kThrough));
+      }
+  }
+  static std::uint16_t half_of(float v) { return std::bit_cast<std::uint16_t>(_Float16(v)); }
+  /// Of every place on a copy at which it is neither before all that is in a tile nor behind it, that tile's pixels are asked for; and not many more are.
+  void check_asks(const Shot& s, const U* asks) const {
+    const auto [across, down] = solid_tiles(s.width, s.height);
+    std::vector<U> need(across * down);
+    const double f = focal(s), cx = s.width / 2., cy = s.height / 2.;
+    const U draws = U(s.shown) + s.light;
+    for (U t = 0; t < (s.moves ? 41 : 1); ++t)
+      for (U draw = 0; draw < draws; ++draw)
+        for (const auto& [o, a, b] : leaves(s, s.moves ? t / 40. : .5, draw).of)
+          for (int c = 0; c < 21 * 21; ++c) {
+            double p[3];
+            for (int j = 0; j < 3; ++j) p[j] = o[j] + a[j] * (c % 21) / 20 + b[j] * (c / 21) / 20;
+            const double x = p[0] / p[2] * f + cx, y = p[1] / p[2] * f + cy;
+            if (!(p[2] > .1 && x > 0 && x < s.width && y > 0 && y < s.height)) continue;
+            const U tile = U(y / 16) * across + U(x / 16);
+            const auto& is = asked.tiles[tile];
+            if (1 / p[2] < is.least) continue;
+            need[tile] |= (1 / p[2] <= is.most ? 1 : 0) | (is.veiled ? 2 : 0);
           }
+    U n = 0, all = 0;
+    for (U k = 0; k < need.size(); ++k) {
+      ASSERT_EQ(need[k] & ~asks[k], 0u) << "tile " << k % across << ", " << k / across << " asks " << asks[k] << " and needs " << need[k];
+      ASSERT_LT(asks[k], 4u);
+      n += need[k] != 0, all += asks[k] != 0;
+    }
+    std::printf("[asks] %u of %zu tiles, and %u are needed\n", all, need.size(), n);
+    EXPECT_LE(all, n + n / 2 + 4);
   }
 
   // ---- the shot drawn
   void draw(const Shot& s, Slabs& out) {
-    const double half_w = std::tan(double(kFov) / 2) * s.width / s.height;
     Meshes meshes;
     flocked_.emplace(s, meshes);
     ASSERT_TRUE(flocked_->tables);
@@ -312,16 +325,6 @@ class CrowdOnTheGpu : public ::testing::Test {
       v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -s.camera[0] * go, 0, s.camera[1] * go, 1}, S::Projection::Perspective, kFov, 0, .1f, 100.f});
     }
     db.view(v);
-    if (s.solid > 0) {
-      scene::Draw3 d;
-      d.mesh = meshes.cube;
-      const float wide = float(s.solid * half_w * 1.5), z = float(-s.solid - 1);  // its face that is seen is there, and its edge in the middle
-      d.model = {scene::Mat4{wide, 0, 0, 0, 0, 4 * wide, 0, 0, 0, 0, 1, 0, -wide, 0, z, 1}};
-      d.domain = S::RadiometricDomain::SceneReferred;
-      d.material = {{.8f, .3f, .2f, 1}, 0, .4f, {}};
-      d.entity = 1;
-      db.draw3(d);
-    }
     for (scene::Draw3& d : flocked_->draws(s, when)) db.draw3(std::move(d));
     const ResourceFn resources = [&](const ir::Hash& h) { return meshes(h); };
     FlatPictures flat;
@@ -350,10 +353,8 @@ class CrowdOnTheGpu : public ::testing::Test {
     TestStore store(*dev_);
     regions::Producers producers;
     producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
-    CrowdView hides;
-    hides.step = steps / 2;
-    hides.margin = kMargin;
-    auto crowd = std::make_shared<Crowd>(*Crowd::of(producers.view, hides));
+    const CrowdView over{.step = steps / 2};
+    auto crowd = std::make_shared<Crowd>(*Crowd::of(producers.view, over));
     if (s.everywhere) crowd->head.dense = 1e9f;
     producers.crowd = crowd;
     auto residents = std::make_shared<rows::Residents>(crowd->works, nullptr);
@@ -361,20 +362,17 @@ class CrowdOnTheGpu : public ::testing::Test {
     producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{package, crowd->works, residents});
     f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
     asked.plan = CrowdPlan::of(*desc, s.width, s.height, s.pane > 0);
-    asked.pane = s.pane > 0 ? float(crowd->head.depth[0] + crowd->head.depth[1] / s.pane) : 0;
+    asked.stands = s.solid > 0 || s.pane > 0;
     GraphBuilder b(*reg);
-    std::optional<NodeRef> solids, pane;
-    const std::array<Value, 2> size{Value::u32(s.width + 2 * kMargin), Value::u32(s.height + 2 * kMargin)};
-    if (s.moves && (s.solid > 0 || s.pane > 0)) {
-      hide(s, crowd->head);
-      solids = b.add(kThen, {Value::u32(asked.then_size[0]), Value::u32(asked.then_size[1])}, {});
-      if (s.pane > 0) pane = solids;
-    } else {
-      if (s.solid > 0) solids = b.add(kWideDrawnSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(hides.step), size[0], size[1]}, {{}, {}});
-      if (s.pane > 0) pane = b.add(kPane, {size[0], size[1]}, {});
+    std::optional<CrowdBehind> behind;
+    std::vector<Input> asks;
+    if (asked.stands) {
+      stand(s);
+      behind = {b.add(kTiles, {}, {}), b.add(kStands, {}, {})};
+      asks.push_back(Input::of(add_crowd_asks(b, *desc, over, behind->tiles)));
     }
-    const CrowdNodes nodes = add_crowd(b, *desc, s.width, s.height, hides, solids, pane);
-    b.picture(b.add(kRead, {}, {{Input::of(nodes.list)}, {Input::of(nodes.crowd)}, nodes.low ? std::vector{Input::of(*nodes.low)} : std::vector<Input>{}}));
+    const CrowdNodes nodes = add_crowd(b, *desc, s.width, s.height, over, behind, s.pane > 0);
+    b.picture(b.add(kRead, {}, {{Input::of(nodes.list)}, {Input::of(nodes.crowd)}, nodes.low ? std::vector{Input::of(*nodes.low)} : std::vector<Input>{}, std::move(asks)}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).to_string();
     f.canon = canonical(*f.built.graph);
@@ -439,6 +437,7 @@ class CrowdOnTheGpu : public ::testing::Test {
           out.low.push_back(first), out.low_under.push_back(rest);
         }
     }
+    if (asked.stands) check_asks(s, reinterpret_cast<const U*>(bytes.data() + l.asks));
     check_list(s, *crowd, reinterpret_cast<const float*>(bytes.data() + l.copies), out);
   }
 

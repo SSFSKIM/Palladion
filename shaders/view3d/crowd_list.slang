@@ -310,6 +310,8 @@ void crowdArguments() {
     f->low = uint4(6 * coarse, 1, 0, 0);
     f->drawn = uint4(3 * f->cards, 8, 0, 0);  // vsCards
     f->lit = uint4(min((f->seen + 63) / 64, 1024u), (f->seen + 65535) / 65536, 1, 0);
+    const uint all = fine + coarse + f->cards;
+    f->asks = uint4(min((all + 63) / 64, 1024u), (all + 65535) / 65536, 1, 0);
     // The nearest that have weight are drawn before all others where there are any. Where all of them together cover the picture
     // several times, those behind are drawn a part at a time, so that what is full by then costs nothing more.
     uint sum = 0;

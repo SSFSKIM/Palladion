@@ -256,7 +256,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   auto cards = read_cards(pictures, drawn);
   const bool pair = has3d && !roots.traced && views_of(d, roots) == Views::Two;
   const bool crowd = stands_apart(s3);
-  if (crowd && (!pair || !roots.wide[0] || all != 3 || !roots.crowd)) throw std::invalid_argument("copies of flat pictures apart from the views: only one view in the middle of a shutter has them laid over it");
+  if (crowd && (!pair || !roots.wide[0] || all != 3 || !roots.crowd || !roots.crowd_asks)) throw std::invalid_argument("copies of flat pictures apart from the views: only one view in the middle of a shutter has them laid over it");
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   const auto made = [&](const scene::ShaderCall& c) { return made_textures(b, c); };
   // What they paint draws of the overlay with.
@@ -554,15 +554,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       below.push_back(Input::of(under));
       lights.push_back(lit(under, first));
     }
-    TodayRoots::Crowd apart;
-    if (crowd) apart = roots.crowd(b, one, need.node, layered ? std::optional(glass[0].node) : std::nullopt);
     // The first view, which is drawn whole: about a quarter into the shutter, or in its middle where it is the only one.
     seen = {{}, light, layered ? glass[0] : Input::absent(), over(steps == 3 ? ov.size() / 2 : ov.size() / 4), need, {}, {}, cards};
     // The lines are in no view: they are laid by the picture's tiles, against what the views say stands there at each moment (view3d's lines_tiles.h, solids.h).
-    std::vector<Input> laid;
-    if (!s3.lines.empty()) {
+    // So are copies that stand apart (crowd.h), before which the coarse ones are laid by the picture itself.
+    std::vector<Input> laid, before_coarse;
+    TodayRoots::Crowd apart;
+    if (!s3.lines.empty() || crowd) {
       const Params whole{Value::of(view.hash), Value::of(s3.hash), Value::u32(steps), Value::u32(roots.margin)};
-      const Input stands = Input::of(b.add("engine.solids.tiles", whole, {moved, drawn}));
+      std::vector<Input> shows = drawn;
+      if (behind) shows.push_back(below.front());
+      const Input stands = Input::of(b.add("engine.solids.tiles", whole, {moved, shows}));
       std::vector<Input> asked;
       std::vector<Params> kinds;
       for (const bool shown : {false, true})
@@ -570,13 +572,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
           kinds.push_back({Value::of(view.hash), Value::of(s3.hash), Value::u32(shown)});
           asked.push_back(Input::of(b.add("engine.lines.tiles", kinds.back(), {{lines}, {stands}})));
         }
-      const Input solids = Input::of(b.add("engine.solids", whole, {moved, drawn, {stands}, glass, asked}));
+      std::vector<Input> readers = asked;
+      if (crowd) readers.push_back(Input::of(roots.crowd_asks(b, stands.node)));
+      const Input solids = Input::of(b.add("engine.solids", whole, {moved, shows, {stands}, glass, std::move(readers)}));
+      if (crowd) apart = roots.crowd(b, stands.node, solids.node, layered);
+      if (!apart.coarse.empty()) before_coarse = {stands, solids};
       for (std::size_t k = 0; k < kinds.size(); ++k) laid.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
     }
     seen->lined = laid;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass),
-                  cards.empty() ? std::vector<Input>{} : std::move(drawn), cards, std::move(laid), std::move(apart.copies), std::move(apart.slabs), std::move(apart.coarse), std::move(apart.hides), std::move(apart.cards)});
+                  cards.empty() ? std::vector<Input>{} : std::move(drawn), cards, std::move(laid), std::move(apart.copies), std::move(apart.slabs), std::move(apart.coarse), std::move(before_coarse), std::move(apart.cards)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

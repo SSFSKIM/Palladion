@@ -294,8 +294,8 @@ void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
 graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0);
 const char* lookup_id(bool shapes, bool middle, bool one);  // `one`: of kOneViewGiven
-// engine.crowd.hides' implementation (crowd_hides.cpp), register_crowd's first part.
-void register_crowd_hides(graph::Registry&);
+// engine.crowd.asks' implementation (crowd_asks.cpp), register_crowd's first part.
+void register_crowd_asks(graph::Registry&);
 // And engine.crowd.light's (crowd_light.cpp) and engine.crowd.cards' (crowd_cards.cpp).
 void register_crowd_light(graph::Registry&);
 void register_crowd_cards(graph::Registry&);

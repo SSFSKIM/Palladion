@@ -85,8 +85,6 @@ foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one 
     list(APPEND _codes "${_gen}/${_name}_codes${_bits}.slang")
   endforeach()
 endforeach()
-file(CONFIGURE OUTPUT "${_gen}/shutter_posed_hides.slang" CONTENT
-  "#define HIDES\n#define POSED\n#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
   "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 # What solid stands at the picture's pixels at moments of the shutter (cpp/render/view3d's engine.solids).
@@ -100,6 +98,6 @@ pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions:
           "${_gen}/shutter_given_upright.slang" "${_gen}/shutter_given_one_upright.slang" ${_codes} ${_threads} "${_gen}/shutter_solids.slang" "${_gen}/shutter_posed_solids.slang" shutter_tiles.slang
           "${_gen}/shutter_posed.slang" "${_gen}/shutter_posed_one.slang" "${_gen}/shutter_posed_bare.slang" "${_gen}/shutter_posed_one_bare.slang" "${_gen}/shutter_posed_shown.slang" "${_gen}/shutter_posed_shown_bare.slang" "${_gen}/shutter_tiles_posed.slang"
           "${_gen}/shutter_given_posed.slang" "${_gen}/shutter_given_posed_one.slang" "${_gen}/shutter_given_posed_bare.slang" "${_gen}/shutter_given_posed_one_bare.slang"
-          "${_gen}/shutter_given_posed_crowd.slang" "${_gen}/shutter_given_posed_one_crowd.slang" "${_gen}/shutter_posed_hides.slang"
+          "${_gen}/shutter_given_posed_crowd.slang" "${_gen}/shutter_given_posed_one_crowd.slang"
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

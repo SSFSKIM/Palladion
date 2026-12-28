@@ -18,14 +18,15 @@
 // it for a quarter of the time it would be more. Of the opaque cards it is known which of the pixel's places they stand on at all
 // (crowdTouched): their light is those places' alone, and the others show what is behind.
 #include "../view3d/crowd_over.slang"
+#include "../view3d/crowd_behind.slang"
 
 struct CrowdRef {
     CrowdHead* head;
     uint flags, pad;  // kCrowdLow...
     DescriptorHandle<Texture2D<float4>> low, light, second, under, underSecond;
-    DescriptorHandle<Texture2D<float2>> then;  // engine.crowd.hides', where something moves and there is a coarse layer
-    float2* cards;                             // engine.crowd.cards' `about` (crowdTouched), with kCrowdTouched
-    uint2 pad2[5];
+    CrowdBehind stands;  // what stands there, with a coarse layer
+    float2* cards;       // engine.crowd.cards' `about` (crowdTouched), with kCrowdTouched
+    uint2 pad2[2];
 };
 static const uint kCrowdLow = 1u, kCrowdParted = 2u, kCrowdTouched = 4u;
 CrowdRef* crowdRef() { return (CrowdRef*)((uint4*)(g.overlays + kOverlays) + 1); }  // behind the Filter
@@ -105,12 +106,13 @@ static Crowd gCrowd;
 static Film gBehind = kNoFilm;            // at the moment that is looked up, and
 static float3 gPane = float3(1.0, 0.0, 0.0);  // what the transparent layer lets through then, how much its light covers, and that light
 
-// Adds what the coarse layer shows before something solid, `share` of the pixel's: before whatever lets it through, and behind that.
+// Adds what the coarse layer shows before something solid, `share` of the pixel's: before whatever lets it through, and behind that. How near those
+// are is one over the distance, 0 where they aren't.
 void addLow(CrowdRef ref, float2 at, float solid, float pane, float share, inout Film before, inout Film behind) {
     CrowdHead* head = ref.head;
     const uint holds = head->holds & ~kHoldsSecond;
     const bool still = head->poses < 2u;
-    const float far = solid > 0.0 ? crowdDistance(head, solid) : 1e30, near = pane > 0.0 ? min(crowdDistance(head, pane), far) : far;
+    const float far = solid > 0.0 ? 1.0 / solid : 1e30, near = pane > 0.0 ? min(1.0 / pane, far) : far;
     gather(before, filmOf(crowdLow(head, ref.low, at, near), float4(0), holds, still, head), share);
     if (pane > 0.0) gather(behind, filmOf(crowdLowBetween(head, ref.low, at, near, far), float4(0), holds, still, head), share);
     else gather(behind, kNoFilm, share);
@@ -122,19 +124,12 @@ void crowdAt<let glass : bool>(uint2 xy) {
     const bool still = head->poses < 2u, parted = (ref.flags & kCrowdParted) != 0u;
     const uint2 out = xy - g.p->margin;
     const float2 at = float2(out) + 0.5;
-    float pane = 0.0;
-    if (glass && parted) pane = g.views[0].near1.Load(int3(xy, 0)).x;
     Film low = kNoFilm, lowBehind = kNoFilm;
-    if ((ref.flags & kCrowdLow) != 0u && still) {
-        low = lowBehind = kNothingYet;
-        const uint2 own = posedOf(0).shown.Load(int3(xy, 0));
-        const float share = own.y == kNothing ? 1.0 : 0.25 * float(countbits(own.x & 15u));
-        addLow(ref, at, shownDepth(own), pane, share, low, lowBehind);
-        if (share < 1.0) {  // past its edge the farthest thing beside it
-            float past = shownDepth(own);
-            [ForceUnroll] for (int k = 0; k < 4; ++k) past = min(past, shownDepth(posedOf(0).shown.Load(clamped(float2(xy) + 0.5 + float2(int2(k & 1, 1 - (k & 1)) * (1 - (k & 2)))))));
-            addLow(ref, at, past, pane, 1.0 - share, low, lowBehind);
-        }
+    float4 panes = float4(0.0);
+    StandsThere there = {};
+    if ((ref.flags & kCrowdLow) != 0u) {
+        there = standsThere(ref.stands, head, out);
+        if (glass && parted) panes = veilsThere(ref.stands, head, out);
     }
     gCrowd.slices = head->slices;
     gCrowd.bare = low;
@@ -151,14 +146,15 @@ void crowdAt<let glass : bool>(uint2 xy) {
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
         gCrowd.before[i] = gCrowd.behind[i] = kNoFilm;
         if (i >= head->slices) continue;
-        if ((ref.flags & kCrowdLow) != 0u && !still) {  // before what is solid in each half of the slice, by its own motion
-            const float2 solid = ref.then.Load(int3(int2(out + head->size * uint2(i & 1u, i >> 1u)), 0));
-            float parts = 0.0;
-            if (glass && parted) parts = ref.then.Load(int3(int2(out + head->size * uint2(i >> 1u, 2u)), 0))[i & 1u];
+        if ((ref.flags & kCrowdLow) != 0u) {  // before what is solid in each half of the slice; where nothing moves, at each of the four places
+            const uint n = still ? 4u : 2u;
+            float4 solid = float4(0.0);
+            [ForceUnroll] for (uint k = 0; k < 4u; ++k)
+                if (k < n) solid[k] = there.near(2u * i + k);
+            const bool one = solid.x == solid.y && (!still || (solid.z == solid.x && solid.w == solid.x));
             low = lowBehind = kNothingYet;
-            const bool one = solid.x == solid.y;
-            addLow(ref, at, solid.x, parts, one ? 1.0 : 0.5, low, lowBehind);
-            if (!one) addLow(ref, at, solid.y, parts, 0.5, low, lowBehind);
+            [loop] for (uint k = 0; k < (one ? 1u : n); ++k) addLow(ref, at, solid[k], panes[i], one ? 1.0 : 1.0 / float(n), low, lowBehind);
+            if (i == 0u) gCrowd.bare = low;
         }
         const int3 on = int3(int2(out + head->size * uint2(i % head->beside.x, i / head->beside.x)), 0);
         float4 slab = ref.light.Load(on), second = float4(0);

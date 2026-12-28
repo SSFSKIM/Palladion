@@ -320,14 +320,20 @@ void record(RecordContext& c) {
 }
 }  // namespace
 
+void ensure_solids_forms(Registry& r) {
+  if (r.form(kSolidsForm)) return;
+  const auto bytes = [](const char* name, U record, const char* defined_by = "") { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, defined_by}; };
+  std::string error;
+  if (!r.add_form({kSolidTilesForm, {bytes("tiles", sizeof(SolidTile)), bytes("moves", 16)}, ""}, &error) ||
+      !r.add_form({kSolidsForm, {bytes("asked", kAskedBytes), bytes("solid", kSolidBytes, "asked"), bytes("veil", kVeilBytes, "asked")}, ""}, &error))
+    throw std::logic_error("the forms of what solid stands at a pixel: " + error);
+}
+
 void register_solids(Registry& r, std::vector<std::string> readers, bool middle) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_solids: " + error); };
-  ensure_surface_forms(r);
+  ensure_surface_forms(r), ensure_solids_forms(r);
   if (!r.form(kGlassForm)) throw std::logic_error("register_solids: after register_shutter_lookup");
-  const auto bytes = [](const char* name, U record, const char* defined_by = "") { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, defined_by}; };
-  require(r.add_form({kSolidTilesForm, {bytes("tiles", sizeof(SolidTile)), bytes("moves", 16)}, ""}, &error));
-  require(r.add_form({kSolidsForm, {bytes("asked", kAskedBytes), bytes("solid", kSolidBytes, "asked"), bytes("veil", kVeilBytes, "asked")}, ""}, &error));
   const auto param = [](const char* name, ParamType type) {
     ParamDecl p;
     p.name = name, p.type = type;

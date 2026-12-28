@@ -103,11 +103,11 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
       auto crowd = std::make_shared<Crowd>(*Crowd::of(producers.view, hides));
       if (c.largest > 0) crowd->head.largest = c.largest;
       producers.crowd = std::move(crowd);
-      roots.crowd = [this, d, c, hides](GraphBuilder& b, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass) {
-        const CrowdNodes n = add_crowd_on(b, *d, c.shot.width, c.shot.height, hides, surfaces, need, glass);
+      roots.crowd_asks = [d, hides](GraphBuilder& b, NodeRef tiles) { return add_crowd_asks(b, *d, hides, tiles); };
+      roots.crowd = [d, c, hides](GraphBuilder& b, NodeRef tiles, NodeRef solids, bool parted) {
+        const CrowdNodes n = add_crowd(b, *d, c.shot.width, c.shot.height, hides, CrowdBehind{tiles, solids}, parted);
         TodayRoots::Crowd to{{Input::of(n.list)}, {Input::of(n.crowd)}, {}, {}};
         if (n.low) to.coarse.push_back(Input::of(*n.low));
-        if (n.low && n.hides) to.hides.push_back(Input::of(*n.hides));
         if (n.cards) to.cards.push_back(Input::of(*n.cards));
         return to;
       };
