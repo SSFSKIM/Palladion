@@ -14,7 +14,7 @@ from palladion import expr as X
 from palladion.core import Node, Surface, bakes, invocation, shapes
 from palladion.mobject.frame import is_live
 from palladion.mobject.handle import Mobject
-from palladion.mobject.membership import reachable
+from palladion.mobject.membership import everything
 from palladion.mobject.values import fold, is_expr
 from palladion.theme.colors import WHITE
 from palladion.timeline import whole as whole_scene
@@ -201,12 +201,12 @@ class _Stuff:
                 return []
             return [thing] if thing.node is not None else [m for member in thing._placed_members() for m in missing(member)]
 
-        there = {id(m) for m in reachable([*scene._handles, *scene._timeline_handles()])}
-        for liquid in [m for m in reachable([*scene._handles, *scene._timeline_handles()]) if isinstance(m, Liquid)]:
+        there = {id(m): m for m in everything([*scene._handles, *scene._timeline_handles()])}  # asked before the equations' pages are bound
+        for liquid in [m for m in there.values() if isinstance(m, Liquid)]:
             for thing in [m for stuff in liquid._stuff for m in missing(stuff)]:  # of a group only what the script hasn't added
                 for n in _nodes(thing):
                     n.visible = 0.
-                there.add(id(thing))
+                there[id(thing)] = thing
                 scene._handles.append(thing)
 
     @staticmethod
