@@ -92,20 +92,23 @@ void gasCarry(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_G
 
 groupshared uint gLow, gHigh, gWords[128];
 /// A brick's 154 words: its lowest stuff and the step between two of its 256 numbers, the speed at the middles of its 8 pieces in
-/// cells a step, its 512 numbers. P.c: which brick of the file is the first.
+/// cells a step, its 512 numbers. P.c: which brick of the file is the first. Two cells a thread: a Mac's cards take no 512 threads in a group.
 [shader("compute")]
-[numthreads(8, 8, 8)]
+[numthreads(8, 8, 4)]
 void gasPack(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID, uint li : SV_GroupIndex) {
     const uint slot = min(G.list[P.start + gid.x], G.pool - 1);
     const Brick b = G.bricks[slot];
     if (li == 0) gLow = 0x7f800000, gHigh = 0;
     if (li < 128) gWords[li] = 0;
     GroupMemoryBarrierWithGroupSync();
-    const float s = stuff(P.b)[2 * at(slot, int3(l))];
-    InterlockedMin(gLow, asuint(s)), InterlockedMax(gHigh, asuint(s));
+    float s[2];
+    for (int i = 0; i < 2; i++) {
+        s[i] = stuff(P.b)[2 * at(slot, int3(l) + int3(0, 0, 4 * i))];
+        InterlockedMin(gLow, asuint(s[i])), InterlockedMax(gHigh, asuint(s[i]));
+    }
     GroupMemoryBarrierWithGroupSync();
     const float low = asfloat(gLow), wide = asfloat(gHigh) - low, step = wide > 1e-30 ? asfloat(asuint(wide / 255) + 1) : 0;
-    InterlockedOr(gWords[li / 4], (step > 0 ? min(uint(round((s - low) / step)), 255) : 0) << 8 * (li & 3));
+    for (int i = 0; i < 2; i++) InterlockedOr(gWords[li / 4 + 64 * i], (step > 0 ? min(uint(round((s[i] - low) / step)), 255) : 0) << 8 * (li & 3));
     GroupMemoryBarrierWithGroupSync();
     uint* out = G.out + 154 * (P.c + gid.x);
     if (li < 128) out[26 + li] = gWords[li];

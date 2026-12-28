@@ -1375,7 +1375,16 @@ JobReply lint_job(const JobRequest& q) {
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (pkg) d.add(*findings_of(*pkg));
+  if (pkg && r.alone() && r.alone()->size()) {
+    std::vector<lint::AloneFrame> alone;
+    for (const W::AloneFrame* f : *r.alone()) {
+      lint::AloneFrame& a = alone.emplace_back(lint::AloneFrame{.frame = f->frame(), .beside = f->beside() ? f->beside()->str() : "", .called = f->called() ? f->called()->str() : ""});
+      if (const W::AloneArea* at = f->area()) a.left = at->left(), a.top = at->top(), a.right = at->right(), a.bottom = at->bottom();
+    }
+    lint::whose(pkg->container(), pkg->evaluator(), alone, d);
+  } else if (pkg) {
+    d.add(*findings_of(*pkg));
+  }
   std::uint32_t errors = 0, warnings = 0;
   for (const ir::Diagnostic& x : d.items()) (x.severity() == ir::Severity::Error ? errors : warnings) += 1;
   const auto oc = outcome(fbb, pkg && errors == 0, d);

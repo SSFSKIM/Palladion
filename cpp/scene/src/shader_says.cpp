@@ -298,7 +298,7 @@ class OfScene final : public eval::SceneSays {
   };
   std::optional<Kernel> kernel(const ShaderCall& call) const {
     const S::BakedShader& row = *e_.pkg->baked()->shaders()->Get(call.shader);
-    Kernel out{.code = examined_(e_.container->resources[row.source()->index()].hash, row.type_name()->string_view(), row.point(), full(call)), .words = params_words(row, call)};
+    Kernel out{.code = examined_(e_.container->resources[row.source()->index()].hash, row.type_name()->string_view(), eval::key_of(row.formula_key()), row.point(), full(call)), .words = params_words(row, call)};
     if (out.code.empty()) return std::nullopt;
     auto& [code, words, with, seconds] = out;
     // Its numbers, without the engine's own, which are told with the place; and what its handles stand for: both in the order of its fields.
@@ -308,7 +308,7 @@ class OfScene final : public eval::SceneSays {
       if (eval::holds_numbers(f.type())) {
         const std::size_t n = std::size_t(f.size()) * f.elements();
         const std::string_view name = f.name()->string_view();
-        if (name.find('.') == name.npos) {
+        if (name != eval::kSecondsField && name != eval::kInsideWayField && name != eval::kInsideLightField && name != eval::kInsideRestField) {
           word += n;
           continue;
         }

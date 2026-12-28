@@ -313,7 +313,8 @@ TEST(ExprNode, SurfacesShareTheTablesThatTheyRead) {
 // D21 and D23: every unit of every pass is dispatched once, however the passes are cut: at the finest chunk, by chunks that
 // straddle a step's main and seam units, its steps and the surfaces, uncut, and uncut past kFold (the fold: x = kFold,
 // y = 2, the second row partly filled). A chunk is one dispatch, or in the Kernel evaluator's evaluate pass one for each
-// kernel it reaches, and every dispatch names exactly the records whose units it holds.
+// kernel it reaches, and every dispatch names exactly the records whose units it holds. The flags pass's units go on
+// with those of the folded surfaces' lines: a dispatch of their own, counted from their first, which names every record.
 TEST(ExprNode, EveryUnitIsDispatchedOnce) {
   std::vector<SurfaceCase> small = many_surfaces();
   std::erase_if(small, [](const SurfaceCase& c) { return c.leaves.empty(); });  // so that they are one node
@@ -352,11 +353,12 @@ TEST(ExprNode, EveryUnitIsDispatchedOnce) {
         ASSERT_TRUE(got.error.empty()) << got.error;
         ASSERT_EQ(f.data->groups().size(), 1u);
         const FrameData::Prepared& g = f.data->groups()[0];
+        std::size_t folded = 0;
         for (int p = 0; p < 3; ++p) {
           const int axis = p ? 1 : 0;
-          const std::uint64_t whole = g.units[axis];
+          const std::uint64_t surfaces = g.units[axis], whole = surfaces + (Pass(p) == Pass::Flags ? g.fold_units : 0);
           const auto first = [&](std::uint32_t i) {
-            return i < g.records.size() ? std::uint64_t(g.records[i].first[axis]) : whole;
+            return i < g.records.size() ? std::uint64_t(g.records[i].first[axis]) : surfaces;
           };
           std::uint64_t next = 0;  // every unit before it was dispatched once
           for (const auto& [at, calls] : chunks) {
@@ -366,6 +368,14 @@ TEST(ExprNode, EveryUnitIsDispatchedOnce) {
             std::set<std::uint32_t> kernels;
             for (const Options::Dispatched& d : calls) {
               const ExprPush& q = d.push;
+              if (next >= surfaces) {  // the folds' units
+                ++folded;
+                EXPECT_EQ(surfaces + q.unit_base, next);
+                EXPECT_EQ(q.first, 0u);
+                EXPECT_EQ(q.count, g.records.size());
+                next = surfaces + q.unit_end;
+                continue;
+              }
               ASSERT_EQ(q.unit_base, next);
               ASSERT_LT(q.unit_base, q.unit_end);
               next = q.unit_end;
@@ -381,11 +391,12 @@ TEST(ExprNode, EveryUnitIsDispatchedOnce) {
               EXPECT_TRUE(kernels.insert(kernel).second) << "two dispatches of one kernel";
               for (std::uint32_t i = q.first; i < q.first + q.count; ++i) EXPECT_EQ(g.entries[i].surface->kernel, kernel);
             }
-            if (p || ev == Evaluator::Tape) EXPECT_EQ(calls.size(), 1u);
+            if (p || ev == Evaluator::Tape) EXPECT_EQ(calls.size(), at.second < surfaces && end > surfaces ? 2u : 1u);
             EXPECT_EQ(next, end) << "pass " << p;
           }
           EXPECT_EQ(next, whole) << "pass " << p;
         }
+        EXPECT_EQ(folded > 0, k.surfaces == &small);  // many_surfaces holds folded ones
         EXPECT_EQ(chunks.begin()->second[0].y, k.surfaces == &large ? 2u : 1u);
       }
   }

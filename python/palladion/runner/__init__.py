@@ -532,7 +532,9 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     the serialized bytes handed to the write, never the file read back, which another run
     sharing `--out` may have replaced since."""
     path.unlink(missing_ok=True)
-    if not _scoped(scene, script):
+    (shared := path.with_name("project-requests.json")).unlink(missing_ok=True)
+    books = _shows_of_the_project(script)
+    if not _scoped(scene, script) and not books:
         return None, None
     from palladion_materializer.codes import PROJECT_MISMATCH, MaterializerError
     from palladion_materializer.durable import write_atomic
@@ -551,9 +553,19 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "requests", ()))}
+    for book, ids in books:  # one: a project has one script of its assets
+        doc |= {"uses": ids} if ids else {}
+        write_atomic(shared, dump_manifest(book.manifest(script.stem)))
     data = dump_manifest(doc)  # validates first: MANIFEST_INVALID
     write_atomic(path, data)
     return doc, sha256_id(data)
+
+
+def _shows_of_the_project(script: Path) -> list:
+    """What the scenes of a script show of the film's own assets (`P.project`), with the script that declares them, which is there
+    too where only their requests are made from one."""
+    assets = sys.modules.get("palladion.assets")
+    return assets.project.shown_in(script) if assets is not None else []
 
 
 def _diagnostic_line(d: dict) -> str:
@@ -1233,13 +1245,14 @@ class Runner:
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
                sink: str = "hardware", bits: int | None = None, output_transform: str | None = None, cache: bool = True,
-               cache_write: bool = False, held: Held | None = None) -> bool:
+               cache_write: bool = False, held: Held | None = None, scripts: tuple[Path, ...] = ()) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
         `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
         give, and `package_hash` is empty. `held` is this same call's, begun before (`encode_ahead`):
-        one that failed may have done so only for that, so it says nothing and the video is made now."""
+        one that failed may have done so only for that, so it says nothing and the video is made now.
+        `scripts`: whose comments accept what is found of the finished video (accepted.py)."""
         t0 = time.perf_counter()
         done = held.publish(package) if held is not None else None
         if done is not None:
@@ -1263,6 +1276,14 @@ class Runner:
             result = {"ok": False, "encode": None, "master": {}}
         ok = bool(result["ok"]) and done.returncode == EXIT_OK
         encode, master = result["encode"], result["master"]
+        if encode:
+            from .accepted import OF_A_VIDEO, accepted_of_a_video
+
+            said = encode.get("diagnostics", [])
+            of_it = accepted_of_a_video(said, scripts)
+            if of_it:
+                encode["diagnostics"] = [d for d in said if d["code"] not in OF_A_VIDEO] + of_it
+            self._say(*(d for d in of_it if "accepted" not in d))  # the rest it has printed itself
         seconds -= master.get("held_seconds", 0)
         if not narrated:  # one job: the picture, joined
             join = {"join_seconds": master["join_seconds"]} if "join_seconds" in master else {}
@@ -1912,10 +1933,10 @@ def runs(scene, *how) -> bool:
 
 
 def _reads_blobs(core) -> bool:
-    """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`), or a simulation will."""
-    from palladion.core import bakes, shapes
+    """Whether the scene names files of the blob store, or something of the script's was put there (`core.stored`), or a simulation will be."""
+    from palladion.core import bakes, stored
 
-    return bool(core.blobs) or bool(shapes.kept) or bakes.made
+    return bool(core.blobs) or bool(stored.kept) or bakes.made
 
 
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:
@@ -2136,6 +2157,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits,
                                                  output_transform=flags.output_transform, cache=cache,
                                                  cache_write=cache and flags.cache_write,
+                                                 scripts=(script_path.with_name(runner.report["script"]),),
                                                  narrated=_composition(wire).NarrationsLength() > 0):
                 status = EXIT_ERROR
     except _Stop as e:

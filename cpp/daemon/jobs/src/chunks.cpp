@@ -178,6 +178,22 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   return out;
 }
 
+// Whether the files of its pictures are in the job's store: what a shot in the middle of a film lacks is said before the first frame.
+bool pictures_there(const JobRequest& q, const PackageFacts& facts, ir::Diagnostics& d) {
+  std::size_t missing = 0;
+  std::string first;
+  for (const media::PictureFile& f : facts.pictures) {
+    std::error_code ec;
+    const std::string id = "sha256:" + f.sha256.hex();
+    if (!q.roots.blobs.empty() && fs::is_regular_file(blob_path(q.roots.blobs, id), ec)) continue;
+    if (!missing++) first = f.said + ", blob " + id;
+  }
+  if (missing)
+    d.add(ir::code("LOCK_BLOB_MISSING"), "the picture " + first + ", is not in the blob store" + (q.roots.blobs.empty() ? ", which the job wasn't given" : " at " + q.roots.blobs.string()) +
+                                             (missing > 1 ? ", nor are " + std::to_string(missing - 1) + " others" : "") + "; build the scene again");
+  return !missing;
+}
+
 // One of a request's packages, which is not opened where its plan was made here: whoever describes or draws it opens the
 // file, and says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where
 // the file is not what the request says.
@@ -195,10 +211,11 @@ std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::S
   };
   const fs::path file = resolve(q, path, "package");
   if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
-    if (const std::optional<PackageFacts> known = facts_of(*h)) return whole({{file, *h}, *known});
+    if (const std::optional<PackageFacts> known = facts_of(*h)) return pictures_there(q, *known, d) ? whole({{file, *h}, *known}) : std::nullopt;
   std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(opened_packages().open(file, d), d);
   if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return std::nullopt;
   ChunkPackage out{{file, pkg->container().package_hash}, facts_of(*pkg)};
+  if (!pictures_there(q, out.facts, d)) return std::nullopt;
   if (opened) *opened = std::move(pkg);
   return whole(std::move(out));
 }
@@ -374,7 +391,7 @@ struct Shelf {
   std::optional<media::EntryDir> kept;
   std::string store_error;  // the first one's
 
-  void publish(media::EntryDir::Staged staged, const std::string& key, std::int64_t frames) {
+  void publish(media::EntryDir::Staged staged, const std::string& key, std::int64_t frames, const media::SmallFrames& small) {
     const auto n = [](auto v) { return std::to_string(v); };
     const media::VideoFormat& format = maker.format;
     media::Facts facts = {{"frames", n(frames)},
@@ -388,6 +405,8 @@ struct Shelf {
                           {"colour_config", maker.colour_config.hex()},
                           {"backend", maker.backend},
                           {"device", maker.device}};
+    // One that cannot be written is only not asked about.
+    if (small.frames() == frames && small.write(staged.path() / media::SmallFrames::kFile)) facts["beside"] = media::SmallFrames::kFile;
     std::string error;
     if (!mine.publish(std::move(staged), key, file, std::move(facts), &error)) throw JobError("chunk_encode: " + error);
     std::string why;
@@ -442,7 +461,8 @@ class PlannedFiles final : public ChunkSupply {
   }
   void whole(ChunkFile& f) override {
     Made& m = static_cast<Made&>(f);
-    shelf_.publish(std::move(m.staged), m.chunk->key, m.count);
+    shelf_.publish(std::move(m.staged), m.chunk->key, m.count, m.small);
+    m.small = {};
     m.published = true;
   }
   bool make_room() override { return room_(); }
@@ -740,7 +760,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
                            .cache = r.cache(),
                            .cache_write = r.cache_write(),
                            .whole = [&](std::size_t i) {
-                             shelf.publish(std::move(todo[i]->staged), todo[i]->key, todo[i]->count);
+                             shelf.publish(std::move(todo[i]->staged), todo[i]->key, todo[i]->count, files[i].small);
                              todo[i]->published = true;
                            },
                            .make_room = [&] { return makes_room(q, start); }},

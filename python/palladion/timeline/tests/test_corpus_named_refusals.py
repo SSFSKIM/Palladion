@@ -161,7 +161,7 @@ def test_a_succession_whose_clock_maps_a_morph_names_the_sequential_which_builds
 
 def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
     from palladion.morph.family import DuplicateMember
-    from palladion.timeline.owners import OwnerRefused
+    from palladion.ir.diagnostics import DiagnosticError
 
     def case(copies: int, *, independent=False):
         s = Scene(fps=30)
@@ -189,22 +189,19 @@ def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
 
     s, item = case(0, independent=True)
     _refused(s.to_wire, DuplicateMember, "MORPH_DUPLICATE_MEMBER",
-             r"ReplacementTransform: <Dot> is in the family of .* twice \(as its member \[0\]\[1\] and as \[1\]\).*"
+             r"ReplacementTransform: <Circle> is in the family of .* twice \(as its member \[0\]\[1\] and as \[1\]\).*"
              r"put a copy of it in the second place \(`\.copy\(\)`\), building the group with `x\.copy\(\)` where it "
              r"holds x as \[1\]", item)
     s, item = case(1, independent=True)
     _refused(s.to_wire, DuplicateMember, "MORPH_DUPLICATE_MEMBER",
-             r"<Square> is in the family of .* twice \(as its member \[0\]\[0\] and as \[2\]\)", item)
+             r"<Dot> is in the family of .* twice \(as its member \[0\]\[0\] and as \[2\]\)", item)
     s, x, y = Scene(fps=30), Square(), Dot()  # with another animation of its members beside it, too
     s.add(VGroup(x, y))
     g = VGroup(VGroup(x, y), x)
     item = ReplacementTransform(g, VGroup(Circle(), Circle(), Circle()))
     s.timeline = Sequential(Parallel(FadeOut(g[0]), item))
     _refused(s.to_wire, DuplicateMember, "MORPH_DUPLICATE_MEMBER", r"<Square> is in the family of .* twice", item)
-    # The same square replaced twice at once cannot be addressed afterwards as a member of its groups.
-    with pytest.raises(OwnerRefused, match="slots cannot be resolved") as err:
-        case(2)[0].to_wire()
-    assert err.value.kind == "unresolved"
+    case(2)[0].to_wire()  # what two took the place of at once is both of them
     case(2, independent=True)[0].to_wire()
 
 
