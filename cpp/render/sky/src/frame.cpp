@@ -59,7 +59,7 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
 // So many times over at most: a surface is then asked about what covers a thousandth of its half sphere (around.slang, kFelt).
 constexpr float kMostFelt = 100;
 
-bool stands_here(const scene::Draw3& d, bool fades) { return rays::Casters::blocks(d) && (fades || !scene::shader_fades(d)); }
+bool stands_here(const scene::Draw3& d, bool fades) { return rays::Casters::veils(d) && (fades || !scene::shader_fades(d)); }
 
 std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t step, bool fades) {
   struct Thing {
@@ -257,7 +257,7 @@ void put_glass(const view3d::FrameData& view, bool fades, Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, rays::Casters::blocks);
+  return view3d::takes_of(s, rays::Casters::veils);
 }
 
 }  // namespace palladion::render::sky

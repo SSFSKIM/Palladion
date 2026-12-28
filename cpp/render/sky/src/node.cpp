@@ -605,7 +605,7 @@ static std::vector<std::uint8_t> plain_of(const scene::Scene3& s) {
   return out;
 }
 static std::shared_ptr<const rays::Casters> casters_of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes, std::span<const std::uint8_t> only) {
-  return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes});
+  return rays::Casters::of(d, steps, kMoments, {.veils = true, .only = only, .bytes = bytes});
 }
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes, bool fades) {
@@ -628,7 +628,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   if (out.still)
     for (const scene::KeyView& k : a.keys) {
       const std::vector<std::uint8_t> there = asked(*k.seen->scene3);
-      out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.only = there, .bytes = bytes}));
+      out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.veils = true, .only = there, .bytes = bytes}));
     }
   return out;
 }
