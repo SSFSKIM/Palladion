@@ -337,6 +337,36 @@ def test_hairs_are_combed_and_a_stuff_is_strewn_without_its_square():
     assert combed.points[combed.faces][..., 1].min() > s.points[:, 1].min() - 1e-6 and len(combed.faces) > .98 * len(s.faces)
 
 
+def test_a_shell_of_hair_that_frays_at_its_rim_is_no_loose_hair():
+    n, m, thick = 360, 24, .012
+    way, down = (v.ravel() for v in np.meshgrid(np.arange(n), np.arange(m), indexing="ij"))
+    k = way * m + down
+    on = (down < m - 1) & ~((way % 4 < 2) & (down > m - 7) & (down % 4 < 2))  # holes along its rim, and what is left between them is as thin as a lock
+    p = lambda r: np.stack([r * np.cos(way / n * 2 * np.pi), r * np.sin(way / n * 2 * np.pi), -.006 * down], 1)  # noqa: E731
+    quads = np.stack([k, k + 1, (k + m) % (n * m) + 1, (k + m) % (n * m)], 1)[on]
+    e = np.concatenate([quads[:, [i, (i + 1) % 4]] for i in range(4)])
+    key = lambda a, b: a * n * m + b  # noqa: E731
+    e = e[~np.isin(key(e[:, 0], e[:, 1]), key(e[:, 1], e[:, 0]))]  # its sides
+    f = plain.three(np.concatenate([quads, quads[:, ::-1] + n * m, np.stack([e[:, 1], e[:, 0], e[:, 0] + n * m, e[:, 1] + n * m], 1)]))
+    shell = S.Surface(np.concatenate([p(.5), p(.5 - thick)]), f, np.zeros((len(f), 3, 2)), {"colour": np.zeros((16, 16, 3), "u1")})
+    assert S.tubes(shell, 1.0, np.ones(len(shell.points), bool), .03)[0].mean() > .1  # it is taken for hairs
+    assert len(S.combed(shell, 1.0).faces) == len(shell.faces)
+    strand = wears._tube(np.array([.495, 0, 0]) + np.outer(np.linspace(0, 1, 40), (.4, 0, .1)), .004, .004, False)
+    both = S.Surface(np.concatenate([shell.points, strand.points]), np.concatenate([f, strand.faces + len(shell.points)]), np.concatenate([shell.uv, strand.uv]), shell.pictures)
+    left = S.combed(both, 1.0)
+    assert left.points[left.faces][..., 0].max() < .51 and len(left.faces) == len(shell.faces)
+
+
+def test_a_head_that_has_nothing_to_lay_a_face_on_is_said(face, monkeypatch):
+    s, its = other()
+    away = S.Surface(s.points + (0, its.wide, 0), s.faces, s.uv, s.pictures)
+    with pytest.raises(S.Nothing, match="no skin where its picture shows a face"):
+        head.headed(face, away, its)
+    monkeypatch.setattr(head, "seen", lambda points, faces, ways: np.zeros(len(points)))
+    with pytest.raises(S.Nothing, match="look inwards"):
+        head.headed(face, s, its)
+
+
 def test_without_a_face_a_person_is_a_figure_and_says_so(tmp_path):
     (tmp_path / "body.glb").write_bytes(rig("person"))
     done = job(tmp_path, "person", [["mesh", "body.glb"]], form("person"))

@@ -281,6 +281,29 @@ def test_skin_ends_at_a_collar_where_the_neck_waits_for_it_and_in_a_hood_a_littl
     assert least < left.points[:, 2].min() - edge < most
 
 
+def test_a_button_stays_and_a_scrap_that_the_cut_left_goes():
+    n, edge, grid = 120, .1, np.full((neck.AROUND, 80), .3)
+    z = np.linspace(-1.9, .9, 281)
+    ring = lambda at, r, k: round_(np.stack([np.full(k, r), np.linspace(-r, r, k)], 1), np.tile(BLUE, (k, 1)), np.array(at, float), 1.0, 24)  # noqa: E731
+    coat = round_(np.stack([np.full(281, .3), z], 1), np.where(z[:, None] < edge, BLUE, SKIN), np.zeros(3), 1.0, n)
+    pieces = [coat, ring((.34, 0, -.4), .02, 5), ring((.34, 0, -1.7), .02, 5), ring((0, .34, edge), .02, 21)]  # two buttons, and what lies across the line
+    start = np.cumsum([0, *(len(p.points) for p in pieces)])
+    s = S.Surface(np.concatenate([p.points for p in pieces]), np.concatenate([p.faces + k for p, k in zip(pieces, start)]), np.concatenate([p.uv for p in pieces]),
+                  coat.pictures)
+    what = np.eye(3)[np.where((s.points[:, 2] < edge) | (np.arange(len(s.points)) >= start[1]) & (np.arange(len(s.points)) < start[3]), stuffs.CLOTH, stuffs.SKIN)]
+    way, high = np.linspace(-np.pi, np.pi, neck.AROUND + 1)[:-1], np.linspace(-.6, 1, 80)
+    its = neck.Neck(neck.Fan(np.zeros(3), np.eye(3), 1.0), way, high, grid, grid > 0, np.full(neck.AROUND, .1), grid * np.nan, np.full(neck.AROUND, -.2), grid * 0,
+                    np.zeros(neck.AROUND))
+    left, _ = neck.of_body(s, what, its, 1.0, np.ones(len(s.points), bool), np.zeros(len(s.points), bool))
+    p = left.points[np.unique(left.faces)]
+    there = lambda at: (np.linalg.norm(p - at, axis=1) < .03).sum()  # noqa: E731
+    assert there((.34, 0, -.4)) == there((.34, 0, -1.7)) == 5 * 24 and there((0, .34, edge)) == 0 and np.abs(p[:, 2]).max() > 1.8
+    bust = s.only(s.points[s.faces][..., 2].min(1) > 0)
+    n = len(bust.points)
+    with pytest.raises(S.Nothing, match="of the body nothing is left"):
+        neck.of_body(bust, np.eye(3)[np.full(n, stuffs.SKIN)], its, 1.0, np.ones(n, bool), np.zeros(n, bool))
+
+
 def test_the_skull_is_the_heads_down_to_where_it_goes_over_into_a_neck():
     high, ears = np.linspace(-.6, 1.4, 200), 1.0
     flares = np.interp(high, [-.6, -.2, .4, .6, 1.4], [.8, .4, .4, .9, .95])  # shoulders, a neck, the skull

@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 from helpers import Env, image, manifest, outcomes, tree
-from test_assets_3d import FORM, approve, asset, solid, words
+from test_assets_3d import FORM, approve, asset, solid, thing, words
 from test_figures_made import _one_leg, rig
 from test_run_says import film  # noqa: F401  (a fixture)
 
@@ -225,13 +225,16 @@ def judged(env, host, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda args, **more: recipes.run(args[-1]) if "palladion_materializer.recipes" in args else other(args, **more))
     step = {"for": "nurse", "asked": {"way": "person", "version": 1, "words": words("a nurse")}}
 
-    def of(judge=True, prompt="from near"):
+    def of(judge=True, prompt="from near", steps=False):
         made = lambda rid, name, *inputs, **more: {"id": rid, "kind": "made", "recipe": {"name": name, "version": DEFAULT[name].version, "parameters": {}},  # noqa: E731
                                                    "inputs": list(inputs), "asked": step["asked"], **more}
         return manifest({**image("nurse/picture"), **step},
                         {**image("nurse/near", prompt=prompt, conditioning=[asset("nurse/picture", "base")]), **step, "approve": "on-delivery"},
                         *([made("nurse/portrait", "portrait", asset("nurse/near", "picture"), asset("nurse/picture", "picked"), approve="on-delivery", **{"for": "nurse"})] if judge else []),
-                        made("nurse", "shorn", asset("nurse/portrait" if judge else "nurse/near", "picture")))
+                        *([{**image("nurse/near-unlit", conditioning=[asset("nurse/portrait" if judge else "nurse/near", "base")]), **step, "approve": "on-delivery"},
+                           solid("nurse/near-mesh", conditioning=[asset("nurse/near-unlit", "view_front")], approve="on-delivery", **step),
+                           thing("nurse", "nurse/near-mesh", asked=step["asked"])] if steps else
+                          [made("nurse", "shorn", asset("nurse/portrait" if judge else "nurse/near", "picture"))]))
 
     def run(m, lock, *said, **more):
         left[:] = said or [None]
@@ -275,6 +278,25 @@ def test_somebody_who_was_made_before_portraits_were_judged_is_made_again_from_t
     approve(env, lock, "nurse")
     got, heard, _ = run(of(), lock, "a small figure", ids=["nurse"], regenerate=True)
     assert got["nurse"].outcome in ("candidate", "locked") and "nurse/portrait" not in got and bought(env, "image") == 2
+
+
+def test_a_step_of_somebody_who_was_made_before_portraits_were_judged_is_made_again_and_nothing_of_two_pictures(env, judged):
+    of, run, lock = judged
+    run(of(judge=False, steps=True), lock)
+    approve(env, lock, "nurse")
+    was = read_lock(lock).assets["nurse/near-mesh"]["blob"]
+    for step in ("nurse/near-mesh", "nurse/near-unlit"):  # in the middle of the chain nothing waits for the judge that it has got
+        got, *_ = run(of(steps=True), lock, ids=[step], regenerate=True)
+        assert list(got) == [step] and got[step].outcome in ("candidate", "locked"), got[step].message
+    assert read_lock(lock).assets["nurse/near-mesh"]["blob"] != was
+    got, *_ = run(of(steps=True), lock, ids=["nurse"], regenerate=True)  # what was made of the other step before isn't joined to it
+    assert got["nurse"].outcome == "waiting" and "nurse/near-mesh is stale" in got["nurse"].message
+    got, *_ = run(of(steps=True), lock, ids=["nurse/near-mesh", "nurse"], regenerate=True)
+    assert got["nurse"].outcome in ("candidate", "locked") and "nurse/portrait" not in read_lock(lock).assets
+    got, *_ = run(of(steps=True), lock, ids=["nurse/near"], regenerate=True)
+    assert got["nurse/near"].outcome in ("candidate", "locked")
+    got, *_ = run(of(steps=True), lock, ids=["nurse"], regenerate=True)  # nor a head made of the picture before
+    assert got["nurse"].outcome == "waiting" and "nurse/near-unlit is stale" in got["nurse"].message
 
 
 def test_somebody_who_was_made_before_portraits_were_judged_stands_and_is_renewed_from_the_one_there(env, judged):

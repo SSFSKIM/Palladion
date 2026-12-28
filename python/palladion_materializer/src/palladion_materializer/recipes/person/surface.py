@@ -265,7 +265,16 @@ def tubes(s: Surface, wide: float, may: np.ndarray, thick: float, round_: bool =
 def combed(s: Surface, wide: float, may: np.ndarray | None = None, thick: float = .03) -> Surface:
     """A head without its single hairs, which are tubes in a mesh and would be flakes in a thinned one. ``may``: the points that may be hair; an ear has
     ridges as thin."""
-    s = without(s, *tubes(s, wide, np.ones(len(s.points), bool) if may is None else may, thick), wide)
+    thin, of = tubes(s, wide, np.ones(len(s.points), bool) if may is None else may, thick)
+    # Hair that lies on a skull as a shell is as thin where it frays. It hangs on along a line and isn't deep, a hair by its end alone; without it one
+    # would look in under the shell.
+    side = np.sort(np.concatenate([s.faces[:, [i, (i + 1) % 3]] for i in range(3)]), 1)
+    two, at, times = np.unique(side, axis=0, return_inverse=True, return_counts=True)
+    its = np.bincount(at.ravel(), np.tile(thin, 3), len(two))
+    a, b = two[(its > 0) & (its < times)].T
+    root = np.bincount(of[a], np.linalg.norm(s.points[a] - s.points[b], axis=1), of.max() + 1)
+    size = np.bincount(of[s.faces[thin, 0]], np.linalg.norm(across(s.points, s.faces[thin]), axis=1) / 2, of.max() + 1)
+    s = without(s, thin & ~((root > 10 * thick * wide) & (size < 1.4 * thick * wide * root))[of[s.faces[:, 0]]], of, wide)
     of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())  # and nothing is left in the air
     many = np.bincount(of, minlength=of.max() + 1)
     return s.only(many[of[s.faces[:, 0]]] > .01 * len(s.points))

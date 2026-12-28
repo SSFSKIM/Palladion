@@ -76,6 +76,8 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     for e, its in zip(f.eyes, room.eyes):
         rest[e.on] = e.posed(its.high, its.low)
     tone, outer = Skin(h, marks), (seen(h.points, h.faces, ways=24) > .04)[h.faces].any(1)  # and what lies hidden, as skin under a modelled brow, is nothing to go by
+    if not outer.any():
+        raise Nothing("of the head that was made from near nothing is seen from outside: its faces look inwards")
     at_rest = _onto(f, room, _hung(f, room, rest), h, h.faces[outer], tone, marks, log)
     at_rest = _drawn_out(f, room, _beside(f, room, at_rest, h, tone, marks), h, h.faces[outer])
     at_rest = _tucked(f, _shut(f, _before(f, room, _flat(f, room, _dented(f, at_rest, h, marks))), marks), marks)
@@ -250,9 +252,12 @@ def _onto(f, room, q, h, outer, tone, marks, log) -> np.ndarray:
         sure = np.where(ok, step(lips, .002, .02) * np.clip((f.mean @ ok.astype(float) - .4) / .4, 0, 1), 0)
         q = q + n * laid(off, sure, still, f.mean, stiff, np.where(brows, .05, .01) * wide)[:, None]
     may = sure
+    if not (may > 0).any():
+        raise Nothing("the head that was made from near has no skin where its picture shows a face")
     q = _tucked(f, _shut(f, _together(f, q, first), marks), marks)
     q = _before(f, room, q)
-    log(f"its skin lies {np.median(np.abs(off[ok & (may > .9)])) * 1000 * 0.2 / wide:.2f} mm from theirs (on a face 20 cm wide), moved by {np.percentile(np.linalg.norm(q - first, axis=1)[may > .9], 95) / wide:.1%} of its width at most")
+    if (may > .9).any():
+        log(f"its skin lies {np.median(np.abs(off[ok & (may > .9)])) * 1000 * 0.2 / wide:.2f} mm from theirs (on a face 20 cm wide), moved by {np.percentile(np.linalg.norm(q - first, axis=1)[may > .9], 95) / wide:.1%} of its width at most")
     return q
 
 

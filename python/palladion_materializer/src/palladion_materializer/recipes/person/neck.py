@@ -639,7 +639,7 @@ def laying(whole: Surface, what: np.ndarray, body: Surface, of_body: np.ndarray,
 
 def of_body(body: Surface, what: np.ndarray, neck: Neck, wide: float, near: np.ndarray, edge: np.ndarray) -> tuple[Surface, np.ndarray]:
     """What stays of the body: what it wears, up to a clean edge, and its skin beyond ours; and which of its points lie on that edge. ``edge``: those that
-    do already."""
+    do already. Of what the cut left hanging the small pieces go, and those alone: a button or a buckle is as small, and nothing cut it off."""
     way, high, _ = neck.fan.of(body.points)
     mean = mean_of(body.faces, len(body.points))
     cloth = what[:, CLOTH]
@@ -650,9 +650,15 @@ def of_body(body: Surface, what: np.ndarray, neck: Neck, wide: float, near: np.n
     level = np.where(near, np.maximum(4 * cloth, np.clip(beyond, -1, 1)), 1.0)
     s, level, edge = sliced(body, level, edge)
     s, level, edge = s.only(level[s.faces].max(1) > 1e-12, level, edge)
+    if not len(s.faces):
+        raise Nothing("of the body nothing is left beside its neck")
     of = groups(len(s.points), s.faces[:, [0, 1]].ravel(), s.faces[:, [1, 2]].ravel())
     size = np.bincount(of[s.faces[:, 0]], weights=np.linalg.norm(across(s.points, s.faces), axis=1) / 2, minlength=of.max() + 1)
-    s, level, edge = s.only(size[of[s.faces[:, 0]]] > .1 * wide**2, level, edge)
+    whole = np.ones(len(size), bool)
+    whole[of[(np.abs(level) < 1e-12) | edge]] = False
+    s, level, edge = s.only((whole | (size > .1 * wide**2))[of[s.faces[:, 0]]], level, edge)
+    if not len(s.faces):
+        raise Nothing("of the body only crumbs are left beside its neck")
     way, high, far = neck.fan.of(s.points)
     ends = np.zeros(len(s.points), bool)
     ends[_open(s)] = True  # where the mesh itself was open
