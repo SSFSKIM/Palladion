@@ -300,7 +300,7 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
 // them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step
 // of its turn under kPoseTurn, an odd number; one that does not has the two ends, which say it exactly; one that holds still
 // before a camera that does has none.
-inline constexpr double kPoseTurn = 1.5 * 3.14159265358979 / 180;
+inline constexpr double kPoseTurn = 4.5 * 3.14159265358979 / 180;
 struct PoseRows {
   float x[4]{}, y[4]{}, w[4]{}, depth[4]{};  // what is added to (x px, y px, 1, depth), times w, of p = (x px, y px, depth, 1)
 };

@@ -115,9 +115,10 @@ struct State { uint reach, open, pad[2]; uint groups[3], left; };  // and after 
 // What is small and far brighter than all about it (csLamps): its light, of 4 x 4 pixels of the view, over its disc in px; and where it is over the view, and
 // its disc, when the shutter opens, in its middle and when it closes.
 struct Lamp { float3 light; float reach; float2 at[3]; float disc[3]; uint pad[3]; };
-struct Lamps { uint groups[3], n; uint tiles[3], used; uint asked, pad[7]; };  // two dispatches: over the lamps, and over the picture's tiles that they come to; and how
-// many tiles they have, and may have, in all. After it, by the picture's tiles: the last of a tile's lamps, one more; the tiles that have any; then the lamps; then what
-// of a tile's lamps comes before which: a lamp, and the next.
+struct Lamps { uint groups[3], n; uint asked, pad[11]; };  // a dispatch over them, how many there are, and how many tiles they may come to; and after it the lamps
+// By the picture's tiles that they come to: a dispatch over those that any comes to, and how many entries there are; and after it the last entry of each tile, one more;
+// the tiles that have any; and the entries, a lamp and the entry of its tile before it.
+struct LampTiles { uint tiles[3], used; };
 static const uint kLamps = 8192u, kLampTiles = 262144u;
 
 // What a pass reads and writes: addresses, and handles, nothing where it doesn't. A texture's handle is what the pass uses it as, so a
@@ -134,12 +135,12 @@ static const uint kLamps = 8192u, kLampTiles = 262144u;
     DescriptorHandle<FLOAT4> glass, glassDisplay; DescriptorHandle<FLOAT2> glassNear; DescriptorHandle<FLOAT4> wholeOw, wholeS; \
     DescriptorHandle<FLOAT4> pane, paneDiscs; DescriptorHandle<UINT2> paneSets; DescriptorHandle<FLOAT4> paneBounds; \
     DescriptorHandle<FLOAT4> tint, turn0, turn1, paneTint, paneTurn0, paneTurn1; DescriptorHandle<FLOAT2> when, paneWhen, motion; \
-    DescriptorHandle<SamplerState> between; DescriptorHandle<FLOAT4> glow; float2* shine; Lamps* lamps; \
+    DescriptorHandle<SamplerState> between; DescriptorHandle<FLOAT4> glow; float2* shine; Lamps* lamps; LampTiles* lampTiles; DescriptorHandle<UINT2> shown; \
     uint64_t air, bodies; DescriptorHandle<FLOAT4> airOne0, airOne1, air0, air1; }
 // `rest`: engine.surfaces' records of the view; `store`: of its light, four samples each; k2 to light2: of what lies behind its nearest
 // surfaces, where that is there; `first`: the picture's tiles before their neighbours were asked, and `tiles` then; `queue`:
 // tile_list.slang's; `ways`: of what bends, a pixel of the view each, then the same of what is transparent; near to bounds: the view as csTake and csLess leave it, every level in one texture (levelAt); near0 to none0:
-// of the pixels, near1 to none1 of every second one each way, near2 to none2 of every fourth; focus to focusPane: csFocus's; motion: engine.shutter.need's. `panes`: 1 where something transparent stands
+// of the pixels, near1 to none1 of every second one each way, near2 to none2 of every fourth; focus to focusPane: csFocus's; motion, shown: engine.shutter.need's, of each pixel's nearest thing alone. `panes`: 1 where something transparent stands
 // before the view, a layer of its own (engine.shutter.glass); glass to wholeS are what that node has made, and pane to paneBounds and paneOwn to
 // paneFirst the same of it as near, discs, sets, bounds, own, come and first of what is solid. tint to paneWhen: engine.lens.mirrors' of the
 // view, and of the layer. `air`, `bodies`: air.slang's of the shutter and what has been walked through in it; airOne0 to
@@ -218,8 +219,22 @@ float4 endsOf(uint set, float4 way, float2 at, float deep) {
     return clamp(float4(goes(poseAt(rows, set, 0.0), at, deep).xy, goes(poseAt(rows, set, 1.0), at, deep).xy) - at.xyxy, -8192.0, 8192.0);
 }
 float mostOf(float4 v) { return max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w))); }
-float4 wayAt(uint2 at, uint layer) {
-    const uint3 w = refs()->ways[layer * lens()->size.x * lens()->size.y + at.y * lens()->size.x + at.x].packed;
+// The way of what bends, at a pixel of the view that shows some of it. engine.shutter.need has written that of the pixel's nearest thing and no other: where
+// something else stands before a part of it, as a hair or an edge does, it goes as it does in the nearest pixel round about where it is the nearest.
+bool isNearest(int2 at, uint set) { return all(at >= 0) && all(at < int2(lens()->size)) && refs()->shown.Load(int3(at, 0)).y == set; }
+float4 wayAt(uint2 at, uint set, uint layer) {
+    int2 from = int2(at);
+    if (layer == 0u && !isNearest(from, set)) {
+        int2 found = from;
+        [loop] for (uint k = 0; k < 24u && all(found == from); ++k) {
+            const int ring = k < 8u ? 1 : 2, n = int(k < 8u ? k : k - 8u), side = n / (2 * ring), along = n % (2 * ring) - ring;
+            const int2 on = from + (side == 0 ? int2(along, -ring) : side == 1 ? int2(ring, along) : side == 2 ? int2(-along, ring) : int2(-ring, -along));
+            if (isNearest(on, set)) found = on;
+        }
+        if (all(found == from)) return 0.0;
+        from = found;
+    }
+    const uint3 w = refs()->ways[layer * lens()->size.x * lens()->size.y + uint(from.y) * lens()->size.x + uint(from.x)].packed;
     return float4(unpackHalf2(w.x), unpackHalf2(w.y));
 }
 // The places lie on a smaller disc than the thing's (lensOf), and the line is one of true discs, for by those its things stand where they stand, however
@@ -487,10 +502,10 @@ void csTakeRestDrawn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { uint
 // and a rim in steps. So its light is taken out of the view, down to the mean of what lies about it, by 4 x 4 pixels, and each pixel that the disc of
 // these comes to asks for them by themselves: how long it lies in the disc while the shutter is open, and what stands before them on its line there.
 static const float kBrighter = 4.0, kLeastLamp = 0.5;  // times the mean about it; and at least so bright (1 is what most looks show as nearly white)
-uint* lampsOfTiles() { return (uint*)(refs()->lamps + 1); }
+Lamp* lampAt(uint k) { return (Lamp*)(refs()->lamps + 1) + k; }
+uint* lampsOfTiles() { return (uint*)(refs()->lampTiles + 1); }
 uint* tilesWithLamps() { const uint2 n = tilesOfPicture(); return lampsOfTiles() + n.x * n.y; }
-Lamp* lampAt(uint k) { const uint2 n = tilesOfPicture(); return (Lamp*)(uint64_t(refs()->lamps + 1) + ((8u * n.x * n.y + 63u) & ~63u)) + k; }
-uint2* lampTiles() { return (uint2*)lampAt(kLamps); }
+uint2* lampEntries() { const uint2 n = tilesOfPicture(); return (uint2*)(lampsOfTiles() + 2u * n.x * n.y); }
 groupshared float4 sharedLamps[2][256];  // of the near part and of the far one: what is taken out, and its disc
 groupshared float sharedMean, sharedMax;
 groupshared float2 sharedRow[16];
@@ -579,7 +594,7 @@ void csLamps(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in :
                 for (uint e = 0; e < 3u; ++e) {
                     const float2 then = e == 0u ? lens()->open : e == 1u ? lens()->middle : lens()->close;
                     float3 there = float3(at, deep);
-                    if (bends(set)) { if (part == 0u && e != 1u) { const float4 way = wayAt(from, 0u); there.xy += e == 0u ? way.xy : way.zw; } }
+                    if (bends(set)) { if (part == 0u && e != 1u) { const float4 way = wayAt(from, set, 0u); there.xy += e == 0u ? way.xy : way.zw; } }
                     else if (posesIn(set) > 1u) there = goes(poseAt(rowsOf(r->posed), set, 0.5 * float(e)), at, deep);
                     x.at[e] = clamp(there.xy, -16384.0, 16384.0);
                     x.disc[e] = then.x * there.z + then.y;
@@ -613,29 +628,29 @@ float2 onSegment(float2 a, float2 b, float2 p) { const float2 d = b - a; return 
 KERNEL
 [numthreads(64, 1, 1)]
 void csLampTiles(uint3 i : SV_DispatchThreadID) {
-    Lamps* lamps = refs()->lamps;
-    if (i.x >= min(lamps->n, kLamps)) return;
+    LampTiles* to_ = refs()->lampTiles;
+    if (i.x >= min(refs()->lamps->n, kLamps)) return;
     const Lamp x = *lampAt(i.x);
     const float margin = float(lens()->margin);
     const int2 tiles_ = int2(tilesOfPicture());
     const int2 low = clamp(int2(floor((min(min(x.at[0], x.at[1]), x.at[2]) - x.reach - margin) / 16.0)), int2(0), tiles_);
     const int2 high = clamp(int2(floor((max(max(x.at[0], x.at[1]), x.at[2]) + x.reach - margin) / 16.0)), int2(-1), tiles_ - 1);
     uint* heads = lampsOfTiles();
-    uint2* nodes = lampTiles();
+    uint2* nodes = lampEntries();
     [loop] for (int y = low.y; y <= high.y; ++y) [loop] for (int c = low.x; c <= high.x; ++c) {
         const float2 middle = (float2(c, y) + 0.5) * 16.0 + margin;
         const float2 a = abs(onSegment(x.at[0], x.at[1], middle) - middle), b = abs(onSegment(x.at[1], x.at[2], middle) - middle);
         if (min(length(max(a - 8.0, 0.0)), length(max(b - 8.0, 0.0))) > x.reach) continue;
         const uint tile = uint(y * tiles_.x + c);
         uint node, before;
-        InterlockedAdd(lamps->used, 1u, node);
+        InterlockedAdd(to_->used, 1u, node);
         if (node >= kLampTiles) return;
         InterlockedExchange(heads[tile], node + 1u, before);
         nodes[node] = uint2(i.x, before);
         if (before == 0u) {
             uint to;
-            InterlockedAdd(lamps->tiles[0], 1u, to);
-            InterlockedMax(lamps->tiles[1], 1u); InterlockedMax(lamps->tiles[2], 1u);
+            InterlockedAdd(to_->tiles[0], 1u, to);
+            InterlockedMax(to_->tiles[1], 1u); InterlockedMax(to_->tiles[2], 1u);
             tilesWithLamps()[to] = uint(c) | uint(y) << 16u;
         }
     }
@@ -855,7 +870,7 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
         if (bends(set) && !far) {  // its own way, of one of the four pixels
             [loop] for (uint e = 0; e < 4u && !known; ++e) {
                 const uint2 on = i.xy * kTile + 2u * uint2(k & 7u, k >> 3u & 7u) + uint2(e & 1u, e >> 1u);
-                if (all(on < lens()->size) && r->sets.Load(int3(on, 0)).x == set) { way = wayAt(on, g.pane); known = true; }
+                if (all(on < lens()->size) && r->sets.Load(int3(on, 0)).x == set) { way = wayAt(on, set, g.pane); known = true; }
             }
         }
         uint j = 0u, like = kOwn;
@@ -884,7 +899,7 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
         const float4 d = r->discs.Load(int3(on, 0));
         if (!far && d.z <= kNone) continue;
         const float c = far ? d.y : d.x;
-        const float4 way = bends(set) && !far ? wayAt(on, g.pane) : float4(0);
+        const float4 way = bends(set) && !far ? wayAt(on, set, g.pane) : float4(0);
         uint j = 0u;
         while (j < n && own[j].set != set) ++j;
         if (j == n && n == kOwn) j = joined(own, aside, set, way, middle, c);
@@ -1305,7 +1320,7 @@ bool bent<let step : uint>(uint set, float2 px, float2 o, float moment, uint lay
         const float2 q = clamp(at, 0.01, size - 0.01);
         const int3 on = int3(int2(q), 0);
         if (sets.Load(on).x != set) return m.l > 0u && turn == 0u;  // a smaller copy's cell may hold it beside the pixel
-        const float4 way = wayAt(uint2(on.xy), layer);
+        const float4 way = wayAt(uint2(on.xy), set, layer);
         const float2 to = px + o * lensOf<step>(m.hit) - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
         if (all(abs(to - q) < 0.5)) {
             if (turn > 0u) {
@@ -1941,7 +1956,7 @@ void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* com
                 if (each) {
                     if (near && abs(discs.x) < kSoft) { around = smallOf(abs(discs.x)); known = discs.x; } else if (far && abs(discs.y) < kSoft) known = discs.y;
                     if (bend) {
-                        if (sets.x == set) own = wayAt(uint2(q.xy), 0u);
+                        if (sets.x == set) own = wayAt(uint2(q.xy), set, 0u);
                         from_ = -onWay(own.xy, own.zw, 2.0 * when.x - 1.0); to_ = -onWay(own.xy, own.zw, 2.0 * when.y - 1.0);
                     } else { from_ = from__.a + from__.b * known - px; to_ = to__.a + to__.b * known - px; }
                     lies += covers(float2(d), around.x, from_, to_) / swept(length(to_ - from_), around);
@@ -2161,7 +2176,7 @@ void csGlow(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
     const uint index = tileIndex(tile);
     const uint poses = setsIn(r->come[index].n), groups = groupsIn(r->come[index].n);
     const float2 px = float2(at) + 0.5 + float(lens()->margin);
-    uint2* nodes = lampTiles();
+    uint2* nodes = lampEntries();
     float3 sum = 0.0;
     [loop] for (uint node = lampsOfTiles()[index]; node != 0u;) {
         const uint2 its = nodes[node - 1u];
