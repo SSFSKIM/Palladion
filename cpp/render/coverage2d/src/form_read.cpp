@@ -6,11 +6,29 @@
 #include "form.h"
 #include "palladion/render/coverage2d/image.h"
 #include "reads.h"
+#include "wide.h"
 
 namespace palladion::render::coverage2d {
+namespace wide {
+#include "wide_gather.h"
+}
+
+const uint32_t* WideField::read() const {
+  std::call_once(once_, [&] {
+    data_.resize(words());
+    std::copy(header.begin(),header.end(),data_.begin());
+    for (uint32_t i=0; i<sites(); ++i) {
+      WideRow rows[10];
+      wide::wgProbe(room->data(),input.data(),rows,i);
+      std::memcpy(data_.data()+8+i*header[6],rows,header[6]*sizeof(uint32_t));
+    }
+  });
+  return data_.data();
+}
 namespace {
 using namespace reads;
 #include "ground.h"
+#include "wide_read.h"
 
 struct Bump {  // a height, its slope and what that gains along x and y
   float h, x, y, xx, xy, yy;
@@ -373,6 +391,15 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       sum[3] = own_colour.alpha;
       for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
     }
+    if (form.wide) {
+      const auto* field = form.wide->read();
+      for (uint32_t k = 0; k < 3; ++k) {
+        const float light = wideAt(field, px, py, {nx,ny,nz}, k);
+        const float shade = real(FORM_SHADE+k)*(own_colour.b[k] + real(FORM_SHADE+3)*own_colour.s);
+        sum[k] = code_of(std::min(shade + own_colour.b[k]*light, 1.f))*own_colour.alpha;
+      }
+    }
+    const F4 unlit = sum;
     const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
     GroundPoint seen = here;
     if (w[FORM_STROKES]) {
@@ -434,6 +461,13 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
         sum[i] = of * one[i] + less * sum[i];
       }
       if (!(l[LIGHT_WHAT] & (LIGHT_ADD | LIGHT_ON_BASE))) sum[3] = much * one[3] + (1.f - much * one[3]) * sum[3];
+    }
+    if (form.returning != scene::FormUse::Return::None && sum[3] > 0) {
+      for (size_t k = 0; k < 3; ++k) {
+        const float given = light_of(std::clamp(sum[k] / sum[3], 0.f, 1.f)) - light_of(unlit[k] / std::max(unlit[3], 1.e-20f));
+        const float x = form.returning == scene::FormUse::Return::Emission ? std::max(0.f, given) : own_colour.b[k];
+        sum[k] = code_of(std::min(1.f, form.gives*x)) * sum[3];
+      }
     }
     const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f), counts = i ? 1.f - first : first;
     for (size_t k = 0; k < 4; ++k) {

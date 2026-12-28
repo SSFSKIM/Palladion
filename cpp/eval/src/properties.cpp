@@ -125,6 +125,8 @@ constexpr PropertyInfo kRows[] = {
     {P::Slack, "slack", 1, {0}},
     {P::Heat, "heat", 1, {0}},
     {P::Outward, "outward", 1, {0}},
+    {P::BlurGrowth, "blur_growth", 3, {1, 0, 0}},
+    {P::BlurHorizon, "blur_horizon", 2, {0, 0}},
     {P::GlowColor, "glow_color", 3, {1, 1, 1}},
     {P::GlowSize, "glow_size", 1, {0.148}},
     {P::GlowStrength, "glow_strength", 1, {1}},

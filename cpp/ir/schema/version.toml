@@ -144,5 +144,7 @@
 #     And smoke that comes out in patches: Vent.patches.
 #     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
 #     A line's own glow: Lines.glow (LineGlow), GlowColor, GlowSize and GlowStrength.
+#     Light that drawn things give: FormPaint.wide and WideLight, NodeKind 52, for 51 is SurfaceMark's.
+#     And a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
 version = 87
-fingerprint = "6eb992031f063c1e71fc9f85dc2d26ab606b9055d0b4cf33f306bd3217a442bf"
+fingerprint = "4a53c142336fec90379dcbce1b94314d5cc269b8b9f3bfe7549338999793f2f4"

@@ -88,7 +88,7 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage) {
 }
 
 Hash picture_content_hash(const PictureContent& c, Bytes* preimage) {
-  Encoder e(kPictureContentDomain, preimage);
+  Encoder e(c.direct ? "palladion.picture.direct.v1" : kPictureContentDomain, preimage);
   groups_parts(e, c.groups);
   e.hash(draw2_list_hash(kDraw2ListDomain, c.draws.size(),
                          [&](std::size_t r, std::uint8_t* out) { return encode_draw2(c.draws[r], out); }));
@@ -98,6 +98,7 @@ Hash picture_content_hash(const PictureContent& c, Bytes* preimage) {
 Hash soft_picture_hash(const SoftPicture& p, Bytes* preimage) {
   Encoder e(kSoftPictureDomain, preimage);
   e.hash(p.content ? p.content->hash : Hash{}).raw(p.sigma.data(), sizeof p.sigma).u8(std::uint8_t(p.light)).present(p.alpha);
+  if (!p.growth.even()) e.raw(p.growth.by.data(), sizeof p.growth.by).raw(p.growth.horizon.data(), sizeof p.growth.horizon);
   return e.done();
 }
 
