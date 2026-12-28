@@ -306,6 +306,6 @@ def test_the_engine_has_it_as_the_script_reads_it_and_a_walk_begins_there(pld_ir
     frames = values(s, tmp_path, pld_ir)
     walked = np.array([[place(f, d.key) for d in dots] for f in frames])
     assert min(np.abs(row - here).max() for row in walked) < .1  # he stands meanwhile, and that stirs by some hundredths
-    for k in (2, 3):  # no foot jumps, into the walk or out of it
-        assert np.abs(np.diff(walked[:, k, 0])).max() < .75 * LEG
+    went = np.abs(np.diff(walked[:, 2:, 0], axis=0)).max(1)  # no foot jumps, into the walk or out of it: the one that catches him goes fastest
+    assert went.max() < .85 * LEG and went[-10:].max() < .02
     assert np.abs(walked[-1, 2] - walked[-1, 3]).max() < .4 * LEG and walked[-1, 0, 0] == pytest.approx(walked[-1, 2:, 0].mean(), abs=.3 * LEG)

@@ -878,12 +878,11 @@ class Walk(Animation):
         rows["held"] = (self._was["held"] + (1 - self._was["held"]) * take) * give
         if self._broke_off:  # what its first step takes on from the one it broke off in
             rows = {n: v if n == "held" else v + (self._was[n] - v[0]) * (1 - _smooth(q / .7)) for n, v in rows.items()}
-        self.__dict__["_both_go"] = 1.0
+        self.__dict__["_both_go"], stood = 1.0, 1.0 if self._eased else stands / whole
         if feet := self._feet_say():
-            self._feet_go(rows, feet, q)
+            self._feet_go(rows, feet, q, stood)
         moving = {n: v for n, v in rows.items() if np.ptp(v) > 1e-12 or abs(v[0] - self._was[n]) > 1e-12}
         # Both feet stand: from there on (`_stood`, a share of the whole) arms, back and weight come to rest by themselves.
-        stood = 1.0 if self._eased else stands / whole
         late = {n for n, v in moving.items() if np.ptp(v[int(stood * (len(v) - 1)):]) > 1e-9} if stood < 1 else ()
         self.__dict__.update(_rows=moving, _moving=tuple(moving), _table=None, _end={n: float(v[-1]) for n, v in rows.items()}, _stood=stood, _late_ones=late, seconds=whole * stood,
                              _fades={n: 1 - _smooth(q / wide) for n, wide in (("held", .25), ("", .7))} if self._takes else {})
@@ -897,8 +896,8 @@ class Walk(Animation):
         """How far it has come over the ground by itself, before the walk."""
         return float(self._rig._has_gone(lambda t: float(now([current_value(t)], "a walk")[0])))
 
-    def _feet_go(self, rows: dict, feet: dict, q: np.ndarray) -> None:
-        """A foot leaves where it had come to with the first step that it takes; how it stands by itself goes with that, and comes again with its last."""
+    def _feet_go(self, rows: dict, feet: dict, q: np.ndarray, stood: float) -> None:
+        """A foot leaves where it had come to with the first step that it takes; how it stands by itself goes with that, and comes again with its last. `stood`: at which share of the rows both stand, and the walk is over."""
         lands = []
         for foot in dict.fromkeys(n.rpartition(" ")[0] for n in feet):
             goes = np.abs(np.diff(rows[f"{foot} x"])) > 1e-6
@@ -909,7 +908,7 @@ class Walk(Animation):
             comes = _smooth((q - steps[-1][0]) / max(steps[-1][1] - steps[-1][0], 1e-6))
             rows[f"{foot} idle"] = 1.0 - went + comes if len(steps) > 1 else 0.0 * q + 1.0
             lands.append(steps[0][1])
-        both = min(int(np.searchsorted(q, max(lands) - 1e-9)) + 1, len(q) - 2)
+        both = min(int(np.searchsorted(q, max(lands) - 1e-9)) + 1, int(stood * (len(q) - 1)) - 1)
         self.__dict__["_both_go"] = both / (len(q) - 1)
         for foot in dict.fromkeys(n.rpartition(" ")[0] for n in feet):  # and from there on it is where that is
             rows[f"{foot} own"][both + 1:] = 1.0
