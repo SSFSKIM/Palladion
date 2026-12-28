@@ -433,7 +433,10 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         uint n = counts()[slot * 4 + 2];
         for (uint j = lo; j < hi; j++) if (j != i && lone()[j] != 0 && before(j, i)) n++;
         const Particle p = parts(0)[i];
-        const float r = mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1) * pow(whole, -1. / 3);  // as much in all as if each had its own share
+        // As much in all as if each had its own share. What is of grains is seen as so many of them alike, that lie about its place as they always have.
+        const bool grains_ = G.heap != 0;
+        const uint name = grains_ ? asuint(grains(0)[i].name) : asuint(p.c[0]) >> 3;
+        const float r = grains_ ? mean * pow(float(parts_), -1. / 3) : mean * (p.free >= 1 ? .55 * pow(2.6, p.c[0]) : 1) * pow(whole, -1. / 3);
         const float age = p.free >= 1 ? max(p.c[1], 0) : 0, fast = length(of(p.v));
         const uint first = P.a + (kBall + 6 * (parts_ - 1)) * n;
         for (uint k = 0; k < kBall; k++) {
@@ -461,14 +464,14 @@ void lqDrops(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
             }
         }
         for (uint m = 1; m < parts_; m++) {
-            uint3 q = (uint3(asuint(p.c[0]) >> 3, m, m * 7919u)) * 1664525u + 1013904223u;
+            uint3 q = (uint3(name, m, m * 7919u)) * 1664525u + 1013904223u;
             q.x += q.y * q.z, q.y += q.z * q.x, q.z += q.x * q.y, q ^= q >> 16, q.x += q.y * q.z, q.y += q.z * q.x, q.z += q.x * q.y;
             float3 way = float3(q >> 12) / 524288 - 1;
             way /= max(length(way), .3);
             // It parts at a tenth of the speed of the whole and more, and is stayed by the air within two cells.
             const float u = (.2 + .12 * fast) * (.4 + .6 * float(m) / float(parts_)), far = 2 * G.h, slower = exp(-age * u / far);
-            const float3 x = of(p.x) + way * (far * (1 - slower)), v = of(p.v) + way * (u * slower);
-            const float s = r * pow(.62, float(m) / 3);
+            const float3 x = of(p.x) + way * (grains_ ? .6 * G.h : far * (1 - slower)), v = of(p.v) + (grains_ ? 0 : way * (u * slower));
+            const float s = r * (grains_ ? .7 + .6 * float(q.x >> 12) / 1048576 : pow(.62, float(m) / 3));
             const uint p0 = first + kBall + 6 * (m - 1);
             for (uint k = 0; k < 6; k++) {
                 float3 d = 0;

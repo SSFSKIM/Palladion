@@ -515,7 +515,8 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
 
   /// As how many drops one particle is drawn that flies alone: water holds together in drops of three millimetres and less, half through; what is thick doesn't part.
   std::uint32_t drops_in() const {
-    if (ropes() || heap()) return 1;
+    if (ropes()) return 1;
+    if (heap()) return f_.l.heap.pull > 0 ? 3 : 8;  // crumbs, or grains
     const double r = .33 * h() / .003;
     return std::uint32_t(std::clamp(std::ceil(r * r * r - .01), 1., 8.));
   }
@@ -1157,6 +1158,11 @@ class LiquidSolver final : public LiquidPartner, public LiquidState {
       q = (q ^ q >> 13) * 1274126177u;
       return double((q ^ q >> 16) & 65535) / 65535;
     };
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      std::array<std::uint32_t, 3> x;
+      std::memcpy(x.data(), p[i].x.data(), 12);
+      out[i].name = (x[0] * 73856093u ^ x[1] * 19349663u ^ x[2] * 83492791u) * 1274126177u;
+    }
     for (std::size_t i = 0; i < out.size() && lump > 0; ++i) {
       std::array<std::int32_t, 3> n;
       D3 f;

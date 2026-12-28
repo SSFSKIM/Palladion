@@ -18,8 +18,9 @@ struct Pose { float own[12], rate[12]; float scale, none; };  // takes the scene
 struct Brick { int at[3]; uint near, up, nb[27]; };           // near: a bit for each shape that comes near it within the step
 struct Particle { V3 x; float free; V3 v; float c[9]; };      // free: 1 where it flies by itself, out of the surface that is kept, 2 where it has been let go; c: how its speed changes, a row for each component; of one that flies by itself, c[0]: how large a drop it is drawn as, from 0 to 1
 /// Of what keeps its shape (liquid_heap.slang), beside its particle: what it is pushed with by its density, xx yy zz xy yz zx; how much it has been pressed
-/// together, 1 as it lay down; how whole it is, and how strong of itself.
-struct Grain { float s[6]; float J, D, own, none; };
+/// together, 1 as it lay down; how whole it is, and how strong of itself; a number by which it is known, bits;
+/// and what the wall that it stands on pushes it with, as `s`.
+struct Grain { float s[6]; float J, D, own, name; float push[3], none; };
 struct Said { int full, parts, rim; uint tied[3], none[2]; };  // of a brick: how much is in it by the surface, 1/4096 cells, and by its particles, 1/256 of one; places at the surface; the slots below it along each axis, where they hang together with it
 
 struct Point { V3 x, n, v; };

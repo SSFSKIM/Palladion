@@ -85,11 +85,22 @@ void stand(uint slot, uint cell, int3 at_, uint lo, uint hi) {
             all += int(round(t)), far += int(round(t * clamp(g.s[3] / G.h, -4, 4)));
             x += int3(round(t * clamp(of(parts(0)[i].x) / G.h - float3(at_), 0, 1))), n += int3(round(t * m)), w += int3(round(clamp(float3(g.s[4], g.s[5], g.J) / G.toSpeed, -8, 8) * t));
         }
+        float most = 0;
+        int3 by = 0;
+        for (int turn = 0; turn < 2; turn++)
+            for (uint i = lo; i < hi; i++) {
+                const Grain g = grains(1)[i];
+                const float t = saturate(1 - (g.s[3] - b.s[3]) / (.4 * G.h)) * kPart;
+                if (g.s[3] > reach || dot(float3(g.s[0], g.s[1], g.s[2]), nb) < kAlike || t <= 0) continue;
+                const Grain has = grains(0)[i];
+                const float3 q = float3(has.push[0], has.push[1], has.push[2]);
+                if (turn == 0) most = max(most, max(abs(q.x), max(abs(q.y), abs(q.z)))); else if (most > 0) by += int3(round(q / most * t));
+            }
         const float one = 1 / float(max(all, 1));
         const float3 m = float3(n) * one;
         Stand s;
         were[j] = m / max(length(m), 1e-6);
-        s.x = to(float3(x) * one), s.n = to(were[j]), s.gap = max(float(far) * one - kStands, 0) * G.h, s.w = to(float3(w) * one * G.toSpeed), s.by = to(0), s.whose = asuint(b.D), s.none[0] = 0, s.none[1] = 0;
+        s.x = to(float3(x) * one), s.n = to(were[j]), s.gap = max(float(far) * one - kStands, 0) * G.h, s.w = to(float3(w) * one * G.toSpeed), s.by = to(float3(by) * (one * most * G.dt / G.h)), s.whose = asuint(b.D), s.none[0] = 0, s.none[1] = 0;
         *to_ = s;
         if (movedBy(s.whose) != NONE) InterlockedAdd(G.tied[8 * movedBy(s.whose) + colourOf(slot)], 1);  // those that push it at once share its weight
     }
@@ -252,8 +263,8 @@ void yields(uint cell, int3 c, float m[7]) {
     }
     for (int a = 0; a < 8; a++) { const uint k = cornerAt(c + corner(a)); gV[k] -= pulls(d, leans(m, a)) * gLight[k]; }
 }
-/// Where a cell stands on a wall it doesn't go into it, and slides on it no more easily than their friction lets it. `first`: it begins with what the
-/// stress in it says that the wall bears.
+/// Where a cell stands on a wall it doesn't go into it, and slides on it no more easily than their friction lets it. `first`: it begins with what
+/// the wall bore at the end of the last step.
 void stands(uint slot, uint cell, int3 c, bool first) {
     const uint me = slot * 64 + cell;
     for (uint j = 0; j < 3; j++) {
@@ -282,12 +293,8 @@ void stands(uint slot, uint cell, int3 c, bool first) {
         }
         const float cling = G.clings * G.pull * G.dt / G.h;
         const float3 was = first ? 0 : of(s->by);
-        float3 by = was;
-        if (first) {
-            float st[6];
-            for (int i = 0; i < 6; i++) st[i] = gS[6 * cell + i];
-            by = s->gap > 0 ? 0 : -pulls(st, n);
-        } else {
+        float3 by = of(s->by);
+        if (!first) {
             const float3 rel = u - goes;
             const float rn = dot(rel, n);
             by -= n * ((rn + s->gap / G.dt) / out_) + (rel - n * rn) / aside;
@@ -417,6 +424,19 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const float units = G.h / G.dt;
     float st[6];
     for (uint t = 0; t < 6; t++) st[t] = g.s[t] = G.stress[cell * 6 + t] * units;
+    // And what the wall pushes it with: that of the place in its cell whose way out is most like its own.
+    float3 push = 0;
+    if (b.near != 0) {
+        const Grain has = grains(1)[i];
+        float best = kAlike;
+        for (uint j = 0; j < 3 && has.s[3] < (G.cfl + .3) * G.h; j++) {
+            Stand* s = standsOf(cell, j);
+            if (s->whose == NONE) break;
+            const float a = dot(of(s->n), float3(has.s[0], has.s[1], has.s[2]));
+            if (a > best) best = a, push = of(s->by) * units;
+        }
+    }
+    for (uint a = 0; a < 3; a++) g.push[a] = push[a];
     const float div = slope[0].x + slope[1].y + slope[2].z, full = G.moment[cell * 8] / max(G.w[cell], .1), press = -(st[0] + st[1] + st[2]) / 3;
     const float cap = min(G.cap * exp(clamp(G.hard * (1 - g.J), 0, 20)), 1e9);
     const bool packs = G.cap < 1e8;
@@ -431,7 +451,7 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     }
     const float far = length(by);
     if (far > .25 * G.h) by *= .25 * G.h / far;
-    if (far < .002 * G.h) by = 0;
+    by *= smoothstep(1, 4, length(v) / G.lies);  // where it lies still it stays as it is, or each would move the next for ever
     // What hardly moves lies still. A step begins without its speed then, and gives it one again where nothing holds it.
     if (length(v) < G.lies) { v = 0; for (uint t = 0; t < 3; t++) slope[t] = 0; }
     float3 x = x0;
@@ -450,6 +470,7 @@ void lqHeapMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         v = of(p.v), x = x0;
         for (uint k = 0; k < 9; k++) p.c[k] = 0;
         for (uint k = 0; k < 6; k++) g.s[k] = 0;
+        for (uint k = 0; k < 3; k++) g.push[k] = 0;
         if (!(dot(v, v) < 1e8)) { InterlockedAdd(G.count[WRONG], 1); v = 0, p.free = 3; }
     }
     p.x = to(x), p.v = to(v);

@@ -17,7 +17,9 @@ struct Particle {
   float c[9];
 };
 struct Grain {
-  float s[6], pressed, whole, own, none;
+  float s[6], pressed, whole, own;
+  std::uint32_t name;
+  float push[3], none;
 };
 struct Point {
   V3 x, n, v;
@@ -35,7 +37,7 @@ struct Said {
   std::int32_t full, parts, rim;
   std::uint32_t tied[3], none[2];
 };
-static_assert(sizeof(Brick) == 128 && sizeof(Particle) == 64 && sizeof(Said) == 32 && sizeof(Point) == 36 && sizeof(Afloat) == 152 && sizeof(Skin) == 28 && sizeof(Grain) == 40);
+static_assert(sizeof(Brick) == 128 && sizeof(Particle) == 64 && sizeof(Said) == 32 && sizeof(Point) == 36 && sizeof(Afloat) == 152 && sizeof(Skin) == 28 && sizeof(Grain) == 56);
 
 inline constexpr std::uint32_t kLevels = 11;
 struct Scene {

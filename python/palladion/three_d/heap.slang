@@ -15,7 +15,7 @@ struct Grains : ISurfaceMaterial {
         const float often = 0.5 / p.grain;
         const float spot = at.noise(float3(often), 2) - 0.5, stain = at.noise(float3(7.0), 4, float3(0), 3) - 0.5, clump = at.noise(float3(often / 24.0), 4, float3(0), 5) - 0.5;
         const float3 color = at.base * max(1.0 + 1.6 * p.speckled * spot + 1.2 * p.stained * stain + 0.6 * p.speckled * clump, 0.15);
-        const float bright = smoothstep(1.0 - 0.6 * p.glint, 1.0, 2.0 * abs(at.noise(float3(1.7 * often), 1, float3(0), 9) - 0.5) + 0.5) * (p.glint > 0.0 ? 1.0 : 0.0);
+        const float bright = saturate((at.noise(float3(1.7 * often), 1, float3(0), 9) - 1.0 + 0.6 * p.glint) / (0.05 + 0.6 * p.glint));
         const float rough = lerp(p.rough, 0.2, bright);
         return metalRough(saturate(color), 0.0, rough).withNormal(at.uneven(float3(often / 5.0), 2.2 * p.uneven * p.grain * 5.0, 5));
     }
