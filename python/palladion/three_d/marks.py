@@ -70,6 +70,7 @@ class Mark(SpaceHandle):
     `Copies(P.Mark(sole, on=sand, width=.1), prints)` lays one for each row of a table, which says where by its columns `place` and `turn`:
     the mark faces out along the row's z, its top to the row's y. `Copies(lambda r: P.Mark(spot, width=.1, color=r.tint), P.Rows.on(wall, 500))`
     strews them over a thing and goes along with it, whatever it does; `on=` is that thing unless stated.
+    A hundred cost hardly more than one, two thousand about 1.5 ms a frame more on a data centre card.
 
     `color=` tints a picture. `soft` is how far its edge fades. On an open sheet it lies on the side that it faces, or on `side="back"`, or "both"."""
 

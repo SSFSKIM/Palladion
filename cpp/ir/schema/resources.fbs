@@ -181,7 +181,10 @@ table SkinDivide {
 /// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 /// Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
 /// being n / 65535. Or linear light, as 16-bit floats, `channels` a pixel in the same order, each finite and not below 0:
-/// what a picture of the world around a scene is (package.fbs, Light.picture). One of the three is there.
+/// what a picture of the world around a scene is (package.fbs, Light.picture). Or a file, by its digest, which is one of
+/// ScenePackage.blobs: a PNG, JPEG, WebP or GIF file, whose pixels are those that the library of vectors reads
+/// (palladion_vector.h) and are read when they are drawn: `width` by `height` of them, from `left` and `top` on, with `opaque`
+/// as they are. An ImagePaint alone has one, and none that a SurfaceMap uses. One of the four is there.
 table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
@@ -189,6 +192,10 @@ table ImageData {
   numbers:[ushort] (id: 3);
   channels:ubyte (id: 4);  // of `numbers` and `halves`; 0 with `pixels`
   halves:[ushort] (id: 5);
+  file:BlobDigest (id: 6);
+  opaque:bool (id: 7);  // of `file` alone: whether no pixel lets anything through
+  left:uint (id: 8);
+  top:uint (id: 9);
 }
 
 /// Values of a Column (package.fbs), row after row and in a row component after component: one of the three, the others empty.

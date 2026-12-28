@@ -176,6 +176,29 @@ TEST(SceneView, AnInsetThroughAnotherCameraIsInTheScenesOwnPicture) {
   EXPECT_EQ(o->views()[0].scene->views().size(), 1u);
 }
 
+// Nor do two insets with cameras of their own see each other, for all that the paint of each lies in the scene.
+TEST(SceneView, InsetsThroughCamerasOfTheirOwnAreInNoneOfThem) {
+  Scene2 s({}, false);
+  s.s.camera();
+  std::vector<std::uint32_t> views;
+  for (const double z : {9., 12., 15.}) {
+    const std::uint32_t eye = s.s.camera();
+    s.s.base(eye, P::Translation, constant({0, 0, z}));
+    S::ViewT v;
+    v.camera = eye;
+    const auto on = s.s.path(0, unit_square());
+    styled(s.s, on);
+    views.push_back(s.s.view(std::move(v)));
+    s.s.paint_with(on, true, s.s.video_paint(views.back(), on), S::PaintUnit::Box);
+  }
+  s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->camera = s.s.pkg->composition->nodes[views[0]]->kind.AsFootage()->view->camera;
+  s.s.video_paint(s.view, s.inset);
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  ASSERT_EQ(o->views().size(), 4u);
+  for (const auto& v : o->views()) EXPECT_TRUE(v.scene->views().empty());
+}
+
 // A square of the scene's, and beside it a Space with a square and a ball in it.
 struct Beside : Scene2 {
   std::uint32_t space = 0, there = 0, lamp = 0;
