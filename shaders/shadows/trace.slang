@@ -98,7 +98,7 @@ struct Spot {
     float off;            // how far from the surface its rays begin: past what the bits of its place are worth
     float3 lift;          // and the way there
     float past;           // and how far on its other side
-    Own own;
+    LeftDraw own;
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a leaf that light falls through
@@ -358,7 +358,7 @@ bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, floa
 bool opensGroup(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
 
 // The same from a surface with the side `flat` whose own thing is passed over near it.
-bool stoppedPast(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, Own own, float3 flat, inout float hit) {
+bool stoppedPast(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, LeftDraw own, float3 flat, inout float hit) {
     const float end = max(far, 0.0), within = own.within(way, flat);
     float begin = 0.0;
     for (uint through = 0; through < 64 && begin < end; ++through) {

@@ -1101,7 +1101,7 @@ Met meetInTwo(CastScene scene, float3 from, float3 way) {
     return o;
 }
 // From a surface with the side `flat` whose own thing is passed over near it.
-Met meetPast(CastScene scene, float3 from, float3 way, Own own, float3 flat) {
+Met meetPast(CastScene scene, float3 from, float3 way, LeftDraw own, float3 flat) {
     Met o;
     const float end = farthest(), met = nearestPast<kSolid>(scene, from, way, end, g.frame->mask, own, flat).at, reach = g.frame->reach;
     o.blocked = met >= 0.0, o.through = 1.0, o.far = o.near = o.blocked ? met : 1e9, o.fill = leaves(o.far, reach);
@@ -1114,7 +1114,7 @@ Met meetPast(CastScene scene, float3 from, float3 way, Own own, float3 flat) {
 #endif
     return o;
 }
-Met meet(CastScene scene, float3 from, float3 way, Own own, float3 flat) {
+Met meet(CastScene scene, float3 from, float3 way, LeftDraw own, float3 flat) {
     if (own.is()) return meetPast(scene, from, way, own, flat);
     __target_switch {
     case metal: return meetInTwo(scene, from, way);
@@ -1123,7 +1123,7 @@ Met meet(CastScene scene, float3 from, float3 way, Own own, float3 flat) {
 }
 #ifdef GLASS
 // What stands in a way is what stands still there and what moves there: the layers of the one between those of the other.
-Met joinedOf(CastScene scene, Met still, Met moving, float3 from, float3 way, Own own, float3 flat) {
+Met joinedOf(CastScene scene, Met still, Met moving, float3 from, float3 way, LeftDraw own, float3 flat) {
     if (still.layers.count + moving.layers.count > 4u) return meet(scene, from, way, own, flat);
     Met o = still.far <= moving.far ? still : moving;
     o.near = min(still.near, moving.near), o.fill = leaves(o.far, g.frame->reach);
@@ -1131,7 +1131,7 @@ Met joinedOf(CastScene scene, Met still, Met moving, float3 from, float3 way, Ow
     letPast(still.layers, g.frame->reach, o);
     return o;
 }
-Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way, Own own, float3 flat) {
+Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way, LeftDraw own, float3 flat) {
     __target_switch {
     case metal: return joinedOf(scene, still, moving, from, way, own, flat);
     default: return meet(scene, from, way, own, flat);

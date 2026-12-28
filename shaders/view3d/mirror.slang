@@ -227,7 +227,7 @@ struct Asking {
     Round round;      // what the sky's node says there
     float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
     bool moves;       // in the shutter
-    Own own;
+    LeftDraw own;
 };
 Asking askingOfOne(uint2 p, Surface f) {
     Asking o = (Asking)0;
@@ -305,7 +305,7 @@ Asking askingOf(uint2 p, Surface f) {
 
 Hit hitOf(float3 from, float3 way, uint moment, float width) { return hitOf(table()->scene, g.frame->reach, from, way, moment, width); }
 // Of a ray that a surface with the side `flat` sends: its own thing is passed over near it, and `from` is where it goes on.
-Hit hitPast(inout float3 from, float3 way, uint moment, float width, Own own, float3 flat) {
+Hit hitPast(inout float3 from, float3 way, uint moment, float width, LeftDraw own, float3 flat) {
     Hit hit = hitOf(from, way, moment, width);
     if (!own.is()) return hit;
     float within = own.within(way, flat);

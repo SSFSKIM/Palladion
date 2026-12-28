@@ -24,8 +24,8 @@ float pld_nearest(raytracing::acceleration_structure<raytracing::instancing> sce
     default: return -1.0;
     }
 }
-// The nearest thing taken for solid (with `solid` only of what is opaque) from `near` on, and what it is: how far off, or less than 0; its geometry in its instance
-// and that instance's own number.
+// The nearest thing taken for solid (with `solid` only of what is opaque) from `near` on, and what it is: how far
+// off, or less than 0; its geometry in its instance and that instance's own number.
 struct Thing {
     float at;
     uint geometry, instance;

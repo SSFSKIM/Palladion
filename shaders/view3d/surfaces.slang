@@ -174,7 +174,7 @@ float3 leaving(float3 from, float side, float3 at, float3 flat, float3 normal, f
 // How view3d::chunk_starts has a surface's thing: how far off it a ray has to begin whatever a pixel is, `least`. Or, where the
 // thing's corners stand so far off that this would be seen, the thing itself, which a ray that begins as any does passes over
 // while it is no higher than `high` over the surface (rays/past.slang): things that are lower than that still throw their shadow.
-struct Own {
+struct LeftDraw {
     uint draw;   // it is in a structure by itself (rays::Casters)
     float high;  // or 0: `least` says all
     bool is() { return high > 0.0; }
@@ -182,7 +182,7 @@ struct Own {
 };
 struct Least {
     float least;
-    Own own;
+    LeftDraw own;
 };
 Least leastOf(float word, uint draw) {
     if (word < 0.0) return { 0.0, { draw, -word } };
@@ -199,7 +199,7 @@ struct Start {
     Within within;            // and how much of them is its own
     float off, past;          // how far from the surface its rays begin, and those on its other side
     float3 lift;              // the way there of the former
-    Own own;
+    LeftDraw own;
     float3 place(float2 pixel) {  // of a place in the pixel, from its middle
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
