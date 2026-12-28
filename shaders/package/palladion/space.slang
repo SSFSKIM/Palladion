@@ -216,6 +216,7 @@ public Along alongOf<T : IAlongRay>(T.Params p, Ray ray, uint seed, bool asked, 
 // halves of the ray, where the most of it is.
 // `light`: what its light is multiplied by, `turns`: whether that is light in the scene, `cover`: how much of it there is. False: nothing is there, and nothing written.
 static const uint kPieces = 8u;
+bool same(Along a, Along b) { return all(a.light == b.light) && all(a.through == b.through); }
 struct Piece { float to; Along is; };
 public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light, bool turns, float cover, float least, float per, uint* record, out float4 end) {
     end = float4(0.0);
@@ -266,6 +267,11 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         [loop] for (uint half = 0u; half < 2u; ++half) {
             front = back;
             back = T.eval(p, half == 0u ? ray.within(low, middle) : ray.within(middle, high), seed);
+        }
+        // One that answers alike whatever part it is asked for says nothing of where it lies: all of it is taken to come first.
+        if (many == 1u && same(front, whole) && same(back, whole)) {
+            piece[0].to = low + (high - low) / 128.0, piece[1].is = Along();
+            break;
         }
         [ForceUnroll] for (uint k = kPieces - 1u; k > 0u; --k)
             if (k > which) piece[k] = piece[k - 1u];

@@ -34,8 +34,8 @@ using slang::TypeReflection;
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
 const std::string kMetalHead = "#pragma METAL fp contract(off)\n";
 /// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
-/// end (palladion.space, drawAlong).
-constexpr std::uint64_t kAskedRay = 21;
+/// end (palladion.space, drawAlong). One whose answer is the same for every part of the ray only once more for each of two.
+constexpr std::uint64_t kAskedRay = 21, kAskedWithoutPlace = 3;
 
 std::string blob_text(slang::IBlob* b) { return b ? std::string(static_cast<const char*>(b->getBufferPointer()), b->getBufferSize()) : std::string(); }
 
@@ -886,7 +886,8 @@ class Job {
         const Work all = priced(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
-        const std::uint64_t asked = block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
+        if (block.space && without_place(*m, with)) out_->reads |= kWithoutPlace;
+        const std::uint64_t asked = out_->reads & kWithoutPlace ? kAskedWithoutPlace : block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
         out_->operations = asked * all.operations, out_->texture_reads = asked * all.reads;
       } else if (faults.empty()) {
         fault(why);
@@ -1079,6 +1080,16 @@ class Job {
     for (const Part& p : parts)
       if (!(out_->reads & p.flag) && std::any_of(used.begin() + p.from, used.begin() + p.to, [](bool b) { return b; }))
         return say(std::string("reads the point's ") + p.called + (in.empty() ? "" : " in `" + in + "`") + ", and its `reads` is without " + p.name + ": it would be 0");
+    return true;
+  }
+
+  /// Whether something in space is drawn by the direction alone: then it has no place among the solids, and the author is told.
+  bool without_place(const Module& m, const Given& with) {
+    const std::vector<bool> used = pushed_leaves_read(m, with);
+    if (used[kRayNear] || used[kRayFar]) return false;
+    say("looks at neither `ray.near` nor `ray.far`, so all of its light lies before every solid, and motion blur works it out anew at each step of the shutter: what is met at a "
+        "distance `s` counts where `s >= ray.near && s < ray.far`",
+        {}, 0, false);
     return true;
   }
 
