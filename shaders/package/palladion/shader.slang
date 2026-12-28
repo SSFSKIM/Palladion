@@ -159,6 +159,8 @@ public struct Field1<T : IFieldValue> {
     internal FieldGrid grid;
     public __init(FieldGrid grid) { this.grid = grid; }  // for the engine
     public T at(float place) { return T.of(grid.at<1>(float3(place, 0.0, 0.0))); }
+    // For a scalar column, at a continuous sample index: its value by its own rule and change per step.
+    public float2 reading(float index) { return grid.reading<1>(float2(index, 0.0), 0).xy; }
     public T sample(int index) { return T.of(grid.sample<1>(int3(index, 0, 0))); }
     public T mean(float place, float width) { return T.of(grid.mean<1>(float2(place, 0.0), float2(width, 0.0), float2(0.0))); }
     public property int count { get { return grid.count.x; } }
@@ -169,6 +171,8 @@ public struct Field2<T : IFieldValue> {
     internal FieldGrid grid;
     public __init(FieldGrid grid) { this.grid = grid; }
     public T at(float2 place) { return T.of(grid.at<2>(float3(place, 0.0))); }
+    // As on one axis: (value, change per x step, change per y step). A map can close x at its own period.
+    public float3 reading(float2 index, int around = 0) { return grid.reading<2>(index, around); }
     public T sample(int2 index) { return T.of(grid.sample<2>(int3(index, 0))); }
     public T mean(float2 place, float width) { return T.of(grid.mean<2>(place, float2(width, 0.0), float2(0.0, width))); }
     public T mean(float2 place, float2 right, float2 down) { return T.of(grid.mean<2>(place, right, down)); }
@@ -283,6 +287,132 @@ public struct FieldGrid {
         else texel += count.xy * int2(i.z % across, i.z / across);
         return t.Load(int3(texel, 0));
     }
+    // A scalar reading in steps. Each curved texel holds (value, x, y, xy) per step, in that order.
+    // A curved 2D flow has two such texels per place, side by side (packed in rows of at most 16384).
+    static const uint kCurve = 1u << 12, kOtherCurve = 1u << 13, kPair = 1u << 14;
+    float4 pairPart(Tex2D t, int2 i, int part) {
+        const int x = 2 * i.x + part;
+        const int2 at = count.x <= 8192 && count.y <= 16384 ? int2(x, i.y)
+            : int2((x + 2 * count.x * i.y) & 16383, (x + 2 * count.x * i.y) >> 14);
+        return t.Load(int3(at, 0));
+    }
+    float4 original<let D : int>(Tex2D t, int3 i, uint kind) {
+        if (D == 2 && (form & kPair) != 0u && kind == kNumbers)
+            return float4(pairPart(t, i.xy, 0).x, pairPart(t, i.xy, 1).x, 0.0, 1.0);
+        return load<D>(t, i);
+    }
+    float4 corner(Tex2D t, int2 i, int part) {
+        if (part >= 0) return pairPart(t, i, part);
+        const float4 v = load<2>(t, int3(i, 0));
+        return part == -2 ? v.yxxx : v;
+    }
+
+    // A map may close an axis earlier or where it would otherwise stop. Only at the two columns
+    // either side of that seam do the stored slopes no longer apply. Rebuild those from their neighbours.
+    static float limited(float a, float b, float c, float d, float e, int before, int after) {
+        if (before == 0) return after == 0 ? 0.0 : d - c;
+        if (after == 0) return c - b;
+        const float u = b - a, v = c - b, w = d - c, x = e - d;
+        const float l = before > 1 && ((u > 0.0 && w < 0.0) || (u < 0.0 && w > 0.0)) ? max(abs(u), abs(v)) : abs(v);
+        const float r = after > 1 && ((x > 0.0 && v < 0.0) || (x < 0.0 && v > 0.0)) ? max(abs(x), abs(w)) : abs(w);
+        const float m = 3.0 * min(l, r);
+        return clamp(0.5 * (v + w), -m, m);
+    }
+    float4 seam(Tex2D t, int2 i, int part, int period, float4 v) {
+        const uint pastY = (form >> 7) & 3u;
+        float sx[5], sy[5];
+        for (int j = 0; j < 5; ++j) {
+            const int y = within(i.y + j - 2, count.y, pastY);
+            float row[5];
+            for (int k = 0; k < 5; ++k) {
+                const float4 a = corner(t, int2(within(i.x + k - 2, period, 2u), y), part);
+                row[k] = a.x;
+                if (j == 2) sy[k] = a.z;
+            }
+            sx[j] = limited(row[0], row[1], row[2], row[3], row[4], 2, 2);
+        }
+        v.y = sx[2];
+        v.w = 0.5 * (limited(sx[0], sx[1], sx[2], sx[3], sx[4], pastY == 0u ? i.y : 2, pastY == 0u ? count.y - 1 - i.y : 2)
+                   + limited(sy[0], sy[1], sy[2], sy[3], sy[4], 2, 2));
+        return v;
+    }
+    float4 patchCorner(Tex2D t, int2 i, int part, int period, float4 signs) {
+        float4 v = corner(t, i, part);
+        if (period > 0 && (i.x < 2 || i.x + 2 >= period)) v = seam(t, i, part, period, v);
+        return v * signs;
+    }
+    // One cubic, returning its value and derivative. The two end samples are exact.
+    static float2 hermite(float2 a, float2 b, float f) {
+        const float d = b.x - a.x, m = a.y, n = b.y;
+        const float q = 3.0 * d - 2.0 * m - n, r = m + n - 2.0 * d;
+        return f == 0.0 ? a : f == 1.0 ? b : float2(a.x + f * (m + f * (q + f * r)), m + f * (2.0 * q + f * (3.0 * r)));
+    }
+    static float4 across(float4 a, float4 b, float f) {
+        return float4(hermite(a.xy, b.xy, f), hermite(a.zw, b.zw, f));
+    }
+    float3 patch<let D : int>(Tex2D t, float2 q, int around, bool curve, int part) {
+        const uint px = around > 0 ? 2u : (form >> 5) & 3u, py = (form >> 7) & 3u;
+        const int nx = around > 0 ? min(around, count.x) : count.x;
+        const int period = around > 0 && (nx != count.x || ((form >> 5) & 3u) != 2u) ? nx : 0;
+        q = clamp(q, -1e9, 1e9);
+        const float2 last = float2(nx - 1, count.y - 1);
+        const bool2 pad = bool2(px == 0u, py == 0u);
+        const float2 p = select(pad, clamp(q, 0.0, last), q);
+        const float2 low = select(pad, min(floor(p), max(last - 1.0, 0.0)), floor(p)), f = p - low;
+        const int2 i = int2(low);
+        const int2 a = int2(within(i.x, nx, px), D == 1 ? 0 : within(i.y, count.y, py));
+        const int2 b = int2(within(i.x + 1, nx, px), D == 1 ? 0 : within(i.y + 1, count.y, py));
+        float3 r;
+        if (curve) {
+            const float x = px == 1u && b.x < a.x ? -1.0 : 1.0, y = py == 1u && b.y < a.y ? -1.0 : 1.0;
+            const float4 signs = float4(1.0, x, y, x * y);
+            const float4 u = across(patchCorner(t, a, part, period, signs), patchCorner(t, int2(b.x, a.y), part, period, signs), f.x);
+            if (D == 1) r = float3(u.xy, 0.0);
+            else {
+                const float4 v = across(patchCorner(t, int2(a.x, b.y), part, period, signs), patchCorner(t, b, part, period, signs), f.x);
+                const float2 h = hermite(u.xz, v.xz, f.y);
+                r = float3(h.x, hermite(u.yw, v.yw, f.y).x, h.y);
+            }
+        } else {
+            const float u = corner(t, a, part).x, v = corner(t, int2(b.x, a.y), part).x;
+            const float w = D == 1 ? u : corner(t, int2(a.x, b.y), part).x, z = D == 1 ? v : corner(t, b, part).x;
+            const float m = u + f.x * (v - u), n = w + f.x * (z - w);
+            r = float3(m + f.y * (n - m), (v - u) + f.y * ((z - w) - (v - u)), n - m);
+        }
+        r.yz = select(p == q, r.yz, 0.0);
+        return r;
+    }
+    float3 carried<let D : int>(Tex2D t, Tex2D velocity, float2 q, int around, float elapsed) {
+        const bool pair = (form & kPair) != 0u, curve = (form & kOtherCurve) != 0u;
+        const float3 x = patch<D>(velocity, q, around, curve, pair ? 0 : -1) * (elapsed / step.x);
+        const float3 y = D == 1 ? float3(0.0) : patch<D>(velocity, q, around, curve, pair ? 1 : -2) * (elapsed / step.y);
+        float3 v = patch<D>(t, q + float2(x.x, y.x), around, (form & kCurve) != 0u, -1);
+        v.yz += v.y * x.yz + v.z * y.yz;
+        return v;
+    }
+    public float3 reading<let D : int>(float2 q, int around) {
+        if ((form & kNearest) != 0u) {
+            int2 i = int2(floor(clamp(q, -1e9, 1e9) + 0.5));
+            if (around > 0) i.x = within(i.x, min(count.x, around), 2u);
+            return float3(sample<D>(int3(i, 0)).x, 0.0, 0.0);
+        }
+        const uint mode = form & 3u;
+        const bool curve = (form & kCurve) != 0u;
+        if (mode == kFollowed) {
+            const float3 a = carried<D>(now, from, q, around, -share * seconds);
+            const float3 b = carried<D>(next, to, q, around, (1.0 - share) * seconds);
+            return a + (b - a) * share;
+        }
+        const float3 a = patch<D>(now, q, around, curve, -1);
+        if (mode == 0u) return a;
+        const float3 b = patch<D>(next, q, around, curve, -1);
+        if (mode == kMixed) return a + (b - a) * share;
+        const float3 m = patch<D>(from, q, around, (form & kOtherCurve) != 0u, -1);
+        const float3 n = patch<D>(to, q, around, (form & kOtherCurve) != 0u, -1);
+        const float left = 1.0 - share;
+        return a + ((b - a) * (share * share * (3.0 - 2.0 * share)) + share * left * seconds * (m * left - n * share));
+    }
+
     // A colour counts by its alpha.
     static float4 weighed(float4 v, uint kind) { return (kind & kLight) != 0u ? float4(v.rgb * v.a, v.a) : v; }
     static float4 between(float4 x, float4 y, float w) { return x + (y - x) * w; }
@@ -290,14 +420,14 @@ public struct FieldGrid {
     // At a place in samples from the first one, the numbers that `kind` says.
     float4 mixed<let D : int>(Tex2D t, float3 place, uint kind) {
         const float3 q = clamp(place, -1e9, 1e9);
-        if ((kind & kNearest) != 0u) return load<D>(t, within<D>(int3(floor(q + 0.5))));
+        if ((kind & kNearest) != 0u) return original<D>(t, within<D>(int3(floor(q + 0.5))), kind);
         const float3 low = floor(q), w = q - low;
         const int3 a = within<D>(int3(low)), b = within<D>(int3(low) + 1);
-        float4 o = between(weighed(load<D>(t, a), kind), weighed(load<D>(t, int3(b.x, a.y, a.z)), kind), w.x);
-        if (D > 1) o = between(o, between(weighed(load<D>(t, int3(a.x, b.y, a.z)), kind), weighed(load<D>(t, int3(b.x, b.y, a.z)), kind), w.x), w.y);
+        float4 o = between(weighed(original<D>(t, a, kind), kind), weighed(original<D>(t, int3(b.x, a.y, a.z), kind), kind), w.x);
+        if (D > 1) o = between(o, between(weighed(original<D>(t, int3(a.x, b.y, a.z), kind), kind), weighed(original<D>(t, int3(b.x, b.y, a.z), kind), kind), w.x), w.y);
         if (D > 2) {
-            const float4 u = between(weighed(load<D>(t, int3(a.x, a.y, b.z)), kind), weighed(load<D>(t, int3(b.x, a.y, b.z)), kind), w.x);
-            const float4 v = between(weighed(load<D>(t, int3(a.x, b.y, b.z)), kind), weighed(load<D>(t, b), kind), w.x);
+            const float4 u = between(weighed(original<D>(t, int3(a.x, a.y, b.z), kind), kind), weighed(original<D>(t, int3(b.x, a.y, b.z), kind), kind), w.x);
+            const float4 v = between(weighed(original<D>(t, int3(a.x, b.y, b.z), kind), kind), weighed(original<D>(t, b, kind), kind), w.x);
             o = between(o, between(u, v, w.y), w.z);
         }
         return o;
@@ -426,8 +556,8 @@ public struct FieldGrid {
             float4 y = weighed(load<D>(next, i), form);
             float4 a = 0.0, b = 0.0;
             if (mode != kMixed) {
-                a = load<D>(from, i);
-                b = load<D>(to, i);
+                a = original<D>(from, i, kNumbers);
+                b = original<D>(to, i, kNumbers);
             }
             if (mode == kFollowed) {
                 v = mixed<D>(now, float3(i) - a.xyz * (share * seconds) / step, form);

@@ -147,7 +147,6 @@ Taylor each(F f) {
   for (int k = 0; k < 5; ++k) r.c[k] = f(k);
   return r;
 }
-bool missing(const Taylor& a) { return !std::isfinite(a.c[0].lo) || !std::isfinite(a.c[0].hi); }
 bool at_start(const Taylor&) { return false; }  // cell() excludes a border
 Taylor operator+(const Taylor& a, const Taylor& b) { return each([&](int k) { return a.c[k] + b.c[k]; }); }
 Taylor operator-(const Taylor& a, const Taylor& b) { return each([&](int k) { return a.c[k] - b.c[k]; }); }

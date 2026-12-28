@@ -811,6 +811,59 @@ struct Grids {
   }
 };
 
+// The scalar view that flat paints and contour lines use. Compare all three numbers, not just the colours.
+TEST(PackageGpu, AReadingHasTheNumbersSlopesThroughFlowAndRate) {
+  const std::string shader = R"(import palladion.shader;
+struct Relief : IFrameEffect {
+    struct Params { Field2<float> f; Field1<float> line; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float2 q = float2(at.pixel) * 0.125 - 2.0;
+        const float3 v = p.f.reading(q, 0);
+        const float2 w = p.line.reading(q.x);
+        return float4(v, (at.pixel.y & 1) != 0 ? w.y : w.x);
+    }
+};
+)";
+  U plane = 0, line = 0;
+  const Film f(kFrameHeight, [&](et::Package& s) {
+    plane = s.grid({et::axis(7, 0, 1, S::Spread::Repeat), et::axis(4, 0, -2, S::Spread::Reflect)}, eval::kFlicksPerSecond);
+    s.grid_column(plane, "land", 1).between = S::SamplesBetween::Curve;
+    s.grid_column(plane, "flow", 2).between = S::SamplesBetween::Curve;
+    s.grid_of(plane).flow = 1;
+    s.grid_samples(plane, 2, {et::column_data(Grids::noise(56, 99)), et::column_data(Grids::noise(112, 77, 2))});
+    line = s.grid({et::axis(6, 0, 1)}, eval::kFlicksPerSecond);
+    auto& y = s.grid_column(line, "height", 1);
+    y.rate = 1, y.between = S::SamplesBetween::Curve;
+    s.grid_column(line, "rate", 1);  // straight, unlike the height
+    s.grid_samples(line, 2, {et::column_data(std::vector<double>{0, 0, 1, 1, 2, 2, 0, 0, 1, 1, 0, 0}), et::column_data(Grids::noise(12, 67))});
+    for (const U g : {plane, line}) s.base(g, P::SampleTime, et::constant({.375}));
+    const U e = s.shader(At::FrameEffect, "Relief", shader);
+    s.shader_grid(e, "f", plane, 0), s.shader_grid(e, "line", line, 0);
+    s.pkg->composition->effects = {e};
+  });
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, f.package);
+  Drawer::Drawn got;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(1, got, 0, f));
+  ASSERT_EQ(got.picture.size(), kWide * kHigh);
+  const ir::Container& c = f.scene->container();
+  const auto read = [&](U node) {
+    return eval::FieldReading{eval::grid_field(*c.package()->composition()->nodes()->Get(node)->kind_as_SampledField(),
+                                              {[&](U i) { return c.resource(i); }, U(c.resources.size())})};
+  };
+  const auto a = read(plane), b = read(line);
+  for (U j = 0; j < kHigh; ++j)
+    for (U i = 0; i < kWide; ++i) {
+      const eval::Dual q[]{{i * .125 - 2, {1}}, {-2 * (j * .125 - 2), {0, -2}}, {.375, {}}}, x[]{q[0], q[2]};
+      const auto v = a.value(q), w = b.value(x);
+      const double want[]{v.v, v.d[0], v.d[1], (j & 1) ? w.d[0] : w.v};
+      for (U k = 0; k < 4; ++k)
+        ASSERT_NEAR(got.picture[j * kWide + i][k], want[k], .002) << i << ", " << j << " part " << k;
+    }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
 TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
   Grids g;
   ASSERT_TRUE(g.film->package) << g.film->error;
