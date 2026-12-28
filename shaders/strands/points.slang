@@ -38,12 +38,17 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     const PointOf of = g.points[t.x];
     StrandsBody* b = g.bodies + (of.body >> 16);
     StrandsWork* w = g.work + (of.body >> 16);
-    const uint row = of.row & ~POINT_LAST, k = row % b->each;
+    const uint row = of.row & (1u << POINT_ON) - 1u, k = row % b->each, next = k + 1u < b->each ? row + 1u : row;
+    const float on = float(of.row >> POINT_ON & 511u) / 512.0;  // from it to the next, on the curve through them and their neighbours (Catmull and Rom's)
     const bool last = (of.row & POINT_LAST) != 0u;
     StrandPoint* to = g.to + t.x;
     StrandPoint o = (StrandPoint)0;
     const bool deep = g.head->perspective != 0.0;
-    const float3 p = placeOfRow(b, row), q0 = mapped(b->picture[0], p), q1 = mapped(b->picture[1], p), q2 = mapped(b->picture[2], p);
+    const float3 p1 = placeOfRow(b, row), p2 = placeOfRow(b, next), pa = k == 0u ? p1 : placeOfRow(b, row - 1u), p0 = isPlace(pa) ? pa : p1;
+    float3 p3 = k + 2u < b->each ? placeOfRow(b, row + 2u) : p2;
+    if (!isPlace(p3)) p3 = p2;
+    const float3 ta = 0.5 * (p2 - p0), tb = 0.5 * (p3 - p1), bend = 3.0 * (p2 - p1) - 2.0 * ta - tb, turn = 2.0 * (p1 - p2) + ta + tb;
+    const float3 p = on > 0.0 ? p1 + on * (ta + on * (bend + on * turn)) : p1, q0 = mapped(b->picture[0], p), q1 = mapped(b->picture[1], p), q2 = mapped(b->picture[2], p);
     const BodyOf c = bodyOf(b->head, b->look, b->cells, g.smooth);
     if (!isPlace(p) || (deep && min(min(q0.z, q1.z), q2.z) < 1e-3 * b->scale * c.cell)) {
         *to = o;
@@ -60,19 +65,20 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     }
     const float stands = unpackHalf2(of.body).x;  // for so many
     // What it covers is spread over so many px at least.
-    const float width = b->width * (b->widthAt != ~0u ? b->looks[b->widthAt + row] : 1.0) * b->scale * b->pixel * over.y * stands, wide = max(width, b->spread);
+    const float width = b->width * (b->widthAt != ~0u ? lerp(b->looks[b->widthAt + row], b->looks[b->widthAt + next], on) : 1.0) * b->scale * b->pixel * over.y * stands, wide = max(width, b->spread);
     const bool sided = width > kSidesFrom * stands;
     o.wide = packHalf2(min(wide, 65024.0), width / max(wide, 1e-9) * b->opacity);
     float3 colour = b->color;
     if (b->colorAt != ~0u) {
-        float* r = b->looks + b->colorAt + 3u * row;
-        const float3 its = float3(r[0], r[1], r[2]);
+        float* r = b->looks + b->colorAt + 3u * row; float* s = b->looks + b->colorAt + 3u * next;
+        const float3 its = lerp(float3(r[0], r[1], r[2]), float3(s[0], s[1], s[2]), on);
         colour *= b->encoded != 0u ? decoded(saturate(its)) : its;
     }
-    float3 way = (k + 1u < b->each ? placeOfRow(b, row + 1u) : p) - (k == 0u ? p : placeOfRow(b, row - 1u));
+    float3 way = ta + on * (2.0 * bend + 3.0 * on * turn);
     const float size = length(way);
     way = size > 1e-20 ? way / size : float3(0, 0, 1);
-    const StrandPlace s = strandPlace(c, strandOf(b->roughness, b->tilt, b->specular), way, deep ? normalize(b->eye - p) : b->eye, toLight(colour), b->near[row]);
+    const StrandPlace s = strandPlace(c, strandOf(b->roughness, b->tilt, b->specular), way, deep ? normalize(b->eye - p) : b->eye, toLight(colour),
+                                      lerp(unpackNear(b->near[row].lets), unpackNear(b->near[next].lets), on), lerp(unpackNear(b->near[row].cells), unpackNear(b->near[next].cells), on));
     const LightAt in = lightAt(at);
     const float2 texel = 1.0 / float2(float(g.columns) * float(kVolume.x), float(g.rows));
     const float3 scene = mapped(b->scene, p);
@@ -92,7 +98,10 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     uint sides = 0u;
     if (sided) {
         const float3 along = turnedOn(b, s.t, q1), aside = turnedOn(b, s.b, q1);
-        const float2 even = clamp(uneven.yz / max(skyLuma(sum), 1e-9), -1.0, 1.0) * float2(along.x * aside.y < along.y * aside.x ? -1.0 : 1.0, 1.0);
+        float2 even = clamp(uneven.yz / max(skyLuma(sum), 1e-9), -1.0, 1.0) * float2(along.x * aside.y < along.y * aside.x ? -1.0 : 1.0, 1.0);
+        // 1 + 3 x h + 2.5 y (3 h h - 1) over the width, h from -1 to 1 (lay.slang), is to be nowhere less than a tenth.
+        const float at = even.y > 0.0 ? clamp(-even.x / (5.0 * even.y), -1.0, 1.0) : -sign(even.x), least = min(3.0 * even.x * at + 2.5 * even.y * (3.0 * at * at - 1.0), 5.0 * even.y - 3.0 * abs(even.x));
+        even *= min(0.9 / max(-least, 1e-6), 1.0);
         const int2 v = int2(round(even * 127.0));
         sides = uint(v.x & 255) | uint(v.y & 255) << 8;
     }

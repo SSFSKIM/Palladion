@@ -3,7 +3,7 @@
 //   csOpen     of a few places in each body, which of kWays ways lead out past the scene's things
 //   csSeen     of each cell with strands in it: whether light that it sends comes to the eye; and marks it and those beside it
 //   csWanted   lists the marked ones: light is asked for these alone
-//   csArgs     and says how many
+//   csArgs     and says how many, and where the cells are
 //   csFirst    of each such cell and a lamp, what of its light arrives there from beyond what is near (strands.h.slang's kNear)
 //
 // The solid that strands grow on is in their cells, so that which the scene holds is passed by: a ray goes on where it meets something in cells that are solid.
@@ -49,15 +49,14 @@ bool openWay(StrandsBody* b, BodyOf c, float3 from, float3 way, float far) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOpen(uint3 t : SV_DispatchThreadID) {
-    if (t.x >= kProbes * kProbes * kProbes) return;
+    const uint probe = t.x / kStrandWays, k = t.x % kStrandWays;
+    if (probe >= kProbes * kProbes * kProbes) return;
     StrandsBody* b = g.bodies + g.body;
     const BodyOf c = bodyIn(b);
-    const uint3 p = uint3(t.x % kProbes, t.x / kProbes % kProbes, t.x / (kProbes * kProbes));
+    const uint3 p = uint3(probe % kProbes, probe / kProbes % kProbes, probe / (kProbes * kProbes));
     const float3 from = mapped(b->scene, fromCells(c, lerp(c.least, c.most, (float3(p) + 0.5) / float(kProbes))));
-    uint2 bits = 0u;
-    [loop] for (uint k = 0; k < kStrandWays; ++k)
-        if (openWay(b, c, from, normalize(turned3(b->scene, g.head->ways[k].xyz)), 1e6)) bits[k >> 5] |= 1u << (k & 31u);
-    g.work[g.body].open[t.x] = bits;
+    StrandsWork* w = g.work + g.body;
+    if (openWay(b, c, from, normalize(turned3(b->scene, g.head->ways[k].xyz)), 1e6)) InterlockedOr(w->open[2u * probe + (k >> 5)], 1u << (k & 31u));
 }
 
 [shader("compute")]
@@ -110,6 +109,8 @@ void csWanted(uint3 t : SV_DispatchThreadID) {
 void csArgs(uint3 t : SV_DispatchThreadID) {
     StrandsWork* w = g.work + t.x;
     w->groups[0] = (w->wanted + 63u) / 64u, w->groups[1] = 1u, w->groups[2] = 1u;
+    const BodyHead h = *g.bodies[t.x].head;
+    w->from = h.from, w->cell = h.cell, w->least = h.least, w->most = h.most, w->per = h.per;
 }
 
 [shader("compute")]

@@ -52,13 +52,16 @@ struct StrandsWork {
     uint wanted, pad;                  // cells that something seen lies in or beside
     uint groups[3], pad1;              // of 64 of them
     uint seen[kGrid * kGrid * kGrid / 32u], beside[kGrid * kGrid * kGrid / 32u];  // a bit for each cell
-    uint2 open[kProbes * kProbes * kProbes];    // from which of the ways the sky reaches there
+    uint open[2u * kProbes * kProbes * kProbes];  // from which of the ways the sky reaches there
+    uint pad5[2];
+    float3 from; float cell; float3 least; uint pad2; float3 most; uint pad3; float3 per; uint pad4;  // BodyHead's
 };
 // And beside it a list of the wanted cells, room for all of kListed: the cell as the body's list has it, and its place in that.
 static const uint kListed = kGrid * kGrid * kGrid;
-// A point that is drawn: its row, POINT_LAST where no piece goes on from it; and a half, by how much wider its strand is drawn than it is, and the body from bit 16 on.
+// A point that is drawn: its row in 22 bits, over them how far on from it to the next, in 512ths, and POINT_LAST where no piece goes on from it; and a half, by how
+// much wider its strand is drawn than it is, and the body from bit 16 on.
 struct PointOf { uint row, body; };
-static const uint POINT_LAST = 1u << 31u;
+static const uint POINT_LAST = 1u << 31u, POINT_ON = 22u;
 // ---- the product ----
 struct StrandsDrawn {
     uint points, room;                  // how many there are, and how many have room

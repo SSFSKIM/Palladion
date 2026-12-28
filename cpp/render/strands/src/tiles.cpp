@@ -209,7 +209,7 @@ void register_strands_tiles(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands_tiles: " + error); };
   view3d::ensure_lines_drawn_form(r), view3d::ensure_strand_tiles_form(r);
-  NodeKind tiles = kind(kStrandTiles, {port("strands", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kStrandsDrawn, {port("strands", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records)});
+  NodeKind tiles = kind(kStrandTiles, {port("strands", Structure::PerPixel), port("solids", Structure::Records)}), drawn = kind(kStrandsDrawn, {port("strands", Structure::PerPixel), port("tiles", Structure::Records), port("solids", Structure::Records)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   Raster frame;
   frame.grid = Grid::frame();

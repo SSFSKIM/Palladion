@@ -126,11 +126,10 @@ void put_sent(const scene::Scene3& s, U step, const std::array<double, 3>& at, d
 
 // ---- the node ----
 enum Port : U { Rows, Bodies, Scene };
-enum Param : U { View, Section, Width, Height, Drawn };
-enum Slot : U { Input, Table, Work, Lists, Light, Picks, Sums, Points, Report };
+enum Param : U { View, Section, Width, Height, Drawn, LightWidth, LightHeight };
+enum Slot : U { Input, Table, Lists, Picks, Sums, Points, Report };
 enum Pass : U { Begin, Clear, Open, Seen, Wanted, Args, First, Round, Pick, Sum, List, Place, Keep };
 enum Pipeline : U { CsOpen, CsSeen, CsWanted, CsArgs, CsFirst, CsLamp, CsSky, CsPick, CsSum, CsList, CsPoints, kPipelines };
-constexpr U kVolumesDown = 16384 / abi::kVolumeHeight;
 
 struct FirstPush {
   Address head = 0, bodies = 0, work = 0, lists = 0;
@@ -158,11 +157,12 @@ Fragment plan(const NodeShape& node) {
   constexpr U copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
   Fragment f;
   f.cpu = true;
-  f.slots = {{"frame", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"bodies", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"work"}, {"lists"},
-             {"light", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexStorage}, {"picks"}, {"sums"}, {"points"},
+  f.slots = {{"frame", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"bodies", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"lists"}, {"picks"}, {"sums"}, {"points"},
              {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
   const U bodies = U(node.inputs[Bodies].size());
   const auto own = [](Slot s, gpu::Access a, U stage = cs) { return use(SlotRef::own(s), a, stage); };
+  const auto work = [](gpu::Access a, U stage = cs) { return use(out(StrandsWorkOf), a, stage); };
+  const auto light = [](gpu::Access a) { return use(out(StrandsLight), a); };
   // `rows` and `parts`: what of the inputs its kernels read, by a bit for each component of a body.
   const auto pass = [&](const char* name, std::vector<UseTemplate> uses, U parts, bool rows, bool by_body, Address fs) {
     PassTemplate p{name, gpu::PassKind::Compute, 0, Axis::None, std::move(uses), {}, {}};
@@ -179,17 +179,17 @@ Fragment plan(const NodeShape& node) {
   const std::vector<UseTemplate> scene = node.inputs[Scene].empty() ? std::vector<UseTemplate>{} : std::vector{use(SlotRef::input(Scene), Read)};
   const auto with = [](std::vector<UseTemplate> a, const std::vector<UseTemplate>& b) { a.insert(a.end(), b.begin(), b.end()); return a; };
   f.passes.push_back({"strands.begin", gpu::PassKind::Copy, 0, Axis::None, {own(Input, Read, copy), use(out(StrandsDrawnOf), Write, copy)}, {}, {}});
-  f.passes.push_back({"strands.clear", gpu::PassKind::Fill, 0, Axis::None, {own(Work, Write, copy)}, {}, {}});
-  pass("strands.open", with({own(Work, ReadWrite)}, scene), body, false, false, 400'000'000'000);
-  pass("strands.seen", {own(Work, ReadWrite)}, body | list, false, true, 500'000'000'000);
-  pass("strands.wanted", {own(Work, ReadWrite), own(Lists, Write)}, head | list, false, true, 50'000'000'000);
-  pass("strands.args", {own(Work, ReadWrite)}, 0, false, false, 5'000'000'000);
-  pass("strands.first", with({own(Work, Read, indirect), own(Lists, Read), own(Light, Write)}, scene), body, false, false, 2'000'000'000'000);
-  pass("strands.round", {own(Work, Read, indirect), own(Lists, Read), own(Light, ReadWrite)}, body | answers, false, false, 2'000'000'000'000);
-  pass("strands.pick", {own(Work, Read), own(Picks, Write), own(Sums, Write)}, head, true, false, 500'000'000'000);
+  f.passes.push_back({"strands.clear", gpu::PassKind::Fill, 0, Axis::None, {work(Write, copy)}, {}, {}});
+  pass("strands.open", with({work(ReadWrite)}, scene), body, false, false, 100'000'000'000);
+  pass("strands.seen", {work(ReadWrite)}, body | list, false, true, 500'000'000'000);
+  pass("strands.wanted", {work(ReadWrite), own(Lists, Write)}, head | list, false, true, 50'000'000'000);
+  pass("strands.args", {work(ReadWrite)}, head, false, false, 5'000'000'000);
+  pass("strands.first", with({work(Read, indirect), own(Lists, Read), light(Write)}, scene), body, false, false, 2'000'000'000'000);
+  pass("strands.round", {work(Read, indirect), own(Lists, Read), light(ReadWrite)}, body | answers, false, false, 2'000'000'000'000);
+  pass("strands.pick", {work(Read), own(Picks, Write), own(Sums, Write)}, head, true, false, 500'000'000'000);
   pass("strands.sum", {own(Sums, ReadWrite), use(out(StrandsDrawnOf), ReadWrite)}, head, false, false, 50'000'000'000);
   pass("strands.list", {own(Picks, Read), own(Sums, Read), use(out(StrandsDrawnOf), Read), own(Points, Write)}, 0, false, false, 200'000'000'000);
-  pass("strands.points", {own(Work, Read), own(Points, Read), use(out(StrandsDrawnOf), Read, indirect), own(Light, Read), use(out(StrandsPoints), Write)}, body | near, true, false, 4'000'000'000'000);
+  pass("strands.points", {work(Read), own(Points, Read), use(out(StrandsDrawnOf), Read, indirect), light(Read), use(out(StrandsPoints), Write)}, body | near, true, false, 4'000'000'000'000);
   f.passes.push_back({"strands.report", gpu::PassKind::Copy, 0, Axis::None, {use(out(StrandsDrawnOf), Read, copy), own(Report, Write, copy)}, {}, {}});
   f.judged = {{"points", {Report}}};
   f.capacities = {"points"};
@@ -199,8 +199,7 @@ U room_of(const SizeContext& c) {
   const FrameStrands& s = strands_of(c.frame);
   return U(std::clamp<Address>(c.learned[0].value_or(std::min<Address>(s.points, 1u << 20)), 64, UINT32_MAX / abi::kPointBytes));
 }
-std::vector<std::vector<Address>> outputs(const SizeContext& c) { return {{sizeof(abi::StrandsDrawn), Address(room_of(c)) * abi::kPointBytes}}; }
-std::array<U, 2> light_extent(U volumes) { return {abi::kVolumeWidth * over(volumes, kVolumesDown), abi::kVolumeHeight * std::min(volumes, kVolumesDown)}; }
+std::vector<std::vector<Address>> outputs(const SizeContext& c) { return {{sizeof(abi::StrandsDrawn), Address(room_of(c)) * abi::kPointBytes, 0, strands_of(c.frame).bodies.size() * sizeof(abi::StrandsWork)}}; }
 
 Sizes sizes(const SizeContext& c) {
   Sizes s;
@@ -213,9 +212,9 @@ Sizes sizes(const SizeContext& c) {
     const Address points = room_of(c), bytes = points * abi::kPointBytes;
     if (c.slot_bytes_limit && bytes > c.slot_bytes_limit) s.error = "strands: a frame's points need " + std::to_string(bytes) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(abi::StrandsHead) + sizeof(abi::StrandsDrawn), all.bodies.size() * sizeof(abi::StrandsBody), all.bodies.size() * sizeof(abi::StrandsWork),
-               Address(all.bodies.size()) * abi::kCells * 8, 0, 4 * Address(all.strands), 4 * Address(all.groups), points * abi::kPointOfBytes, sizeof(abi::StrandsDrawn)};
-    s.extents = {{0, 0}, {0, 0}, {0, 0}, {0, 0}, light, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
+    if (light[0] != n.params[LightWidth].u || light[1] != n.params[LightHeight].u) s.error = "engine.strands: the frame's light is not of the node's size";
+    s.slots = {sizeof(abi::StrandsHead) + sizeof(abi::StrandsDrawn), all.bodies.size() * sizeof(abi::StrandsBody),
+               Address(all.bodies.size()) * abi::kCells * 8, 4 * Address(all.strands), 4 * Address(all.groups), points * abi::kPointOfBytes, sizeof(abi::StrandsDrawn)};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -253,29 +252,32 @@ void record(RecordContext& c) {
   const auto address = [&](SlotRef s) { return c.names(s) ? c.address(*e, s) : 0; };
   const auto handle = [&](SlotRef s) { return c.names(s) ? c.handle(*e, s) : 0; };
   put_bodies(c, *e, row, all, Bodies, Rows);
-  const Address smooth = c.device.samplerHandle({}), head = address(SlotRef::own(Input)), work = address(SlotRef::own(Work)), lists = address(SlotRef::own(Lists)), drawn = address(out(StrandsDrawnOf));
+  const Address smooth = c.device.samplerHandle({}), head = address(SlotRef::own(Input)), work = address(out(StrandsWorkOf)), lists = address(SlotRef::own(Lists)), drawn = address(out(StrandsDrawnOf));
   constexpr Address kGroupsAt = offsetof(abi::StrandsWork, groups);
   const auto each = [&](const auto& f) { for (U k = 0; k < bodies; ++k) f(k, all.bodies[k].body); };
   switch (pass) {
     case Open: case Seen: case Wanted: case Args: case First: {
       FirstPush p{head, row.address, work, lists};
-      p.smooth = smooth, p.scene = c.names(SlotRef::input(Scene)) ? c.handle(*e, SlotRef::input(Scene), {.part = 0}) : 0, p.casts = p.scene != 0, p.to = handle(SlotRef::own(Light));
+      p.smooth = smooth, p.scene = c.names(SlotRef::input(Scene)) ? c.handle(*e, SlotRef::input(Scene), {.part = 0}) : 0, p.casts = p.scene != 0, p.to = handle(out(StrandsLight));
       if (pass == Args) { e->dispatch(c.pipelines[CsArgs], &p, sizeof p, bodies); break; }
       each([&](U k, const abi::StrandsBody& b) {
         p.body = k;
-        if (pass == Open) e->dispatch(c.pipelines[CsOpen], &p, sizeof p, over(abi::kProbes * abi::kProbes * abi::kProbes, 64));
+        if (pass == Open) {
+          const auto none = [](const float (&v)[3]) { return v[0] == 0 && v[1] == 0 && v[2] == 0; };
+          if (!none(b.overhead) || !none(b.horizon) || !none(b.ground)) e->dispatch(c.pipelines[CsOpen], &p, sizeof p, over(abi::kProbes * abi::kProbes * abi::kProbes * abi::kWays, 64));
+        }
         else if (pass != First) e->dispatchIndirect(c.pipelines[pass == Seen ? CsSeen : CsWanted], &p, sizeof p, c.use(SlotRef::input(Bodies, std::int32_t(k), BodyHeadOf)), offsetof(abi::BodyHead, groups));
         else
-          for (U left = b.lamps; left; left &= left - 1) p.lamp = U(std::countr_zero(left)), e->dispatchIndirect(c.pipelines[CsFirst], &p, sizeof p, c.use(SlotRef::own(Work)), k * sizeof(abi::StrandsWork) + kGroupsAt);
+          for (U left = b.lamps; left; left &= left - 1) p.lamp = U(std::countr_zero(left)), e->dispatchIndirect(c.pipelines[CsFirst], &p, sizeof p, c.use(out(StrandsWorkOf)), k * sizeof(abi::StrandsWork) + kGroupsAt);
       });
       break;
     }
     case Round: {
       RoundPush p{head, row.address, work, lists};
-      p.smooth = smooth, p.to = handle(SlotRef::own(Light));
+      p.smooth = smooth, p.to = handle(out(StrandsLight));
       each([&](U k, const abi::StrandsBody& b) {
         p.body = k;
-        const auto run = [&](Pipeline of) { e->dispatchIndirect(c.pipelines[of], &p, sizeof p, c.use(SlotRef::own(Work)), k * sizeof(abi::StrandsWork) + kGroupsAt); };
+        const auto run = [&](Pipeline of) { e->dispatchIndirect(c.pipelines[of], &p, sizeof p, c.use(out(StrandsWorkOf)), k * sizeof(abi::StrandsWork) + kGroupsAt); };
         for (U left = b.lamps; left; left &= left - 1) p.lamp = U(std::countr_zero(left)), run(CsLamp);
         run(CsSky);
       });
@@ -289,7 +291,7 @@ void record(RecordContext& c) {
     }
     case Place: {
       const auto light = light_extent(all.volumes);
-      const PointsPush p{head, row.address, work, drawn, address(SlotRef::own(Points)), address(out(StrandsPoints)), light[1], light[0] / abi::kVolumeWidth, smooth, handle(SlotRef::own(Light))};
+      const PointsPush p{head, row.address, work, drawn, address(SlotRef::own(Points)), address(out(StrandsPoints)), light[1], light[0] / abi::kVolumeWidth, smooth, handle(out(StrandsLight))};
       e->dispatchIndirect(c.pipelines[CsPoints], &p, sizeof p, c.use(out(StrandsDrawnOf)), offsetof(abi::StrandsDrawn, point_groups));
       break;
     }
@@ -452,14 +454,14 @@ NodeRef add_strands(GraphBuilder& b, const scene::FrameDescription& d, U width, 
   for (const auto& body : all->bodies) bodies.push_back(graph::Input::of(add_body(b, d.scene3->lines[body.line])));
   std::vector<graph::Input> casts;
   if (scene) casts.push_back(graph::Input::of(*scene));
-  return b.add(kStrands, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::f32(kDrawnWidth)}, {rows, bodies, casts});
+  return b.add(kStrands, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::f32(kDrawnWidth), Value::u32(light_extent(all->volumes)[0]), Value::u32(light_extent(all->volumes)[1])}, {rows, bodies, casts});
 }
 
 void register_strands(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands: " + error); };
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, ""}; };
-  require(r.add_form({kStrandsForm, {bytes("drawn", sizeof(abi::StrandsDrawn)), bytes("points", abi::kPointBytes)}, ""}, &error));
+  require(r.add_form({kStrandsForm, {bytes("drawn", sizeof(abi::StrandsDrawn)), bytes("points", abi::kPointBytes), Component{"light", gpu::SlotKind::Texture, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc}, bytes("work", sizeof(abi::StrandsWork))}, ""}, &error));
   NodeKind k;
   k.id = kStrands;
   k.stage = Stage::Data;
@@ -475,8 +477,12 @@ void register_strands(Registry& r) {
     p.name = name, p.type = type;
     return p;
   };
-  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32), param("drawn", ParamType::F32)};
-  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32), param("drawn", ParamType::F32), param("light_width", ParamType::U32), param("light_height", ParamType::U32)};
+  k.output = [](const TypeArgs& a) {
+    ProductType t{Domain::Data, Structure::PerPixel, graph::Coverage::None, {}};
+    t.raster.grid = Grid::extent(a.params[LightWidth].u, a.params[LightHeight].u);
+    return t;
+  };
   k.reuse = Reuse::Shared;
   require(r.add_kind(std::move(k), &error));
   Implementation i;

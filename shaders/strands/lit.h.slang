@@ -21,7 +21,7 @@ struct StrandPlace {
     Turns row;
     float4 lets, cells;      // PointNear's
 };
-StrandPlace strandPlace(BodyOf c, Strand look, float3 t, float3 toEye, float3 colour, PointNear near) {
+StrandPlace strandPlace(BodyOf c, Strand look, float3 t, float3 toEye, float3 colour, float4 lets, float4 cells) {
     StrandPlace o;
     const float up = dot(toEye, t);
     float3 e = toEye - t * up;
@@ -31,7 +31,7 @@ StrandPlace strandPlace(BodyOf c, Strand look, float3 t, float3 toEye, float3 co
     o.t = t, o.e = e, o.b = cross(t, e);
     o.loss = strandLoss(look, colour), o.look = look;
     o.seen = strandSeen(look, up), o.row = rowAt(c, o.seen.cosine);
-    o.lets = unpackNear(near.lets), o.cells = unpackNear(near.cells);
+    o.lets = lets, o.cells = cells;
     return o;
 }
 // Strands near this one send their light from where they are and not from where the cells have them: by as much more or less of it comes from a way.

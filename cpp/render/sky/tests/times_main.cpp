@@ -64,7 +64,7 @@ TEST(Package, Times) {
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
-  parts.overlay = "coverage2d", parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  parts.overlay = "coverage2d", parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1 || brought.strands, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   if (!scene->views().empty()) parts.overlay = "coverage2d.front", parts.layers = true;  // which show pictures, as the daemon's do
   const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");
@@ -96,7 +96,7 @@ TEST(Package, Times) {
   ASSERT_TRUE(job.pipelines) << refused;
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
-                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
+                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, parts.two_views}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   // With room to spare, as the frame loop has it: a need that grows by a little in every frame would have each drawn twice.
   struct Roomy final : CapacityTable {

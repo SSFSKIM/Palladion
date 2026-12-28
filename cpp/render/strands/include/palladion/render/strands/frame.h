@@ -5,8 +5,8 @@
 //   Inputs: `rows`, the products of engine.rows (rows.v1) that the strands are said by, in FrameStrands::works' order; `bodies`, those of engine.strands.body, one
 //   for each scene::Lines with strands, in the scene's order; `scene`, what opaque things throw shadows (rays.scene.v1), or none.
 //   Parameters, values: the hashes of the view and of the 3D section; the picture's width and height; `drawn`, px: strands stand for others until they are so wide.
-//   Output, form strands.v1: `drawn`, a StrandsDrawn; `points`, StrandPoint (shaders/strands/frame.h.slang). A frame that needs more points than it was given is
-//   drawn again.
+//   Output, form strands.v2: `drawn`, a StrandsDrawn; `points`, StrandPoint (shaders/strands/frame.h.slang); `light`, a picture of the light in the bodies' cells, and
+//   `work`, a StrandsWork of each, which says in which of them it is known. A frame that needs more points than it was given is drawn again.
 //
 // Light is asked for once, in the middle of the shutter, as the surfaces beside them have it.
 //
@@ -14,6 +14,7 @@
 // mean about the place that a body's rows are counted from.
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -26,8 +27,8 @@
 
 namespace palladion::render::strands {
 
-inline constexpr char kStrands[] = "engine.strands", kStrandsForm[] = "strands.v1";
-enum StrandsComponent : std::uint32_t { StrandsDrawnOf, StrandsPoints };
+inline constexpr char kStrands[] = "engine.strands", kStrandsForm[] = "strands.v2";
+enum StrandsComponent : std::uint32_t { StrandsDrawnOf, StrandsPoints, StrandsLight, StrandsWorkOf };
 /// px: as fine as a coat's own grain is told from a coarser one's; the study has the pictures.
 inline constexpr float kDrawnWidth = 0.12f;
 
@@ -64,7 +65,10 @@ struct StrandsWork {
   std::uint32_t wanted, pad, groups[3], pad1;
   std::uint32_t seen[kCells / 32], beside[kCells / 32];
   std::uint32_t open[kProbes * kProbes * kProbes][2];
+  std::uint32_t pad2[2];
+  float body[16];
 };
+static_assert(offsetof(StrandsWork, body) % 16 == 0);
 struct StrandsDrawn {
   std::uint32_t points, room;
   float least, most;
@@ -76,9 +80,9 @@ inline constexpr std::uint32_t kShadeSide = 128, kShadeIn = 48, kShadeDeep = 56,
 inline constexpr std::uint32_t kShadeWidth = kShadeSide * 8, kShadeHeight = kShadeSide * (kShadeDeep / 8);
 struct ShareBody {
   float own[3][4];
-  std::uint32_t lamp[3], which[3], body, pad;
+  std::uint32_t lamp[3], which[3], body, light[3], pad[2];
 };
-static_assert(sizeof(ShareBody) == 80);
+static_assert(sizeof(ShareBody) == 96);
 }  // namespace abi
 
 /// The strands of a frame in a picture of it, from the description alone. Its records have no address yet.
@@ -125,7 +129,7 @@ inline constexpr char kStrandShares[] = "engine.strands.shares";
 bool throws_shade(const scene::FrameDescription&);
 graph::NodeRef add_shade(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// `shares`: of view3d::share_nodes, or empty; so are what this gives. `step`: the view's.
-std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares, graph::NodeRef shade, std::uint32_t step);
+std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares, graph::NodeRef shade, graph::NodeRef strands, std::uint32_t step);
 void register_strands_shade(graph::Registry&);  // after register_strands and view3d::register_lit_kind
 
 /// How open it is about a body: `open`, of open.h.slang's places, the mean of what its strands let through of all ways, and by which way more. Input: the body.
@@ -135,7 +139,7 @@ inline constexpr char kStrandsOpen[] = "engine.strands.open", kStrandsOpenForm[]
 inline constexpr char kStrandsAround[] = "engine.strands.around";
 bool shuts_sky(const scene::FrameDescription&);
 /// `round` itself where no body is in the way.
-graph::NodeRef add_around(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, graph::NodeRef surfaces, graph::NodeRef round, std::uint32_t step);
+graph::NodeRef add_around(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, graph::NodeRef surfaces, graph::NodeRef round, graph::NodeRef strands, std::uint32_t step);
 void register_strands_around(graph::Registry&);  // after register_strands and register_sky
 
 // ---- the picture ----

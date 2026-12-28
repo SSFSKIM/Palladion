@@ -1,6 +1,7 @@
 // What the nodes of this directory share.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <span>
 #include <stdexcept>
@@ -47,6 +48,10 @@ inline graph::Judgement judge_rest(std::uint32_t, std::span<const std::span<cons
 
 /// How many records the buffer that a pass uses has room for; 0 where it names none.
 inline std::uint32_t records_of(graph::RecordContext& c, graph::SlotRef s, std::uint32_t each) { return c.names(s) ? std::uint32_t(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.use(s)].slot].bytes / each) : 0; }
+
+/// Of the picture with so many volumes of light (frame.h.slang's lightTexel).
+inline constexpr std::uint32_t kVolumesDown = 16384 / abi::kVolumeHeight;
+inline std::array<std::uint32_t, 2> light_extent(std::uint32_t volumes) { return {abi::kVolumeWidth * ((volumes + kVolumesDown - 1) / kVolumesDown), abi::kVolumeHeight * std::min(volumes, kVolumesDown)}; }
 
 /// Fills a pass's table with the frame's bodies, and in each the addresses of those of its parts that the pass names: `bodies`, the port of the products of
 /// engine.strands.body; `rows`, that of the rows' products, or UINT32_MAX.

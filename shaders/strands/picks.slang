@@ -1,6 +1,7 @@
 // engine.strands, third: which strands are drawn, and by which of their rows.
 //
-//   csPick   of each strand whether it is seen and stands for others or for itself, and how many of its rows a picture tells from all of them
+//   csPick   of each strand whether it is seen and stands for others or for itself, and how many of its rows a picture tells from all of them; or how many places
+//            between them it takes for the strand to look round, close by
 //   csSum    from these counts, by groups of 64 strands, where each group's points begin; and how many there are in all
 //   csList   says of each point whose it is
 import palladion.gpu.push;
@@ -25,6 +26,7 @@ float3 placeOfRow(StrandsBody* b, uint row) {
 bool isPlace(float3 p) { return all((asuint(p) & 0x7F800000u) != 0x7F800000u); }
 static const float kBow = 0.12;     // px: a piece may lie so far beside the rows that it leaves out
 static const float kLongest = 24.0; // px: of a piece that leaves some out, for the light changes along a strand too
+static const uint kBetween = 8u;    // so many pieces from a row to the next at the most
 
 uint pointsOf(StrandsBody* b, StrandsWork* w, uint strand, out float wider) {
     const uint each = b->each, first = strand * each;
@@ -54,8 +56,9 @@ uint pointsOf(StrandsBody* b, StrandsWork* w, uint strand, out float wider) {
     if (!seen) return 0u;
     // An arc of m rows that turn by d each lies d m m / 8 beside its chord.
     const float rows = float(each - 1u), d = max(bent / max(rows - 1.0, 1.0), 0.5 * most);
-    const float pieces = max(rows * sqrt(d / (8.0 * kBow)), size / kLongest);
-    return min(max(uint(ceil(min(pieces, 1e4))), 2u), each - 1u) + 1u;
+    const float pieces = max(rows * sqrt(d / (8.0 * kBow)), min(size / kLongest, rows));
+    const bool short_ = size < 2.0 + 2.0 * frac(float(strand) * 0.61803399);  // px: of such a one nobody tells the middle from its ends
+    return min(max(uint(ceil(min(pieces, 1e4))), short_ ? 1u : min(each - 1u, 2u)), min(kBetween * (each - 1u), 0x3fffu)) + 1u;
 }
 
 groupshared uint gsMany;
@@ -131,8 +134,9 @@ void csList(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     [loop] for (uint k = 0; k < lane; ++k) to += gsPick[k];
     if (to + n > g.drawn->room) return;  // the frame is drawn again with more
     [loop] for (uint k = 0; k < n; ++k) {
-        const uint row = (k * (b->each - 1u) + (n - 1u) / 2u) / (n - 1u);
-        const PointOf p = { strand * b->each + row | (k + 1u == n ? POINT_LAST : 0u), (own & 0xffffu) | g.body << 16 };
+        const uint rows = b->each - 1u, row = n - 1u <= rows ? (k * rows + (n - 1u) / 2u) / (n - 1u) : min(k * rows / (n - 1u), rows);
+        const uint on = n - 1u <= rows ? 0u : (k * rows - row * (n - 1u)) * 512u / (n - 1u);
+        const PointOf p = { strand * b->each + row | on << POINT_ON | (k + 1u == n ? POINT_LAST : 0u), (own & 0xffffu) | g.body << 16 };
         g.points[to + k] = p;
     }
 }

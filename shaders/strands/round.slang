@@ -63,7 +63,7 @@ float openAt(StrandsWork* w, float3 at, uint k) {
     [ForceUnroll] for (uint j = 0; j < 8u; ++j) {
         const uint3 up = uint3(j, j >> 1, j >> 2) & 1u, p = uint3(low) + up;
         const float3 r = select(up != 0u, f, 1.0 - f);
-        sum += (w->open[p.x + kProbes * (p.y + kProbes * p.z)][k >> 5] >> (k & 31u) & 1u) != 0u ? r.x * r.y * r.z : 0.0;
+        sum += (w->open[2u * (p.x + kProbes * (p.y + kProbes * p.z)) + (k >> 5)] >> (k & 31u) & 1u) != 0u ? r.x * r.y * r.z : 0.0;
     }
     return sum;
 }

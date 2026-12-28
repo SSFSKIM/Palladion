@@ -578,6 +578,31 @@ P.run(scene)
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
 
+### Hair, fur, grass, a carpet
+
+What is made of very many thin strands is one object, `P.Fur` where it grows on something and `P.Strands` where you have the strands themselves. Light goes round each and from one to the next, so a white coat is white to its depth and a black one shines in lines:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+ground = P.ParametricSurface(lambda u, v: (u, v, .3*X.sin(.8*u)*X.cos(.6*v)), u_range=(-9, 9), v_range=(-2, 16), color="#3b3222", roughness=1)
+grass = P.Fur(ground, many=600_000, length=.34, radius=.0016, uneven=.6, lean=12*P.DEGREES, bend=55*P.DEGREES, comb=(1, .3, 0), messy=.8,
+              color="#5c7a2a", tip_color="#a3b24f", varied=.22)
+camera = P.Camera(at=(0, -2.6, .75), look_at=(0, 4, .25), fov=40*P.DEGREES)
+scene = P.Scene(camera=camera, sky="clear")
+scene.add(ground, grass)
+scene.play(camera.animate.orbit(10*P.DEGREES), run_time=4)
+P.run(scene)
+```
+
+- **Say how it grows:** `many`, `length`, `lean` from upright and `bend` towards the tip, `comb` the way it is combed, `droop` its weight, `clump` and `tufts`, `curls`; a `color` at the root and a `tip_color`. `where`, `length`, `lean`, `comb` and the colours may differ from place to place, by a function of the roots or by a picture laid by the mesh's `uvs`: a coat takes the colours of the skin that was painted for it by `color=P.ImagePaint("skin.png")`.
+- **How many, how thick:** as many as there are, up to some millions of points in all; a picture draws those that it can show and no more, each wider by as much, so a head of hair costs little from afar. A hair is .00004 of a metre in `radius`, a rabbit's coat has some hundred thousand, a square metre of lawn some ten thousand blades. Fewer and thicker ones than in life look like bristles.
+- **The colour** is that of the whole coat in even light and not that of one hair, which alone is paler.
+- **`P.Strands(points, radius=...)`** takes strands by points, n by k by 3, each from its root: a groom from another tool (`P.Strands.load("coat.npz")`), fibres, wires, the barbs of a feather, a fir twig's needles. `ground=` is what they grow out of, so that no light comes from below.
+- **What a strand is not:** a leaf, a ribbon, a blade of grass near enough to show its face. Those are `P.Copies` of a mesh; from about two pixels in width down nobody tells them from strands.
+- So far they keep their shape as they move and turn with what they are a part of: what bends its skin, as a figure that acts, or blows in the wind, does not take them along. They cannot be copied by `P.Copies`, throw no shadow by light that a transparent thing stands in, and are drawn on Linux alone.
+
 ## Maps and globes
 
 The world, a continent or one country, from real borders, as drawings:
