@@ -194,7 +194,9 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
         if (scene::rows_move(w) || by_place) out.any = out.copies = true;
         continue;
       }
-      const bool by_shape = scene::shape_changes(w);
+      // A section has another mesh at another moment. Carrying its point by the visibility matrix would
+      // trace from the cutter's origin for every moment in which this particular mesh is flattened.
+      const bool by_shape = w.cap_on.has_value() || scene::shape_changes(w);
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
       out.any |= by_place || by_shape;
@@ -305,7 +307,9 @@ bool copies_moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from
 void put_carries(const scene::Scene3& s, std::uint32_t step, std::uint32_t from, std::byte* to) {
   s.each_draw([&](std::uint32_t, const scene::Draw3& d) {
     float rows[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};  // one that has no way back asks for itself
-    if (!d.copied && moves(d, step, from)) carry(seen_from(at_step(d, step), s.origin), seen_from(at_step(d, from), s.origin), rows);
+    // A cap need not have a corresponding triangle (or even a mesh) in the other view.
+    // Compare at this point in space instead of collapsing the whole plane onto the cutter's origin.
+    if (!d.copied && !d.cap_on && moves(d, step, from)) carry(seen_from(at_step(d, step), s.origin), seen_from(at_step(d, from), s.origin), rows);
     std::memcpy(to, rows, sizeof rows), to += sizeof rows;
   });
 }

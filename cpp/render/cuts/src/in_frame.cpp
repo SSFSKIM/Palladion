@@ -440,6 +440,7 @@ struct Faced::Impl {
   struct Added {
     std::shared_ptr<const scene::Run3> run;
     std::vector<U> of;  // for each face the draw that it belongs to
+    bool intermittent = false;
     std::vector<Mesh> brings;
     std::map<ir::Hash, std::shared_ptr<const Bytes>> skins;  // Draw3::skin
   };
@@ -607,10 +608,18 @@ struct Faced::Impl {
       if (made_at == 1)
         for (Face& f : found)
           for (std::size_t k = 1; k < all; ++k) f.at.push_back(k);
+      // A new triangulation is still the same face. Only a section missing altogether at some instant
+      // comes or goes. Neither the time nor the light of a transient section follows from a pair of views.
+      if (made_at > 1) {
+        std::map<U, std::size_t> seen;
+        for (const Face& f : found) seen[f.draw] += f.at.size();
+        for (const auto& entry : seen) out.intermittent |= entry.second != all;
+      }
       for (const Face& f : found) {
         const Draw3& w = s.draw(f.draw);
         Draw3& face = draws.emplace_back();
         face.mesh = f.mesh.hash;
+        if (made_at > 1) face.cap_on = c;
         const auto stands = [&](std::size_t k) {
           scene::Pose p = scene::step_of(cutter.place, k);
           p.at = mapped(cutter.exact.empty() ? scene::cutter_place(p) : scene::step_of(cutter.exact, k), f.mesh.about);
@@ -658,6 +667,7 @@ struct Faced::Impl {
     auto out = std::make_shared<scene::Scene3>(s);
     const U first = U(s.draw_count);
     out->add(added.run);
+    out->intermittent_cap = added.intermittent;
     // The lamps have to do with a face as they have with its body.
     if (!s.lamps_of.empty()) {
       std::vector<std::uint16_t> of;

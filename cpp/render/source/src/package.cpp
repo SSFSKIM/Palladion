@@ -273,7 +273,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_,
                               blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
-  if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
+  // Keep the actual cuts at the rays' instants, even where just two views will be lit. Interpolating a cap's
+  // visibility matrices would make it shrink to a point every time the tessellation changes.
+  if (scene::cutters_slide(*two)) return nullptr;
   const bool still = scene::scene3_steps(*two) == 1;
   // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
   // asked at its actual middle; a moving frame already has its two views.
@@ -797,8 +799,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return out;
     };
   const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
-  // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
-  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
+  // Only the wide views carry the tiles of newly uncovered surfaces, even when no visible point moves.
+  const bool sliding = scene::cutters_slide(*description);
+  const bool cut_steps = sliding && (description->scene3->intermittent_cap || !registry_->kind(view3d::kShutterLookup));
+  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !cut_steps;
   roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
   if (view3d::has_lines(*description) && !registry_->kind(view3d::kShutterLookup)) roots.two_views = false;  // engine.shutter alone draws none
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
@@ -988,7 +992,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one. And those of a frame with lines, which are laid against what two such views show.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || view3d::has_lines(*description));
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || sliding || view3d::has_lines(*description));
   view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;
@@ -1119,7 +1123,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   if (in_steps_ && !layers_only && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
     std::string why = preset_->group(view3d::kShutter).empty() ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
-    if (why.empty() && scene::cutters_slide(*description)) why = "a cut goes through a solid, and leaves another face at each step";
+    if (why.empty() && cut_steps)
+      why = description->scene3->intermittent_cap ? "a cut face appears or disappears while the shutter is open" : "a moving cut needs two separately drawn views";
     if (why.empty() && !graph::looked_up(*description, roots))
       why = "a shutter of " + std::to_string(scene::scene3_steps(*description)) + " steps under 2D of " + std::to_string(description->overlay.size()) + " is not looked up in two views";
     if (why.empty()) why = "this renderer lights no view for a whole shutter";

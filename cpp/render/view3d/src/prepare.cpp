@@ -819,7 +819,10 @@ M4 identity() {
 template <class F>
 void each_placed(const scene::Scene3& s, F&& f) {
   s.each_draw([&](uint32_t i, const scene::Draw3& draw) {
-    f(size_t(i), uint32_t(draw.model.size()), [&](uint32_t step) { return of(seen_from(draw.model[step], s.origin)); });
+    // A cap is a different section of the same cutter in each view. Its model is flattened when another mesh
+    // stands for the section. The cutter's unflattened poses give the motion; its mesh-local offset cancels.
+    const auto poses = draw.cap_on ? std::span(s.cutters[*draw.cap_on].place) : std::span(draw.model);
+    f(size_t(i), uint32_t(poses.size()), [&](uint32_t step) { return of(seen_from(poses[step], s.origin)); });
   });
   for (size_t c = 0; c < s.cards.size(); ++c)
     f(s.draw_count + c, uint32_t(s.cards[c].plane.size()), [&](uint32_t step) { return of(s.cards[c].plane[step]); });
@@ -967,6 +970,57 @@ std::vector<abi::CopyStep> prepare_copies(const scene::FrameDescription& d, uint
       for (int row = 0; row < 3; ++row)
         for (int c = 0; c < 4; ++c)
           to.box[row][c] = float(there.at(row, c)), to.below[row][c] = float(below.at(row, c));
+    }
+  }
+  return out;
+}
+
+std::vector<uint32_t> prepare_rims(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t margin, ViewPart part) {
+  // moved.slang: the camera, then one word per draw pointing to the first of its cutting surfaces.
+  const auto& scene = *d.scene3;
+  std::vector<uint32_t> out;
+  const auto along = [&](const auto& value) {
+    const auto at = out.size();
+    out.resize(at + sizeof value / sizeof(uint32_t));
+    std::memcpy(out.data() + at, &value, sizeof value);
+  };
+  const size_t first = sizeof(SurfaceCamera) / sizeof(uint32_t);
+  for (const auto& placed : scene.runs) {
+    if (!placed.run->cut) continue;
+    uint32_t draw = placed.first;
+    for (const auto& w : placed.run->draws) {
+      if (!w.cut_by.empty() && !w.translucent && !scene::shape_changes(w)) {
+        const auto local = inverse(of(seen_from(scene::step_of(w.model, part.at), scene.origin)));
+        size_t previous = 0;
+        for (const uint32_t c : w.cut_by) {
+          const auto& cutter = scene.cutters[c];
+          if (!scene::slides(cutter, w, std::max(w.model.size(), cutter.place.size()))) continue;
+          // Map a point on this view's surface into the cutter as the draw moves, without first rounding
+          // the scene's (possibly very large) coordinates to floats.
+          const auto at = [&](uint32_t step) {
+            const auto into = scene::into_cutter(cutter, w, step);
+            if (!into) return std::optional<abi::CutterPlace>{};
+            M4 m = identity();
+            for (size_t i = 0; i < 12; ++i) m.m[4 * (i / 3) + i % 3] = (*into)[i];
+            const M4 combined = mul(m, local);
+            abi::CutterPlace rows;
+            for (int r = 0; r < 3; ++r)
+              for (int k = 0; k < 4; ++k) rows.rows[r][k] = float(combined.at(r, k));
+            return std::optional(rows);
+          };
+          const auto now = at(part.at), from = at(part.from), to = at(part.to);
+          if (!now || !from || !to) continue;
+          if (out.empty()) {
+            along(surface_camera(scene::step_of(d.view->steps, part.at), width, height, margin));
+            out.resize((out.size() + scene.draw_count + 3) & ~size_t(3));
+          }
+          out[previous ? previous : first + draw] = uint32_t(out.size());
+          previous = out.size();
+          along(std::array<uint32_t, 4>{0, uint32_t(cutter.shape), 0, 0});
+          along(*now), along(*from), along(*to);
+        }
+      }
+      ++draw;
     }
   }
   return out;

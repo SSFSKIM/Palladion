@@ -296,6 +296,9 @@ struct ViewPart {
 std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                      std::span<const ViewPart> views);
 
+// Of a cut moving through a surface: where its edge runs on the surface (moved.slang).
+std::vector<std::uint32_t> prepare_rims(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, ViewPart);
+
 // The poses of a frame described at two instants (scene/moments.h), for one view in the middle of its shutter: where a draw
 // has what that view shows of it, at instants evenly spaced over the shutter from its opening to its close, the middle among
 // them. Between two neighbours the rows go straight. A draw that turns, or whose camera does, has as many as keep each step

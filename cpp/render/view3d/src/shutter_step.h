@@ -127,7 +127,7 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits follow chunks. How many chunks are the set's and the cards'
+  U flags, count;  // 1: in perspective; bits 1–2: how many layers; 8: paint bits; 16: moving cuts. Count: the set and cards
   Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };

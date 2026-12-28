@@ -1368,6 +1368,18 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
   };
 }
 
+// A cap that gets a new mesh every step must not ask for the light at the cutter's origin, where
+// its visibility matrix puts it while another mesh is showing. A shader sees the body, not the cutter.
+TEST_F(Materials, ASlidingSectionKeepsItsLightAndItsBodysMaterial) {
+  if (device->deviceClass() != gpu::DeviceClass::VulkanCore || !device->facts().rays.enabled) GTEST_SKIP();
+  Pictures steps, colour, matter;
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Colours, true)}, steps));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Colours, true), .two_views = true}, colour));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 8, .more = block(Has::Matter, true), .two_views = true}, matter));
+  expect_alike(colour, matter);
+  EXPECT_LT(off(steps.at(0), colour.at(0)).second, 3.);
+}
+
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
     SCOPED_TRACE(moves ? "moving" : "still");

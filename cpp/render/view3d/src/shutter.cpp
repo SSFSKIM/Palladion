@@ -22,6 +22,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "glass_step.h"
@@ -1387,7 +1388,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
   const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
-  std::vector<U> moving_glass;
+  std::vector<U> swept_draws;
   if (wide && views == 2) {
     const auto differs = [&](const auto& call) {
       return call && call->moments() > 1 && call->values_at(own[0].at) != call->values_at(own[1].at);
@@ -1397,7 +1398,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
       U draw = placed.first;
       for (const auto& d : placed.run->draws) {
         if (differs(d.shader) || differs(d.cut_shader)) {
-          if (d.translucent && (f.source->view->steps.size() > 1 || d.model.size() > 1 || changes(d))) moving_glass.push_back(draw);
+          if (d.translucent && (f.source->view->steps.size() > 1 || d.model.size() > 1 || changes(d))) swept_draws.push_back(draw);
           auto& bits = paint[d.translucent];
           if (bits.empty()) bits.resize((f.source->scene3->draw_count + 31) / 32);
           bits[draw / 32] |= 1u << (draw % 32);
@@ -1498,12 +1499,29 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   // second view's source tiles and the places that read them. With fixed projected w the displacement
   // is affine in pixel and depth, so extrema over a clipped box are at the corners. Where the shape
   // is known only on the GPU, or perspective makes this bound unsafe, open the whole second view.
-  if (!moving_glass.empty()) {
+  // Cutting can also reveal a surface on a motionless draw. The second view must raster its footprint,
+  // including tiles with no trace of this draw in the first. A cap lies within its body's box.
+  if (wide && views == 2) {
+    const auto& s = *f.source->scene3;
+    if (!s.cutters.empty())
+      for (U k = 0; k < views; ++k) rims[k] = prepare_rims(*f.source, f.width, f.height, margin, own[k]);
+    for (const auto& placed : s.runs) {
+      if (!placed.run->cut) continue;
+      U draw = placed.first;
+      for (const auto& d : placed.run->draws) {
+        if ((!d.cut_by.empty() && scene::shape_changes(d)) ||
+            std::ranges::any_of(d.cut_by, [&](U i) { return scene::slides(s.cutters[i], d, v.steps3d); }))
+          swept_draws.push_back(draw);
+        ++draw;
+      }
+    }
+  }
+  if (!swept_draws.empty()) {
     const U across = tiles(f.width + 2 * margin), down = tiles(f.height + 2 * margin);
     const auto& p = parts[1];
     const ClipOf clip(*f.source, f.width, f.height, p.step);
     swept.resize((across * down + 31) / 32);
-    for (U draw : moving_glass) {
+    for (U draw : swept_draws) {
       const auto& d = f.source->scene3->draw(draw);
       const auto& ends = motions[1][draw].end;
       const auto projective = [](const auto& e) { return e[2][0] != 0 || e[2][1] != 0 || e[2][2] != 0; };
