@@ -3548,15 +3548,23 @@ class Build {
       }
       // Within each precedence class, consume a ready step before starting
       // more producers. The accumulator's ReadWrite edges serialize the sum.
-      if (P.context.tuning_value("stream_steps")) {
+      const bool steps = P.context.tuning_value("stream_steps");
+      // A recycled draw may be gated on a fold at the end of program order. Let that reader
+      // release the gate before opening tables for all the draws waiting behind it.
+      const bool drain = starts_large.size() > 1 && !member.empty();
+      if (steps || drain) {
         for (std::size_t i = 0; i < n; ++i) {
           const Work& work = I_.works[work_of_pass[i]];
           const auto& pt = work.fragment->passes[prog[i].site.tmpl];
           // Never open a judged fold ahead of a later step's judged producer:
           // the producer's boundary could split the fold's readback.
-          const bool fold = !is_judged(work) && pt.repeat == Axis::Step &&
+          const bool fold = steps && !is_judged(work) && pt.repeat == Axis::Step &&
                             std::any_of(pt.uses.begin(), pt.uses.end(), [](const UseTemplate& v) { return v.accumulate; });
-          late[i] = 2 * late[i] + !fold;
+          const bool release = drain && std::ranges::any_of(prog[i].uses, [&](const gpu::UseDecl& use) {
+            const auto m = member.find(use.slot);
+            return m != member.end() && rc.groups[m->second.first].reader == work_of_pass[i];
+          });
+          late[i] = 2 * late[i] + !(fold || release);
         }
       }
       const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };
