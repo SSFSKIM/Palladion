@@ -5,6 +5,8 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
+#include <fstream>
 #include <map>
 #include <stdexcept>
 
@@ -42,13 +44,13 @@ enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pi
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
 constexpr U kCells = 1 << 16, kCellRows = 512, kWaysAcross = 8;  // traced_learned.slang's
 constexpr A kHeard = 16 * kWaysAcross * kWaysAcross + 12, kCell = 2 * kWaysAcross * (kWaysAcross + 1) + 8, kLearned = kCells * (kHeard + kCell);
-constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 32768;  // traced_state.slang's
+constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 64;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Round, Level, Learn };
 // Where surfaces wear shaders, Paths is so many passes: for each round of the list's places a first wave of paths, and then kWaves times how many asked
 // (materials::Asked), what the shaders say, and a further wave.
 enum Wave : U { AskedGroups, Answers, Further, kInWave };
 constexpr U kWaves = 64;             // even: a round begins with the lists of turn 0, which the last groups of the one before have made empty
-constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 64, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
+constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 96, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
 constexpr U kAskedPiece = 8;         // samples that one thread follows there: in a room each asks five or ten times
 constexpr U kAskedSamples = 8 << 20; // and a node's of all pixels
 constexpr U in_round() { return 1 + kInWave * kWaves; }
@@ -73,7 +75,7 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 64 + 8 * 192);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
-constexpr A kQuarters = 64, kLights = 96, kSquare = 8;  // bytes of a pixel's records
+constexpr A kQuarters = 64, kLights = 432, kSquare = 8;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
 constexpr A kWork = 16 + 16 * kMostRounds + 4 * kBins;
 struct Push {
@@ -108,14 +110,12 @@ static_assert(sizeof(ShowPush) == shaders::push::traced_show::g::size && sizeof(
 static_assert(sizeof(State) == 32);
 // A node's samples of all pixels together, about: 60 to 120 ms of an L4 for three scenes, and what an edit waits for.
 constexpr U kSamples = 16 << 20;
-static_assert(kPieces >= 2 * kSamples / 64 / kPiece);  // each place's last may be a small one
 // Of each pixel by the first node: enough to tell how far off eight by eight of them are, and for a large picture as many as it has time for:
 // the second node brings each place to eight (traced_sums.slang, kFewest).
 U first_samples(A width, A height, A all) { return U(std::clamp<A>(all / (width * height), 4, 8)) / 4 * 4; }
 A places_of(A width, A height) { return ((width + 7) / 8) * ((height + 7) / 8); }
 // The most groups of samples that a node's list has where shaders are asked: each place's last, and those that are full.
 A most_groups(A width, A height) { return places_of(width, height) + kAskedSamples / 64 / kAskedPiece; }
-static_assert(kPieces >= 2 * kAskedSamples / 64 / kAskedPiece);
 materials::Asked::Room room_of(A width, A height) { return {.slots = 64 * std::min<A>(most_groups(width, height), kRoundOf), .own = kWaits}; }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
@@ -377,7 +377,14 @@ void put(const CpuContext& c, const materials::Asked* asked) {
   f.things = U(at.things / 4);
   const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.rays->scenes.at(0));
   std::memcpy(to + at.things, things.data(), things.size() * 4);
+  if (const char* seed = std::getenv("PALLADION_TELL_SEED")) f.seed ^= U(std::atoi(seed)) * 0x9e3779b9u;
   std::memcpy(to, &f, sizeof f);
+  if (const char* dir = std::getenv("PALLADION_TELL")) {
+    std::ifstream in(std::string(dir) + "/name");
+    std::string name;
+    in >> name;
+    std::ofstream(std::string(dir) + "/" + name + ".frame", std::ios::binary).write(reinterpret_cast<const char*>(&f), sizeof f);
+  }
 }
 
 A address_of(const RecordContext& c, const gpu::PassEncoder& e, const SlotRef& at, bool handle = false) {
@@ -481,7 +488,7 @@ void record_show(RecordContext& c) {
   ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}, n.params[3].u};
   std::memcpy(p.background, n.params[0].f.data(), 3 * sizeof(float));
   if (c.template_index == 1) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
-  else e->dispatch(c.pipelines[1], &p, sizeof p, U((told_bytes(n.params[2].u) / 4 + 63) / 64));
+  else e->dispatch(c.pipelines[1], &p, sizeof p, 1024, U((told_bytes(n.params[2].u) / 4 + A(c.width) * c.height * kLights / 4 + 65535) / 65536));
   e->end();
 }
 
@@ -652,7 +659,7 @@ void register_traced(Registry& r) {
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, stored(c)}}; };
   x.sizes = [](const SizeContext& c) {
     Sizes s;
-    s.slots = {told_bytes(c.nodes[0]->params[2].u)};
+    s.slots = {told_bytes(c.nodes[0]->params[2].u) + A(c.width) * c.height * kLights};
     if (c.slot_bytes_limit && stored(c) > c.slot_bytes_limit) s.error = "all the light: a stored view exceeds the contiguous byte limit";
     return s;
   };

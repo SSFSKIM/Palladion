@@ -33,8 +33,9 @@ float3 background() { return float3(g.red, g.green, g.blue); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csTell(uint3 id : SV_DispatchThreadID) {
-    const uint words = 8u + 2u * ((State*)g.state)->parts;
-    if (id.x < words) g.told[id.x] = g.state[id.x];
+    const uint words = 8u + 2u * ((State*)g.state)->parts, at = id.y * 65536u + id.x;
+    if (at < words) g.told[at] = g.state[at];
+    else if (at - words < g.width * g.height * 108u) g.told[at] = ((uint*)g.light)[at - words];
 }
 
 static const float kCarried = 4.0;

@@ -55,6 +55,7 @@ uint2 across() { return (size() + 7u) / 8u; }
 // comes to kFewest, however little it seems to be off: light that its samples haven't met is in no spread of theirs.
 static const uint kFewest = 8u;
 uint wanted(Patch p, float level) {
+    if (p.samples != 0u) return min(p.samples, piece());
     const uint least = p.samples < kFewest ? kFewest - p.samples : 0u;
     if (!(p.round > level)) return least;
     const float by = p.round / level;
@@ -234,7 +235,7 @@ void csLevel(uint index : SV_GroupIndex) {
     }
     o.level = asfloat(high);
     o.samples = (float(g.work->samples[0]) + 4096.0 * float(g.work->samples[1])) / (float(size().x) * float(size().y));
-    o.parts = parts + 1u;
+    o.parts = parts + 1u, o.pad[0] = size().x, o.pad[1] = size().y;
     *g.state = o;
     ((After*)(g.state + 1))[parts] = { o.worst, o.samples };
 }

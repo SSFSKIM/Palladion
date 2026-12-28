@@ -4,7 +4,81 @@
 #include <cstring>
 #include <stdexcept>
 
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <array>
+#include <sstream>
+
 namespace palladion::render::source {
+namespace {
+// DIAGNOSTIC, never lands. A sum whose samples are among PALLADION_TELL_AT, to $PALLADION_TELL/NAME-SAMPLES.told: a line of JSON filled up to 1024 bytes,
+// then planes of height by width: halves (means over the samples, but for the squares, of which it is the root of the mean), floats, whole
+// numbers; and the table of places of things.
+void tell(const traced::State& state, std::span<const std::byte> words) {
+  const char* dir = std::getenv("PALLADION_TELL");
+  const char* at = std::getenv("PALLADION_TELL_AT");
+  if (!dir || !at) return;
+  const std::size_t width = state.none[0], height = state.none[1], pixels = width * height, before = traced::told_bytes(state.parts);
+  const int n = int(std::lround(state.samples));
+  bool wanted = false;
+  for (std::istringstream in(at); in;) {
+    int k = 0;
+    if (in >> k) wanted = wanted || k == n;
+  }
+  if (!wanted || words.size() < before + pixels * 432) return;
+  std::string name;
+  std::ifstream(std::string(dir) + "/name") >> name;
+  const auto word = [&](std::size_t p, std::size_t k) {
+    float f;
+    std::memcpy(&f, words.data() + before + 4 * (p * 108 + k), 4);
+    return f;
+  };
+  const auto whole = [&](std::size_t p, std::size_t k) {
+    std::uint32_t f;
+    std::memcpy(&f, words.data() + before + 4 * (p * 108 + k), 4);
+    return f;
+  };
+  std::ofstream out(std::string(dir) + "/" + name + "-" + std::to_string(n) + ".part", std::ios::binary);
+  std::string head = "{\"width\": " + std::to_string(width) + ", \"height\": " + std::to_string(height) + ", \"samples\": " + std::to_string(n) + ", \"level\": " + std::to_string(state.level) + ", \"worst\": " + std::to_string(state.worst) + "}";
+  head.resize(1023, ' '), head += '\n';
+  out.write(head.data(), std::streamsize(head.size()));
+  std::vector<_Float16> half(pixels);
+  const auto halves = [&](std::size_t k, float by, bool root) {
+    for (std::size_t p = 0; p < pixels; ++p) {
+      const float x = word(p, k) * by;
+      half[p] = _Float16(std::clamp(root ? std::sqrt(std::max(x, 0.f)) : x, -65504.f, 65504.f));
+    }
+    out.write(reinterpret_cast<const char*>(half.data()), std::streamsize(2 * pixels));
+  };
+  const float each = 1 / float(n), quarter = 4 * each;
+  for (std::size_t k = 0; k < 24; ++k) halves(k, quarter, false);         // light rgb and cover of each quarter; the glints' luminance and share
+  for (std::size_t k = 0; k < 24; ++k) halves(24 + k, quarter, false);    // each quarter's first surface: with nothing in the lamps' way, and as they come
+  for (std::size_t k = 24; k < 48; ++k) halves(24 + k, each, false);      // to the normal
+  for (std::size_t k = 53; k < 57; ++k) halves(24 + k, each, false);      // width, near, near mirrored, share mirrored
+  for (std::size_t k = 57; k < 61; ++k) halves(24 + k, each, true);
+  for (std::size_t k = 61; k < 65; ++k) halves(24 + k, each, false);      // how many met a surface; what is shown
+  std::vector<float> full(pixels);
+  for (const std::size_t k : {48, 49, 50, 51, 52, 65, 66, 67}) {          // place and distance, over those that met a surface; one sample's place
+    for (std::size_t p = 0; p < pixels; ++p) full[p] = word(p, 24 + k) * (k >= 65 ? 1.f : 1 / std::max(word(p, 24 + 61), 1.f));
+    out.write(reinterpret_cast<const char*>(full.data()), std::streamsize(4 * pixels));
+  }
+  std::vector<std::uint32_t> id(pixels);
+  for (std::size_t k = 104; k < 108; ++k) {
+    for (std::size_t p = 0; p < pixels; ++p) id[p] = whole(p, k);
+    out.write(reinterpret_cast<const char*>(id.data()), std::streamsize(4 * pixels));
+  }
+  std::map<std::array<std::uint32_t, 2>, std::array<float, 12>> placed;
+  for (std::size_t p = 0; p < pixels; ++p) {
+    if (whole(p, 106) == 0) continue;
+    auto& to = placed[{whole(p, 106), whole(p, 107)}];
+    for (std::size_t k = 0; k < 12; ++k) to[k] = word(p, 24 + 68 + k);
+  }
+  for (const auto& [key, to] : placed) out.write(reinterpret_cast<const char*>(key.data()), 8), out.write(reinterpret_cast<const char*>(to.data()), 48);
+  out.close();
+  std::rename((std::string(dir) + "/" + name + "-" + std::to_string(n) + ".part").c_str(), (std::string(dir) + "/" + name + "-" + std::to_string(n) + ".told").c_str());
+}
+}  // namespace
 
 using U = std::uint32_t;
 
@@ -107,6 +181,7 @@ void SumsSource::told(U, U pos, std::span<const std::byte> words) {
   traced::State state;
   if (words.size() < sizeof state) throw std::logic_error("a sum told less than it has to");
   std::memcpy(&state, words.data(), sizeof state);
+  tell(state, words);
   if (with_.heard) with_.heard(a.frame, state);
   if (a.sums) {
     states_[a.frame] = state;

@@ -6,7 +6,7 @@ static const uint kGroupsAcross = 256u;  // of each of them
 // So many of a pixel's samples a thread follows. A place that gets more is that many pieces, each a group's: the last places to be good
 // are few, and would leave most of a card with nothing to do. A piece is summed by itself and the pieces one after another, so
 // which of the two ways a place goes changes no byte.
-static const uint kPiece = 32u, kPieces = 32768u;
+static const uint kPiece = 32u, kPieces = 64u;
 // Where paths are followed in waves (traced.slang, ASKS): so many groups of samples a round, and the most rounds.
 static const uint kRoundOf = 1u << 14, kRounds = 64u;
 // What of a sample is looked at to say by how much a sum may be off: light, and what is shown beside it in display-linear light.
@@ -25,6 +25,8 @@ static const float kGlint = 1.0;
 struct Lights {
     float4 of[4];
     float2 glints[4];      // the luminance of these samples, and how many there are
+    float v[80];           // DIAGNOSTIC, never lands: what a fit wants to know (cpp/render/source/src/sums.cpp has the layout)
+    uint id[4];
 };
 struct Patch {
     float off;             // by how many codes of 255 a pixel here may be off, the root of the mean square; 0: by none
