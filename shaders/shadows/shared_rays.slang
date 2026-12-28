@@ -385,7 +385,7 @@ uint claimAt(uint2 knot) { return kOutlineWords * kNodeLamps * (knot.y * tilesOf
 uint toldOf(uint2 tile) { return claimAt(tile) + kOutlineWords; }
 // The four about a tile near an edge: 1, 2 or 4 tiles apart (0 to 2), by how wide the narrowest of its edges is, for where edges are wide
 // their outlines change little.
-static const float kSparse = 0.0, kWideEdge = 90.0;  // pixels
+static const float kSparse = 12.0, kWideEdge = 90.0;  // pixels
 // An edge narrower than this is drawn by the filter alone: over so few pixels nobody sees how few rays it holds.
 static const float kNarrow = 0.0;
 uint2 knotOf(uint2 tile, uint apart, uint k) {
