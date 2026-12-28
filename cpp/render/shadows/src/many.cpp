@@ -211,7 +211,7 @@ constexpr A aligned(A bytes) { return (bytes + 15) / 16 * 16; }
 
 // The bytes of what follows the frame's own values, in order: for rays, then for the lamps.
 struct Room {
-  A rays, many, lamps, gives, things, chunks, insides, was, end;
+  A rays, many, lamps, gives, things, chunks, insides, starts, was, end;
 };
 Room room_of(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
@@ -224,7 +224,8 @@ Room room_of(const Node& n, const void* frame) {
   r.things = r.gives + sizeof(Gives) * lamps;
   r.chunks = r.things + sizeof(Thing) * (A(d.scene3->draw_count) + 1);
   r.insides = r.chunks + aligned(4 * chunks);
-  r.was = r.insides + aligned(8 * A(d.scene3->draw_count));
+  r.starts = r.insides + aligned(8 * A(d.scene3->draw_count));
+  r.was = r.starts + aligned(4 * chunks);
   r.end = r.was;
   if (is_second(n)) r.end += sizeof(Was) + (moved(*d.scene3, n.params[kStep].u, n.params[kFrom].u) ? aligned(48 * A(d.scene3->draw_count) + 4 * chunks) : 0);
   return r;
@@ -339,6 +340,7 @@ void upload(const CpuContext& c, const Rays& rays) {
     for (const U draw : scene.lamps[l].stands_in) in[draw] |= std::uint64_t(1) << l;
   std::memcpy(base + at.insides, in.data(), 8 * in.size());
   f.insides = U(at.insides), f.reach = U(at.many);
+  if (const std::vector<U> starts = view3d::chunk_starts(view, f.camera, step); !starts.empty()) f.starts = U(at.starts), std::memcpy(base + at.starts, starts.data(), 4 * starts.size());
 
   // The capacities as this instance has them, by what its slots came to.
   const ManyPlaces t = ManyPlaces::of(c.width, c.height);

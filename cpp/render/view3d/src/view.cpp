@@ -171,8 +171,8 @@ class RunLoader final : public loop::ResidentLoader {
 };
 // Whether a run's looks say all of its draws' (prepare.h, look_of).
 bool looks_whole(const scene::Run3& r) { return !r.coloured && !r.images && !r.cut; }
-// scene::Run3::serial of a run that holds still, which can be kept; 0 of any other.
-std::uint64_t still(const scene::Run3& r) { return r.steps == 1 ? r.serial : 0; }
+// scene::Run3::serial of a run whose places hold, which can be kept; 0 of any other. Its shaders' numbers are none of its looks.
+std::uint64_t still(const scene::Run3& r) { return r.places == 1 ? r.serial : 0; }
 
 // What of a set is found by what it is: a texture, or a mesh's faces.
 void find_place(Residence& r, std::uint32_t p) {
