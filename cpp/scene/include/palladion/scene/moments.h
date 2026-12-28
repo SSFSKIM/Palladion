@@ -45,9 +45,14 @@ inline constexpr double kNoSide = 1e-6;
 /// shutter then, and by two moments alone it would grow out of a point, or shrink into one, all the while. Or whether a row of its
 /// lines, or of what copies them, may be there at one step and not at another.
 bool comes_or_goes(const Scene3&);
-/// Whether the shader numbers that some copies read of their rows, taken at one instant of their own (Worker::Shade::AtMiddle), are
-/// of other rows than stand there: such a copy would be left out, or painted by numbers that it hasn't.
-bool numbers_of_other_rows(const Scene3&);
+/// Whether the rows that tell some copies' shader its numbers may be there at one instant of the scene and not at another: a copy
+/// is drawn at those at which it has them, so what one instant has (Worker::Shade::AtMiddle) may not hold for all.
+bool numbers_may_be_absent(const Scene3&);
+/// Whether some of those rows are there at one of its steps and not at another while the copy's place is: it comes or goes without a
+/// move then, which two views of the frame don't tell. Where a formula alone comes to no number at some step the GPU alone knows.
+bool numbers_come_or_go(const Scene3&);
+/// Whether at all of `each`'s steps the same of those rows are there as at the one instant of `one`, another description of the frame.
+bool numbers_of_same_rows(const Scene3& one, const Scene3& each);
 /// That of its lines alone.
 bool rows_come_or_go(const Lines&);
 

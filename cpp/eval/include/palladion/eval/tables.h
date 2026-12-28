@@ -224,6 +224,7 @@ class RowTable {
 /// What decides the rows that a Copies, a Lines or a Cloud draws, beside the tables' own numbers: the expressions of every column that
 /// it needs, of what a Copies' surfaces have by the row and of its tables' times, and those tables. Not `worn`: only where a Copies'
 /// copies are, and which there are.
+/// Of a Surface below a Copies whose shader has values by the row (values_of_the_row), the same of those alone.
 struct RowSources {
   std::vector<std::uint32_t> outputs;
   std::vector<std::uint32_t> tables;

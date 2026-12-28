@@ -94,7 +94,8 @@ frame_snapshot.cpp	ef0dcbbb803d4f454a6373668383c680
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
 # Drawing from a performance: read_at_opening still supplies Varies::one_epoch and index_presence. The user's
 # gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
-static_path.cpp	9e652288c0f430c7289abfb99a68210c
+# A copied surface's Gradient has its row formulas' own time, which varies.cpp takes by told_time_.
+static_path.cpp	fc2f614cd52c8c0cca4c657c08d07a77
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
@@ -169,7 +170,9 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # Lines from a shader joined with the figures and the bakes: takes_paints takes a node's shaders by shaders_given, so a Lines' step waits for
 # its maker's values; that its points wait for the poses, the shapes and the eye that the maker reads stands beside it. NodePrep and varies.cpp
 # go by the same list.
-read_graph	544ceb516382b4162f68c03b98550803
+# A copied surface's Gradient waits for the reads and tables of its shader's row numbers. Varies takes the reads on the
+# step and follows the tables through gradient_follows, in the time of the surface that wears the shader.
+read_graph	7b5fc77c624ad23e7bbf6d7c5b4396c0
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

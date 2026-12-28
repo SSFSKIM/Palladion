@@ -339,12 +339,12 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
 
 std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
   std::vector<std::shared_ptr<const eval::RowAsk>> out;
-  for (const auto& n : impl_->e->nodes)
-    if (const eval::NodePrep::RowsPrep* rows = n.by_rows()) {
+  for (const auto& n : impl_->e->nodes) {
+    if (const eval::NodePrep::RowsPrep* rows = n.by_rows())
       for (const auto& ask : {rows->places, rows->looks})
         if (ask) out.push_back(ask);
-      if (n.copies && n.copies->numbers) out.push_back(n.copies->numbers);
-    }
+    if (n.row_numbers && std::ranges::find(out, n.row_numbers->ask) == out.end()) out.push_back(n.row_numbers->ask);
+  }
   return out;
 }
 
@@ -531,8 +531,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const detail::EvalStep& step = e.order[s];
     using P = schema::PropertyId;
     const eval::NodePrep& p = e.nodes[step.node];  // a clip's place and a mask's are fixed, and no frame paints a Source
-    // A row formula reads a control through the Copies' Geometry, not a ShaderElement property.
-    if (step.kind == detail::EvalStep::Kind::Geometry && p.copies && p.copies->numbers && o.varies->step_ever(s))
+    // Of the reads of such a step only what rows tell a shader is told; its tables' times have steps of their own.
+    if (step.kind == detail::EvalStep::Kind::Gradient && p.row_numbers && (p.row_numbers->time || !step.reads.empty() || !p.row_numbers->tables.empty()) && o.varies->step_ever(s))
       o.shading_steps.push_back(s);
     // Follow the receiver, not the ShaderElement in isolation: its clock may be the receiver's own.
     if (step.kind == detail::EvalStep::Kind::Gradient && o.varies->step_ever(s) &&

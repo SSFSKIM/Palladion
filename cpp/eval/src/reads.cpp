@@ -75,14 +75,18 @@ struct Roots {
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> geometry;
   /// A Copies, a Lines or a Cloud -> the tables its rows are worked out from.
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> tables;
+  /// A Surface below a Copies -> what its shader is told by the row (NodePrep::row_numbers).
+  std::unordered_map<std::uint32_t, RowSources> told;
 
   static std::uint64_t key(std::uint32_t node, S::PropertyId p) { return std::uint64_t(node) * kProps + std::uint32_t(p); }
 
   explicit Roots(const S::Composition& comp) {
     const auto* nodes = comp.nodes();
     std::optional<Graph> graph;  // of one that uses rows
+    std::vector<char> copied(nodes ? nodes->size() : 0, 0);
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
+      if (const std::int32_t up = n.parent(); up >= 0 && std::uint32_t(up) < i) copied[i] = copied[std::size_t(up)] || nodes->Get(std::uint32_t(up))->kind_as_Copies();
       if (const auto* props = n.properties())
         for (const S::Property* p : *props)  // a constant value has no expression: no entry, as none would hold
           if (std::uint32_t(p->id()) < kProps && p->value_type() == S::Value::ExprRef)
@@ -109,6 +113,10 @@ struct Roots {
         if (!graph) graph = from_schema(comp.expr());
         RowSources from = row_sources(comp, *graph, i);
         g = std::move(from.outputs), tables[i] = std::move(from.tables);
+      }
+      if (const S::Surface* s = copied[i] ? n.kind_as_Surface() : nullptr; s && s->shader() < nodes->size()) {
+        if (!graph) graph = from_schema(comp.expr());
+        if (!values_of_the_row(comp, *graph, s->shader()).empty()) told[i] = row_sources(comp, *graph, i);
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -965,6 +973,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     natural[std::size_t(node) * kStepsPerNode + k].reads = reads_in(rs);
   }
   for (const auto& [node, rs] : roots.geometry) natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = reads_in(rs);
+  for (const auto& [node, rs] : roots.told) natural[std::size_t(node) * kStepsPerNode + kProps + 3].reads = reads_in(rs.outputs);
 
   // Dependencies: the step indices each waits for, first as (the step, one it waits for).
   std::vector<std::pair<std::uint32_t, std::uint32_t>> found;
@@ -1273,6 +1282,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
+    if (const auto t = roots.told.find(i); t != roots.told.end())
+      for (const std::uint32_t table : t->second.tables) waits_for(gradient(i), prop(table, S::PropertyId::SampleTime));
     const auto shaders = shaders_given(*comp, i);
     if (!shaders.empty() || uses_paint(*comp->nodes()->Get(i))) takes_paints(gradient(i), i, Takes::All);
     for (const std::uint32_t shader : shaders) {

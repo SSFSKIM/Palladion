@@ -316,24 +316,20 @@ bool SceneEvaluator::Impl::prepare_domains(
         p.edge = std::move(other);
       }
     }
-    if (const NodePrep::RowsUse* rows = p.uses_rows(); rows && !rows->tables.empty()) {
-      constexpr P stands[] = {P::SampleTime};
+    const auto stood = [&](auto& of) {  // where the tables of its rows stand
+      if (!of || of->tables.empty()) return;
       const auto each = [&](auto&& take) {
-        for (const std::uint32_t t : rows->tables)
-          if (!still(*this, t, stands)) take(t);
+        for (const std::uint32_t t : of->tables)
+          if (!still(*this, t, kStandsProps)) take(t);
       };
       const std::uint32_t c = b == 0 ? kHere : seen(b, each);
-      if (const bool in = further_in(b, each); c != kHere || in) {
-        const auto stood = [&](auto& of) {
-          auto other = std::make_shared<std::remove_cvref_t<decltype(*of)>>(*of);
-          other->seen_from = c, other->further_in = in;
-          of = std::move(other);
-        };
-        if (p.copies) stood(p.copies);
-        else if (p.space_lines) stood(p.space_lines);
-        else stood(p.density.cloud);
-      }
-    }
+      const bool in = further_in(b, each);
+      if (c == kHere && !in) return;
+      auto other = std::make_shared<std::remove_cvref_t<decltype(*of)>>(*of);
+      other->seen_from = c, other->further_in = in;
+      of = std::move(other);
+    };
+    stood(p.copies), stood(p.space_lines), stood(p.density.cloud), stood(p.row_numbers);
     if (!p.shader_values.empty()) {
       const auto each = [&](auto&& take) {
         for (const std::uint32_t v : p.shader_values)
@@ -376,6 +372,9 @@ bool SceneEvaluator::Impl::prepare_domains(
     }
     for (const std::uint32_t v : p.shader_values)
       (p.shader_from != kHere ? apart : followed).push_back(step(v, EvalStep::Kind::Property, given_by(nodes[v].kind)));
+    if (p.row_numbers)
+      for (const std::uint32_t t : p.row_numbers->tables)
+        (p.row_numbers->seen_from != kHere ? apart : followed).push_back(step(t, EvalStep::Kind::Property, P::SampleTime));
     for (const std::int32_t s : apart)
       if (s >= 0 && std::find(followed.begin(), followed.end(), s) == followed.end()) p.apart.push_back(std::uint32_t(s));
     std::sort(p.apart.begin(), p.apart.end());
@@ -497,7 +496,7 @@ void SceneEvaluator::Impl::shell_of(const EvaluatedScene& from, EvaluatedScene& 
 bool SceneEvaluator::Impl::sees_outside(const EvalStep& step) const {
   if (domains.empty() || domain_of[step.node] == 0) return false;
   const TimeDomain& d = domains[domain_of[step.node]];
-  if (step.kind == EvalStep::Kind::Gradient) return nodes[step.node].takes_outside();
+  if (step.kind == EvalStep::Kind::Gradient && nodes[step.node].takes_outside()) return true;
   if (step.kind == EvalStep::Kind::Geometry) {
     if (const auto& trail = nodes[step.node].trail)
       if (domain_of[tracks[trail->track].node] != domain_of[step.node]) return true;

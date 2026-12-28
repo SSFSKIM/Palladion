@@ -85,8 +85,8 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
 }
 
 bool isNumber(float v) { return (asuint(v) & 0x7F800000u) != 0x7F800000u; }
-// Whether the row has all that it is drawn with. Its look is worked out as the shutter opens: one that comes later has none
-// until the next frame, and is not drawn before. Its shader's numbers it needs at the instants at which it is there.
+// Whether the row has all that it is drawn with throughout. That is worked out as the shutter opens: one that comes later has none
+// until the next frame, and is not drawn before.
 bool looked(Draw d, uint row) {
     bool all = true;
     for (uint k = 0; k < 5; ++k)
@@ -94,17 +94,19 @@ bool looked(Draw d, uint row) {
             all = all && isNumber(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]);
     for (uint k = 0; k < d.paramCount; ++k) {
         const Param p = params()[d.params + k];
-        const bool bare = (p.width & kBare) != 0;
-        float* source = p.number != 0 ? d.numbers : d.values;
-        const uint own = p.at + (p.width & ~kBare) * row;
-        if (bare) {
-            // Whatever it is where the row is there, which it is at some step: only what is held needs it as the shutter opens.
-            all = all && (p.number != 0 || d.which[row] == d.child);
-            continue;
-        }
-        if (p.number == 0 || d.paramSteps == 1) { all = all && isNumber(source[own]); continue; }
-        for (uint s = 0; s < d.paramSteps; ++s)
-            all = all && (d.which[s * d.whichStride + row] != d.child || isNumber(source[own + s * p.step]));
+        if (p.number != 0) continue;
+        // One that may be anything is what it is where the row is there.
+        all = all && ((p.width & kBare) != 0 ? d.which[row] == d.child : isNumber(d.values[p.at + p.width * row]));
+    }
+    return all;
+}
+// Whether the row is drawn at a step, if it is looked: it is there and shows this child, and has the numbers that its shader is told
+// at that instant.
+bool stands(Draw d, uint step, uint row) {
+    bool all = d.which[step * d.whichStride + row] == d.child;
+    for (uint k = 0; all && k < d.paramCount; ++k) {
+        const Param p = params()[d.params + k];
+        if (p.number != 0 && (p.width & kBare) == 0) all = isNumber(d.numbers[p.at + p.width * row + step * p.step]);
     }
     return all;
 }
@@ -152,7 +154,7 @@ void copiesTest(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             if (d.which[s * d.whichStride + row] != d.child) continue;
             float4 r[3];
             rowOf(d, s, row, r);
-            shown = seen(steps()[d.firstStep + s], r, float2(head.size), head.reach);
+            shown = seen(steps()[d.firstStep + s], r, float2(head.size), head.reach) && stands(d, s, row);
         }
         if (shown && looked(d, row)) InterlockedOr(gRows[thread.x / 32], 1u << (thread.x % 32));
     }
@@ -217,7 +219,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     for (uint s = 0; s < head.steps; ++s) {
         Place p = {};
         p.word = row << 2;
-        if (d.which[s * d.whichStride + row] == d.child) {
+        if (stands(d, s, row)) {
             const Step t = steps()[d.firstStep + s];
             float4 r[3];
             rowOf(d, s, row, r);

@@ -328,7 +328,7 @@ TEST(SceneCopies, PaintChangesInsideTheExposureWithoutMovingTheRows) {
   EXPECT_EQ(paint->looks->hash, middle->scene3->draw(0).copied->looks->hash);
 }
 
-TEST(SceneCopies, NumbersOfTheMiddleAreOfTheRowsThatStandThere) {
+TEST(SceneCopies, WhetherTheMiddlesNumbersAreOfTheRowsOfEveryStepIsTold) {
   // One of two rows is gone at the table's second sample. The table stands at its first in both quarters of the frame, and at the
   // second in the middle or not at all.
   for (const bool gone : {false, true}) {
@@ -364,10 +364,87 @@ TEST(SceneCopies, NumbersOfTheMiddleAreOfTheRowsThatStandThere) {
     const auto middle = w.describe(0, {2}, d, false, false, {}, Worker::Shade::AtMiddle);
     ASSERT_TRUE(middle && middle->scene3->draw(0).copied && middle->scene3->draw(0).copied->numbers) << messages(d);
     EXPECT_EQ(scene3_steps(*middle), 1u);
-    EXPECT_EQ(numbers_of_other_rows(*middle->scene3), gone);
+    EXPECT_TRUE(numbers_may_be_absent(*middle->scene3));
+    EXPECT_TRUE(w.shading_varies(0, {8}));
     const auto each = described(w, 0, 8);
     ASSERT_TRUE(each);
-    EXPECT_FALSE(numbers_of_other_rows(*each->scene3)) << "each step has its own";
+    EXPECT_EQ(numbers_of_same_rows(*middle->scene3, *each->scene3), !gone);
+    EXPECT_FALSE(numbers_come_or_go(*each->scene3)) << "none of these steps is at the pulse's top";
+  }
+}
+
+TEST(SceneCopies, OneThatHasNoNumberAtSomeStepsComesOrGoes) {
+  // Copies whose places are of one table's rows, and whose shader is told by those of another, which lacks one in the second half of a
+  // frame; or by the same table's, which then lacks its place as well.
+  for (const bool same : {false, true}) {
+    SCOPED_TRACE(same);
+    eval::test::Rows s;
+    s.camera();
+    const std::vector<std::uint32_t> one{0};
+    const auto told = s.table(2), places = s.table(2);
+    s.column(told, "at", Kind::Place, 3, S::ColumnSource::Sampled);
+    s.column(told, "heat", Kind::Number, 1, S::ColumnSource::Sampled);
+    s.samples(told, {{0, 0, 0, 1, 0, 0}, {1, 2}});
+    s.samples(told, {{0, 0, 0}, {3}}, 1, &one);
+    s.along(told, select(lt(s.b.time() * 60., s.b.constant(.5)), s.b.constant(0.), s.b.constant(double(kStep) / double(eval::kFlicksPerSecond))));
+    s.constants(places, "at", Kind::Place, 3, {0, 0, 0, 1, 0, 0});
+    s.formula(places, "heat", {s.b.column(s.reads(told, 1, 0), s.b.param(0))});
+    S::CopiesT c;
+    c.table = same ? told : places, c.place = 0;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto copies = s.add(std::move(u), 0, "Copies"), stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone"), v = s.shader_value(stone, "amount", {0});
+    s.pkg->composition->nodes[s.mesh(copies)]->kind.AsSurface()->shader = stone;
+    s.pkg->composition->nodes[v]->properties.clear();
+    const auto zero = s.b.constant(0.);
+    s.base(v, P::ShaderElement, expr({s.b.column(s.reads(same ? told : places, 1, 0)).id, zero.id, zero.id, zero.id}));
+    Spans{s, {}}.finish(3);
+    const auto built = eval::test::build(s, [](ir::PackageBuild& pb) {
+      eval::test::add_shaders(pb, {{"Stone", {eval::test::shader_field("amount", S::ShaderFieldType::Float)}}});
+    });
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    const auto each = described(w, 0, 8), later = described(w, 1, 8);
+    ASSERT_TRUE(each && later);
+    EXPECT_EQ(numbers_come_or_go(*each->scene3), !same);
+    EXPECT_FALSE(numbers_come_or_go(*later->scene3)) << "it is gone throughout";
+  }
+}
+
+TEST(SceneCopies, AnArrayOfNumbersIsToldWhole) {
+  // Two to four numbers of an array lie in one value (package.fbs ShaderValue), after another field and before one.
+  for (const std::uint32_t many : {2u, 3u, 4u}) {
+    SCOPED_TRACE(many);
+    Field s;
+    const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone");
+    s.shader_value(stone, "before", {1, 2});
+    const auto v = s.shader_value(stone, "amounts", std::vector<double>(many, 0));
+    s.shader_value(stone, "after", {3});
+    s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = stone;
+    s.pkg->composition->nodes[v]->properties.clear();
+    std::vector<std::uint32_t> each;
+    for (std::uint32_t k = 0; k < 4; ++k) each.push_back((s.b.column(s.reads(s.rocks, 2, k % 3)) + double(10 * k)).id);
+    s.base(v, P::ShaderElement, expr(each));
+    Spans{s, {}}.finish(3);
+    const auto built = eval::test::build(s, [&](ir::PackageBuild& pb) {
+      using T = S::ShaderFieldType;
+      eval::test::add_shaders(pb, {{"Stone", {eval::test::shader_field("before", T::Float, 2), eval::test::shader_field("amounts", T::Float, 1, many), eval::test::shader_field("after", T::Float)}}});
+    });
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    const auto d = described(w, 1);
+    ASSERT_TRUE(d && d->scene3->draw(0).copied);
+    const auto& told = d->scene3->draw(0).copied->params;
+    EXPECT_EQ(told.size(), many);
+    for (std::uint32_t k = 0; k < std::min<std::size_t>(many, told.size()); ++k) {
+      EXPECT_EQ(told[k].word, 2 + k);
+      EXPECT_EQ(told[k].component, k);
+      EXPECT_EQ(told[k].value, told[0].value);
+    }
   }
 }
 

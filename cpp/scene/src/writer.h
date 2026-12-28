@@ -522,15 +522,18 @@ class Writer {
     std::uint32_t node = 0;
     eval::RowWorking places;
     std::shared_ptr<const eval::RowWork> looks;
-    std::optional<eval::RowWorking> shading;
-    std::shared_ptr<const eval::RowWork> numbers;
-    void shade_once(const eval::RowTables::Instant& at) {
-      if (!shading) return;
-      shading->step(at);
-      numbers = std::make_shared<const eval::RowWork>(shading->done());
-      shading.reset();
-    }
   };
+  /// What the rows tell the shader of the copied surfaces that wear it and have one time (NodePrep::row_numbers), as the first
+  /// of them has it; `numbers` once it is worked out.
+  struct Told3 {
+    std::uint32_t user = 0;
+    std::optional<eval::RowWorking> working;
+    std::shared_ptr<const eval::RowWork> numbers;
+    void done() { numbers = std::make_shared<const eval::RowWork>(working->done()), working.reset(); }
+  };
+  static constexpr std::uint32_t kNotTold = 0xFFFFFFFFu;
+  /// The place in `all` of what node i's shader is told, put there at its first; kNotTold for nothing.
+  std::uint32_t told_over(std::vector<Told3>& all, std::uint32_t i) const;
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
   /// The place in rows3_ of those that node i is copied for, put there at its first.
   std::uint32_t rows_over(const Scene& s0, std::uint32_t i);
@@ -538,10 +541,12 @@ class Writer {
   void step(eval::RowWorking& rows, const Scene& sc, std::uint32_t i) const;
   /// The scene's instant as node `user` of a table's rows sees it, each table where it then stands along its samples.
   eval::RowTables::Instant rows_at(const Scene& sc, std::uint32_t user) const;
+  /// Likewise of what rows tell the shader of surface `user`.
+  eval::RowTables::Instant told_at(const Scene& sc, std::uint32_t user) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   bool sees_sky(const Scene&) const;  // whether the camera does, a picture
-  std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows) const;  // without its places and matrices
+  std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows, std::shared_ptr<const eval::RowWork> numbers) const;  // without its places and matrices
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
   void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& params, std::vector<FrameTexture>& textures) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
@@ -674,9 +679,10 @@ class Writer {
   };
   std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws, and of its lines
+  std::vector<Told3> told3_;  // of the first
   struct Copied3 {
     static constexpr std::uint32_t kLines = 0xFFFFFFFFu;  // in place of a run: `draw` is of scene3_'s lines
-    std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
+    std::uint32_t node = 0, run = 0, draw = 0, rows = 0, told = kNotTold;  // rows: in rows3_; told: in told3_
     std::vector<Mat4> below;
   };
   std::vector<Copied3> copied3_;

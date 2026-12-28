@@ -163,7 +163,8 @@ class Row:
     """A row of a table: each column by its name, `row.tint`; `row.number`, the number it goes by; `row.count`, how many
     there are. Each is an expression, or a point or a colour of them.
 
-    In a frame with motion blur a copy's place, and the numbers of a shader that read its row, follow every instant. The
+    In a frame with motion blur a copy's place, and the numbers of a shader that read its row, follow every instant; a copy
+    is not drawn at one at which its shader has no such number, as where it reads a row that is not there. The
     colour, roughness, metalness, opacity and emission that its surface has by the row are those as the shutter opens."""
 
     def __init__(self, rows: Rows, at=None):

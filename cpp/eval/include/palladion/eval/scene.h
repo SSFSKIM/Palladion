@@ -411,6 +411,7 @@ struct NodePaints {
   std::shared_ptr<const EvaluatedEdge> edge;  // the fill's, where it is not a plain one
   std::vector<EvaluatedPaint> maps;
   std::vector<std::array<double, 4>> shader;  // what its shader is given (given_by): by NodePrep::shader_values
+  std::shared_ptr<const std::vector<double>> along;  // as EvaluatedNode's, of the tables whose rows tell it more (NodePrep::row_numbers)
 };
 
 struct EvaluatedNode {

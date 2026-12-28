@@ -376,19 +376,48 @@ bool comes_or_goes(const Scene3& s) {
          std::ranges::any_of(s.lines, rows_come_or_go);
 }
 
-bool numbers_of_other_rows(const Scene3& s) {
+/// What rows tell the shader of a draw's copies, null for nothing.
+static const eval::RowWork* told(const Draw3& d) { return d.copied ? d.copied->numbers.get() : nullptr; }
+bool numbers_may_be_absent(const Scene3& s) {
   return std::ranges::any_of(s.runs, [](const Scene3::Placed& placed) {
     return placed.run->copied && std::ranges::any_of(placed.run->draws, [](const Draw3& d) {
-      if (!d.copied || !d.copied->numbers || !d.copied->places) return false;
-      const eval::RowWork &numbers = *d.copied->numbers, &places = *d.copied->places;
-      const std::uint32_t table = numbers.ask->table;
-      const eval::RowTable& rows = *numbers.tables->table(table);
-      if (numbers.steps != 1 || !rows.ever_absent() || std::ranges::find(places.of, table) == places.of.end() || std::ranges::find(numbers.of, table) == numbers.of.end()) return false;
-      const auto had = rows.rows_key(numbers.moment(0, table));
-      for (std::uint32_t k = 0; k < places.steps; ++k)
-        if (rows.rows_key(places.moment(k, table)) != had) return true;
-      return false;
+      const eval::RowWork* n = told(d);
+      return n && std::ranges::any_of(n->of, [&](std::uint32_t t) { return n->tables->table(t)->ever_absent(); });
     });
+  });
+}
+bool numbers_come_or_go(const Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const Scene3::Placed& placed) {
+    return placed.run->copied && std::ranges::any_of(placed.run->draws, [](const Draw3& d) {
+      const eval::RowWork* n = told(d);
+      if (!n || n->steps == 1 || std::ranges::all_of(d.copied->params, [](const Copied::Param& p) { return p.at != Copied::Param::At::Hit || p.bare; })) return false;
+      const eval::RowWork& places = *d.copied->places;
+      return std::ranges::any_of(n->of, [&](std::uint32_t t) {
+        const eval::RowTable& rows = *n->tables->table(t);
+        if (!rows.ever_absent()) return false;
+        const auto at = [&](const eval::RowWork& w, std::uint32_t k) { return rows.rows_key(w.moment(std::min(k, w.steps - 1), t)); };
+        bool other = false, with_places = std::ranges::find(places.of, t) != places.of.end();
+        for (std::uint32_t k = 0; k < n->steps; ++k) other = other || at(*n, k) != at(*n, 0), with_places = with_places && at(*n, k) == at(places, k);
+        return other && !with_places;
+      });
+    });
+  });
+}
+bool numbers_of_same_rows(const Scene3& one, const Scene3& each) {
+  const auto draw = [](const eval::RowWork* a, const eval::RowWork* b) {
+    if (!a || !b) return a == b;
+    return a->ask == b->ask && a->of == b->of && std::ranges::all_of(a->of, [&](std::uint32_t t) {
+      const eval::RowTable& rows = *a->tables->table(t);
+      if (!rows.ever_absent()) return true;
+      const auto had = rows.rows_key(a->moment(0, t));
+      for (std::uint32_t k = 0; k < b->steps; ++k)
+        if (rows.rows_key(b->moment(k, t)) != had) return false;
+      return true;
+    });
+  };
+  return std::ranges::equal(one.runs, each.runs, [&](const Scene3::Placed& a, const Scene3::Placed& b) {
+    if (!a.run->copied && !b.run->copied) return true;
+    return std::ranges::equal(a.run->draws, b.run->draws, [&](const Draw3& x, const Draw3& y) { return draw(told(x), told(y)); });
   });
 }
 

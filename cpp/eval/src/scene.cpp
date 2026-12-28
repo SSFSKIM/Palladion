@@ -1693,7 +1693,26 @@ bool Preparer::rows() {
       if (asked.contains(std::uint32_t(up))) return true;
     return false;
   };
+  std::map<std::uint32_t, std::pair<std::vector<std::uint32_t>, std::shared_ptr<const RowAsk>>> told;  // by the Shader
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
+    const S::Surface* worn = e_.nodes[i].copied >= 0 ? comp_->nodes()->Get(i)->kind_as_Surface() : nullptr;
+    if (worn && worn->shader() < e_.nodes.size()) {
+      const std::uint32_t table = comp_->nodes()->Get(std::uint32_t(e_.nodes[i].copied))->kind_as_Copies()->table();
+      const auto [at, fresh] = told.try_emplace(worn->shader());
+      auto& [of, ask] = at->second;
+      if (fresh) {
+        std::vector<std::uint32_t> columns;
+        for (const std::uint32_t v : values_of(*comp_, worn->shader()))
+          if (const std::uint32_t column = e_.rows->own(v, S::PropertyId::ShaderElement); column != kNone) columns.push_back(column), of.push_back(v);
+        if (!columns.empty()) ask = std::make_shared<const RowAsk>(e_.rows->keeping(table, columns));
+      }
+      if (ask) {
+        auto made = std::make_shared<NodePrep::RowNumbers>();
+        made->table = table, made->ask = ask, made->of = of;
+        follows(i, *made);
+        e_.nodes[i].row_numbers = std::move(made);
+      }
+    }
     if (auto& cloud = e_.nodes[i].density.cloud) {
       auto made = std::make_shared<std::remove_cvref_t<decltype(*cloud)>>(*cloud);
       follows(i, *made);
@@ -1724,17 +1743,6 @@ bool Preparer::rows() {
           if (e_.nodes[k].copied == std::int32_t(i))
             if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
       if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
-      std::vector<std::uint32_t> numbers;
-      std::set<std::uint32_t> shaders;
-      for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
-        if (const S::Surface* f = e_.nodes[k].copied == std::int32_t(i) ? comp_->nodes()->Get(k)->kind_as_Surface() : nullptr; f && shaders.insert(f->shader()).second)
-          for (const std::uint32_t v : values_of(*comp_, f->shader()))
-            if (const std::uint32_t column = e_.rows->own(v, S::PropertyId::ShaderElement); column != kNone)
-              numbers.push_back(column), made->number_of.push_back(v);
-      if (!numbers.empty()) {
-        made->numbers = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, numbers));
-        columns.insert(columns.end(), numbers.begin(), numbers.end());
-      }
       for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()})
         if (k != kNone) columns.push_back(k);
       made->columns = std::move(columns);
@@ -4343,6 +4351,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
           for (const std::uint32_t v : given) now.push_back(at.node(v)[given_by(e.nodes[v].kind)]);
           return now;
         });
+  if (const auto& told = e.nodes[i].row_numbers; told && !told->tables.empty()) out->along = tables_stand(e, *told, scene);
   return out;
 }
 
@@ -5136,6 +5145,14 @@ ir::Hash SceneEvaluator::copied_rows(std::uint32_t node, const EvaluatedScene& s
   const RowTables::Instant at{time, reads, along ? std::span<const double>(*along) : std::span<const double>{}};
   take(impl_->rows->rows_key(p.copies->table, at));
   for (const std::uint32_t column : p.copies->columns) take(impl_->rows->key(p.copies->table, column, at));
+  for (std::uint32_t i = node + 1; i < impl_->nodes.size(); ++i) {  // and what each tells a shader, at the time of who wears it
+    const NodePrep& worn = impl_->nodes[i];
+    if (worn.copied != std::int32_t(node) || !worn.row_numbers || !scene.nodes[i].paints) continue;
+    const auto [its, asked] = impl_->taken_by(i, scene);
+    const RowTables::Instant then = rows_at(its, asked, scene.nodes[i].paints->along);
+    take(impl_->rows->rows_key(p.copies->table, then));
+    for (const std::uint32_t v : worn.row_numbers->of) take(impl_->rows->key(p.copies->table, impl_->rows->own(v, S::PropertyId::ShaderElement), then));
+  }
   return ir::blake3(all);
 }
 

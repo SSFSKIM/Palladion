@@ -73,7 +73,7 @@ struct ShaderPrep {
     bool bare = false;  // of what a formula goes by (eval::kGivenField): any 32-bit number as it is, no number and -0 included
     double low = 0, high = 0;
     enum Whose : std::uint8_t { Scene, Way, Light, Rest } whose = Scene;  // or what whoever asks a Matter states of the body (Stated)
-    std::uint8_t row = 0;  // of Rest that row of its matrix
+    std::uint8_t row = 0;  // of Rest that row of its matrix; of Scene its first component there
   };
   std::vector<Value> values;
   std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1
@@ -101,9 +101,16 @@ struct ShaderPlan {
   std::map<std::uint32_t, std::vector<KernelField>> surfaces;  // by node, as its KernelInfo has them
   std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
-  /// Where in the values that Shader node `node` is called with those of ShaderValue node `value` begin, how many they are, and 1 where a
-  /// formula goes by them (Value::bare).
-  std::array<std::uint32_t, 3> words(std::uint32_t node, std::uint32_t value) const;
+  /// `take(word, component, value)` for each number that ShaderValue node `value` gives Shader node `node`: its place among those that the
+  /// shader is called with, and which of the node's own it is. One node may give a field in several (is_whole_array).
+  template <class Take>
+  void each_word(std::uint32_t node, std::uint32_t value, Take&& take) const {
+    std::uint32_t at = 0;
+    for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
+      for (std::uint32_t x = 0; v.node == value && v.whose == ShaderPrep::Value::Scene && x < v.size; ++x) take(at + x, v.row + x, v);
+      at += v.size;
+    }
+  }
   /// Likewise of the light that the body states (Stated::light): none of a type that always says its own.
   std::array<std::uint32_t, 2> light_words(std::uint32_t node) const;
 };

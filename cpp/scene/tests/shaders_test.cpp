@@ -14,6 +14,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
+#include "table_build.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -536,6 +537,50 @@ TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
       if (const float x = number(c->values.at(4)); 0.05f < x && x < 0.95f) between.insert(x);
     EXPECT_GE(between.size(), 5u) << how;
   }
+}
+
+TEST(SceneShaders, WhatRowsGiveACopysShaderIsAmongItsCalls) {
+  // An array of three numbers in one value: the row's number by the time, the time and the row's number. The copy is a second ahead
+  // of its Copies, and so is what its shader is given.
+  eval::test::Rows s;
+  s.camera();
+  const auto rows = s.table(3);
+  s.constants(rows, "at", eval::test::Kind::Place, 3, {0, 0, 0, 1, 0, 0, 2, 0, 0});
+  s.constants(rows, "gain", eval::test::Kind::Number, 1, {1, 2, 3});
+  S::CopiesT c;
+  c.table = rows, c.place = 0;
+  S::NodeKindUnion u;
+  u.Set(std::move(c));
+  const auto copy = s.mesh(s.add(std::move(u), 0, "Copies")), stone = s.shader(At::SurfaceMaterial, "Stone", "stone");
+  s.pkg->composition->nodes[copy]->kind.AsSurface()->shader = stone;
+  s.shader_value(stone, "before", {5});
+  const auto v = s.shader_value(stone, "amounts", {0, 0, 0});
+  s.shader_value(stone, "after", {7});
+  s.pkg->composition->nodes[v]->properties.clear();
+  const E gain = s.b.column(s.reads(rows, 1, 0)), t = s.b.time();
+  s.base(v, P::ShaderElement, expr({(gain * t).id, t.id, gain.id, s.b.constant(0).id}));
+  auto own = std::make_unique<S::ExprRefT>();
+  own->outputs = {(t + 1.0).id};
+  s.pkg->composition->nodes[copy]->own_time = std::move(own);
+  Spans{s, {}}.finish(30);
+  const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, {{"Stone", {shader_field("before", T::Float), shader_field("amounts", T::Float, 1, 3), shader_field("after", T::Float)}}}); });
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto container = ir::parse_container(b->file, ir::Verify::Full, d);
+  const auto scene = eval::SceneEvaluator::create(*container, d);
+  ASSERT_TRUE(scene) << messages(d);
+  const auto calls = shader_calls(*scene, d);
+  ASSERT_TRUE(calls && !calls->empty()) << messages(d);
+  std::set<float> gains;
+  for (const auto& [c, _] : *calls) {
+    ASSERT_EQ(c->values.size(), 5u);
+    EXPECT_EQ(number(c->values[0]), 5);
+    EXPECT_EQ(number(c->values[4]), 7);
+    EXPECT_GE(number(c->values[2]), 1) << "at the time of the copy";
+    EXPECT_FLOAT_EQ(number(c->values[1]), number(c->values[2]) * number(c->values[3]));
+    gains.insert(number(c->values[3]));
+  }
+  EXPECT_EQ(gains, (std::set<float>{1, 2, 3}));
 }
 
 TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {

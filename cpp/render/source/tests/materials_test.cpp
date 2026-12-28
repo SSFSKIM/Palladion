@@ -1636,6 +1636,81 @@ TEST_F(Materials, ChangingPaintOnCopiesFollowsTheSameClockAsTheIndividualCards) 
     }
 }
 
+TEST_F(Materials, ACopyIsDrawnAtTheInstantsAtWhichItsShaderIsTold) {
+  // Four painted plates beside each other over a green one, for the rows of a table that holds: each has its red from the row of its place in
+  // another table, which has the first for the first half of the exposure alone, the second for the other, the third throughout and
+  // the fourth never.
+  const auto scene_of = [](std::optional<double> instant) {
+    return built({.more = [=](eval::test::Package& p, U, U) {
+      auto& s = static_cast<eval::test::Rows&>(p);
+      const auto painted = [&](double width, double z, U parent) {
+        const U n = s.mesh(parent);
+        s.resources.back() = eval::test::mesh_data({-width, -6, z, width, -6, z, width, 6, z, -width, 6, z}, {0, 1, 2, 0, 2, 3});
+        const U shader = s.shader(At::PaintedSurface, "Solid", R"(import palladion.shader;
+struct Solid : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink); }
+};)");
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        return shader;
+      };
+      s.shader_value(painted(9, 1, 0), "ink", {0, 1, 0});
+      const U reds = s.table(4), places = s.table(4);
+      s.column(reds, "red", Kind::Number, 1, schema::ColumnSource::Sampled);
+      const std::vector<U> first{0, 2}, second{1, 2};
+      s.samples(reds, {{1, 1}}, 1, &first), s.samples(reds, {{1, 1}}, 1, &second);
+      const auto clock = instant ? s.b.constant(*instant) : s.b.time() * 60.;
+      s.along(reds, select(lt(clock, s.b.constant(.5)), s.b.constant(0.), s.b.constant(double(eval::test::kStep) / eval::kFlicksPerSecond)));
+      s.constants(places, "at", Kind::Place, 3, {-1.5f, 0, 0, -.5f, 0, 0, .5f, 0, 0, 1.5f, 0, 0});
+      s.formula(places, "red", {s.b.column(s.reads(reds, 0, 0), s.b.param(0))});
+      schema::CopiesT c;
+      c.table = places, c.place = 0;
+      schema::NodeKindUnion kind;
+      kind.Set(std::move(c));
+      const U shader = painted(.4, 2, s.add(std::move(kind), 0, "Copies")), ink = s.shader_value(shader, "ink", {0, 0, 0});
+      const auto zero = s.b.constant(0.);
+      s.pkg->composition->nodes[ink]->properties.clear();
+      s.base(ink, P::ShaderElement, eval::test::expr({s.b.column(s.reads(places, 1, 0)).id, zero.id, zero.id, zero.id}));
+    }});
+  };
+  using Inks = std::vector<std::array<int, 2>>;  // the red and the green in the middle of each plate
+  const auto inks = [&](std::optional<double> instant, bool two_views, Inks& out) {
+    Pictures drawn;
+    ASSERT_NO_FATAL_FAILURE(draw(scene_of(instant), {.steps = 8, .two_views = two_views}, drawn));
+    ASSERT_EQ(drawn.size(), 1u);
+    const std::size_t each = drawn[0].size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    for (const double x : {-1.5, -.5, .5, 1.5}) {  // some 21 pixels a metre there
+      const auto* c = drawn[0].data() + (kHigh / 2 * kWide + std::size_t(kWide / 2 + 21.3 * x)) * each;
+      out.push_back({c[0], c[1]});
+    }
+  };
+  Inks early, late;
+  ASSERT_NO_FATAL_FAILURE(inks(.25, false, early));
+  ASSERT_NO_FATAL_FAILURE(inks(.75, false, late));
+  EXPECT_EQ(early, (Inks{{255, 0}, {0, 255}, {255, 0}, {0, 255}}));
+  EXPECT_EQ(late, (Inks{{0, 255}, {255, 0}, {255, 0}, {0, 255}}));
+  const auto linear = [](int code) { return code ? std::pow((code / 255. + .055) / 1.055, 2.4) : 0.; };
+  for (const bool two_views : {false, true}) {
+    SCOPED_TRACE(two_views);
+    Inks whole;
+    ASSERT_NO_FATAL_FAILURE(inks({}, two_views, whole));
+    ASSERT_EQ(whole.size(), 4u);
+    for (std::size_t k = 0; k < 4; ++k)
+      for (std::size_t c = 0; c < 2; ++c) {
+        const double mean = (linear(early[k][c]) + linear(late[k][c])) / 2;
+        EXPECT_NEAR(whole[k][c], mean > 0 ? 255 * (1.055 * std::pow(mean, 1 / 2.4) - .055) : 0, 2) << "row " << k << (c ? ", green" : ", red");
+      }
+  }
+  // Nor is the middle taken for the whole exposure, where one view would do for all that stands still.
+  ir::Diagnostics diagnostics;
+  const auto d = Describer(scene_of({})).describe(0, {.shutter = {8, 360}, .size = {kWide, kHigh}, .lit = true, .middle = true}, diagnostics);
+  ASSERT_TRUE(d) << eval::test::messages(diagnostics);
+  EXPECT_EQ(scene::scene3_steps(*d), 8u);
+}
+
 TEST_F(Materials, ACopyWearsTheMaterialWithItsRowsNumbers) {
   for (const bool told : {false, true})
     for (const bool moves : {false, true}) {

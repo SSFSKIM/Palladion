@@ -379,6 +379,7 @@ class Varies {
   std::vector<Track> tracks_;
   std::vector<char> base_time_;      // per node * kPropertyCount: the base value has a Time leaf of its own
   std::vector<char> geometry_time_;  // per node: its geometry's expressions have a Time leaf of their own
+  std::vector<char> told_time_;      // per node: those of what rows tell its shader (NodePrep::row_numbers)
   // D22: per step of Impl::order its stretch of own_times_, by own_at_, or -1 (nothing known). Empty without one.
   std::vector<std::int32_t> own_of_;
   std::vector<std::uint32_t> own_at_;

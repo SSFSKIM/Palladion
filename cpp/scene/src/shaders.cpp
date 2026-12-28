@@ -195,15 +195,6 @@ std::array<std::uint32_t, 2> ShaderPlan::light_words(std::uint32_t node) const {
   return {at, 0};
 }
 
-std::array<std::uint32_t, 3> ShaderPlan::words(std::uint32_t node, std::uint32_t value) const {
-  std::uint32_t at = 0;
-  for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
-    if (v.node == value && v.whose == ShaderPrep::Value::Scene) return {at, v.size, v.bare};
-    at += v.size;
-  }
-  return {at, 0, 0};
-}
-
 std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::uint32_t k) const {
   if (!rows->sampled(column)) k = 0;
   {
@@ -574,13 +565,14 @@ class RowValues {
  public:
   RowValues(const eval::SceneEvaluator::Impl& e, const ShaderPlan& plan) : e_(e), plan_(plan) {
     for (const eval::NodePrep& p : e.nodes) {
-      if (p.shader < 0 || p.copied < 0) continue;
-      Worn w{std::uint32_t(p.copied), p.child, {}};
-      const std::uint32_t shader = std::uint32_t(p.shader);
-      for (const ShaderPrep::Value& v : plan.shaders[std::size_t(plan.place(shader))].values)
-        if (const std::uint32_t column = e.rows->own(v.node, S::PropertyId::ShaderElement); column != eval::kNone) w.values.push_back({v, plan.words(shader, v.node)[0], column});
+      if (!p.row_numbers) continue;
+      const std::uint32_t shader = std::uint32_t(p.shader), user = std::uint32_t(&p - e.nodes.data());
+      Worn w{user, std::uint32_t(p.copied), p.child, {}};
+      for (const std::uint32_t v : p.row_numbers->of)
+        plan.each_word(shader, v, [&](std::uint32_t word, std::uint32_t x, const ShaderPrep::Value& to) { w.values.push_back({to, word, x, e.rows->own(v, S::PropertyId::ShaderElement)}); });
+      const auto time = [&](std::uint32_t node) { return e.domains.empty() ? 0 : e.domain_of[node]; };
       auto& all = worn_[shader];
-      if (!w.values.empty() && std::ranges::none_of(all, [&](const Worn& o) { return o.copies == w.copies && o.child == w.child; })) all.push_back(std::move(w));
+      if (std::ranges::none_of(all, [&](const Worn& o) { return o.copies == w.copies && o.child == w.child && time(o.user) == time(user); })) all.push_back(std::move(w));
     }
     std::erase_if(worn_, [](const auto& w) { return w.second.empty(); });
   }
@@ -593,8 +585,13 @@ class RowValues {
     for (const Worn& w : worn_.at(shader)) {
       const S::Copies& c = *e_.pkg->composition()->nodes()->Get(w.copies)->kind_as_Copies();
       const std::uint32_t rows = e_.rows->table(c.table())->rows();
-      const auto [time, reads] = e_.taken_by(w.copies, scene);
-      const eval::RowTables::Instant now{time, reads};
+      const auto at = [&](std::uint32_t node, const std::shared_ptr<const std::vector<double>>& along) {
+        const auto [time, reads] = e_.taken_by(node, scene);
+        return eval::rows_at(time, reads, along);
+      };
+      // Which row shows the thing is said at the time of its Copies, and what its shader is told at its own.
+      const auto& paints = scene.nodes[w.user].paints;
+      const eval::RowTables::Instant now = at(w.copies, scene.nodes[w.copies].along), its = at(w.user, paints ? paints->along : nullptr);
       const auto number = [&](std::uint32_t column, std::uint32_t row, std::span<double> out) { return e_.rows->value(c.table(), column, row, now, out); };
       std::set<std::uint32_t> had;
       const auto tried = [&](std::uint32_t row) {
@@ -603,12 +600,10 @@ class RowValues {
         if (!had.insert(row).second || (c.shown() != eval::kNone && !(number(c.shown(), row, {&one, 1}) && one != 0))) return false;
         if (c.which() != eval::kNone ? !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child) : w.child != 0) return false;
         auto o = std::make_shared<ShaderCall>(call);
-        for (const auto& [to, word, column] : w.values) {
-          if (!number(column, row, std::span(v).first(e_.rows->width(c.table(), column)))) return false;
-          for (std::uint32_t x = 0; x < to.size; ++x) {
-            if (!to.bare && !std::isfinite(v[x])) return false;  // as a row does that has no such number
-            o->values[word + x] = to.bare ? eval::bare_bits(v[x]) : eval::field_bits(to.type, to.held ? std::clamp(v[x], to.low, to.high) : v[x]);
-          }
+        for (const auto& [to, word, x, column] : w.values) {
+          if (!e_.rows->value(c.table(), column, row, its, std::span(v).first(e_.rows->width(c.table(), column)))) return false;
+          if (!to.bare && !std::isfinite(v[x])) return false;  // as a row does that has no such number
+          o->values[word] = to.bare ? eval::bare_bits(v[x]) : eval::field_bits(to.type, to.held ? std::clamp(v[x], to.low, to.high) : v[x]);
         }
         seal(*o);
         take(std::move(o), w.copies, w.child);
@@ -626,10 +621,10 @@ class RowValues {
 
  private:
   struct Worn {
-    std::uint32_t copies, child;
+    std::uint32_t user, copies, child;
     struct Value {
       ShaderPrep::Value to;
-      std::uint32_t word, column;
+      std::uint32_t word, component, column;
     };
     std::vector<Value> values;
   };

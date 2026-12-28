@@ -79,6 +79,10 @@ endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
   pld_view3d_cards_gpu_test pld_view3d_painted_gpu_test pld_view3d_air_gpu_test pld_view3d_copies_gpu_test pld_view3d_cuts_gpu_test pld_view3d_shapes_gpu_test PROPERTIES TIMEOUT 1800)
 set_tests_properties(pld_view3d_shutter_gpu_test pld_view3d_lit_gpu_test pld_view3d_images_gpu_test PROPERTIES TIMEOUT 5400)
+# The same with no GPU, for what the layer refuses to push.
+foreach(suite shutter glow glass surfaces lit cards painted edges images cuts copies shapes raster air)
+  pld_pushes_test(pld_view3d_${suite})
+endforeach()
 if(APPLE)  # Metal reads its validation switches when the process starts
   add_test(NAME pld_view3d_tile_rate_test COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tile_rate.py"
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw.metal"
