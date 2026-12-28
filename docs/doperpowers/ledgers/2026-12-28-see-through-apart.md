@@ -96,6 +96,20 @@ Rules that others meet:
 - **Air** (`engine.shutter.air`) is a layer of its own before and behind; it is laid after the see-through things, as now.
 - More than eight motions: the nearest of the eight. Paint that changes while the shutter is open: the paint of the two instants, as today.
 
+## As it is written (branch `c4/parting`)
+
+- **When it runs at all.** The processor says whether some see-through things of a frame may part (`ShutterData::parts`): by the ways that the corners of their boxes go, or
+  because one of them changes its shape or is a copy (`ways`). It takes all of them together and not only those whose boxes overlap, so it says yes too often. Where it
+  says no, the passes and their memory are absent.
+- **Limits.** Things part from 2 px on over a view's half of the shutter in a 1080p picture (`parts_limit`, as much larger as the picture is); motions within the
+  tolerance of the other lists count as one. A tile has 8 motions, a pixel 16 fragments of 12 bytes: motion; nearness and opacity, halves; colour.
+- **`shaders/view3d/apart.slang`**: `csApart` writes each tile's motions, `csKeep` the fragments of the tiles where they part, into one buffer behind the layer's list of
+  tiles (a form has at most eight components). The pool learns its size as the lists' pools do.
+- **The motion of what changes** is found by the fragment shader that keeps the fragment (`through_ways.slang`), in a pipeline of its own (`kWays`), so that others keep
+  their code.
+- **The kind `PARTED`** (`tile_class.slang`) comes from `GLASS` tiles alone, by the same sort run once more over the lists of all motions. `shutter_parted.slang` is
+  the look-up: `csParted`, and `csOverParted` and `csPlacesParted` under an overlay.
+
 ## The second reason: finer than a pixel
 
 Two views have four samples each, so a mirror or a hair that is thinner than a pixel and glints has 8 looks where 16 moments have 64. Against 16 moments at 1080p,
