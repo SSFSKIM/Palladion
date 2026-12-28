@@ -1,5 +1,5 @@
 """What the tests put in the place of ``card/models.py``: no card, no network, small results at once. Loaded by the worker
-from ``PALLADION_CARD_MODELS``; a prompt says what else is to happen."""
+from ``PALLADION_CARD_MODELS``; a prompt says what else is to happen, and a file ``gives/<model>`` in the card's folder is what that model gives."""
 
 import hashlib
 import json
@@ -42,6 +42,10 @@ class Models:
         if "breaks" in said:
             time.sleep(0.6)
             raise RuntimeError("the card is out of memory")
+        if (given := self.root / "gives" / job["model"]).exists():
+            name = "picture.png" if job["model"] in ("flux-2-klein-4b", "marigold-v2-albedo") else "rigged.glb" if job["model"] == "skintokens" else "mesh.glb"
+            (folder / "out" / name).write_bytes(given.read_bytes())
+            return [name]
         seed = hashlib.sha256(json.dumps([job["seed"], job["spec"], job["inputs"]]).encode()).digest()
         if job["model"] in ("flux-2-klein-4b", "marigold-v2-albedo"):
             from palladion_materializer.pngio import pattern

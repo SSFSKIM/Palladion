@@ -59,10 +59,20 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     # A person from the mesh of the whole figure and, for a face that holds near, that of the head with the shoulders (``near``): a face that
     # acts laid on the generated one, eyes, a mouth inside, hands, bones; the two joined at the neck, thinned and fitted. The pictures say the colours;
     # ``unlit`` and ``near_unlit`` are the two without light.
-    #   turned "0"      degrees about up that the file stands turned.
+    #   turned "0"      degrees about up that the file stands turned;
+    #   colours "picture"  the near picture is painted on the head, and the rest led to its tones; "led" leads the tones and paints nothing; "own" keeps
+    #                   those that the meshes came with: the near picture then says only where a face's marks are and what its eyes look like.
     "person": RecipeSpec(3, "solid", {"mesh": ("solid", 1, 1), "near": ("solid", 0, 1), "picture": ("picture", 0, 1), "near_picture": ("picture", 0, 1),
                                       "unlit": ("picture", 0, 1), "near_unlit": ("picture", 0, 1)},
-                         {"turned": "decimal"}),
+                         {"turned": "decimal", "colours": "string"}),
+    # A mesh that a service made of ``picture``, turned, sized and thinned to what our own generator would have given (``recipes.posed``): the first thing
+    # that is done to one, before bones and before any other recipe.
+    #   front "+z"      which way the service's front looks: "+z" or "+x";
+    #   upright false   it was drawn from its own height and stands straight: it is turned about up alone.
+    "posed": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1), "picture": ("picture", 1, 1)}, {"front": "string", "upright": "boolean"}, form=False),
+    # A picture without the whiskers and loose hairs that stand off its thing, for a service that would make sticks of them (``recipes.shorn``); the very file
+    # where there are none. ``thin``: what is thinner goes, as a share of the picture's longer side.
+    "shorn": RecipeSpec(2, "picture", {"picture": ("picture", 1, 1)}, {"thin": "decimal"}, form=False),
     # The head with the shoulders cut out of a picture of a whole person, large, for a drawer that follows it. ``wide``: how many faces high the cut is.
     "near": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1)}, {"wide": "decimal"}, form=False),
 })

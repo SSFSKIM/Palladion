@@ -93,7 +93,7 @@ def meant(g: Glb, its: list[Piece]) -> str | None:
                 return f"{its_name} shows the points of its picture as squares"
             if shown(texture) is None:
                 return f"{its_name} has a picture of a kind that isn't read here (KTX2)"
-            if _repeats(_uv(g, p, use), p.drawn.faces):
+            if _repeats(_uv(g, p.drawn, use), p.drawn.faces):
                 return f"{its_name} repeats its picture as tiles"
         if uses and "COLOR_0" in p.drawn.primitive["attributes"] and (g.table(p.drawn.primitive["attributes"]["COLOR_0"]) < 0.999).any():
             return f"{its_name} has its picture tinted by the colours of its points"
@@ -110,9 +110,10 @@ def _repeats(uv: np.ndarray | None, faces: np.ndarray) -> bool:
     return bool(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 > REUSED * max(room, 1e-9))
 
 
-def _uv(g: Glb, p: Piece, use: dict) -> np.ndarray | None:
+def _uv(g: Glb, d: Drawn, use: dict) -> np.ndarray | None:
+    """Where each point lies in a picture, as the material uses it: the set that it names, moved as it says."""
     n = use.get("extensions", {}).get("KHR_texture_transform", {}).get("texCoord", use.get("texCoord", 0))
-    at = p.drawn.primitive["attributes"].get(f"TEXCOORD_{n}")
+    at = d.primitive["attributes"].get(f"TEXCOORD_{n}")
     return None if at is None else g.table(at).astype(float) @ _move(use)[:, :2].T + _move(use)[:, 2]
 
 
@@ -202,7 +203,7 @@ def _corners(g: Glb, p: Piece, faces: np.ndarray, turned: np.ndarray, patch: np.
     if normal_map is not None and "TANGENT" in at:
         tangents = g.table(at["TANGENT"]).astype(float)[faces]
         tangents[..., 3] *= np.where(away, -1, 1)
-    elif normal_map is not None and (uv := _uv(g, p, normal_map)) is not None:
+    elif normal_map is not None and (uv := _uv(g, p.drawn, normal_map)) is not None:
         flat = np.arange(faces.size).reshape(-1, 3)
         tangents = meshopt.tangents(p.local[faces].reshape(-1, 3), normals.reshape(-1, 3), uv[faces].reshape(-1, 2), flat).astype(float)
     colours = None
@@ -435,7 +436,7 @@ def pictures_within(g: Glb, most: int) -> None:
             if source is not None and max(picture_size(g.picture(source))) > most:
                 means, where = uses.setdefault(source, (set(), []))
                 means.add(meaning(name))
-                where.append((_uv(g, p, use), p.drawn.faces))
+                where.append((_uv(g, p.drawn, use), p.drawn.faces))
     for source, (means, where) in uses.items():
         if len(means) > 1:
             raise NotMade(f"one picture of it is worn as {' and as '.join(sorted(means))}, so it can't be made smaller, and the limit is {most}")

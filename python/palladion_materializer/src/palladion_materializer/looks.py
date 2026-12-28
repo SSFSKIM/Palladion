@@ -36,6 +36,7 @@ class Look:
     blobs: tuple[str, ...]  # what lies on it, in its order: the hashes that ``approve`` takes
     why: str = ""
     lock_dir: Path | None = None  # what an approval is written into
+    of: tuple[str, str, str] | None = None  # project, scene and asset
 
     def as_json(self) -> dict:
         return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {})}
@@ -80,7 +81,7 @@ def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: M
     for (*_, asset), takes in pictures.items():
         to = out / f"{pages[_thing(takes[0])]}.png"
         _side_by_side([m.store.get(r.blob) for r in takes], to)
-        done.append(Look(asset, to, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near)))
+        done.append(Look(asset, to, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near), of=_thing(takes[0])))
     count = Counter(map(_thing, made))
     for r in made:
         to, why = out / (pages[_thing(r)] + (f"-{r.blob[7:15]}" if count[_thing(r)] > 1 else "") + ".png"), ""
@@ -92,7 +93,7 @@ def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: M
         if sheet is not None:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(m.store.get(sheet), to)
-        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near)))
+        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near), _thing(r)))
     return done
 
 
