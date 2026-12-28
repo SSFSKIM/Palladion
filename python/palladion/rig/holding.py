@@ -940,6 +940,7 @@ class Hands:
             until = min([until, *(t for t in self._by_others(of, when) if t > after)])  # by then another has it
             self._middle = np.array(value(of, hand, MID)[:3])
             goes = self._settles(hand, after, start)
+            ahead.soon([late(hand, t) for t in sorted(plain) if after < t <= until], lies)
             slid = None if goes is None else (value(of, hand, SLID), goes, moved(pose(value(of, hand, AT)), tuple(self._middle.tolist())))
             for t, use, went in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE), lambda t: ahead.then(late(hand, t), lies), slid) or ():
                 if use is not None:

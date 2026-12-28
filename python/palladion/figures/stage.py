@@ -38,6 +38,7 @@ from palladion.timeline.stepped import Stepped
 
 from . import arms, drives, grasp, lamps, leaning, made, record, riding, skin, usual
 from . import turns as T
+from .bones import Row
 from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _frame, _rolled, breathing, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
 from .figure import Figure as Plain
 from .hand_in_hand import Meets
@@ -242,6 +243,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._carried = False  # whether the script moves it otherwise than by its walks
         self._joined = {}  # what its limbs have together with another's, by the limb, that one and its limb (`hand_in_hand`)
         self._off = ()  # what its hands go round (`keep_off`)
+        self._stood = {}  # how it stands as its controls are told so, while an act is being worked out (`_Ahead`)
         self._when = self._then = None  # when the act that is being worked out is played, and where the figure stands at the second that is asked for (`_as_at`)
         self._out_to = {}
         self._taken_at = {}  # where the act that is being worked out takes things (`_through_hands`)
@@ -713,7 +715,8 @@ class Figure(Hands, Posable, SpaceHandle):
         late = self._late_now = self._late(overlap)
         gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, start, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
         off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
-        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=off, laden=laden, gives=gives)  # noqa: E731
+        self._stood = {}
+        through = _Asked(self, lambda keys, place, there: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=place, there=there, stops=stops, off=off, laden=laden, gives=gives))
         faces = self._rests(plain, start, through, when)
         self._fits(plain, takes, start, through, late, when)
         steps = self._through_hands(plain, takes, start, through, late, when) if takes or has else {}
@@ -1812,7 +1815,9 @@ class Figure(Hands, Posable, SpaceHandle):
             shoulder, way, long, balls, lines, behind = arm
             out.append((shoulder, way, up, long, 0.0, t, balls, lines, takes, np.eye(3), np.zeros(3), behind, -1, TAKES))
         who = who or hand
-        for u in sorted(u for u in plain if t < u <= until) if who in self._controls.hands or who in F.wrists else ():
+        moments = sorted(u for u in plain if t < u <= until) if who in self._controls.hands or who in F.wrists else ()
+        ahead.soon([late(who, u) for u in moments], by_then)
+        for u in moments:
             says = plain[u]
             told, way, by, winds = self._way_there(who, u)
             if (who, u) in self._rid or any((who, ("with", w)) in says for w in ("palm", "fingers", "pinch", "wrist")):
@@ -2726,6 +2731,37 @@ class _Stands(tuple):
     at = None
 
 
+def _same(a, b) -> bool:
+    return a is b if a is None or b is None else np.array_equal(a, b)
+
+
+class _Asked:
+    """The ways through poses, as an act is worked out: it asks for those of the same poses again and again. They hold as long as every place that was asked for them is where it was."""
+
+    def __init__(self, figure: Figure, make):
+        self.figure, self.make, self.kept = figure, make, {}
+
+    def __call__(self, keys) -> dict:
+        key = tuple((t, tuple(says.items())) for t, says in keys.items())
+        for asked, ways in self.kept.get(key, ()):
+            if all(_same(ask(*of), was) for ask, of, was in asked):
+                return dict(ways)
+        asked = []
+
+        def told(ask):
+            def there(*of):
+                got = ask(*of)
+                asked.append((ask, of, None if got is None else np.array(got, float)))
+                return got
+
+            return there
+
+        f = self.figure
+        ways = self.make(keys, told(f._place_here), told(f._there_here))
+        self.kept.setdefault(key, []).append((asked, ways))
+        return dict(ways)
+
+
 class _Ahead:
     """How a figure stands at the seconds of an act (`rig.holding.Hands._foresees`)."""
 
@@ -2734,15 +2770,41 @@ class _Ahead:
 
     def then(self, s: float, lies=None) -> _Stands:
         """`_Stands` at some second of the act."""
-        f, F, start = self.figure, self.figure.plain, self.start
+        return self._stood([self._told([s], lies)[0]])[0]
+
+    def soon(self, seconds, lies=None) -> None:
+        """These seconds will be asked for, as far as the poses are by then as they are now: they are worked out at once, which takes little longer than one."""
+        self._stood(self._told(dict.fromkeys(seconds), lies))
+
+    def _told(self, seconds, lies) -> list:
+        """What it is told at each of these seconds, by numbers alone: `(a name for all of it, the values, where in the scene it stands)`."""
+        f, start, out = self.figure, self.start, []
         ways = self.through({s: Pose(says, f._controls) for s, says in ((s, {k: v for k, v in says.items() if k != ("gaze", "at")}) for s, says in self.plain.items())})
-        told = {c: v for c, v in start.items() if c[0] not in ("gaze", "holds")} | {c: float(w(np.array([s]))[0]) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
-        with f._as_at(s):
-            values, _ = f._numbered(told, lies=lies)
-            F.wants.clear()
-            out = _Stands((values, F.rig(F.said(values, 1, looks=False), 1), dict(F.wants)))  # where it wants its hands, before anything else is asked of this figure
-            out.at = f._stands_at()
+        for s in seconds:
+            told = {c: v for c, v in start.items() if c[0] not in ("gaze", "holds")} | {c: float(w(np.array([s]))[0]) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
+            with f._as_at(s):
+                values, _ = f._numbered(told, lies=lies)
+                at, nth = f._stands_at(), {}
+            as_ = lambda x: ("goal", nth.setdefault(x, len(nth)), x.point, x.own) if isinstance(x, Goal) else tuple(map(as_, x)) if isinstance(x, tuple) else x  # noqa: B023, E731
+            out.append(((*(np.asarray(v, float).tobytes() for v in at), tuple((n, as_(w)) for n, w in values), tuple(values.values())), values, at))
         return out
+
+    def _stood(self, told) -> list:
+        """`_Stands` for each: what is said meanwhile of another second changes nothing of one that was worked out."""
+        F, kept, new = self.figure.plain, self.figure._stood, {}
+        for key, values, at in told:
+            if key not in kept:
+                new.setdefault(key[:-1], {}).setdefault(key, (values, at))
+        for rows in new.values():
+            rows, n = list(rows.items()), len(rows)
+            F.wants.clear()
+            of = rows[0][1][0] if n == 1 else {c: np.array(v, float) for c, v in zip(rows[0][1][0], zip(*(values.values() for _, (values, _) in rows)))}
+            S = F.rig(F.said(of, n, looks=False), n)
+            wants = dict(F.wants)  # where it wants its hands, before anything else is asked of this figure
+            for k, (key, (values, at)) in enumerate(rows):
+                kept[key] = _Stands((values, S if n == 1 else Row(S, k), wants if n == 1 else {hand: v[k:k + 1] for hand, v in wants.items()}))
+                kept[key].at = at
+        return [kept[key] for key, *_ in told]
 
     def hands(self, hand: str, seconds, lies=None) -> np.ndarray:
         """Where a hand is in the scene at some seconds of the act, and how it is turned as its grips are told (`M`, from its own frame). `lies` as for `then`."""

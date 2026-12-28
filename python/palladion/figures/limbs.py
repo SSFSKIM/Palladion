@@ -10,6 +10,8 @@ from . import turns as T
 from .tape import np
 
 SIDES = ("left", "right")
+#: A limb of so many segments and more, a trunk, a tail, a neck, curls up: as its ends come nearer than so much of its length, it goes over from how it is built to one even round, at most so much of a whole turn.
+CURLS, FROM, ROUND = 5, (.66, .50), .84
 
 
 @dataclass(frozen=True)
@@ -137,24 +139,42 @@ class Chain:
             wide = float(numpy.ptp(angles))
             self.most = (.999 * numpy.pi / wide) ** 2
             self.near = float(abs((self.longs * numpy.exp(1j * numpy.sqrt(self.most) * angles)).sum()))
+            self.even = None
+            if m >= CURLS:
+                self.even = numpy.sign(angles[0] - angles[-1]) * wide / 2 * (1 - 2 * numpy.arange(m) / (m - 1))
+                self.near = float(abs((self.longs * numpy.exp(2j * numpy.pi * ROUND / wide * self.even)).sum()))
         self.angles, self.long = angles, float(self.longs.sum())
+
+    def _curls(self, far):
+        """How far it has gone over into one even round, with its ends so far apart."""
+        u = np.clip((FROM[0] - far / self.long) / (FROM[0] - FROM[1]), 0.0, 1.0)
+        return u * u * (3.0 - 2.0 * u)
+
+    def shape(self, far) -> list:
+        """The angles of its segments that grow all alike, with its ends so far apart."""
+        if self.segments < 3 or self.even is None:
+            return [float(v) for v in self.angles]
+        u = self._curls(far)
+        return [float(v) + u * float(w - v) for v, w in zip(self.angles, self.even)]
 
     def folded(self, far):
         """By how much the angles grow so that the ends are as far apart: Newton's way in the square of it, from the straight limb, which comes nearer
         from one side alone."""
-        L, a = self.longs, self.angles
+        L, a, most = self.longs, self.shape(far), self.most
         if self.segments == 2:
             c = (far * far - L[0] ** 2 - L[1] ** 2) / (2 * L[0] * L[1])
             return np.arccos(np.clip(c, -1.0, 1.0)) / abs(float(a[1] - a[0]))
-        pairs = [(2 * L[i] * L[j], float(a[i] - a[j]) ** 2) for i in range(len(a)) for j in range(i) if abs(a[i] - a[j]) > 1e-9]
+        if self.even is not None:
+            most = most * (1.0 + (2 * ROUND - 1.0) * self._curls(far)) ** 2
+        pairs = [(2 * L[i] * L[j], (a[i] - a[j]) ** 2) for i in range(len(a)) for j in range(i) if self.even is not None or abs(a[i] - a[j]) > 1e-9]
         q = (self.long ** 2 - far * far) / sum(k * w / 2 for k, w in pairs)
         for _ in range(7):
-            q = np.clip(q, 1e-12, self.most)
+            q = np.clip(q, 1e-12, most)
             s = np.sqrt(q)
             x, y = sum(l * np.cos(b * s) for l, b in zip(L, a)), sum(l * np.sin(b * s) for l, b in zip(L, a))
             dx, dy = sum(-l * b * np.sin(b * s) for l, b in zip(L, a)), sum(l * b * np.cos(b * s) for l, b in zip(L, a))
             q = q - (x * x + y * y - far * far) / np.minimum((x * dx + y * dy) / s, -1e-9 * self.long ** 2)
-        return np.sqrt(np.clip(q, 1e-12, self.most))
+        return np.sqrt(np.clip(q, 1e-12, most))
 
     def bent(self, first, to, body, way):
         """The rotation of each segment from how it is at rest, as its end goes to a place. Its joints go out to where the shortest turn of the limb from
@@ -171,8 +191,8 @@ class Chain:
         back = self.frame.T
         if self.segments == 1:
             return [np.stack([d, up, h], -1) @ back]
-        s = self.folded(np.clip(far, self.near * 1.0001 + 1e-6, self.long * (1 - 1e-7)))
-        L, a = self.longs, self.angles
+        far = np.clip(far, self.near * 1.0001 + 1e-6, self.long * (1 - 1e-7))
+        s, L, a = self.folded(far), self.longs, self.shape(far)
         x, y = sum(l * np.cos(b * s) for l, b in zip(L, a)), sum(l * np.sin(b * s) for l, b in zip(L, a))
         aside, out = np.arctan2(y, x), []
         for i in range(self.segments):
