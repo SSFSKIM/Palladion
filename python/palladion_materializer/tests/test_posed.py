@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 from scipy.spatial import cKDTree
-from test_likeness import coat, picture
+from test_likeness import GROUND, coat, picture
 from test_recipes import ball, file, png
 
 from palladion_materializer import recipes
@@ -44,7 +44,10 @@ def posed(folder, solid, own, seen, **parameters):
 
 @pytest.mark.parametrize("front, yaw", [("+z", 35), ("+x", 90 - 20)])
 def test_it_stands_as_the_picture_shows_it_and_has_the_generators_size(tmp_path, solid, front, yaw):
-    said, points = posed(tmp_path, solid, stand.about_up(yaw), picture(solid, colour), front=front)
+    seen = picture(solid, colour)
+    dark = np.linspace(1, .72, seen.shape[1])[None, :, None]  # a studio's wall darkens to a side
+    seen = np.where((seen == GROUND).all(2, keepdims=True), seen * dark, seen).astype("u1")
+    said, points = posed(tmp_path, solid, stand.about_up(yaw), seen, front=front)
     assert "as the picture has it" in said, said
     far = cKDTree(solid[0]).query(points)[0]
     assert np.median(far) < .012 and np.isclose(np.ptp(points, 0).max(), 1, atol=1e-3)  # of a thing 1 wide

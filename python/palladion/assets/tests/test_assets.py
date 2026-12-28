@@ -110,7 +110,7 @@ def test_one_word_has_a_service_make_the_solid_and_says_what_that_costs(scene):
     old = scene.person("nurse-old", "now eighty", based_on=nurse)  # what isn't said is as the other has it
     assert "$1.80" in str(old) and scene.requests[-1]["id"] == "nurse-old"
     kept = {s.request["id"].split("/")[1]: s.request["conditioning"][0]["source"]["id"] for s in old.steps if s.request["kind"] == "mesh"}
-    assert kept == {"near-mesh": "nurse-old/near", "mesh": "nurse-old/picture"} and old.steps[0].request["conditioning"][0]["source"]["id"] == "nurse/picture"
+    assert kept == {"near-mesh": "nurse-old/near-shorn", "mesh": "nurse-old/picture"} and old.steps[0].request["conditioning"][0]["source"]["id"] == "nurse/picture"
     validate_requests(scene.requests)
 
 
@@ -118,7 +118,7 @@ def test_a_services_solid_keeps_its_colours_and_is_made_of_a_picture_without_whi
     fox = scene.creature("fox", "a red fox", body="four-legged", height=.4, made_by="hi3d")
     rows = {s.asset_id: s.request for s in (*fox.steps, fox)}
     of = lambda r: [i["source"]["id"] for i in rows[r].get("conditioning", rows[r].get("inputs"))]  # noqa: E731
-    assert of("fox/shorn") == ["fox/picture"] and of("fox/mesh") == ["fox/shorn"] and of("fox/posed") == ["fox/mesh", "fox/shorn"]
+    assert rows["fox/shorn"]["kind"] == "made" and of("fox/shorn") == ["fox/picture"] and of("fox/mesh") == ["fox/shorn"] and of("fox/posed") == ["fox/mesh", "fox/shorn"]
     assert [i["role"] for i in rows["fox"]["inputs"]] == ["mesh"] and "fox/unlit" not in rows  # nothing is laid on it
     bare = scene.creature("bare", "a red fox", body="four-legged", height=.4, made_by="hi3d", unlit=True)  # the same without its light, to compare
     rows = {s.asset_id: s.request for s in (*bare.steps, bare)}
@@ -126,7 +126,7 @@ def test_a_services_solid_keeps_its_colours_and_is_made_of_a_picture_without_whi
     old = scene.creature("old", "grey now", based_on=bare)
     assert old.steps[0].request["conditioning"][0]["source"]["id"] == "bare/picture"  # not what was done to it for the solid alone
     nurse = scene.person("nurse", "a night nurse", height=1.68, made_by="hi3d")
-    assert nurse.request["recipe"]["parameters"]["colours"] == "own" and [i["role"] for i in nurse.request["inputs"]] == ["mesh", "near", "near_picture"]
+    assert nurse.request["recipe"]["parameters"]["colours"] == "own" and [i["role"] for i in nurse.request["inputs"]] == ["mesh", "near", "picture", "near_picture"]
     validate_requests(scene.requests)
 
 
@@ -163,10 +163,10 @@ def test_the_film_says_it_once_for_its_persons_and_creatures(scene, home, film):
 
 def test_a_picture_that_a_service_wouldn_t_take_is_refused_at_the_line(scene, home):
     (home / "big.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(20_000_001))
-    (home / "fox.webp").write_bytes(b"RIFF\0\0\0\0WEBPVP8 ")
-    for name, why in ("big.png", "20 MB at most"), ("fox.webp", "PNG or JPEG"):
+    (home / "heron.webp").write_bytes(b"RIFF\0\0\0\0WEBPVP8 ")
+    for name, why in ("big.png", "20 MB at most"), ("heron.webp", "PNG or JPEG"):
         with pytest.raises(RequestRefused, match=why):
-            scene.creature("fox", picture=home / name, body="four-legged", height=.4, made_by="tripo")
+            scene.creature("heron", picture=home / name, body="bird", height=.9, made_by="tripo")
     with pytest.raises(RequestRefused, match="made_by='hi3d' with mesh="):
         scene.thing("jug", mesh=home / "big.png", height=.4, made_by="hi3d")
     assert not scene.requests

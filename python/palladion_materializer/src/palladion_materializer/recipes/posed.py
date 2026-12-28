@@ -8,8 +8,6 @@ on it (``likeness``). What was bought stays as it came; this is made of it as of
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 
 from . import Job, NotMade, likeness, stand, thing, thin
@@ -19,10 +17,11 @@ from .rays import in_parts
 
 LIMITS = {"triangles": 200_000, "picture": 4096}  # no difference is seen to two million, but in single tufts of fur
 FRONTS = {"+z": 0.0, "+x": -90.0}  # degrees about up that bring a service's front before the camera
-SMALL, PLACES = 128, 60_000  # points a side of what is compared, and places on the surface that it is drawn from
+SMALL, PLACES = 96, 40_000  # points a side of what is compared, and places on the surface that it is drawn from
+WIDE = tuple(.3 * 1.13 ** k for k in range(10))  # how much of the picture's longer side a thing may take
 YAWS, PITCHES = range(0, 360, 15), (-10, 5, 20, 35)
-STANDS_OUT = 8.0  # so far from the ground's colour (Lab) a point of the picture is the thing's
-FEW = 4  # best guesses that are looked at closely
+FAINT = 2.5  # so near the ground's colour (Lab) a point of the picture is of the ground
+STARTS, FEW = 8, 5  # guesses that are followed, from sides that lie apart, and the best of them, which are looked at closely
 
 
 def make(job: Job) -> dict:
@@ -84,13 +83,10 @@ def _found(points: np.ndarray, faces: np.ndarray, worn: tuple | None, picture: b
     seen = lab(likeness._seen(picture) / 255.0)
     rough = Rough(points, faces, worn, seen)
     ways = [(float(y), float(p), 0.0) for y in YAWS for p in ((0,) if upright else PITCHES)]
-    marks = in_parts(lambda k: rough(ways[k.start]), len(ways), 1)
-    best = [ways[i] for i in np.argsort(marks)[::-1][:6]]
-    best = sorted(in_parts(lambda k: rough.nearer(best[k.start], upright), len(best), 1), reverse=True)
-    apart: list[tuple] = []
-    for _, way in best:
-        if all(np.arccos(np.clip((np.trace(turned(way) @ turned(w).T) - 1) / 2, -1, 1)) > np.radians(12) for w in apart):
-            apart.append(way)
+    marks = in_parts(lambda k: rough(ways[k.start])[0], len(ways), 1)
+    first = _apart([ways[i] for i in np.argsort(marks)[::-1]], 40)[:STARTS]  # a grid's best places lie side by side, and may all be of one wrong side
+    best = sorted(in_parts(lambda k: rough.nearer(first[k.start], upright), len(first), 1), reverse=True)
+    apart = _apart([way for _, way in best], 12)
     solid = likeness.Solid(points, faces, worn[1])
     close = [(likeness.placed(likeness.View(solid._replace(points=_cubed(points @ turned(w).T)), worn[0]), seen)[1], w) for w in apart[:FEW]]
     alike, way = max(close)
@@ -98,6 +94,15 @@ def _found(points: np.ndarray, faces: np.ndarray, worn: tuple | None, picture: b
         raise likeness.Unsure(f"from no side it looks as the picture does (alike to {alike:.2f} of 1)")
     y = (way[0] + 180) % 360 - 180
     return turned(way), f"turned by {y:.0f} degrees, tipped by {way[1]:.0f} and {way[2]:.0f}, as the picture has it (alike to {alike:.2f} of 1)"
+
+
+def _apart(ways: list[tuple], degrees: float) -> list[tuple]:
+    """Those that lie so far from every better one before them."""
+    out: list[tuple] = []
+    for way in ways:
+        if all(np.arccos(np.clip((np.trace(turned(way) @ turned(w).T) - 1) / 2, -1, 1)) > np.radians(degrees) for w in out):
+            out.append(way)
+    return out
 
 
 def _cubed(p: np.ndarray) -> np.ndarray:
@@ -114,59 +119,52 @@ def turned(way: tuple[float, float, float]) -> np.ndarray:
 
 
 class Rough:
-    """The thing and its picture at the size of a stamp: how alike they are from a side, in no time."""
+    """The thing and its picture at the size of a stamp: how alike they are from a side, whatever the place and the size, in no time."""
 
     def __init__(self, points: np.ndarray, faces: np.ndarray, worn: tuple[np.ndarray, np.ndarray], seen: np.ndarray):
-        from scipy.ndimage import binary_fill_holes, binary_opening, label
+        from scipy.fft import next_fast_len, rfft2
 
         f, share = stand.spread_at(points, faces, PLACES)
         self.points = (points[faces[f]] * share[..., None]).sum(1)
-        self.colours = lab(looked_up(worn[0], (worn[1][f] * share[..., None]).sum(1)) / 255)
         by = SMALL / max(seen.shape[:2])
-        small = likeness._sized(seen, *(round(n * by) for n in seen.shape[:2]))
-        h, w = small.shape[:2]
-        rim = np.zeros((h, w), bool)
-        rim[4:-4, 4:-4] = True
-        out = np.linalg.norm(small - _ground(small, rim), axis=2) > STANDS_OUT
-        parts, many = label(binary_opening(binary_fill_holes(out)))
-        if not many:
+        self.shape = h, w = tuple(round(n * by) for n in seen.shape[:2])
+        small, inside = likeness._sized(seen, h, w), np.zeros((h, w), bool)
+        inside[5:-5, 5:-5] = True
+        flat = likeness.Ground(small, inside)  # and no one colour, or all of a ground that darkens to a side would be the thing
+        out = small - flat.at(np.stack(np.mgrid[:h, :w][::-1], -1) + .5)
+        out[np.linalg.norm(out, axis=2) < FAINT] = 0
+        if not (much := np.linalg.norm(out)) > 0:
             raise likeness.Unsure("nothing stands out of the picture's ground")
-        self.on, self.seen = parts == np.bincount(parts.ravel())[1:].argmax() + 1, small
-        j, i = np.nonzero(self.on)
-        self.low, self.high = np.array([i.min(), j.min()]), np.array([i.max(), j.max()]) + 1.0
+        self.size = next_fast_len(2 * max(h, w), True)
+        self.seen = rfft2(out, (self.size,) * 2, (0, 1)) / much
+        self.colours = lab(looked_up(worn[0], (worn[1][f] * share[..., None]).sum(1)) / 255) - np.median(small[~inside], 0)
 
-    def __call__(self, way: tuple[float, float, float]) -> float:
+    def __call__(self, way: tuple[float, float, float], wide: tuple = WIDE) -> tuple[float, float]:
+        """1 at most, and how much of the picture's longer side it takes then."""
+        from scipy.fft import irfft2, rfft2
+
         p = self.points @ turned(way).T
         deep = likeness.FAR - p[:, 2]
-        at = p[:, :2] * (likeness.FAR / deep)[:, None] * (1, -1)
-        low, high = at.min(0), at.max(0)
-        at = (at - (low + high) / 2) * (self.high - self.low).max() / (high - low).max() + (self.low + self.high) / 2
-        i, j = np.floor(at).astype(int).T
-        h, w = self.on.shape
-        ok = np.flatnonzero((i >= 0) & (i < w) & (j >= 0) & (j < h))
-        ok = ok[np.argsort(-deep[ok])]  # the nearest last, so that it is what stays
-        who = np.full((h, w), -1)
-        who[j[ok], i[ok]] = ok
-        both = (who >= 0) & self.on
-        same = both.sum() / max(((who >= 0) | self.on).sum(), 1)
-        if both.sum() < 50:
-            return float(same)
-        a, b = self.seen[both], self.colours[who[both]]
-        a, b = a - a.mean(0), b - b.mean(0)
-        return float(same + .5 * max((a * b).sum() / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-6), 0))
+        order = np.argsort(-deep)  # the nearest last, so that it is what stays
+        at = (p[:, :2] * (likeness.FAR / deep)[:, None] * (1, -1))[order]
+        at = (at - at.min(0)) / (at.max(0) - at.min(0)).max()
+        best = (0.0, wide[0])
+        for share in wide:
+            i, j = (at * (share * SMALL - 1)).astype(int).T
+            mine = np.zeros((self.size, self.size, 3))
+            mine[j, i] = self.colours[order]
+            alike = irfft2(self.seen * np.conj(rfft2(mine, axes=(0, 1))), (self.size,) * 2, (0, 1)).sum(2).max() / (np.linalg.norm(mine) + 1e-9)
+            best = max(best, (float(alike), share))
+        return best
 
     def nearer(self, way: tuple[float, float, float], upright: bool) -> tuple[float, tuple]:
         """The best way round about, by steps that grow smaller."""
-        best, step = self(way), 8.0
-        while step > .4:
+        (best, share), step = self(way), 8.0
+        while step > .9:  # the look from near says it as finely as a stamp can
             tries = [tuple(v + step * s * (k == n) for k, v in enumerate(way)) for n in range(1 if upright else 3) for s in (1, -1)]
-            marks = [self(t) for t in tries]
-            if max(marks) > best + 1e-4:
-                best, way = max(marks), tries[int(np.argmax(marks))]
+            marks = [self(t, (share * .96, share, share * 1.04)) for t in tries]
+            if max(marks)[0] > best + 1e-4:
+                (best, share), way = max(marks), tries[max(range(len(tries)), key=lambda i: marks[i])]
             else:
                 step /= 2
         return best, way
-
-
-def _ground(small: np.ndarray, inside: np.ndarray) -> Any:
-    return np.median(small[~inside], 0)

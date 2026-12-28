@@ -30,9 +30,9 @@ ROUGH = {"face": .52, "head": .62, "teeth": .28, "tongue": .35, "lashes": .7, "e
 
 def make(job: Job) -> dict:
     ask = thing.asked(job.parameters)
-    if ask.setdefault("colours", "picture") not in ("picture", "own"):
-        raise NotMade(f"colours is {ask['colours']!r}, and may be picture, own")
-    keeps = ask["colours"] == "own"
+    if ask.setdefault("colours", "picture") not in ("picture", "led", "own"):
+        raise NotMade(f"colours is {ask['colours']!r}, and may be picture, led, own")
+    keeps, leads = ask["colours"] != "picture", ask["colours"] != "own"
     most = job.form["limits"]["triangles"]
     if not any(r == "near" for r, _ in job.inputs):
         return _as_figure(job, "there is no picture of the face from near")
@@ -71,9 +71,9 @@ def make(job: Job) -> dict:
     if (p := pictures["near_picture"]) is not None and (seen := detect.face(p)) is not None:
         its, seen = paint.together(its, p, seen)
         shown = p, seen, own["near_picture"]
-        if not keeps:
+        if leads:
             close = paint.as_in_picture(close, its.view, shown[2], paint.between(its.pixels, seen), lambda t: log(f"of the head, {t}"))
-    if not keeps and (p := pictures["picture"]) is not None and (seen := detect.face(p)) is not None:
+    if leads and (p := pictures["picture"]) is not None and (seen := detect.face(p)) is not None:
         low, high = body.points.min(0), body.points.max(0)
         v = whole.View([body], (low + high) / 2, 1.06 * float((high - low)[[0, 2]].max()), 900)
         to = paint.between(v.pixels(there.at), seen)
@@ -135,7 +135,7 @@ def make(job: Job) -> dict:
 
 def faced(close: Surface, its: marks.Marks, shown: tuple | None, log, fine: bool = True, keeps: bool = False) -> tuple[head.Head, within.Within, Surface | None]:
     """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, the marks there, and its
-    colours without light. ``keeps``: the head stays in its own colours."""
+    colours without light. ``keeps``: nothing is painted on the head."""
     face, frame, picture = plain.Face(), None, None if shown is None else shown[0]
     worn = wears.glasses(close, its, head.Skin(close, its).much, log)
     if shown is not None:

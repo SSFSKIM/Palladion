@@ -113,8 +113,6 @@ class Asset(Step):
                       ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
         given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
                  "base": None if based_on is None else self._picture_of(owner, based_on)}
-        if made_by is not None and given["picture"] is not None and given["picture"]["kind"] == "blob":
-            _taken(self, owner, made_by, given["picture"]["blob"])
         stands = chains.stands(kind, body, wings) if mesh is None and library is None else dict(chains.AS_IT_IS) if library is not None else {}
         if turned is not None:
             stands = {k: v for k, v in stands.items() if k != "faced"} | {"turned": chains.number(turned)}  # told, so not sought
@@ -132,6 +130,9 @@ class Asset(Step):
         requests = chains.steps(kind, asset_id, words=words or "", body=body, wings=wings, style=style, front=front, references=references, form=form,
                                 tier=tier, takes=chains.takes(tier, seed, attempt_cap) if takes is None else takes, seed=seed,
                                 attempt_cap=attempt_cap, stands=stands, library=library, asked=asked, by=by, **given)
+        for source in (c["source"] for r in requests if r["kind"] == "mesh" and made_by for c in r["conditioning"]):
+            if source["kind"] == "blob":  # the author's own, sent as it is
+                _taken(self, owner, made_by, source["blob"])
         for r in requests:
             owner._unique(r["id"])
             _encodable(r, asset_id, *site)
@@ -161,7 +162,7 @@ class Asset(Step):
             self._refuse(f"based_on={other.asset_id!r} was made from no picture")
         for s in reversed(other.steps):  # what was done to it for the solid's sake alone
             if s.asset_id == source.get("id") and s.asset_id in (f"{other.asset_id}/unlit", f"{other.asset_id}/shorn"):
-                source = s.request["conditioning"][0]["source"]
+                source = (s.request.get("conditioning") or s.request["inputs"])[0]["source"]
         if source["kind"] != "asset" or "scope" in source:
             return source
         return self._given(owner, next(g for g in other.scene.generated if g.asset_id == source["id"]), "based_on")

@@ -9,7 +9,7 @@ However even the light that a sentence asks for, a picture has light in it, and 
 picture without it, and that is laid on the solid.
 
 A service's solid keeps the colours that it came with: painted over, 16 of 24 got worse (the comparison of 2026-12-27). But it makes a stick of each
-whisker that a picture shows, so the picture of an animal with fur loses those first."""
+whisker and loose hair that a picture shows, so the picture of an animal with fur loses those first, and that of a face from near."""
 
 from __future__ import annotations
 
@@ -72,8 +72,7 @@ def stands(kind: str, body: str | None, wings: int = 0) -> dict:
     return {"level": "rest", "turned": "-65" if kind == "creature" else "40", "faced": True}
 
 
-SHORN = ("The same animal in the same picture, unchanged in place, size, pose, colours and light. Its whiskers are removed. The single long hairs that stand "
-         "off its brows, cheeks, chin, chest and paws are removed. Its muzzle is smooth, its fur lies close, and its outline is clean against the plain background.")
+#: Bodies whose whiskers and loose hairs go from the picture that a service gets.
 FURRED = ("four-legged", "upright")
 
 TAKES = 4  # pictures to choose from, until somebody says
@@ -144,6 +143,11 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
 
     made_by = by.get("made_by")
 
+    def shorn(name: str, source: dict) -> dict:
+        """What a service gets in place of a picture with hairs in it, so that it makes no sticks of them; our own generator makes none."""
+        return source if made_by is None else step(name, {"kind": "made", "recipe": {"name": "shorn", "version": DEFAULT["shorn"].version, "parameters": {}},
+                                                           "inputs": [{"role": "picture", "source": source}]}, approve="on-delivery")
+
     def solid(name: str, turned: str, bare: str, picture: dict, upright: bool, **near) -> dict:
         """The mesh of a picture. A service's stays as it was bought, and one more step turns, sizes and thins it to what our own generator gives."""
         if by.get("unlit"):
@@ -172,9 +176,8 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
                 spec["seed"] = seed
             conditioning = [*([{"role": "base", "source": base}] if base else []), *({"role": "reference", "source": s} for s in references)]
             picture = step("picture", {"kind": "image", "spec": spec, **({"conditioning": conditioning} if conditioning else {})}, takes=takes)
-            if made_by is not None and kind == "creature" and body in FURRED:  # but never of a picture that the author brings
-                picture = step("shorn", {"kind": "image", "spec": {"provider": "open", "model": "flux-2-klein-4b", "aspect": spec["aspect"], "prompt": SHORN},
-                                         "conditioning": [{"role": "base", "source": picture}]}, approve="on-delivery")
+        if kind == "creature" and body in FURRED:
+            picture = shorn("shorn", picture)
         if kind == "person":  # seen near first: where no face is in the picture that was picked, that is said before a mesh is made
             cut = step("head", {"kind": "made", "recipe": {"name": "near", "version": DEFAULT["near"].version, "parameters": {}},
                                 "inputs": [{"role": "picture", "source": picture}]}, approve="on-delivery")
@@ -182,10 +185,9 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
             close = step("near", {"kind": "image", "spec": {"provider": "open", "model": "flux-2-klein-4b", "aspect": [1, 1],
                                                             "prompt": f"{style or STYLE[kind]} {NEAR.replace('{said}', said)} {GROUND}"},
                                   "conditioning": [{"role": "base", "source": cut}]}, approve="on-delivery")
-            head = solid("near-mesh", "near-posed", "near-unlit", close, True, fov=34)
-            more = [{"role": "near", "source": head}, {"role": "near_picture", "source": close}]
+            head = solid("near-mesh", "near-posed", "near-unlit", shorn("near-shorn", close), True, fov=34)
+            more = [{"role": "near", "source": head}, {"role": "picture", "source": picture}, {"role": "near_picture", "source": close}]
             if made_by is None:
-                more[1:1] = [{"role": "picture", "source": picture}]
                 more += [{"role": "unlit", "source": unlit("unlit", picture)}, {"role": "near_unlit", "source": unlit("near-unlit", close)}]
         mesh = solid("mesh", "posed", "unlit", picture, kind == "person" or body == "upright")
         if made_by is None:
