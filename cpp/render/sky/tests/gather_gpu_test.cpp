@@ -119,6 +119,16 @@ TEST(GatherGpu, ThinThingsHaveNoSpecks) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Nor do the rays that matte ground to the horizon sends to all sides find that ground.
+TEST(GatherGpu, WideLandDoesNotShadeItself) {
+  PLD_MIRROR_OPEN(dev);
+  const OnWideLand o = on_wide_land(0, 1, {.8, .8, .8}, [&](const auto& scene) { return picture(*dev, scene, {}, kWide, kHigh, "64"); }, 8);
+  std::printf("[gather] 120 km of ground: of %u pixels %u show a slab or its light, %u are another colour than on a yard\n", o.all, o.red, o.other);
+  EXPECT_GT(o.red, 500u);
+  EXPECT_LE(o.other, o.all / 50);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A sky that casts nothing comes to a matte floor whole, whatever stands over it; one that casts doesn't.
 TEST(GatherGpu, ASkyThatCastsNothingArrivesWhole) {
   PLD_MIRROR_OPEN(dev);

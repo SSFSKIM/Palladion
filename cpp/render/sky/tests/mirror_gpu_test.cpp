@@ -409,5 +409,18 @@ TEST(MirrorGpu, TheSameBytesWhoeverDraws) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Polished ground to the horizon mirrors what stands on it and the sky, and not its own triangles: by a pixel's own rays, and by those that
+// places share.
+TEST(MirrorGpu, WideLandDoesNotMirrorItself) {
+  PLD_MIRROR_OPEN(dev);
+  for (const double rough : {.05, .3}) {
+    const OnWideLand o = on_wide_land(1, rough, {.8, .8, .8}, [&](const auto& scene) { return picture(*dev, scene); });
+    std::printf("[mirror] 120 km of ground of roughness %.2f: of %u pixels %u show a slab or its mirror image, %u are another colour than on a yard\n", rough, o.all, o.red, o.other);
+    EXPECT_GT(o.red, 500u);
+    EXPECT_LE(o.other, o.all / 100);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::sky::test

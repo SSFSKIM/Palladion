@@ -150,4 +150,36 @@ inline Picture picture(gpu::Device& d, const std::shared_ptr<const scene::Opened
   return out;
 }
 
+/// Ground to the horizon, whose corners stand by floats that are worth millimetres, against a yard of the same: `ask` makes the picture of
+/// a scene. Slabs of 10, 3 and 1 cm that glow stand on it, before a grey sky. Of the picture below the yard's end: how many pixels show
+/// a slab's light on the yard's own ground, and how many are another colour on the wide one.
+struct OnWideLand {
+  std::uint32_t red = 0, other = 0, all = 0;
+};
+template <typename Ask>
+OnWideLand on_wide_land(double metal, double rough, V color, Ask ask, int by = 16) {
+  std::array<Picture, 2> shown;
+  for (const bool wide : {false, true}) {
+    Room room(false);
+    room.grey();
+    const double half = wide ? 6e4 : 30;
+    room.block({0, Room::kFloor - .5, -.8 * half}, {half, .5, half}, color, metal, rough);
+    for (int k = 0; k < 3; ++k) {
+      const double high = std::array{.1, .03, .01}[std::size_t(k)];
+      room.block({.7 * (k - 1), Room::kFloor + high / 2, 2.4}, {.25, high / 2, .25}, {.1, .1, .1}, 0, 1, {2, .3, .1});
+    }
+    const auto scene = room.open();
+    if (!scene) return {};
+    shown[wide] = ask(scene);
+  }
+  OnWideLand o;
+  if (shown[0].size() != std::size_t(kWide) * kHigh * 4 || shown[1].size() != shown[0].size()) return o;
+  for (std::size_t k = std::size_t(kHigh * 2 / 3) * kWide; k < std::size_t(kHigh) * kWide; ++k) {
+    int most = 0;
+    for (std::size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(int(shown[0][4 * k + c]) - shown[1][4 * k + c]));
+    ++o.all, o.other += most > by, o.red += shown[0][4 * k] > shown[0][4 * k + 2] + 12;
+  }
+  return o;
+}
+
 }  // namespace palladion::render::sky::test
