@@ -910,7 +910,7 @@ Asked place_blurred(const Blurred& of, const std::array<double, 2>& sigma, const
         if (laid) {
           // The spline that reads it adds a quarter of a cell's square along each axis, where the cells are not made for it.
           const auto var = [&](double s) { return std::max(0., s * s / (u * u) - (linear ? 0 : .25)); };
-          std::tie(job.along, job.across) = passes(var(sx), var(sy), 0);
+          job.along = pass(bell(var(sx), 3), false, 0), job.across = pass(bell(var(sy), 3), true, 0);  // as a kept picture's are
           const double s = std::min(1., std::max(sx, sy) / u);
           if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
           at.laid = u;

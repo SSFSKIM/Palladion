@@ -29,6 +29,7 @@
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/coverage2d/plane_draw.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
 #include "rest_scenes.h"
@@ -79,6 +80,24 @@ std::vector<Input> made() {
     d.rest = testing::grid(6, 60, [](const testing::Point& p) { return testing::Point{24 * std::sin(.07 * p[0]) + .3 * p[1], .8 * p[1] + .25 * p[0]}; });
     one(tinted ? "folded sheet, tinted" : "folded sheet, coloured", {d}, {106, 76});
   }
+  // On a plane that leans, blurred along one axis of the picture alone, or much more along one than along the other.
+  for (const auto& [sx, sy] : {std::pair{1., 0.}, {0., 1.5}, {3., .6}, {.6, 3.}})
+    for (bool tinted : {false, true}) {
+      auto d = star(70, .2f, 0, 0, {1, 1, 1, 1}, 4);
+      auto content = scene::make_picture_content({star(38, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(18, .2f, -5, 2, {0, 0, 1, 1}, 2)});
+      scene::paint_with(d, scene::make_soft_picture(content, {sx, sy}, schema::Interpolation::Encoded, tinted), {1, 0, 0, 1, 0, 0},
+                        tinted ? std::optional(scene::Vec4{.2f, .9f, .6f, 1.f}) : std::nullopt, .9f, false);
+      const double f = 130, c = std::cos(.9), s = std::sin(.9), u = std::cos(.3), v = std::sin(.3);
+      const PlaneMap map{{f * u, -f * v, 0}, {f * c * v, f * c * u, 0}, {s * v, s * u, f}, {{s * v, s * u, f - 1}}};
+      const auto on = plane_drawing(*scene::make_picture_content({d}), map, {-60, -45, 60, 45}, std::cref(paths));
+      std::ostringstream name;
+      name << "leaning, blurred " << sx << " by " << sy << (tinted ? ", tinted" : ", coloured");
+      out.push_back({name.str(), {}, 1, {106, 76}, std::cref(paths)});
+      scene::DescriptionBuilder b;
+      b.view(overlay2d::test::view(106, 76));
+      b.overlay_step(on.value().content->draws);
+      out.back().frame = b.finish();
+    }
   std::vector<scene::Draw2> crowd;
   for (uint32_t i = 0; i < 48; ++i) {
     const float t = float(i);
@@ -652,7 +671,7 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
     arm.resident = arm.soft = true;
     Bench bench(*d, arm);
     Differences diff;
-    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0, narrow = 0, shared = 0, halved = 0;
+    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0, narrow = 0, uneven = 0, shared = 0, halved = 0;
     for (const Input& in : made())
       if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return scene::needs_pictures(*x); }); }))
         bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
@@ -663,17 +682,18 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
             for (const auto& p : soft->pictures())
               for (const auto& made : p.made) {
                 const CellsJob& job = made.of->job;
-                ++(job.mean.colour ? colours : alphas), narrow += !job.kept, shared += p.made.size() > 1, halved += job.drawn && job.drawn->halvings;
+                ++(job.mean.colour ? colours : alphas), narrow += !job.kept, uneven += job.kept && job.along.size() != job.across.size(), shared += p.made.size() > 1, halved += job.drawn && job.drawn->halvings;
               }
           }
         });
-    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others, " << narrow << " on the frame's pixels, " << shared << " that share a drawing, "
+    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others, " << narrow << " on the frame's pixels, " << uneven << " blurred more along one axis, " << shared << " that share a drawing, "
               << halved << " of means of its cells\n";
     EXPECT_GT(frames, 20u);
     EXPECT_GT(colours, 20u);
     EXPECT_GT(alphas, 20u);
     EXPECT_GT(inside, 5u);
     EXPECT_GT(narrow, 20u);
+    EXPECT_GE(uneven, 8u);
     EXPECT_GT(shared, 20u);
     EXPECT_GT(halved, 5u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
