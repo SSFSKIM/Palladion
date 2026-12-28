@@ -11,7 +11,7 @@ On screen the unit is eV; the voice says "electron volt". Numbers on screen may 
 | *(no words, 6 s)* | Black. Three hammer blows; at each, sparks light the dark for an instant. On the third the light stays: a village smithy at the end of a summer's day, a bar of orange-red iron on the anvil, and everything near it lit by it. The smith turns the bar in his tongs. On the right a door stands open on pale daylight and a hayfield. | The bar |
 | This iron is at more than nine hundred degrees. He has worked beside it for thirty years, and it has never once given him a sunburn. | He lays down the hammer and wipes a forearm: soot, and under it ordinary skin. Small in the corner of the bar's light: 927 °C, 1,200 K. It fades. | His arm in the bar's light |
 | His daughter spent one afternoon in the hay. | A girl of about twelve has stopped in the doorway, still in daylight. Forearms and neck are pink-red, with a white line where a strap lay. She winces, comes in, and plunges both arms into the zinc pail by the anvil. Relief. He looks at her, at the pail, and laughs without a sound. | The white line, then the pail |
-| The iron isn't weak. A hand's width away, it heats your skin harder than the Sun ever will. It just can't do what the Sun does. | We go in slowly, low, past the pail towards the bar. The iron's light lies red on the zinc and picks out its frost-like crystals. | The red light on the zinc, then the bar |
+| The iron isn't weak. It heats a hand held near it harder than the Sun ever will. It just can't do what the Sun does. | We go in slowly, low, past the pail towards the bar. The iron's light lies red on the zinc and picks out its frost-like crystals. | The red light on the zinc, then the bar |
 | To explain that, physics had to give up something it was sure of: that light comes in any amount you like. | The bar fills the width of the frame; the room sinks away behind it. The title rises out of the bar's glow and goes back into it: LIGHT COMES IN LUMPS. | The title |
 
 ## 2. The hump (passage, then design)
@@ -21,7 +21,7 @@ On screen the unit is eV; the voice says "electron volt". Numbers on screen may 
 | Light is a wave, and its colour is how fast it shakes. | No cut. The painted bar straightens into a line of light across the frame, and the line is an axis. The light above it sorts itself sideways, slow to the left, fast to the right. The colours we can see light up as a band in the middle; the dark to its left takes the name *infrared*, the dark to its right *ultraviolet*. | The band of colours |
 | Sort the iron's light that way, from slow to fast, and it makes a hump. | The light settles into one smooth curve, far to the left. | The hump's crest |
 | Nearly all of it is slower than red: warmth you can't see. One part in ten thousand is light for the eye, and nearly all of that is red. | The hump's long foot reaches the red edge of the band, too thin to see. A round glass slides there and shows it a thousand times taller, marked ×1,000: a steep slope of red, a breath of orange, nothing after it. | Into the glass |
-| Hotter, the hump grows, and slides towards the blue. Red, then orange. | The curve swells and moves right. In the glass the slope fills with orange and yellow. A disc of the iron's own colour, beside its temperature, goes from red to orange. The glass is no longer needed and leaves. The iron's first hump stays as a thin line and shrinks as the scale changes, with the scale written beside it. | The crest, moving right |
+| When it is hotter, the hump grows, and slides towards the blue. Red, then orange. | The curve swells and moves right. In the glass the slope fills with orange and yellow. A disc of the iron's own colour, beside its temperature, goes from red to orange. The glass is no longer needed and leaves. The iron's first hump stays as a thin line and shrinks as the scale changes, with the scale written beside it. | The crest, moving right |
 | At the heat of the Sun, five and a half thousand degrees, it covers every colour, and every colour together is white. | The hump lies across the whole band. The disc is white. The iron's hump is an ember in the lower left corner, ×1/111. | The filled band, then the disc |
 | It runs on past violet, into the ultraviolet. That is what burned her arms. | The curve's right-hand slope, beyond violet, lights up cold and pale. | The slope beyond violet |
 | In the iron's light, there is none worth counting. | The scale returns. The Sun's curve goes up out of the frame; the iron's small hump stands alone at the left, and the ultraviolet end is black. | The empty right |
@@ -71,7 +71,7 @@ On screen the unit is eV; the voice says "electron volt". Numbers on screen may 
 | The ultraviolet was knocking electrons out of the metal. | No cut. We fall towards the lower knob of the small gap. Its round edge becomes a horizon, the horizon goes level, and it is a surface of metal seen from the side, in the dark. | The edge as it goes flat |
 | So take the smith's zinc pail, and shine the brightest red lamp there is on it. Nothing comes out, however long you wait. | The metal shows the pail's frost-like crystals. Red light comes down as one broad smooth wave and brightens until it dazzles. Beneath the surface, a count of electrons: 0. | The count |
 | One dim ultraviolet lamp: electrons, at once. | Dark. Then a thin pale light. Tick. Tick-tick. Bright points fly up out of the metal. | The first electron |
-| For a wave that makes no sense: enough red should do it. | The red wave swells again, higher and higher, over a surface that does not stir. | The wave's height |
+| That makes no sense for a wave: enough red should do it. | The red wave swells again, higher and higher, over a surface that does not stir. | The wave's height |
 | But an electron gets one lump. To leave zinc it needs four point three electron volts, and a red lump brings one point nine. | The wave gathers into beads. One falls and is swallowed by one electron. The metal becomes a well on the energy scale: electrons at the foot, the rim at 4.3 eV. The bead stretches into a bar 1.9 tall, lifts its electron to 1.9, and lets it drop: a little warmth. | From the bar's top to the rim |
 | A million red lumps are a million electrons, every one of them short. | A rain of red. Everywhere electrons hop to one and the same height, far below the rim. | The gap |
 | This ultraviolet brings four point nine. The metal keeps a fixed part, phi, and the electron leaves with the rest: nought point six, at most. | One pale bar, 4.9 tall, lifts its electron over the rim. The rim cuts the bar: 4.3 stays below and is marked φ, 0.6 goes on above with the electron. The sum writes itself from the pieces: K_max = hf − φ, and beneath it 4.9 − 4.3 = 0.6 eV. | The small piece above the rim |
@@ -102,12 +102,12 @@ On screen the unit is eV; the voice says "electron volt". Numbers on screen may 
 # As spoken now (27 December, film_v8; the tables above are the first plan)
 - s1 iron: This iron is at more than nine hundred degrees. He has worked beside it for thirty years, and it has never once given him a sunburn.
 - s1 hay: His daughter spent one afternoon in the hay.
-- s1 weak: The iron isn't weak. A hand's width away, it heats your skin harder than the Sun ever will. It just can't do what the Sun does.
+- s1 weak: The iron isn't weak. It heats a hand held near it harder than the Sun ever will. It just can't do what the Sun does.
 - s1 title: To explain that, physics had to give up something it was sure of: that light comes in any amount you like.
 - s2 wave: Light is a wave, and its colour is how fast it shakes.
 - s2 sort: Sort the iron's light that way, from slow to fast, see how much there is of each, and it makes a hump.
 - s2 slow: Nearly all of it is slower than red: warmth you can't see. One part in ten thousand is light for the eye, and nearly all of that is red.
-- s2 hotter: Hotter, the hump grows, and slides towards the blue. Red, then orange.
+- s2 hotter: When it is hotter, the hump grows, and slides towards the blue. Red, then orange.
 - s2 sun: At the heat of the Sun, five and a half thousand degrees, it covers every colour, and every colour together is white.
 - s2 beyond: It runs on past violet, into the ultraviolet. That is what burned her arms.
 - s2 none: In the iron's light, there is none worth counting.
@@ -143,7 +143,7 @@ On screen the unit is eV; the voice says "electron volt". Numbers on screen may 
 - s6 knock: The ultraviolet was knocking electrons out of the metal.
 - s6 pail: So take the smith's zinc pail, and shine the brightest red lamp there is on it. Nothing comes out, however long you wait.
 - s6 dim: One dim ultraviolet lamp: electrons, at once.
-- s6 sense: For a wave that makes no sense: enough red should do it.
+- s6 sense: That makes no sense for a wave: enough red should do it.
 - s6 lump: But an electron gets one lump. Draw the zinc as a pit, as deep as the price of leaving it: four point three electron volts. A red lump lifts an electron one point nine.
 - s6 million: A million red lumps are a million electrons, every one of them short.
 - s6 ultra: This ultraviolet brings four point nine. The metal keeps a fixed part, phi, and the electron leaves with the rest: nought point six, at most.

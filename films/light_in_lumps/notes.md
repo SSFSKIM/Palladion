@@ -214,3 +214,32 @@ Left, and why:
 - keep/film_v9.mp4, 1920x1080, 427.2 s, with film_v9.vtt: -14.7 LUFS, highest peak -0.2 dB. Gone through as pictures, two a second, start to end; what stands alone for 6 or 15 frames is Hertz's sparks and the smith's laugh. All ten scenes pass --strict --lint. The sources are in keep/v9_source, those of v8 in keep/v8_source.
 - Left as it is, seen in v9: an ember now and then flies through "0.1 eV" (204-209 s); the law crosses a bar for half a second on its way up (318 s); "100 x the iron" passes under the count at the crest for half a second (185 s).
 - The whole film at 1920x1080 took 3 hours 18 minutes on a busy machine (twice as long as the notes above would say).
+
+# v10 (28 December): the sound made anew (the picture is v9's; the mug in the girl's face is gone)
+Heard for the first time by a model that hears. The sounds I had made from numbers were the fault: whistles, bells, clicks, gusts, crickets like an alarm. All of them are out.
+- Now there are recordings (sound/real, made with the sound tool; one take each, a second only for a named fault): hammer blows, forge, birds, field, pail, blue flood, rain, clock, single sparks, a pane set down, a nib, a far pump, a knife, pencil dots, crickets, the iron in the water.
+- What is abstract (humps, steps, lumps, colours, electrons) has no noise of its own any more. No steps for the girl either: the first take sounded like shoes, the second was refused by the maker of the sounds, and nobody misses them.
+- A score of eight short pieces, a piano and a cello in one room, all on D: the cello with the title; low strings that climb with the old curve and are full when the light floods the smithy; Planck, whose piano answers when the curve lies on the measured one; Hertz; the lamps; the pit; Millikan, where the cello sings on "The same number"; the night, whose second phrase follows the last word.
+- tools/mix.py lays all this by the times the storyboards give. The score goes down 7 dB under words, slowly; what lies under a whole scene stands still (3 dB). My first mix let the rain and the pen jump up in each short pause: that was the old "gusts" once more. Each spark lies on a stroke that is seen.
+- tools/mixfar runs it on palladion-eng6 and brings back parts to listen to. A sound's time comes from the storyboard, so: words or sounds moved -> boards -> mix -> draw.
+- Three takes of the voice (100 credits): "It heats a hand held near it harder than the Sun ever will", "When it is hotter, the hump grows", "That makes no sense for a wave".
+- The runner brings the whole out/ back each time: a 3 GB master left there makes every still wait half an hour. Move it away after it is fetched.
+- The owner compared smooth motion between the paintings with the held drawings and prefers the held ones ("smooth is still awkward ... drawing feels comparably natural"). The figures stay as they are.
+- The flood of blue light rises to the white and is cut off with the picture; the quench begins with the water, not with the steam; the sparks are torn out of the running coil's crackle.
+- keep/film_v10.mp4, 1920x1080, 427.4 s, and the 4K master: -14.6 LUFS, highest peak -0.9 dB. All scenes pass --strict on the 52nd. Heard whole four times and in parts four times.
+- The last listener's list, nothing of weight 3. Left as it is: the solo cello sounds sampled when it stands alone (6:13, 6:57), a listener before called it the best place; the clock is dry in a room without air (3:40); the sparks are dry and alike (they are recorded crackle, cut short; two makings of a whole coil sounded like an engine and like frying); the knife falls on the word "sodium" and the pencil dots on "every point" because the picture has them there; the voice is even all through, also in the flood of light; the cuts at 0:18 and 0:24 are hard in the picture and so in the sound.
+- Next, if the sound is taken up again: air and a room for the clock, the sparks and the dots; real players for the cello.
+
+## Last pass (v11, 2026-12-28)
+
+- The mug has one place, the room's. `tools/art5.py` takes the one at the doorpost out of the kneeling drawings, and lets the room's mug be seen where her hair no longer covers it. `tools/art1.py` no longer puts the other one in.
+- The bench in the kneeling drawings stays the painter's. The room's own bench is shorter, with a bright end, and would jump more.
+- The plunge is a new take (`hands.wav`): two hands into water, no bucket struck.
+- The quench is a new take (`quench2.wav`): one sizzle that dies away.
+- The forge bed is three stretches at once, each evened (`even()` in `tools/mix.py`), so no tick stands out.
+- Each spark is built by itself: a tear of the running coil, long or short, with a little of a spark from a real hall, and the hall's tail (`hall()`). The clock and the pencil have a small room.
+- The roar's last swell is 2.5 dB lower and rises less.
+- The film ends on 2.5 s more of black. The last chord, the crickets and the embers go down to nothing in it.
+- Looked at and kept: "The same number: h" beside 6.55 and 6.57.
+- Drawn on the GPU machine: 1080p (968 MB) and the 4K master (3.0 GB), 429.9 s, -14.6 LUFS, peak -0.9 dB, the last second is digital silence. They are in ../finished, with the .vtt; the older videos are deleted. Sources: keep/v11_source (keep/v10_source/art is what `tools/art5.py` reads).
+- Left as it is: the second spark at 4:25.8 falls inside a spark that still burns; the clock is cut with the picture at 3:49.

@@ -87,7 +87,7 @@ def hump():
            P.FadeIn(times, run_time=.8).at(c.cue("One part") + .2))
     s.wait(.7)
 
-    d = s.narrate("hotter", "Hotter, the hump grows, and slides towards the blue. Red, then orange.", **VOICE)
+    d = s.narrate("hotter", "When it is hotter, the hump grows, and slides towards the blue. Red, then orange.", **VOICE)
     marks = levels(960, unit, ruler.value, below=True, clear=(70, 480))
     s.add(*marks)
     s.play(d, to(base, 230., run_time=.9).at(d.start - 0), to(ruler, 1, run_time=.8).at(d.start), P.FadeOut(times, run_time=.5).at(d.start), to(lens, 0, run_time=.7).at(d.start),
@@ -106,8 +106,7 @@ def hump():
     s.play(P.FadeIn(words("measured", 28, "#ff8a5c").move_to(px(560, 640)), run_time=.6))
     s.wait(.7)
     noise(s, "hump_air", 0)
-    noise(s, "hump_pure", a.start)
-    noise(s, "hump_hotter", d.start)
+    noise(s, "hump_music", 0)
     return s
 
 

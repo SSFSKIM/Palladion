@@ -80,8 +80,7 @@ def zinc():
     go = c.cue("electrons") - .35
     s.play(c, to(power, 0, run_time=.5).at(c.start - 0), once(hz, UV, c.start + .55), to(power, .24, run_time=.25).at(go), once(out, X.time(), go),
            P.Sequential(*(once(tally, k + 1, go + e[1]) for k, e in enumerate(first) if e[1] < 3.)), P.Wait(2.5).at(go))
-    noise(s, "zinc_first", go)
-    d = s.narrate("sense", "For a wave that makes no sense: enough red should do it.", **VOICE)
+    d = s.narrate("sense", "That makes no sense for a wave: enough red should do it.", **VOICE)
     count2 = words("electrons out:  0", 34, "#e4ecff").move_to(px(330, 96))
     s.play(d, P.FadeOut(count, run_time=.4).at(d.start), P.FadeIn(count2, run_time=.5).at(d.start + .8), to(seen, 0, run_time=.6).at(d.start), to(power, 0, run_time=.4).at(d.start), once(hz, RED, d.start + .45), to(power, 1.2, run_time=.9).at(d.start + .5),
            to(power, 3.4, run_time=(1, 5), rate_func=P.ease_in_sine).at(d.cue("enough red") - .2).until(d.end + .5))
@@ -117,11 +116,9 @@ def zinc():
     s.play(i, to(away, 1, run_time=.6, rate_func=P.ease_in_sine).at(i.start), to(one, 0, run_time=.6).at(i.start + .1), P.FadeOut(keep, part, hf, left, nums, run_time=.5).at(i.start), law.animate(run_time=1.).move_to(px(700, 100)).scale(.8).at(i.start),
            P.FadeIn(knob, lamp, run_time=.5).at(i.start), once(clock, X.time(), i.start), to(ceil, 1, run_time=.8).at(i.cue("not one")), P.FadeIn(most, run_time=.6).at(i.cue("not one") + .3),
            *(P.Rotate(knob, -62 * P.DEGREES, run_time=.35).at(i.start + t) for t in (1.6, 3.3, 5.0)), P.FadeIn(who, run_time=.7).at(i.cue("Philipp")), P.Wait(8.6).at(i.start))
-    noise(s, "zinc_crowd", i.start)
     j = s.narrate("colour", "For a faster electron, change the colour: from red, through the rainbow, into the ultraviolet.", **VOICE)
     s.play(j, once(clock, 9e3, j.start), to(ceil, 0, run_time=.5).at(j.start), P.FadeOut(who, most, knob, lamp, run_time=.5).at(j.start),
            bars.animate(run_time=(1, 9), rate_func=P.linear).set_value(1).at(j.cue("faster")).until(j.end + .1), P.Wait(2.).at(j.end))
-    noise(s, "zinc_faster", j.end, -.6)
 
     k = s.narrate("place", "Set each colour in its place, and the lumps make a straight line.", **VOICE)
     axis1 = words("how fast it shakes  \u2192", 28, "#c9bfae").move_to(px(1180, 1000)); axis2 = words("the price of one lump  \u2192", 28, "#c9bfae").rotate(90 * P.DEGREES).move_to(px(112, 560))
@@ -158,9 +155,8 @@ def zinc():
            to(over, 1, run_time=.45).at(sheet_ - .3), P.FadeIn(along_, rest_, run_time=.4).at(sheet_ - .1), desk.act((sheet_ + .6, "mk_desk")),
            *(to(p, 1, run_time=.24, rate_func=P.ease_in_quad).at(t) for p, t in zip(points, taps)), to(ink, 1, run_time=.7, rate_func=P.ease_in_out_sine).at(l.cue("line") + .1), P.Wait(1.1).at(l.end))
     for k, t in enumerate(taps):
-        noise(s, f"zinc_tap{k + 1}", t, .20)
+        noise(s, f"zinc_tap{k + 1}", t)
     noise(s, "zinc_pump", room_.start)
-    noise(s, "zinc_slide", prove + .1)
     noise(s, "zinc_shave", near_ + .3)
     # his face, and nothing is said
     face = P.Wait(3.5)
@@ -183,12 +179,7 @@ def zinc():
     s.wait(2.9)
     s.play(P.FadeOut(letter, old, new, side1, side2, along2, rest2, today, run_time=.7), to(corner, 0, run_time=.8), *(to(p, 0, run_time=.6) for p in points), to(left_, 0, run_time=.9), to(rimline, 0, run_time=.7), to(dim, 0, run_time=.9), to(axis, 1, run_time=.9), P.FadeIn(P.MathTex("E = hf", font_size=42, color=WARM).move_to(px(1078, 404.7)).rotate(27.3 * P.DEGREES), run_time=.8))
     noise(s, "zinc_air", 0)
-    noise(s, "zinc_red1", b.cue("shine"))
-    noise(s, "zinc_red2", d.start, .5)
-    noise(s, "zinc_absorb", down, .7)
-    noise(s, "zinc_anvil", o.start)
-    noise(s, "zinc_h", o.cue("h"))                  # the chord of the title once more
-    noise(s, "zinc_same", m.start)
+    noise(s, "zinc_music", 0)
     return s
 
 

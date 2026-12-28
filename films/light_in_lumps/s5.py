@@ -25,7 +25,7 @@ def hertz():
         return [wide.animate(run_time=0).set_value(float(shot == "wide")).at(at), near.animate(run_time=0).set_value(float(shot == "near")).at(at),
                 push.animate(run_time=0).set_value(X.time()).at(at)]
 
-    struck, lit = [], []
+    struck = []
 
     def strike(at, seconds, on=True):
         """The strong spark begins again: its strokes, and their sound."""
@@ -33,7 +33,6 @@ def hertz():
         return [mark.animate(run_time=0).set_value(X.time()).at(at), flash.animate(run_time=0).set_value(1).at(at)]
 
     def alive(at):
-        lit.append(at); noise(s, f"hertz_ticks{len(lit)}", at)
         return [length.animate(run_time=0).set_value(1).at(at), faint.animate(run_time=0).set_value(1).at(at)]
 
     def dies(at, over=.35):
@@ -78,6 +77,8 @@ def hertz():
     writes = g.cue("just met")
     s.play(g, *cut(g.start, "wide"), *strike(g.start + .01, 12), *(who.animate(run_time=0).set_value(n).at(t) for t, n in ((g.start, 4), (writes - 2.2, 3), (writes - .9, 5), (writes + 1.2, 6))))
     noise(s, "hertz_air", 0)
+    noise(s, "hertz_music", 0)
+    noise(s, "hertz_pane", glass + .06)
     noise(s, "hertz_pen", writes - .7)
     s.wait(.6)
     return s

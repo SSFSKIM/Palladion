@@ -60,7 +60,7 @@ def old():
            near.animate(run_time=6, rate_func=P.linear).set_value(1).at(there), P.FadeIn(label, run_time=.5).at(there + .4),
            *(flinch.animate(run_time=0).set_value(v).at(there + t) for t, v in ((1.5, 1), (2.9, 0), (3.6, 1)) ), P.Wait(.6).at(e.end))
     noise(s, "old_air", 0)
-    noise(s, "old_climb", go)
+    noise(s, "old_music", 0)
     # the flood is the light of a room: the voice goes on over it
     a = s.narrate("tea", "So should a cup of tea.", **VOICE)
     b = s.narrate("you", "So should you.", **VOICE)

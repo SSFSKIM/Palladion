@@ -41,11 +41,8 @@ def girl(g):
         redder = N.gaussian_filter((r[..., 0]/np.maximum(r[..., 1], .1)), 1.5); k = ramp(redder, 1.10, 1.32)*(X > 690)*(1-ramp(Y, 610, 640)*ramp(X, 1060, 1090))
         a = enc(lin(a)*(1+(r-1)*k[..., None]))
     if wet: al = np.maximum(al, pail*((((X-887)/166)**2+((Y-660)/52)**2 < 1) | (Y > 655) & (np.abs(X-890) < 158-(Y-655)*.18)))
-    if g in "g_kneel j_k_pl g_plunge j_pl_pl2 g_pl2 j_pl2_r1 j_pl2_r1b".split():      # the mug on the bench: one, and in one place
+    if g in "g_kneel j_k_pl g_plunge j_pl_pl2 g_pl2 j_pl2_r1 j_pl2_r1b".split():      # a mug that was painted left of her; tools/art5.py sees to the rest
         al = al*(1-ramp(X, 812, 818)*(1-ramp(X, 868, 874))*ramp(Y, 428, 434)*(1-ramp(Y, 478, 484))*(1-ramp(a.max(2), .55, .62)*0))
-        if g not in ("g_kneel", "j_k_pl"):  # there she herself is in that place
-            z = ramp(X, 1046, 1056)*(1-ramp(X, 1112, 1122))*ramp(Y, 418, 426)*(1-ramp(Y, 474, 482)); r = load("g_rel1")
-            a = a*(1-z[..., None])+np.maximum(a, r)*z[..., None]; al = np.maximum(al, z*ramp(r.max(2), .2, .32))
     return a, al
 if __name__ == "__main__":
     base = load("base0")

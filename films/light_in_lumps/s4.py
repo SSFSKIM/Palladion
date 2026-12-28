@@ -134,9 +134,6 @@ def steps():
     s.play(i, to(close, 1, run_time=(1, 9), rate_func=P.ease_out_sine).at(i.start).until(met), P.FadeIn(letter, scale=.6, run_time=.45).at(i.cue("size of step") - .05), P.FadeOut(much, run_time=.35).at(met - 1.3), to(ruler, 0, run_time=.4).at(met - .5),
            P.FadeIn(fit2, run_time=.5).at(met - .45), P.Sequential(to(meet, 1, run_time=.12).at(met), to(meet, .15, run_time=1.8)))
     s.wait(2.4)
-    noise(s, "steps_bend", h.cue("grow"), .2)
-    noise(s, "steps_meet", met)
-    noise(s, "steps_rest", i.end, -.9)             # the chord of the title, in the rest after the words
 
     # upward changes its meaning
     j = s.narrate("price", "Now let upward mean the price of one step.", **VOICE)
@@ -169,8 +166,8 @@ def steps():
     s.wait(1.2)
     s.play(P.FadeOut(n3, iron, right2, run_time=.5), P.Sequential(P.Wait(.5), to(on, 0, run_time=1.)))
     noise(s, "steps_air", 0)
-    noise(s, "steps_rain", a.start)
-    noise(s, "steps_embers", k.cue("heat"))
+    noise(s, "steps_music", 0)
+    noise(s, "steps_rain", a.start, -.8)
     return s
 
 
@@ -186,7 +183,8 @@ def seasons():
            P.Sequential(to(turn, 1, run_time=1.4).at(years - 1.0), to(turn, 2, run_time=1.4).at(years + 1.0), to(turn, 3, run_time=1.4).at(years + 3.0)),
            )
     s.wait(1.4)
-    noise(s, "seasons_seasons", a.start)
+    noise(s, "seasons_air", 0)
+    noise(s, "seasons_clock", 0)
     return s
 
 

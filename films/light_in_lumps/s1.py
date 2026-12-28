@@ -57,10 +57,9 @@ def smithy():
            yard.animate(run_time=4.8, rate_func=P.linear).set_value(1).at(never))
     s.wait(.9)
     for k, t in enumerate(blows):
-        noise(s, f"smithy_anvil{k + 1}", t, -.001)
-    noise(s, "smithy_fire", 3.6)
+        noise(s, f"smithy_anvil{k + 1}", t)
+    noise(s, "smithy_fire", 0)
     noise(s, "smithy_swallows", 5.0)
-    noise(s, "smithy_rag", work + .75)
     return s
 
 
@@ -77,6 +76,7 @@ def daughter():
            face.act((noon + .05, "c_1_12 c12 c_12_2 c2"), (noon + 1.2, "c_2_23 c23 c_23_3 c3", 10), (noon + 2.1, "c_blink c3", 8)))
     s.play(P.Wait(.25))
     noise(s, "daughter_swallows", 0)
+    noise(s, "daughter_field", 0)
     return s
 
 
@@ -96,9 +96,8 @@ def pail():
     s.play(child.act((.08, "j_w1_b g_w1b j_b_c g_w1c j_c_2 g_w2 j_2_2b g_w2b j_2b_k g_kneel", 11), (1.22, "j_k_pl g_plunge j_pl_pl2 g_pl2", 11),
                      (2.0, "j_pl2_r1 j_pl2_r1b g_rel1", 6), (3.35, "j_r1_r2 g_rel2", 5)),
            man.act((.62, "s_see2"), (.98, "s_see3 i_see_sd"), (1.28, "s_sd i_sd_down s_down", 10), (2.75, "s_dl i_dl_laugh s_laugh", 10)), P.Wait(3.1))
-    v = s.narrate("weak", "The iron isn't weak. A hand's width away, it heats your skin harder than the Sun ever will. "
-                          "It just can't do what the Sun does.", **VOICE)
-    hand, cant = v.cue("A hand's width"), v.cue("just can't")
+    v = s.narrate("weak", "The iron isn't weak. It heats a hand held near it harder than the Sun ever will. It just can't do what the Sun does.", **VOICE)
+    hand = v.cue("It heats")
     s.play(v, man.act(*((v.start + .02 + .16 * k, ("s_laugh2", "s_laugh")[k % 2]) for k in range(7)), (v.start + 1.2, "i_laugh_smile s_smile", 8)),
            close.animate(run_time=0).set_value(1).at(hand - .05),
            z.animate(run_time=(1, 60), rate_func=P.smooth).set_value(1).at(hand).until(v.end + .6))
@@ -110,10 +109,9 @@ def pail():
                         P.FadeOut(title, shift=.35 * P.DOWN, run_time=1.5).at(w.end + 3.1)))
     s.wait(.3)
     noise(s, "pail_fire", 0)
-    noise(s, "pail_feet", .05)
+    noise(s, "pail_music", 0)
+    noise(s, "pail_field", 0)
     noise(s, "pail_splash", 1.27)
-    noise(s, "pail_breath", 2.25)
-    noise(s, "pail_title", w.end, -.5)
     return s
 
 

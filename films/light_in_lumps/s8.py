@@ -62,11 +62,10 @@ def night_():
            two.act((dip.start + 5.0, "n_eg"), (dip.start + 6.5, "n_e1 n_e1b n_e2coat", 5)))
     s.wait(.3)
     s.play(to(end, 0, run_time=2.2, rate_func=P.ease_in_out_sine))
-    s.wait(.3)
-    noise(s, "night_air", 0)
+    s.wait(2.8)                                      # black, until the last note and the night are gone
+    noise(s, "night_music", 0)
     noise(s, "night_embers", dive, 1.2)
     noise(s, "night_crickets", dive, 3.0)
-    noise(s, "night_last", e.start, -1.5)
     noise(s, "night_hiss", dip.start, 1.25)
     return s
 

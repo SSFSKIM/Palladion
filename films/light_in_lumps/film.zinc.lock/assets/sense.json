@@ -1,44 +1,44 @@
 {
-  "approval": {"at": "2026-12-26T05:35:58Z", "blob": "sha256:c2bfb59e81611184769148342266191101b7e9e706bab8006b0e993f7e5b8033", "by": "policy:speech-auto"},
-  "blob": "sha256:c2bfb59e81611184769148342266191101b7e9e706bab8006b0e993f7e5b8033",
+  "approval": {"at": "2026-12-27T19:34:00Z", "blob": "sha256:3fc89ba4516e34c60956df5349c9a180d2f6264ad3b4b9937a936e7de08d5862", "by": "policy:speech-auto"},
+  "blob": "sha256:3fc89ba4516e34c60956df5349c9a180d2f6264ad3b4b9937a936e7de08d5862",
   "go_ahead": null,
   "kind": "speech",
-  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2326539600, "sample_rate": 24000, "samples": 79134},
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 2392072200, "sample_rate": 24000, "samples": 81363},
   "provenance": {
     "account": "elevenlabs:studio",
-    "attempt": 1,
-    "client_request_id": "pldn-b6ef05c971ef4384d9d01f3340d51325",
+    "attempt": 2,
+    "client_request_id": "pldn-60a91148436d0122ee01bb51589b1707",
     "cost": {"amount": "22", "unit": "credits"},
-    "delivered_at": "2026-12-26T05:35:57Z",
+    "delivered_at": "2026-12-27T19:34:00Z",
     "generated_rendition": {"output_format": "pcm_24000"},
-    "generated_request_hash": "sha256:297c85b9afdb66d50e2989e273d7fdb1e0c8840f97cf09df0789af5bd684dab6",
+    "generated_request_hash": "sha256:f9d25db3f367ffde35e01517de4c75692eb3755830b16005a49f0be7d5b5c31f",
     "provider": "elevenlabs",
-    "provider_ids": {"history-item-id": "tGxepdL3ZBeRbpXYFCSL", "request-id": "5JEObNfmslLmayV7I3Cz"}
+    "provider_ids": {"history-item-id": "7bp66ieC5RiUA4Ci2xD4", "request-id": "sJydbSrbrdKl6pHmN7Za"}
   },
   "rendition": {"output_format": "pcm_24000"},
   "request": {
     "conditioning": [],
     "kind": "speech",
-    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "For a wave that makes no sense: enough red should do it.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "That makes no sense for a wave: enough red should do it.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
   },
-  "request_hash": "sha256:297c85b9afdb66d50e2989e273d7fdb1e0c8840f97cf09df0789af5bd684dab6",
-  "size": 158312,
+  "request_hash": "sha256:f9d25db3f367ffde35e01517de4c75692eb3755830b16005a49f0be7d5b5c31f",
+  "size": 162770,
   "speech": {
-    "alignment_blob": "sha256:4bb2dc83a863300a53282925afeb964473263d8220f38a0ff85140e2be01b218",
+    "alignment_blob": "sha256:507854b0765f9d84c3f1d0e0cb1908bd0a7938988117838a8b89bcbc22b11d54",
     "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
     "words": [
-      {"c0": 0, "c1": 3, "t0": 0, "t1": 131241600, "w": "For"},
-      {"c0": 4, "c1": 5, "t0": 155937600, "t1": 179928000, "w": "a"},
-      {"c0": 6, "c1": 10, "t0": 220852800, "t1": 401486400, "w": "wave"},
-      {"c0": 11, "c1": 15, "t0": 426182400, "t1": 499564800, "w": "that"},
-      {"c0": 16, "c1": 21, "t0": 524260800, "t1": 663264000, "w": "makes"},
-      {"c0": 22, "c1": 24, "t0": 704188800, "t1": 778276800, "w": "no"},
-      {"c0": 25, "c1": 31, "t0": 835430400, "t1": 1138838400, "w": "sense:"},
-      {"c0": 32, "c1": 38, "t0": 1294070400, "t1": 1482465600, "w": "enough"},
-      {"c0": 39, "c1": 42, "t0": 1531857600, "t1": 1670860800, "w": "red"},
-      {"c0": 43, "c1": 49, "t0": 1695556800, "t1": 1835265600, "w": "should"},
-      {"c0": 50, "c1": 52, "t0": 1867723200, "t1": 1941811200, "w": "do"},
-      {"c0": 53, "c1": 56, "t0": 1998964800, "t1": 2097043200, "w": "it."}
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 172166400, "w": "That"},
+      {"c0": 5, "c1": 10, "t0": 213091200, "t1": 360561600, "w": "makes"},
+      {"c0": 11, "c1": 13, "t0": 409248000, "t1": 499564800, "w": "no"},
+      {"c0": 14, "c1": 19, "t0": 556718400, "t1": 778276800, "w": "sense"},
+      {"c0": 20, "c1": 23, "t0": 810734400, "t1": 892584000, "w": "for"},
+      {"c0": 24, "c1": 25, "t0": 925747200, "t1": 950443200, "w": "a"},
+      {"c0": 26, "c1": 31, "t0": 991368000, "t1": 1253145600, "w": "wave:"},
+      {"c0": 32, "c1": 38, "t0": 1351929600, "t1": 1556553600, "w": "enough"},
+      {"c0": 39, "c1": 42, "t0": 1605945600, "t1": 1736481600, "w": "red"},
+      {"c0": 43, "c1": 49, "t0": 1761177600, "t1": 1892419200, "w": "should"},
+      {"c0": 50, "c1": 52, "t0": 1917115200, "t1": 1990497600, "w": "do"},
+      {"c0": 53, "c1": 56, "t0": 2047651200, "t1": 2146435200, "w": "it."}
     ]
   },
   "tier": "final"
