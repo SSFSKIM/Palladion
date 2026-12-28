@@ -181,11 +181,14 @@ class Posable(Mobject):
         said, shoves = self._all_said(), tuple(getattr(self._itself, "_shoves", {}).values())
         for of in shoves:  # what goes along with a part of it has gone so far until now
             of.passes(())
-        says = self._placed_whole(says)
+        says = self._placed_whole(says if (named := getattr(self, "_on_its_sides", None)) is None else named(says))
         with one_edit():
             for c, v in says.items():
                 if self._has(c) and (c in said or isinstance(v, X.Expr) or v != self._at_rest(c)):
                     self._edit(self, c, lambda _, v=v: v)
+        if any(c[1] == "moves" for c in says):  # what it takes along from here on is known when its joints are written
+            self._settle()
+            shoves = tuple(getattr(self._itself, "_shoves", {}).values())
         for of in shoves:
             of.passes(())
         return self
