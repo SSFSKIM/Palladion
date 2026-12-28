@@ -19,7 +19,7 @@ from collections import Counter
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Equation, Group, Path, Text, WideGiver, WideLight, WideStopper
+from palladion.core import Equation, Group, Path, SoftPicture, Text, WideGiver, WideLight, WideStopper
 from palladion.core.scene import SceneInvalid
 from palladion.ground import Eye, Plane, Space
 from palladion.ir import schema_fb as fb
@@ -29,7 +29,7 @@ from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
 from palladion.rig.reads import as_it_begins
 
-from . import _box, _empty, _goes_with, _paint_of, _seen, _size_of, depth
+from . import _box, _empty, _goes_with, _paint_of, _seen, _size_of, _under, depth
 from . import form as F
 from .ground import STILL, Floor, OnSurface, Sheet, _now, _sheet, _shows, applied, maps_of
 from .lamp import DRAWN_ALONE, ONE_PLACE, Lamp, _linear
@@ -173,6 +173,7 @@ class Room:
     def __init__(self, root, floors: list[Floor], space: Space, closed: float = 0.0):
         self.root, self.floors, self.space, self.closed = root, floors, space, closed
         self.landed: list = []  # what is drawn in the place of a surface once that has changed as one shape
+        self.within: dict = {}  # and what is while it does, in the picture that is bent, by its plane: the nodes, and those that are painted with the picture
         self.lights: dict = {}
         self._group = None
 
@@ -218,16 +219,44 @@ class Room:
         for node in self.landed:
             plane = node.lit.form.surface.plane
             planes.setdefault(tuple(np.round(plane.row, 9)), (plane, []))[1].append(node)
+        for key, (nodes, carriers) in self.within.items():
+            its = planes.setdefault(key, (nodes[0].lit.form.surface.plane, []))[1]
+            its += [n for n in carriers if not any(n is m for m in its)]
         return list(planes.values())
 
     @functools.cached_property
     def surfaces(self) -> list[tuple]:
         """The same, each as a sheet."""
-        return [(self.sheet(plane.row, self.space.eye.rows), nodes) for plane, nodes in self.planes]
+        return [(self.sheet(plane.row, self.space.eye.rows), nodes, self.within.get(tuple(np.round(plane.row, 9)), ([], []))) for plane, nodes in self.planes]
 
 
 def _plane_key(f: Floor) -> tuple:
     return tuple(np.round(f.surface.plane.row, 9))
+
+
+def _painted_with(root) -> dict:
+    """The nodes that are painted with a picture of something that is drawn for it alone, by the ids of what that is of."""
+    out: dict = {}
+    for n in _under(root):
+        use = getattr(n, "fill_paint", None)
+        if use is not None and isinstance(use.node, SoftPicture) and not use.node.tinted and use.node.source is not None and use.node.source.group_part == fb.Part.Source:
+            out.setdefault(id(use.node.source), []).append(n)
+    return out
+
+
+def _carriers(node, painted: dict) -> list:
+    """What is seen of a node that is drawn only in pictures: the nodes on the scene that are painted with them, or with pictures in which these are."""
+    out, pending = {}, [node]
+    while pending:
+        n = pending.pop()
+        while n is not None and n.group_part != fb.Part.Source:
+            n = n.parent
+        for user in painted.get(id(n), ()) if n is not None else ():
+            if _is_source(user):
+                pending.append(user)
+            else:
+                out[id(user)] = user
+    return list(out.values())
 
 
 def _rooms(root, floors: list[Floor], there: set) -> dict:
@@ -471,12 +500,14 @@ def _stands_at(lamp: Lamp, sheets: dict, room: Room) -> tuple:
 
 # -- as the package is written -----------------------------------------------------------------------------------------------
 def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, after: dict) -> None:
-    """Gives the paint of each of the lit `nodes` the light that comes to it from what is drawn. `floors`: those of them that are surfaces; `at`: the sheets
+    """Gives the paint of each of the lit `nodes` the light that comes to it from what is drawn. `floors`: those of them that are surfaces, also what a change
+    as one shape draws in the place of one; `at`: the sheets
     that others stand in, by the nodes' ids, and `shown` those that pictures stand in, by their lamps'; `after`: by a node, what is drawn in its place later."""
     root = compiler.core.root
     there = _seen(root)
     floors = [f for f in floors if not _empty(f.node) and id(f.node) in there]
-    room_of = _rooms(root, floors, there)
+    landed = {id(f.node): f for f in floors if "light_of" in vars(f.node) and not _is_source(f.node)}
+    room_of = _rooms(root, [f for f in floors if "light_of" not in vars(f.node)], there)
     rooms = list({id(r): r for r in room_of.values()}.values())
     spaces: dict = {}  # where nothing is lit on a ground
     pictures: dict = {}
@@ -486,17 +517,32 @@ def stand(compiler, nodes: list, floors: list[Floor], at: dict, shown: dict, aft
         return spaces.setdefault(key, Room(root, [], space))
 
     copies = {}  # what a change as one shape draws in the place of a lit node, with that one: it is in the same room, and gives light by what holds it
-    for node in nodes:
-        if (of := vars(node).get("light_of")) is None:
-            continue
-        copies[id(node)] = of
-        if not isinstance(node.lit.form, OnSurface):
-            continue
+
+    def room_in(node) -> Room | None:
+        """The room of a surface that is drawn in the place of another: that one's, if it is on the same ground in the same layer, else one there."""
         layer, ground = depth._layer(node), node.lit.form.surface.ground
-        if (room := room_of.get(id(of)) or next((r for r in rooms if r.floors[0].surface.ground is ground and depth._layer(r.floors[0].node) is layer), None)) is not None:
-            room_of[id(node)] = room
-            if id(node) in there and not _is_source(node):
-                room.landed.append(node)
+        fits = lambda r: r is not None and r.floors[0].surface.ground is ground and depth._layer(r.floors[0].node) is layer  # noqa: E731
+        return first if fits(first := room_of.get(id(node.light_of))) else next(filter(fits, rooms), None)
+
+    changed = [n for n in nodes if "light_of" in vars(n)]
+    copies |= {id(n): n.light_of for n in changed}
+    changed = [n for n in changed if isinstance(n.lit.form, OnSurface)]
+    if first := [landed[id(n)] for n in changed if id(n) in landed and room_in(n) is None]:  # nothing was lit on its ground before
+        room_of |= _rooms(root, first, there)
+        rooms = list({id(r): r for r in room_of.values()}.values())
+    painted = _painted_with(root) if changed else {}
+    for node in changed:
+        if id(node) in room_of or (room := room_in(node)) is None:
+            continue
+        room_of[id(node)] = room
+        if id(node) not in there:
+            continue
+        if not _is_source(node):
+            room.landed.append(node)
+        elif carriers := _carriers(node, painted):
+            its, by = room.within.setdefault(tuple(np.round(node.lit.form.surface.plane.row, 9)), ([], []))
+            its.append(node)
+            by += [n for n in carriers if not any(n is m for m in by)]
     for node in nodes:
         lit, paint, like = node.lit, _paint_of(node), copies.get(id(node), node)
         if paint is None or id(node) not in there or isinstance(lit.form, OnSurface) and id(node) not in room_of:
@@ -553,7 +599,7 @@ def _is_source(node) -> bool:
 
 
 def _gives_none(room: Room) -> bool:
-    return all(not is_expr(g := gives_of(n)) and g == 0 for n in (*(f.node for f in room.floors), *room.landed))
+    return all(not is_expr(g := gives_of(n)) and g == 0 for n in (*(f.node for f in room.floors), *room.landed, *(n for its, _ in room.within.values() for n in its)))
 
 
 def _room_of(node, sheet: Sheet | None, rooms: list[Room]) -> Room | None:
@@ -582,7 +628,10 @@ def _light(room: Room, lamps: tuple, pictures: dict, shown: dict, after: dict, t
         return room.lights[key]
     numbers = _Numbers()
     factor = numbers.put(FACTOR)
-    gives = [WideGiver("surface", tuple(numbers.put(gives_of(n)) for n in nodes), tuple(nodes), sheet) for sheet, nodes in room.surfaces]
+    # What is painted with a picture of others gives as they do, and nothing by itself.
+    gives = [WideGiver("surface", tuple(numbers.put(0.0 if any(n is c for c in carriers) else gives_of(n)) for n in nodes), tuple(nodes), sheet,
+                       tuple(within), tuple(numbers.put(gives_of(n)) for n in within))
+             for sheet, nodes, (within, carriers) in room.surfaces]
     for lamp in lamps:
         if lamp._kind == "sky":
             gives.append(_sky(lamp, room, numbers))

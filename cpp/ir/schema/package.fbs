@@ -996,9 +996,14 @@ table FormPaint {
 /// One drawing, in the film's paint order, not one emitter per path. A node includes its descendants. A clear
 /// part hides nothing; an opaque part with gives=0 still hides what is under it. One index in WideLight.values
 /// per node: the nonnegative share it returns, both of direct light and (held to 1) of light that came on.
+/// `within`: nodes that are drawn only in a picture that something else here is painted with, by a SoftPicture that
+/// isn't tinted, each with a share of its own in within_gives. Of a picture that shows one of them only they are part
+/// of this drawing: what lies beside them there lies on another plane, or on none.
 table WideSurface {
   nodes:[uint] (id: 0);
   gives:[uint] (id: 1);
+  within:[uint] (id: 2);
+  within_gives:[uint] (id: 3);
 }
 
 /// A drawing that shines on either side, by its linear premultiplied colours times values[strength].

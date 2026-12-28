@@ -649,8 +649,9 @@ class Node:
                                                   lamp=made.get(id(by.lamp), by.lamp), stands=made.get(id(by.stands), by.stands),
                                                   softer=tuple(made.get(id(p), p) for p in by.softer)) for by in c.casters)
             if isinstance(c, WideLight):
-                c.gives, c.stoppers = (tuple(replace(by, nodes=tuple(made.get(id(m), m) for m in by.nodes), stands=made.get(id(by.stands), by.stands)) for by in of)
-                                       for of in (c.gives, c.stoppers))
+                its = lambda them: tuple(made.get(id(m), m) for m in them)  # noqa: E731
+                c.gives = tuple(replace(by, nodes=its(by.nodes), within=its(by.within), stands=made.get(id(by.stands), by.stands)) for by in c.gives)
+                c.stoppers = tuple(replace(by, nodes=its(by.nodes), stands=made.get(id(by.stands), by.stands)) for by in c.stoppers)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
             if c.cut_by:  # by the copy of a cutter copied with it
@@ -1498,12 +1499,15 @@ class FormLight(Node):
 class WideGiver:
     """What gives light in a WideLight (package.fbs WideGiver): a "surface", a "picture" that shines or a "sky", its `kind`. The `nodes` that draw it, as one
     drawing, lie in the sheet `stands`, a Form of one Plane; a sky has neither. `at`: where the light's numbers have what is said of it, for each node of
-    a surface how much it gives, for a picture its strength, and for each way of a sky the first of six, the way and its colour."""
+    a surface how much it gives, for a picture its strength, and for each way of a sky the first of six, the way and its colour. `within`: of a surface, the
+    nodes of it that are drawn only in pictures that some of `nodes` are painted with, and `within_at` how much each of these gives."""
 
     kind: str
     at: tuple[int, ...]
     nodes: tuple[Node, ...] = ()
     stands: Form | None = None
+    within: tuple[Node, ...] = ()
+    within_at: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1527,7 +1531,7 @@ class WideLight(_Paint):
         self.factor, self.closed = factor, float(closed)
 
     def named(self) -> list[Node]:
-        return [n for by in (*self.gives, *self.stoppers) for n in (*by.nodes, by.stands) if n is not None]
+        return [n for by in (*self.gives, *self.stoppers) for n in (*by.nodes, *getattr(by, "within", ()), by.stands) if n is not None]
 
 
 class Edge(_Paint):

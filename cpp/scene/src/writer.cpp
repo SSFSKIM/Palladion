@@ -1521,7 +1521,7 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
     const auto* previous = std::exchange(picture_scene_, &sc);
     direct_ = true;
     const auto drawing = [&](WideSheet::Kind kind, std::uint32_t sheet, const auto& nodes, double strength,
-                             const flatbuffers::Vector<std::uint32_t>* shares) {
+                             const flatbuffers::Vector<std::uint32_t>* shares, const S::WideSurface* surface = nullptr) {
       const auto& marks = at(sheet).geometry.path->points;
       const auto& piece = *comp.nodes()->Get(sheet)->kind_as_Form()->pieces()->Get(0);
       WideSheet plane{kind};
@@ -1530,6 +1530,23 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
       if (!std::ranges::all_of(plane.sheet, [](double x) { return std::isfinite(x); })) plane.sheet = {};
       plane.strength = strength;
       const eval::WideSelection selected(comp, nodes);
+      // What is drawn only in a picture that one of them is painted with has a share of its own.
+      std::vector<std::int32_t> inside;
+      if (surface && surface->within() && surface->within()->size() > 0) inside = eval::WideSelection(comp, *surface->within()).of;
+      const std::function<std::shared_ptr<const WideShares>(const Draw2&)> within = [&](const Draw2& d) -> std::shared_ptr<const WideShares> {
+        if (!d.picture || !d.picture->soft || d.picture->tinted) return nullptr;
+        const PictureContent& c = *d.picture->soft->content;
+        if (c.by.size() != c.draws.size()) return nullptr;
+        WideShares s;
+        bool any = false;
+        for (std::size_t k = 0; k < c.draws.size(); ++k) {
+          const auto which = inside[c.by[k]];
+          s.gives.push_back(which < 0 ? -1. : value(surface->within_gives()->Get(std::uint32_t(which))));
+          s.within.push_back(within(c.draws[k]));
+          any = any || which >= 0 || s.within.back();
+        }
+        return any ? std::make_shared<const WideShares>(std::move(s)) : nullptr;
+      };
       eval::GroupRuns runs(e_, beside);
       std::vector<Draw2> draws;
       std::vector<eval::IncompleteDraw> loose;
@@ -1561,6 +1578,8 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
             const auto count = std::uint32_t(draws.size() - first);
             if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
             if (shares) plane.gives.insert(plane.gives.end(), count, which < 0 ? -1. : value(shares->Get(std::uint32_t(which))));
+            if (!inside.empty())
+              for (auto k = first; k < draws.size(); ++k) plane.within.push_back(within(draws[k]));
           });
       content_loose_ = before;
       auto groups = listed(runs.made(at, [&](std::uint32_t i) { return at(i).visible; }, [&](std::uint32_t i) { return at(i).within; }));
@@ -1568,7 +1587,7 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
       room->sheets.push_back(std::move(plane));
     };
     for (const auto* g : *w.gives()) {
-      if (const auto* s = g->kind_as_WideSurface()) drawing(WideSheet::Kind::Surface, g->stands(), *s->nodes(), 1., s->gives());
+      if (const auto* s = g->kind_as_WideSurface()) drawing(WideSheet::Kind::Surface, g->stands(), *s->nodes(), 1., s->gives(), s);
       if (const auto* p = g->kind_as_WidePicture()) drawing(WideSheet::Kind::Picture, g->stands(), *p->nodes(), value(p->strength()), nullptr);
       if (const auto* sky = g->kind_as_WideSky()) {
         auto& ways = room->skies.emplace_back();
@@ -1747,12 +1766,13 @@ std::shared_ptr<const PictureContent> Writer::make_content(const eval::Evaluated
     bool &covers, covered, &black, blackened;
     ~Within() { to = before, covers = covered, black = blackened; }
   } restored{content_loose_, std::exchange(content_loose_, &loose), covers_, std::exchange(covers_, g.shades != eval::EvaluatedPaint::kNone), black_, std::exchange(black_, g.shades != eval::EvaluatedPaint::kNone && g.tinted)};
-  std::vector<DrawGroup> groups = content_drawn(g.source, sc, kept, out);
-  return make_picture_content(std::move(out), std::move(groups), std::move(loose), direct_);
+  std::vector<std::uint32_t> by;
+  std::vector<DrawGroup> groups = content_drawn(g.source, sc, kept, out, std::nullopt, 1, direct_ ? &by : nullptr);
+  return make_picture_content(std::move(out), std::move(groups), std::move(loose), direct_, std::move(by));
 }
 
 std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
-                                             const std::optional<Affine2d>& stretch, double width) {
+                                             const std::optional<Affine2d>& stretch, double width, std::vector<std::uint32_t>* by) {
   const bool layer = prep(source).layered && !covers_;
   const eval::Beside beside(e_.ordered, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); });
   eval::GroupRuns runs(e_, beside, source);
@@ -1762,6 +1782,7 @@ std::vector<DrawGroup> Writer::content_drawn(std::uint32_t source, const Scene& 
   if (const auto& a = stretch) place[0] = (*a)[0], place[1] = (*a)[1], place[4] = (*a)[2], place[5] = (*a)[3], place[12] = (*a)[4], place[13] = (*a)[5];
   content_walk(source, {place, 1, 1, width, layer ? LightOf::World : LightOf::Picture}, sc, beside, kept, out, [&](std::uint32_t i, const Passed& p, std::uint32_t count) {
     if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
+    if (by) by->insert(by->end(), count, i);
     if (prep(i).fades) within[std::size_t(e_.group_of[i])] = p.opacity;
     if (kept && count && layer) kept->listed.push_back({i, std::uint32_t(out.size()) - count, count});
   });

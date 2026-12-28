@@ -1051,9 +1051,11 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           if (p->strength() >= values) bad("has a strength missing from its values");
         } else if (const auto* s = g->kind_as_WideSurface()) {
           sheet(g->stands()), drawing(s->nodes());
-          if (count_of(s->nodes()) != count_of(s->gives())) bad("needs one gives value per node");
-          if (s->gives()) for (auto value : *s->gives())
-            if (value >= values) bad("has a gives index missing from its values");
+          if (count_of(s->within())) drawing(s->within());
+          if (count_of(s->nodes()) != count_of(s->gives()) || count_of(s->within()) != count_of(s->within_gives())) bad("needs one gives value per node");
+          for (const auto* shares : {s->gives(), s->within_gives()})
+            if (shares) for (auto value : *shares)
+              if (value >= values) bad("has a gives index missing from its values");
         } else bad("has a giver without a kind");
       }
       if (w->stoppers()) for (const auto* s : *w->stoppers()) {

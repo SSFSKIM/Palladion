@@ -647,9 +647,12 @@ bool Preparer::run() {
     if (const auto* room = n->kind_as_WideLight())
       for (const auto* giver : *room->gives())
         if (const auto* surface = giver->kind_as_WideSurface()) {
-          const WideSelection selected(*comp_, *surface->nodes());
-          for (std::uint32_t i = 0; i < count; ++i)
-            if (selected.of[i] >= 0) e_.nodes[i].gives_light = true;
+          for (const auto* list : {surface->nodes(), surface->within()})
+            if (list) {
+              const WideSelection selected(*comp_, *list);
+              for (std::uint32_t i = 0; i < count; ++i)
+                if (selected.of[i] >= 0) e_.nodes[i].gives_light = true;
+            }
         }
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity

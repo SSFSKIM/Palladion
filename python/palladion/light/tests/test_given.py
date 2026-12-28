@@ -631,3 +631,79 @@ def test_what_changes_as_one_shape_is_lit_by_its_room_and_lights_it(given, monke
     floors = next(by for by in light.gives if floor.node in by.nodes).nodes
     drawn = [n for n in copies if n.lit.form is not None and n in floors]
     assert len(copies) == 6 and rug.node in floors and len(drawn) == 1  # what lands on the floor gives by itself, and the picture that is bent by whom it is drawn under
+
+
+@pytest.fixture
+def stages(monkeypatch):
+    """What changes as one shape draws meanwhile and after, of what is lit: each copy with whether it is in a picture alone, and its light, as the package is written."""
+    from palladion.light.given import _is_source
+    from palladion.timeline import as_one_picture
+
+    copies, copied, settle = [], as_one_picture.light_on_copies, module.settle
+
+    def also(them, originals) -> None:
+        originals = list(originals)
+        copied(them, originals)
+        copies.extend(them[id(a)] for a in originals if a.__dict__.get("lit") is not None)
+
+    def of(scene, look=lambda n, light: (n, light)) -> list:
+        seen = []
+        monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), seen.extend((_is_source(n), *look(n, n.fill_paint.node.wide)) for n in copies), None)[-1])
+        scene.to_wire()
+        return seen
+
+    monkeypatch.setattr(as_one_picture, "light_on_copies", also)
+    return of
+
+
+def test_parts_that_change_as_one_shape_give_their_own_shares(stages) -> None:
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    wall, floor, _, ground = a_room(sun)
+    parts = [pane(1, .5, color=RUG).move_to((x, -2.4, 0)).set_light(sun, form=ground, gives=gives) for x, gives in ((0, .7), (1, 0))]
+    line = pane(.2, .2, color="#ffffff").move_to((.5, -2.4, 0))  # first in the order, and no surface
+    mat = pane(2, .5, color=RUG).move_to((3, -2.6, 0)).set_light(sun, form=ground, gives=.2)
+    scene = P.Scene()
+    scene.add(wall, floor, rug := P.VGroup(line, *parts))
+    scene.play(P.Transform(rug, mat, as_one=True))
+    seen = stages(scene)
+    light, = {id(light): light for *_, light in seen}.values()
+    by = next(by for by in light.gives if floor.node in by.nodes)
+    much = {id(n): number(light, k) for n, k in (*zip(by.nodes, by.at), *zip(by.within, by.within_at))}
+    assert sorted(much[id(n)] for inside, n, _ in seen if inside) == [0, .2, .7] and {id(n) for n in by.within} == {id(n) for inside, n, _ in seen if inside}
+    painted = [n for n in by.nodes if n.fill_paint is not None and n.fill_paint.node.KIND == N.SoftPicture.KIND]
+    assert len(painted) == 2 and all(much[id(n)] == 0 for n in painted)  # one of what goes and one of what comes
+    assert [much[id(n)] for inside, n, _ in seen if not inside] == [.2]
+
+
+def test_what_becomes_the_first_surface_on_its_ground_has_a_room(stages) -> None:
+    ground, sun, day = P.Ground(-2.6, horizon=.9), P.Lamp(direction=(-.5, .6, .5)), P.Lamp(sky="#8090ff")
+    blot = pane(2, 1, color=P.BLUE).move_to((0, 1, 0))
+    rug = pane(6, 1, color=RUG).move_to((0, -2.6, 0)).set_light(sun, day, form=ground)
+    girl = pane(.5, 1.6, color=P.GREEN).move_to((0, -1.4, 0)).set_light(sun)
+    scene = P.Scene()
+    scene.add(blot, girl)
+    scene.play(P.Transform(blot, rug, as_one=True))
+    seen = stages(scene)
+    assert sorted(inside for inside, *_ in seen) == [False, True] and seen[0][2] is seen[1][2] is not None
+    light = seen[0][2]
+    assert len(of_kind(light, "sky")) == 1 and girl.node.lit is not None
+    by, = of_kind(light, "surface")
+    landed = next(n for inside, n, _ in seen if not inside)
+    assert landed in by.nodes and by.within == tuple(n for inside, n, _ in seen if inside)
+
+
+def test_light_of_what_changes_as_one_shape_stays_in_its_layer(stages) -> None:
+    from palladion.light import depth
+
+    sun = P.Lamp(direction=(-.5, .6, .5))
+    wall, floor, rug, ground = a_room(sun)
+    near, far = P.VGroup(wall, floor, rug).at_distance(8), pane(3, .6, color=RUG).move_to((1, -2.6, 0))
+    mat = far.copy().set_light(sun, form=ground)
+    other = P.VGroup(far).at_distance(14)
+    scene = P.Scene()
+    scene.add(other, near)
+    scene.play(P.Transform(far, mat, as_one=True))
+    seen = stages(scene, lambda n, light: (n, light, depth._layer(n), light and {id(depth._layer(m)) for by in light.gives for m in by.nodes}))
+    assert seen
+    for _, _, light, layer, its in seen:
+        assert light is None or its == {id(layer)}

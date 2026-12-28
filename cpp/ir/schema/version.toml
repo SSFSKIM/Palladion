@@ -131,4 +131,4 @@
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
 # 87: light that drawn things give: FormPaint.wide and WideLight.
 version = 87
-fingerprint = "53a0f92b00ee54efdc0a6005ec0fb16fd25f1709617f1de6e9ec7a3f9da9f2d8"
+fingerprint = "a0eed37d83186a0380149719a76d5dc97cdd5face864d69767362d1b168c0670"

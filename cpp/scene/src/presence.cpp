@@ -555,7 +555,10 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
             if (selected.of[i] >= eval::WideSelection::mask) shown[i] = 1;
         };
         for (const auto* g : *w.gives()) {
-          if (const auto* p = g->kind_as_WideSurface()) include(p->nodes());
+          if (const auto* p = g->kind_as_WideSurface()) {
+            include(p->nodes());
+            if (p->within()) include(p->within());
+          }
           if (const auto* p = g->kind_as_WidePicture()) include(p->nodes());
         }
         if (w.stoppers()) for (const auto* p : *w.stoppers()) include(p->nodes());

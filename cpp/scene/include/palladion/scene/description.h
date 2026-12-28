@@ -344,12 +344,19 @@ struct FormSurface {
 };
 /// One picture of a room, in its drawing space. For a surface, the share returned by each draw;
 /// the other two kinds have one strength. Plane and rows are FormCaster.stands.
+/// Of a surface that is painted with a picture in which some draws have shares of their own, `within` has those, by the draw:
+/// -1 for one that is no part of the sheet.
+struct WideShares {
+  std::vector<double> gives;
+  std::vector<std::shared_ptr<const WideShares>> within;  // as many, or none
+};
 struct WideSheet {
   enum class Kind { Surface, Picture, Stopper } kind;
   std::array<double, 20> sheet{};
   std::shared_ptr<const PictureContent> picture;
   std::vector<double> gives;
   double strength = 1;
+  std::vector<std::shared_ptr<const WideShares>> within = {};  // as many as `gives`, or none
 };
 
 struct WideRoom {
@@ -1150,6 +1157,7 @@ struct PictureContent {
   Hash hash;
   std::vector<eval::IncompleteDraw> loose = {};
   bool direct = false;  // made without any WideLight, including every picture within it
+  std::vector<std::uint32_t> by = {};  // of a direct one, the node that each draw is of; in no hash
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a

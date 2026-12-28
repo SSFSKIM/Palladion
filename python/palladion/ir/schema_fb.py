@@ -4975,6 +4975,9 @@ def FormPaintEnd(builder):
 # One drawing, in the film's paint order, not one emitter per path. A node includes its descendants. A clear
 # part hides nothing; an opaque part with gives=0 still hides what is under it. One index in WideLight.values
 # per node: the nonnegative share it returns, both of direct light and (held to 1) of light that came on.
+# `within`: nodes that are drawn only in a picture that something else here is painted with, by a SoftPicture that
+# isn't tinted, each with a share of its own in within_gives. Of a picture that shows one of them only they are part
+# of this drawing: what lies beside them there lies on another plane, or on none.
 class WideSurface(object):
     __slots__ = ['_tab']
 
@@ -5051,8 +5054,62 @@ class WideSurface(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # WideSurface
+    def Within(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WideSurface
+    def WithinAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WideSurface
+    def WithinLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideSurface
+    def WithinIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # WideSurface
+    def WithinGives(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # WideSurface
+    def WithinGivesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # WideSurface
+    def WithinGivesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # WideSurface
+    def WithinGivesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def WideSurfaceStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(4)
 
 def WideSurfaceAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -5064,6 +5121,18 @@ def WideSurfaceAddGives(builder, gives):
     builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(gives), 0)
 
 def WideSurfaceStartGivesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideSurfaceAddWithin(builder, within):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(within), 0)
+
+def WideSurfaceStartWithinVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def WideSurfaceAddWithinGives(builder, withinGives):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(withinGives), 0)
+
+def WideSurfaceStartWithinGivesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def WideSurfaceEnd(builder):

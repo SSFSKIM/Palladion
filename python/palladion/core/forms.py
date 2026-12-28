@@ -24,14 +24,19 @@ def _numbers(b, start, them) -> int:
 def _wide(e, n: N.WideLight) -> int:
     b = e.b
     stands = lambda by: e.named(n, by.stands, "stands in")  # noqa: E731
-    drawn = lambda by, start: _numbers(b, start, [e.named(n, m, "is the light of") for m in by.nodes])  # noqa: E731
+    drawn = lambda by, start, of="nodes": _numbers(b, start, [e.named(n, m, "is the light of") for m in getattr(by, of)])  # noqa: E731
     gives, stoppers = [], []
     for by in n.gives:
         if by.kind == "surface":
             nodes, much, kind = drawn(by, fb.WideSurfaceStartNodesVector), _numbers(b, fb.WideSurfaceStartGivesVector, by.at), fb.WideKind.WideSurface
+            if by.within:
+                within = drawn(by, fb.WideSurfaceStartWithinVector, "within"), _numbers(b, fb.WideSurfaceStartWithinGivesVector, by.within_at)
             fb.WideSurfaceStart(b)
             fb.WideSurfaceAddNodes(b, nodes)
             fb.WideSurfaceAddGives(b, much)
+            if by.within:
+                fb.WideSurfaceAddWithin(b, within[0])
+                fb.WideSurfaceAddWithinGives(b, within[1])
             made = fb.WideSurfaceEnd(b)
         elif by.kind == "picture":
             nodes, kind = drawn(by, fb.WidePictureStartNodesVector), fb.WideKind.WidePicture
