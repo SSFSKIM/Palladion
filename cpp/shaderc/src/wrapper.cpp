@@ -210,7 +210,7 @@ constexpr const char* kStoresRecord =
 /// looks at, where the push says where: as shipped_surface does in its first round.
 std::string first_surface(const Kernel& k, const std::string& values, const std::string& fill) {
   const bool painted = k.point == kPainted, edges = (k.reads & kAskedOnce) == 0;
-  const std::string reads = k.type_name + "::reads", uses = std::to_string(k.told) + "u";
+  const std::string reads = painted ? reads_of(k) : k.type_name + "::reads", uses = std::to_string(k.told) + "u";
   const std::string surfaces = "pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved)";
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + (painted ? kSurfacePush : kFoundPush) +
          (edges ? "groupshared uint gPldFirst;\ngroupshared Atomic<uint> gPldOff;\n" : "") +
