@@ -3,6 +3,7 @@
 // lens is closed, is what airSum has to say of the line.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -55,7 +56,7 @@ static_assert(sizeof(WalkPush) == pushed::gWalk::size && offsetof(WalkPush, whol
 
 // The camera of the lens' middle, and from any point of the lens. The picture has a margin, and is shifted anyway.
 constexpr double kFov = .7, kRadius = .2, kFocus = 6, kYaw = .3, kPitch = -.12;
-constexpr AirPicture kPicture{192, 112, 8};
+constexpr AirPicture kPicture{192, 112, 8}, kWalked{192 - 2 * 8, 112 - 2 * 8};  // a walk is of the picture without that (engine.air's walks_of)
 const D3 kEye{3, -7, 1.6}, kRight{std::cos(kYaw), -std::sin(kYaw), 0},
     kAhead{std::sin(kYaw) * std::cos(kPitch), std::cos(kYaw) * std::cos(kPitch), std::sin(kPitch)},
     kUp{-std::sin(kYaw) * std::sin(kPitch), -std::cos(kYaw) * std::sin(kPitch), std::cos(kPitch)};
@@ -124,10 +125,10 @@ std::vector<Said> said(gpu::Device& d, const Kernels& kernels, const Frame& fram
 
   Walk walk{};
   U groups[2] = {1, 1};
-  if (const auto areas = body_areas(*frame, kPicture, step); !areas->empty()) {
+  if (const auto areas = body_areas(*frame, kWalked, step); !areas->empty()) {
     const BodyArea& a = areas->front();
     const scene::Density& mist = frame->scene3->densities[a.clouds.at(0)];
-    const AirSight e = walk_sight(*frame, kPicture, a);
+    const AirSight e = walk_sight(*frame, kWalked, a);
     const auto to = air_inverse(*frame, mist, a.step);
     const auto& ball = mist.cloud->balls.at(0);
     const auto put = [&](float (&into)[4], const D3& v, bool place, double more = 0) {
@@ -137,16 +138,19 @@ std::vector<Said> said(gpu::Device& d, const Kernels& kernels, const Frame& fram
     put(walk.eye, e.eye, true), put(walk.across, e.across, false, e.moved[0]), put(walk.up, e.up, false, e.moved[1]), put(walk.ahead, e.ahead, false);
     for (std::size_t k = 0; k < 3; ++k) walk.colour[k] = mist.color[k];
     walk.colour[3] = mist.amount;
-    walk.scale[0] = 2.f * float(a.divide) / kPicture.width, walk.scale[1] = -2.f * float(a.divide) / kPicture.height;
+    walk.scale[0] = 2.f * float(a.divide) / kWalked.width, walk.scale[1] = -2.f * float(a.divide) / kWalked.height;
     walk.least = a.near, walk.per = a.octaves(), walk.row = a.across, walk.tiles = a.tiles;
     groups[0] = a.across, groups[1] = a.tiles / a.across;
+    auto* bodies = reinterpret_cast<abi::AirLayer*>(air.data() + sizeof head);  // whose walk here goes through all of its tiles
+    for (U k = 0; k < head.layers; ++k)
+      if ((bodies[k].kind & 255u) == 5u) bodies[k].a = std::bit_cast<float>((std::bit_cast<U>(bodies[k].a) & 0xfffu) | a.tiles << 12);
   }
 
   // The walk; and whose products the view has, after it in the stream.
   Builder b;
   const Address bodies = sizeof walk, given = bodies + 2 * sizeof(Address), questions = given + air.size();
   const Address records = groups[0] * groups[1], answers = asks.size() * sizeof(Said);
-  const U in = b.stream(questions + asks.size() * sizeof(Ask)), places = b.scratch((records + 7) / 8 * 32 + records * kBodyTileBytes);
+  const U in = b.stream(questions + asks.size() * sizeof(Ask)), places = b.scratch(2 * ((records + 7) / 8 * 32) + records * kBodyTileBytes);
   const U whole = b.texture(gpu::kTexSampled | gpu::kTexStorage, gpu::Format::RGBA32Float, groups[0] * kBodySide, groups[1] * kBodySide);
   const U out = b.scratch(answers), back = b.readback(answers);
   constexpr U kHere = gpu::kStageCompute;
@@ -245,7 +249,7 @@ TEST(AirLine, IsWhatACameraInThatPointOfTheLensSees) {
     const auto eye = said(*d, kernels, open, shot.step, asks);
     if (HasFailure()) return;
     U slabs = 0;
-    if (const auto areas = body_areas(*open, kPicture, shot.step); !areas->empty()) {
+    if (const auto areas = body_areas(*open, kWalked, shot.step); !areas->empty()) {
       slabs = areas->front().slabs;
       EXPECT_EQ(areas->front().step != shot.step, shot.steps > 1);
     }

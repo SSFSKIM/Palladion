@@ -256,6 +256,7 @@ static uint airWord = 0u, airPart = ~0u;
 static AirHere airHere;
 static float gNear = 0.0;  // how near what was read last is
 static float gMore = 0.0;  // and by how much the cover at which its light was sent, times that light, is more than what it covers times it
+static float gShort = 0.0;  // and by how much that is less than its light at the most, where all of a place had it (sentAllAlong): what is shown as it is before it takes that
 #include "../view3d/its_own.slang"
 static float gSent = 0.0;  // of what is transparent there and all behind it: the cover at which it was sent, times it; 0 where nobody says
 float sentMore(float sent, float4 ow, float3 s) { return sent > 0.0 ? max(sent - ow.w * lightLuminance(s), 0.0) : 0.0; }
@@ -275,53 +276,71 @@ bool airEach() { return (airWord & AIR_EACH) != 0u; }
 // Where the air is one for all distances it does to a read's sum what it does to each texel, but where it develops the light.
 static bool airLater = false;
 bool airOnce() { return airEach() && airFars(airWord) == 1u && airHere.mixed.x <= 0.0; }
-// Over one thing's light, with what is left to say of its cover in gMore.
+// Over one thing's light, with what is left to say of its cover in gMore and gShort.
 void airOver(inout float4 a, inout float3 b, float near) {
-    float4 s = float4(b, a.w * lightLuminance(b));
+    const float own = lightLuminance(b), rest = own * saturate(1.0 - a.w);
+    float4 s = float4(b, a.w * own);
     const AirKnot k = airHere.at(near);
     airMixed = airMixed || k.mixed > 0.0;
     airOverSum(k, airHere.wide, 1.0, a, s);
     b = s.xyz, gMore = max(s.w - a.w * lightLuminance(b), 0.0);
+    gShort = airHere.wide ? max(lightLuminance(b) - s.w - airKeeps(k) * rest, 0.0) : 0.0;
 }
-// Over a texel of a view: over each of its samples, where they stand at distances of their own (its nearness is below 0).
-void airOverTexel(ViewRef r, int3 on, inout float4 a, inout float3 b, float near) {
-    const uint edge = near < 0.0 && airFars(airWord) != 1u ? r.edge.Load(on) : 0u, n = edge - 1u < r.records ? 4u : 1u;
-    float4 ow = float4(0);
-    float3 s = float3(0);
-    float more = 0.0;
-    [loop] for (uint j = 0; j < n; ++j) {
-        float4 c = a;
-        float3 d = b;
-        float its = abs(near);
-        if (n != 1u) {
-            const uint4 w = r.samples[(edge - 1u) * 4u + j];
-            c = float4(unpackHalf2(w.x), unpackHalf2(w.y)), d = float3(unpackHalf2(w.z), unpackHalf2(w.w).x), its = unpackHalf2(w.w).y;
-        }
-        airOver(c, d, its);
-        ow += c, s += d, more += gMore;
+// Whether a texel of a view is the edge of things that stand at distances of their own (its nearness is below 0), each with an air of its own.
+bool airApart(float near) { return near < 0.0 && airFars(airWord) != 1u; }
+// The light of such a texel, over each of its four samples; it has them, or would not say so.
+void airOverSamples(ViewRef r, int3 on, out float4 a, out float3 b) {
+    const uint first = (min(r.edge.Load(on), r.records) - 1u) * 4u;
+    uint4 w[4];
+    [ForceUnroll] for (uint j = 0; j < 4u; ++j) w[j] = r.samples[first + j];
+    float4 ow = float4(0), s = float4(0);
+    float less = 0.0;
+    [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
+        const float2 last = unpackHalf2(w[j].w);
+        float4 c = float4(unpackHalf2(w[j].x), unpackHalf2(w[j].y));
+        float3 d = float3(unpackHalf2(w[j].z), last.x);
+        airOver(c, d, last.y);
+        ow += 0.25 * c, s += 0.25 * float4(d, gMore), less += 0.25 * gShort;
     }
-    const float share = 1.0 / float(n);
-    a = share * ow, b = share * s, gMore = share * more;
+    a = ow, b = s.xyz, gMore = s.w, gShort = less;
 }
-// Between the four texels about `at`, whose middles are whole numbers, through the air that each has.
-void airedBetween(ViewRef r, float2 at, out float4 c, out float3 d) {
+// How little of a read a texel is whose samples are not asked for: the air at their mean distance does for it.
+static const float kAirLittle = 0.03;
+// Between the four texels about `at`, whose middles are whole numbers, through the air that each has; `apart`: and that each of their samples has.
+void airedBetween(ViewRef r, float2 at, bool apart, out float4 c, out float3 d) {
     c = float4(0), d = float3(0);
     const int2 from = int2(floor(at));
     const float2 f = at - float2(from);
-    float more = 0.0;
-    [loop] for (uint t = 0; t < 4u; ++t) {
+    float2 less = float2(0);
+    uint left = 0u;  // first all that has one air, and then the edges, however few of a group's pixels have some
+    for (uint t = 0; t < 4u; ++t) {
         const uint2 to = uint2(t & 1u, t >> 1);
         const float2 of = lerp(1.0 - f, f, float2(to));
         const float share = of.x * of.y;
-        if (share < 1e-3) continue;
         const int3 on = int3(min(from + int2(to), int2(g.p->size) - 1), 0);
         float4 a = r.ow.Load(on);
         const float4 s = r.s.Load(on);
+        if (apart && share > kAirLittle && airApart(s.w)) {
+            left |= 1u << t;
+            continue;
+        }
         float3 b = s.xyz;
-        airOverTexel(r, on, a, b, s.w);
-        c += share * a, d += share * b, more += share * gMore;
+        airOver(a, b, abs(s.w));
+        c += share * a, d += share * b, less += share * float2(gMore, gShort);
     }
-    gMore = more;
+    [loop] while (left != 0u) {
+        const uint t = firstbitlow(left);
+        left &= left - 1u;
+        const uint2 to = uint2(t & 1u, t >> 1);
+        const float2 of = lerp(1.0 - f, f, float2(to));
+        const float share = of.x * of.y;
+        float4 a;
+        float3 b;
+        const int3 on = int3(min(from + int2(to), int2(g.p->size) - 1), 0);
+        airOverSamples(r, on, a, b);
+        c += share * a, d += share * b, less += share * float2(gMore, gShort);
+    }
+    gMore = less.x, gShort = less.y;
 }
 #endif
 
@@ -714,10 +733,17 @@ struct Exposure {
     float across, down;
     float way;    // how far the fastest of what is seen goes over the whole shutter, px
     float bare;   // and for how much of the time nothing half transparent is before it
+#ifdef AIRED
+    float less;   // of its light, how much no place sends at the cover of the whole (gShort)
+#endif
     bool missed;  // something went by between the instants
 };
 Exposure unexposed() {
-    const Exposure e = { { float4(0), float4(0) }, float4(0), 0.0, 0.0, 0.0, 0.0, false };
+    Exposure e;
+    e.all = { float4(0), float4(0) }, e.front = float4(0), e.across = e.down = e.way = e.bare = 0.0, e.missed = false;
+#ifdef AIRED
+    e.less = 0.0;
+#endif
     return e;
 }
 // The picture of what one read has summed over `m`; `near`: whether it can stand for that of its places: where the light of the four texels
@@ -728,10 +754,15 @@ Exposure unexposed() {
 // The cover at which light was sent (place_picture.slang's C) is a place's, which a thing has or has not, and a read has only the texels' mean of
 // it: half, of a lamp half a pixel wide. So where that goes by, and the pixel's light is as much on every side, each place had all of
 // the lamp for a part of the time, and C is the light. Where the light ends in the pixel, or goes by no more than half of one, a part of its places
-// had none.
+// had none. What the air shows as it is before light takes of its cover all along.
 void sentAllAlong(inout Exposure e, float m) {
     const float half = 0.5 * (abs(e.across) + abs(e.down)), light = lightLuminance(e.all.s.xyz), even = saturate(1.0 - 3.0 * half / max(light, 1e-20)) * saturate(2.0 * e.way - 1.0);
-    e.all.s.w = lerp(e.all.s.w, max(e.all.s.w, light), even * saturate(e.bare / m)), e.bare = 0.0;
+#ifdef AIRED
+    const float most = light - e.less;
+#else
+    const float most = light;
+#endif
+    e.all.s.w = lerp(e.all.s.w, max(e.all.s.w, most), even * saturate(e.bare / m)), e.bare = 0.0;
 }
 float3 onePicture(Exposure e, float m, out bool near) {
     sentAllAlong(e, m);
@@ -789,6 +820,9 @@ enum Over { Nothing, Whole, Found, Own };
 // Of a view's samples: where the layer under the first view's nearest surfaces was drawn over that one's (kOpened), only that one
 // has them there.
 static const uint kNowhere = 0u, kAll = 1u, kOpen = 2u, kNotOpen = 3u;
+#ifdef AIRED
+static bool airApartLater = false, airLeft = false;  // whether a texel whose samples have airs of their own is left for later, and whether the last one was
+#endif
 // What is read of a view about a place, `layered` with what lies over its solid surfaces: O with W, and S. Without, as the
 // view keeps them (pixelOf).
 struct Source {
@@ -804,14 +838,29 @@ struct Source {
         if (one && there(on)) sampleOf(r, on, j, whole, a, b);
         else pixelOf(r, on, whole, a, b);
 #ifdef AIRED
-        gMore = 0.0;
+        gMore = gShort = 0.0, airLeft = false;
         if (whole) gMore = sentMore(gSent, a, b);
         else if (airEach() && !airLater) {
-            if (one) airOver(a, b, abs(gNear));
-            else airOverTexel(r, on, a, b, gNear);
+            if (!one && airApartLater && airApart(gNear)) {
+                airLeft = true;
+                return false;
+            }
+            airOver(a, b, abs(gNear));
         }
 #endif
         if (!layered) return whole;
+        return under<one>(on, j, whole, a, b);
+    }
+#ifdef AIRED
+    // Of a texel that was left (airLeft).
+    bool readApart<let layered : bool>(int3 on, out float4 a, out float3 b) {
+        airOverSamples(r, on, a, b);
+        if (!layered) return false;
+        return under<false>(on, 0u, false, a, b);
+    }
+#endif
+    // What was read, under the layer that lies over it there.
+    bool under<let one : bool>(int3 on, uint j, bool whole, inout float4 a, inout float3 b) {
         apart(a, b);
         bool covered = over == Over.Found && solidNear(r, on) <= near;
 #ifndef GIVEN
@@ -868,6 +917,12 @@ Source sourceOf(ViewRef r, float2 at, Over over, Layer layer, float near, uint k
     return from;
 }
 #ifndef NO_LIGHT
+// What the j-th of the sixteen says of how the light goes on.
+void goesOn(uint j, float light, inout float across, inout float down) {
+    if (!innermost(j)) return;
+    across += (j & 3u) == 2u ? 0.5 * light : -0.5 * light;
+    down += j > 8u ? 0.5 * light : -0.5 * light;
+}
 // One read for the whole pixel, and how its light goes on across the four texels about the place, among which the pixel lies.
 // `shows`: whether what is display-referred differs among the sixteen that it reads.
 void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3 d, out float across, out float down, out bool shows, out bool bare) {
@@ -876,8 +931,9 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     Read all = reading();
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
-    float more = 0.0;
 #ifdef AIRED
+    float2 less = float2(0);  // of gMore and gShort
+    uint left = 0u;           // the texels that are left for later
     const bool once = !layered && from.over != Over.Whole && airOnce();
     airLater = once;
 #endif
@@ -885,21 +941,40 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
-        if (from.read<layered, false>(texel(q, j), 0u, a, b)) bare = false;
-        add<both>(all, q, j, a, b);
 #ifdef AIRED
-        more += weight(q, j) * gMore;
+        airApartLater = abs(weight(q, j)) > kAirLittle;  // never the first one's
 #endif
+        const bool half = from.read<layered, false>(texel(q, j), 0u, a, b);
+#ifdef AIRED
+        if (airLeft) {
+            left |= 1u << j;
+            continue;
+        }
+        less += weight(q, j) * float2(gMore, gShort);
+#endif
+        if (half) bare = false;
+        add<both>(all, q, j, a, b);
         if (both && j == 0u) first = a.xyz;
         else if (both && any(abs(a.xyz - first) > 0.01)) shows = true;
-        if (!innermost(j)) continue;
-        const float light = 0.5 * lightLuminance(both ? b : a.xyz);
-        across += (j & 3u) == 2u ? light : -light;
-        down += j > 8u ? light : -light;
+        goesOn(j, lightLuminance(both ? b : a.xyz), across, down);
     }
+#ifdef AIRED
+    // And then the edges, each pixel its own: hardly any has more than a few, but among a group's there is one at nearly every of the sixteen.
+    [loop] while (left != 0u) {
+        const uint j = firstbitlow(left);
+        left &= left - 1u;
+        float4 a;
+        float3 b;
+        if (from.readApart<layered>(texel(q, j), a, b)) bare = false;
+        less += weight(q, j) * float2(gMore, gShort);
+        add<both>(all, q, j, a, b);
+        if (any(abs(a.xyz - first) > 0.01)) shows = true;
+        goesOn(j, lightLuminance(b), across, down);
+    }
+#endif
     close<both>(all, c, d);
 #ifdef AIRED
-    gMore = max(more, 0.0), airLater = false;
+    gMore = max(less.x, 0.0), gShort = max(less.y, 0.0), airLater = false;
     if (once) airOver(c, d, 0.0), across *= airHere.left.x, down *= airHere.left.x;
 #endif
 }
@@ -926,6 +1001,10 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
         uint reads = 1u;
         readAt<layered>(from, at, c, d, across, down, shows, bare);
         if (bare && moment.through == 1.0) sum.bare += moment.share;
+#ifdef AIRED
+        sum.less += moment.share * moment.through * gShort;
+        const float its = gMore;
+#endif
         sum.way = max(sum.way, moment.whole);
         if (from.there(clamped(at))) {  // what has no samples left has no places of its own
             sum.across += moment.share * moment.through * across;
@@ -948,6 +1027,9 @@ void expose<let layered : bool, let places : uint>(Source from, float2 at, Momen
                 }
             }
         }
+#ifdef AIRED
+        gMore = its;
+#endif
         gather(sum.all, placeFrom(c, d, moment.through, layered, moment.uneven), moment.share / float(reads));
     }
 }
@@ -1834,11 +1916,11 @@ void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear
 #ifdef NO_LIGHT
 #include "shutter_no_light.slang"
 #else
-void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> between, float2 at, float2 texel, out float4 c, out float3 d) {
+void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> between, float2 at, float2 texel, bool apart, out float4 c, out float3 d) {
     d = float3(0);
 #ifdef AIRED
     if (!whole && airEach() && airFars(airWord) != 1u) {
-        airedBetween(r, at, c, d);
+        airedBetween(r, at, apart, c, d);
         return;
     }
 #endif
@@ -1853,7 +1935,7 @@ void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> betwe
 #ifdef AIRED
     if (!whole) {
         const float4 s = r.s.SampleLevel(between, on, 0.0);
-        d = s.xyz, gMore = 0.0;
+        d = s.xyz, gMore = gShort = 0.0;
         if (airEach()) airOver(c, d, 0.0);
         return;
     }
@@ -1880,6 +1962,9 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     const float2 texel = 1.0 / float2(room), edge = float2(g.p->size - 1u);  // the textures may have more than the view, which nobody wrote
     Read all = reading();
     float cover = 0.0;       // C (place_picture.slang)
+#ifdef AIRED
+    float less = 0.0;        // gShort
+#endif
     float aside[2] = {0.0, 0.0};  // the light half a pixel to either side, by a read for every few columns
     float held = 0.0;        // what the columns before have left for that
     const int few = max((last - first + 1) / 4, 2);
@@ -1892,7 +1977,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         const float gone = saturate((column - low) * over);  // each column is seen at a time of its own, through the air of that
         airAt(uint2(at), back ? 1.0 - gone : gone);
 #endif
-        readAlong<whole>(r, between, clamp(steep ? float2(line, column) : float2(column, line), float2(0.0), edge), texel, c, d);
+        readAlong<whole>(r, between, clamp(steep ? float2(line, column) : float2(column, line), float2(0.0), edge), texel, true, c, d);
         all.c += w * c;
         all.low = min(all.low, c);
         all.high = max(all.high, c);
@@ -1904,7 +1989,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         apart(ow, s);
         cover += w * ow.w * lightLuminance(s);
 #ifdef AIRED
-        cover += w * gMore;
+        cover += w * gMore, less += w * gShort;
 #endif
         if (lined() && !whole) {  // when that is here
             float4 parts;
@@ -1921,7 +2006,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         held = 0.0;
         [ForceUnroll] for (uint i = 0; i < 2u; ++i) {
             const float2 on = float2(column - 0.5 * float(few - 1), line + (i == 0u ? -0.5 : 0.5));
-            readAlong<whole>(r, between, clamp(steep ? on.yx : on, float2(0.0), edge), texel, c, d);
+            readAlong<whole>(r, between, clamp(steep ? on.yx : on, float2(0.0), edge), texel, false, c, d);
             aside[i] += both * lightLuminance(oneLight() ? c.xyz : d);
         }
     }
@@ -1935,7 +2020,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     if (!whole || !listed(r, uint2(at))) sum.bare = 1.0;
     apart(c, d);
 #ifdef AIRED
-    gMore = 0.0;
+    gMore = 0.0, sum.less = max(less, 0.0);
 #endif
     gather(sum.all, placeWith(c, d, max(cover, 0.0)));
 }

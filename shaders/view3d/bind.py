@@ -531,4 +531,6 @@ if __name__ == "__main__":
     generate(Source(old), out)
     if more := written - set(map(Path, named.read_text().splitlines())):  # the build doesn't know that these change
         sys.exit("shaders/view3d/CMakeLists.txt names no " + ", ".join(sorted(str(p.relative_to(out)) for p in more)))
-    depfile.write_text(f"{min(written)}: " + " ".join(str(p).replace(" ", "\\ ") for p in sorted(taken)) + "\n")
+    first = named.read_text().splitlines()[0]  # the command's first output, for which Ninja looks there
+    word = lambda path: str(path).replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
+    depfile.write_text(f"{word(first)}: " + " ".join(map(word, sorted(taken))) + "\n")

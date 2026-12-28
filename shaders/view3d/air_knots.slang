@@ -78,6 +78,11 @@ struct AirHere {
         return o;
     }
 };
+// Of the light beyond its cover that a thing sends, as much as is left beyond it (s.w of the next).
+float airKeeps(AirKnot k) {
+    const float rest = dot(k.hides, float3(0.2126, 0.7152, 0.0722));
+    return k.left * k.left * (k.look != 0u && k.mixed > 0.0 ? 1.0 - k.mixed : rest * rest);
+}
 // The air over what a thing shows, summed over `m` instants: O with W, and S with C (regions/place_picture.slang). As resolve_pixel.slang lays it over a sample, but
 // that where light of both kinds meets each keeps to itself.
 void airOverSum(AirKnot k, bool wide, float m, inout float4 ow, inout float4 s) {

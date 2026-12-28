@@ -184,7 +184,8 @@ namespace {
 // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
 // overlay that changes too: what it covers at a step is of that step's light (I4).
 bool lamps_only(const scene::FrameDescription& d, const TodayRoots& roots) {
-  return roots.two_views && !roots.ids && scene::scene3_steps(d) > 1 && scene::moving_steps(d) == 1 && d.overlay.size() <= 1;
+  if (!roots.two_views || roots.ids || scene::scene3_steps(d) == 1 || scene::moving_steps(d) > 1 || d.overlay.size() > 1) return false;
+  return roots.one_walk || !d.scene3 || std::ranges::none_of(d.scene3->densities, [](const scene::Density& a) { return a.cloud && a.lit; });
 }
 }  // namespace
 
@@ -382,6 +383,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto bodies = [&](std::uint32_t step) {
     std::vector<Input> out;
     if (!s3.bodies()) return out;
+    step = std::min(step, std::uint32_t(all) - 1);  // past them: the view whose light is their mean
     const bool drawn = std::ranges::any_of(s3.densities, [](const scene::Density& a) { return a.shader != nullptr; });
     if (drawn && !roots.walk_of) throw std::invalid_argument("what shaders draw in space: who made this frame's graph doesn't say which step's walk a step reads");
     if (s3.clouds()) {
