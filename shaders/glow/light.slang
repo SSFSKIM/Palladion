@@ -19,7 +19,7 @@
 #include "../cells/cells.slang"
 #include "cell.slang"
 
-struct Block { float3 at; float asked; float3 n; float seen; float count, is, narrow, stopped; };
+struct Block { float3 at; float count; float3 n; float is; float3 asked; float narrow; float3 seen; float stopped; float3 squares; float pad; };
 struct Own { float3 whole; uint asked[2], seen[2]; };  // halves
 struct Listed { uint cell, name; float gives; };  // about what it gives in the middle of its tile; less than 0: each place sums it up for itself
 // What a tile's far cells give together, anywhere in a box about its surfaces: light that grows evenly with the normal's turn, between the
@@ -80,7 +80,7 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
 static const uint kTile = 16;
-static const uint K = 0, S = 1, More = 2, Whole = 3, Way = 4, Asked = 5, Seen = 6, Spread = 7, Bend = 8, Wide = 9, RowsAsked = 10, RowsSeen = 11, Share = 12, Index = 13, Light = 14;
+static const uint K = 0, S = 1, More = 2, Whole = 3, Way = 4, Asked = 5, Seen = 6, Spread = 7, Bend = 8, Wide = 9, RowsAsked = 10, RowsSeen = 11, Share = 12, Index = 13, Squares = 14, Light = 15;
 static const float kOpen = .15;       // a cell is taken whole where its size is under this part of how far off it is
 static const float kCorners = .35;    // over this, a leaf's pieces are summed up corner by corner
 static const float kAstride = 2.5;    // a cell that the place's horizon cuts counts as so much nearer
@@ -584,7 +584,7 @@ float meets(float3 from, float3 way, uint mask, float near, float far) {
     q.Proceed();
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : 1e30;
 }
-struct Heard { float3 m, way, asked, seen; float narrow, stopped, count; float2 wide; };
+struct Heard { float3 m, way, asked, seen, squares; float narrow, stopped, count; float2 wide; };
 struct Pick { uint cell; float u; float3 tint; };
 // What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by.
 float2 sent(Pick a, Spot s, out float far, out bool under) {
@@ -675,7 +675,7 @@ Heard look(uint2 px, Spot s, float2 lots, uint many, uint salt, bool first) {
         if (under) continue;
         o.count += 1;
         if (x.x < 1e29) o.narrow += 1 / max(x.x, 1e-4) - 1 / far, o.stopped += 1;
-        o.asked += pick[k].tint, o.seen += pick[k].tint * x.y;
+        o.asked += pick[k].tint, o.seen += pick[k].tint * x.y, o.squares += pick[k].tint * pick[k].tint;
     }
     return o;
 }
@@ -697,7 +697,7 @@ void csPlaces(uint3 id: SV_DispatchThreadID) {
     }
     const int2 q = int2(id.xy);
     write4(Whole, q, float4(h.m * g.view->scale, which)), write4(Way, q, float4(h.way, h.count));
-    write4(Asked, q, float4(h.asked, h.narrow)), write4(Seen, q, float4(h.seen, h.stopped)), write2(Spread, q, h.wide);
+    write4(Asked, q, float4(h.asked, h.narrow)), write4(Seen, q, float4(h.seen, h.stopped)), write2(Spread, q, h.wide), write4(Squares, q, float4(h.squares, 0));
 }
 
 // ---- How far a share may be told, as the rays themselves say -----------------------------------------------------------
@@ -720,14 +720,15 @@ void csBlocks(uint3 id: SV_DispatchThreadID) {
         o.narrow += a.w, o.stopped += s.w;
         if (o.is == 0) o.is = 1, o.at = x.at, o.n = x.normal, step = stepOf(x);
         else if (abs(dot(x.at - o.at, o.n)) > step || dot(x.normal, o.n) < .9) continue;
-        o.asked += grey(a.rgb), o.seen += grey(s.rgb), o.count += n;
+        o.asked += a.rgb, o.seen += s.rgb, o.squares += read4(Squares, int2(q)).rgb, o.count += n;
     }
     g.view->blocks[id.y * quarter().x + id.x] = o;
 }
-// Asked, seen and how many over blocks lo to hi away along an axis and `across` to its sides.
-float3 band(int2 at, Block o, int2 along, int lo, int hi, int across) {
+struct Band { float3 asked, seen, squares; float count; };
+// What was asked over blocks lo to hi away along an axis and `across` to its sides.
+Band band(int2 at, Block o, int2 along, int lo, int hi, int across) {
     const int2 all_ = quarter();
-    float3 t = 0;
+    Band t = {};
     for (int a = lo; a <= hi; ++a) for (int c = -across; c <= across; ++c) {
         const int2 p = at + along * a + along.yx * c;
         if (any(p < 0) || any(p >= all_)) continue;
@@ -735,23 +736,31 @@ float3 band(int2 at, Block o, int2 along, int lo, int hi, int across) {
         if (q.is == 0 || dot(q.n, o.n) < .9) continue;
         const float3 d = q.at - o.at;
         if (abs(dot(d, o.n)) > .12 * length(d) + 1e-3) continue;
-        t += float3(q.asked, q.seen, q.count);
+        t.asked += q.asked, t.seen += q.seen, t.squares += q.squares, t.count += q.count;
     }
     return t;
 }
+// Each colour by itself: of two glows of two colours one may be hidden along a sharp line where the other is not.
 float wideAlong(int2 at, Block o, int2 along) {
     static const int in_[3] = { 1, 0, 0 }, lo[3] = { 3, 2, 1 }, hi[3] = { 5, 3, 1 };
     static const float size_[4] = { 24, 12, 6, 2 };
     float wide = 24;
     for (int r = 0; r < 3; ++r) {
-        const float3 c = band(at, o, along, -in_[r], in_[r], 3 - r), a = band(at, o, along, -hi[r], -lo[r], 3 - r), b = band(at, o, along, lo[r], hi[r], 3 - r);
-        if (c.x <= 0) break;
-        const float C = c.y / c.x, A = a.x > 0 ? a.y / a.x : C, B = b.x > 0 ? b.y / b.x : C, m = (a.y + b.y + c.y) / (a.x + b.x + c.x);
-        const bool two = a.z >= .3 * b.z && b.z >= .3 * a.z;
-        const float D = two ? abs(.5 * (A + B) - C) : a.z > b.z ? abs(A - C) : abs(B - C);
-        const float most = kBend * m + .002 + kSure * sqrt(max(m * (1 - m), .003) * (1 / max(a.z + b.z, 1) + 1 / max(c.z, 1)));
-        if (D <= most) break;
-        const float next = size_[r + 1] / size_[r], t = max(sqrt(most / D), next);
+        const Band c = band(at, o, along, -in_[r], in_[r], 3 - r), a = band(at, o, along, -hi[r], -lo[r], 3 - r), b = band(at, o, along, lo[r], hi[r], 3 - r);
+        const float top = max(c.asked.x, max(c.asked.y, c.asked.z));
+        if (top <= 0) break;
+        const bool two = a.count >= .3 * b.count && b.count >= .3 * a.count;
+        float over = 0;
+        for (uint k = 0; k < 3; ++k) {
+            if (c.asked[k] < .02 * top) continue;
+            const float C = c.seen[k] / c.asked[k], A = a.asked[k] > 0 ? a.seen[k] / a.asked[k] : C, B = b.asked[k] > 0 ? b.seen[k] / b.asked[k] : C;
+            const float sides = a.asked[k] + b.asked[k], m = saturate((a.seen[k] + b.seen[k] + c.seen[k]) / (sides + c.asked[k]));
+            const float D = two ? abs(.5 * (A + B) - C) : a.count > b.count ? abs(A - C) : abs(B - C);
+            const float most = kBend * m + .002 + kSure * sqrt(max(m * (1 - m), .003) * ((a.squares[k] + b.squares[k]) / max(sides * sides, 1e-20) + c.squares[k] / (c.asked[k] * c.asked[k])));
+            over = max(over, D / most * sqrt(c.asked[k] / top));
+        }
+        if (over <= 1) break;
+        const float next = size_[r + 1] / size_[r], t = max(sqrt(1 / over), next);
         wide = size_[r] * t;
         if (t > next) break;
     }
