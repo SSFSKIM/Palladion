@@ -241,7 +241,7 @@ class LoopChunks final : public ChunkPath {
       for (ChunkFile& f : order.files) f.sources.clear();
       readback(order, files, out);
     });
-    by_.in_steps->tell(d), grain_.tell(d, by_.light, "frame");
+    by_.in_steps->tell_rest(d), grain_.tell(d, by_.light, "frame");
     return made;
   }
 
@@ -249,7 +249,7 @@ class LoopChunks final : public ChunkPath {
     if (a_.sink != "hardware") throw JobError(std::string(a_.job) + ": only the hardware sink takes chunks as they are planned");
     std::vector<ChunkFile*> left;  // that came, and are not whole
     const ChunkCounts made = tried([&](ChunkCounts& out) { hardware(from, left, out); });
-    by_.in_steps->tell(d), grain_.tell(d, by_.light, "frame");
+    by_.in_steps->tell_rest(d), grain_.tell(d, by_.light, "frame");
     return made;
   }
 
@@ -497,6 +497,25 @@ class LoopChunks final : public ChunkPath {
     return by_.make(source::join(brought));
   }
 
+  // Said of a file once it is whole.
+  void say_steps(ChunkFile& f) const {
+    std::vector<source::InSteps::Shown> shown;
+    const auto of = [&](std::uint32_t package, std::int64_t frame) {
+      return source::InSteps::Shown{a_.packages.size() > 1 ? a_.packages[package].file.path.string() : std::string(), frame};
+    };
+    f.in_steps.clear();
+    for (std::int64_t k = 0; k < f.count; ++k) {
+      if (f.mixed.empty()) {
+        shown = {of(f.package, f.first + k)};
+      } else {
+        const W::MixedFrame& m = f.mixed[std::size_t(k)];
+        shown = {of(m.package(), m.frame())};
+        if (m.over() == W::Over::Picture) shown.push_back(of(m.over_package(), m.over_frame()));
+      }
+      for (const media::BlurSteps& s : by_.in_steps->of(shown, k)) media::addSteps(f.in_steps, s);
+    }
+  }
+
   static void count(const ChunkFile& f, ChunkCounts& out) {
     out.frames += std::uint64_t(f.count);
     out.rendered += std::uint64_t(std::ranges::count(f.sources, W::ChunkFrameSource::Rendered));
@@ -588,6 +607,7 @@ class LoopChunks final : public ChunkPath {
           throw JobError("the readback sink failed: " + sink->failure());
       }
       by_.refuse_on_errors();
+      say_steps(order.files[i]);
       order.whole(i);
       const std::uint64_t before = out.rendered;
       count(order.files[i], out);
@@ -755,6 +775,7 @@ class LoopChunks final : public ChunkPath {
           by_.refuse_on_errors();
           ChunkFile* const f = s.files[part];
           f->small = s.through->take(f->count);  // the parts come in the stream's order
+          say_steps(*f);
           from.whole(*f);
           count(*f, out);
           std::erase(left, f);

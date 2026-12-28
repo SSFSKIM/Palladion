@@ -37,8 +37,8 @@ fix = "Read the field where it was meant to count, or take it out of Params and 
 
 [BLUR_IN_STEPS]
 severity = "warning"
-summary = "Frames asked for with an open shutter are drawn as a few separate pictures, one for each step of it, and not as things that move through it: what is thin or bright and fast shows as a row of copies of itself. The message names a frame, how many more, how many pictures each is of, and what in the frame asks for them. It counts the frames that this render drew: those kept from an earlier one, which told of its own, aren't among them."
-fix = "Change what the message names, where the video can do without it. Else have the camera or the thing go slower, or the thing be wider."
+summary = "Frames asked for with an open shutter are drawn as a few separate pictures, one for each step of it, and not as things that move through it: what is thin or bright and fast shows as a row of copies of itself. Each such frame takes several times as long as one drawn as things that move. The message says which frames, how many pictures each is of, and what in the scene asks for them. Of a video it counts those kept from an earlier run too."
+fix = "Take what the message names out of the frames that can do without it, or look at a sharp video meanwhile (--shutter-steps 1). Where copies show, have the camera or the thing go slower, or the thing be wider."
 
 [LIGHT_GRAIN_LEFT]
 severity = "warning"

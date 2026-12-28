@@ -554,7 +554,7 @@ std::shared_ptr<const loop::Described> PackageSource::own(std::int64_t frame) {
       [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
         return workers_->describe(frame, maker_.blur(), diagnostics, drawn);
       },
-      resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1);
+      resources_of(workers_->scene, workers_->footage), workers_->brought, runs_.size() == 1, 1, frame);
   result->sizedAs = workers_->name;
   return result;
 }
@@ -583,23 +583,94 @@ std::shared_ptr<loop::Described> FrameMaker::beside(const loop::Described& own,
   return out;
 }
 
-void InSteps::add(const std::string& why, std::size_t steps, const std::string& frame) { add(why, steps, shot_, frame); }
-void InSteps::add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame) {
-  if (of_) return of_->add(why, steps, shot, frame);
+std::shared_ptr<InSteps> InSteps::of_views(std::shared_ptr<InSteps> of) {
+  if (!of) return nullptr;
+  auto out = std::make_shared<InSteps>(of, of->shot_);
+  out->views_ = true;
+  return out;
+}
+
+// "the haze `fog` (scene.py:12)": by the author's name for it, a shader's or its key, and the line that made it.
+std::string InSteps::named(const Thing& t) {
+  if (views_) return "the " + (t.what.empty() ? "solid" : t.what) + " in a view that they show";
   const std::lock_guard l(mutex_);
-  Frames& of = why_[why];
-  of.steps = steps;
-  of.names.emplace(shot, frame.size(), frame);
+  const auto [known, fresh] = named_.try_emplace({t.entity, t.what});
+  std::string& out = known->second;
+  if (!fresh) return out;
+  out = "the " + (t.what.empty() ? "solid" : t.what);
+  const auto scene = names_.lock();
+  if (!scene) return out;
+  const auto& nodes = *scene->container().package()->composition()->nodes();
+  if (nodes_.empty())
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) nodes_.emplace(scene->evaluator().entity(i), i);
+  const auto at = nodes_.find(t.entity);
+  if (at == nodes_.end()) return out;
+  const schema::Node* n = nodes.Get(at->second);
+  const auto quoted = [](const flatbuffers::String* s) { return s && s->size() ? "`" + s->str() + "`" : std::string(); };
+  std::string name = quoted(n->key());
+  if (const auto* d = n->kind_as_Density(); d && d->shader() < nodes.size())
+    if (const auto* shader = nodes.Get(d->shader())->kind_as_Shader()) name = quoted(shader->type_name());
+  if (t.what.empty() && n->type_name() && n->type_name()->size()) out = "the " + quoted(n->type_name());
+  if (!name.empty()) out += " " + name;
+  for (;; n = nodes.Get(std::uint32_t(n->parent()))) {  // what made a part of it is said of the whole
+    if (const auto* from = n->provenance(); from && from->file() && from->file()->size()) return out += " (" + from->file()->str() + ":" + std::to_string(from->line()) + ")";
+    if (n->parent() < 0) return out;
+  }
+}
+
+void InSteps::add(const Why& why, std::size_t steps, std::int64_t frame) {
+  constexpr std::size_t kThings = 8;  // of a frame: whoever reads of so many knows
+  media::BlurSteps of{why.why, std::uint32_t(steps), why.cure, {}, {}};
+  for (const Thing& t : why.things)
+    if (std::string name = named(t); std::ranges::find(of.things, name) == of.things.end()) {
+      of.things.push_back(std::move(name));
+      if (of.things.size() == kThings) break;
+    }
+  add(std::move(of), shot_, frame);
+}
+void InSteps::add(media::BlurSteps why, const std::string& shot, std::int64_t frame) {
+  if (of_) return of_->add(std::move(why), shot, frame);
+  const std::lock_guard l(mutex_);
+  auto& all = frames_[{shot, frame}];
+  if (std::ranges::find(all, why) == all.end()) all.push_back(std::move(why));
+}
+
+std::vector<media::BlurSteps> InSteps::of(std::span<const Shown> frames, std::int64_t at) const {
+  std::vector<media::BlurSteps> out;
+  const std::lock_guard l(mutex_);
+  for (const Shown& f : frames)
+    if (const auto it = frames_.find(f); it != frames_.end())
+      for (media::BlurSteps why : it->second) why.frames = {{at, at + 1}}, media::addSteps(out, why);
+  return out;
 }
 
 void InSteps::tell(ir::Diagnostics& d) {
-  const std::lock_guard l(mutex_);
-  for (const auto& [why, of] : why_) {
-    const auto& [shot, length, frame] = *of.names.begin();
-    d.add(ir::code("BLUR_IN_STEPS"), (shot.empty() ? "" : shot + ", ") + frame + (of.names.size() > 1 ? " and " + std::to_string(of.names.size() - 1) + " more were" : " was") +
-                                         " drawn now as " + std::to_string(of.steps) + " separate pictures over the open shutter: " + why);
+  {
+    const std::lock_guard l(mutex_);
+    std::vector<media::BlurSteps> all;
+    std::vector<Shown> first;  // of each
+    std::int64_t n = 0;
+    for (const auto& [at, whys] : frames_) {
+      for (media::BlurSteps why : whys) {
+        why.frames = {{n, n + 1}};
+        media::addSteps(all, why);
+        if (all.size() > first.size()) first.push_back(at);
+      }
+      ++n;
+    }
+    for (std::size_t i = 0; i < all.size(); ++i) {
+      const auto& [shot, frame] = first[i];
+      const std::int64_t more = all[i].count() - 1;
+      d.add(ir::code("BLUR_IN_STEPS"), media::stepsTold(all[i], (shot.empty() ? "" : shot + ", ") + "frame " + std::to_string(frame) + (more ? " and " + std::to_string(more) + " more" : ""), more > 0) +
+                                           (all[i].cure.empty() ? "" : " " + all[i].cure));
+    }
+    frames_.clear();
   }
-  why_.clear();
+  tell_rest(d);
+}
+
+void InSteps::tell_rest(ir::Diagnostics& d) {
+  const std::lock_guard l(mutex_);
   for (const auto& [at, node] : white_) {
     const auto& [shot, file, line, id] = at;
     ir::Diagnostic& x = d.add(ir::code("VIEW_ENDS_AT_WHITE"), (shot.empty() ? "" : shot + ", ") + node + ": in a PQ video this view goes up to white and in sRGB's colours, and no further, as on an sRGB screen; its scene may hold more light than that");
@@ -671,6 +742,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
 
 void FrameMaker::tell_of(const std::shared_ptr<const scene::OpenedScene>& scene) const {
   if (!in_steps_) return;
+  in_steps_->names(scene);
   if (ir::output_transform_of(settings().output_transform) == ir::OutputTransform::Pq) in_steps_->white(*scene);
   if (roots_.sums) in_steps_->scene(scene);
 }
@@ -691,16 +763,47 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
     out->table.settings->output_transform = ir::name(ir::OutputTransform::Srgb);
     return out;
   };
-  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_);
+  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_, cuts_, nullptr, layer_bytes_}, plans_, as(flat_), whose_, InSteps::of_views(in_steps_));
   made->key_views_ = key_views_, made->draw_sets_ = draw_sets_, made->spreads_ = spreads_;
   all.emplace_back(nth, made);
   if (all.size() > 16) all.pop_front();
   return made;
 }
 
+// Why a frame that could be drawn from two views is drawn at each step of its shutter, to its author. What stops falling back goes from here
+// with its condition.
+static InSteps::Why why_in_steps(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height) {
+  using enum view3d::ShutterRefuses;
+  // Whatever else is in it, one view would do if the 2D rested too (graph::views_of).
+  if (scene::moving_steps(d) == 1)
+    return {"a light changes while flat drawing over the 3D changes too", "A frame in which only the one or the other changes is quick.", {}};
+  switch (view3d::shutter_refuses(d, width, height)) {
+    case Air: {
+      InSteps::Why out{"of", "Frames in which nothing moves, the camera included, are quick, and so are shots without it. `--shutter-steps 1` makes a sharp video to look at meanwhile.", {}};
+      static constexpr std::array kWhat{"glow", "glow", "haze", "light cone", "light shaft", "cloud", "volume", "point of light"};  // by Density::Kind
+      for (const scene::Density& a : d.scene3->densities) out.things.push_back({a.kind == scene::Density::Kind::Ball && a.covers ? "mist" : kWhat.at(std::size_t(a.kind)), a.entity});
+      return out;
+    }
+    case Many:
+      return {"more than " + std::to_string(view3d::kCodedDraws) + " separate things stand in 3D", "All the copies that one `P.Copies` makes of a thing count as one.", {}};
+    case LargeUnder2d:
+      return {"the picture is too large for flat drawing that changes over 3D", "At 4K such frames are quick.", {}};
+    case Large:
+      return {"the picture is too large", "At 4K such frames are quick.", {}};
+    case No3d:
+    case Nothing: break;
+  }
+  if (scene::cutters_slide(d)) {
+    InSteps::Why out{"a cut moves through a solid", "Frames in which the cut and what it cuts go together or rest are quick.", {}};
+    for (const std::uint32_t e : scene::cut_in_motion(d)) out.things.push_back({"", e});
+    return out;
+  }
+  return {"the engine has no quicker way for what they show", "", {}};
+}
+
 std::shared_ptr<loop::Described> FrameMaker::make(
     std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&, std::span<const ir::Hash> drawn)>& describe,
-    regions::ResourceFn resources, const Brought& brought, bool alone, std::uint32_t beside) const {
+    regions::ResourceFn resources, const Brought& brought, bool alone, std::uint32_t beside, std::optional<std::int64_t> frame) const {
   // What this scene's frames read, by the decision that they are described by (Blur::kept).
   const std::shared_ptr<coverage2d::LayerStore> layers = whose_ == Kept::All || (whose_ == Kept::Worlds && brought.world) ? layers_ : nullptr;
   auto result = std::make_shared<loop::Described>();
@@ -760,7 +863,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     beside *= std::uint32_t(1 + placed.shown.size());
     key_views_->beside(beside), draw_sets_->beside(beside);
     for (const auto& v : placed.shown) {
-      views.push_back(sized(v.width, v.height, views.size())->make(result->name + ", a view", [&](ir::Diagnostics&, std::span<const ir::Hash>) { return v.seen; }, resources, brought, false, beside));
+      views.push_back(sized(v.width, v.height, views.size())->make(result->name + ", a view", [&](ir::Diagnostics&, std::span<const ir::Hash>) { return v.seen; }, resources, brought, false, beside, frame));
       if (!views.back()->refusal.empty()) return result->fault = views.back()->fault, result->refusal = views.back()->refusal, result;
     }
   } catch (const std::invalid_argument& e) {
@@ -1117,14 +1220,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } else {
     roots.wide = {};
   }
-  if (in_steps_ && !layers_only && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
-    std::string why = preset_->group(view3d::kShutter).empty() ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
-    if (why.empty() && scene::cutters_slide(*description)) why = "a cut goes through a solid, and leaves another face at each step";
-    if (why.empty() && !graph::looked_up(*description, roots))
-      why = "a shutter of " + std::to_string(scene::scene3_steps(*description)) + " steps under 2D of " + std::to_string(description->overlay.size()) + " is not looked up in two views";
-    if (why.empty()) why = "this renderer lights no view for a whole shutter";
-    in_steps_->add(why, scene::scene3_steps(*description), result->name);
-  }
+  if (in_steps_ && frame && !layers_only && (has_3d(*description) || scene::lit(*description->scene3)) && !roots_.ids && !roots_.sums && scene::scene3_steps(*description) > 2 && graph::views_of(*description, roots) == graph::Views::Each)
+    if (const InSteps::Why why = roots_.two_views ? why_in_steps(*description, settings.output_width, settings.output_height) : in_steps_->plain(); !why.why.empty())
+      in_steps_->add(why, scene::scene3_steps(*description), *frame);
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
   roots.copies = [&](graph::GraphBuilder& b) {

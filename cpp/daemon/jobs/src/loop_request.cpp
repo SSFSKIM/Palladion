@@ -462,6 +462,11 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
   if (light) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
+  if (const std::uint32_t steps = settings ? settings->shutter_steps() : 0; what == For::Video && steps)
+    in_steps->plainly({"`--shutter-steps " + std::to_string(steps) + "` asks for them",
+                       g.device->deviceClass() == gpu::DeviceClass::VulkanCore ? "`--shutter-angle 180` blurs the same frames from two pictures." : "", {}});
+  else if (what == For::Video && !how.two_views)
+    in_steps->plainly({"a Mac has no quicker way yet", "`--shutter-steps 1` makes a sharp video to look at meanwhile.", {}});
   lap("preset");
 }
 

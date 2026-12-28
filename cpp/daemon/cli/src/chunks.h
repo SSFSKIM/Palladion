@@ -13,6 +13,7 @@
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/cli/film.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/media/blur_steps.h"
 #include "palladion/media/video.h"
 
 #include "args.h"
@@ -66,6 +67,7 @@ struct Picture {
     std::string render_epoch;           // its maker's: this daemon's unless taken from `from`
     bool made = false;                  // by this call, at this place in the video
     std::vector<std::uint8_t> sources;  // of its frames when made (W::ChunkFrameSource)
+    std::vector<media::BlurSteps> in_steps;  // as its record says, whoever made it
   };
   std::vector<Chunk> chunks;  // in order, covering every frame once (or those of the range)
   std::string render_epoch, preset_key, device;
