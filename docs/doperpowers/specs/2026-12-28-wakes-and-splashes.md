@@ -43,6 +43,16 @@ each place, and the sea's foam takes from it how much there still is. It lies in
 **What a script says.** Nothing: what floats on a sea by `float_on` makes a wake by its own length, beam and depth, as it has a shadow. `wake=0` has none, `wake=2`
 twice as high. What doesn't float but goes in or through says it: `sea.feels(whale)`.
 
+**What `C5-water` measured and asks** (2026-12-28; the work begins from its `c5/water-faster`):
+
+- *Nothing comes round.* The tile repeats, so of each wave only the time counts in which its group goes half a tile, `t - s < (L / 2) / cg(k)`, with a soft end.
+- *Foam's past.* The sea's 16 past moments are cheap for ready spectra and not for these sums, so a wake foams by its squeeze now, `xx + yy`, which is added to the
+  sea's one number, and by the band, which knows how long ago the hull was there.
+- *Cost of a tile more:* .3 ms for its transform, twice with motion blur, .15 to .4 ms in the material; left out where a pixel is wider than a fifth of the tile. The
+  shader names each tile that it reads: a loop over them by number costs .5 to 1.5 ms.
+- *No circle:* what floats rides the sea's own waves and no wakes, its own or another's; the guide says so.
+- The sheet's points follow the picture, so short feathers are seen by the slopes alone.
+
 *Which general thing this adds:* waves of any medium from any source that moves, summed exactly over its way. A plate that is struck at a place that wanders, the
 ring of a drop, a boat on a canal seen from above in a diagram, sound's cone behind a jet: the same maker with another `w(k)`.
 
