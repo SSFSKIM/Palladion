@@ -251,9 +251,9 @@ Sizes sizes(const SizeContext& c) {
     s.slots[Motions] = shown_at(data, view) + f.view3d.display.size() * sizeof(U);
     s.slots[KeptAtFirst] = kKeptHead, s.slots[KeptReport] = sizeof(gpu::BumpCounterWords);
     s.slots[Kept] = kKeptHead + tiles_of(c) * sizeof(U);
-    if (data.ways) s.slots[Ways] = s.slots[kOwn(glass_step::Heads)] / 2 * abi::kNear, s.slots[raster_step::kMeshes] = ways_at(s.slots[raster_step::kMeshes]) + ways_bytes(c.frame);
+    if (data.ways) s.slots[Ways] = std::ranges::find(s.counts, "place bytes", &Count::name)->total / 4, s.slots[raster_step::kMeshes] = ways_at(s.slots[raster_step::kMeshes]) + ways_bytes(c.frame);
     else s.absent.push_back(Ways);
-    if (kept_words(c) > UINT32_MAX - Address(gpu::kBumpInFlight) * kMostKept) s.error = "a view's glass exceeds guarded pool addressing";
+    if (kept_words(c) + tiles_of(c) * kMostKept > UINT32_MAX) s.error = "a view's glass exceeds guarded pool addressing";
   }
   if (edge_records(c) > (UINT32_MAX - Address(gpu::kBumpInFlight) * 16) / 16) s.error = "a view's glass exceeds guarded pool addressing";
   if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edge_records(c) * 64) > c.slot_bytes_limit) s.error = "a view's glass exceeds the contiguous byte limit";
@@ -320,10 +320,10 @@ void record(RecordContext& c) {
     const Address motions = by.address(SlotRef::own(Motions));
     const ApartPush p{motions, motions + shown_at(data, view), by.address(SlotRef::own(kOwn(glass_step::Heads))), by.address(SlotRef::own(kOwn(glass_step::Nodes))),
                       data.ways ? by.address(SlotRef::own(Ways)) : 0, by.address(out(GlassWays)), by.address(out(GlassSheets)), by.address(kept),
-                      c.width, c.height, q.scale, tolerance(data.view->height), parts_limit(data.view->width, data.view->height), depth_range(c.frame, step)};
+                      c.width, c.height, q.scale, tolerance(data.view->height), float(parts_limit(data.view->width, data.view->height)), depth_range(c.frame, step)};
     if (c.template_index == Parting) e->dispatch(c.pipelines[CsApart], &p, sizeof p, tiles(c.width), tiles(c.height));
     else {
-      e->bump({by.use(kept), 0, U(kept_words(c.sizes, c.width, c.height)), U(kMostKept), 0, gpu::BumpForm::Guarded});
+      e->bump({by.use(kept), 0, U(kept_words(c.sizes, c.width, c.height)), U(kMostKept), tiles(c.width) * tiles(c.height), gpu::BumpForm::Unguarded});  // one thread of a tile
       e->dispatchIndirect(c.pipelines[CsKeep], &p, sizeof p, by.use(kept), sizeof(gpu::BumpCounterWords));
     }
   } else if (c.template_index == Route) {
@@ -435,7 +435,7 @@ static void register_glass(Registry& r, bool materials) {
       gpu::BumpCounterWords pool;
       if (words.empty() || words[0].size() < sizeof pool) return j;
       std::memcpy(&pool, words[0].data(), sizeof pool);
-      constexpr auto form = gpu::BumpForm::Guarded;
+      constexpr auto form = gpu::BumpForm::Unguarded;
       pool.overflowed(form) ? j.overflowed(kKept, pool.demand(form)) : j.needed(kKept, pool.demand(form));
       return j;
     }

@@ -129,6 +129,7 @@ groupshared uint sheetsBefore;
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csKeep(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
+    if (gid.x >= tileCount()) return;
     const uint2 at = tileOf(tilesKept(), 0u, gid.x), xy = at * 16u + lid.xy;
     const uint tile = at.y * ((g.size.x + 15u) / 16u) + at.x;
     if (i == 0u) sheetsBefore = 0u;
@@ -185,7 +186,7 @@ void csKeep(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_Gr
     const uint all_ = sheetsBefore;
     GroupMemoryBarrierWithGroupSync();
     if (i == 0u) {
-        const uint base = bumpTakeGuarded(g.pool, kSheetHeads + kSheetWords * all_);
+        const uint base = bumpTake(g.pool, kSheetHeads + kSheetWords * all_);
         sheetsBefore = bumpRefused(base) ? 0u : base + 1u;
     }
     GroupMemoryBarrierWithGroupSync();
