@@ -2,6 +2,8 @@
 
 **In short:** light is 57% of these films' time. Read from stated instants 16, 8 and 4 frames apart (form A) it falls from 10.7 to 4.1 to 4.9 ms a frame by the sum of its parts and holds as still as today's, a fast crowd included; the frame falls from 20.8 to 14 to 15 ms. With all else that is promised 9 to 10 ms remain, so the aim of 3.3 to 5.0 isn't reached by light alone: what isn't light is 9.6 ms (sections 8 to 10).
 
+**Since then (28 December, sections 11 and 12):** form A was built whole. By this study's sum it saves; on the finished kernels it makes all but one of 16 stretches slower, by .8 to 2.0 ms a frame, and it is dropped. What light gathered near by brings was counted and built as `--light near`, a level of its own that is off by default.
+
 Written as it goes, 25 and 26 December 2026, on the 51st's head (`c12/on-51st`), branch `scratch/lit-films`. The aim is section 1's of the [design page](../specs/2026-12-24-c12-3d-picture-design.md): five minutes of 1080p60 with blur in 60 s under one sun and 90 s under three large lamps, which is 3.3 and 5.0 ms a frame on one L4. Eight shots by authors nobody knew take 389 s, 21.6 ms a frame.
 
 The eight: `down_landscape`, `lens_aperture`, `before_play`, `after_rain` (`perf/c11/unseen/2`), `saddle`, `hub_gear`, `reading_room`, `container_port` (`perf/c11/unseen/1-again`).
@@ -327,3 +329,172 @@ These are sums and not a film that was drawn. What is behind them:
 **Not answered:** 4K; one dense shape that changes, whose structure for rays would be needed at keys alone; how many more keys a grid costs that starts anew with each animation; the scene's word on what repeats (without it `wheel`'s kind of film swings badly, so A must not be the default for such scenes); and form A has never been timed as a whole in its final shape.
 
 **Where things are.** The trial: `pld-lit-kept` (`cpp/render/sky/tests/kept_main.cpp`, its switches are explained at its top; `shaders/sky/study_*.slang`) on `scratch/lit-films`. It is a trial and not code to land: the finding by pixel and the verdict in the frame are what the finished form has to do otherwise (section 6).
+
+## 11. Form A as built: light through keys, dropped
+
+*28 December 2026.* Built whole and measured on two stretches of each of eight films. Fifteen of the 16 stretches get slower.
+
+L40S, alone on the card, 1080p, 8 steps, the 52nd's kernels; frames 1200 to 1239 and 2400 to 2439 of eight films (two of each, 32 frames counted), milliseconds a frame, mean of the 16 rows. A whole frame is 13.1 ms.
+
+| keys | light saved | reading them | making them | together |
+|---|---|---|---|---|
+| one level, 16 sixtieths apart | .63 | .87 | .74 | .79 slower* |
+| two levels | 1.17 | 1.05 | 1.23 | .89 slower* |
+| three levels | 1.43 | 1.24 | 2.21 | 1.97 slower |
+
+\* The whole frame's time, so not exactly the sum of the three columns before it.
+
+One row of the 16 gains clearly: before_play from frame 2400, 2.3 ms with one level. On an L4, measured only in part, frames were 1.3 to 15.9 ms slower.
+
+Why: a key tells the easy places, and these have become about as cheap to ask anew as to look up. What costs, silhouettes, thin things and what moves, is what a key can't tell. The saving would have to come from exactly the places that must be asked anyway.
+
+*(The form in the engine: branch `c12/light-keys`; `cpp/render/kept/`, `shaders/kept/`, `cpp/render/source/src/keyed.cpp`, `cpp/scene/include/palladion/scene/light_keys.h` and `light_scene.h`. The word is `--light keys`.)*
+
+**Who does what.** Three nodes stand between the scene and the lights' own nodes.
+
+| node | made | what it holds |
+|---|---|---|
+| `engine.light_key` | once a key, shared by all frames that read it | the light of one instant as readers want it: by pixel, 4 x 4 of them together, the surface's depth and normal and what arrives of six lamps in 16 bytes, and the light from all round in 16 more |
+| `engine.light_span` | once a pair of keys, shared | the verdict: a word for each tile of 8 x 8, a bit for each part of the light that the two keys don't tell there |
+| `engine.light_kept` | for each view of each frame | the finished light of all places that keys tell, in the lights' own packing, and which places are left to be asked, as bits and as a list of tiles |
+
+The lamps' and the sky's own kernels then begin with what is kept and ask the rest. They hold no other knowledge of keys. Whoever makes a key's light can be exchanged: `light_key` reads the same product forms that shading reads (a lamp's shares, light from all round), and any node that gives the form `light_key.v1` can stand in its place.
+
+**Which instants.** The scene says it, not the frame (`scene::LightKeys`): the light's own time is cut into stretches that rest and stretches that go; a rest has one key; what goes has keys every 16, 8 and 4 sixtieths of a second on a grid of the scene's own time. Every key stands at the middle of its frame's shutter. A coarsest key is asked whole, with a key's rays; a finer one is lit as a frame is, from the coarser pair about it, and asks only what they don't tell.
+
+**How a place is found again.** By the thing and not by the pixel: a rigid thing by one matrix from where it is to where it was, a copy by its row's place at the key's instant, and what changes its shape by the corners of its triangle at both instants. A key answers only where one of its four pixels about the place faces the same way and lies in the same plane.
+
+## 12. Light gathered near by, asked for each frame: `--light near`
+
+**In short:** today's measured light can't know what stands close to a place. In rooms with a window and in dense small scenes 10 to 22 % of the picture's tiles differ by more than 8 codes from what they'd be with light gathered near by, and there the error against all the light falls from 8 to 15 codes to 2 to 5. With 256 rays it holds as still as today's light, with 64 nearly so. A frame takes 2 to 4.5 times as long with 64 rays and 6 to 14 times with 256, so it is no default: `--light near` with 64 rays, 256 for a finished film. The code is `c12/gather-55-seen` (ecd7f5cf44), merged in `c5/gather-55` (pull request 1227) for the 55th landing.
+
+### What the best of it would bring
+
+Stills at 1920x1080, one step. *Today*: the measured light with the gloss mended (3d-light, 21ea911933). *Arrived*: whole paths, 256 ways at one place in four (4x4 pixels), read in place of the measured light, the sky and the fill. *All*: `--light all`, 600 samples. Tiles of 16x16 pixels. "Moved" are those where today and arrived differ by more than 8 codes; the error is against *all*, on the moved tiles alone.
+
+| still | moved | error there, today | arrived | |
+|---|---|---|---|---|
+| classroom, 293 | 22.0 % | 10.9 | 2.1 | |
+| classroom, 60 | 13.0 % | 10.8 | 2.1 | |
+| music without the word, 130 | 15.7 % | 14.6 | 4.4 | |
+| diorama, 100 | 9.6 % | 8.4 | 1.1 | |
+| room open at one side | 2.4 % | 5.7 | 4.3 | |
+| gearbox, 100 | 1.3 % | 11.5 | 1.4 | few tiles |
+| lens_aperture, 1200 | 1.2 % | 17.2 | 9.9 | few tiles |
+| closed coloured room | .9 % | 6.9 | 1.3 | few tiles |
+| push, 40 | 0 | | | |
+| music without the word, 250 | 5.8 % | 10.5 | 11.4 | the shaded soundboard gets too dark |
+| drawn_and_strange without the word, 20 | 50.1 % | 10.4 | 12.1 | worse, visibly: stains on the face |
+| container_port, 1208 | 4.9 % | 12.7 | 16.4 | decides nothing: *all* has no dome behind the scene, and differs from both pictures by some 45 codes rms |
+| after_rain, 1200 | 6.3 % | 14.5 | 17.2 | decides nothing: *all* shows the stones' relief, which neither of the others has |
+
+hub_gear and saddle have no *all*: the tool that draws it refuses their 2D. down_landscape, reading_room and wheel were drawn with an earlier program only; the last two came out the same with and without.
+
+What it says: it is worth asking in rooms with a window and in dense small scenes, and brings next to nothing in a closed box. It says nothing about motion or cost.
+
+**An error of mine on the way.** The first count gave the open room 82 % of moved tiles. Suns with an automatic fill have a little daylight, which neither the paths nor *all* had then (mended for *all* by C12-film-light, ecc6e10a71). With it the room has 2.4 %. The other stills that were drawn both ways have the same numbers in both tables; drawn_and_strange was drawn with the mend alone.
+
+**Is it the size of the cells?** Where it gets worse, a cell of 4x4 may hold different things. The same stills with cells of 2x2, error on the tiles that got worse:
+
+| | today | 4x4 | 2x2 |
+|---|---|---|---|
+| music, 250: soundboard between strings | 10.5 | 14.7 | 14.8 |
+| drawn_and_strange, 20: hair, grass, face | 9.1 | 18.5 | 15.5 |
+
+So on the soundboard it is not: there something is missing from the light itself, evenly (the open list below, 4). On hair it is a small part of it. A single rule about mixed cells would not have caught the soundboard.
+
+### Asked by a few rays for each frame
+
+3d-light built the maker that a film could pay for: `engine.arrived_near` (`--light near`, off by default) sends 16, 64 or 256 rays from one place in each cell of 4x4 pixels, and places share what they found. The same stills, its first form (46e321f725), error on the moved tiles against *all*:
+
+| still | today | 16 | 64 | 256 | 1,024, not shared | whole paths |
+|---|---|---|---|---|---|---|
+| classroom, 293 | 10.9 | 5.0 | 2.7 | 2.0 | 1.8 | 2.1 |
+| classroom, 60 | 10.8 | 5.0 | 2.8 | 2.1 | 1.8 | 2.1 |
+| diorama, 100 | 8.4 | 2.4 | 2.1 | 2.0 | 1.9 | 1.1 |
+| music without the word, 130 | 14.6 | 4.6 | 4.5 | 4.5 | 4.5 | 4.4 |
+
+**The tiles' mean hides what one sees first.** From this table I first wrote that 64 rays keep nearly all of the gain. At full size they didn't look it: clouds on the classroom's whiteboard, torn bits along its frame, bright specks along the desks' edges. By pixels the whole picture was 9.6 codes off with 64 rays and 10.8 with today's light, which is a little wrong and smooth. So from there on the judgement is by pixels and by eye, beside this table.
+
+Two causes in the still picture and a third in motion, and a mend for each:
+
+1. **Pixels that no place stands for** (edges, thin things) asked 8 or 16 rays of their own: right in the mean and a speck each, and the dearest pass of the frame. Now such a pixel takes the places that nearly fit, and where none does it keeps today's measured light. That is 1.1 % of the pixels in the classroom, .4 % in the diorama and 1.6 % on the piano; places that nearly fit serve another 1 to 4 %.
+2. **How far places share.** All shared with those up to 2 cells away, whatever they were: too little on a bare wall, too much beside a chair's leg. Now three passes ask neighbours 1, 3 and 9 cells apart, and how much two places share follows from this frame's own rays alone, so that what comes near makes it less at once:
+   - *how close things stand* (the mean of one over the distance): the closer, the shorter the reach (Ward);
+   - *whether they stand as close to the other.* All along a frame, a skirting board, a table's edge the light is alike, and across it it isn't. So a step along such a line tells a tenth of what a step tells otherwise, and what the two closenesses differ by tells the rest: .57 of a doubling, and nothing is shared;
+   - *nothing counts as nearer than a cell is wide.* A frame a millimetre away had made its neighbours strangers to each other;
+   - *a see-through layer is near by as much as it takes.* The ground under the pond's edge met nothing up to the sky but the water, which let no light by: black, and to all appearance out in the open. It darkened the whole beach until the layer counted;
+   - a step out of the plane counts 6 times: a board before a wall, a seat over a floor.
+3. **Which numbers the rays take.** Mirrors take others in every frame that the camera moves in, and rightly: what theirs leave is a pixel's grain. What is left here is as wide as places share, and as a whole it flickered. The same numbers in every frame leave the same faint cloud.
+
+The stills with all of it, in the first form's place (error on the moved tiles by tiles, and the whole picture by pixels):
+
+| still | today | first form, 64 | now 16 | now 64 | now 256 | whole paths |
+|---|---|---|---|---|---|---|
+| classroom, 293 | 10.9 / 10.8 | 2.7 / 9.6 | 3.1 / 9.6 | 2.4 / 8.5 | 2.2 / 8.2 | 2.1 / 8.3 |
+| classroom, 60 | 10.8 / 10.3 | 2.8 / 10.0 | 3.9 / 10.0 | 2.8 / 8.7 | 2.6 / 8.4 | 2.1 / 8.5 |
+| diorama, 100 | 8.4 / 4.6 | 2.1 / 4.0 | 2.7 / 4.2 | 2.4 / 3.9 | 2.3 / 3.8 | 1.1 / 3.2 |
+| music without the word, 130 | 14.6 / 12.2 | 4.5 / 10.1 | 4.5 / 10.1 | 4.5 / 10.1 | 4.5 / 10.1 | 4.4 / 10.1 |
+
+By eye, classroom at full size with 64 rays: the whiteboard is smooth and has the colour of *all*, bluish towards its lower edge; its frame stands clean; the desks' edges have no specks and their tops *all*'s colour, where today's are yellow. What is left to see are torn bits in the room's narrow corners (the pilaster by the door, the window's frame) and stains on the papers pinned to the wall, where a place has few others like it. With 256 the corners are nearly clean and the papers have a few faint stains left.
+
+### Does it hold still?
+
+24 frames each, 1080p, 8 steps of the shutter from two views, as a film is drawn. *Flicker*: by blocks of 8x8 pixels, the second difference of three frames, which steady movement hardly has, beside today's light in the same frames; the rms in codes of what is new in every frame on top of today's.
+
+| on top of today's light | first form, 64 | now 16 | now 64 | now 256 |
+|---|---|---|---|---|
+| classroom 285 to 308, the camera moves | 2.87 | 1.90 | .89 | .38 |
+| diorama 92 to 115 | | | .16 | .09 |
+| drawn_and_strange 12 to 35, grass and fur | | | 1.11 | 1.02 |
+| music 122 to 145 | | 0 | 0 | 0 |
+
+(Two of the rabbit's and the diorama's cells were drawn by a program that differs from the last one in nothing that shows; the piano's by one with the older reach.)
+
+Beside a reference that has noise of its own (1,024 rays a place, not shared) the blocks' error changes from one frame to the next by 2.0 codes rms with today's light, 4.5 with the first form at 64, and 3.4, 2.4 and 2.0 now with 16, 64 and 256. So 256 rays hold as still as today's light, and 64 nearly so. On the piano 16 are enough. In the rabbit's meadow more rays don't make it stiller: there it is the grass that moves.
+
+### What it costs
+
+On an L4 with nothing else running, 1080p, 8 steps of the shutter from two views, milliseconds a frame, the middle one of 16 frames after 4 that aren't counted:
+
+| | today | 16 | 64 | 256 |
+|---|---|---|---|---|
+| classroom 285 to 304, whole frame | 22 | 49 | 99 | 309 |
+| music 122 to 141, whole frame | 107 | 158 | 249 | 602 |
+| diorama 92 to 111, sum of the passes* | 18 | 34 | 57 | 150 |
+| of that the rays: classroom, music, diorama | | 22, 45, 13 | 72, 141, 36 | 278, 494, 130 |
+| of that the sharing and the pixels without a place | | 3, 8, 2 | 3, 7, 2 | 3, 7, 2 |
+
+\* Of whole frames only the row with 256 rays came through, at 173 ms; the others found the card's memory taken by other programs. In the other two scenes a whole frame is 5 to 17 ms more than its passes.
+
+The rays are nearly all of it. Pixels without a place used to be the dearest part after the rays, 28 to 30 ms a frame in the classroom; now they and the sharing together are 3. A five-minute film like the classroom takes 23 minutes more with 64 rays and 86 more with 256.
+
+### What it comes to
+
+- **The default stays as it is.** In a room with a window what a place sees near by is worth having; most scenes gain nothing by it, and a frame takes 2 to 4.5 times as long with 64 rays, 6 to 14 times with 256.
+- **`--light near` is a level of its own, off by default,** chosen by the author or for the finished film. With 64 rays a wide wall, a table, a piano and a landscape are clean and still. In a room's narrow corners bits are still torn, and for a film that is meant to be finished 256 are the count.
+- **It stays off hair.** On the rabbit the light of places leaves grass and fur too dark between the blades, whatever the count: 14.4 codes off where today's is 10.4.
+
+### Open, in the order in which I'd take it up
+
+1. **A scene that states suns and nothing else lacks its little daylight here** (`frame_light.h`, kDaylight): it is in the measured light's numbers and not in the sky, and the near rays read the sky. The room that is open at one side is 14 codes too dark in blue. `--light all` has the mend (C12-film-light, ecc6e10a71): there it is a sky, even all round; an ordinary frame would have to carry it beside its measured light.
+2. **More rays where few places share.** A place that found many others like it needs 16, one in a corner 256. The join knows it: it is the sum of its weights. That is the way to corners as clean as 256 rays make them for about the price of 64.
+3. **A row of places along the upper side of the board's frame is up to 20 codes too light,** also with 1,024 rays and unlike the whole paths' (187, 160, and 148 in all the light). So it is in what a near ray brings and not in how it is shared. Where on its pixel a ray begins changes nothing; my guess, not tried, is that it begins too far off the wall and passes over the frame.
+4. **The piano's shaded soundboard, frame 250, loses light that surfaces send on.** C9 drew that window exactly: *all* is right there (board 28 13 3 against 28 13 2, means taken in light), and half of the board's light comes by way of the brass plate and the wood. In my stills it has 42 33 34 with *all*, 35 34 32 with whole paths and with near rays alike, and the strings 62 65 80 against 37 47 59. Both makers lose the same, so it is likely in how the light that has arrived is read by something polished, and not in how it is found.
+5. For the default level, in this order, none begun: a cheap sign that finds the tiles where it matters (a trial on `c12/near-read` can show three signs in a still, not yet drawn: how shut in a place is, how much the measured places about it differ, how much of its light doesn't come from lamps); both views of the shutter asking a place once where nothing moves; places kept over frames, with 4 to 8 rays where something near moves. The bar was 8 ms a frame together.
+
+## 13. The text for the design page
+
+For its section 5, in place of "Whether light needs to be gathered near by … a few short rays there do":
+
+> **Light gathered near by, asked for each frame, mends what the measured light cannot know, and costs too much for the default** (C12 with 3d-light, 2026-12-28; [study 16, section 12](../ledgers/2026-12-26-3d-picture-study-16-lit-films.md)). It matters in rooms with a window and in dense small scenes: 10 to 22 % of the tiles of `classroom`, `diorama` and `music` move by more than 8 codes, and there the error against all the light falls from 8 to 15 codes to 2 to 5. In a closed coloured room, `gearbox`, `push` it moves next to nothing. So it is `--light near`, a level of its own, chosen by the author or for the finished film.
+>
+> - *A tile's mean doesn't judge it.* Few rays come out right in the mean and as clouds, torn edges and specks to the eye. It is judged by pixels, at full size, and by how blocks of 8 x 8 change from frame to frame beside today's light.
+> - *A pixel that no place stands for asks nothing itself.* It takes the places that nearly fit, else the measured light, which is a little wrong and smooth.
+> - *How far a place's answer reaches* is said by how close things stand to it, by the rays of this very frame, and by whether they stand as close to the other: along a frame or a skirting board all are alike and share far, towards it they aren't. Nothing counts as nearer than a cell is wide.
+> - *Every frame takes the same random numbers.* What is left is a faint cloud that stands still. With 256 rays the picture holds as still as today's, with 64 nearly so.
+> - *What it takes,* on an L4 at 1080p with 8 steps: a whole frame of `classroom` 22 ms today, 49, 99 and 309 with 16, 64 and 256 rays a place; `music` 107, and 158, 249 and 602. The rays are nearly all of it. 64 for work on a scene, 256 for a finished film, since corners with few places like them are torn with 64.
+> - *Not for hair and grass:* there it is further from all the light than today's (14.4 codes against 10.4).
+> - *Next:* rays by how many places share, which the join knows already: 16 on a bare wall, 256 in a corner. That is the way to the quality of 256 for about the price of 64, by estimate and not yet tried.
+>
+> **Light from lamps and from the sky read from stated instants (form A) is dropped** (study 16, section 11): built whole, it makes 15 of 16 stretches of eight films slower, by .8 to 2.0 ms a frame. What a key can tell has become as cheap to ask anew.
