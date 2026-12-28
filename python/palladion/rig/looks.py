@@ -135,12 +135,18 @@ def breath(t, seed: int, every: float = 3.9):
 STARTLED = {"neck": (.04, .13, .34, .95), "trunk": (.07, .20, .40, 1.15), "hands": (.09, .25, .50, 1.35)}
 
 
+#: What greets whom the eyes come to, as `STARTLED` says it, after they are there: the brows go up and are down again within a second, lids and chin with them; what warms about eyes and mouth comes last and stays longest.
+GREETS = {"brows": (.06, .22, .36, .95), "lids": (.05, .20, .30, .80), "head": (.08, .34, .44, 1.20), "warm": (.16, .60, 1.10, 2.40)}
+
+
+def happens(t, at, parts) -> dict:
+    """How far each of `parts` goes with something that happens at `at`, a table as `STARTLED` is one."""
+    return {part: smooth((t - at - goes) / (there - goes)) * (1 - lands((t - at - stays) / (back - stays))) for part, (goes, there, stays, back) in parts.items()}
+
+
 def startled(t, at) -> dict:
     """How far each part of `STARTLED` has given way to a noise at `at`: the neck first, the hands last, and all of it before the eyes know where to look."""
-    out = {}
-    for part, (goes, there, stays, back) in STARTLED.items():
-        out[part] = smooth((t - at - goes) / (there - goes)) * (1 - lands((t - at - stays) / (back - stays)))
-    return out
+    return happens(t, at, STARTLED)
 
 
 #: When the lids are down by it, in seconds after the noise: before anything else has moved.
