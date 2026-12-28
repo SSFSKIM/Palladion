@@ -408,7 +408,7 @@ def write(g: Glb, p: Piece, source: np.ndarray, faces: np.ndarray, *, normals=No
     q = p.drawn.primitive
     old = q["attributes"]
     anew = normals is not None
-    at = {k: g.selected(a, source) if k.startswith("_") else g.put(_as_stored(g, a)[source])
+    at = {k: g.selected(a, source) if g.authored_skin and k.startswith("_") else g.put(_as_stored(g, a)[source])
           for k, a in old.items() if not (anew and k.startswith(LAID[1:]))}
     if anew:
         at["NORMAL"] = g.put(normals.astype("f4"))

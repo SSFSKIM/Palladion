@@ -238,7 +238,7 @@ def test_what_is_made_and_its_stand_in_have_one_card_with_its_own_places(tmp_pat
             assert (card[table][name][0] == bone or name in ("back", "belly")) and np.linalg.norm(np.subtract(card[table][name][1:], at)) < 0.09 * size, name
 
 
-def _animal(tmp_path, body, winged=False):
+def _animal(tmp_path, body, winged=False, *, mirrored=False, linked=False):
     """An author's file, through the card's GLB reader and writer. The rigger guesses both eyes go with a foot."""
     from palladion_materializer.card.bones import Solid, welded
 
@@ -264,6 +264,17 @@ def _animal(tmp_path, body, winged=False):
         g.doc["materials"].append({"name": f"iris {i}", "pbrMetallicRoughness": {"baseColorFactor": [0.4 * i, 0.1, 0.3, 1]}})
         eyes = {"POSITION": g.put(p), "TEXCOORD_0": g.put((p[:, :2] + 1) / 2)}
         g.doc["meshes"].append({"primitives": [{"attributes": eyes, "indices": g.put(f.ravel(), corners=True), "material": i}]})
+    if linked:
+        g.doc["nodes"][2]["mesh"] = 1
+        g.doc["meshes"].pop()
+    if mirrored:
+        g.doc["nodes"][2]["scale"][0] *= -1
+        # Reverse the local x-axis without moving the stood body relative to its bones.
+        g.doc["nodes"][0]["scale"] = [-1, 1, 1]
+        a["POSITION"] = g.put((g.table(a["POSITION"]) * [-1, 1, 1]).astype("f4"))
+        a["_COAT_COMB"] = g.put(np.tile(np.array([1, 0, 0], "f4"), (len(indexes), 1)))
+        q = g.doc["meshes"][0]["primitives"][0]
+        q["indices"] = g.put(g.table(q["indices"]).reshape(-1, 3)[:, ::-1].ravel(), corners=True)
     g.compact()
     solid = Solid(g.bytes())
     _, _, source = welded(solid.points, solid.faces)
@@ -306,6 +317,20 @@ def test_a_pair_of_eyes_has_its_own_turn_even_after_thinning_and_opening_wings(t
         assert g.doc["materials"][eye.primitive["material"]]["name"] == f"iris {i}"
     if winged:
         assert "wings open" in card["own"]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_mirrored_eye_and_coat_keep_their_front_through_the_card(tmp_path, linked):
+    done = run(tmp_path, _animal(tmp_path, "four-legged", mirrored=True, linked=linked), "four-legged")
+    assert done["ok"], done
+    g = Glb.read(tmp_path / "out/figure.glb")
+    body, left, right = g.drawn()
+    comb = g.table(body.primitive["attributes"]["_COAT_COMB"])
+    assert np.allclose(comb, [-1, 0, 0])
+    for eye in (left, right):
+        a, b, c = eye.points[eye.faces].transpose(1, 0, 2)
+        assert (np.einsum("ij,ij->i", np.cross(b - a, c - a), a - eye.points.mean(0)) > 0).all()
+    assert left.points[:, 0].mean() > 0 > right.points[:, 0].mean()
 
 
 @pytest.mark.parametrize("winged", [False, True])
@@ -355,6 +380,10 @@ def test_a_new_layout_keeps_an_unknown_attribute_and_turns_the_comb_without_eye_
     count = len(g.table(a["POSITION"]))
     a["_COAT_COMB"] = g.put(np.tile(np.array([0, 0, 1], "f4"), (count, 1)))
     a["_MARK"] = g.put((np.arange(count) % 256).astype("u1"))
+    # Byte matrices have padding after each column, not only after each row.
+    rows = np.tile(np.array([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0], "u1"), (count, 1))
+    a["_FRAME"] = len(g.doc["accessors"])
+    g.doc["accessors"].append({"bufferView": g.hold(rows.tobytes(), 34962), "type": "MAT3", "count": count, "componentType": 5121})
     g.doc["accessors"][a["_MARK"]]["normalized"] = True
     a["_SOURCE"] = g.put(np.arange(count, dtype="u2"))
     done = run(tmp_path, g.bytes(), "bird", parameters={"turned": "15"}, limits={"triangles": 5000, "picture": 128})
@@ -363,6 +392,9 @@ def test_a_new_layout_keeps_an_unknown_attribute_and_turns_the_comb_without_eye_
     attrs = out.doc["meshes"][0]["primitives"][0]["attributes"]
     mark = out.doc["accessors"][attrs["_MARK"]]
     assert mark["componentType"] == 5121 and mark["normalized"]
+    assert np.all(out.table(attrs["_FRAME"]) == np.arange(1, 10))
+    frame = out.doc["accessors"][attrs["_FRAME"]]
+    assert g.view(g.doc["accessors"][a["_FRAME"]]["bufferView"])[:12] * frame["count"] == out.view(frame["bufferView"])
     np.testing.assert_allclose(out.table(attrs["_MARK"]), out.table(attrs["_SOURCE"]) % 256 / 255)
     angle = np.radians(15)
     expected = np.array([-np.sin(angle), 0, np.cos(angle)])

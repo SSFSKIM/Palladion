@@ -17,6 +17,7 @@ from ..standins import pack
 
 _TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 _WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
+_COLUMNS = {"MAT2": 2, "MAT3": 3, "MAT4": 4}
 DEEP = 200
 MOST = 1 << 24  # points that are looked at, each standing of a mesh for itself: a small file may draw one a million times
 MOST_NODES = 1 << 17
@@ -42,6 +43,9 @@ class Drawn(NamedTuple):
 class Glb:
     def __init__(self, doc: dict, data: bytes):
         self.doc, self.data = doc, data
+        # Opted into by figure for a skin with authored vertex data or eyes. Other recipes retain their storage
+        # and winding conventions: changing their output would require new versions for existing assets.
+        self.authored_skin = False
 
     @classmethod
     def read(cls, path: str | Path) -> "Glb":
@@ -110,8 +114,9 @@ class Glb:
     def table(self, i: int, *, raw: bool = False) -> np.ndarray:
         a = self.doc["accessors"][i]
         kind, wide, count = np.dtype(_TYPES[a["componentType"]]).newbyteorder("<"), _WIDE[a["type"]], a["count"]
+        columns = _COLUMNS.get(a["type"], 1)
         if "bufferView" in a:
-            out = self._rows(a["bufferView"], a.get("byteOffset", 0), kind, wide, count, f"accessor {i}")
+            out = self._rows(a["bufferView"], a.get("byteOffset", 0), kind, wide, count, f"accessor {i}", columns)
         elif not 0 <= count <= MOST:  # rows of nothing cost no byte of the file
             raise Unread(f"accessor {i} has {count} rows")
         else:
@@ -120,7 +125,7 @@ class Glb:
             some = s["count"]
             at = self._rows(s["indices"]["bufferView"], s["indices"].get("byteOffset", 0),
                             np.dtype(_TYPES[s["indices"]["componentType"]]).newbyteorder("<"), 1, some, f"accessor {i}")[:, 0].astype(np.int64)
-            by = self._rows(s["values"]["bufferView"], s["values"].get("byteOffset", 0), kind, wide, some, f"accessor {i}")
+            by = self._rows(s["values"]["bufferView"], s["values"].get("byteOffset", 0), kind, wide, some, f"accessor {i}", columns)
             if len(at) and not (0 <= at.min() and at.max() < count):
                 raise Unread(f"accessor {i} names a row that it hasn't")
             out = out.copy()
@@ -134,25 +139,31 @@ class Glb:
         old = self.doc["accessors"][i]
         rows = self.table(i, raw=True)[source]
         a = {k: v for k, v in old.items() if k not in ("sparse", "byteOffset")}
-        # A vertex starts on a four-byte boundary even when its attribute is just one byte.
-        raw = np.ascontiguousarray(rows).view("u1").reshape(len(rows), -1)
-        pad = -raw.shape[1] % 4
+        # Each vertex and each column of a matrix start on a four-byte boundary.
+        columns = _COLUMNS.get(a["type"], 1)
+        raw = np.ascontiguousarray(rows).view("u1").reshape(len(rows), columns, -1)
+        pad = -raw.shape[2] % 4
         if pad:
-            raw = np.pad(raw, ((0, 0), (0, pad)))
+            raw = np.pad(raw, ((0, 0), (0, 0), (0, pad)))
         a["count"], a["bufferView"] = len(rows), self.hold(raw.tobytes(), 34962)
-        if pad:
-            self.doc["bufferViews"][a["bufferView"]]["byteStride"] = raw.shape[1]
+        if pad and columns == 1:
+            self.doc["bufferViews"][a["bufferView"]]["byteStride"] = raw.shape[2]
         for key, f in (("min", np.min), ("max", np.max)):
             if key in a:
                 a[key] = f(rows, axis=0).tolist()
         self.doc["accessors"].append(a)
         return len(self.doc["accessors"]) - 1
 
-    def _rows(self, view: int, at: int, kind: np.dtype, wide: int, count: int, what: str) -> np.ndarray:
+    def _rows(self, view: int, at: int, kind: np.dtype, wide: int, count: int, what: str, columns: int = 1) -> np.ndarray:
         raw = self.view(view)
-        step = self.doc["bufferViews"][view].get("byteStride") or kind.itemsize * wide
-        if at < 0 or count < 0 or step < kind.itemsize * wide or (count and at + step * (count - 1) + kind.itemsize * wide > len(raw)):
+        column = kind.itemsize * (wide // columns)
+        pad = -column % 4 if columns > 1 else 0
+        row = (column + pad) * columns
+        step = self.doc["bufferViews"][view].get("byteStride") or row
+        if at < 0 or count < 0 or step < row or (count and at + step * (count - 1) + row - pad > len(raw)):
             raise Unread(f"{what} lies outside its view")
+        if pad:
+            return np.ndarray((count, columns, wide // columns), kind, raw, at, (step, column + pad, kind.itemsize)).reshape(count, wide)
         return np.ndarray((count, wide), kind, raw, at, (step, kind.itemsize))
 
     def put(self, table: np.ndarray, *, corners: bool = False) -> int:
@@ -242,7 +253,11 @@ class Glb:
             yield n, node, here
             todo.extend((c, here, deep + 1) for c in node.get("children", ()))
 
-    def _posed(self, primitive: dict, skin: dict, places: dict[int, np.ndarray], points: np.ndarray) -> np.ndarray:
+    def reflected(self, joints: np.ndarray) -> bool:
+        """A mirrored node goes into every joint's inverse bind matrix when the card puts it on bones."""
+        return self.authored_skin and bool((np.linalg.det(joints[:, :3, :3]) < 0).all())
+
+    def _posed(self, primitive: dict, skin: dict, places: dict[int, np.ndarray], points: np.ndarray) -> tuple[np.ndarray, bool]:
         """A mesh on a skeleton stands where its bones are, whatever its own node says."""
         joints = np.array([places[j] for j in skin["joints"]])
         if "inverseBindMatrices" in skin:
@@ -253,7 +268,7 @@ class Glb:
                 m = joints[j]
                 out += w[:, None] * (np.einsum("nij,nj->ni", m[:, :3, :3], points) + m[:, :3, 3])
                 whole += w[:, None]
-        return np.where(whole > 0, out / np.where(whole > 0, whole, 1), points)
+        return np.where(whole > 0, out / np.where(whole > 0, whole, 1), points), self.reflected(joints)
 
     def _standings(self, node: dict, here: np.ndarray) -> list[np.ndarray]:
         """Where a node's mesh stands: with the node, or at each of the places about it that its copies have."""
@@ -296,12 +311,13 @@ class Glb:
                     faces = np.stack([faces[:-2], np.where(odd, faces[2:], faces[1:-1]), np.where(odd, faces[1:-1], faces[2:])], 1)
                 if len(faces) and (faces.max() >= len(points) or faces.min() < 0):
                     raise Unread(f"a triangle of {node.get('name') or n} names a point that isn't there")
-                points = (self._posed(p, self.doc["skins"][node["skin"]], places, points) if "skin" in node
-                          else points @ here[:3, :3].T + here[:3, 3])
+                if "skin" in node:
+                    points, mirrored = self._posed(p, self.doc["skins"][node["skin"]], places, points)
+                else:
+                    points, mirrored = points @ here[:3, :3].T + here[:3, 3], bool(np.linalg.det(here[:3, :3]) < 0)
                 if not np.isfinite(points).all():
                     raise Unread(f"has a point of {node.get('name') or n} that is nowhere")
-                yield Drawn(str(node.get("name") or f"node {n}"), points, faces, p,
-                            "skin" not in node and bool(np.linalg.det(here[:3, :3]) < 0))
+                yield Drawn(str(node.get("name") or f"node {n}"), points, faces, p, mirrored)
         except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError) as e:
             raise Unread(f"is broken: {type(e).__name__}: {e}") from None
 

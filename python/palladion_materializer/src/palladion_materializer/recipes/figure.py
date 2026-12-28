@@ -61,6 +61,7 @@ def make(job: Job) -> dict:
         eyes: dict[str, list[Piece]] = {}
         if body != "person" and set(EYES) <= {n.get("name") for _, n, _ in g.nodes() if "mesh" in n}:
             eyes = {name: [] for name in EYES}
+        g.authored_skin = bool(eyes) or any(k.startswith("_") for m in g.doc["meshes"] for p in m["primitives"] for k in p["attributes"])
         found = {} if eyes else thing.pictured(g, job, living)
         found |= thing.within(g, form["limits"], ask, living, apart=frozenset(eyes)) | _stood(g, form, ask, body, has)
         pieces, tree, called = _read(g, eyes)
@@ -151,6 +152,7 @@ def _read(g: Glb, apart: dict[str, list[Piece]] | None = None) -> tuple[list[Pie
                 its = np.array([placed[j] for j in skin["joints"]])
                 if "inverseBindMatrices" in skin:
                     its = its @ g.table(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)[: len(its)].astype(float)
+                over = g.reflected(its)
                 sets = [k for k in range(8) if f"JOINTS_{k}" in p["attributes"]]
                 which = np.concatenate([g.table(p["attributes"][f"JOINTS_{k}"]).astype(np.int64) for k in sets], 1)
                 share = np.concatenate([g.table(p["attributes"][f"WEIGHTS_{k}"]).astype(float) for k in sets], 1)
@@ -164,8 +166,9 @@ def _read(g: Glb, apart: dict[str, list[Piece]] | None = None) -> tuple[list[Pie
                 if k < 0:
                     k = int(np.linalg.norm(at - (points @ here[:3, :3].T + here[:3, 3]).mean(0) @ OURS.T, axis=1).argmin())
                 m = np.repeat(here[None], len(points), 0)
+                over = bool(np.linalg.det(here[:3, :3]) < 0)
                 which, share = np.full((len(points), 1), k), np.ones((len(points), 1))
-            if over := "skin" not in node and bool(np.linalg.det(here[:3, :3]) < 0):
+            if over:
                 faces = faces[:, ::-1]
             posed = np.einsum("nij,nj->ni", m[:, :3, :3], points) + m[:, :3, 3]
             where = apart.get(node.get("name"), pieces) if apart else pieces
