@@ -129,6 +129,8 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-# 87: how much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
+# 87: a window far away: Light.width and Light.height of a Directional, in radians.
+#     Clear solids: Surface.clear (ClearBody).
+#     How much stronger a finish's contrast makes strong colours: ContrastColor, FinishSection.contrast_color.
 version = 87
-fingerprint = "91094256ead0f9803563443ab21a410178aa62936c550c6a057c4b4ac6f1bfee"
+fingerprint = "2b7e307f530dd654fd2883eb920db8d69c47d90bfedae30611ae24939b7813cf"

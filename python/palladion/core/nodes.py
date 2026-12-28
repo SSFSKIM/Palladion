@@ -2510,6 +2510,17 @@ class SurfaceLines:
     width: float = 0.01  # frame units, as a stroke's
 
 
+@dataclass(frozen=True)
+class ClearBody:
+    """The inside of a clear solid, which light goes through, bent (package.fbs `ClearBody`): its surface's `base_color` is what white
+    light has become after `depth`, and `roughness` that of its faces."""
+
+    ior: float = 1.5     # glass; air is 1, a bubble in another
+    depth: float = 0.0   # in the scene's units; 0: a mesh's own mean thickness
+    thin: bool = False   # one sheet stands for a wall with two faces
+    own: bool = False    # `depth` is a function's own mean thickness, by its own numbers: the package has it as large as its node makes it
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
@@ -2548,6 +2559,8 @@ class Surface(Node):
 
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
+
+    `clear`: it is a clear solid, seen through its bending faces (ClearBody); it then has one colour and nothing on it.
 
     `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
@@ -2600,7 +2613,7 @@ class Surface(Node):
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
-                 tangents=None, values=None, colors=None, holes: bool = False, **kw):
+                 tangents=None, values=None, colors=None, holes: bool = False, clear: ClearBody | None = None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -2613,6 +2626,7 @@ class Surface(Node):
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
         self.lights_others = thrown(lights_others)
+        self.clear = clear
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:
@@ -2839,6 +2853,18 @@ LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightK
 SUN_SIZE = 0.0093  # the real sun's, radians across (package.fbs Light.angular_size)
 
 
+def window_size(said, called: str) -> tuple[float, float]:
+    """How wide and how high a window far away looks, `angular_size=(wide, high)`."""
+    try:
+        wide, high = (float(v) for v in said)
+    except (TypeError, ValueError):
+        wide = high = 0.0
+    if not (1e-4 <= wide <= 2.8 and 1e-4 <= high <= 2.8):
+        raise ValueError(f"{called}(angular_size={said!r}): how wide and high a window far away looks, two numbers of radians up to 2.8, "
+                         "`(17 * P.DEGREES, 25 * P.DEGREES)`")
+    return wide, high
+
+
 def thrown(value) -> float:
     """How much of what is seen of its glow a thing throws."""
     out = float(value)
@@ -2873,7 +2899,8 @@ class Light(Node):
     numbers are linear, and may go beyond 1.
 
     - "directional": a sun, shining along its local -Z, `illuminance` in lux. `angular_size` is how wide it looks, in
-      radians, the real sun's unless stated.
+      radians, the real sun's unless stated. Two numbers, `(wide, high)`, make it a window far away, upright, whose shape is
+      seen in what is polished.
     - "rectangle": an evenly bright panel of `size=(width, height)` metres, shining along its local -Z, and along +Z too
       with `two_sided=True`; `power` in lumens, the whole panel's. `aim` turns it and finds the power.
     - "ball": a lamp at a place, a ball of `radius` metres (0, a point, unless stated) that shines every way alike; `power`
@@ -2931,7 +2958,7 @@ class Light(Node):
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
-                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows=None,
+                 angular_size: float | tuple[float, float] | None = None, horizon=None, ground=None, casts_shadows=None,
                  picture: np.ndarray | None = None, unseen: bool = False, caps=(),
                  radius=None, cone=None, softness=None, stands_in: Node | None = None, only=None, exclude=None, **kw):
         if kind not in LIGHT_KINDS:
@@ -2959,7 +2986,10 @@ class Light(Node):
         if picture is not None and (picture.dtype != np.float16 or picture.ndim != 3 or picture.shape[2] != 3 or
                                     picture.shape[1] != 2 * picture.shape[0] or not picture.size):
             raise ValueError(f"Light(picture=...): 16-bit floats of three colours, twice as wide as high, not {picture.shape} of {picture.dtype}")
-        if angular_size is not None and not 0 <= angular_size <= math.pi:
+        if angular_size is not None and np.ndim(angular_size):
+            size = window_size(angular_size, "Light")
+            angular_size = 2 * math.sqrt(size[0] * size[1] / math.pi)  # the disc as large, for what knows no other shape
+        elif angular_size is not None and not 0 <= angular_size <= math.pi:
             raise ValueError(f"Light(angular_size={angular_size!r}): how wide the sun looks, from 0 to pi radians")
         super().__init__(*children, **kw)
         self.light_kind = LIGHT_KINDS[kind]
@@ -3118,7 +3148,7 @@ class Density(Node):
     NAMES = ("table",)
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
-    maps, color_by, color_scale, shader = (), None, None, None  # what else a surface's colour may come from
+    maps, color_by, color_scale, shader, clear = (), None, None, None, None  # what else a surface's colour may come from
     sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,

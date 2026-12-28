@@ -1165,7 +1165,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows(), .diffuse = matte, .specular = glint};
         switch (light.kind()) {
           case schema::LightKind::Directional:
-            lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size();
+            lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size(), lamp.wide = light.width(), lamp.high = light.height();
             if (lamp.lux > 0) shines(lamp);
             break;
           case schema::LightKind::Rectangle:
@@ -1939,6 +1939,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const std::vector<bool> had = had_by(scene);
   for (std::uint32_t i = 0; i < had.size(); ++i)
     if (const schema::Light* l = had[i] ? nodes[i]->kind_as_Light() : nullptr) {
+      const auto nothing_matte = [](const schema::Property* p) {
+        const schema::Constant* c = p->value_as_Constant();
+        return p->id() == PropertyId::LightDiffuse && c && c->values() && c->values()->size() && c->values()->Get(0) <= 0;
+      };
+      if (l->picture() && l->unseen() && nodes[i]->properties() && std::any_of(nodes[i]->properties()->begin(), nodes[i]->properties()->end(), nothing_matte)) continue;  // mirrored alone
       const bool sky = l->kind() == schema::LightKind::Sky || l->kind() == schema::LightKind::Environment, fill = l->kind() == schema::LightKind::Fill;
       skies = skies || sky, casts = casts || (sky && l->casts_shadows()), stated = stated || (fill && !l->automatic());
       if (fill && l->automatic()) automatic = l;

@@ -32,7 +32,7 @@ def evaluated(wire: bytes, pld_ir: str, tmp) -> Iterator[float]:
     while todo:
         it = todo.pop()
         if isinstance(it, dict):
-            todo += [v for k, v in reversed(it.items()) if k not in ("kind", "resource", "verbs") and not (k in unset and _read(v) == unset[k])]
+            todo += [v for k, v in reversed(it.items()) if k not in ("kind", "resource", "verbs") and not (k in unset and _alike(_read(v), unset[k]))]
         elif isinstance(it, list):
             todo += reversed(it)
         else:
@@ -41,6 +41,11 @@ def evaluated(wire: bytes, pld_ir: str, tmp) -> Iterator[float]:
 
 def _number(v) -> float:
     return float.fromhex(v) if isinstance(v, str) else float(v)
+
+
+def _alike(a: list | None, b: list) -> bool:
+    """But for the last digits: a turn that comes out as 0 on one processor is 1e-17 on another, and would count there."""
+    return a is not None and len(a) == len(b) and all(x == y or abs(x - y) < 1e-9 for x, y in zip(a, b))
 
 
 def _read(v) -> list | None:
