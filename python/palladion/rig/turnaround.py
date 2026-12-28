@@ -254,7 +254,9 @@ class Head(Acting):
             v._unsettled = False
             does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), fold(opens * self._tall[i]),
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if own and s.shoulders else s.other_way(stands[1])))
-            (v._lay if v._as is None else v._as.lay)(does, {(s.own(part), s.own_shape(what)): w for (part, what), w in pose.items()}, later)
+            its = {(s.own(part), s.own_shape(what)): w for (part, what), w in pose.items()}
+            v._choose(its, does.blink)
+            (v._lay if v._as is None else v._as.lay)(does, its, later)
             doing.append(does)
         for s, much, does in zip(self._sides, near, doing) if self._several else ():
             s.view._as.bend_features()
@@ -626,7 +628,9 @@ def _check(views, body) -> None:
         raise ValueError("a head has one view at least: `P.Head(front, quarter, side)`, each a `P.Face`")
     if odd := next((v for v in views if not isinstance(v, Face)), None):
         raise TypeError(f"a head is made of `P.Face`s, one for each side it is drawn from, not of {odd!r}")
+    own = {part: tuple(n for n in dict.fromkeys(n for v in views for n in v.features.drawings[part]) if any(n in v._worn.get(part, ()) for v in views)) for v in views for part in v._worn}
     for i, v in enumerate(views):
+        v.features.wear({part: names for part, names in own.items() if part in v._worn}, also=own)
         v._alone()
         if v._body is not None:
             raise ValueError("the body is the head's, the same under every view: `P.Head(front, side, body=bust, collar=...)`")

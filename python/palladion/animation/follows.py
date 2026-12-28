@@ -35,6 +35,7 @@ class Follows(ManimAnimation):
         super().__init__(mobject, run_time=0.0, suspend_mobject_updating=False)
         self._sets, self.target_mobject, self._comes_out_as, self._method = sets, now, pairs, method
 
+    _figures = ()  # those of the family that are placed whole, and draw what their own values say
     _unplaced = ()  # the axes on which it goes by where it stands, which the script does not know
 
     def _plan(self, compiler):

@@ -626,6 +626,14 @@ class Features:
             # As one view of a head it has the skin's own lips drawn there, so between them it goes nearly straight out (`skin.Jaw`).
             self.opens, self.opens_in_head = (Piece(OPENS, part, Alike(verbs, self._with_corners(made, [seen(m, *by) for m in made.values()]), self.form), ink.mouth) for by in ((), ((.06, .06),)))
 
+    def wear(self, drawings: Mapping[str, Sequence[str]], also: Mapping[str, Sequence[str]] = {}) -> None:
+        """Has some of them be drawings of their own, by their names, which are shapes a pose may say too: nothing else is drawn there, and the chin goes as it does.
+        `also`: those of another view of its head."""
+        self.pieces = [p for p in self.pieces if p.part not in drawings]
+        self.drawings |= {part: (*(had := self.drawings[part]), *(n for n in names if n not in had)) for part, names in {**also, **drawings}.items()}
+        if "mouth" in drawings:
+            self.opens = self.opens_in_head = None
+
     def __deepcopy__(self, memo) -> "Features":
         return self  # never changed
 

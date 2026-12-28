@@ -497,6 +497,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.timeline.mapped import _apart, _numbers, _Some
     from palladion.timeline.presence import _subtree
 
+    from .animate import NODE_ONLY
     from .spin import lie_flat
 
     if name == "set_value" and isinstance(h, DecimalNumber):  # it goes by its tracker
@@ -541,9 +542,15 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
             setattr(x, name, args[0])
         else:
             getattr(x.always if always else x, name)(*args, **kwargs)
+    # What a figure draws goes by values of its own, which each copy has again: placed as a whole, it is its own node that goes by the value.
+    figures = [x for x in families[0] if getattr(x, "_SAYS_ITS_SHAPE", False)] if name in NODE_ONLY else []
+    drawn = {id(m) for x in figures for m in x.get_family()} - {*map(id, figures)}
     pairs, seen = [], set()
     for real, a, b in zip(*families, strict=True):
-        if real.node is None:
+        if real.node is None or id(real) in drawn:
+            continue
+        if any(real is x for x in figures):
+            pairs.append((real, real.node, a.node, b.node))
             continue
         trees = [_subtree(x.node) for x in (real, a, b)]
         if len({len(t) for t in trees}) > 1:
@@ -590,7 +597,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
                                           else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
-    item._unknown, item._unplaced = unknown, kept
+    item._unknown, item._unplaced, item._figures = unknown, kept, figures
     item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, Part) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 

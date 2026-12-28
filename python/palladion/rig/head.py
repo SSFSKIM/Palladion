@@ -40,10 +40,12 @@ from palladion.timeline.stepped import Stepped
 
 from . import feels
 from .bend import TOLERANCE, Bendable, bendables, cubics
+from .drawings import largest as heaviest
+from .drawn import Drawings, One
 from .expressions import EXPRESSIONS
 from .face import BACK, BROWS, EYES, Drawn, Features, Ink, Line, Piece
 from .far import limits
-from .felt import OPENS, SHAKES, Feels, on_mouth, shown
+from .felt import OPENS, SHAKES, Feels, nearest, on_mouth, shown
 from .form import Alike, Form, Turn, _none, _one, leaning
 from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
@@ -53,7 +55,7 @@ from .places import Follow
 from .points import Place
 from .pose import FELT, Controls, follows
 from .posed import Posed
-from .reads import Pair, by_itself, now, place_of, write
+from .reads import Pair, by_itself, held, hold, now, place_of, write
 from .sees import Sees
 from .sheet import Laid, Sheet
 from .skeleton import SIDES, Placed
@@ -523,6 +525,10 @@ class Face(Acting):
     drawing instead. A brow is then that drawing, a shape or a line, bent; an eye and a mouth take its places and give way to ones that open
     and close.
 
+    **A feature of several drawings**, `mouth=P.Drawings({"rest": closed, "smile": smile, "oh": oh})`, or the same for one side's eye or brow, each drawn where it lies on the head: one is
+    seen at a time, which is the one that comes nearest to what a pose, an expression or a feeling says, and no change of it is so short that it flickers. What they are called
+    says when: "smile", "frown", "oh" and the other shapes of a face, `"shut"` of an eye that blinks, and any name of your own, which a pose may say.
+
     `round`: the form the head has, `((x, y), width, height)`; its drawings' box unless given. `view`: how far it is turned in the drawing, one
     angle to positive x or (aside, up); from where its eyes are unless given. That is its `turn` as long as nobody says another: **0 is at us**,
     of a face as of a `P.Head`, however it is drawn. `nose` stands out of the form, `neck` is the place it turns about,
@@ -548,10 +554,14 @@ class Face(Acting):
         art, eyes, brows = [m for m in art if m is not None], eyes or {}, brows or {}
         self._given = {"eyes": eyes, "brows": brows, "mouth": mouth}
         ink = _ink(ink, eyes)
+        self._worn = {}  # the features that are several drawings: these by their names
+        eyes, brows = ({s: self._wears(f"{s} {what}", v) for s, v in given.items()} for what, given in (("eye", eyes), ("brow", brows)))
+        mouth = self._wears("mouth", mouth)
         places = {"eyes": {s: _eye(eyes[s], s) for s in eyes}, "brows": {s: _brow(brows[s], s) for s in brows}, "mouth": None if mouth is None else _mouth(mouth)}
         self.form = _form(art, places, round, view, nose, neck)
         own = {f"{s} brow": _drawn(brows[s]) for s in brows if isinstance(brows[s], Mobject)}
         self.features = Features(self.form, **places, ink=ink, shapes=shapes, own=own)
+        self.features.wear({part: tuple(them) for part, them in self._worn.items()})
         rx, ry, _ = self.form.radii
         self._mouth_at = None if mouth is None else self._mouth_from(self.form.front(places["mouth"]), eyes)
         self._chin = np.array(tuple(chin)[:2], float) if chin is not None else self.form.seen([(0.0 if mouth is None else self._mouth_at[0], -.88 * ry)])[0]
@@ -591,6 +601,7 @@ class Face(Acting):
         if body is not None:
             self._put_body(body, [(self._under, np.eye(2), np.zeros(2))])
         self._on_skin = self._way(1.0, None, None)  # how a drawing on the head itself is bent, there or not: light on the features goes by it
+        self._ones = {part: self._put_on(them) for part, them in self._worn.items()}
         if art:
             self.add(*art)
         self._members_changed()
@@ -598,6 +609,45 @@ class Face(Acting):
 
     def __repr__(self) -> str:
         return f"<Face, {len(self.expressions)} expressions>"
+
+    # -- features that are several drawings --------------------------------------------------
+    def _wears(self, part: str, given):
+        """A feature as it is given, or of several drawings the first, by which it has its place."""
+        if not isinstance(given, Drawings):
+            return given
+        if given._row is not None or not all(isinstance(n, str) for n in given.names):
+            raise ValueError(f"{part}: its drawings each have a name that says when it is seen, P.Drawings({{\"rest\": ..., \"smile\": ...}}), and stand in no row")
+        if given.apart is None:  # which have the same points and are one drawing between them
+            given._unpair()
+        self._worn[part] = dict(given._given)
+        return given._given[given.names[0]]
+
+    def _put_on(self, them: Mapping[str, Mobject]) -> tuple:
+        """Lays the drawings of a feature on the head: which of them is seen, held for all of a frame, and what that comes to."""
+        shown, comes = self._own(Pair()), self._own(ValueTracker(0.0))
+        for i, d in enumerate(them.values()):
+            _taken_out(d)
+            one = One(d)
+            one.visible = X.eq(held(shown, comes), float(i))
+            self._drawn_on.add(one)
+            self._bend_art([one], self._on_skin)
+        return shown, comes
+
+    def _choose(self, pose: Mapping, blink) -> None:
+        """Has the drawing seen that comes nearest to how much there is of each shape."""
+        for part, (shown, comes) in self._ones.items():
+            much, names = {}, [*self._worn[part]]
+            for (p, what), v in pose.items():
+                if p == part and what[0] == "drawing" and (n := nearest(what[1], names)) != names[0]:
+                    much[n] = much.get(n, 0.0) + v
+            if part.endswith("eye") and (n := nearest("shut", names)) != names[0]:
+                much[n] = X.maximum(much.get(n, 0.0), blink)
+            weighs = [1.0 - sum(much.values()), *(much.get(n, 0.0) for n in names[1:])]
+            hold(shown, comes, heaviest([X.lift(v) for v in weighs]))
+
+    def _change(self) -> dict:
+        """One of its drawings takes another's place."""
+        return dict.fromkeys(self._worn, 0.0)
 
     def _goes_to(self) -> tuple[tuple[float, float], tuple[float, float]]:
         return limits(self._itself)
@@ -866,7 +916,8 @@ class Face(Acting):
         turn, stands = self._standing(Turn(*(fold(v - at) if at else v for v, at in ((turned, yaw), (nods, pitch))), roll), turned, nods)
         does = does._replace(turn=turn, stands=stands, lean=fold(leaning(turned, nods, roll) - leaning(yaw, pitch, 0.0, math)))
         self._turn_body(turn, stands)
-        self._lay(does, self._shapes(), lambda late: self._later(does.turn, late))
+        self._choose(pose := self._shapes(), does.blink)
+        self._lay(does, pose, lambda late: self._later(does.turn, late))
 
     def _lay(self, does: Does, pose: Mapping, later: Callable[[Mapping], Turn]) -> None:
         """Has the drawing do it. `pose`: how much there is of each shape; `later`: the turn of what hangs, by the values it comes after by."""
@@ -931,7 +982,7 @@ class Face(Acting):
 
     def _bend(self, whose: str, live: list) -> None:
         values = [tuple(self._pairs[whose, c].node.read("value", i) for i in (0, 1)) for c in live]
-        for k, (h, verbs, matrix, rest, _, _) in enumerate(self._pieces[whose]):
+        for k, (h, verbs, matrix, rest, _, _) in enumerate(self._pieces.get(whose, ())):
             used = [i for i, c in enumerate(live) if np.any(matrix[:, c])]
             shape = Bendable(verbs, rest, np.ones(int(np.sum(verbs == _V.CubicTo)), np.uint32), np.zeros((len(rest), 0)))
             bend(h, Bent(self, (whose, k), np.eye(2), np.zeros(2)), shape, matrix[:, [live[i] for i in used]], [values[i] for i in used],

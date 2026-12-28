@@ -448,7 +448,7 @@ class Rig(DrawnHands, Breathes, Stages, Feels, Sees):
 
     def _change(self) -> dict:
         them = {n: part._takes_to_change() for n, part in self._sets.items() if isinstance(part, Drawings)}
-        return {n: long for n, long in them.items() if long == 0 or long is not None and self._is_a_figure()}
+        return {n: long for n, long in them.items() if long == 0 or long is not None and self._is_a_figure()} | ({} if (face := self._looks()) is None else face._change())
 
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:

@@ -3,8 +3,11 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig import feels
 from palladion.rig.pose import FELT
+
+from .test_figure import values
 
 D = P.DEGREES
 
@@ -131,3 +134,51 @@ def test_a_tremble_goes_by_the_time_and_not_by_the_script():
     f.set_pose({"feels": "crying"})
     a = np.array(f["mouth"].get_center())
     assert np.isfinite(a).all() and f._clock is not None
+
+
+def mouths(**more) -> P.Drawings:
+    """A mouth of drawings that have nothing in common, each drawn where it lies."""
+    line = lambda *p, **kw: P.VMobject(stroke_color="#402020", stroke_width=5, fill_opacity=0, **kw).set_points_smoothly([(*q, 0) for q in p])  # noqa: E731
+    return P.Drawings({"rest": line((-.25, -.55), (0, -.56), (.25, -.55), key="shut"), "smile": line((-.3, -.45), (0, -.6), (.3, -.45), key="smiles"), "sad": line((-.25, -.65), (0, -.5), (.25, -.65), key="down"),
+                       "oh": P.Ellipse(width=.2, height=.3, fill_color="#402020", fill_opacity=1, stroke_width=0, key="round").move_to((0, -.55, 0)), "wry": P.Square(.1, key="own").move_to((.1, -.5, 0)), **more})
+
+
+def drawn(**more) -> P.Face:
+    head = P.Ellipse(width=2.0, height=2.4, fill_color="#d8a070", fill_opacity=1, stroke_width=0)
+    eye = lambda s: P.Drawings({"rest": P.Dot((.4 * s, .2, 0), radius=.08, color="#222222", key=f"{s} open"), "shut": P.Line((.4 * s - .1, .2, 0), (.4 * s + .1, .2, 0), stroke_color="#222222", key=f"{s} shut")})  # noqa: E731
+    brow = lambda s: [(s * x, y) for x, y in ((.66, .46), (.53, .54), (.4, .57), (.27, .55), (.14, .5))]  # noqa: E731
+    return P.Face(head, eyes={"right": eye(-1), "left": eye(1)}, brows={"right": brow(-1), "left": brow(1)}, mouth=mouths(), **more)
+
+
+def seen(s, tmp, pld_ir, names) -> list[str]:  # noqa: F811
+    """Which of some drawings is there on each frame."""
+    out = []
+    for f in values(s, tmp, pld_ir):
+        there = [n for n in names if f[n]["visible"]]
+        assert len(there) == 1, there
+        out.append(there[0])
+    return out
+
+
+def test_a_mouth_of_several_drawings_goes_through_a_feeling_without_a_flicker(pld_ir, tmp_path):  # noqa: F811
+    s, r = P.Scene(fps=24), P.Rig(joints={"neck": (0, 4)}, chains={})
+    f = drawn()
+    r.add(f.shift((0, 5, 0)), on="neck", name="face")
+    s.add(r)
+    s.play(P.Act(r, {(.2, 1.2): {"feels": "happy"}, (2.4, 4.0): {"feels": "sad", "swallows": 1}, 4.6: {"mouth": "wry"}, 5.4: {"face": "surprised"}, 6.0: {"face": {"blink": 1}}, 6.4: {"face": {"blink": 0}}}))
+    names = ["shut", "smiles", "down", "round", "own"]
+    mouth = seen(s, tmp_path, pld_ir, names)
+    goes = [m for k, m in enumerate(mouth) if not k or m != mouth[k - 1]]
+    assert goes == ["shut", "smiles", "shut", "down", "own", "round"]
+    runs = np.diff([k for k, m in enumerate(mouth) if not k or m != mouth[k - 1]])
+    assert runs.min() >= 3  # an eighth of a second
+
+
+def test_a_drawing_of_an_eye_that_is_shut_blinks(pld_ir, tmp_path):  # noqa: F811
+    s, f = P.Scene(fps=24), drawn()
+    s.add(f)
+    s.play(P.Act(f, {.5: {"blink": 1}, .8: {"blink": 0}, 1.4: {"turn": .3}}))
+    eye = seen(s, tmp_path, pld_ir, ["1 open", "1 shut"])
+    assert eye[0] == eye[-1] == "1 open" and "1 shut" in eye[8:16]
+    with pytest.raises(ValueError, match="stand in no row"):
+        P.Face(P.Circle(), mouth=P.Drawings([P.Square(), P.Circle()]))

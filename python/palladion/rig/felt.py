@@ -38,6 +38,23 @@ def shown(felt: Mapping, seconds, seed: int) -> dict:
     return {(part, what[-1] if isinstance(what, tuple) else what): v for (part, what), v in told.items()}
 
 
+#: Which other drawing of a feature shows what it has none for, the nearest first; what isn't here or has none of them shows it as it is at rest.
+NEAREST = {"smile": ("content", "grin", "happy"), "grin": ("happy", "smile", "laugh"), "laugh": ("open", "grin", "happy", "ah", "smile"), "frown": ("sad", "pout"), "smirk": ("sly", "smile"), "sly": ("smirk", "smile"),
+           "pout": ("press", "frown", "sad"), "sneer": ("snarl", "frown", "angry"), "press": ("closed", "rest", "tight"), "snarl": ("angry", "sneer", "teeth", "frown"), "oh": ("o", "open", "ah", "gasp"),
+           "wail": ("ah", "open", "oh", "sad", "frown"), "yawn": ("open", "ah", "oh"),
+           "wide": ("open wide", "open"), "glad": ("shut", "closed", "smile"), "shut": ("closed", "blink", "glad"), "low": ("half", "sleepy", "narrow"), "narrow": ("low", "half"), "angry": ("narrow", "low"),
+           "sad": ("low", "afraid"), "up": ("raised", "surprised"), "lazy": ("low",), "afraid": ("sad", "up")}
+
+
+def nearest(shape: str, names: Sequence[str]) -> str:
+    """Which of a feature's own drawings, called `names`, shows a shape."""
+    if shape in names:
+        return shape
+    if shape in CORNERS.values():  # one corner of a mouth alone is no drawing
+        return names[0]
+    return next((n for n in NEAREST.get(shape, ()) if n in names), names[0])
+
+
 def on_mouth(pose: Mapping, more: Mapping) -> dict:
     """The shapes of a face's features, `{(part, ("drawing", name)): how much}`, with what a feeling does to them besides."""
     get = lambda k: more.get(("face", k), 0.0)  # noqa: E731
@@ -173,4 +190,4 @@ def _at_once(part: str, names: Sequence[str], moves: dict, begins: dict, start: 
         begins.update({(at, c): at for c in controls} if at else {})
 
 
-__all__ = ["CORNERS", "Feels", "body", "on_mouth", "shown"]
+__all__ = ["CORNERS", "Feels", "body", "nearest", "on_mouth", "shown"]
