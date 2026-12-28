@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "palladion/eval/expr_program.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/tables.h"
 #include "palladion/ir/container.h"
@@ -73,9 +73,13 @@ struct Box3 {
 class Shape {
  public:
   Shape(std::span<const double> points, std::span<const std::uint32_t> corners, bool clear);
-  /// A grid of `across` by `along` points, `point(i, j)`: worked out when its triangles are first asked for; its box is that of
-  /// a few of them, a little larger.
-  Shape(std::uint32_t across, std::uint32_t along, std::function<V3(std::uint32_t, std::uint32_t)> point);
+  /// A grid of `across` by `along` points, x, y and z of each of some places in it by `points`: worked out when its triangles
+  /// are first asked for; its box is that of a few of them, a little larger.
+  struct Place {
+    std::uint32_t a, b;
+  };
+  using Points = std::function<void(std::span<const Place>, std::span<double>)>;
+  Shape(std::uint32_t across, std::uint32_t along, Points points);
   Shape(const Shape&) = delete;
   Shape& operator=(const Shape&) = delete;
 
@@ -90,10 +94,11 @@ class Shape {
   std::span<const V3> few() const { return few_; }
   bool clear() const { return clear_; }  // its colours are see-through
 
-  /// Boxes over the triangles; made when first asked. A node without triangles of its own has its first child behind it.
+  /// Boxes over the triangles that have an area (a formula may hold back a thousand in one point); made when first asked. A node
+  /// without triangles of its own has its first child behind it.
   struct Node {
     Box3 box;
-    std::uint32_t first = 0, count = 0, second = 0;
+    std::uint32_t first = 0, count = 0, second = 0;  // count: 4 at most
   };
   struct Tree {
     std::vector<Node> nodes;
@@ -108,7 +113,7 @@ class Shape {
 
  private:
   std::uint32_t across_ = 0, along_ = 0;
-  std::function<V3(std::uint32_t, std::uint32_t)> make_;
+  Points make_;
   mutable std::vector<double> own_points_;
   mutable std::vector<std::uint32_t> own_corners_;
   mutable std::span<const double> points_;
@@ -213,7 +218,7 @@ class Solids {
   std::vector<char> cut_;               // by node: a Cutter acts on it
   std::int32_t sky_ = -1;               // the light whose picture the camera sees behind everything
   std::vector<std::uint32_t> child_;    // which child
-  std::vector<std::shared_ptr<const eval::Program>> formula_;
+  std::vector<std::shared_ptr<const eval::RowFormula>> formula_;  // by node: of a surface that is one
   std::optional<eval::RowTables> tables_;
   struct Kept {
     std::mutex lock;

@@ -3,7 +3,7 @@
 #include "../view3d/surfaces.slang"
 #include "../view3d/copied.slang"
 #include "../rays/let_by.slang"
-#include "../rays/nearest.slang"
+#include "../rays/past.slang"
 
 // A lamp that casts; shadows.h's CastLamp.
 struct CastLamp {
@@ -98,9 +98,13 @@ struct Spot {
     float off;            // how far from the surface its rays begin: past what the bits of its place are worth
     float3 lift;          // and the way there
     float past;           // and how far on its other side
+    LeftDraw own;
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a leaf that light falls through
+#ifdef MANY
+    uint2 behind;         // the lamps for which that holds
+#endif
     float3 start(float2 pixel) {  // of a ray from a place in the pixel, before its lift
         const float2 o = within.at(pixel);
         return at + across * o.x + down * o.y;
@@ -125,11 +129,14 @@ bool answersLight(ShadowFrame* f, Surface s) { return surfaceDraw((uint*)(uint64
 Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     const SurfaceCamera c = f->camera;
     const float2 px = float2(p) + s.place;
-    const Start from = startOf(c, px, s, answering(s), f->starts == 0u ? 0.0 : asfloat(surfaceDraw((uint*)(uint64_t(f) + uint64_t(f->starts)), s)));
+    const Start from = startOf(c, px, s, answering(s), f->starts == 0u ? leastOf(0.0, 0u) : leastOf((uint*)(uint64_t(f) + uint64_t(f->starts)), s));
     Spot o;
-    o.at = from.at, o.flat = from.flat, o.normal = from.normal, o.off = from.off, o.lift = from.lift, o.past = from.past;
+    o.at = from.at, o.flat = from.flat, o.normal = from.normal, o.off = from.off, o.lift = from.lift, o.past = from.past, o.own = from.own;
     o.across = from.across, o.down = from.down, o.within = from.within;
     o.both = f->answers != 0u && answersLight(f, s);
+#ifdef MANY
+    o.behind = thingOf(f, s.triangle).behind;
+#endif
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
@@ -144,6 +151,14 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     return o;
 }
 float3 turned(float4 rows[3], float3 v) { return float3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v)); }
+// The surface as one lamp is asked about: of many only those that its shader names have a share there that anything reads from behind,
+// and the others would take the rays of those that light it.
+Spot forLamp(Spot s, uint lamp) {
+#ifdef MANY
+    s.both = s.both && hasLamp(s.behind, lamp);
+#endif
+    return s;
+}
 // The surface's point as it is at a moment of the shutter.
 Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
 #ifdef MOVES
@@ -356,6 +371,22 @@ bool stopped<let near : bool>(CastScene scene, ShadowFrame* f, uint inside, floa
 // first, which are too few to fill the device, and then one for every four, so that each takes several in turn.
 bool opensGroup(uint o) { return (o & (o < 32768u ? 63u : 255u)) == 0u; }
 
+// The same from a surface with the side `flat` whose own thing is passed over near it.
+bool stoppedPast(CastScene scene, ShadowFrame* f, uint inside, float3 from, float3 way, float far, uint mask, LeftDraw own, float3 flat, inout float hit) {
+    const float end = max(far, 0.0), within = own.within(way, flat);
+    float begin = 0.0;
+    for (uint through = 0; through < 64 && begin < end; ++through) {
+        const Thing met = nearestThing(scene, from, way, begin, end, mask);
+        if (met.at < 0.0) return false;
+        if (!isOwn(own, met, within) && (inside == 0u || met.geometry != 0u || !standsIn(f, inside, met.instance))) {
+            hit = met.at;
+            return true;
+        }
+        begin = onward(met.at, within);
+    }
+    return false;
+}
+
 // Whether a way comes by the box about what is translucent.
 bool nearGlass(ShadowFrame* f, float3 from, float3 way, float far) {
     const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
@@ -476,7 +507,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #else
     const uint mask = f->mask;
 #endif
-    const Spot s = spotThen(f, shown, momentOf(a));
+    const Spot s = spotThen(f, forLamp(shown, lamp), momentOf(a));
     const float3 at = s.start(a.pixel);
     float far, weight;
     const float side = sideTo(l, s);
@@ -496,7 +527,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     const float3 from = s.leaves(at, side), dir = above(way, s.flat * side);
     float hit = 0.0, v = 1.0;
     if (!open) v = 0.0;
-    else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;
+    else if (what != Asks::Glass && solid && (s.own.is() ? stoppedPast(scene, f, l.inside, from, dir, far - s.off, mask, s.own, s.flat, hit) : stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit))) v = 0.0;
     else if (what != Asks::Opaque && sheer) {
         // Of the 64 points of a lamp neighbours are an eighth of its width apart.
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
@@ -545,6 +576,7 @@ bool seesAll(CastLamp l, Spot s) {
 // Point k of the pattern, or the next of its run that the surface can see: a lamp half under a surface's horizon leaves
 // some pixels no point of their own, and "nothing asked" must not count as light.
 CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
+    s = forLamp(s, lamp);
     const CastLamp still = castLamp(f, 0u, lamp);
     const uint table = pointsFor(still);
     CastPoint a = pointAt(f, table, k, s);
@@ -568,6 +600,7 @@ CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
 uint lightsOf(ShadowFrame* f, uint triangle) { return f->reach == 0u ? 7u : drawIn((uint*)(uint64_t(f) + uint64_t(f->reach)), triangle); }
 // Whether any of the lamp can light the surface at any time that the view shows.
 bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
+    s = forLamp(s, lamp);
 #ifdef MOVES
     if (s.only < kMoments) return faces(castLamp(f, s.only, lamp), s);
     const bool still = f->turning == 0u && s.mover == 0u;

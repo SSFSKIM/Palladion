@@ -858,13 +858,14 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         const About about = aboutPixel(p, m, of);
         const Spot spot = spotOf(f, id, s);
         const uint kept = ownLight(p, s.index);
+        const bool3 none = notAsked(kept);  // of a lamp that gives it nothing
         float3 result = lightOf(kept), less = 0.0, known = 0.0;
         bool gathered = false;
         for (uint j = 0; j < f->lamps; ++j) {
             const Seen o = seenFrom(about, j, float2(p) + s.place);
-            if (!(o.trust > 0.0) || !everFaces(f, j, spot)) continue;
+            if (none[j] || !(o.trust > 0.0) || !everFaces(f, j, spot)) continue;
             if (!gathered) less = gatherLess<true>(p, m, width * along[1] / side.y, false, known), gathered = true;
-            result[j] = lerp(result[j], saturate(partBy(o, castLamp(f, kMoments / 2u, j), spot) + less[j]), saturate(o.trust) * on * saturate(2.0 - abs(less[j]) / kWrong));
+            result[j] = shareSaid(lerp(result[j], saturate(partBy(o, castLamp(f, kMoments / 2u, j), spot) + less[j]), saturate(o.trust) * on * saturate(2.0 - abs(less[j]) / kWrong)));
         }
         keepLight(p, s.index, packLight(result, kept >> 30));
     }
