@@ -37,6 +37,8 @@ TIPS = .5
 WORKS_AT, FOR_WORK = {"push": .80, "pull": .96}, 1.4
 #: How much dearer that is where something heavy hangs on the arms: these are ropes then, and the legs lift.
 HANGS_ON = 2.2
+#: How dear it is to have a hand at work behind the chest, for each length of the arm.
+BEHIND = 5.0
 #: How dear it is to have what the hands do bend the back: about the hips, the chest and the shoulders, by the body's weight times its leg.
 BENDS = 1.5, 1.7, 1.1
 #: How much of that counts under a load; and how far, in radians, a chest bends back on the hips and a body leans back, and how dear more of it is.
@@ -251,6 +253,7 @@ def trouble(body: Body, told: Told, b: Bearing, long: np.ndarray) -> np.ndarray:
         weighs = _over(told.force[..., 2]) / HARDEST * (_over(-away[..., 2]) / (np.linalg.norm(away, axis=-1) + 1e-9)) ** 4
         out.append((FOR_WORK * np.sqrt(strong) + HANGS_ON * np.sqrt(weighs)) * (far - best))
         out.append(told.on * 3.0 * _over(.30 - far))
+        out.append(told.on * BEHIND * _over(-np.einsum("ni,nki->nk", b.turns[1][:, :, 0], b.reaches - b.shoulders) / A - .10))
     # Legs: long enough, and one that carries doesn't stand on its last tenth.
     legs = np.linalg.norm(b.feet - b.sockets, axis=-1) / L
     behind = _over(b.sockets[..., 0] - b.feet[..., 0]) / L  # one that is behind comes up on its ball, and is so much the longer
