@@ -264,6 +264,7 @@ class Running {
   LoopRequest& by_;
   std::vector<render::loop::JobId> jobs_;
   Squeeze squeeze_;
+  Crowded crowded_;
 };
 
 }  // namespace palladion::daemon::jobs::detail

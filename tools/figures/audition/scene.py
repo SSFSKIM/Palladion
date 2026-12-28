@@ -34,7 +34,8 @@ def shot(look_at, distance, azimuth, elevation=5, fov=28):
 
 floor = P.Box(80 * big, 80 * big, .1 * big, color="#8d8378", roughness=.75).shift((0, 0, -.05 * big))
 wall = P.Box(80 * big, .1 * big, 20 * big, color="#7f95a0", roughness=.95).move_to((0, (3.2 if person else 5) * big, 9 * big))
-scene.add(floor, wall, who, who.lamp(view, 6, away=3 * big, size=1.2 * big), who.lamp(view, 3.5, side=150 * D, away=3 * big, color="#a9bdf0"), P.Mobject(Light(kind="fill", color="#8b8f98")))
+far = (3 if person else 7) * big  # what walks a long way is in its light all along
+scene.add(floor, wall, who, who.lamp(view, 6, away=far, size=.4 * far), who.lamp(view, 3.5, side=150 * D, away=far, color="#a9bdf0"), P.Mobject(Light(kind="fill", color="#8b8f98")))
 if person:
     TOP = .76
     who.shift(at(0, .55, 0))
@@ -68,19 +69,25 @@ if person:
 else:
     places = who.plain.own_places
     mouth = next((n for n in ("mouth", "bill", "beak", "muzzle", "nose") if n in places), None)
-    food = P.Sphere(radius=.05 * big, color="#c23a1e", roughness=.35).move_to((0, food_of(who.plain)[1] - 1.75 * long, .05 * big))
+    takes = next((n for n, limb in who.plain.card.limbs.items() if limb.fingers), None)  # a trunk, a claw
+    ahead = 1.75 * long - food_of(who.plain)[1]
+    if takes is not None:  # as far as it comes with ease
+        limb = who.plain.chains[takes]
+        _, y, z = who.plain.rig.bones[limb.limb.bones[0]]["rest"][:3, 3]
+        ahead = 1.75 * long - y + max((.85 * limb.long) ** 2 - z * z, .1 * limb.long ** 2) ** .5
+    food = P.Sphere(radius=.05 * big, color="#c23a1e", roughness=.35).move_to((0, -ahead, .05 * big))
     scene.add(food)
     walk = P.Walk(who, to=(0, -1.75 * long, 0))
     sets_out = 1.6
     there = sets_out + walk.there
-    view.set(**shot((0, -1.15 * long, .45 * tall), 3.4 * long + 2.2 * tall, -30, 8))
+    view.set(**shot((0, -1.15 * long, .45 * tall), 3.1 * long + 1.2 * tall, -30, 8))
     poses = {0: {"gaze": view} if who.plain.sees else {}, sets_out - .7: {"gaze": food} if who.plain.sees else {}}
     looks = {"gaze": view} if who.plain.sees else {}
-    if (takes := next((n for n, limb in who.plain.card.limbs.items() if limb.fingers), None)) is not None:  # a trunk, a claw
-        poses |= {there + 1.0: {takes: {"at": food, "holds": food}}, there + 2.2: {takes: {"at": mouth or (0, -2.2 * long, .8 * tall)}} | looks}
+    if takes is not None:
+        poses |= {there + 1.0: {takes: {"at": food, "holds": food}}, there + 2.0: {takes: {"at": mouth or (0, -ahead, .8 * tall)}} | looks, there + 3.0: poses[sets_out - .7], there + 3.6: {takes: {"at": food.get_center(), "holds": None}}, there + 4.4: {takes: None} | looks}
     elif mouth:
         poses |= {there + 1.0: {"head": {"at": food, "with": mouth}}, there + 2.0: {"head": None} | looks}
-    begins = there + 3.0
+    begins = there + (3.0 if takes is None else 4.9)
     for i, w in enumerate(own):
         poses |= {begins + .9 * i: {w: 1}, begins + .9 * i + .5: {w: 0}}
     ends = begins + .9 * len(own)

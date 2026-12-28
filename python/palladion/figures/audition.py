@@ -104,7 +104,7 @@ def _points(figure, S):
 
 def dead(figure) -> list:
     """The words of its face that move next to nothing, with how far each goes as a share of the face's width."""
-    names = [n for n in (*[x + s for x in SIDED for s in ("Left", "Right")], *WHOLE) if n in FACE and not figure._controls.lacks(n)]
+    names = [n for n in (*[x + s for x in SIDED for s in ("Left", "Right")], *WHOLE) if n in FACE and not n.startswith("tears") and not figure._controls.lacks(n)]  # tears move nothing of a face
     if not names:
         return []
     P = _points(figure, figure.posed({"rest": {}} | {n: {n: 1} for n in names}))

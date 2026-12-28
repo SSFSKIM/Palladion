@@ -152,7 +152,7 @@ expect 2 "names 'bogus', not an executor" PALLADION_BATTERY_EXECUTORS=bogus
 # An executor whose validated pass failed gets no unvalidated cost run: it says so, and the job fails.
 gpu=vulkan
 [ "$(uname -s)" = Darwin ] && gpu=metal
-cases='BumpCost\.\*:EncoderCost\.\*:SteadyFrame\.\*:PipelinedRate\.\*'
+cases='BumpCost\.\*:EncoderCost\.\*:UploadCost\.\*:SteadyFrame\.\*:PipelinedRate\.\*'
 expect 0 "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu
 expect 0 "^cost arguments --gtest_filter=$cases" PALLADION_BATTERY_EXECUTORS=$gpu
 expect 1 "skipped $cases: the validated pass failed on $gpu" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
@@ -167,7 +167,7 @@ expect 0 "^told $gpu runs kernels$" PALLADION_BATTERY_EXECUTORS=$gpu
 # timed run of them without validation, five repetitions, with the environment handed through; none after a failed
 # validated pass; no other case runs.
 if [ "$(uname -s)" = Darwin ]; then rateHw=(PALLADION_BATTERY_EXECUTORS=metal); else rateHw=(PALLADION_BATTERY_EXECUTORS=vulkan); fi
-ABSENT='BumpCost|EncoderCost|SteadyFrame' expect 0 "^ran $gpu cost$" PALLADION_GPU_PIPELINED_RATE=1 "${rateHw[@]}"
+ABSENT='BumpCost|EncoderCost|UploadCost|SteadyFrame' expect 0 "^ran $gpu cost$" PALLADION_GPU_PIPELINED_RATE=1 "${rateHw[@]}"
 expect 0 "^cost arguments --gtest_filter=PipelinedRate\.\* --gtest_repeat=5" PALLADION_GPU_PIPELINED_RATE=1 "${rateHw[@]}"
 expect 0 "^candidate today\+compute-src on $gpu$" PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_RULE_CANDIDATE=today+compute-src "${rateHw[@]}"
 expect 1 "skipped PipelinedRate\.\*: the validated pass failed on $gpu" PALLADION_GPU_PIPELINED_RATE=1 FAKE_FAIL_VALIDATED=1 "${rateHw[@]}"

@@ -1419,6 +1419,9 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
 // staging slots shared under reuse, a fill per lifetime) and its runs complete; its bytes are a GPU's.
 TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
 
+// GraphCheck.ChunksAsLongAsTheirWorkAllows' arm on the trace device: its chunks' lengths, and its runs complete.
+TEST_P(Trace, TheUnevenArmRuns) { uneven_arm(ex_); }
+
 // GraphCheck.DefinedByAnother's arm on the trace device: its runs complete, and a fill goes before each ink's pixels.
 TEST_P(Trace, TheDefinedArmRuns) { defined_arm(ex_); }
 

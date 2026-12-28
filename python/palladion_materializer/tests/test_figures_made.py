@@ -658,7 +658,7 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
     assert np.ptp(points[:, 0]) > 0.8 * span and np.ptp(points[wing > 0.9][:, 2]) < 0.12 * span
     up, down = (posed(path, card, {"wings open": 1, "flaps": v})[0][wing > 0.9][:, 2] for v in (1, -1))
     assert up.max() > points[wing > 0.9][:, 2].max() + 0.1 * span and down.min() < points[wing > 0.9][:, 2].min() - 0.1 * span
-    assert set(card["goes"]["flies"]) == {"opens", "with", "beats", "pace"} and card["places"]["left wing's tip"][1] == pytest.approx(span / 2, rel=0.25)
+    assert set(card["goes"]["flies"]) == {"opens", "with", "beats", "strokes", "pace"} and card["places"]["left wing's tip"][1] == pytest.approx(span / 2, rel=0.25)
 
 
 @pytest.mark.parametrize("body, root", [("bird", None), ("four-legged", None), ("bird", "right wing 4")])
