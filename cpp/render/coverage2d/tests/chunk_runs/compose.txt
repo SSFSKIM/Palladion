@@ -1,0 +1,191 @@
+what | median us | slowest us | at today's rates us | times too dear | holds
+compose illustration 90 1080 | chunk complex light 1 | 27.5 | 32.3 | 110.1 | 4.0 | units 1, complex_depth 2, complex_entries 2, complex_masks 4, complex_tiles 1
+compose illustration 90 1080 | chunk edged light 1 | 10.2 | 23.0 | 106.5 | 10.5 | units 1, edged_depth 1, edged_entries 1, edged_tiles 1
+compose illustration 90 1080 | chunk edged 1 | 32.8 | 49.2 | 161.5 | 4.9 | units 1, edged_depth 13, edged_entries 13, edged_payload 121, edged_tiles 1
+compose illustration 90 1080 | chunk complex 1 | 98.7 | 262.5 | 266.5 | 2.7 | units 1, complex_depth 36, complex_entries 36, complex_masks 434, complex_tiles 1
+compose illustration 90 1080 | chunk edged 8 | 27.0 | 168.0 | 180.6 | 6.7 | units 8, edged_depth 9, edged_entries 50, edged_payload 426, edged_tiles 8
+compose illustration 90 1080 | chunk complex 8 | 111.4 | 145.3 | 292.1 | 2.6 | units 8, complex_depth 33, complex_entries 88, complex_masks 994, complex_tiles 8
+compose illustration 90 1080 | chunk records | 15.0 | 153.8 | 263.2 | 17.6 | units 8160
+compose illustration 90 1080 | chunk edged 64 | 25.9 | 114.0 | 424.0 | 16.4 | units 64, edged_depth 11, edged_entries 256, edged_payload 2844, edged_tiles 64
+compose illustration 90 1080 | chunk complex 64 | 81.3 | 241.9 | 547.0 | 6.7 | units 64, complex_depth 33, complex_entries 422, complex_masks 4838, complex_tiles 64
+compose illustration 90 1080 | chunk complex 512 | 96.1 | 165.1 | 2019.1 | 21.0 | units 512, complex_depth 36, complex_entries 2071, complex_masks 27174, complex_tiles 512
+compose illustration 90 1080 | chunk edged 512 | 131.2 | 531.3 | 2245.3 | 17.1 | units 512, edged_depth 13, edged_entries 1793, edged_payload 20321, edged_tiles 512
+compose illustration 90 1080 | chunk complex | 213.2 | 692.8 | 6229.0 | 29.2 | units 1699, complex_depth 36, complex_entries 7070, complex_masks 89622, complex_tiles 1699
+compose illustration 90 1080 | chunk edged | 760.0 | 3160.6 | 14865.7 | 19.6 | units 3991, edged_depth 13, edged_entries 11268, edged_payload 127233, edged_tiles 3991
+compose illustration 90 1080 | chunk all | 925.8 | 1338.5 | 21157.8 | 22.9 | units 13850, complex_depth 36, complex_entries 7070, complex_masks 89622, complex_tiles 1699, edged_depth 13, edged_entries 11268, edged_payload 127233, edged_tiles 3991
+compose illustration 90 1080 | pass in 1732 chunks of 8 | 9236.3 | 11283.1 | 194061.8 | 21.0 | units 13850, complex_depth 36, complex_entries 7070, complex_masks 89622, complex_tiles 1699, edged_depth 13, edged_entries 11268, edged_payload 127233, edged_tiles 3991
+compose illustration 90 1080 | pass in 217 chunks of 64 | 3305.8 | 6417.9 | 42561.8 | 12.9 | units 13850, complex_depth 36, complex_entries 7070, complex_masks 89622, complex_tiles 1699, edged_depth 13, edged_entries 11268, edged_payload 127233, edged_tiles 3991
+compose illustration 90 1080 | pass in 28 chunks of 512 | 1075.7 | 1739.8 | 23661.8 | 22.0 | units 13850, complex_depth 36, complex_entries 7070, complex_masks 89622, complex_tiles 1699, edged_depth 13, edged_entries 11268, edged_payload 127233, edged_tiles 3991
+compose illustration 90 1080 | pass in 4 chunks of 4096 | 1020.3 | 2645.2 | 21261.8 | 20.8 | units 13850, complex_depth 36, complex_entries 7070, complex_masks 89622, complex_tiles 1699, edged_depth 13, edged_entries 11268, edged_payload 127233, edged_tiles 3991
+compose accumulation 2800 1080 | chunk complex light 1 | 18.0 | 24.4 | 110.1 | 6.1 | units 1, complex_depth 2, complex_entries 2, complex_masks 4, complex_tiles 1
+compose accumulation 2800 1080 | chunk edged light 1 | 13.9 | 19.8 | 106.5 | 7.7 | units 1, edged_depth 1, edged_entries 1, edged_payload 1, edged_tiles 1
+compose accumulation 2800 1080 | chunk edged 1 | 75.8 | 96.7 | 399.0 | 5.3 | units 1, edged_depth 66, edged_entries 66, edged_tiles 1
+compose accumulation 2800 1080 | chunk records | 8.8 | 19.8 | 263.2 | 30.1 | units 8160
+compose accumulation 2800 1080 | chunk edged 8 | 62.8 | 98.4 | 527.2 | 8.4 | units 8, edged_depth 66, edged_entries 294, edged_payload 10, edged_tiles 8
+compose accumulation 2800 1080 | chunk complex 1 | 389.0 | 517.6 | 1894.3 | 4.9 | units 1, complex_depth 396, complex_entries 396, complex_masks 1412, complex_tiles 1
+compose accumulation 2800 1080 | chunk edged 64 | 63.2 | 97.2 | 1226.4 | 19.4 | units 64, edged_depth 66, edged_entries 1463, edged_payload 206, edged_tiles 64
+compose accumulation 2800 1080 | chunk complex 8 | 382.2 | 506.6 | 2804.0 | 7.3 | units 8, complex_depth 396, complex_entries 2020, complex_masks 12724, complex_tiles 8
+compose accumulation 2800 1080 | chunk edged 512 | 91.7 | 141.7 | 4290.9 | 46.8 | units 512, edged_depth 66, edged_entries 5735, edged_payload 3145, edged_tiles 512
+compose accumulation 2800 1080 | chunk complex 64 | 387.0 | 629.9 | 7510.9 | 19.4 | units 64, complex_depth 396, complex_entries 10320, complex_masks 75200, complex_tiles 64
+compose accumulation 2800 1080 | chunk complex 512 | 407.6 | 892.2 | 16012.4 | 39.3 | units 512, complex_depth 396, complex_entries 23809, complex_masks 237712, complex_tiles 512
+compose accumulation 2800 1080 | chunk edged | 477.3 | 2935.9 | 17381.1 | 36.4 | units 3427, edged_depth 66, edged_entries 19373, edged_payload 51007, edged_tiles 3427
+compose accumulation 2800 1080 | chunk complex | 676.0 | 2103.3 | 38028.1 | 56.3 | units 2567, complex_depth 396, complex_entries 55682, complex_masks 735592, complex_tiles 2567
+compose accumulation 2800 1080 | chunk all | 1749.6 | 2205.6 | 55472.4 | 31.7 | units 14154, complex_depth 396, complex_entries 55682, complex_masks 735592, complex_tiles 2567, edged_depth 66, edged_entries 19373, edged_payload 51007, edged_tiles 3427
+compose accumulation 2800 1080 | pass in 1770 chunks of 8 | 14788.2 | 15703.8 | 230524.4 | 15.6 | units 14154, complex_depth 396, complex_entries 55682, complex_masks 735592, complex_tiles 2567, edged_depth 66, edged_entries 19373, edged_payload 51007, edged_tiles 3427
+compose accumulation 2800 1080 | pass in 222 chunks of 64 | 2763.3 | 2837.0 | 75724.4 | 27.4 | units 14154, complex_depth 396, complex_entries 55682, complex_masks 735592, complex_tiles 2567, edged_depth 66, edged_entries 19373, edged_payload 51007, edged_tiles 3427
+compose accumulation 2800 1080 | pass in 28 chunks of 512 | 1771.5 | 2320.7 | 56324.4 | 31.8 | units 14154, complex_depth 396, complex_entries 55682, complex_masks 735592, complex_tiles 2567, edged_depth 66, edged_entries 19373, edged_payload 51007, edged_tiles 3427
+compose accumulation 2800 1080 | pass in 4 chunks of 4096 | 1536.5 | 2625.8 | 53924.4 | 35.1 | units 14154, complex_depth 396, complex_entries 55682, complex_masks 735592, complex_tiles 2567, edged_depth 66, edged_entries 19373, edged_payload 51007, edged_tiles 3427
+compose raindrop 1790 1080 | chunk complex light 1 | 23.3 | 59.2 | 114.6 | 4.9 | units 1, complex_depth 3, complex_entries 3, complex_masks 4, complex_tiles 1
+compose raindrop 1790 1080 | chunk edged light 1 | 14.9 | 21.8 | 111.0 | 7.4 | units 1, edged_depth 2, edged_entries 2, edged_tiles 1
+compose raindrop 1790 1080 | chunk edged 1 | 59.2 | 81.6 | 228.4 | 3.9 | units 1, edged_depth 28, edged_entries 28, edged_payload 46, edged_tiles 1
+compose raindrop 1790 1080 | chunk complex 1 | 252.4 | 338.8 | 593.0 | 2.3 | units 1, complex_depth 108, complex_entries 108, complex_masks 742, complex_tiles 1
+compose raindrop 1790 1080 | chunk edged 8 | 41.8 | 77.1 | 281.3 | 6.7 | units 8, edged_depth 28, edged_entries 102, edged_payload 263, edged_tiles 8
+compose raindrop 1790 1080 | chunk complex 8 | 251.0 | 429.2 | 665.7 | 2.7 | units 8, complex_depth 108, complex_entries 224, complex_masks 1688, complex_tiles 8
+compose raindrop 1790 1080 | chunk records | 9.9 | 14.5 | 263.2 | 26.5 | units 8160
+compose raindrop 1790 1080 | chunk edged 64 | 60.9 | 83.9 | 531.7 | 8.7 | units 64, edged_depth 25, edged_entries 366, edged_payload 2433, edged_tiles 64
+compose raindrop 1790 1080 | chunk complex 64 | 274.4 | 1458.0 | 994.8 | 3.6 | units 64, complex_depth 100, complex_entries 774, complex_masks 5314, complex_tiles 64
+compose raindrop 1790 1080 | chunk edged 512 | 120.0 | 205.5 | 2668.6 | 22.2 | units 512, edged_depth 26, edged_entries 2621, edged_payload 14986, edged_tiles 512
+compose raindrop 1790 1080 | chunk complex 512 | 297.1 | 466.3 | 3641.3 | 12.3 | units 512, complex_depth 108, complex_entries 4679, complex_masks 30942, complex_tiles 512
+compose raindrop 1790 1080 | chunk complex | 408.8 | 950.0 | 6847.1 | 16.7 | units 1084, complex_depth 108, complex_entries 9386, complex_masks 64558, complex_tiles 1084
+compose raindrop 1790 1080 | chunk edged 4096 | 911.5 | 2220.2 | 17969.0 | 19.7 | units 4066, edged_depth 28, edged_entries 17387, edged_payload 106277, edged_tiles 4066
+compose raindrop 1790 1080 | chunk edged | 693.5 | 2762.4 | 18070.0 | 26.1 | units 4098, edged_depth 28, edged_entries 17452, edged_payload 106758, edged_tiles 4098
+compose raindrop 1790 1080 | chunk all | 1873.0 | 2959.8 | 24980.4 | 13.3 | units 13342, complex_depth 108, complex_entries 9386, complex_masks 64558, complex_tiles 1084, edged_depth 28, edged_entries 17452, edged_payload 106758, edged_tiles 4098
+compose raindrop 1790 1080 | pass in 1668 chunks of 8 | 10561.9 | 11623.1 | 191136.4 | 18.1 | units 13342, complex_depth 108, complex_entries 9386, complex_masks 64558, complex_tiles 1084, edged_depth 28, edged_entries 17452, edged_payload 106758, edged_tiles 4098
+compose raindrop 1790 1080 | pass in 209 chunks of 64 | 4490.0 | 8170.5 | 45236.4 | 10.1 | units 13342, complex_depth 108, complex_entries 9386, complex_masks 64558, complex_tiles 1084, edged_depth 28, edged_entries 17452, edged_payload 106758, edged_tiles 4098
+compose raindrop 1790 1080 | pass in 27 chunks of 512 | 1404.3 | 2482.5 | 27036.4 | 19.3 | units 13342, complex_depth 108, complex_entries 9386, complex_masks 64558, complex_tiles 1084, edged_depth 28, edged_entries 17452, edged_payload 106758, edged_tiles 4098
+compose raindrop 1790 1080 | pass in 4 chunks of 4096 | 1450.2 | 1970.3 | 24736.4 | 17.1 | units 13342, complex_depth 108, complex_entries 9386, complex_masks 64558, complex_tiles 1084, edged_depth 28, edged_entries 17452, edged_payload 106758, edged_tiles 4098
+compose ivt 1211 1080 | chunk complex light 1 | 13.8 | 115.8 | 114.6 | 8.3 | units 1, complex_depth 3, complex_entries 3, complex_masks 4, complex_tiles 1
+compose ivt 1211 1080 | chunk edged light 1 | 9.8 | 13.9 | 111.0 | 11.4 | units 1, edged_depth 2, edged_entries 2, edged_payload 1, edged_tiles 1
+compose ivt 1211 1080 | chunk edged 1 | 40.7 | 157.8 | 376.8 | 9.3 | units 1, edged_depth 61, edged_entries 61, edged_payload 30, edged_tiles 1
+compose ivt 1211 1080 | chunk edged 8 | 19.1 | 26.7 | 360.8 | 18.9 | units 8, edged_depth 32, edged_entries 231, edged_payload 144, edged_tiles 8
+compose ivt 1211 1080 | chunk records | 6.4 | 124.6 | 263.2 | 41.3 | units 8160
+compose ivt 1211 1080 | chunk complex 1 | 842.4 | 1410.5 | 1668.2 | 2.0 | units 1, complex_depth 343, complex_entries 343, complex_masks 2958, complex_tiles 1
+compose ivt 1211 1080 | chunk edged 64 | 23.4 | 127.7 | 905.9 | 38.8 | units 64, edged_depth 32, edged_entries 1082, edged_payload 947, edged_tiles 64
+compose ivt 1211 1080 | chunk complex 8 | 524.9 | 879.9 | 1891.7 | 3.6 | units 8, complex_depth 224, complex_entries 1532, complex_masks 15188, complex_tiles 8
+compose ivt 1211 1080 | chunk edged 512 | 71.2 | 209.1 | 2990.3 | 42.0 | units 512, edged_depth 61, edged_entries 3060, edged_payload 10252, edged_tiles 512
+compose ivt 1211 1080 | chunk complex 64 | 791.6 | 1344.2 | 5400.0 | 6.8 | units 64, complex_depth 256, complex_entries 7163, complex_masks 78656, complex_tiles 64
+compose ivt 1211 1080 | chunk edged | 127.7 | 208.0 | 7596.7 | 59.5 | units 1505, edged_depth 61, edged_entries 7946, edged_payload 29956, edged_tiles 1505
+compose ivt 1211 1080 | chunk complex | 1264.6 | 1630.7 | 15781.7 | 12.5 | units 343, complex_depth 343, complex_entries 23480, complex_masks 277476, complex_tiles 343
+compose ivt 1211 1080 | chunk all | 1173.8 | 2577.8 | 23441.6 | 20.0 | units 10008, complex_depth 343, complex_entries 23480, complex_masks 277476, complex_tiles 343, edged_depth 61, edged_entries 7946, edged_payload 29956, edged_tiles 1505
+compose ivt 1211 1080 | pass in 1251 chunks of 8 | 22417.3 | 22949.8 | 146825.6 | 6.5 | units 10008, complex_depth 343, complex_entries 23480, complex_masks 277476, complex_tiles 343, edged_depth 61, edged_entries 7946, edged_payload 29956, edged_tiles 1505
+compose ivt 1211 1080 | pass in 157 chunks of 64 | 4829.9 | 5919.7 | 37425.6 | 7.7 | units 10008, complex_depth 343, complex_entries 23480, complex_masks 277476, complex_tiles 343, edged_depth 61, edged_entries 7946, edged_payload 29956, edged_tiles 1505
+compose ivt 1211 1080 | pass in 20 chunks of 512 | 2237.1 | 2672.4 | 23725.6 | 10.6 | units 10008, complex_depth 343, complex_entries 23480, complex_masks 277476, complex_tiles 343, edged_depth 61, edged_entries 7946, edged_payload 29956, edged_tiles 1505
+compose ivt 1211 1080 | pass in 3 chunks of 4096 | 1267.1 | 1824.1 | 22025.6 | 17.4 | units 10008, complex_depth 343, complex_entries 23480, complex_masks 277476, complex_tiles 343, edged_depth 61, edged_entries 7946, edged_payload 29956, edged_tiles 1505
+compose orbits 2873 1080 | chunk complex light 1 | 14.0 | 19.3 | 110.1 | 7.8 | units 1, complex_depth 2, complex_entries 2, complex_masks 4, complex_tiles 1
+compose orbits 2873 1080 | chunk edged light 1 | 6.7 | 7.1 | 106.5 | 15.9 | units 1, edged_depth 1, edged_entries 1, edged_tiles 1
+compose orbits 2873 1080 | chunk edged 1 | 81.0 | 82.1 | 673.8 | 8.3 | units 1, edged_depth 127, edged_entries 127, edged_payload 39, edged_tiles 1
+compose orbits 2873 1080 | chunk records | 6.5 | 102.7 | 263.2 | 40.2 | units 8160
+compose orbits 2873 1080 | chunk edged 8 | 76.1 | 77.9 | 1019.2 | 13.4 | units 8, edged_depth 114, edged_entries 894, edged_tiles 8
+compose orbits 2873 1080 | chunk complex 1 | 1435.7 | 1981.2 | 4656.9 | 3.2 | units 1, complex_depth 1008, complex_entries 1008, complex_masks 2482, complex_tiles 1
+compose orbits 2873 1080 | chunk edged 64 | 77.8 | 81.0 | 1712.8 | 22.0 | units 64, edged_depth 116, edged_entries 2014, edged_payload 1562, edged_tiles 64
+compose orbits 2873 1080 | chunk complex 8 | 838.5 | 1218.5 | 6659.1 | 7.9 | units 8, complex_depth 888, complex_entries 5799, complex_masks 12426, complex_tiles 8
+compose orbits 2873 1080 | chunk edged 512 | 144.2 | 165.3 | 6535.4 | 45.3 | units 512, edged_depth 118, edged_entries 9651, edged_payload 12959, edged_tiles 512
+compose orbits 2873 1080 | chunk complex 64 | 1037.0 | 1190.6 | 15475.8 | 14.9 | units 64, complex_depth 912, complex_entries 22468, complex_masks 53560, complex_tiles 64
+compose orbits 2873 1080 | chunk edged | 610.0 | 980.3 | 30059.2 | 49.3 | units 3579, edged_depth 127, edged_entries 43056, edged_payload 86702, edged_tiles 3579
+compose orbits 2873 1080 | chunk complex 512 | 2370.9 | 3027.7 | 57051.5 | 24.1 | units 512, complex_depth 1008, complex_entries 100612, complex_masks 261410, complex_tiles 512
+compose orbits 2873 1080 | chunk complex | 2968.0 | 5004.0 | 92968.7 | 31.3 | units 858, complex_depth 1008, complex_entries 168805, complex_masks 444878, complex_tiles 858
+compose orbits 2873 1080 | chunk all | 3550.5 | 3801.4 | 123091.1 | 34.7 | units 12597, complex_depth 1008, complex_entries 168805, complex_masks 444878, complex_tiles 858, edged_depth 127, edged_entries 43056, edged_payload 86702, edged_tiles 3579
+compose orbits 2873 1080 | pass in 1575 chunks of 8 | 88756.8 | 89205.4 | 275951.1 | 3.1 | units 12597, complex_depth 1008, complex_entries 168805, complex_masks 444878, complex_tiles 858, edged_depth 127, edged_entries 43056, edged_payload 86702, edged_tiles 3579
+compose orbits 2873 1080 | pass in 197 chunks of 64 | 17154.4 | 17451.0 | 138151.1 | 8.1 | units 12597, complex_depth 1008, complex_entries 168805, complex_masks 444878, complex_tiles 858, edged_depth 127, edged_entries 43056, edged_payload 86702, edged_tiles 3579
+compose orbits 2873 1080 | pass in 25 chunks of 512 | 5132.0 | 6341.3 | 120951.1 | 23.6 | units 12597, complex_depth 1008, complex_entries 168805, complex_masks 444878, complex_tiles 858, edged_depth 127, edged_entries 43056, edged_payload 86702, edged_tiles 3579
+compose orbits 2873 1080 | pass in 4 chunks of 4096 | 4710.5 | 5030.9 | 118851.1 | 25.2 | units 12597, complex_depth 1008, complex_entries 168805, complex_masks 444878, complex_tiles 858, edged_depth 127, edged_entries 43056, edged_payload 86702, edged_tiles 3579
+compose illustration 90 2160 | chunk complex light 1 | 17.5 | 33.2 | 110.1 | 6.3 | units 1, complex_depth 2, complex_entries 2, complex_masks 4, complex_tiles 1
+compose illustration 90 2160 | chunk edged light 1 | 14.8 | 21.1 | 106.5 | 7.2 | units 1, edged_depth 1, edged_entries 1, edged_payload 1, edged_tiles 1
+compose illustration 90 2160 | chunk edged 1 | 28.3 | 59.9 | 156.6 | 5.5 | units 1, edged_depth 12, edged_entries 12, edged_payload 73, edged_tiles 1
+compose illustration 90 2160 | chunk complex 1 | 108.5 | 410.0 | 265.8 | 2.4 | units 1, complex_depth 36, complex_entries 36, complex_masks 342, complex_tiles 1
+compose illustration 90 2160 | chunk edged 8 | 28.0 | 59.9 | 192.1 | 6.9 | units 8, edged_depth 12, edged_entries 49, edged_payload 434, edged_tiles 8
+compose illustration 90 2160 | chunk complex 8 | 107.2 | 143.1 | 299.8 | 2.8 | units 8, complex_depth 36, complex_entries 82, complex_masks 826, complex_tiles 8
+compose illustration 90 2160 | chunk complex 64 | 86.5 | 139.3 | 473.6 | 5.5 | units 64, complex_depth 36, complex_entries 279, complex_masks 3098, complex_tiles 64
+compose illustration 90 2160 | chunk edged 64 | 39.6 | 54.0 | 375.5 | 9.5 | units 64, edged_depth 8, edged_entries 192, edged_payload 2280, edged_tiles 64
+compose illustration 90 2160 | chunk records | 13.3 | 659.5 | 748.0 | 56.3 | units 32400
+compose illustration 90 2160 | chunk complex 512 | 119.1 | 165.6 | 1899.5 | 15.9 | units 512, complex_depth 36, complex_entries 1890, complex_masks 23528, complex_tiles 512
+compose illustration 90 2160 | chunk edged 512 | 116.5 | 163.8 | 1957.5 | 16.8 | units 512, edged_depth 10, edged_entries 1325, edged_payload 15101, edged_tiles 512
+compose illustration 90 2160 | chunk complex | 187.4 | 328.7 | 8914.8 | 47.6 | units 2883, complex_depth 36, complex_entries 9332, complex_masks 133020, complex_tiles 2883
+compose illustration 90 2160 | chunk edged 4096 | 705.2 | 1307.8 | 13885.5 | 19.7 | units 4096, edged_depth 12, edged_entries 9374, edged_payload 97069, edged_tiles 4096
+compose illustration 90 2160 | chunk edged | 1766.0 | 3191.1 | 35451.2 | 20.1 | units 10519, edged_depth 12, edged_entries 24034, edged_payload 254733, edged_tiles 10519
+compose illustration 90 2160 | chunk all | 2714.2 | 2719.5 | 44914.1 | 16.5 | units 45802, complex_depth 36, complex_entries 9332, complex_masks 133020, complex_tiles 2883, edged_depth 12, edged_entries 24034, edged_payload 254733, edged_tiles 10519
+compose illustration 90 2160 | pass in 5726 chunks of 8 | 19473.2 | 20505.7 | 617222.1 | 31.7 | units 45802, complex_depth 36, complex_entries 9332, complex_masks 133020, complex_tiles 2883, edged_depth 12, edged_entries 24034, edged_payload 254733, edged_tiles 10519
+compose illustration 90 2160 | pass in 716 chunks of 64 | 7729.0 | 10100.3 | 116222.1 | 15.0 | units 45802, complex_depth 36, complex_entries 9332, complex_masks 133020, complex_tiles 2883, edged_depth 12, edged_entries 24034, edged_payload 254733, edged_tiles 10519
+compose illustration 90 2160 | pass in 90 chunks of 512 | 3583.6 | 6125.8 | 53622.1 | 15.0 | units 45802, complex_depth 36, complex_entries 9332, complex_masks 133020, complex_tiles 2883, edged_depth 12, edged_entries 24034, edged_payload 254733, edged_tiles 10519
+compose illustration 90 2160 | pass in 12 chunks of 4096 | 2060.3 | 3320.8 | 45822.1 | 22.2 | units 45802, complex_depth 36, complex_entries 9332, complex_masks 133020, complex_tiles 2883, edged_depth 12, edged_entries 24034, edged_payload 254733, edged_tiles 10519
+compose illustration 90 2160 | pass in 2 chunks of 32768 | 1990.7 | 5244.1 | 44822.1 | 22.5 | units 45802, complex_depth 36, complex_entries 9332, complex_masks 133020, complex_tiles 2883, edged_depth 12, edged_entries 24034, edged_payload 254733, edged_tiles 10519
+compose accumulation 2800 2160 | chunk complex light 1 | 13.5 | 25.8 | 110.1 | 8.1 | units 1, complex_depth 2, complex_entries 2, complex_masks 4, complex_tiles 1
+compose accumulation 2800 2160 | chunk edged light 1 | 8.6 | 23.9 | 106.5 | 12.4 | units 1, edged_depth 1, edged_entries 1, edged_payload 1, edged_tiles 1
+compose accumulation 2800 2160 | chunk edged 1 | 49.4 | 64.8 | 327.0 | 6.6 | units 1, edged_depth 50, edged_entries 50, edged_tiles 1
+compose accumulation 2800 2160 | chunk complex 1 | 237.5 | 304.4 | 1006.8 | 4.2 | units 1, complex_depth 200, complex_entries 200, complex_masks 724, complex_tiles 1
+compose accumulation 2800 2160 | chunk edged 8 | 36.3 | 85.8 | 426.2 | 11.7 | units 8, edged_depth 50, edged_entries 220, edged_payload 5, edged_tiles 8
+compose accumulation 2800 2160 | chunk records | 10.6 | 18.5 | 748.0 | 70.4 | units 32400
+compose accumulation 2800 2160 | chunk complex 8 | 165.5 | 257.7 | 1414.6 | 8.5 | units 8, complex_depth 156, complex_entries 1212, complex_masks 9560, complex_tiles 8
+compose accumulation 2800 2160 | chunk edged 64 | 62.5 | 66.0 | 1225.6 | 19.6 | units 64, edged_depth 50, edged_entries 1592, edged_payload 35, edged_tiles 64
+compose accumulation 2800 2160 | chunk edged 512 | 95.9 | 123.7 | 4248.9 | 44.3 | units 512, edged_depth 50, edged_entries 5801, edged_payload 1770, edged_tiles 512
+compose accumulation 2800 2160 | chunk complex 64 | 198.9 | 298.1 | 6222.6 | 31.3 | units 64, complex_depth 200, complex_entries 9308, complex_masks 75416, complex_tiles 64
+compose accumulation 2800 2160 | chunk complex 512 | 286.2 | 620.0 | 17913.1 | 62.6 | units 512, complex_depth 200, complex_entries 28423, complex_masks 284918, complex_tiles 512
+compose accumulation 2800 2160 | chunk edged 4096 | 546.9 | 981.5 | 19744.4 | 36.1 | units 4096, edged_depth 50, edged_entries 21778, edged_payload 35181, edged_tiles 4096
+compose accumulation 2800 2160 | chunk complex 4096 | 631.4 | 946.2 | 40628.1 | 64.3 | units 4096, complex_depth 200, complex_entries 57156, complex_masks 871526, complex_tiles 4096
+compose accumulation 2800 2160 | chunk edged | 1298.0 | 2068.9 | 48817.0 | 37.6 | units 11812, edged_depth 50, edged_entries 46835, edged_payload 154913, edged_tiles 11812
+compose accumulation 2800 2160 | chunk complex | 905.5 | 1613.7 | 57775.8 | 63.8 | units 7214, complex_depth 200, complex_entries 77847, complex_masks 1324254, complex_tiles 7214
+compose accumulation 2800 2160 | chunk all | 2056.0 | 4868.3 | 107140.9 | 52.1 | units 51426, complex_depth 200, complex_entries 77847, complex_masks 1324254, complex_tiles 7214, edged_depth 50, edged_entries 46835, edged_payload 154913, edged_tiles 11812
+compose accumulation 2800 2160 | pass in 6429 chunks of 8 | 35749.8 | 37127.6 | 748940.9 | 20.9 | units 51426, complex_depth 200, complex_entries 77847, complex_masks 1324254, complex_tiles 7214, edged_depth 50, edged_entries 46835, edged_payload 154913, edged_tiles 11812
+compose accumulation 2800 2160 | pass in 804 chunks of 64 | 6070.5 | 7613.2 | 186440.9 | 30.7 | units 51426, complex_depth 200, complex_entries 77847, complex_masks 1324254, complex_tiles 7214, edged_depth 50, edged_entries 46835, edged_payload 154913, edged_tiles 11812
+compose accumulation 2800 2160 | pass in 101 chunks of 512 | 3292.1 | 6905.2 | 116140.9 | 35.3 | units 51426, complex_depth 200, complex_entries 77847, complex_masks 1324254, complex_tiles 7214, edged_depth 50, edged_entries 46835, edged_payload 154913, edged_tiles 11812
+compose accumulation 2800 2160 | pass in 13 chunks of 4096 | 2491.0 | 5149.6 | 107340.9 | 43.1 | units 51426, complex_depth 200, complex_entries 77847, complex_masks 1324254, complex_tiles 7214, edged_depth 50, edged_entries 46835, edged_payload 154913, edged_tiles 11812
+compose accumulation 2800 2160 | pass in 2 chunks of 32768 | 3319.8 | 6097.5 | 106240.9 | 32.0 | units 51426, complex_depth 200, complex_entries 77847, complex_masks 1324254, complex_tiles 7214, edged_depth 50, edged_entries 46835, edged_payload 154913, edged_tiles 11812
+compose raindrop 1790 2160 | chunk complex light 1 | 23.5 | 33.8 | 114.6 | 4.9 | units 1, complex_depth 3, complex_entries 3, complex_masks 4, complex_tiles 1
+compose raindrop 1790 2160 | chunk edged light 1 | 11.1 | 28.4 | 111.0 | 10.0 | units 1, edged_depth 2, edged_entries 2, edged_payload 1, edged_tiles 1
+compose raindrop 1790 2160 | chunk edged 1 | 44.4 | 63.4 | 224.1 | 5.0 | units 1, edged_depth 27, edged_entries 27, edged_payload 69, edged_tiles 1
+compose raindrop 1790 2160 | chunk edged 8 | 30.2 | 63.0 | 249.0 | 8.2 | units 8, edged_depth 20, edged_entries 102, edged_payload 234, edged_tiles 8
+compose raindrop 1790 2160 | chunk complex 1 | 305.5 | 401.8 | 714.9 | 2.3 | units 1, complex_depth 135, complex_entries 135, complex_masks 792, complex_tiles 1
+compose raindrop 1790 2160 | chunk complex 8 | 139.9 | 181.8 | 483.4 | 3.5 | units 8, complex_depth 60, complex_entries 244, complex_masks 1654, complex_tiles 8
+compose raindrop 1790 2160 | chunk edged 64 | 55.3 | 71.6 | 518.5 | 9.4 | units 64, edged_depth 20, edged_entries 395, edged_payload 1463, edged_tiles 64
+compose raindrop 1790 2160 | chunk complex 64 | 299.9 | 412.1 | 971.8 | 3.2 | units 64, complex_depth 104, complex_entries 712, complex_masks 4320, complex_tiles 64
+compose raindrop 1790 2160 | chunk records | 11.0 | 21.0 | 748.0 | 68.0 | units 32400
+compose raindrop 1790 2160 | chunk edged 512 | 151.3 | 209.5 | 2559.2 | 16.9 | units 512, edged_depth 13, edged_entries 2572, edged_payload 10864, edged_tiles 512
+compose raindrop 1790 2160 | chunk complex 512 | 361.5 | 502.4 | 3175.2 | 8.8 | units 512, complex_depth 104, complex_entries 3922, complex_masks 21990, complex_tiles 512
+compose raindrop 1790 2160 | chunk complex | 627.8 | 2013.0 | 10078.8 | 16.1 | units 1909, complex_depth 135, complex_entries 13543, complex_masks 90012, complex_tiles 1909
+compose raindrop 1790 2160 | chunk edged 4096 | 872.6 | 976.7 | 18366.3 | 21.0 | units 4096, edged_depth 27, edged_entries 18239, edged_payload 95605, edged_tiles 4096
+compose raindrop 1790 2160 | chunk edged | 1610.7 | 2837.7 | 41896.1 | 26.0 | units 10029, edged_depth 27, edged_entries 39279, edged_payload 223753, edged_tiles 10029
+compose raindrop 1790 2160 | chunk all | 2635.3 | 3734.4 | 52522.9 | 19.9 | units 44338, complex_depth 135, complex_entries 13543, complex_masks 90012, complex_tiles 1909, edged_depth 27, edged_entries 39279, edged_payload 223753, edged_tiles 10029
+compose raindrop 1790 2160 | pass in 5543 chunks of 8 | 24773.0 | 25799.5 | 606074.9 | 24.5 | units 44338, complex_depth 135, complex_entries 13543, complex_masks 90012, complex_tiles 1909, edged_depth 27, edged_entries 39279, edged_payload 223753, edged_tiles 10029
+compose raindrop 1790 2160 | pass in 693 chunks of 64 | 7715.0 | 10416.2 | 121074.9 | 15.7 | units 44338, complex_depth 135, complex_entries 13543, complex_masks 90012, complex_tiles 1909, edged_depth 27, edged_entries 39279, edged_payload 223753, edged_tiles 10029
+compose raindrop 1790 2160 | pass in 87 chunks of 512 | 4185.6 | 6846.0 | 60474.9 | 14.4 | units 44338, complex_depth 135, complex_entries 13543, complex_masks 90012, complex_tiles 1909, edged_depth 27, edged_entries 39279, edged_payload 223753, edged_tiles 10029
+compose raindrop 1790 2160 | pass in 11 chunks of 4096 | 2583.8 | 3875.5 | 52874.9 | 20.5 | units 44338, complex_depth 135, complex_entries 13543, complex_masks 90012, complex_tiles 1909, edged_depth 27, edged_entries 39279, edged_payload 223753, edged_tiles 10029
+compose raindrop 1790 2160 | pass in 2 chunks of 32768 | 2750.0 | 5257.0 | 51974.9 | 18.9 | units 44338, complex_depth 135, complex_entries 13543, complex_masks 90012, complex_tiles 1909, edged_depth 27, edged_entries 39279, edged_payload 223753, edged_tiles 10029
+compose ivt 1211 2160 | chunk complex light 1 | 13.9 | 240.0 | 114.6 | 8.3 | units 1, complex_depth 3, complex_entries 3, complex_masks 4, complex_tiles 1
+compose ivt 1211 2160 | chunk edged light 1 | 8.8 | 12.1 | 111.0 | 12.7 | units 1, edged_depth 2, edged_entries 2, edged_payload 1, edged_tiles 1
+compose ivt 1211 2160 | chunk edged 1 | 29.3 | 39.2 | 322.7 | 11.0 | units 1, edged_depth 49, edged_entries 49, edged_payload 21, edged_tiles 1
+compose ivt 1211 2160 | chunk edged 8 | 21.9 | 24.3 | 328.3 | 15.0 | units 8, edged_depth 28, edged_entries 195, edged_payload 334, edged_tiles 8
+compose ivt 1211 2160 | chunk complex 1 | 630.3 | 885.2 | 1882.0 | 3.0 | units 1, complex_depth 392, complex_entries 392, complex_masks 2122, complex_tiles 1
+compose ivt 1211 2160 | chunk records | 7.8 | 8.8 | 748.0 | 95.5 | units 32400
+compose ivt 1211 2160 | chunk complex 8 | 648.5 | 926.0 | 1872.7 | 2.9 | units 8, complex_depth 264, complex_entries 1251, complex_masks 10380, complex_tiles 8
+compose ivt 1211 2160 | chunk edged 64 | 30.6 | 42.3 | 969.3 | 31.6 | units 64, edged_depth 32, edged_entries 1177, edged_payload 2941, edged_tiles 64
+compose ivt 1211 2160 | chunk edged 512 | 87.9 | 111.5 | 3811.2 | 43.4 | units 512, edged_depth 33, edged_entries 4873, edged_payload 13560, edged_tiles 512
+compose ivt 1211 2160 | chunk complex 64 | 579.6 | 716.4 | 4918.9 | 8.5 | units 64, complex_depth 256, complex_entries 6611, complex_masks 53010, complex_tiles 64
+compose ivt 1211 2160 | chunk edged | 297.8 | 735.7 | 16294.3 | 54.7 | units 3370, edged_depth 49, edged_entries 17159, edged_payload 76423, edged_tiles 3370
+compose ivt 1211 2160 | chunk complex 512 | 983.0 | 1157.3 | 18827.9 | 19.2 | units 512, complex_depth 392, complex_entries 29110, complex_masks 260328, complex_tiles 512
+compose ivt 1211 2160 | chunk complex | 1647.4 | 1738.3 | 35472.2 | 21.5 | units 815, complex_depth 392, complex_entries 57845, complex_masks 506302, complex_tiles 815
+compose ivt 1211 2160 | chunk all | 2089.0 | 2386.8 | 52314.5 | 25.0 | units 36585, complex_depth 392, complex_entries 57845, complex_masks 506302, complex_tiles 815, edged_depth 49, edged_entries 17159, edged_payload 76423, edged_tiles 3370
+compose ivt 1211 2160 | pass in 4574 chunks of 8 | 57864.0 | 63946.0 | 507850.5 | 8.8 | units 36585, complex_depth 392, complex_entries 57845, complex_masks 506302, complex_tiles 815, edged_depth 49, edged_entries 17159, edged_payload 76423, edged_tiles 3370
+compose ivt 1211 2160 | pass in 572 chunks of 64 | 9560.7 | 10060.1 | 107650.5 | 11.3 | units 36585, complex_depth 392, complex_entries 57845, complex_masks 506302, complex_tiles 815, edged_depth 49, edged_entries 17159, edged_payload 76423, edged_tiles 3370
+compose ivt 1211 2160 | pass in 72 chunks of 512 | 3398.3 | 12013.7 | 57650.5 | 17.0 | units 36585, complex_depth 392, complex_entries 57845, complex_masks 506302, complex_tiles 815, edged_depth 49, edged_entries 17159, edged_payload 76423, edged_tiles 3370
+compose ivt 1211 2160 | pass in 9 chunks of 4096 | 1929.6 | 2917.2 | 51350.5 | 26.6 | units 36585, complex_depth 392, complex_entries 57845, complex_masks 506302, complex_tiles 815, edged_depth 49, edged_entries 17159, edged_payload 76423, edged_tiles 3370
+compose ivt 1211 2160 | pass in 2 chunks of 32768 | 1953.6 | 2597.7 | 50650.5 | 25.9 | units 36585, complex_depth 392, complex_entries 57845, complex_masks 506302, complex_tiles 815, edged_depth 49, edged_entries 17159, edged_payload 76423, edged_tiles 3370
+compose orbits 2873 2160 | chunk complex light 1 | 14.2 | 14.4 | 110.1 | 7.8 | units 1, complex_depth 2, complex_entries 2, complex_masks 4, complex_tiles 1
+compose orbits 2873 2160 | chunk edged light 1 | 8.1 | 8.7 | 106.5 | 13.2 | units 1, edged_depth 1, edged_entries 1, edged_payload 1, edged_tiles 1
+compose orbits 2873 2160 | chunk edged 1 | 84.9 | 85.6 | 660.3 | 7.8 | units 1, edged_depth 124, edged_entries 124, edged_payload 29, edged_tiles 1
+compose orbits 2873 2160 | chunk edged 8 | 77.7 | 81.8 | 1019.4 | 13.1 | units 8, edged_depth 114, edged_entries 894, edged_payload 26, edged_tiles 8
+compose orbits 2873 2160 | chunk complex 1 | 1112.0 | 1235.9 | 4580.2 | 4.1 | units 1, complex_depth 992, complex_entries 992, complex_masks 1898, complex_tiles 1
+compose orbits 2873 2160 | chunk records | 8.0 | 102.0 | 748.0 | 93.0 | units 32400
+compose orbits 2873 2160 | chunk edged 64 | 81.3 | 83.2 | 2366.1 | 29.1 | units 64, edged_depth 114, edged_entries 3271, edged_payload 5670, edged_tiles 64
+compose orbits 2873 2160 | chunk complex 8 | 656.1 | 668.6 | 5662.8 | 8.6 | units 8, complex_depth 798, complex_entries 4598, complex_masks 7952, complex_tiles 8
+compose orbits 2873 2160 | chunk edged 512 | 233.6 | 241.9 | 8868.1 | 38.0 | units 512, edged_depth 116, edged_entries 13881, edged_payload 41166, edged_tiles 512
+compose orbits 2873 2160 | chunk complex 64 | 789.6 | 824.5 | 12871.4 | 16.3 | units 64, complex_depth 812, complex_entries 18390, complex_masks 32886, complex_tiles 64
+compose orbits 2873 2160 | chunk edged 4096 | 1038.0 | 2190.4 | 41104.7 | 39.6 | units 4096, edged_depth 119, edged_entries 61543, edged_payload 185416, edged_tiles 4096
+compose orbits 2873 2160 | chunk complex 512 | 1979.3 | 2827.4 | 52016.5 | 26.3 | units 512, complex_depth 904, complex_entries 92819, complex_masks 171098, complex_tiles 512
+compose orbits 2873 2160 | chunk edged | 1946.9 | 2969.7 | 78878.8 | 40.5 | units 8780, edged_depth 124, edged_entries 115282, edged_payload 363281, edged_tiles 8780
+compose orbits 2873 2160 | chunk complex | 3491.4 | 3727.8 | 138157.3 | 39.6 | units 1873, complex_depth 992, complex_entries 256390, complex_masks 497980, complex_tiles 1873
+compose orbits 2873 2160 | chunk all | 5447.4 | 6431.5 | 217584.1 | 39.9 | units 43053, complex_depth 992, complex_entries 256390, complex_masks 497980, complex_tiles 1873, edged_depth 124, edged_entries 115282, edged_payload 363281, edged_tiles 8780
+compose orbits 2873 2160 | pass in 5382 chunks of 8 | 130991.8 | 132717.5 | 751220.1 | 5.7 | units 43053, complex_depth 992, complex_entries 256390, complex_masks 497980, complex_tiles 1873, edged_depth 124, edged_entries 115282, edged_payload 363281, edged_tiles 8780
+compose orbits 2873 2160 | pass in 673 chunks of 64 | 29471.3 | 30282.1 | 280320.1 | 9.5 | units 43053, complex_depth 992, complex_entries 256390, complex_masks 497980, complex_tiles 1873, edged_depth 124, edged_entries 115282, edged_payload 363281, edged_tiles 8780
+compose orbits 2873 2160 | pass in 85 chunks of 512 | 8287.3 | 9625.8 | 221520.1 | 26.7 | units 43053, complex_depth 992, complex_entries 256390, complex_masks 497980, complex_tiles 1873, edged_depth 124, edged_entries 115282, edged_payload 363281, edged_tiles 8780
+compose orbits 2873 2160 | pass in 11 chunks of 4096 | 5485.0 | 5772.0 | 214120.1 | 39.0 | units 43053, complex_depth 992, complex_entries 256390, complex_masks 497980, complex_tiles 1873, edged_depth 124, edged_entries 115282, edged_payload 363281, edged_tiles 8780
+compose orbits 2873 2160 | pass in 2 chunks of 32768 | 5559.5 | 6713.0 | 213220.1 | 38.4 | units 43053, complex_depth 992, complex_entries 256390, complex_masks 497980, complex_tiles 1873, edged_depth 124, edged_entries 115282, edged_payload 363281, edged_tiles 8780
