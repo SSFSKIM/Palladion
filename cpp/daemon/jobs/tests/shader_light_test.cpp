@@ -661,8 +661,12 @@ struct Asked {
 };
 
 TEST(ShaderLight, WhatIsPaintedHasNoLightOfItsOwnByHoweverItGoesByALamp) {
-  // By both together, by how much arrives and an angle that it works out itself, and by the angle alone.
-  for (const std::string by : {"lit.value", "arrives.value * saturate(dot(at.normal, l.toLamp))", "facing.value"}) {
+  // By both together, by how much arrives and an angle that it works out itself; and past all shadows by the angle alone, the one that is told or its own,
+  // and by the light's colour, which in the dark is no number.
+  const std::vector<std::string> ways{"light * l.lit.value", "light * l.arrives.value * saturate(dot(at.normal, l.toLamp))", "light * l.facing.value", "light * saturate(dot(at.normal, l.toLamp))",
+                                      "light / l.light.x * 1000.0 * l.lit.value"};
+  for (std::size_t k = 0; k < ways.size(); ++k) {
+    const std::string& by = ways[k];
     SCOPED_TRACE(by);
     Room worn(kGrey);
     const auto n = worn.wear(At::PaintedSurface, "By", R"(import palladion.shader;
@@ -671,7 +675,7 @@ struct By : IPaintedSurface {
     static const uint reads = 0u, lamps = 1u;
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
         const ArrivingLamp l = light.lamps[0];
-        return asLight(p.colour * l.light * l.)" + by + R"();
+        return asLight(p.colour * l.)" + by + R"();
     }
 };
 )");
@@ -692,7 +696,7 @@ struct By : IPaintedSurface {
     for (std::size_t c = 0; c < 3; ++c) {
       EXPECT_EQ(a.glow[c], 0);
       EXPECT_GT(a.matte[c], .99 * kRed[c]);
-      if (by != "facing.value") {  // that one no shadow darkens
+      if (k < 2 || k == 4) {  // the others no shadow darkens
         EXPECT_LT(a.matte[c], 1.01 * kRed[c]);
       }
     }
