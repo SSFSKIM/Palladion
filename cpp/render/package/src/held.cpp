@@ -16,15 +16,16 @@ using U = std::uint32_t;
 
 struct Push {
   float least[4], greatest[4];
-  U count[2], kind, coarse, none[2];  // the block is whole vectors
-  std::uint64_t texels, means, held;
+  U count[2], kind, levels, from[2], none[2];  // the block is whole vectors
+  std::uint64_t texels, sums, sums_out, held;
 };
 namespace push = shaders::push::held;
 static_assert(sizeof(Push) == push::gHeld::size && sizeof(Push) <= gpu::kPushBytes);
-static_assert(offsetof(Push, count) == push::gHeld::offset::count && offsetof(Push, kind) == push::gHeld::offset::kind && offsetof(Push, texels) == push::gHeld::offset::texels &&
-              offsetof(Push, held) == push::gHeld::offset::held);
+static_assert(offsetof(Push, count) == push::gHeld::offset::count && offsetof(Push, kind) == push::gHeld::offset::kind && offsetof(Push, levels) == push::gHeld::offset::levels &&
+              offsetof(Push, from) == push::gHeld::offset::from && offsetof(Push, texels) == push::gHeld::offset::texels && offsetof(Push, sums) == push::gHeld::offset::sums &&
+              offsetof(Push, sums_out) == push::gHeld::offset::sumsOut && offsetof(Push, held) == push::gHeld::offset::held);
 
-constexpr U kCoarse = 5, kGroup = 8;  // held.slang's
+constexpr U kCoarse = 5, kTile = 32, kGroup = 8;  // held.slang's
 constexpr char kReads[] = "reads";
 enum Param : U { Least, Greatest, Kind, Width, Height };
 
@@ -37,23 +38,23 @@ constexpr U coarse(U n) { return ((n - 1) >> kCoarse) + 1; }
 
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   using enum gpu::Access;
-  const bool two = copies(number(shapes[0], "width"), number(shapes[0], "height")).levels > kCoarse;
+  const U levels = copies(number(shapes[0], "width"), number(shapes[0], "height")).levels;
+  const bool beyond = levels > kCoarse;
   Fragment f;
-  if (two) {
+  if (beyond) {
     SlotTemplate t;
-    t.role = "means", t.kind = gpu::SlotKind::Texture, t.format = gpu::Format::RGBA32Float, t.usage = gpu::kTexStorage | gpu::kTexSampled;
+    t.role = "sums", t.kind = gpu::SlotKind::Texture, t.format = gpu::Format::RGBA32Float, t.usage = gpu::kTexStorage | gpu::kTexSampled;
     f.slots.push_back(std::move(t));
   }
-  for (U k = two ? 0 : 1; k < 2; ++k) {
+  for (U k = 0; k < (levels ? 2u : 1u); ++k) {
     PassTemplate p;
-    p.name = k ? "field" : "field means";
-    p.uses = {{SlotRef::input(0), Read, gpu::kStageCompute}};
-    if (k && two) p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
-    p.uses.push_back({k ? SlotRef::output() : SlotRef::own(0), Write, gpu::kStageCompute});
+    p.name = k ? "field copies" : "field";
+    p.uses = {{SlotRef::input(0), Read, gpu::kStageCompute}, {SlotRef::output(), k ? ReadWrite : Write, gpu::kStageCompute}};
+    if (beyond) p.uses.push_back({SlotRef::own(0), k ? Read : Write, gpu::kStageCompute});
     p.flags = gpu::kPassNoAddress;
     Cost c;  // guesses, above what an L4 takes of texels beside one another
     c.fixed = Cost::Fs::fs(5'000'000'000);
-    c.counts = {{std::string(kReads) + (k ? "" : ".means"), Cost::Fs::fs(pc.device_class == gpu::DeviceClass::AppleTile ? 40'000 : 20'000)}};
+    c.counts = {{std::string(kReads) + (k ? ".copies" : ""), Cost::Fs::fs(pc.device_class == gpu::DeviceClass::AppleTile ? 40'000 : 20'000)}};
     p.cost = c;
     f.passes.push_back(std::move(p));
   }
@@ -67,7 +68,7 @@ Sizes sizes(const SizeContext& c) {
   const std::uint64_t places = std::uint64_t(width) * height;
   s.slots.assign(c.fragment.slots.size(), 0);
   s.extents.assign(c.fragment.slots.size(), {coarse(width), coarse(height)});
-  s.counts = {{kReads, places * (1 + kCoarse) + std::uint64_t(c.width) * c.height, 1}, {std::string(kReads) + ".means", places, 1}};
+  s.counts = {{kReads, 3 * places, 1}, {std::string(kReads) + ".copies", std::uint64_t(c.width) * c.height + places / 256, 1}};
   return s;
 }
 
@@ -77,14 +78,18 @@ void record(RecordContext& c) {
   const Params& given = c.nodes.front()->params;
   Push p{};
   for (U k = 0; k < 4; ++k) p.least[k] = given[Least].f[k], p.greatest[k] = given[Greatest].f[k];
-  p.count[0] = given[Width].u, p.count[1] = given[Height].u, p.kind = given[Kind].u;
-  const bool two = !c.fragment->slots.empty();
-  p.coarse = two && c.template_index == 0;
-  p.texels = e->handle(c.uses[0][0]);
-  if (two && !p.coarse) p.means = e->handle(c.uses[1][0]);
-  p.held = e->handle(c.uses.back()[0]);
-  const U width = p.coarse ? coarse(p.count[0]) : c.width, height = p.coarse ? coarse(p.count[1]) : c.height;
-  e->dispatch(c.pipelines[0], &p, sizeof p, (width + kGroup - 1) / kGroup, (height + kGroup - 1) / kGroup);
+  const U width = p.count[0] = given[Width].u, height = p.count[1] = given[Height].u;
+  p.kind = given[Kind].u, p.levels = copies(width, height).levels;
+  const bool above = c.template_index == 1;
+  p.texels = e->handle(c.uses[0][0]), p.held = e->handle(c.uses[1][0]);
+  if (c.uses.size() > 2) (above ? p.sums : p.sums_out) = e->handle(c.uses[2][0]);
+  if (above) {  // what is beside the numbers: nothing right of them, or below them, where the texture is just as wide or high
+    if (width == c.width) p.from[1] = height;
+    if (height == c.height) p.from[0] = width;
+    e->dispatch(c.pipelines[1], &p, sizeof p, (c.width - p.from[0] + kGroup - 1) / kGroup, (c.height - p.from[1] + kGroup - 1) / kGroup);
+  } else {
+    e->dispatch(c.pipelines[0], &p, sizeof p, (width + kTile - 1) / kTile, (height + kTile - 1) / kTile);
+  }
   e->end();
 }
 
@@ -119,7 +124,7 @@ void register_held(Registry& r, const std::vector<std::string>& forms) {
     i.forms = {forms.at(f), "", {{forms.at(f)}}};
     const auto module = shaders::held();
     i.exec.modules = {module};
-    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csHeld", k.id}};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csHeld", k.id}, gpu::ComputePipelineDesc{module, "csCopies", k.id + ".copies"}};
     i.exec.plan = plan;
     i.exec.sizes = sizes;
     i.exec.record = record;
