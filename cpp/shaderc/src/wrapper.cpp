@@ -220,6 +220,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + (painted ? kSurfacePush : kFoundPush) +
          "static const bool kPldEdges = (" + reads + " & kAskedOnce) == 0u;\n"  // and else none of what follows for them is in the kernel
          "groupshared Atomic<uint> gPldMore;\n"                  // the points of the run that all places are asked of; or whose two answers part, with
+         "groupshared Atomic<uint> gPldAll;\n"                  // those of them that have all 16
          "groupshared Atomic<uint> gPldLater;\n"                 // those from the 32nd on
          "groupshared uint4 gPldAnswers[kAgainRun * 16u];\n"    // or the points' own answers, a word each, for those who look at a second place (never a component alone: compilers write the whole vector)
          "groupshared Atomic<uint> gPldOff;\n"                  // of a tile that a run fills, how far an answer of its is from its first
@@ -239,7 +240,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        pldCount = pldView->inAgain((uint*)pldView + (pldView->againListed + pldOf), run.first);\n"
          "        pldFirst = pldView->againRoom * pldOf + kAgainRun * run.first;\n"
          "        pldEntries = pldPush.points + (pldView->again + kAgainWords * pldFirst);\n"
-         "        if (i == 0u) gPldMore.store(0u);\n"
+         "        if (i == 0u) gPldMore.store(0u), gPldAll.store(0u);\n"
          "        GroupMemoryBarrierWithGroupSync();\n"
          "    } else if (!pldLeaves && i >= pldCount) return;\n"
          "    const float pldExposure = pldPush.view[0].exposure;\n"
@@ -249,18 +250,19 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    MaterialPoint pldHere;\n" + (painted ? "" : "    float3 pldInside = 0.0;\n") + (face ? "    MaterialLook look;\n    PldValues* pldValues;\n    uint pldLook = 0u;\n" : "") +
          "    " + k.type_name + ".Params p;\n"
          "    uint4 record;\n"
-         "    uint pldMore = 0u, pldRounds = pldLeaves && (pldPush.asking & kLooksTwice) != 0u ? 2u : 1u;\n"
-         "    const uint pldInners = (pldPush.asking & kFewPlaces) != 0u ? kFewInner : kInnerPlaces;\n"
+         "    uint pldMore = 0u, pldWhole = 0u, pldFours = 0u, pldRounds = pldLeaves && (pldPush.asking & kLooksTwice) != 0u ? 2u : 1u;\n"
          "    [loop] for (uint pldRound = 0u;; ++pldRound) {\n"
          "    if (pldRound == 1u && (pldAgain || pldRounds == 2u)) {\n"
          "        GroupMemoryBarrierWithGroupSync();\n"
-         "        if (pldAgain) pldMore = gPldMore.load(), pldRounds += (pldInners * countbits(pldMore) + 63u) / 64u;\n"
+         "        if (pldAgain) pldMore = gPldMore.load(), pldWhole = gPldAll.load(), pldFours = kFewInner * countbits(pldMore), pldRounds += (pldFours + (kInnerPlaces - kFewInner) * countbits(pldWhole) + 63u) / 64u;\n"
          "    }\n"
          "    if (pldRound == pldRounds) break;\n"  // all at once: Mesa's software driver holds the threads of a group together by how often each came to the barrier's place
          "    const bool pldInner = pldAgain && pldRound != 0u;\n"
          "    const uint pldNth = i + 64u * (pldRound - 1u);\n"
-         "    if (pldInner && pldNth >= pldInners * countbits(pldMore)) continue;\n"
-         "    const uint pldPoint = pldInner ? bitAt(pldMore, pldNth / pldInners) : pldAgain ? i / kOuterPlaces : pldRound != 0u && pldEven ? probed(i, pldPush.asking) : i, pldPlace = pldInner ? innerPlace(pldNth % pldInners, pldInners) : outerPlace(i % kOuterPlaces);\n"
+         "    const bool pldFour = pldNth < pldFours;\n"
+         "    const uint pldLast = pldNth - pldFours;\n"
+         "    if (pldInner && !pldFour && pldLast >= (kInnerPlaces - kFewInner) * countbits(pldWhole)) continue;\n"
+         "    const uint pldPoint = pldInner ? bitAt(pldFour ? pldMore : pldWhole, pldFour ? pldNth / kFewInner : pldLast / (kInnerPlaces - kFewInner)) : pldAgain ? i / kOuterPlaces : pldRound != 0u && pldEven ? probed(i, pldPush.asking) : i, pldPlace = pldInner ? innerPlace(pldFour ? pldNth % kFewInner : kFewInner + pldLast % (kInnerPlaces - kFewInner)) : outerPlace(i % kOuterPlaces);\n"
          "    if (pldPoint >= pldCount) continue;\n"
          "    if (pldAgain) {\n"
          "        pldAt = pldEntries[kAgainWords * pldPoint], pldWord = pldEntries[kAgainWords * pldPoint + 1u], pldOwn = pldEntries[kAgainWords * pldPoint + 2u];\n"
@@ -300,7 +302,10 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    }\n") +
          "    if (pldAgain) {\n"
          "        gPldAnswers[16u * pldPoint + pldPlace] = answer.packed(pldExposure);\n"
-         "        if (!pldInner && (asksAll(pldWord) || answersPart(seenAnswer(answer, pldExposure), ofSeenWord(pldOwn)))) gPldMore.or(1u << pldPoint);\n"
+         "        if (!pldInner && mayAskMore(pldWord) && (asksAll(pldWord) || answersPart(seenAnswer(answer, pldExposure), ofSeenWord(pldOwn)))) {\n"
+         "            gPldMore.or(1u << pldPoint);\n"
+         "            if (mayAskAll(pldWord) && (pldPush.asking & kFewPlaces) == 0u) gPldAll.or(1u << pldPoint);\n"
+         "        }\n"
          "    } else if (pldRound == 0u) {\n"
          "        record = answer.packed(pldExposure);\n" + kStoresRecord +
          "        if (pldLeaves) {\n"
@@ -325,7 +330,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        pldWord = pldEntries[kAgainWords * i + 1u];\n"
          "        const float4 pldNear = ofSeenWord(pldEntries[kAgainWords * i + 2u]);\n"
          "        pldTo = " + of("pldPush.points[pldEntries[kAgainWords * i]]", "targetAt(pldEntries[kAgainWords * i], pldPush.more)") + ";\n"
-         "        const uint pldAsked = (pldMore >> i & 1u) == 0u ? 0x8421u : (pldPush.asking & kFewPlaces) != 0u ? 0x9669u : 0xffffu;\n"  // all places, or the outer ones
+         "        const uint pldAsked = (pldMore >> i & 1u) == 0u ? 0x8421u : (pldWhole >> i & 1u) == 0u ? 0x9669u : 0xffffu;\n"  // all places, or the outer ones
          "        uint pldAll = 0u, pldOther = 0u;\n"
          "        bool pldLight = false;\n"  // a drawing's colours have no curve to go through
          "        float pldMost = 8.0 / 255.0;\n"

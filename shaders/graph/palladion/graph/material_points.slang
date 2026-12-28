@@ -180,6 +180,20 @@ public static const uint kAgainWords = 3u, kAgainRun = 16u, kOuterPlaces = 4u, k
 // places are asked whatever the first four say.
 public uint againWord(uint samples, uint at, bool all_) { return samples | at << 4 | (all_ ? 1u << 7 : 0u); }
 public bool asksAll(uint word) { return (word >> 7 & 1u) != 0u; }
+// In a film (kBounded) what is asked again of a material costs no more than about what its first answers do. Where few pixels bend, along edges
+// and lines, that is all 16 places each, as in a still. Where most do, what bends is finer than a pixel everywhere, and no number of
+// places that a film has time for makes it exact: those that bend the most have the most places, the others 8, 4 or their first answer
+// alone. How strongly an answer bends is told in half octaves from 4 codes on, in sixteenths; bends.slang counts them, and picks.
+public static const uint kStrengths = 12u;
+public uint strengthOf(float codes, float aside) { return uint(clamp(2.0 * log2(max(codes, 4.0) / 4.0) + aside, 0.0, float(kStrengths) - 0.05) * 16.0); }
+public uint withStrength(uint word, uint strength) { return word | strength << 16; }
+public uint strengthIn(uint word) { return word >> 16 & 255u; }
+// The most places that a point may have: 16, or 8 or 4.
+public uint withPlaces(uint word, uint most) { return word | (most == 16u ? 0u : most == 8u ? 1u : 2u) << 8; }
+public bool mayAskMore(uint word) { return (word >> 8 & 3u) < 2u; }
+public bool mayAskAll(uint word) { return (word >> 8 & 3u) == 0u; }
+// Of a point that bends by so many half octaves, where those from `from` on have 16.
+public uint placesFrom(float strength, float from) { return strength >= from ? 16u : strength >= from - 2.0 ? 8u : strength >= from - 4.0 ? 4u : 0u; }
 static const float2 kFourSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 float2 pointOfWord(uint word) {
     const uint at = word >> 4 & 7u;
@@ -190,8 +204,8 @@ float2 pointOfWord(uint word) {
 }
 // The outer place `k`, and the inner ones, by the quarter of the pixel that each lies in and which it is there.
 public uint outerPlace(uint k) { return 5u * k; }
-// Of kFewInner, those farthest from the outer.
-public uint innerPlace(uint k, uint of) { return of == kFewInner ? 4u * k + (k ^ 3u) : 4u * (k / 3u) + ((k / 3u) ^ (k % 3u + 1u)); }
+// The first kFewInner are those farthest from the outer.
+public uint innerPlace(uint k) { return k < kFewInner ? 4u * k + (k ^ 3u) : 4u * ((k - kFewInner) >> 1) + (((k - kFewInner) >> 1) ^ (1u + (k & 1u))); }
 // Whether the surface has it: a sample stands for its quarter of the pixel.
 public bool againHas(uint word, uint place) { return (word >> (place >> 2) & 1u) != 0u; }
 // The way there from the surface's point, in pixels. No two are in one sixteenth of the pixel's width or height.
@@ -206,7 +220,7 @@ public uint bitAt(uint bits, uint n) {
     return firstbitlow(bits);
 }
 // What a view's points are asked for, by its preset (materials.h, Often) and by the shader: pushed as `asking`.
-public static const uint kLooksTwice = 1u, kLooksAll = 2u, kFewPlaces = 4u;
+public static const uint kLooksTwice = 1u, kLooksAll = 2u, kFewPlaces = 4u, kBounded = 8u;
 // What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
 // camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
 // place is another for each of four by four pixels, so that a line of a quarter of a pixel's width, whichever way it runs, is met by one

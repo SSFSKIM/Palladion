@@ -28,7 +28,7 @@ struct Bends {
     MaterialRun* runs;
     uint2 origin;           // px: a multiple of eight in x, y; from bit 16 on the picture's size
     uint asking;            // kLooksTwice and the rest, of all of the frame's shaders
-    uint unused;
+    uint counts;            // how many shaders those are; from bit 16 on how many words lie between the counts of their runs and those of their points
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -132,17 +132,67 @@ bool onLine(uint2 t) {
 }
 
 // `asked`: kAskedAt's of the surface `k` of the pixel. `all`: its answers part, or a line may pass between the places asked first.
-void list(uint of, int2 p, uint k, Surface s, bool all, float4 here) {
+// `strength`: in codes.
+void list(uint of, int2 p, uint k, Surface s, bool all, float4 here, float strength) {
     const bool byLook = (of & kByLook) != 0u;
     const uint word = (of & ~(kParts | kByLook)) - 1u, code = g.looks[byLook ? word : g.points[word + 1u] & 0x7fffffffu].code;
     const Twice twice = g.twice[code];
     if (twice.asks == 0u) return;
-    uint* counts = (uint*)g.view + (g.view->againListed + code);
-    const uint place = ((Atomic<uint>*)counts)->add(1u), room = g.view->againRoom;
+    const uint codes = g.counts & 0xffffu, room = g.view->againRoom;
+    uint* counts = (uint*)g.view + (g.view->againListed + codes);
+    const uint place = ((Atomic<uint>*)(counts + code))->add(1u);
     if (place >= room) return;  // the frame is drawn again
-    uint* entry = g.points + (g.view->again + kAgainWords * (room * code + place));
-    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all);
+    // Two answers that bend alike don't lose their places at one moment, but one after another.
+    const float aside = 1.5 * frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715)))) - 0.75;
+    const uint how = strengthOf(strength, aside);
+    ((Atomic<uint>*)(counts + (codes + kStrengths * code + how / 16u)))->add(1u);
+    uint* entry = g.points + (g.view->again + kAgainWords * (room * (codes + code) + place));
+    entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = withStrength(againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all), how);
+}
+
+// How many places in all are given to the material `code`: those of its first answers, and those of a sixteenth of the picture, so that a thing that is
+// small in it keeps its edges.
+float placesGiven(uint code) {
+    const uint codes = g.counts & 0xffffu;
+    const uint runs = ((uint*)g.view)[g.view->listed - (g.counts >> 16) - codes + code];
+    return float(kRunPoints * runs) + float(g.origin.y) / 16.0;
+}
+// From how strong a bend on they have 16 of them each: 0 where there are enough for all.
+float strongest(uint code) {
+    if ((g.asking & kBounded) == 0u) return 0.0;
+    uint* counts = (uint*)g.view + (g.view->againListed + 2u * (g.counts & 0xffffu) + kStrengths * code);
+    const float given = placesGiven(code);
+    float before = 0.0;
+    [loop] for (uint from = 0u; from < kStrengths + 4u; ++from) {
+        float all = 0.0;
+        [loop] for (uint n = 0u; n < kStrengths; ++n) all += float(counts[n]) * float(placesFrom(float(n), float(from)));
+        if (all <= given) return from == 0u ? 0.0 : float(from) - (given - all) / max(before - all, 1.0);
+        before = all;
+    }
+    return float(kStrengths + 4u);
+}
+groupshared float gFrom;
+static const uint kPickAcross = 1024u;  // materials.cpp's
+// The points of the material `origin.x` that bend, sixty-four a group, once all are listed: those that are asked again go to its list, with how many
+// places they have, and into runs.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csPick(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
+    const uint code = g.origin.x, codes = g.counts & 0xffffu, room = g.view->againRoom;
+    uint* counts = (uint*)g.view + g.view->againListed;
+    const uint at = 64u * (group.x + kPickAcross * group.y) + i, all = min(counts[codes + code], room);
+    if (at - i >= all) return;
+    if (i == 0u) gFrom = strongest(code);
+    GroupMemoryBarrierWithGroupSync();
+    if (at >= all) return;
+    uint* from = g.points + (g.view->again + kAgainWords * (room * (codes + code) + at));
+    const uint word = from[1], most = placesFrom(float(strengthIn(word)) / 16.0, gFrom);
+    if (most == 0u) return;
+    const uint place = ((Atomic<uint>*)(counts + code))->add(1u);
+    uint* to = g.points + (g.view->again + kAgainWords * (room * code + place));
+    to[0] = from[0], to[1] = withPlaces(word, most), to[2] = from[2];
     if (place % kAgainRun != 0u) return;
+    const Twice twice = g.twice[code];
     const uint next = place / kAgainRun;
     const MaterialRun one = { next, kAgain | code };
     g.runs[twice.runs + next] = one;
@@ -223,6 +273,9 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
         const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
         const bool sure = (k == 0u && line) || (!hasA && !hasB && !hasC && !hasD);  // or nothing tells of it
         const float bent = max(bend(here, hasA, a, hasB, b), bend(here, hasC, c, hasD, d));
-        if (sure || bent >= kBend) list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), here);
+        if (!sure && bent < kBend) continue;
+        float strength = max(bent, sure ? 24.0 : 0.0);
+        if (k == 0u && (of & kParts) != 0u) strength = max(strength, 255.0 * most(ofSeenWord(asked(kAskedSecond, p)) - here));
+        list(of, p, k, s, (of & kParts) != 0u || (k == 0u && line), here, strength);
     }
 }
