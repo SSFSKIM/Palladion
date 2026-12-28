@@ -34,6 +34,7 @@ from .bend import TOLERANCE, Marks, bendables, widths_cut
 from .breath import Breathes
 from .chain import Chain
 from .contact import at_first, capsules
+from .draped import Drapes
 from .drawn import Drawings
 from .gaze import GAZE
 from .hands import DrawnHands
@@ -58,6 +59,7 @@ from .spring import Spring, following
 from .staging import ALL, COMES, Stages, nodes_of
 from .stance import answer, filled
 from .stances import Stance
+from .strand import Ribbon
 from .trunk import BOWS, VOLUME, Trunk, _up_from
 from .under import Under
 from .walk import Limbs, Sole, sole_of
@@ -72,7 +74,7 @@ HINGES, NEAR = ("elbow", "knee"), .3
 HANGS, PRESSED = .45, 2.5
 
 
-class Rig(DrawnHands, Breathes, Stages, Sees):
+class Rig(DrawnHands, Drapes, Breathes, Stages, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -125,6 +127,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self._fitted: dict[tuple, _Made] = {}  # what each way of bending was made for
         self._holds: tuple = (), ()  # what its hands and feet are on (`_bears`)
         self._lands: dict[str, tuple] = {}  # of the loose chains that land on things: on what, how high the ground is, and how (`landing.Lands`)
+        self._strands: dict = {}  # its chains that hang over things (`draped.Draped`), the ways in which their backs bend, and how many joints of such its hands have taken hold of
+        self._behind_how, self._ends_held = set(), 0
         self._bends: dict[str, tuple] = {}  # the side an elbow or a knee goes to, where somebody has said it: whether, and which
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
         self._grips: dict = {}  # what its hands are for what they hold (`hands`)
@@ -153,7 +157,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
-    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_aims", "_on_held", "_kept_as", "_copied_from")
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_strands", "_aims", "_on_held", "_kept_as", "_copied_from")
 
     def _copied(self) -> None:
         super()._copied()
@@ -610,6 +614,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
     def _way_along(self, names: Sequence[str], asked, takes: "_Takes", rest, turned: float = 0.0, keeps: bool = False) -> tuple:
         """The way to bend about joints that are drawn at `rest(name)`, what hangs from the last one `turned`, for what takes so much, its values, and how far past
         the last joint it goes on. `keeps`: as a body keeps its volume."""
+        if self._strands and (strand := self._draped(names)) is not None:
+            return *self._ribbon(strand, max(*takes.across, 1e-6), strand.front), None
         rest = [rest(j) for j in names]
         nodes = [self._places[j].node for j in names]
         at, tip, across = [(n.read("translation", 0), n.read("translation", 1)) for n in nodes], None, takes.across
@@ -875,7 +881,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         return out
 
     def _lies(self, how) -> tuple:
-        return how[0], how
+        return ("behind", how[0]) if how in self._behind_how else how[0], how
 
     def _sheet(self, how) -> Sheet:
         way, values = self._columns[how]
@@ -953,6 +959,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
                 if name in self._aims:
                     write(self._aims[name].node, "value", (v[0], 0.0))
                 return v
+            if self._strands and (hung := self._strand_joint(name)) is not None:
+                return self._keeps_hung(hung, kind, v)
             if kind == "place":
                 write(node, "translation", (*v, 0.0))
                 return node.read("translation", 0), node.read("translation", 1)
@@ -1010,6 +1018,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
                 b = self._goes_by[-1].node
                 bow = (b.read("value", 0), b.read("value", 1)), lambda places, trunk=way.first.second: trunk.weights(places)[:, -1]
             falls.fall(base, X.arctan2(x * dy - y * dx, x * dx + y * dy), a.y, placed, ground, stage, write, bow)
+        self._write_strands(stage)
 
     def _carried(self, placed: Mapping[str, Placed]):
         """What carries it, where it isn't its feet alone: how much of its weight hangs on its hands, 0 to 1, below 0 where it does so to the side of negative x. It
@@ -1484,7 +1493,7 @@ def _poses(way) -> list[np.ndarray]:
         return [np.concatenate([m, none[1]]) for m in first] + [np.concatenate([none[0], m]) for m in second]
     if isinstance(way, OnJoint):
         return [way.moved((*way.rest_at, a)) for a in (-.8, .8)]
-    return way.poses() if isinstance(way, (Chain, Joined, Mixture, Under)) else in_reach(way)
+    return way.poses() if isinstance(way, (Chain, Joined, Mixture, Under, Ribbon)) else in_reach(way)
 
 
 def _name(st: Stance | None):

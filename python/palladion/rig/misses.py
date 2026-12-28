@@ -41,6 +41,8 @@ def misses(act, only: Mapping | None = None) -> dict:
             if act._poses[t][hand, "reach"] != 1 or only is not None and (hand, t) not in only:
                 continue
             until = next((u for u in its if u > t), math.inf)
+            if any(act._poses[u].get((hand, "grips")) for u in (t, until) if u in act._poses):
+                continue  # where cloth is that is in the air or over something (`draped`) is known in no moment but its own
             off = min((_off(figure, hand, ways, u) for u in dict.fromkeys((t, min(t + LATER, .5 * (t + until))))), key=lambda o: o[0])
             if off[0] > SEEN * off[1]:
                 out[hand, t] = off

@@ -629,11 +629,12 @@ class Face(Acting):
 
     # -- what it is made of --------------------------------------------------------------
     def add(self, *mobjects, over: float = 1.0, behind: bool = False, loose: Spring | None = None, tips: Sequence | None = None,
-            lined: bool | None = None) -> "Face":
+            lined: bool | None = None, stiff: bool = False) -> "Face":
         """Lays more drawings on the head: `face.add(hair, over=1.3, loose=P.Spring(2.4, .3))`. `over`: how far out they lie, 1 on the face
         itself, under the features; more is before them, hair at 1.2 to 1.35, a hat, glasses at 1.05, and goes round farther as the head
         turns. `behind`: they are drawn behind the head and lie on its far side, which goes the other way. `loose`: what stands out from the head comes after it on a spring, its tips most;
-        `tips` says how much by place, `[((x, y), 1), ((x, y), 0), ...]`.
+        `tips` says how much by place, `[((x, y), 1), ((x, y), 0), ...]`. `stiff=True`: it doesn't bend with the head's form, as glasses, a badge or a comb don't, but turns and is
+        foreshortened as one flat piece that lies on it.
 
         Behind the head one sees the inside of its hair, in the dark, where the locks before it part: it is made of the hair's drawing, of anything
         `loose` that goes round the head, and is there, fades and is painted as that is. `lined=False`: nothing is seen there, or what you draw yourself, `behind=True`; True: of anything."""
@@ -649,6 +650,8 @@ class Face(Acting):
             raise TypeError(f"loose: it comes after on a P.Spring(frequency, damping_ratio), not {loose!r}")
         if not over > 0:
             raise ValueError(f"over: how far out it lies, 1 on the face itself, not {over!r}")
+        if stiff and loose is not None:
+            raise ValueError("stiff: what doesn't bend has no tips that come after it: add it without loose=")
         lined = loose is not None and over > 1 and not behind if lined is None else lined
         M, t = place_of(self)
         self._let_go()
@@ -658,7 +661,11 @@ class Face(Acting):
         if self._stand is not None and self._body is None and over == 1 and loose is None:
             self._stands_wider(parts)
         (self._behind if behind else self._skin if over == 1 and loose is None else self._front).add(*parts)
-        self._bend_art(parts, how := self._way(float(over), loose, tips, behind))
+        middle = None
+        if stiff:
+            points = np.concatenate([pts @ m_.T + t_ for m in parts for h in outlines(m) for (_, pts), (m_, t_) in ((outline_of(h), map_of(h, self)),)])
+            middle = (points.min(axis=0) + points.max(axis=0)) / 2
+        self._bend_art(parts, how := self._way(float(over), loose, tips, behind, stiff=middle))
         if inside is not None and inside.shapes:
             self._behind.add_to_back(*inside.shapes)
             self._bend_art(inside.shapes, how)
@@ -728,12 +735,14 @@ class Face(Acting):
         bend(h, Bent(self, ("art", how), M, t), shape, shape.weights, [(v.node.read("value", 0), v.node.read("value", 1)) for v in self._ways[how][1]])
         self._art.setdefault(how, []).append((h, shape, M, t, drawn))
 
-    def _way(self, over: float, loose, tips, behind: bool = False, body: bool = False) -> tuple:
-        """`body`: of a neck and shoulders alone, which lie on it."""
-        how = over, behind, "body" if body else None if loose is None else len(self._ways)
+    def _way(self, over: float, loose, tips, behind: bool = False, body: bool = False, stiff=None) -> tuple:
+        """`body`: of a neck and shoulders alone, which lie on it; `stiff`: the middle of what doesn't bend."""
+        how = over, behind, "body" if body else ("stiff", len(self._ways)) if stiff is not None else None if loose is None else len(self._ways)
         if how in self._ways:
             return how
         form = self.form if over == 1 and not behind else self.form.larger(over, FAR if behind else 1.0)
+        if stiff is not None:
+            form = form.stiff(stiff)
         if loose is not None:
             way = Later(form, tips) if tips is not None else Tips(form, self.form)
         else:
@@ -776,14 +785,14 @@ class Face(Acting):
         if self._mouth_at is not None:
             out["mouth"] = f.lifted([self._mouth_at])[0]
             self._in_sight.add("mouth")
+        if f.raised:  # where somebody has said it
+            out["nose"] = f.weights([f.centre + f.raised[0][0]])[0, :3]
         return out | {"chin": f.lifted(f.front([self._chin]))[0]}
 
     def _others(self, places) -> dict:
-        """Places besides these by which two views are laid on each other (`meets`): the nose, where it is said, and where the mouth ends, seen from the side at
+        """Places besides these by which two views are laid on each other (`meets`): where the mouth ends, seen from the side at
         one end alone, for at the other it goes on."""
         out = {}
-        if self.form.raised:
-            out["nose"] = self.form.weights([self.form.centre + self.form.raised[0][0]])[0, :3]
         if self._mouth_at is not None:
             ends = self.form.lifted(self.form.front(places["mouth"]))[[0, -1]]
             out |= {f"{side} corner": at for side, at in zip(SIDES[::-1], ends) if len(places["eyes"]) != 1 or side in places["eyes"]}
