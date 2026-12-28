@@ -18,8 +18,8 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace testing;
-constexpr double kCell = .05, kAcross = 1.6, kLevel = .3;
-constexpr std::int32_t kWide = 32;
+constexpr double kCell = .05, kAcross = 2, kLevel = .3;
+constexpr std::int32_t kWide = 40;  // no power of two: where a cell below 0 lies in what comes round is then told wrong by who takes its remainder as an unsigned one's
 
 struct Folder {
   static inline int count = 0;

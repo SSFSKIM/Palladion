@@ -109,8 +109,14 @@ void lqSeaFill(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     parts(0)[P.a + i] = p;
 }
 static const int kAir = 6;  // halves of a cell
+/// Where a cell lies in the sheet that comes round. Of whole numbers that are 0 or more only: Vulkan leaves open what a remainder of one below 0 is, and NVIDIA's
+/// cards take it for one of 2^32 less that, which is wrong by what 2^32 leaves of n.
+int2 roundOf(int2 c, int2 n) {
+    const int2 r = int2(uint2(select(c < 0, ~c, c)) % uint2(n));
+    return select(c < 0, n - 1 - r, r);
+}
 /// Of a cell of the box, by its number in the sheet that comes round, which it is in the scene.
-int2 cellOf(uint i, int2 lo, int2 n) { return lo + ((int2(i % n.x, i / n.x) - lo) % n + n) % n; }
+int2 cellOf(uint i, int2 lo, int2 n) { return lo + roundOf(int2(i % n.x, i / n.x) - lo, n); }
 /// How high the water stands over each cell of the box, by a sheet as large as that which comes round, where a cell lies by its number in the scene: so a box
 /// that goes along writes each place where it was. P.a = 0: how high the sea itself stands, by `work`, where what is thin has sunk (lqSink), and under all that
 /// flies: the sea's own sheet goes over into that, and would stand up in spikes to a crown over its rim. P.a = 1: the topmost surface, by the one that is kept,
@@ -166,7 +172,7 @@ void lqFoamTell(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const float3 x = of(p.x), v = clamp(of(p.v), -40, 40);
     const int2 lo = int2(G.box0[0], G.box0[1]), n = max(int2(G.box1[0], G.box1[1]) - lo, 1), c = int2(floor(x.xy / G.h));
     if (any(c < lo) || any(c >= lo + n)) return;
-    const uint2 m = uint2((c % n + n) % n);
+    const uint2 m = uint2(roundOf(c, n));
     const uint k = m.x + n.x * m.y;
     const float up = (x.z - G.stands - ((float*)G.known0)[k]) / G.h;
     int* o = G.push + kTold * k;
@@ -195,11 +201,10 @@ void lqFoam(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const float2 from = float2(c) - v.xy * dt / G.h, f = from - floor(from);
     const int2 low = int2(floor(from));
     float2 foam = 0;
-    // Written out: of a loop here NVIDIA's compiler makes one that reads sixteen cells on where it should read the next.
     [ForceUnroll] for (int k = 0; k < 4; k++) {
         const int2 o = int2(k & 1, k >> 1), e = low + o;
         if (any(e < was) || any(e >= was + n)) continue;
-        const uint2 m = uint2((e % n + n) % n);
+        const uint2 m = uint2(roundOf(e, n));
         foam += (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) * G.foam[(P.a & 1) * all + m.x + n.x * m.y];
     }
     foam.x *= exp(-dt / (5 * (.15 + .85 * saturate(foam.x)))), foam.y *= exp(-dt / 1.2);
