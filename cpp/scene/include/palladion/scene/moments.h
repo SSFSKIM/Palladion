@@ -91,6 +91,46 @@ class EyeBetween {
   bool zooms_ = false;
 };
 
+/// Where something is at any time of a shutter that is described at several steps, each at the middle of an equal part of it. At a step's own
+/// time it is where the step has it. Between two it goes on a smooth way through them and those beside them, and turns and grows evenly from the
+/// one to the other. Where it jumps from one step to the next (it begins its round again, or a cut puts it elsewhere) or isn't there at one of
+/// them, being without a size, no way leads from the one to the other: up to the middle between them it goes on from the earlier one as it went
+/// before that, and then it comes to the later one as it goes after. shaders/rays/scene.slang has the same for the rows of tables.
+class Along {
+ public:
+  using Place = Between::Place;
+  explicit Along(std::vector<Place> steps);
+  explicit Along(std::span<const Pose> steps);
+  /// Times are counted in steps from the first one's: the shutter is open from half a step before that until half a step after the last.
+  Place at(double time) const;
+  Pose pose(double time) const;
+  /// The step that a time's part of the way begins at, and how much of the way to the next one lies behind it: less than 0 or more than 1 where
+  /// the way is that of the steps beside; none where it is at a step's place.
+  struct Part {
+    std::size_t step = 0;
+    std::optional<double> share;
+  };
+  Part part(double time) const;
+  /// Whether a way leads from a step to the next one.
+  bool goes(std::size_t step) const { return step < goes_.size() && goes_[step].has_value(); }
+
+ private:
+  std::array<double, 3> way(std::size_t step) const;  // from there to the next one
+  std::vector<Place> steps_;
+  std::vector<std::optional<Between>> goes_;  // from each step to the next, where a way leads there
+};
+
+/// The camera of such a frame at any time, likewise.
+class EyeAlong {
+ public:
+  explicit EyeAlong(const std::vector<CameraStep>&);
+  CameraStep at(double time) const;
+
+ private:
+  std::vector<CameraStep> steps_;
+  Along way_;
+};
+
 /// The frame with a third 3D step between its two, in the middle of the shutter, for one view there: each draw's and each
 /// card's pose and the camera as they are between the two, a formula surface's numbers their mean. It is step 1 of three. The
 /// overlay is as it was. Its light holds still, as it has to in a frame that two moments describe.

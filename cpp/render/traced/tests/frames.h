@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -50,6 +51,10 @@ class Frames {
         of += " [";
         for (const std::uint32_t w : u.works) {
           const std::string kind = i.works[w].nodes.empty() ? "-" : i.works[w].nodes[0]->kind->id;
+          if (kind == rays::kSceneRays) {
+            std::lock_guard l(m_);
+            for (const graph::Node* n : i.works[w].nodes) scenes_[job].insert(n->hash);
+          }
           sums += is_sum(kind), of += (of.back() == '[' ? "" : " ") + kind.substr(kind.find('.') + 1);
         }
         of += "]";
@@ -74,6 +79,11 @@ class Frames {
     std::uint32_t n = 0;
     for (const auto& [at, sums] : sums_[id]) n += sums;
     return n;
+  }
+  /// And how many scenes for rays there were in all of them.
+  std::size_t scenes(loop::JobId id) {
+    std::lock_guard l(m_);
+    return scenes_[id].size();
   }
   std::function<void(loop::JobId, std::uint32_t at)> on_sums;  // as an attempt that makes some is ready to; set before the first job
 
@@ -160,6 +170,7 @@ class Frames {
   std::map<loop::JobId, std::chrono::steady_clock::time_point> begun_;
   std::mutex m_;
   std::map<loop::JobId, std::map<std::uint32_t, std::uint32_t>> sums_;  // by position
+  std::map<loop::JobId, std::set<ir::Hash>> scenes_;
   std::shared_ptr<const graph::Pipelines> pipelines_;  // of the job before
   std::unique_ptr<loop::Engine> engine_;
 };

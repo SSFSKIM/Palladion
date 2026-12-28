@@ -827,7 +827,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::optional<traced::Things> things;
   if (roots.sums && has_3d(*description)) {
     things = traced::Things::of(description, mesh_bytes);
-    if (!things->seen) things.reset();
+    if (things->seen.empty()) things.reset();
     else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, const std::vector<graph::Input>& textures) {
       return traced::add_view(b, *description, *things, formulas, textures, {std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)}, settings.view_transform, roots.sums);
     };
@@ -939,7 +939,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // each, too.
   std::shared_ptr<const shapes::Residents> samples;
   if (description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->sampled; })) {
-    const bool asked = lit || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
+    const bool asked = lit || things || std::ranges::any_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; });
     if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
     std::vector<const scene::Scene3*> scenes{description->scene3.get()};
     if (description->around)
@@ -1097,6 +1097,24 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (!data.view) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also, pictures, draw_sets_.get());
     return data.view;
   };
+  // Into how many moments its shutter is divided: known once its meshes are, and before its nodes.
+  if (things) {
+    try {
+      const traced::Fineness fine = traced::fineness(*description, {settings.output_width, settings.output_height}, [&](std::uint32_t draw) -> std::optional<std::array<float, 6>> {
+        const scene::Draw3& w = description->scene3->draw(draw);
+        if (w.kind == scene::Draw3::Kind::Kernel) return brought.formulas ? exprnodes::about(*brought.formulas, w.kernel, 0) : std::nullopt;
+        if (w.kind == scene::Draw3::Kind::Shape) return samples ? samples->about(*w.shape) : std::nullopt;
+        const auto& b = view_of()->mesh(draw).bounds;
+        return std::array{b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]};
+      });
+      if (fine.sets > 1) things = traced::Things::of(description, mesh_bytes, fine.sets);
+      if (in_steps_ && things->sets() < fine.sets)
+        in_steps_->add("a frame of so many things has room for no more of them, and what goes across much of the picture in it may show as so many copies",
+                       things->sets() * rays::kMoments, result->name);
+    } catch (const std::exception& e) {
+      return failed(e);
+    }
+  }
   if (wide) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0 || description->finish->glare > 0));

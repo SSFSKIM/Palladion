@@ -11,6 +11,7 @@
 // as it is: a normal is the mean over the triangles that share it, each by its angle there. Normals that the samples bring
 // are mixed by the first.
 #pragma once
+#include <array>
 #include <map>
 #include <memory>
 #include <optional>
@@ -50,11 +51,14 @@ class Residents {
   const schema::SkinData& skin(const ir::Hash& skin) const { return *skins_.at(skin); }
   /// The place of its last stage's shares, where that is one of shares: the card works that one out.
   std::optional<std::uint32_t> shares(const ir::Hash& skin) const;
+  /// About where its points lie at the first of the frame's steps, in its own space, their least and then their greatest: of a skin how it stands at rest.
+  std::optional<std::array<float, 6>> about(const scene::Shape&) const;
 
  private:
   std::shared_ptr<const loop::ResidentSet> set_;
   std::map<ir::Hash, std::uint32_t> faces_, blocks_, shares_;
   std::map<ir::Hash, const schema::SkinData*> skins_;  // in the resources' bytes
+  std::shared_ptr<const ir::Blobs> blobs_;
 };
 
 /// The frame context's `shapes` (regions/context.h): what each node of one scene works out.

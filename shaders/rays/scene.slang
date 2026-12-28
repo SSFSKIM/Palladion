@@ -35,6 +35,9 @@ struct CopiesOf {
     uint first;                  // its first record
     uint index, what;            // a placed one's last two words
     uint work;
+    float time;                  // between the steps, as scene/moments.h's Along counts it,
+    uint steps;                  // of which the rows have so many, one after another from `matrices` and `which` on; 0: it is those of one step
+    uint2 none;
 };
 struct CopiesPush {
     CopiesOf* of;
@@ -78,19 +81,108 @@ bool thick(inout Matrix m) {
     return true;
 }
 
+// A row at the steps of the shutter.
+struct Row {
+    uint* which;
+    float* matrices;
+    uint rows, row, steps;
+    uint shown;  // the child that it shows at the step that the time is next to: at a step at which it shows another it isn't there
+
+    float at(int step, uint k) { return matrices[12 * (step * rows + row) + k]; }
+    bool there(int step) { return step >= 0 && step < int(steps) && which[step * rows + row] == shown; }
+    float3 way(int step) { return float3(at(step + 1, 3) - at(step, 3), at(step + 1, 7) - at(step, 7), at(step + 1, 11) - at(step, 11)); }
+};
+// What scene/moments.cpp's Along has: whether a way leads from a step to the next one, or it jumps.
+bool goes(Row r, int step) {
+    if (!r.there(step) || !r.there(step + 1)) return false;
+    const bool before = r.there(step - 1), after = r.there(step + 2);
+    if (!before && !after) return true;
+    const float3 own = r.way(step), a = before ? r.way(step - 1) : 0, b = after ? r.way(step + 1) : 0;
+    if (dot(own, own) <= 16.0 * max(dot(a, a), dot(b, b))) return true;
+    return !(before && after) && dot(own, before ? a : b) >= 0.0;
+}
+// One matrix on its way to another, which turns and grows evenly.
+Matrix between(Matrix a, Matrix b, float share) {
+    const float grown = saturate(share);
+    float3 x[3], y[3], sides[3];
+    float r[9];  // the turn from the one to the other, row after row
+    for (uint i = 0; i < 9; ++i) r[i] = 0.0;
+    bool turns = true;
+    for (uint k = 0; k < 3; ++k) {
+        x[k] = float3(a[k], a[4 + k], a[8 + k]), y[k] = float3(b[k], b[4 + k], b[8 + k]);
+        const float from = length(x[k]), to = length(y[k]);
+        turns = turns && from > 0.0 && to > 0.0;
+        sides[k] = lerp(x[k], y[k], grown);
+        x[k] *= lerp(1.0, to / from, grown), y[k] /= to;
+        const float3 one = x[k] / length(x[k]);
+        for (uint i = 0; i < 9; ++i) r[i] += y[k][i / 3] * one[i % 3];
+    }
+    const float volume = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
+    if (turns && volume > 0.0) {
+        const float3 twice = float3(r[7] - r[5], r[2] - r[6], r[3] - r[1]);  // the axis, times two sines
+        const float sine = .5 * length(twice), cosine = .5 * (r[0] + r[4] + r[8] - 1.0);
+        float3 axis = sine > 0.0 ? twice / (2.0 * sine) : 0.0;
+        if (cosine <= -.9) {  // near half a turn the sines say little: the longest column of what the turn keeps
+            const uint best = r[4] > r[0] ? (r[8] > r[4] ? 2 : 1) : r[8] > r[0] ? 2 : 0;
+            for (uint i = 0; i < 3; ++i) axis[i] = .5 * (r[3 * i + best] + r[3 * best + i]) - (i == best ? cosine : 0.0);
+            axis = normalize(axis) * (dot(axis, twice) < 0.0 ? -1.0 : 1.0);
+        }
+        const float angle = atan2(sine, cosine) * share, c = cos(angle), s = sin(angle);
+        for (uint k = 0; k < 3; ++k) sides[k] = x[k] * c + cross(axis, x[k]) * s + axis * (dot(axis, x[k]) * (1.0 - c));
+    }
+    Matrix o;
+    for (uint i = 0; i < 3; ++i) {
+        for (uint k = 0; k < 3; ++k) o[4 * i + k] = sides[k][i];
+        o[4 * i + 3] = a[4 * i + 3] + (b[4 * i + 3] - a[4 * i + 3]) * share;
+    }
+    return o;
+}
+// Where a row stands at a time of the shutter, as Along::at has it.
+Matrix along(Row r, float time) {
+    int step = clamp(int(floor(time)), 0, int(r.steps) - 2);
+    const int nearer = time - float(step) < .5 ? step : step + 1;
+    bool led = goes(r, step);
+    if (!led) step = nearer == step ? step - 1 : step + 1, led = goes(r, step);
+    Matrix a, b;
+    bool same = true;
+    for (uint k = 0; k < 12; ++k) {
+        a[k] = r.at(led ? step : nearer, k), b[k] = led ? r.at(step + 1, k) : a[k];
+        same = same && a[k] == b[k];
+    }
+    if (same) return a;
+    const float u = time - float(step);
+    Matrix o = between(a, b, u);
+    const float3 own = r.way(step);
+    const bool before = goes(r, step - 1), after = goes(r, step + 1);
+    if (any(own != 0.0) && (before || after)) {
+        const float3 to = after ? .5 * (r.way(step + 1) - own) : 0.0, from = before ? .5 * (r.way(step - 1) - own) : -to;
+        const float3 aside = u * (1.0 - u) * ((1.0 - u) * from - u * (after ? to : -from));
+        o[3] += aside.x, o[7] += aside.y, o[11] += aside.z;
+    }
+    return o;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csCopies(uint3 id: SV_DispatchThreadID) {
     const uint row = id.x;
     if (row >= gCopies.of[0].rows) return;
-    const uint shown = gCopies.rows[gCopies.of[0].which + row];
+    // Of all that share the place the steps and the time are one.
+    const float time = gCopies.of[0].time;
+    const uint steps = gCopies.of[0].steps, nearest = steps == 0u ? 0u : uint(clamp(int(floor(time + .5)), 0, int(steps) - 1));
+    const uint shown = gCopies.rows[gCopies.of[0].which + nearest * gCopies.of[0].rows + row];
     uint at = 0;
     while (at + 1 < gCopies.count && gCopies.of[at].child != shown) ++at;
     const CopiesOf of = gCopies.of[at];
     const uint64_t structure = gCopies.structures[of.what & 0xFFFFFFu];
     if (shown == of.child) {
         Matrix m;
-        for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
+        if (steps == 0u) {
+            for (uint k = 0; k < 12; ++k) m[k] = asfloat(gCopies.rows[of.matrices + 12 * row + k]);
+        } else {
+            const Row r = { gCopies.rows + of.which, (float*)(gCopies.rows + of.matrices), of.rows, row, steps, shown };
+            m = along(r, time);
+        }
         m = through(through(of.space, m), of.below);
         if (thick(m)) {
             uint words[12];

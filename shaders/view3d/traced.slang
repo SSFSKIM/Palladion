@@ -51,10 +51,11 @@ struct TracedMoment {
     float4 mirrored[3];                // and what is mirrored of it, which its author may say apart
     float near, far;                   // along the camera's axis: what an eye sees lies between
     uint lamps;
-    uint bit;                          // as the structures have it
+    uint bit;                          // as the structures of its set have it
     uint later;                        // MET_STILL's
     float sends;                       // how much of what surfaces send on counts, as the scene says (Scene3::sends)
-    uint pad[2];
+    uint set;                          // which of TracedFrame::sets
+    uint pad;
 };
 struct TracedFrame {
     uint seed;
@@ -63,12 +64,15 @@ struct TracedFrame {
     uint has;              // 1: `casters`, 2: `veils`, 4: something is shown as written, for which the sum has a place
     uint reach;            // which lamps light what, and what is in their way (light/reach.slang); 0: every one all
     uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
-    uint steps;            // how many of `moment` there are, each for as many samples
+    uint steps;            // how many of `moment` there are, each for as many samples: it is on that that no place has some of them alone, so every node has all
     float cell;            // how wide the cells are that paths learn by, in pixels at their distance
     uint still;            // how many meshes have one shape for all moments
     uint says;             // for each draw how much of its glow lights others, with the sign set where it keeps no light out; 0: all of all, and each does
+    uint sets;             // a ray's mask has eight bits, so of more moments than that each eight have structures of their own: so many sets of them
+    uint handles;          // where in Traced::rows these are told, with more sets than one: all that is seen, what throws shadows, and what does that isn't opaque, of a set and then the next
+    uint pad[2];
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
-    TracedMoment moment[8];
+    TracedMoment moment[256];
 };
 struct Traced {
     TracedFrame* frame;
@@ -79,9 +83,9 @@ struct Traced {
     More* more;            // the samples there are to follow
     float* pieces;         // what is summed in pieces
     Work* work;
-    Things seen;           // all that a view shows of surfaces, in either way
+    Things seen;           // all that a view shows of surfaces, in either way; these three of the first set of moments
     Things casters, veils; // what throws a lamp's shadow, opaque and not
-    [MayBeNull] uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
+    [MayBeNull] uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook), and after them TracedFrame::handles
     Heard* heard;          // what the paths are told, for the next node's
     [MayBeNull] Cell* cells;           // what those before were; null: there were none
     uint dispatch;         // which of kDispatches; ASKS: the round
@@ -104,6 +108,13 @@ struct Path {
     uint bit;              // the moment's, as the structures have it
     TracedMoment* moment;
 };
+// The structures that a path's moment is in, by TracedFrame::handles' order.
+static const uint kSeen = 0u, kCasters = 1u, kVeils = 2u;
+Things thingsOf(Path path, uint which) {
+    const uint set = path.moment->set;
+    if (set != 0u) return ((Things*)(g.rows + g.frame->handles))[3u * set + which];
+    return which == kSeen ? g.seen : which == kCasters ? g.casters : g.veils;
+}
 // A number for each layer that a path meets on its way: copies of a thing have its draw and its triangles.
 float byLayer(Path path, uint step, uint instance, uint draw, uint triangle) {
     return unitOf(seedOf(seedOf(path.numbers.seed ^ path.numbers.index * 0x9e3779b9u, step), seedOf(seedOf(draw, instance), triangle)));
@@ -124,7 +135,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     r.TMin = begin;
 #ifdef GLASS
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(g.seen, RAY_FLAG_NONE, path.bit, r);
+    q.TraceRayInline(thingsOf(path, kSeen), RAY_FLAG_NONE, path.bit, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
@@ -132,7 +143,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(g.seen, RAY_FLAG_NONE, path.bit, r);
+    q.TraceRayInline(thingsOf(path, kSeen), RAY_FLAG_NONE, path.bit, r);
     q.Proceed();
 #endif
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
@@ -151,13 +162,13 @@ bool blocks(uint draw, uint lamp) { return g.frame->reach == 0u || lamp == kNoLa
 float open(RayDesc way, Path path, uint lamp) {
     if ((g.frame->has & 1u) != 0u && g.frame->reach != 0u) {
         RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, way);
+        q.TraceRayInline(thingsOf(path, kCasters), RAY_FLAG_NONE, path.bit, way);
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(casterOf(q.CandidateInstanceID(), q.CandidateGeometryIndex()), lamp)) q.CommitNonOpaqueTriangleHit();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
     } else if ((g.frame->has & 1u) != 0u) {
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, way);
+        q.TraceRayInline(thingsOf(path, kCasters), RAY_FLAG_NONE, path.bit, way);
         q.Proceed();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
     }
@@ -165,7 +176,7 @@ float open(RayDesc way, Path path, uint lamp) {
 #ifdef GLASS
     if ((g.frame->has & 2u) != 0u) {
         RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, way);
+        q.TraceRayInline(thingsOf(path, kVeils), RAY_FLAG_NONE, path.bit, way);
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
                 took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);

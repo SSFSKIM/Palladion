@@ -20,11 +20,13 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/expr_program.h"
 #include "palladion/eval/tables.h"
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
@@ -92,6 +94,27 @@ class Residents {
   std::map<ir::Hash, std::size_t> index_;
   std::shared_ptr<const loop::ResidentSet> set_;
   std::size_t first_ = 0;
+};
+
+/// Where the copies of some rows stand, on the processor and a row at a time: for who has to know about how far they go before the
+/// device works all of them out. Of works that place copies.
+class Stands {
+ public:
+  explicit Stands(std::shared_ptr<const eval::RowWork>);
+  struct Copy {
+    std::array<double, kMatrixWords> matrix;  // the product's
+    std::uint32_t child;
+  };
+  /// None where the row shows no copy at that step.
+  std::optional<Copy> at(std::uint32_t step, std::uint32_t row) const;
+  /// Whether a formula has a part in it, so that a row takes some microseconds.
+  bool formulas() const { return !programs_.empty(); }
+
+ private:
+  bool value(std::uint32_t value, std::uint32_t step, std::uint32_t row, std::span<double> out) const;
+  std::shared_ptr<const eval::RowWork> work_;
+  std::map<std::uint32_t, eval::Program> programs_;  // of the plan's values that are formulas, whose reads are their leaves
+  std::vector<std::size_t> leaves_;                  // where each value's leaves begin among a step's
 };
 
 /// What the nodes of a frame read: the frame context's `rows` (regions/context.h).

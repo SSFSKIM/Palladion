@@ -381,14 +381,14 @@ static Between::Place place_of(const Pose& p) {
   return out;
 }
 Between::Between(const Pose& a, const Pose& b) : Between(place_of(a), place_of(b)) {}
-Pose Between::pose(double sixteenths) const {
-  const Place p = at(sixteenths);
+static Pose pose_of(const Between::Place& p) {
   Pose out;
   std::ranges::transform(p, out.turn.begin(), [](double x) { return float(x); });
   out.turn[12] = out.turn[13] = out.turn[14] = 0;
   std::copy_n(p.begin() + 12, 3, out.at.begin());
   return out;
 }
+Pose Between::pose(double sixteenths) const { return pose_of(at(sixteenths)); }
 
 /// The turn that takes one of two matrices to the other, whatever else lies between them. A flat thing's thickness may lie
 /// on either side of it.
@@ -511,6 +511,84 @@ CameraStep EyeBetween::lens(double sixteenths) const {
   return out;
 }
 Between::Place EyeBetween::world_from_view(double sixteenths) const { return way_ ? way_->at(sixteenths) : still_; }
+
+// How many times as far as beside it something has to go from one step to the next for that to be a jump.
+static constexpr double kJump = 4;
+
+Along::Along(std::vector<Place> steps) : steps_(std::move(steps)) {
+  const std::size_t n = steps_.size();
+  if (n == 0) throw std::invalid_argument("scene: a way of no steps");
+  std::vector<double> sides(n);
+  std::ranges::transform(steps_, sides.begin(), [](const Place& p) { return largest_side(p); });
+  const double least = kNoSide * std::ranges::max(sides);
+  const auto there = [&](std::size_t k) { return k < n && sides[k] > least; };
+  const auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  goes_.resize(n - 1);
+  for (std::size_t i = 0; i + 1 < n; ++i) {
+    if (!there(i) || !there(i + 1)) continue;
+    const bool before = i > 0 && there(i - 1), after = there(i + 2);
+    const auto far = way(i), a = before ? way(i - 1) : far, b = after ? way(i + 1) : far;
+    const double beside = std::max(before ? dot(a, a) : 0, after ? dot(b, b) : 0);
+    // At the shutter's ends the one step beside it can't tell what stops there or sets out there from what jumps, but that this goes back.
+    if ((before || after) && dot(far, far) > kJump * kJump * beside && ((before && after) || dot(far, before ? a : b) < 0)) continue;
+    goes_[i].emplace(steps_[i], steps_[i + 1]);
+  }
+}
+static std::vector<Along::Place> places_of(std::span<const Pose> poses) {
+  std::vector<Along::Place> out;
+  for (const Pose& p : poses) out.push_back(place_of(p));
+  return out;
+}
+Along::Along(std::span<const Pose> steps) : Along(places_of(steps)) {}
+
+std::array<double, 3> Along::way(std::size_t k) const {
+  const Place &a = steps_[k], &b = steps_[k + 1];
+  return {b[12] - a[12], b[13] - a[13], b[14] - a[14]};
+}
+
+Along::Part Along::part(double time) const {
+  if (steps_.size() == 1) return {};
+  std::size_t i = std::size_t(std::clamp(std::floor(time), 0., double(steps_.size() - 2)));
+  if (!goes_[i]) {
+    const std::size_t nearer = time - double(i) < .5 ? i : i + 1;
+    const std::size_t beside = nearer == i ? i - 1 : i + 1;  // the part of the way on the other side of that one; before the first there is none
+    if (beside >= goes_.size() || !goes_[beside]) return {nearer, std::nullopt};
+    i = beside;
+  }
+  return {i, time - double(i)};
+}
+
+Along::Place Along::at(double time) const {
+  const auto [i, share] = part(time);
+  if (!share || steps_[i] == steps_[i + 1]) return steps_[i];
+  const double u = *share;
+  Place out = goes_[i]->at(4 + 8 * u);
+  // Its origin goes at each step as it does on the mean of both sides of that.
+  const bool before = i > 0 && goes_[i - 1], after = i + 1 < goes_.size() && goes_[i + 1];
+  if (const auto own = way(i); own != std::array<double, 3>{} && (before || after)) {
+    const auto a = before ? way(i - 1) : own, b = after ? way(i + 1) : own;
+    for (std::size_t k = 0; k < 3; ++k) {
+      const double from = before ? (a[k] - own[k]) / 2 : (own[k] - b[k]) / 2, to = after ? (b[k] - own[k]) / 2 : (own[k] - a[k]) / 2;
+      out[12 + k] += u * (1 - u) * ((1 - u) * from - u * to);
+    }
+  }
+  return out;
+}
+Pose Along::pose(double time) const { return pose_of(at(time)); }
+
+static std::vector<Along::Place> places_of(const std::vector<CameraStep>& steps) {
+  std::vector<Along::Place> out;
+  for (const CameraStep& c : steps) out.push_back(reversed(wide(c.view_from_world)));
+  return out;
+}
+EyeAlong::EyeAlong(const std::vector<CameraStep>& steps) : steps_(steps), way_(places_of(steps)) {}
+CameraStep EyeAlong::at(double time) const {
+  const auto [i, share] = way_.part(time);
+  if (!share) return steps_[i];
+  CameraStep out = EyeBetween({steps_[i], steps_[i + 1]}).lens(4 + 8 * *share);
+  if (steps_[i].view_from_world != steps_[i + 1].view_from_world) out.view_from_world = narrow(reversed(way_.at(time)));
+  return out;
+}
 
 std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two) {
   if (moving_steps(two) != 2) throw std::invalid_argument("scene: a middle lies between two steps");

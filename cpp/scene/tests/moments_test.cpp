@@ -433,5 +433,100 @@ TEST(Between, ALensMovesAsTheCameraDoes) {
   EXPECT_EQ(middle.focus, 6) << "one without a lens has no focus";
 }
 
+// ---- Between more than two steps
+
+using Places = std::vector<Along::Place>;
+Along::Place standing(double x, double y = 0, double turn = 0, double size = 1) {
+  const double c = std::cos(turn) * size, n = std::sin(turn) * size;
+  return {c, n, 0, 0, -n, c, 0, 0, 0, 0, size, 0, x, y, 0, 1};
+}
+template <class F>
+Places at_steps(const F& of) {
+  Places out;
+  for (int k = 0; k < 8; ++k) out.push_back(of(double(k)));
+  return out;
+}
+
+TEST(Along, IsWhereTheStepsHaveItAndGoesOnTheirWayBetween) {
+  // Once round a middle in a shutter, turning as fast, with a pace of its own.
+  const auto place = [](double k) { return standing(100 * std::cos(.7 * k), 100 * std::sin(.7 * k), 1.1 * k, 1 + .1 * k); };
+  const Along along(at_steps(place));
+  for (int k = 0; k < 8; ++k)
+    for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(along.at(k)[i], place(k)[i], 1e-9) << k << ' ' << i;
+  for (double t = -.5; t <= 7.5; t += .125) {
+    const auto is = along.at(t), want = place(t);
+    // Straight from step to step it would be 6 off in the middle. Past the first and the last it goes on as it bends there.
+    EXPECT_LT(std::hypot(is[12] - want[12], is[13] - want[13]), t < 0 || t > 7 ? 11 : t < 1 || t > 6 ? 2.5 : .8) << t;
+    for (const std::size_t i : {0u, 1u, 4u, 5u, 10u}) EXPECT_NEAR(is[i], want[i], 1e-9) << t << ' ' << i;
+  }
+  // As a pose, whose place is as fine as the scene's.
+  std::vector<Pose> poses;
+  for (int k = 0; k < 8; ++k) {
+    Pose p;
+    p.turn = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    p.at = {1e7 + k * .001, 0, 0};
+    poses.push_back(p);
+  }
+  EXPECT_NEAR(Along(poses).pose(3.25).at[0], 1e7 + .00325, 1e-8);
+  EXPECT_EQ(Along(Places{standing(4)}).at(-.5), standing(4));
+}
+
+TEST(Along, WhatJumpsGoesNoWayBetween) {
+  // Along a belt that begins again: two steps before its end, and at the shutter's ends.
+  for (const double begins : {.4, 1.1, 5.3, 6.6}) {
+    const auto place = [&](double k) { return standing(std::fmod(10 - begins + k, 10)); };
+    const Along along(at_steps(place));
+    for (int k = 0; k < 7; ++k) EXPECT_EQ(along.goes(k), !(k < begins && begins <= k + 1)) << begins << ' ' << k;
+    const double at_end = begins < 1 ? -.5 : begins > 6 ? 7.5 : -1;  // where one step alone tells of its way, it stays there for half a step
+    for (double t = -.5; t <= 7.5; t += .125) {
+      const double x = along.at(t)[12];
+      if (std::fabs(t - at_end) <= 1) {
+        EXPECT_NEAR(std::fabs(std::remainder(x - place(t)[12], 10)), 0, .5 + 1e-9) << begins << ' ' << t;
+        continue;
+      }
+      EXPECT_NEAR(std::remainder(x - place(t)[12], 10), 0, 1e-9) << begins << ' ' << t << ' ' << x;  // up to the middle it goes on past the end
+      EXPECT_TRUE(x > -.5 - 1e-9 && x < 10.5) << begins << ' ' << t << ' ' << x;
+    }
+  }
+  // What stops as the shutter opens, or sets out as it closes, comes and goes all the same.
+  const Along stops(at_steps([](double k) { return standing(k == 0 ? -5 : 0); }));
+  EXPECT_NEAR(stops.at(.5)[12], -1.875, 1e-9);
+  const Along leaves(at_steps([](double k) { return standing(k == 7 ? 5 : 0); }));
+  EXPECT_TRUE(leaves.goes(6));
+  // Held, and at the next step elsewhere and held again: nothing goes there in a thousandth of a second.
+  const Along pops(at_steps([](double k) { return standing(k < 4 ? 1 : 2); }));
+  EXPECT_FALSE(pops.goes(3));
+  EXPECT_EQ(pops.at(3.4), standing(1));
+  EXPECT_EQ(pops.at(3.6), standing(2));
+}
+
+TEST(Along, WhatHasNoSizeIsNotThere) {
+  const Along comes(at_steps([](double k) { return standing(3 * k, 0, 0, k < 3 ? 0 : 1); }));
+  EXPECT_EQ(comes.at(2.4), standing(6, 0, 0, 0));
+  const auto first = comes.at(2.6);  // on its way already, and as large as it is
+  EXPECT_NEAR(first[12], 7.8, 1e-9);
+  EXPECT_NEAR(first[0], 1, 1e-9);
+}
+
+TEST(Along, ACameraGoesLikewise) {
+  std::vector<CameraStep> steps(8);
+  for (std::size_t k = 0; k < 8; ++k) {
+    const float a = .1f * float(k), c = std::cos(a), n = std::sin(a);
+    steps[k].view_from_world = {c, 0, n, 0, 0, 1, 0, 0, -n, 0, c, 0, float(k), 2, -5, 1};
+    steps[k].vertical_fov = .5f + .01f * float(k), steps[k].near = .1f, steps[k].far = 100;
+  }
+  const EyeAlong eye(steps);
+  for (std::size_t k = 0; k < 8; ++k) {
+    const CameraStep is = eye.at(double(k));
+    for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(is.view_from_world[i], steps[k].view_from_world[i], 2e-6) << k << ' ' << i;
+    EXPECT_NEAR(is.vertical_fov, steps[k].vertical_fov, 1e-6);
+  }
+  const CameraStep half = eye.at(3.5);
+  EXPECT_NEAR(half.view_from_world[0], std::cos(.35), 1e-6);
+  EXPECT_NEAR(half.view_from_world[12], 3.5, 2e-2);  // it is the camera that goes evenly, in the world
+  EXPECT_NEAR(half.vertical_fov, .535, 1e-6);
+  EXPECT_EQ(EyeAlong({steps[2]}).at(4).view_from_world, steps[2].view_from_world);
+}
+
 }  // namespace
 }  // namespace palladion::scene

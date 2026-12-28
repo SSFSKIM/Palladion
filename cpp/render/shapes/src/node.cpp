@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -221,6 +222,7 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
                                                std::shared_ptr<const ir::Blobs> blobs, bool rest) {
   std::vector<ir::Hash> meshes, samples, shares;
   auto out = std::make_shared<Residents>();
+  out->blobs_ = blobs;
   for (const scene::Scene3* s : scenes) {
     const auto named = faces_named(*s);
     meshes.insert(meshes.end(), named.begin(), named.end());
@@ -259,6 +261,25 @@ std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::
   for (std::size_t i = 0; i < meshes.size(); ++i) out->faces_.emplace(meshes[i], out->set_->place(i));
   for (std::size_t i = 0; i < samples.size(); ++i) out->blocks_.emplace(samples[i], out->set_->place(meshes.size() + i));
   for (std::size_t i = 0; i < shares.size(); ++i) out->shares_.emplace(shares[i], out->set_->place(meshes.size() + samples.size() + i));
+  return out;
+}
+
+std::optional<std::array<float, 6>> Residents::about(const scene::Shape& shape) const {
+  std::array<float, 6> out;
+  if (!shape.skinned()) {
+    if (!blobs_ || shape.at.empty()) return std::nullopt;
+    const auto held = blobs_->open(shape.samples.at(shape.at.front().from), false);
+    std::string why;
+    const auto head = ir::shape_head(held.bytes, held.bytes.size(), why);
+    if (!head) return std::nullopt;
+    std::copy_n(head->low, 3, out.begin()), std::copy_n(head->high, 3, out.begin() + 3);
+    return out;
+  }
+  const auto skin = skins_.find(shape.skin);
+  const auto* rest = skin == skins_.end() ? nullptr : skin->second->rest();
+  if (!rest || rest->size() < 3) return std::nullopt;
+  std::fill_n(out.begin(), 3, INFINITY), std::fill_n(out.begin() + 3, 3, -INFINITY);
+  for (U i = 0; i < rest->size(); ++i) out[i % 3] = std::min(out[i % 3], rest->Get(i)), out[3 + i % 3] = std::max(out[3 + i % 3], rest->Get(i));
   return out;
 }
 

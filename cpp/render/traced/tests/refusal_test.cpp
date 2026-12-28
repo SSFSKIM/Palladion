@@ -66,8 +66,8 @@ void drawn(const std::string& what, const Put& put) {
   const auto d = made(put);
   EXPECT_EQ(refusal(*d), "") << what;
   const Things of = Things::of(d, [](const ir::Hash&) { return std::size_t(1); });
-  ASSERT_TRUE(of.seen) << what;
-  EXPECT_FALSE(of.seen->placed.empty()) << what;
+  ASSERT_EQ(of.sets(), 1u) << what;
+  EXPECT_FALSE(of.seen[0]->placed.empty()) << what;
 }
 
 std::shared_ptr<scene::Copied> copied() {

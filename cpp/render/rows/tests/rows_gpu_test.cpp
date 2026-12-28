@@ -433,8 +433,12 @@ TEST_F(RowsOnTheGpu, CopiesStandWhereTheirRowsSay) {
   ASSERT_FALSE(got.empty());
   const Layout l = layout_of(w);
   std::uint32_t copied = 0;
+  const Stands stands(std::make_shared<const RowWork>(w));  // on the processor
   for (std::uint32_t step = 0; step < 2; ++step)
     for (std::uint32_t r = 0; r < l.rows; ++r) {
+      const auto copy = stands.at(step, r);
+      ASSERT_EQ(copy ? copy->child : kNoCopy, got[l.which_of(step) + r]) << r;
+      for (int j = 0; copy && j < 12; ++j) ASSERT_NEAR(std::bit_cast<float>(got[l.matrices_of(step) + 12 * r + j]), copy->matrix[std::size_t(j)], 1e-5) << r << " " << j;
       double p[3], q[4], size, which = 0;
       const bool there = o.tables->value(s.t, 1, r, at[step], p);
       const std::uint32_t is = got[l.which_of(step) + r];

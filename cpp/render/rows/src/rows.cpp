@@ -1,6 +1,7 @@
 #include "palladion/render/rows/rows.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <variant>
@@ -174,6 +175,91 @@ void Residents::found(std::shared_ptr<const loop::ResidentSet> set, std::size_t 
 std::uint32_t Residents::part(const eval::RowTable& t, std::uint32_t column, std::uint32_t k) const { return at(t.part_key(column, k)); }
 std::uint32_t Residents::places(const eval::RowTable& t, std::uint32_t k) const { return at(t.places_key(k)); }
 std::uint32_t Residents::numbers(const eval::RowTable& t) const { return at(t.numbers_key()); }
+
+// ---- On the processor ------------------------------------------------------------------------------------------------
+
+Stands::Stands(std::shared_ptr<const eval::RowWork> work) : work_(std::move(work)) {
+  if (!work_->ask->placing) throw std::invalid_argument("rows: values that place no copies");
+  const auto& values = work_->ask->plan.values;
+  std::size_t leaves = 0;
+  for (std::uint32_t v = 0; v < values.size(); ++v) {
+    leaves_.push_back(leaves), leaves += values[v].leaves.size();
+    if (values[v].of != Of::Formula) continue;
+    eval::Graph graph = *values[v].graph;
+    std::uint32_t reads = 0;
+    for (eval::ExprNode& n : graph.nodes)
+      if (n.op == eval::ExprOp::Time || n.op == eval::ExprOp::Read) n.op = eval::ExprOp::Read, n.index = reads++;
+    std::string error;
+    auto program = eval::Program::compile(graph, values[v].outputs, 1, error);
+    if (!program) throw std::invalid_argument("rows: " + error);
+    programs_.emplace(v, std::move(*program));
+  }
+}
+
+bool Stands::value(std::uint32_t v, std::uint32_t step, std::uint32_t row, std::span<double> out) const {
+  const eval::RowPlan::Value& x = work_->ask->plan.values[v];
+  const eval::RowTable& t = *work_->tables->table(x.table);
+  const eval::RowTable::Moment m = work_->moment(step, x.table);
+  if (row >= t.rows() || !t.there(row, m)) return false;
+  if (x.of == Of::Row) return out[0] = row, true;
+  if (x.of == Of::Number) return out[0] = t.number(row), true;
+  if (x.of == Of::Stored) return t.value(x.column, row, m, out), true;
+  struct Beside final : eval::ColumnValues {
+    const Stands& of;
+    const eval::RowPlan::Value& x;
+    std::uint32_t step, row;
+    Beside(const Stands& of, const eval::RowPlan::Value& x, std::uint32_t step, std::uint32_t row) : of(of), x(x), step(step), row(row) {}
+    double value(std::uint32_t index, const double* named) const override {
+      const eval::RowPlan::Value::Use& use = x.uses[index];
+      const double at = named ? std::floor(*named + .5) : row;
+      std::array<double, 16> got;
+      const std::uint32_t width = of.work_->ask->plan.values[use.value].width;
+      if (!(at >= 0 && at < 4294967296.) || width > got.size() || !of.value(use.value, step, std::uint32_t(at), std::span(got).first(width))) return NAN;
+      return got[use.component];
+    }
+  };
+  const std::size_t all = work_->leaves.size() / std::max(work_->steps, 1u);
+  const auto from = work_->leaves.begin() + std::ptrdiff_t(step * all + leaves_[v]);
+  const std::vector<double> reads(from, from + std::ptrdiff_t(x.leaves.size()));
+  const double params[1] = {double(row)};
+  const Beside columns(*this, x, step, row);
+  programs_.at(v).evaluate(eval::Point{.time = 0, .params = params, .reads = reads, .columns = &columns}, out);
+  if (x.kind == schema::ColumnKind::Turn && out.size() == 4) {
+    const double length = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+    for (double& q : out) q /= length;
+  }
+  return true;
+}
+
+// What shaders/rows/rows.slang's rowsPlace makes of the same.
+std::optional<Stands::Copy> Stands::at(std::uint32_t step, std::uint32_t row) const {
+  const eval::RowAsk::Placing& p = *work_->ask->placing;
+  step = std::min(step, work_->steps - 1);
+  double itself = 0;
+  if (p.itself != kNone && !value(p.itself, step, row, {&itself, 1})) return std::nullopt;
+  std::array<double, 3> place{}, size{1, 1, 1};
+  std::array<double, 4> q{0, 0, 0, 1};
+  double shown = 1, which = 0;
+  const auto width = [&](std::uint32_t v) { return work_->ask->plan.values[v].width; };
+  if (p.shown != kNone && (!value(p.shown, step, row, {&shown, 1}) || !std::isfinite(shown) || shown == 0)) return std::nullopt;
+  if (p.which != kNone && !value(p.which, step, row, {&which, 1})) return std::nullopt;
+  which = std::floor(which + .5);
+  if (!(which >= 0 && which < p.children)) return std::nullopt;
+  if (p.place != kNone && !value(p.place, step, row, place)) return std::nullopt;
+  if (p.turn != kNone && !value(p.turn, step, row, q)) return std::nullopt;
+  if (p.size != kNone) {
+    if (!value(p.size, step, row, std::span(size).first(width(p.size)))) return std::nullopt;
+    if (width(p.size) == 1) size[1] = size[2] = size[0];
+  }
+  for (std::size_t k = 0; k < 3; ++k) place[k] -= p.origin[k];
+  const auto [x, y, z, w] = q;
+  Copy out{{(1 - 2 * (y * y + z * z)) * size[0], 2 * (x * y - z * w) * size[1], 2 * (x * z + y * w) * size[2], place[0],
+            2 * (x * y + z * w) * size[0], (1 - 2 * (x * x + z * z)) * size[1], 2 * (y * z - x * w) * size[2], place[1],
+            2 * (x * z - y * w) * size[0], 2 * (y * z + x * w) * size[1], (1 - 2 * (x * x + y * y)) * size[2], place[2]},
+           std::uint32_t(which)};
+  if (std::ranges::any_of(out.matrix, [](double v) { return !std::isfinite(v); })) return std::nullopt;
+  return out;
+}
 
 const eval::RowWork* FrameData::find(const ir::Hash& rows) const {
   const auto at = std::ranges::find_if(works, [&](const auto& w) { return w->hash == rows; });

@@ -37,6 +37,12 @@
 // are two of. What stands still in the shutter is there once, for every ray; what moves is there once for each place it
 // takes. Without blur a ray may use any mask but 0.
 //
+// Where eight are too few the shutter has several times as many, in as many sets, each a scene of its own (`Choice::sets`): a
+// ray asks the one that its moment is in. A set's moments lie as far apart as the eight do, so its things lie no thicker.
+// Copies too are then at each moment's own time, worked out from the rows' matrices at the steps round it. What changes its shape
+// goes as finely as the rest, in the shape of the step that the moment is in: that is the same for the moment of each set, and so
+// are the structures.
+//
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
 //   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough. The first
 //                 time its compacted size isn't known, so it is stored as built, and the store is told what it would
@@ -92,6 +98,9 @@ constexpr std::uint32_t moment_step(std::uint32_t m, std::uint32_t steps, std::u
 /// The steps that moments show, ascending, each once.
 std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments = kMoments);
 
+/// The middle of moment `m` of one of many sets (Casters::Choice::sets), as scene::Along counts time.
+constexpr double moment_time(std::uint32_t m, std::uint32_t set, std::uint32_t sets) { return m + (set + .5) / sets - .5; }
+
 /// Where a draw is at every moment, as `Choice::between` has it.
 class Places {
  public:
@@ -123,8 +132,11 @@ struct CopiesOf {
   std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
+  float time = 0;                 // of one of many sets: scene::Along's, between the
+  std::uint32_t steps = 0;        // so many that the rows have; `matrices` and `which` are the first one's then. 0: they are those of the step
+  std::uint32_t none[2] = {};
 };
-static_assert(sizeof(CopiesOf) == 128);
+static_assert(sizeof(CopiesOf) == 144);
 
 /// A formula surface's points in the product that has them.
 struct Sheet {
@@ -186,6 +198,9 @@ struct Casters {
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
+    /// Of a frame described at kMoments steps, all of them told apart: this is the `set`-th of `sets` scenes whose moments together are
+    /// 8 * `sets` equal parts of the shutter, its m-th that of number `set` + m * `sets`. Things are where scene::Along has them in its middle.
+    std::uint32_t sets = 1, set = 0;
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.

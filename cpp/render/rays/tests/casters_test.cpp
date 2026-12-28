@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <limits>
+#include <set>
 
 #include "palladion/gpu/gpu.h"
 #include "palladion/render/rays/rays.h"
@@ -171,6 +172,48 @@ TEST(Casters, TwoStepsTellWhereAThingIsAtEveryMoment) {
   EXPECT_EQ(mask(c->placed[8]), 0x0Fu);
   EXPECT_EQ(c->placed[9].transform[3], 1.f);
   EXPECT_EQ(Casters::of(d, 2)->placed.size(), 2u + 2u);
+}
+
+// Of a shutter of more moments than a ray's mask has bits: each set is a scene of eight, and all of them together are even over the shutter.
+TEST(Casters, SetsOfMomentsLieBetweenTheSteps) {
+  std::vector<scene::Mat4> moving;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
+  std::vector<float> leaves;
+  for (U s = 0; s < 8; ++s) leaves.push_back(float(s));
+  auto turning = surface(leaves);
+  turning.model.assign(moving.begin(), moving.end());
+  const auto d = frame({draw(1, moving), draw(1, {at(3)}), turning});
+  for (const U sets : {2u, 32u}) {
+    std::vector<float> places;
+    std::set<ir::Hash> keys, structures;
+    for (U set = 0; set < sets; ++set) {
+      Casters::Choice choice;
+      choice.sets = sets, choice.set = set;
+      const auto c = Casters::of(d, 8, kMoments, choice);
+      ASSERT_EQ(c->placed.size(), 8u + 1u + 8u);
+      for (U m = 0; m < 8; ++m) {
+        EXPECT_EQ(mask(c->placed[m]), 1u << m);
+        places.push_back(c->placed[m].transform[3]);
+        // In the shape of its step, and as finely as the rest.
+        const Placed& p = c->placed[9 + m];
+        EXPECT_EQ(p.transform[3], c->placed[m].transform[3]);
+        EXPECT_EQ(c->structures[p.what & 0xFFFFFF].ordinal, m);
+      }
+      EXPECT_EQ(mask(c->placed[8]), 0xFFu);
+      keys.insert(c->key);
+      for (const auto& n : c->nodes) structures.insert(n.hash);
+    }
+    std::ranges::sort(places);
+    for (std::size_t k = 0; k < places.size(); ++k) EXPECT_NEAR(places[k], (double(k) + .5) / sets - .5, 1e-5);
+    EXPECT_EQ(keys.size(), sets);
+    EXPECT_EQ(structures.size(), 2u) << "what stands there is built for each set";
+  }
+  Casters::Choice one;
+  EXPECT_EQ(Casters::of(d, 8, kMoments, one)->key, Casters::of(d, 8)->key);
+  one.sets = 2;
+  EXPECT_THROW(Casters::of(d, 8, 4, one), std::invalid_argument);
+  one.set = 2;
+  EXPECT_THROW(Casters::of(d, 8, kMoments, one), std::invalid_argument);
 }
 
 TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {

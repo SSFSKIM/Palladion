@@ -76,13 +76,36 @@ std::vector<std::uint32_t> held(const scene::FrameDescription&);
 /// Why a frame can't be drawn so yet, or "".
 std::string refusal(const scene::FrameDescription&);
 
-/// What a frame's nodes ask rays of: all that is seen of its surfaces, and what throws a lamp's shadow, opaque or not.
-struct Things {
-  std::shared_ptr<const rays::Casters> seen;
-  rays::Scenes casters;
-  static Things of(const std::shared_ptr<const scene::FrameDescription>&, std::function<std::size_t(const ir::Hash&)> mesh_bytes);
-  std::vector<std::shared_ptr<const rays::Casters>> all() const;  // `seen` first: of a regions::Producers' rays it is the first scene
+/// How finely a frame's shutter is divided. Each sample of a pixel belongs to one of rays::kMoments moments, or of so many in each of several sets
+/// (rays::Casters::Choice::sets): one moment shows everything in one place, so what crosses much of the picture while the shutter is open would stand
+/// there eight times. There are as many sets as bring the fastest thing a pixel at most from one moment to the next, up to kMostSets: from
+/// 256 moments on each has so little of the light that no one of them is seen, however far they lie apart, but of what is many times brighter than
+/// white.
+///
+/// By the description and the picture's size alone, so a frame is the same whoever asks for it. One in which nothing goes farther than eight
+/// pixels has one set and is what it was before there were more. A frame that is described at fewer steps than eight was asked for in so many
+/// pictures, and gets those.
+struct Fineness {
+  std::uint32_t sets = 1;
+  double pixels = 0;  // how far the fastest thing goes in an eighth of the shutter, about
 };
+inline constexpr std::uint32_t kMostSets = 32;
+/// The box of a draw's shape in its own space, least and then greatest; none where nobody knows.
+using AboutDraw = std::function<std::optional<std::array<float, 6>>(std::uint32_t draw)>;
+/// What a table's rows and a surface's formula make is worked out for some of them alone. A thing whose reach nobody knows is taken to be two metres across.
+Fineness fineness(const scene::FrameDescription&, std::array<std::uint32_t, 2> size, const AboutDraw& about);
+
+/// What a frame's nodes ask rays of, for each set of moments: all that is seen of its surfaces, and what throws a lamp's shadow, opaque or not.
+struct Things {
+  std::vector<std::shared_ptr<const rays::Casters>> seen;  // none where the frame shows no surface
+  std::vector<rays::Scenes> casters;                       // as many
+  std::uint32_t sets() const { return std::uint32_t(seen.size()); }
+  /// As many sets as are asked for, or fewer where the structures over all of them would hold more than kMostInstances: every set has a place for each thing
+  /// at each of its moments, and one takes some 200 bytes of the device's memory.
+  static Things of(const std::shared_ptr<const scene::FrameDescription>&, const std::function<std::size_t(const ir::Hash&)>& mesh_bytes, std::uint32_t sets = 1);
+  std::vector<std::shared_ptr<const rays::Casters>> all() const;  // the first set's `seen` and then its casters first: of a regions::Producers' rays
+};
+inline constexpr std::uint64_t kMostInstances = 12'000'000;
 /// The view of the first so many of a frame's sums, one at least. `formulas`: the surfaces given as a formula, as graph::formula_surfaces adds
 /// them; `textures`: those that the surfaces' shaders make (graph::made_textures), one shader's after another's. `size`: the picture's. `view_transform`: the preset's, which may show the frame by another look than its own (ir::shown_by): grain is judged as that
 /// shows it. A finish's exposure is not in it: pictures that differ in that alone share their sums. The frame must show some surface.

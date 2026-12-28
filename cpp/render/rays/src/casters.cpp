@@ -211,6 +211,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   if (!d || !d->scene3) throw std::invalid_argument("rays: a frame without a 3D section");
   if (!steps || (moments != 1 && moments != 2 && moments != 4 && moments != kMoments))
     throw std::invalid_argument("rays: a shutter of no steps, or moments that are not 1, 2, 4 or 8");
+  const bool finer = choice.sets > 1;  // than the steps
+  if (choice.set >= choice.sets || (finer && (steps != kMoments || moments != kMoments || choice.between)))
+    throw std::invalid_argument("rays: sets of moments of a frame that is not described at eight steps, or no such set");
   std::vector<const scene::Draw3*> draws;
   draws.reserve(d->scene3->draw_count);
   d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) { draws.push_back(&draw); });
@@ -313,15 +316,23 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       if (work == out->works.size()) out->works.push_back(c.places);
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
       const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
+      std::optional<scene::Along> space, below;
+      if (finer && draw.model.size() > 1) space.emplace(std::span(draw.model.data(), draw.model.size()));
+      if (finer && c.below.size() > 1) {
+        std::vector<scene::Pose> at(c.below.begin(), c.below.end());
+        below.emplace(std::span<const scene::Pose>(at));
+      }
       for (std::uint32_t m = 0; m < kMoments;) {
         const auto now = shows(m);
+        const double time = moment_time(m, choice.set, choice.sets);
         std::uint32_t mask = 0;
         for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
         CopiesOf p{};
-        rows_of(seen_from(draw.model.at(now[1]), origin), p.space);
-        rows_of(c.below.at(now[2]), p.below);
+        rows_of(seen_from(space ? space->pose(time) : draw.model.at(now[1]), origin), p.space);
+        rows_of(below ? seen_from(below->pose(time), {}) : c.below.at(now[2]), p.below);
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
+        if (finer && l.steps > 1) p.matrices = std::uint32_t(l.matrices_of(0)), p.which = std::uint32_t(l.which_of(0)), p.time = float(time), p.steps = l.steps;
         p.rows = l.rows, p.child = c.child, p.work = work;
         p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
@@ -330,6 +341,8 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     }
     std::optional<Places> places;
     if (choice.between) places.emplace(draw, d->scene3->middle, moments);
+    std::optional<scene::Along> along;
+    if (finer && draw.model.size() > 1) along.emplace(std::span(draw.model.data(), draw.model.size()));
     const std::size_t from = out->placed.size();
     for (std::uint32_t m = 0; m < kMoments;) {
       const auto shows = [&](std::uint32_t at_moment) {
@@ -341,7 +354,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       std::uint32_t mask = 0;
       for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
-      if (!instance_transform(seen_from(places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
+      if (!instance_transform(seen_from(along ? along->pose(moment_time(moment, choice.set, choice.sets)) : places ? places->at(moment) : draw.model.at(now.first), origin), p.transform)) continue;
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());

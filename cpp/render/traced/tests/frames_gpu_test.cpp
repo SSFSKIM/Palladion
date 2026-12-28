@@ -140,12 +140,12 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// A sheet over a floor that turns while the shutter is open, as a thing does or by its own formula, under a sun that it turns to.
-  std::shared_ptr<const scene::OpenedScene> turns(bool formula) {
+  std::shared_ptr<const scene::OpenedScene> turns(bool formula, double fast) {
     eye_above();
     const auto sun = light();
     base(sun, P::Illuminance, constant({4})), base(sun, P::Rotation, constant({0, std::sin(.7), 0, std::cos(.7)}));
     block({0, 0, -4.5}, {12, 9, .5}, {.7, .7, .7});
-    const auto x = b.param(0) * 6.0 - 3.0, y = b.param(1) * 2.0 - 2.0, angle = b.time() * 100.0;
+    const auto x = b.param(0) * 6.0 - 3.0, y = b.param(1) * 2.0 - 2.0, angle = b.time() * fast;
     const U sheet = formula ? surface(0, x * eval::cos(angle), y, x * eval::sin(angle) * -1.0, 2) : surface(0, x, y, b.constant(0), 2);
     pkg->composition->nodes[sheet]->kind.AsSurface()->double_sided = true;
     base(sheet, P::BaseColor, constant({.8, .5, .3}));
@@ -260,6 +260,60 @@ struct Film : eval::test::Rows {
       base(n, P::Emission, scene_expr({read(4, 0), read(4, 1), read(4, 2)}));
     }
     t().root = par({frames(2)});
+    return done();
+  }
+  /// Grey things over a floor that go across much of the picture in the time that a shutter is open, or in `held` frames, a moment of it each: one
+  /// carried by its matrix, which turns; the copies of another; and a surface that a formula makes, and changes a little; or a camera that turns, and a
+  /// lamp that goes. `most`: what so much of all that is.
+  enum class Goes { Things, World };
+  std::shared_ptr<const scene::OpenedScene> crosses(Goes what, U held, double most = 1) {
+    using eval::test::Kind;
+    const auto part = (held ? (b.time() * 60.0 + .5) * (1. / held) : b.time() * 120.0) * most;  // of the way
+    const auto zero = b.constant(0);
+    const auto eye = camera();
+    base(eye, P::Translation, constant({0, 0, 9})), base(eye, P::VerticalFov, constant({2 * std::atan(.5)})), base(eye, P::ExposureEv100, constant({0}));
+    const auto sky = light(0, S::LightKind::Sky);
+    for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.3, .3, .3}));
+    base(sky, P::Illuminance, constant({1}));
+    const auto along_x = [&](const auto& x, double y, double z) { return scene_expr({x.id, b.constant(y).id, b.constant(z).id}); };
+    const auto about_z = [&](const auto& angle) { return scene_expr({zero.id, zero.id, eval::sin(angle * .5).id, eval::cos(angle * .5).id}); };
+    block({0, 0, -.5}, {12, 9, .5}, {.5, .5, .5});
+    if (what == Goes::World) {
+      base(eye, P::Rotation, about_z(part * .8));
+      for (int k = 0; k < 5; ++k) block({-6. + 3 * k, k % 2 ? 2.4 : -2.2, .3}, {.2, .9, .3}, {.9, .9, .9});
+      const auto bulb = light(0, S::LightKind::Ball);
+      base(bulb, P::LampRadius, constant({.05})), base(bulb, P::Power, constant({300})), base(bulb, P::Translation, along_x(part * 6.0 - 3.0, 0, 2));
+    } else {
+      const auto sun = light();
+      base(sun, P::Illuminance, constant({2})), base(sun, P::Rotation, constant({std::sin(.3), 0, 0, std::cos(.3)}));
+      const U thing = block({0, 0, 0}, {.25, .8, .1}, {.9, .9, .9});
+      pkg->composition->nodes[thing]->properties.clear();
+      for (const auto& [p, v] : {std::pair{P::Scale, std::array{.25, .8, .1}}, {P::BaseColor, std::array{.9, .9, .9}}}) base(thing, p, constant({v[0], v[1], v[2]}));
+      base(thing, P::Translation, along_x(part * 9.6 - 5.0, 2.8, 1)), base(thing, P::Rotation, about_z(part * 1.5));
+      const U rows = table(3);
+      const auto row = b.param(0);
+      formula(rows, "at", {part * -9.6 + 4.4 + row * .4, row * .9 - 1.0, b.constant(.8)}, Kind::Place);
+      formula(rows, "turn", {zero, zero, eval::sin(part * 1.0), eval::cos(part * 1.0)}, Kind::Turn);
+      S::CopiesT c;
+      c.table = rows, c.place = 0, c.turn = 1;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      block({0, 0, 0}, {.2, .3, .1}, {.7, .7, .7}, 1, add(std::move(k), 0, "Copies"));
+      const auto u = b.param(0), v = b.param(1);
+      const U sheet = surface(0, u * .6 - .3, v * .7 - .7, eval::sin(u * 3.0 + part * .3) * .2);
+      pkg->composition->nodes[sheet]->kind.AsSurface()->double_sided = true;
+      base(sheet, P::BaseColor, constant({.8, .8, .8})), base(sheet, P::Translation, along_x(part * 9.0 - 4.5, -3.1, .9));
+    }
+    t().root = par({frames(held ? held : 2)});
+    return done();
+  }
+  /// A plate before the whole picture that glows a little more in every frame.
+  static double glow(U frame) { return 3 * std::pow((frame + .5) / 64, 2); }
+  std::shared_ptr<const scene::OpenedScene> brightens() {
+    eye_above();
+    const auto n = b.time() * 60.0 + .5, much = n * n * (3. / 4096);
+    base(block({0, 0, 0}, {20, 20, .1}, {0, 0, 0}), P::Emission, scene_expr({much.id, much.id, much.id}));
+    t().root = par({frames(64)});
     return done();
   }
 
@@ -666,8 +720,6 @@ void alike(const std::vector<std::uint8_t>& one, const std::vector<std::uint8_t>
 
 // A surface whose formula turns it is seen at each moment in the shape that it has there, as a thing that turns is seen where it stands.
 TEST(TracedFrames, AShapeThatChangesIsMetAsItIsAtEachMoment) {
-  const std::array scenes{Film().turns(false), Film().turns(true)};
-  ASSERT_TRUE(scenes[0] && scenes[1]);
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
@@ -678,6 +730,10 @@ TEST(TracedFrames, AShapeThatChangesIsMetAsItIsAtEachMoment) {
   Pixels seen;
   seen.keep(ask);
   for (const U steps : {1u, 5u, 8u}) {
+    // Of eight steps a thing that turns fast is seen at more moments than those, and what its formula turns in eight shapes.
+    const double fast = steps == 8 ? 25 : 100;
+    const std::array scenes{Film().turns(false, fast), Film().turns(true, fast)};
+    ASSERT_TRUE(scenes[0] && scenes[1]);
     ask.steps = steps;
     std::array<std::vector<std::uint8_t>, 2> pictures;
     for (const bool formula : {false, true}) {
@@ -711,6 +767,81 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   }
   ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
   ASSERT_NO_FATAL_FAILURE(alike(pictures[0], pictures[1], "copies beside things"));
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What crosses much of the picture while the shutter is open is seen as a streak, whatever carries it, and its shadow too: as so many still moments
+// are together. Of eight of them it would be eight things.
+TEST(TracedFrames, WhatCrossesThePictureIsAStreak) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  constexpr U kHeld = 128, kPixels = 160 * 90;
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 64};
+  // The green of each pixel, by frames.
+  std::vector<std::vector<std::uint8_t>> seen;
+  ask.deliver = [&](U at, std::span<const std::uint8_t> bytes) {
+    seen.resize(std::max<std::size_t>(seen.size(), at + 1));
+    for (std::size_t k = 1; k < bytes.size(); k += 4) seen[at].push_back(bytes[k]);
+  };
+  const auto draw = [&](const std::shared_ptr<const scene::OpenedScene>& scene, U frames, std::size_t* scenes = nullptr) {
+    seen.clear();
+    if (!scene) return std::string("no scene");
+    std::vector<std::int64_t> all(frames);
+    for (U k = 0; k < frames; ++k) all[k] = k;
+    Frames engine(*dev, std::make_shared<source::SceneWorkers>(scene));
+    const std::string failure = engine.draw(1, all, ask).failure;
+    if (scenes) *scenes = engine.scenes(1);
+    return failure.empty() && seen.size() != frames ? "frames are missing" : failure;
+  };
+  // Which light a code is of.
+  ASSERT_EQ(draw(Film().brightens(), 64), "");
+  std::vector<double> codes;
+  for (const auto& frame : seen) codes.push_back(frame[kPixels / 2 + 80]);
+  const auto light = [&](double code) {
+    const std::size_t k = std::clamp<std::size_t>(std::size_t(std::ranges::upper_bound(codes, code) - codes.begin()), 1, codes.size() - 1);
+    return codes[k] == codes[k - 1] ? Film::glow(U(k)) : std::max(0., std::lerp(Film::glow(U(k - 1)), Film::glow(U(k)), (code - codes[k - 1]) / (codes[k] - codes[k - 1])));
+  };
+  const auto code = [&](double l) {
+    U k = 1;
+    while (k + 1 < codes.size() && Film::glow(k) < l) ++k;
+    return std::lerp(codes[k - 1], codes[k], (l - Film::glow(k - 1)) / (Film::glow(k) - Film::glow(k - 1)));
+  };
+  for (const Film::Goes what : {Film::Goes::Things, Film::Goes::World}) {
+    ask.steps = 1, ask.enough = {0, 64};
+    ASSERT_EQ(draw(Film().crosses(what, kHeld), kHeld), "");
+    std::vector<double> want(kPixels), eight(kPixels);
+    for (U k = 0; k < kHeld; ++k)
+      for (U p = 0; p < kPixels; ++p) {
+        const double l = light(seen[k][p]);
+        want[p] += l / kHeld;
+        if (k % (kHeld / 8) == kHeld / 16) eight[p] += l / 8;
+      }
+    ask.steps = 8, ask.enough = {0, 4096};
+    std::size_t scenes = 0;
+    ASSERT_EQ(draw(Film().crosses(what, 0), 1, &scenes), "");
+    double off = 0, apart = 0;
+    U far = 0, copies = 0;
+    for (U p = 0; p < kPixels; ++p) {
+      const double is = seen[0][p], as = code(want[p]);
+      off += std::fabs(is - as) / kPixels, apart += std::fabs(code(eight[p]) - as) / kPixels;
+      far += std::fabs(is - as) > 6, copies += std::fabs(code(eight[p]) - as) > 6;
+    }
+    std::printf("[traced] %s: %.3f codes off %u still moments, %u pixels by more than 6; eight of them are %.3f off, %u pixels; %zu scenes for rays\n", what == Film::Goes::Things ? "things that cross" : "a camera and a lamp that go", off,
+                kHeld, far, apart, copies, scenes);
+    EXPECT_LT(off, 1);
+    EXPECT_LT(far, kPixels / 200);
+    EXPECT_GT(apart, 3 * off);
+    EXPECT_GT(copies, 10 * (far + 1));
+    EXPECT_EQ(scenes, 32u) << "sixteen sets of what is seen and of what throws shadows";
+  }
+  // What goes four hundredths of that, less than eight pixels, is seen at the eight steps as ever.
+  std::size_t scenes = 0;
+  ASSERT_EQ(draw(Film().crosses(Film::Goes::Things, 0, .04), 1, &scenes), "");
+  EXPECT_EQ(scenes, 2u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
