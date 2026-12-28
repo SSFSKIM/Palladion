@@ -455,8 +455,7 @@ struct Bench {
       ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
       got = run(f, *made.instance, why);
     }
-    // A frame of several drawings is asked for in turns: each says what it lacks once those before it are whole.
-    for (int k = 0; k < 8 && (got.rooms[0] || got.rooms[1]); ++k) {
+    for (int k = 0; k < 3 && (got.rooms[0] || got.rooms[1]); ++k) {
       room_for_step(f, got.rooms), ++roomed;
       made = graph::instantiate(f.ic), why.clear();
       ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
