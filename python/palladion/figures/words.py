@@ -13,12 +13,14 @@ from palladion.rig import breath, feels
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.grips import HANDS as DRAWN
+from palladion.expr import call_site
 from palladion.rig.holding import Thing, lay, worn
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
 from .tape import np
 
+_SAID: dict = {}  # what was warned of, once for each line
 #: How a hand is held (`rig.grips`), of one whose fingers go straight on from it where they are not bent (`figure._Hand`). Loose, by its side, the fingers close a little more from the first to the last, and
 #: the thumb lies beside the first; open, they are a little apart and not quite straight.
 HANDS: dict[str, dict] = {
@@ -204,9 +206,9 @@ def _force(name: str, v, usual: str, side: str | None) -> tuple:
 class SolidControls(Controls):
     """What the poses of a solid figure may speak of. `own`: the names of the rig's own controls, for the last correction. `words`: numbers of
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
-    a shape made of others alone, shows nothing, and a warning says so."""
+    a shape made of others alone, shows nothing, and a warning says so. So it does where a pose speaks of a finger that isn't among `fingers`."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=()):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, fingers=CURLS, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None, heads=()):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -216,6 +218,7 @@ class SolidControls(Controls):
         super().__init__(None, face, pairs={"eyes": tuple(eyes), "brows": tuple(brows)}, whole={"face": {**EXPRESSIONS, **(expressions or {})}}, alone="face",
                          numbers={"face": {**DOWN_FOR, **dict.fromkeys((*FACE, *words), 0.0)}})
         self.words, self.has, self.key_sides = set(words), None if has is None else set(has), dict(zip(("left", "right"), key_sides))
+        self.fingers = tuple(fingers)
         self.drawings |= held
         if held:
             self.pairs["hands"] = self.hands
@@ -254,9 +257,25 @@ class SolidControls(Controls):
         says = self.shapes[name][shape]
         return bool(says) and all(not n.startswith("key:") and self.lacks(n) for n in says)
 
+    def has_finger(self, finger: str) -> bool:
+        """Whether a word for one finger, or for how far they are apart, shows on its hands."""
+        return finger in self.fingers or finger == "spread" and bool(self.fingers)
+
+    @staticmethod
+    def _nothing(what: str) -> None:
+        """At the line that says it, since what a stand-in shows the one that takes its place may lack."""
+        warnings.warn_explicit(f"this figure hasn't what {what} moves, and nothing shows of it", UserWarning, *call_site(), registry=_SAID)
+
     def _shows(self, name, v):
         """Warns of what this figure can't show: one script may be played by several."""
-        if name in _FACE or name in SIDED:
+        if name in self.words:
+            if self.lacks(name) and not (isinstance(v, (int, float)) and v == 0):
+                self._nothing(repr(name))
+        elif self.has is not None and not self.has - self.words:
+            part = name.split(" ")[-1].rstrip("s") + "s"
+            if name == "face" and v or name in _FACE or name in SIDED or v != "rest" and (name == "mouth" or part in ("eyes", "brows")):
+                warnings.warn_explicit(f"this figure has no face that acts, and nothing shows of {name!r}: it speaks by its head, its body and its own words", UserWarning, *call_site(), registry=_SAID)
+        elif name in _FACE or name in SIDED:
             if self.lacks(name):
                 warnings.warn(f"this figure's own face has no {name!r}: it shows in a drawing of yours that reads `.control({name!r})`, and in nothing else. It has {', '.join(sorted({n.removesuffix('Left').removesuffix('Right') for n in self.has if ':' not in n}))}", stacklevel=5)
         elif name.split(" ")[-1].rstrip("s") in ("eye", "brow") or name == "mouth":
@@ -275,6 +294,7 @@ class SolidControls(Controls):
             elif name == breath.BREATH and isinstance(v, (str, Mapping)):  # how it breathes, as a drawn figure is told; a number is how full its chest is
                 out |= breath.told(v, number)
             elif name == "face":
+                self._shows(name, v)
                 face |= _told(v)
             elif name in known:
                 self._shows(name, v)
@@ -408,6 +428,8 @@ class SolidControls(Controls):
     def _limb(self, name, v, number):
         out = {}
         if isinstance(v, str):
+            if name in self.hands and not self.fingers and v in HANDS and v != "relaxed":
+                self._nothing(f"{name!r}: {v!r}")
             return self._drawing(name, v, number)
         v = {"at": None} if v is None else dict(v)
         if v.get("at", "") is None:  # it is let go: where it is when nothing is said of it (`Figure.on_goals`)
@@ -452,7 +474,11 @@ class SolidControls(Controls):
                 out[name, k] = number(name, v.pop(k))
         for k in CURLS:
             if k in v:
+                if name in self.hands and not self.has_finger(k):
+                    self._nothing(f"{name!r}: {k!r}")
                 out[name, ("curl", k)] = number(name, v.pop(k))
+        if name in self.hands and not self.fingers and (held := [k for k in v if k in HANDS and k != "relaxed"]):
+            self._nothing(f"{name!r}: {held[0]!r}")
         return out | (self._drawing(name, v, number) if v else {})
 
     def _drawing(self, part, v, number) -> dict:

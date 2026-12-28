@@ -15,6 +15,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/sample_layout.h"
 #include "palladion/render/regions/composite_step.h"
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -67,6 +68,7 @@ std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const R
   out.push_back({kHalfLayout, 1, gpu::ResidentUsage::Bytes, {ir::blake3({reinterpret_cast<const std::uint8_t*>(kHalfLayout), sizeof kHalfLayout - 1})},
                  std::make_shared<HalfPlanes>()});
   if (!meshes.empty()) out.push_back(mesh_rings(std::move(meshes), resources));
+  if (auto posed = shapes::faces_named(s); !posed.empty()) out.push_back(shape_rings(std::move(posed), resources));
   return out;
 }
 
@@ -119,11 +121,11 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   all.push_back(compute("edges open", {own(Tiles, Read, cs), own(Open, ReadWrite, cs)}));
   all.push_back(compute("edges name", {own(Open, Read, cs | ind), own(Many, ReadWrite, cs), own(Picked, ReadWrite, cs), own(Triangles, Write, cs), {o.ids, Read, cs}}));
   all.push_back(compute("edges name many", {own(Many, Read, cs | ind), own(Picked, ReadWrite, cs), own(Triangles, ReadWrite, cs), {o.ids, Read, cs}}));
-  for (PassTemplate* p : {&all[Name], &all[NameMany]})
-    for (U e = 0; e < view.inputs.at(0).size(); ++e)  // the surfaces given as a formula, whose triangles it reads too
-      if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
   all.push_back(compute("edges areas", {own(Picked, Read, cs | ind), own(Triangles, Read, cs), own(Parts, ReadWrite, cs), {o.ids, Read, cs}, {o.depth, Read, cs}}));
   stored(all.back());
+  for (PassTemplate* p : {&all[Name], &all[NameMany], &all[Areas]})
+    for (U e = 0; e < view.inputs.at(0).size(); ++e)  // formula surfaces, posed shapes and copies, which each finds by addresses in o.shaded
+      if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
   all.push_back({"edges store", gpu::PassKind::Compute, 0, Axis::None,
                  {node(o.records, Read), own(Picked, Read, cs | ind), own(Parts, Read, cs), node(o.counters, ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite), out("store", ReadWrite)}, {}, {}});
   // Provisional: the L4's times of the spike (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md), rounded up. A
@@ -179,20 +181,29 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const auto depth = raster_depth(eye);
   const auto& residents = *f.residents();
   std::uint64_t half = 0;
-  std::map<ir::Hash, std::uint64_t> sides;
+  std::map<ir::Hash, std::uint64_t> sides, posed;
   for (std::size_t i = f.first_also(); i < f.first_also() + f.residence->also; ++i) {
     const U p = residents.place(i);
     if (residents.key(p).layout == kHalfLayout) half = residents.address(p);
     else if (residents.key(p).layout == kRingLayout) sides.emplace(residents.key(p).content, residents.address(p));
+    else if (residents.key(p).layout == kShapeRingLayout) posed.emplace(residents.key(p).content, residents.address(p));
   }
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), peak, {}};
+                             camera.perspective, shades && !asks_air(*f.source), graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
-  for (const auto& s : f.view3d.list->surfaces) put({0, f.source->scene3->draw(s.draw).kernel.u_samples - 1, s.layout.cells});
+  for (const auto& s : f.view3d.list->surfaces) {
+    const scene::Draw3& draw = f.source->scene3->draw(s.draw);
+    if (draw.kind == scene::Draw3::Kind::Shape) {
+      put({posed.at(draw.shape->mesh), 0, 0});
+      continue;
+    }
+    const scene::Kernel& k = draw.kernel;
+    put({0, k.u_samples - 1, 2 * s.layout.cells + ((k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]))});
+  }
   const auto tables = std::as_bytes(regions::composite_step::look_tables(look));
   std::ranges::copy(tables, to);
 }

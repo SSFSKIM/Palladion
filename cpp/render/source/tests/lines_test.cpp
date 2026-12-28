@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <numbers>
 #include <random>
@@ -19,10 +20,12 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/gpu/fills.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/solids.h"
 #include "palladion/scene/frame_program.h"
 #include "table_build.h"
 
@@ -77,6 +80,7 @@ struct Strand {
   bool encoded = false;          // `colours` are written as encoded ones, which mix as such
   D3 off{};                      // its rows are counted from there, where its node stands
   D2 during{0, 1};               // from when to when of the shutter its rows are there
+  std::vector<D2> away = {};     // of each row: from when to when of the shutter it is not there
 };
 /// Where a Copies puts what it copies: turned about z, as large, and there.
 struct Copy {
@@ -236,6 +240,16 @@ struct Drawing : eval::test::Rows {
     if (!l.lights.empty()) k.light = next(), constants(t, "l", Kind::Number, 1, singles(l.lights));
     if (!l.shown.empty()) k.shown = next(), constants(t, "is", Kind::Number, 1, singles(l.shown));
     if (l.during != D2{0, 1}) k.shown = next(), there_from(t, l.during);
+    if (!l.away.empty()) {
+      for (const U side : {0u, 1u}) {
+        std::vector<float> v;
+        for (const D2& a : l.away) v.push_back(float(a[side]));
+        constants(t, side ? "back" : "gone", Kind::Number, 1, v);
+      }
+      const eval::E share = shutter(), one = b.constant(1.0), none = b.constant(0.0);
+      const U gone = next() - 2;
+      k.shown = next(), formula(t, "is", {select(lt(share, b.column(reads(t, gone, 0))), one, select(lt(share, b.column(reads(t, gone + 1, 0))), none, one))}, Kind::Number);
+    }
     if (l.off != D3{}) base(line, P::Translation, constant({l.off[0], l.off[1], l.off[2]}));
     k.dots = l.dots, k.closed = l.closed, k.covers = l.covers, k.cap = l.cap, k.most_smear = l.most_smear;
     k.width_in = l.thick ? S::LineWidth::Space : S::LineWidth::Frame;
@@ -448,7 +462,10 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
           for (const U j : mine[k]) {
             const Piece& p = pieces[j];
             const Strand& l = s.strands[p.strand];
+            const auto away = [&](const D2& row) { return (k + .5) / instants > row[0] && (k + .5) / instants < row[1]; };
             if (s.steps > 1 && ((k + .5) / instants < l.during[0] || (k + .5) / instants > l.during[1])) continue;
+            const bool broken = std::ranges::any_of(l.away, away);  // then a ring is none
+            if (broken && (away(l.away[p.a]) || away(l.away[p.b]) || p.b < p.a)) continue;
             Point a = now[k].rows[p.strand][p.a], b = now[k].rows[p.strand][p.b];
             double pa = 0, pb = 1;  // the part between the two rows that lies before the camera
             if (a.at[2] < kNear) pa = (kNear - a.at[2]) / (b.at[2] - a.at[2]), a = cut(a, b);
@@ -465,7 +482,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const double lo = p.a == p.b ? 0 : std::clamp((l.part[0] - p.la) / (p.lb - p.la), 0., 1.), hi = p.a == p.b ? 1 : std::clamp((upto - p.la) / (p.lb - p.la), 0., 1.);
             const double from = p.a == p.b ? 0 : drawn(lo), to = p.a == p.b ? 1 : drawn(hi);
             if (to <= from) continue;
-            const bool ring = p.round && l.part[0] <= 0 && upto >= 1;  // whole, it has no ends
+            const bool ring = p.round && !broken && l.part[0] <= 0 && upto >= 1;  // whole, it has no ends
             const double u = std::clamp(raw, from, to), w = a.w + (b.w - a.w) * u, wide = std::max(w, 1.);
             const bool begins = !ring && lo > 0 || (p.a == p.b) || (!ring && lo == 0 && l.part[0] <= p.la && (j == 0 || pieces[j - 1].line != p.line));
             const bool ends = !ring && hi < 1 || (p.a == p.b) || (!ring && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
@@ -603,6 +620,78 @@ struct Off {
   std::size_t pixels = 0, bad = 0;  // where lines are; and those off by more than 8 codes
 };
 
+// ---- what engine.solids gives its readers (view3d/solids.h), written down as a frame is drawn
+struct Solids {
+  struct Tile {
+    float least, most, farthest;
+    U veiled;
+    float lean;
+  };
+  struct Asked {
+    U word;
+    float nearest, octaves;
+  };
+  struct Pixel {
+    std::uint16_t near[8];
+    std::uint8_t lean[8][2];
+  };
+  struct Veil { std::uint16_t of[4][2]; };
+  std::vector<Tile> tiles;
+  std::vector<Asked> asked;
+  std::vector<Pixel> solid;  // of the tiles that are asked for, one after another
+  std::vector<Veil> veil;
+};
+constexpr const char* kSolidsRead = "solids.read";
+/// `base` with engine.solids registered once more, as kSolidsRead, which leaves what it was given and gives in `to`.
+std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnapshot& base, const std::shared_ptr<Solids>& to, Shape shape) {
+  using namespace graph;
+  namespace v3 = view3d;
+  Registry r(base);
+  std::string why;
+  Implementation i = *r.implementation(v3::kSolids, v3::kSolids);
+  i.id = i.group = kSolidsRead;
+  const auto [across, down] = v3::solid_tiles(shape.width, shape.height);
+  const std::uint64_t tiles = sizeof(Solids::Tile) * across * down;
+  const auto passes = std::make_shared<U>(0), judged = std::make_shared<U>(0);
+  auto& x = i.exec;
+  x.plan = [=, plan = x.plan](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    Fragment f = plan(nodes, pc);
+    *passes = U(f.passes.size()), *judged = U(f.judged.size());
+    const auto out = [](U k) { return SlotRef::output(graph::Port::Main, k); };
+    JudgedPoint read{"solids.read", {}};
+    for (const SlotRef& from : {SlotRef::input(2, 0, v3::SolidTilesOf), out(v3::SolidsAsked), out(v3::SolidsSolid), out(v3::SolidsVeil)}) {
+      const U slot = U(f.slots.size());
+      f.slots.push_back({"read" + std::to_string(slot), gpu::SlotKind::Bytes, gpu::Memory::Readback});
+      f.passes.push_back({"solids.read", gpu::PassKind::Copy, 0, Axis::None, {{from, gpu::Access::Read, gpu::kStageCopy}, {SlotRef::own(slot), gpu::Access::Write, gpu::kStageCopy}}, {}, {}});
+      read.readbacks.push_back(slot);
+    }
+    f.judged.push_back(read);
+    return f;
+  };
+  x.sizes = [=, own = x.sizes, outputs = x.outputs](const SizeContext& c) {
+    Sizes s = own(c);
+    if (!s.error.empty()) return s;
+    s.slots.push_back(tiles);
+    for (const std::uint64_t bytes : outputs(c)[0]) s.slots.push_back(bytes);
+    return s;
+  };
+  x.record = [=, own = x.record](RecordContext& c) {
+    if (c.template_index < *passes) return own(c);
+    const U k = c.template_index - *passes;
+    c.list.copy(c.pass, 0, 0, k ? c.sizes.output_bytes[0][k - 1] : tiles);
+  };
+  x.judge = [=, own = x.judge](U point, std::span<const std::span<const std::byte>> read) {
+    if (point < *judged) return own(point, read);
+    const auto keep = [&](U k, auto& v) { v.resize(read[k].size() / sizeof v[0]), std::memcpy(v.data(), read[k].data(), v.size() * sizeof v[0]); };
+    keep(0, to->tiles), keep(1, to->asked), keep(2, to->solid), keep(3, to->veil);
+    return Judgement{};
+  };
+  EXPECT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  auto made = r.freeze(&why);
+  EXPECT_TRUE(made) << why;
+  return made;
+}
+
 class LinesOnTheGpu : public ::testing::Test {
  protected:
   static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
@@ -613,8 +702,10 @@ class LinesOnTheGpu : public ::testing::Test {
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
-  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false) {
+  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn. `on`: another device.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false, const std::shared_ptr<Solids>& solids = nullptr,
+                   gpu::Device* on = nullptr) {
+    gpu::Device* const device = on ? on : LinesOnTheGpu::device;
     out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
     Drawing drawing(s);
     ir::Diagnostics d;
@@ -635,7 +726,10 @@ class LinesOnTheGpu : public ::testing::Test {
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     if (workers->brought.finish) registry = add_finish(*registry);
+    if (solids) registry = watched(*registry, solids, s.shape);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
+      for (auto& line : p.class_preferences)
+        if (solids && line->node == view3d::kSolids) line->implementations = {kSolidsRead};
       p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
       p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
     });
@@ -883,6 +977,114 @@ TEST_F(LinesOnTheGpu, BehindWhatGoesBy) {
     for (const bool moves : {false, true})
       EXPECT_LT(against(passed_by(light, moves), std::string(light ? "light-" : "") + (moves ? "both-pass" : "passed-by")).mean, 6);
 }
+/// What solid stands before them is a product of its own, whoever reads it: of a tile no more than is so of every place in it all through the shutter, and of
+/// a pixel how near the thing is that stands there then.
+TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
+  Shot s = passed_by(false, true);
+  s.panels[2].v = s.panels[2].v + D3{0, 0, 2};  // one leans
+  const auto got = std::make_shared<Solids>();
+  std::vector<std::uint8_t> picture;
+  draw(s, picture, nullptr, true, got);
+  if (HasFatalFailure()) return;
+  const U W = s.shape.width, H = s.shape.height;
+  const auto [across, down] = view3d::solid_tiles(W, H);
+  ASSERT_EQ(got->tiles.size(), across * down);
+  const double f = H / 2. / std::tan(kFov / 2);
+  // One over the distance that a panel's plane has there.
+  const auto deep = [&](int k, double X, double Y, double t) {
+    if (k < 0) return 0.;
+    const Panel& p = s.panels[k];
+    const D3 n = cross(p.u, p.v);
+    return dot(n, D3{(X - W / 2.) / f, -(Y - H / 2.) / f, -1}) / dot(n, p.at + t * p.goes - D3{0, 0, kEye});
+  };
+  // One over the distance of the nearest one there, solid or glass; and which it is.
+  const auto stands = [&](double X, double Y, double t, bool glass) {
+    std::pair<double, int> is{0, -1};
+    const D3 ray{(X - W / 2.) / f, -(Y - H / 2.) / f, -1};
+    for (std::size_t k = 0; k < s.panels.size(); ++k) {
+      const Panel& p = s.panels[k];
+      if ((p.alpha < 1) != glass) continue;
+      const D3 from = p.at + t * p.goes - D3{0, 0, kEye}, n = cross(p.u, p.v);
+      const double z = dot(n, from) / dot(n, ray);
+      const D3 at = z * ray - from;
+      const double u = dot(cross(at, p.v), n) / dot(n, n), v = dot(cross(p.u, at), n) / dot(n, n);
+      if (z > kNear && u >= 0 && u <= 1 && v >= 0 && v <= 1 && 1 / z > is.first) is = {1 / z, int(k)};
+    }
+    return is;
+  };
+  const auto clear = [&](double X, double Y, double t, bool glass) {  // of all edges, by as much as is known of them (solids.h)
+    const int own = stands(X, Y, t, glass).second;
+    const double r = glass ? 2 : 1;
+    for (int k = 0; k < 16; ++k)
+      if (stands(X + r * std::cos(k * kPi / 8), Y + r * std::sin(k * kPi / 8), t, glass).second != own) return false;
+    return true;
+  };
+  constexpr D2 places[4] = {{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}};
+  std::size_t outside = 0, wrong = 0, checked = 0, veils = 0, veiled = 0, asked = 0;
+  double wider = 0;
+  std::vector<D2> truth(across * down, D2{1e9, 0});
+  for (U y = 0; y < H; ++y)
+    for (U x = 0; x < W; ++x) {
+      const U tile = y / 16 * across + x / 16;
+      const auto& t = got->tiles[tile];
+      const std::size_t own = ((got->asked[tile].word >> 2) - 1) * std::size_t(256) + y % 16 * 16 + x % 16;
+      ASSERT_TRUE((got->asked[tile].word & 3) == 0 || own < got->solid.size());
+      if (x % 16 == 0 && y % 16 == 0) asked += got->asked[tile].word != 0;
+      for (U m = 0; m < 8; ++m) {
+        const U half = m & 1, place = (m >> 1 & 1) == 0 ? 3 * half : 1 + half;
+        const double X = x + places[place][0], Y = y + places[place][1], when = (m + .5) / 8, want = deep(stands(X, Y, when, false).second, x + .5, y + .5, when);
+        truth[tile] = {std::min(truth[tile][0], want), std::max(truth[tile][1], want)};
+        outside += want < t.least - 1e-6 || want > t.most + 1e-6;
+        if (!(got->asked[tile].word & 1) || !clear(X, Y, when, false)) continue;
+        const U code = got->solid[own].near[m];
+        const double is = code ? got->asked[tile].nearest * std::exp2(-double(got->asked[tile].octaves) * (65535. - code) / 65534) : 0;
+        ++checked;
+        if (std::fabs(is - want) > .01 * want + 1e-5 && (++wrong <= 5 || std::getenv("PLD_LINES_MANY"))) std::printf("  at %u,%u in eighth %u: %.4f for %.4f\n", x, y, m, is, want);
+      }
+      const auto half = [](std::uint16_t h) { return h == 0 ? 0. : std::ldexp(1 + (h & 1023) / 1024., (h >> 10) - 15); };  // none is negative
+      if (got->asked[tile].word & 2)
+        for (U q = 0; q < 4; ++q) {
+          const double X = x + .5, Y = y + .5, when = (q + .5) / 4;  // whether glass lies before the solid thing is asked of both, so of both's edges
+          if (!clear(X, Y, when, true) || !clear(X, Y, when, false)) continue;
+          const auto glass = stands(X, Y, when, true), solid = stands(X, Y, when, false);
+          const auto* v = got->veil[own].of[q];
+          const bool want = glass.second >= 0 && glass.first > solid.first, is = half(v[0]) > solid.first && half(v[1]) < .99;  // behind the solid thing nobody asks
+          ++veiled;
+          if (want != is || (want && (std::fabs(half(v[0]) - glass.first) > .01 * glass.first || std::fabs(half(v[1]) - (1 - s.panels[glass.second].alpha)) > .02)))
+            if (++veils <= 5 || std::getenv("PLD_LINES_MANY")) std::printf("  glass at %u,%u in quarter %u: %.4f lets %.2f through, for %.4f\n", x, y, q, half(v[0]), half(v[1]), want ? glass.first : 0.);
+        }
+    }
+  for (U k = 0; k < across * down; ++k) wider += got->tiles[k].most - got->tiles[k].least - (truth[k][1] - truth[k][0]);
+  std::printf("[solids] %zu of %u tiles asked for; %zu places outside of what their tile says, which says %.4f more than is so in the mean; %zu of %zu pixels' distances wrong, %zu of %zu of glass\n",
+              asked, across * down, outside, wider / (across * down), wrong, checked, veils, veiled);
+  EXPECT_GT(asked, 10u);
+  EXPECT_LT(asked, across * down);
+  EXPECT_EQ(outside, 0u);
+  EXPECT_LE(wrong, checked / 200);  // the look into a view may end three quarters of a pixel beside what it seeks (shutter.slang), as what the picture itself shows does
+  EXPECT_LE(veils, veiled / 500);
+  EXPECT_GT(veiled, 1000u);
+}
+/// Drawn on a floor that leans away, they lie on it whole, and are not under it at some of a pixel's places.
+TEST_F(LinesOnTheGpu, OnAFloor) {
+  for (const bool goes : {false, true}) {
+    Shot s;
+    s.steps = 8, s.ground = {.3, .4, .6};
+    if (goes) s.camera = {.5, .1, -.6};
+    constexpr double top = 12, bottom = 86, near = 6, far = 14;
+    const auto on = [&](double x, double y) { return seen_at(s.shape, x, y, 1 / (1 / near + (1 / far - 1 / near) * (bottom - y) / (bottom - top))); };
+    const D3 a = on(4, bottom), b = on(156, bottom), d = on(4, top);
+    s.panels.push_back({a, b - a, d - a, {.12, .1, .09}});
+    if (!goes) s.panels[0].goes = {.5, 0, 0};  // under them, along itself
+    for (U k = 0; k < 14; ++k) {
+      Strand l{.px = .6 + .6 * (k % 4), .colour = {.95, .8, .3 + .04 * k}};
+      for (U i = 0; i < 16; ++i) l.from.push_back(k < 7 ? on(12 + 9 * i, 18 + 9.5 * k + 2 * std::sin(.9 * i + k)) : on(24 + 18 * (k - 7) + 3 * std::sin(.8 * i + k), 16 + 4.4 * i));
+      s.strands.push_back(l);
+    }
+    const Off o = against(s, goes ? "floor-passed" : "floor");
+    EXPECT_LT(o.mean, 5);
+    EXPECT_NEAR(o.light, 0, .05);
+  }
+}
 TEST_F(LinesOnTheGpu, OfLight) {
   EXPECT_LT(against(crossing(true, 1), "light").mean, 6);
   Shot bright = crossing(true, 1);
@@ -1098,6 +1300,30 @@ std::vector<Strand> plane(U pieces) {
   return {over, grid, axes, ticks, curve, under};
 }
 
+/// Axes that lie on lines of the grid itself, whose pieces end elsewhere than theirs.
+TEST_F(LinesOnTheGpu, AnAxisLiesOverTheLineOfAGridThatItLiesOn) {
+  const D3 at{0, 0, 0}, right{.985, -.117, .05}, on{.12, .72, -.684};
+  const auto line = [&](Strand& l, D2 a, D2 b, U many) {
+    const double id = l.ids.empty() ? 0 : l.ids.back() + 1;
+    for (U k = 0; k <= many; ++k) {
+      const double t = double(k) / many;
+      l.from.push_back(at + (a[0] + t * (b[0] - a[0])) * right + (a[1] + t * (b[1] - a[1])) * on), l.ids.push_back(id);
+    }
+  };
+  Strand grid{.px = 1.5}, axes{.px = 3};
+  for (int k = -9; k <= 9; ++k) line(grid, {.36 * k, -3.24}, {.36 * k, 3.24}, 6), line(grid, {-3.24, .36 * k}, {3.24, .36 * k}, 6);
+  line(axes, {-3.24, 0}, {3.24, 0}, 8), line(axes, {0, -3.24}, {0, 3.24}, 8);
+  grid.colour = {.8, .08, .04}, axes.colour = {.05, .5, .9}, grid.cap = axes.cap = S::LineCap::Butt;
+  Shot s;
+  s.strands = {grid, axes};
+  const Off o = against(s, "axes-on-grid");
+  EXPECT_LT(o.mean, 4);
+  EXPECT_LT(o.bad, o.pixels / 20);
+  s.steps = 8, s.camera = {.6, .2, 0};
+  const Off m = against(s, "axes-on-grid-motion");
+  EXPECT_LT(m.mean, 4);
+  EXPECT_LT(m.bad, m.pixels / 20);
+}
 TEST_F(LinesOnTheGpu, OfTwoThatTouchTheLaterLiesOver) {
   for (const U pieces : {16u, 1u}) {
     Shot s;
@@ -1262,6 +1488,54 @@ TEST_F(LinesOnTheGpu, ThatComeAndGoWithinTheShutter) {
   }
 }
 
+/// Rows that go within the shutter and come back in it: nothing of the line is in the pictures between, though the middle is one of them. All of
+/// them, and one or some, of a line and of a ring, which is whole before that and after it.
+TEST_F(LinesOnTheGpu, ThatAreAwayInTheMiddleOfTheShutter) {
+  Shot s;
+  s.steps = 8;
+  const auto put = [&](Strand l, D3 goes, auto when) {
+    if (goes != D3{}) l.to = moved(l.from, [&](D3 p) { return p + goes; });
+    for (std::size_t r = 0; r < l.from.size(); ++r) l.away.push_back(when(r));
+    s.strands.push_back(l);
+  };
+  const D2 never{2, 2}, gone{.25, .75};
+  put(fan(s.shape, 24, 24, 18, 9, 1.5), {.9, .3, 0}, [&](std::size_t) { return gone; });
+  put(curl(s.shape, 74, 24, 18, 70, 1.2), {.5, .4, 0}, [&](std::size_t r) { return r / 14 % 2 ? gone : never; });
+  put(curl(s.shape, 128, 24, 18, 70, 2), {}, [&](std::size_t r) { return r > 30 && r < 44 ? D2{.125, .875} : never; });
+  Strand ring{.px = 2, .closed = true};
+  for (U k = 0; k < 24; ++k) ring.from.push_back(seen_at(s.shape, 30 + 14 * std::cos(2 * kPi * k / 24), 68 + 14 * std::sin(2 * kPi * k / 24), 9));
+  put(ring, {.8, .2, 0}, [&](std::size_t r) { return r == 5 ? gone : never; });
+  for (D3& p : ring.from) p = p + D3{4.2, 0, 0};
+  put(ring, {}, [&](std::size_t r) { return r == 0 ? D2{.375, .625} : never; });
+  Strand dots{.px = 3, .dots = true};
+  for (U k = 0; k < 10; ++k) dots.from.push_back(seen_at(s.shape, 104 + 5 * k, 66 + 14 * std::sin(1.7 * k), 9));
+  put(dots, {.3, .8, 0}, [&](std::size_t r) { return r % 2 ? gone : D2{.5, .625}; });
+  const Off o = against(s, "away");
+  EXPECT_LT(o.mean, 6);
+}
+
+/// In eight steps too, where a row that goes far across itself is held to a few of its widths, and so is seen about the middle alone, and the one beside it is not
+/// there for the first of them: what the one shows as the shutter opens has no other end.
+TEST_F(LinesOnTheGpu, WhoseRowsAreHeldAndNotAllThere) {
+  Shot s, alone;
+  s.steps = alone.steps = 8;
+  Strand l{.px = 2};
+  l.from = {seen_at(s.shape, 40, 20, 9), seen_at(s.shape, 80, 20, 9), seen_at(s.shape, 120, 20, 9)}, l.to = l.from;
+  l.to[0] = seen_at(s.shape, 40, 70, 9), l.most_smear = 1;
+  l.away = {{2, 2}, {-1, .25}, {2, 2}};
+  s.strands = {l}, l.away = {{2, 2}, {-1, 2}, {2, 2}}, alone.strands = {l};
+  std::vector<std::uint8_t> with, without;
+  ASSERT_NO_FATAL_FAILURE(draw(s, with));
+  ASSERT_NO_FATAL_FAILURE(draw(alone, without));
+  // Nothing lies outside of what the three rows go over.
+  const std::size_t wide = with.size() / (std::size_t(s.shape.width) * s.shape.height);
+  int strays = 0;
+  for (U y = 0; y < s.shape.height; ++y)
+    for (U x = 0; x < s.shape.width; ++x)
+      if (x < 34 || x > 126 || y < 14 || y > 76) strays = std::max(strays, std::abs(int(with[(std::size_t(y) * s.shape.width + x) * wide]) - int(without[(std::size_t(y) * s.shape.width + x) * wide])));
+  EXPECT_LE(strays, 1);
+}
+
 /// The camera goes along them and past them: what lay before it as the shutter opened is behind it as it closes. And lines that turn
 /// round within the shutter, by way of a point.
 TEST_F(LinesOnTheGpu, ThatTheCameraPassesAndThatTurnRound) {
@@ -1290,6 +1564,91 @@ TEST_F(LinesOnTheGpu, ThatTheCameraPassesAndThatTurnRound) {
       turns.strands.push_back(l);
     }
   EXPECT_LT(against(turns, "turn-round").mean, 6);
+}
+
+/// A long one that turns a little about its middle, which stands still while its ends go fast; the corner of a wide one; one whose drawn part ends before a
+/// sharp corner; and one that shines the more the less of it is there.
+TEST_F(LinesOnTheGpu, OfOddShapesInMotion) {
+  Shot s;
+  s.steps = 8;
+  const auto line = [&](std::vector<D2> at, D3 goes, double px, D3 colour) -> Strand& {
+    Strand l{.px = px, .colour = colour};
+    for (const D2& p : at) l.from.push_back(seen_at(s.shape, p[0], p[1], 9));
+    l.to = moved(l.from, [&](D3 p) { return p + goes; });
+    return s.strands.emplace_back(l);
+  };
+  Strand& turns = line({{8, 30}, {152, 12}}, {}, 2, {.9, .9, .9});
+  turns.to = {seen_at(s.shape, 8, 12, 9), seen_at(s.shape, 152, 30, 9)};
+  line({{14, 80}, {44, 80}, {44, 48}}, {.1, .2, 0}, 8, {.9, .5, .2});
+  line({{66, 52}, {104, 52}, {84, 82}}, {.1, .1, 0}, 6, {.3, .8, .4}).part = {0, .3};
+  Strand& fades = line({{112, 50}, {152, 50}}, {0, -.5, 0}, 4, {4, 4, 4});
+  fades.light = true, fades.colours = {{1, 1, 1}, {1, 1, 1}}, fades.alphas = {1, 0}, fades.lights = {0, 1.5};
+  EXPECT_LT(against(s, "odd-motion").mean, 6);
+}
+
+/// They come from behind the camera while they are not there, and are then there again before it.
+TEST_F(LinesOnTheGpu, ThatAreAwayWhileTheyComeBeforeTheCamera) {
+  Shot s;
+  s.steps = 8;
+  for (const double x : {-1.5, -.4, .9}) {
+    Strand l{.px = 3, .colour = {.9, .7, .3}};
+    l.from = {{x, -.4, kEye + 1}, {x + .6, .4, kEye + 1.2}}, l.to = {{x, -1.5, kEye - 7}, {x + 1.2, 1.6, kEye - 8}};
+    l.away.assign(2, x < 0 ? D2{.125, .5} : D2{.125, .625});
+    s.strands.push_back(l);
+  }
+  EXPECT_LT(against(s, "come-late").mean, 6);
+}
+
+/// Black ones behind a red pane, before a blue ground: what they hide is blue, and the pane stays as red as it was. One pane stands still and one goes.
+TEST_F(LinesOnTheGpu, BehindATintedPane) {
+  Shot s;
+  s.steps = 8, s.ground = {.05, .1, .7};
+  for (U k = 0; k < 5; ++k) {
+    Strand l{.px = 7, .colour = {0, 0, 0}};
+    const double y = 12 + 16 * k;
+    l.from = {seen_at(s.shape, 4, y, 9), seen_at(s.shape, 156, y + 4, 9)};
+    if (k > 2) l.to = moved(l.from, [&](D3 p) { return p + D3{0, .3, 0}; });
+    s.strands.push_back(l);
+  }
+  for (const bool goes : {false, true}) {
+    const double x = goes ? 90 : 14;
+    const D3 a = seen_at(s.shape, x, 84, 7), b = seen_at(s.shape, x + 52, 84, 7), d = seen_at(s.shape, x, 6, 7);
+    s.panels.push_back({a, b - a, d - a, {.8, .04, .02}, .5, goes ? D3{.4, 0, 0} : D3{}});
+  }
+  EXPECT_LT(against(s, "tinted").mean, 5);
+}
+
+/// A line of light behind lit glass looks the same where one that is shown as it is goes by behind it.
+TEST_F(LinesOnTheGpu, OfLightBehindLitGlassBeforeOneThatIsShown) {
+  const auto shot = [](bool another) {
+    Shot s;
+    s.steps = 8;
+    const auto stands = [&](double x0, double y0, double x1, double y1, double z, D3 c, double alpha) {
+      const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+      s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = c, .alpha = alpha, .lit = true});
+    };
+    stands(-20, -20, 180, 110, 12, {.5, .55, .6}, 1), stands(20, 5, 130, 85, 7, {.35, .45, .55}, .3);
+    s.strands.push_back({.from = {seen_at(s.shape, 4, 43, 9), seen_at(s.shape, 156, 47, 9)}, .px = 8, .colour = {.6, .25, .08}, .light = true});
+    for (const double x : another ? std::vector{150., 60., 95.} : std::vector{150.}) {
+      Strand l{.from = {seen_at(s.shape, x, 5, 10), seen_at(s.shape, x - 8, 85, 10)}, .px = 3, .colour = {1, .65, .07}};
+      l.to = moved(l.from, [](D3 p) { return p + D3{.4, 0, 0}; });
+      s.strands.push_back(l);
+    }
+    return s;
+  };
+  std::vector<std::uint8_t> alone, over;
+  ASSERT_NO_FATAL_FAILURE(draw(shot(false), alone, nullptr, true));
+  ASSERT_NO_FATAL_FAILURE(draw(shot(true), over, nullptr, true));
+  const Shape size;
+  int most = 0;
+  for (U x = 30; x < 120; ++x)
+    for (int y = int(43 + x / 38.) - 1; y <= int(43 + x / 38.) + 1; ++y)
+      for (U c = 0; c < 3; ++c) {
+        const std::size_t i = (std::size_t(y) * size.width + x) * (alone.size() / (std::size_t(size.width) * size.height)) + c;
+        most = std::max(most, std::abs(int(alone[i]) - int(over[i])));
+      }
+  std::printf("behind-lit-glass             most %d\n", most);
+  EXPECT_LE(most, 2);
 }
 
 /// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.
@@ -1493,13 +1852,34 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   EXPECT_LT(most, 12);
 }
 
-TEST_F(LinesOnTheGpu, InMist) {
+Shot in_mist() {
   Shot s = crossing(true, 1);
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
   s.mist = .09;
   for (U k = 0; k < s.strands.size(); k += 2) s.strands[k].light = false, s.strands[k].colour = {.9, .7, .2};
-  EXPECT_LT(against(s, "mist").mean, 6);
+  return s;
+}
+TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(), "mist").mean, 6); }
+
+/// Nothing of a frame is what lay in memory that nobody wrote: among cards and with a glow, blurred both ways, and in mist.
+TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
+  const gpu::Fills fills;
+  PLD_GPU_OPEN(filled, fills.on(gpu::testkit::options()));
+  Shot glows = among_cards(true, 8);
+  glows.bloom = .3;
+  const Shot mist = in_mist();
+  for (const auto& [name, shot, views] : {std::tuple<const char*, const Shot*, bool>{"two views", &glows, true}, {"eight steps", &glows, false}, {"in mist", &mist, false}}) {
+    const gpu::FillsJudged j = fills.judge([&] {
+      std::vector<std::uint8_t> out;
+      draw(*shot, out, nullptr, views, nullptr, filled.get());
+      if (HasFatalFailure()) throw std::runtime_error("it was not drawn");
+      return std::string(out.begin(), out.end());
+    });
+    EXPECT_EQ(j.text(), "") << name;
+    std::printf("%s, %zu slots filled three ways\n", name, j.slots);
+  }
+  EXPECT_TRUE(gpu::testkit::noErrors(*filled));
 }
 
 /// Scenes that nobody chose.

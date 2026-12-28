@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <set>
 #include <thread>
 
 #include <stdlib.h>
@@ -29,24 +31,27 @@ struct Shown {
     flatbuffers::FlatBufferBuilder b;
     const S::ScenePackage* package = nullptr;
     ir::FootageClip clip;
-    explicit Shown(int64_t frames = 150, const fs::path& file = PLD_MEDIA_TEST_DATA "/clip.mp4", uint8_t turned = 0, bool uneven = false) {
+    explicit Shown(int64_t frames = 150, const fs::path& file = PLD_MEDIA_TEST_DATA "/clip.mp4", uint8_t turned = 0, bool uneven = false, const std::function<void(S::ClipFileT&)>& also = {}, const fs::path& matte = {}) {
         std::string name = ::testing::TempDir() + "pld_footage_XXXXXX";
         EXPECT_NE(::mkdtemp(name.data()), nullptr);
         blobs = name;
         S::ScenePackageT p;
         p.frame_rate = std::make_unique<S::Rational>(60, 1);
         std::array<uint8_t, 32> bytes;
-        bytes.fill(0xaa);
-        auto blob = std::make_unique<S::BlobT>();
-        blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const uint8_t, 32>(bytes));
-        blob->role = "footage";
-        p.blobs.push_back(std::move(blob));
+        for (const uint8_t each : {0xaa, 0xbb}) {
+            bytes.fill(each);
+            auto blob = std::make_unique<S::BlobT>();
+            blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const uint8_t, 32>(bytes));
+            blob->role = "footage";
+            p.blobs.push_back(std::move(blob));
+        }
         p.composition = std::make_unique<S::CompositionT>();
         S::FootageT f;
         f.file = std::make_unique<S::ClipFileT>();
         f.file->frames = frames, f.file->rate = std::make_unique<S::Rational>(30, 1);
         f.file->width = 34, f.file->height = 18, f.file->primaries = 1, f.file->transfer = 13, f.file->matrix = 6;
         f.file->turned = turned, f.file->uneven = uneven;
+        if (also) also(*f.file);
         auto n = std::make_unique<S::NodeT>();
         n->kind.Set(std::move(f));
         p.composition->nodes.push_back(std::move(n));
@@ -55,6 +60,8 @@ struct Shown {
         clip = *ir::footage_of(*package, *package->composition()->nodes()->Get(0)->kind_as_Footage());
         fs::create_directories(blobs / "sha256/aa");
         fs::copy_file(file, blobs / "sha256/aa" / std::string(64, 'a'));
+        fs::create_directories(blobs / "sha256/bb");
+        if (!matte.empty()) fs::copy_file(matte, blobs / "sha256/bb" / std::string(64, 'b'));
     }
     ~Shown() { fs::remove_all(blobs); }
 };
@@ -158,6 +165,59 @@ TEST(Footage, APhonesFileIsUprightAndShowsTheFrameNearestInTime) {
             EXPECT_EQ(wrong, 0u) << "frame " << n << " turned " << turned;
         }
         EXPECT_NE(ir::footage_of(*s.package, *s.package->composition()->nodes()->Get(0)->kind_as_Footage())->name, Shown().clip.name);
+    }
+    fs::remove_all(dir);
+}
+
+// A cut-out: by the file's own alpha, or by the brightness of a second file, whose frames are taken by their time.
+TEST(Footage, ACutOutHasItsAlpha) {
+    const fs::path dir = [] {
+        std::string name = ::testing::TempDir() + "pld_cutout_XXXXXX";
+        EXPECT_NE(::mkdtemp(name.data()), nullptr);
+        return fs::path(name);
+    }();
+    const auto made = [&](const std::string& name, const std::string& says, const std::string& format, int frames, int rate) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=s=34x18:r=" + std::to_string(rate) + ",format=gbrap,geq=" + says + ",format=" + format,
+                                                       "-frames:v", std::to_string(frames), "-c:v", "ffv1", (dir / name).string()});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return dir / name;
+    };
+    const fs::path cut = made("cut.mkv", "r='200':g='90':b='30':a='40+N'", "bgra", 30, 30);
+    const fs::path whole = made("whole.mkv", "r='200':g='90':b='30':a='255'", "gbrp", 30, 30), matte = made("matte.mkv", "r='100+N':g='100+N':b='100+N':a='255'", "gbrp", 15, 15);
+    const auto rgb = [](S::ClipFileT& f) { f.matrix = 0, f.full_range = true; };
+    const auto drawn = [&](const Shown& s, int64_t n) {
+        const auto source = openFootage({&s.package, 1}, s.blobs);
+        EXPECT_EQ(source->extent(s.clip.picture(n))->opaque, s.clip.file->alpha() == S::ClipAlpha::None);
+        const auto p = source->pixels(s.clip.picture(n));
+        return std::vector<int>(p->begin() + 400, p->begin() + 404);
+    };
+    const Shown own(30, cut, 0, false, [&](S::ClipFileT& f) { rgb(f), f.alpha = S::ClipAlpha::Straight; });
+    EXPECT_EQ(drawn(own, 7), (std::vector<int>{200, 90, 30, 47}));
+    EXPECT_EQ(drawn(Shown(30, cut, 0, false, rgb), 7), (std::vector<int>{200, 90, 30, 255})) << "whose alpha nobody asked for";
+    const Shown over(30, cut, 0, false, [&](S::ClipFileT& f) { rgb(f), f.alpha = S::ClipAlpha::Premultiplied; });
+    EXPECT_EQ(drawn(over, 29), (std::vector<int>{255, 255, 111, 69}));
+    const auto with_matte = [&](S::ClipFileT& f) {
+        rgb(f), f.alpha = S::ClipAlpha::Straight;
+        f.matte = std::make_unique<S::ClipFileT>();
+        f.matte->blob = 1, f.matte->frames = 15, f.matte->rate = std::make_unique<S::Rational>(15, 1), f.matte->width = 34, f.matte->height = 18, f.matte->primaries = 1, f.matte->transfer = 13;
+        rgb(*f.matte);
+    };
+    const Shown second(30, whole, 0, false, with_matte, matte);
+    // Two of the picture to one of the matte, and midway between two the earlier.
+    for (const auto& [n, k] : {std::pair(0, 0), {1, 0}, {2, 1}, {3, 1}, {10, 5}, {28, 14}, {29, 14}}) EXPECT_EQ(drawn(second, n), (std::vector<int>{200, 90, 30, 100 + k})) << n;
+    // A matte of one grey, and one in colour, whose brightness counts: BT.709's of red is .2126.
+    const fs::path grey = made("grey.mkv", "r='100+N':g='100+N':b='100+N':a='255'", "gray16le", 15, 15), red = made("red.mkv", "r='255':g='0':b='0':a='255'", "gbrp10le", 15, 15);
+    EXPECT_NEAR(drawn(Shown(30, whole, 0, false, with_matte, grey), 28)[3], 114, 1);
+    EXPECT_NEAR(drawn(Shown(30, whole, 0, false, with_matte, red), 28)[3], 54, 1);
+    std::set<ir::Hash> names;
+    for (const Shown* s : {&own, &over, &second}) names.insert(s->clip.name);
+    EXPECT_EQ(names.size(), 3u);
+    const Shown none(30, whole, 0, false, [&](S::ClipFileT& f) { rgb(f), f.alpha = S::ClipAlpha::Straight; });
+    try {
+        openFootage({&none.package, 1}, none.blobs)->pixels(none.clip.picture(0));
+        ADD_FAILURE();
+    } catch (const std::runtime_error& e) {
+        EXPECT_NE(std::string(e.what()).find("has no alpha, and the package says that it has"), std::string::npos) << e.what();
     }
     fs::remove_all(dir);
 }

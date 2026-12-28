@@ -57,6 +57,6 @@ def test_who_stands_on_a_painted_ground_stays_where_they_are_drawn() -> None:
     assert twin[0].node.stood.foot == (twin[1],)  # her own shoe
     assert girl.stand_on(ground.level(1), foot=((0, -1), shoe))[0].node.stood.began == ((0.0, -1.0), (1.0, -2.0))
     for wrong, error, match in ((lambda: girl.stand_on(ground, at=(3, 12)), ValueError, "has no plan"), (lambda: girl.stand_on(ground.wall(-1)), ValueError, "on a wall"),
-                                (lambda: girl.stand_on(P.Square()), TypeError, "stands on a"), (lambda: girl.stand_on(P.Ground(below=1)), NotImplementedError, "have a distance")):
+                                (lambda: girl.stand_on(P.Square()), ValueError, "is no ground"), (lambda: girl.stand_on(3), TypeError, "stands or lies on a")):
         with pytest.raises(error, match=match):
             wrong()
