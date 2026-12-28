@@ -1,6 +1,12 @@
 // How much of a lamp's light arrives at a surface: what every shading of a surface multiplies the lamp by. The includer
 // has view3d/surfaces.slang's Surface already.
 #pragma once
+// Of a lamp that a surface doesn't face none is asked, and none of its light is there to be shaded: its share is said to be nearly whole
+// by this number of ten bits, which tells a view that takes its light from another's (from_first.slang) that nobody knows it. A
+// neighbour just round the edge of a thin thing may face the lamp, and stand in full shadow.
+static const uint kNotAskedBits = 1022u;
+static const float kNotAsked = float(kNotAskedBits) * (1.0 / 1023.0);
+bool3 notAsked(uint w) { return bool3((w & 1023u) == kNotAskedBits, (w >> 10 & 1023u) == kNotAskedBits, (w >> 20 & 1023u) == kNotAskedBits); }
 struct LampShare {  // one engine.lamp_shares' product
     uint* rest;                               // of pixels' other surfaces, by Surface::index
     DescriptorHandle<Texture2D<uint>> first;  // of their first
