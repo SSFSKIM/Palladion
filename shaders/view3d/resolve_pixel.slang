@@ -290,7 +290,11 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
 #endif
     // The C of its samples (regions/compose_step.slang), where they keep one.
     float sent = 0.0;  // the gap of areas has their place, below 0
+#ifdef VIEW_AIR
+    sent = sentOfAll(words);
+#else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * max(unpackHalf2(words[s].w).y, 0.0);
+#endif
     storeEnd(p, ow, sm, sent, edge, front, again, bright);
 }
 #endif
