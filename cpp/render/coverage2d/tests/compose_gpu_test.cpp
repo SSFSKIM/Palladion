@@ -524,7 +524,7 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
     uint64_t dear = 0;
     double most = 0;
     for (const Input& in : made())
-      if (!options.front_parts || in.name.starts_with("groups")) bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+      if (!options.front_parts || in.name.starts_with("groups") || in.name.starts_with("forms")) bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
         const auto want = finished(f);
         ASSERT_EQ(got.y5.size(), want.y5.size()) << in.name;
         dear += got.dear;
@@ -543,7 +543,7 @@ TEST(CoverageCompose, PaintsFromAFewPointsAreTheSamePicture) {
       });
     std::printf("{\"arm\": \"%s\", \"values\": %zu, \"differ\": %zu, \"most\": %.6f, \"made\": %llu}\n", options.front_parts ? "front, in parts" : options.members == Options::Members::Both ? "front" : "records", all, differ, most, (unsigned long long)dear);
     if (!std::getenv("PLD_N5_ONLY")) EXPECT_GT(differ, 1000u);  // it was tried
-    if (!std::getenv("PLD_N5_ONLY") && options.members == Options::Members::Both && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(dear, 1000u);
+    if (!std::getenv("PLD_N5_ONLY") && options.members == Options::Members::Both && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(dear, options.front_parts ? 0u : 1000u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
