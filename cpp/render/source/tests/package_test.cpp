@@ -874,14 +874,16 @@ TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
     EXPECT_FALSE(nodes.contains(view3d::kCrowdList));
     EXPECT_TRUE(nodes.contains(view3d::kCopies));
   }
-  for (const std::uint32_t cards : {0u, 100u}) {
-    Leaves p(true, false, false, schema::Projection::Perspective, cards);
-    p.path(p.group(0, schema::Embedding::PlanarInWorld), eval::test::unit_square());
-    const auto [refusal, nodes] = graph_of(p, cls, false, {}, true);
-    EXPECT_EQ(refusal, "");
-    EXPECT_TRUE(nodes.contains(view3d::kCrowdList));
-    EXPECT_FALSE(nodes.contains("engine.cards2d") || nodes.contains("engine.layer2d"));
-  }
+  // One with a line round it has to be a picture first, which one view doesn't read: such a frame keeps its two.
+  for (const std::uint32_t cards : {0u, 100u})
+    for (const double line : {0., .1}) {
+      Leaves p(true, false, false, schema::Projection::Perspective, cards);
+      p.base(p.path(p.group(0, schema::Embedding::PlanarInWorld), eval::test::unit_square()), schema::PropertyId::StrokeWidth, eval::test::constant({line}));
+      const auto [refusal, nodes] = graph_of(p, cls, false, {}, true);
+      EXPECT_EQ(refusal, "") << line;
+      EXPECT_EQ(nodes.contains(view3d::kCrowdList), line == 0) << cards;
+      if (line == 0) EXPECT_FALSE(nodes.contains("engine.cards2d") || nodes.contains("engine.layer2d"));
+    }
   // A sharp frame; an orthographic camera; opaque ones that rest, or are few.
   for (const auto& nodes : {of(true, false, false, false), of(true, false, false, true, schema::Projection::Orthographic), of(false, false, false, true, schema::Projection::Perspective, 100),
                             of(true, false, false, true, schema::Projection::Perspective, 10)}) {

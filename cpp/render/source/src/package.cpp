@@ -313,6 +313,8 @@ bool Describer::crowd_apart(std::shared_ptr<const scene::FrameDescription>& d, c
   if (!d->view || std::ranges::any_of(d->view->steps, [](const auto& s) { return s.projection != schema::Projection::Perspective; })) return false;
   // Its targets are up to four pictures across, and textures have an end.
   if (std::max(blur.size[0], blur.size[1]) > 8192) return false;
+  // One view has its cards from their paths, and not all that a card may show is drawn from those.
+  if (std::ranges::any_of(d->scene3->cards, [](const scene::Card& c) { return view3d::only_as_picture(c.content->draws, c.content->groups); })) return false;
   const bool still = !view3d::crowd_moves(*d);
   auto apart = scene::with_crowds(*d, [&](const scene::Draw3& draw) -> std::shared_ptr<const scene::FlatPicture> {
     if (!draw.translucent && (still || rows::layout_of(*draw.copied->places).rows < kFewCards)) return nullptr;
