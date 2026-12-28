@@ -5154,7 +5154,7 @@ struct DeviceImpl::Placing {
     void add(DeviceImpl& d, const ComponentDesc& c) {
         Part p;
         p.structure = c.kind == SlotKind::Structure;
-        p.apart = d.opts_.guard;
+        p.apart = d.opts_.guard || !d.opts_.poolProducts;
         if (c.kind == SlotKind::Texture) {
             p.texture = true, p.desc = c.texture, p.kind = MemKind::ProductTextures;
             const uint64_t least = textureBytes(c.texture);
@@ -10486,7 +10486,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 }
 
 uint64_t DeviceImpl::makeAhead(Budget& budget, std::span<const ComponentDesc> comps) {
-    if (framePath(role()) || opts_.guard) return 0;
+    if (framePath(role()) || opts_.guard || !opts_.poolProducts) return 0;
     Placing placing;
     placing.ahead = true;
     for (const ComponentDesc& c : comps) placing.add(*this, c);

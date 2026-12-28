@@ -203,6 +203,10 @@ struct DeviceOptions {
     // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
     // environment sets it.
     bool shareMemory = true;
+    // Whether products lie in chunks their root holds (Budget, "A product's memory"). Off, each component has memory of its own
+    // that goes with it: the control in tests and timings, for the pictures are the same. PALLADION_GPU_POOL_PRODUCTS=0 or 1
+    // in the environment sets it.
+    bool poolProducts = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
     // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
@@ -1035,7 +1039,7 @@ struct SurfaceAnswer {
 //    for another the image is made there. A structure is alone at any size, since driver objects stay with its place (Rays),
 //    and under poison every component is.
 //  - Apart, in memory of its own as the driver makes it: a texture that the driver says requires that, one larger than
-//    DeviceLimits::textureBorder, and under DeviceOptions::guard every component, at its exact size.
+//    DeviceLimits::textureBorder, and under DeviceOptions::guard, or without poolProducts, every component, at its exact size.
 //  - What a share costs: a buffer's is a range of the chunk's one buffer, which was made, mapped and given its address with
 //    the chunk, so nothing (Product::location says where it begins). A texture's is its image and that image's views.
 //  - When a place is free again: a buffer's as the product's last holder lets it go, the recordings that bound it among
