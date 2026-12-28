@@ -288,6 +288,7 @@ class FrameMaker final {
 // `flat`: the job's preset with one shutter step. The preset's shutter is then for frames with something in the 3D pass
 // alone (Blur::only_3d), and the others are drawn by this one, as in a job of it.
 // `whose`: the scenes whose frames read kept layers, where the preset keeps them at all.
+// Of one picture, the frames beside it that it shares its light with are described on threads of their own.
 class PackageSource final : public loop::JobSource {
  public:
   PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
@@ -307,6 +308,9 @@ class PackageSource final : public loop::JobSource {
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
   // Frames that don't follow one another in the scene never share a position.
   std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
+  // How many of those threads the process has at most, over all its sources: until it is said, one a processor that it may
+  // run on. 0: each picture is described on the thread that asks for it.
+  static void set_threads_beside(std::uint32_t most);
   // The strokes' outlines this source's frames share, the caller's where it gave them. Null unless the preset resolved
   // the overlay to N5's group.
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }

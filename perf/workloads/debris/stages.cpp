@@ -704,21 +704,34 @@ void alone(const Given& g, gpu::Device& device, const std::string& package, U fi
   Jobs jobs(device);
   const auto stores = source::OverlayStores::make();
   const auto made = jobs.of(g, source::SceneWorkers(scene).brought, false, false);
-  std::vector<double> wall[2], cpu[2];
-  for (U i = 0; i < count + 4; ++i)
+  std::vector<double> wall[2], cpu[2], stays[2];
+  const auto in_use = [] {
+#ifdef __GLIBC__
+    const auto m = ::mallinfo2();
+    return double(m.uordblks + m.hblkhd) / 1e6;
+#else
+    return 0.;
+#endif
+  };
+  const U warm = count > 8 ? 4 : 1;
+  for (U i = 0; i < count + warm; ++i)
     for (const int serial : {int(i % 2), int(1 - i % 2)}) {
-      std::vector<std::int64_t> frames{std::int64_t(first) + i * 3};
-      if (serial) frames.push_back(frames[0] + 1);
+      source::PackageSource::set_threads_beside(serial ? 0 : loop::usableCpus());
+      const double held = in_use();
+      const auto workers = std::make_shared<source::SceneWorkers>(scene);
       const auto t0 = Clock::now();
       const double c0 = process_ms();
-      source::PackageSource from(std::make_shared<source::SceneWorkers>(scene), frames, made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Rgba8),
-                                 source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, stores, nullptr, made.flat);
-      const auto d = from.describe(0, 0);
-      if (!d->refusal.empty()) return void(std::cout << "refused " << d->refusal << std::endl);
-      if (i >= 4) wall[serial].push_back(ms(Clock::now() - t0)), cpu[serial].push_back(process_ms() - c0);
+      {
+        source::PackageSource from(workers, {std::int64_t(first) + i * 3}, made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Rgba8), source::ViewBounds::Whole,
+                                   source::Positions::Frames, std::span<const ir::Hash>{}, stores, nullptr, made.flat);
+        const auto d = from.describe(0, 0);
+        if (!d->refusal.empty()) return void(std::cout << "refused " << d->refusal << std::endl);
+        if (i >= warm) wall[serial].push_back(ms(Clock::now() - t0)), cpu[serial].push_back(process_ms() - c0);
+      }
+      if (i >= warm) stays[serial].push_back(in_use() - held);
     }
   std::cout << "ALONE " << package.substr(package.rfind('/') + 1) << " steps " << g.steps << (g.film ? " film" : "") << ": one after another " << median(wall[1]) << " ms (processor " << median(cpu[1])
-            << "), at once " << median(wall[0]) << " ms (processor " << median(cpu[0]) << ")" << std::endl;
+            << ", stays " << median(stays[1]) << " MB), at once " << median(wall[0]) << " ms (processor " << median(cpu[0]) << ", stays " << median(stays[0]) << " MB)" << std::endl;
   require(engine.settle(std::chrono::seconds(60)), "the engine did not settle");
 }
 
