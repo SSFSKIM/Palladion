@@ -9,6 +9,7 @@ three_dimensions.py of Manim CE 0.20.1): a count of faces along u and along v, a
 number or a pair, 32 by default, sampled at `faces + 1` points each way
 (`np.linspace(*u_range, u_res + 1)`). The core node counts those samples. A count below
 one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION_INVALID).
+`resolution="auto"` leaves the triangles to each picture, and `"fast"` does with wider ones.
 A surface that is folded at the entries of a table (`SampledTable(..., corners=True)`) may get more of
 them than was said: `_on_folds`.
 """
@@ -138,6 +139,13 @@ def _on_folds(components, ranges, faces: tuple[int, int]) -> tuple[int, int]:
 class ParametricSurface(SurfaceHandle):
     """`fn(u, v)` over a grid, coloured by its height.
 
+    `resolution=` is how many faces the grid has along u and along v, 32 each unless stated. `resolution="auto"` leaves that to
+    the picture: each frame has triangles where it shows the surface, as small as its waves and bends need from there, so it is
+    smooth near by, far off and as the camera closes in. `resolution="fast"` is the same with triangles up to twice as wide:
+    a rough surface that fills the picture, as a sea does, is drawn in about two thirds of the time and is a little rougher
+    along its crests, off by 1.0 of 255 on average in place of .6 at 2160 lines; a smooth one is nearly the same both ways.
+    Previews are drawn so anyway. State a number for a surface that is meant to show its faces.
+
     `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `specular=`, `normal=` and
     `occlusion=` take one. `color_by=` names the number a point is coloured by: "height" (its
     own z), "x" or "y", before the surface is moved, turned or stretched; or it is a function of u and v, which gives that number.
@@ -159,10 +167,12 @@ class ParametricSurface(SurfaceHandle):
     `clear=P.Clear("water", after=2)`, or that it is a thin sheet, `P.Clear("glass", thin=True)`. Lines, flat
     drawings and text behind a clear solid aren't seen through it yet: they end at its edge.
     Light and reflections follow the formula itself, finer than its triangles. One that is very long, as a sum of more than
-    about 190 waves is, takes them from its triangles' corners: a finer `resolution=` makes up for it.
+    about 190 waves is, takes them from its triangles' corners: a finer `resolution=` makes up for it, which
+    for so long a formula shows more than "auto" does.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out.
-    `resolution=` is how many faces it has along u and along v. Along a way that it reads a table with corners it has up to twice as many,
-    where that puts an edge of its faces on every entry: the light changes there from one side to the other at once."""
+    Along a way that it reads a table with corners it has up to twice as many,
+    where that puts an edge of its faces on every entry: the light changes there from one side to the other at once. Such a surface
+    has an even grid of 128 faces each way where "auto" is written."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=ROUGHNESS, specular=1.0, normal=None, occlusion=None, emission=None,
@@ -172,11 +182,14 @@ class ParametricSurface(SurfaceHandle):
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
             refuse_beside(type(self).__name__, "lines", material)
-        nu, nv = surface_counts(resolution, 1, "resolution",
-                                written=f"{type(self).__name__}(..., resolution={resolution!r})")
-        node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
+        samples = resolution
+        if not (isinstance(resolution, str) and resolution in ("auto", "fast")):
+            nu, nv = surface_counts(resolution, 1, "resolution",
+                                    written=f"{type(self).__name__}(..., resolution={resolution!r})")
+            samples = nu + 1, nv + 1
+        node = Surface(fn, u_range=u_range, v_range=v_range, samples=samples, double_sided=double_sided,
                        casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="ParametricSurface")
-        nu, nv = _on_folds(node.components, (node.u_range, node.v_range), (nu, nv))
+        nu, nv = _on_folds(node.components, (node.u_range, node.v_range), (node.samples[0] - 1, node.samples[1] - 1))
         node.samples = (nu + 1, nv + 1)
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal,

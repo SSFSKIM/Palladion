@@ -1,0 +1,48 @@
+{
+ "kind": "creature",
+ "words": "a brown bear; for a middle shot: nearer, its fur shows as modelled tufts and folds, and its eyes have no lids of their own. It walks, sits, lies down and eats from the ground; it has no blink and no face that acts",
+ "size": [
+  0.748,
+  1.522,
+  1.1
+ ],
+ "triangles": 199994,
+ "acts": true,
+ "can": [],
+ "licence": "free for any use, with two limits",
+ "limits": "Not for training AI models that compete with Meshy, and not for any use that export or sanctions law forbids (Meshy's terms of 4 December 2026).",
+ "source": "generated for Palladion from words alone; no picture of a real person or thing went in",
+ "credit": null,
+ "made": "picture by FLUX.2-klein-4B (Apache-2.0); mesh and paint by Meshy 7.5 on a paid plan, 2026-12-28, thinned; https://www.meshy.ai/terms-of-use, read 2026-12-28: 'such customers on a paid Meshy plan own their Customer Output'",
+ "files": {
+  "rig.json": {
+   "sha256": "675077b9c5643736628561504bd2daa0eb730cfa2c9d65dac98c60162a76a059",
+   "bytes": 23719
+  },
+  "skin.npz": {
+   "sha256": "e93f483abce0a6b7b6f750c93565c9a52192a6aef14d63ea481ebc2c749392e4",
+   "bytes": 9720404
+  },
+  "look.npz": {
+   "sha256": "c2a33be0ad3324f70329a294c49ccf1f67c07301d47473ca2c2e63395db7c8e4",
+   "bytes": 17180875
+  },
+  "card.toml": {
+   "sha256": "064b1c1661cd18912f23744f252f08f91274638cad940d5ee9508ecf01ef20aa",
+   "bytes": 12941
+  }
+ },
+ "page": {
+  "sha256": "da9aa587f5b173168b2656d5da78ae19ff2b3322dad0cc2a201fa82335d9f15e",
+  "bytes": 465672
+ },
+ "small": {
+  "sha256": "06daf70e1c770ad26f60d7b46e181b34ca31b094dc625a958227ddb12b248e33",
+  "bytes": 61419
+ },
+ "signs": [
+  {
+   "xmp": "<?xpacket begin=\"﻿\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\"\n    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n    xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\"\n    xmlns:meshy=\"https://www.meshy.ai/ns/aigc/1.0/\"\n    xmp:CreateDate=\"2026-12-28T06:15:00Z\"\n    dc:publisher=\"Meshy\"\n    Iptc4xmpExt:DigitalSourceType=\"http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia\"\n    meshy:AIGenerated=\"true\"\n    meshy:Provider=\"Meshy\"\n    meshy:System=\"blueberry-20261031\"\n    meshy:ContentID=\"01a2bb47-5dfa-7748-bb8a-c84d5773703d\"\n    meshy:Info=\"https://www.meshy.ai/ai-content-detection\"/>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
+  }
+ ]
+}

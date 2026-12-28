@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import tomllib
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,6 +16,11 @@ from palladion_materializer.recipes import figure as made
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
 from palladion_materializer.standins import standin
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # the materializer's Python 3.10 hosts
+    import tomli as tomllib
 
 SIZE = {"person": ("0.924", "0.37", "1.68"), "upright": ("0.36", "0.24", "0.6"), "four-legged": ("0.33", "1.4", "1"), "bird": ("0.4", "0.8", "0.95"), "songbird": ("0.07", "0.168", "0.14"),
         "fish": ("0.25", "1", "0.4"), "snake": ("0.15", "1", "0.1")}
@@ -561,8 +566,8 @@ def test_a_card_as_large_as_its_figure():
     card = standin_figures.card(form("four-legged"))
     twice = bodies.scaled(card, 2)
     assert twice["places"]["nose"][1:] == pytest.approx([2 * v for v in card["places"]["nose"][1:]], abs=1e-3)
-    much = lambda c, k: float(c["own"]["sits"][k].rsplit(" ", 1)[1])  # noqa: E731
-    assert much(twice, 0) == much(card, 0) and much(twice, 1) == pytest.approx(2 * much(card, 1), abs=1e-3)  # a turn stays, a way grows
+    much = lambda c, what: next(float(row.rsplit(" ", 1)[1]) for row in c["own"]["sits"] if row.startswith(what))  # noqa: E731
+    assert much(twice, "hips turn.x") == much(card, "hips turn.x") and much(twice, "hips move.z") == pytest.approx(2 * much(card, "hips move.z"), abs=1e-3)  # a turn stays, a way grows
     assert bodies.scaled(card, 1) == card and tomllib.loads(bodies.toml(card)) == json.loads(json.dumps(card))
 
 
@@ -658,7 +663,7 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
     assert np.ptp(points[:, 0]) > 0.8 * span and np.ptp(points[wing > 0.9][:, 2]) < 0.12 * span
     up, down = (posed(path, card, {"wings open": 1, "flaps": v})[0][wing > 0.9][:, 2] for v in (1, -1))
     assert up.max() > points[wing > 0.9][:, 2].max() + 0.1 * span and down.min() < points[wing > 0.9][:, 2].min() - 0.1 * span
-    assert set(card["goes"]["flies"]) == {"opens", "with", "beats", "pace"} and card["places"]["left wing's tip"][1] == pytest.approx(span / 2, rel=0.25)
+    assert set(card["goes"]["flies"]) == {"opens", "with", "beats", "strokes", "pace"} and card["places"]["left wing's tip"][1] == pytest.approx(span / 2, rel=0.25)
 
 
 @pytest.mark.parametrize("body, root", [("bird", None), ("four-legged", None), ("bird", "right wing 4")])

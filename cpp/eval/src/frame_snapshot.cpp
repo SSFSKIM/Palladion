@@ -1171,7 +1171,8 @@ class Realizer {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     for (std::size_t k = 0; k < steps_.size(); ++k) {
       const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
-      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+      const auto [time, reads] = e_.taken_by(i, steps_.scenes[k]);
+      if (holds_eye(prep(i).closed_in(n, time, reads), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
     }
     return false;
   }
@@ -1435,7 +1436,7 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   if (s->tier1->draws.empty() && s->tier1->cards.empty() && e.draws_3d()) v.beside_3d();
   f.above_white = e.above_white, f.overlay_above = e.shines;
   f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare, f.vignette = v.vignette;
-  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
+  f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation, f.contrast_color = v.contrast_color;
   f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
   f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);
   f.grain = v.grain, f.exposure = v.exposure, f.time = v.time;
@@ -1843,6 +1844,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (impl_->copies) {
     diagnostics.add(ir::code("COPIES_INVALID"),
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->bends) {
+    diagnostics.add(ir::code("PACKAGE_INVALID"),
+                    "a FrameSnapshot holds no surface that is bent; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   if (impl_->effects || impl_->materials) {

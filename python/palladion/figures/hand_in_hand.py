@@ -12,6 +12,7 @@ import math
 import numpy as np
 
 from palladion import expr as X
+from palladion.rig import clasp
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.reads import now
 
@@ -19,10 +20,6 @@ from . import grasp
 from .record import _upright
 from .words import HANDS, Follows, Goal
 
-#: How much of its length an arm uses that hangs there, how sharply the lower of two places gives way to the higher, in metres.
-STRAIGHT, SOFT = .95, .02
-#: How far across each other two hands lie at best, so that the fingers of each come round the edge of the other, and how far a wrist bends for it from the way its arm comes, in radians.
-ACROSS, BENDS = 1.9, .35
 #: How far fingers close on a hand before it is known how that one does, as a share of a fist; and how much of the way to where two palms only touch they are apart.
 CLOSES, PRESSED = .42, .8
 #: How much of what its neighbours bend a finger does at least, though something of the other hand is in its way: that one gives.
@@ -93,11 +90,10 @@ class Joined:
         _, (x, z) = self.where(p, q, *longs, math.sqrt)
         x, z = np.array(x), np.array(z)
         own, self.lies = np.stack([x, np.cross(z, x), z], 1), {}
-        lie = [math.atan2(float(u @ to), max(float(u @ -z), -.2)) for u, to in zip(comes, (way, -way))]  # from where the two hang to, toward each other
-        more = min(max((ACROSS - sum(lie)) / 2, -BENDS), BENDS)
+        lie = clasp.across(comes, way, z)  # from where the two hang to, toward each other
         for k, (f, which, _, _) in enumerate(self.ends):
             to = way if k == 0 else -way
-            fingers, palm = math.sin(lie[k] + more) * to - math.cos(lie[k] + more) * z, x if k == 0 else -x
+            fingers, palm = math.sin(lie[k]) * to - math.cos(lie[k]) * z, x if k == 0 else -x
             self.lies[f._me, which] = (fingers @ own) * (1, -1, 1), (palm @ own) * (1, -1, 1)
         self._closes()
         self.at = Meets(self)
@@ -155,11 +151,9 @@ class Joined:
     def where(self, p, q, a, b, sqrt, own=False) -> tuple:
         """The place, and its x, to where the first one's palm looks, and its z, away from where the two hang to; both across the way from the one to the other (`own`: that way instead)."""
         d = [y - x for x, y in zip(p, q)]
-        flat = sqrt(d[0] ** 2 + d[1] ** 2 + 1e-8)
-        low = lambda s, long: s[2] - sqrt((over := (STRAIGHT * long) ** 2 - .25 * flat ** 2) / 2 + sqrt(over ** 2 / 4 + (.15 * long) ** 4))  # noqa: E731
-        u, v = low(p, a), low(q, b)
+        at, flat = clasp.meeting(p, q, a, b, sqrt)
         x, y, (c, s, turn) = d[0] / flat, d[1] / flat, self.lean
-        return ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (u + v + sqrt((u - v) ** 2 + SOFT ** 2)) / 2), ((x, y, 0 * x),) if own else ((-y * c, x * c, 0 * x - s), (-y * s * turn, x * s * turn, 0 * x + c * turn))
+        return at, ((x, y, 0 * x),) if own else ((-y * c, x * c, 0 * x - s), (-y * s * turn, x * s * turn, 0 * x + c * turn))
 
 
 def _skin_of(f, which: str, shape, angles: dict) -> np.ndarray | None:
@@ -197,8 +191,7 @@ def told(figure, limb: str, v: dict) -> tuple:
     part = v.pop("joins")
     if figure is None or not hasattr(figure, "_itself") or not hasattr(getattr(part, "figure", None), "_joined"):
         raise ValueError(f"{limb}: `joins` is a hand of another figure of the scene, {{\"joins\": girl[\"right hand\"]}}, and that one's pose says the same of this one, not {part!r}")
-    if both := v.keys() & {"at", "by", "gives", "holds", "with", "fingers", "palm"}:
-        raise ValueError(f"{limb}: it joins another hand where the two arms meet, so `{sorted(both)[0]}` beside it says nothing; to have it somewhere say `at` alone")
+    clasp.alone(limb, v)
     its = of(figure, limb, part)
     goal = Goal(its.at)
     goal.on = limb

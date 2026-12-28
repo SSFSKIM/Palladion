@@ -291,7 +291,7 @@ class Reader {
     const std::size_t each = 3 * ir::SentValue::kNumbers * r.places.size(), n = s.values() ? s.values()->size() : 0;
     if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not fifteen for each place of a value"), std::nullopt;
     for (std::size_t from = 0; from < n; from += each) {
-      ir::SentValue v;
+      ir::SentValue v{std::vector<ir::SentValue::Place>(r.places.size())};
       for (std::size_t i = 0; i < each; ++i) v.at[i / (3 * ir::SentValue::kNumbers)][i / ir::SentValue::kNumbers % 3][i % ir::SentValue::kNumbers] = s.values()->Get(flatbuffers::uoffset_t(from + i));
       r.light.values.push_back(v);
     }
@@ -548,7 +548,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
   if (const S::FinishSection* x = snapshot.finish()) {
     Finish f;
     f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation(), f.glare = x->glare(), f.vignette = x->vignette();
-    f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation();
+    f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation(), f.contrast_color = x->contrast_color();
     if (x->tint_darks()) f.tint_darks = vec(*x->tint_darks());
     if (x->tint_lights()) f.tint_lights = vec(*x->tint_lights());
     f.grain = x->grain(), f.exposure = x->exposure(), f.time = x->time();
@@ -655,6 +655,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");
       if (r.layers || r.material.specular != 1) throw std::invalid_argument("a snapshot holds no gloss of a surface but by its metalness and roughness");
       if (!r.cut_by.empty()) throw std::invalid_argument("a snapshot holds no solid that is cut");
+      if (!r.marks.empty()) throw std::invalid_argument("a snapshot holds nothing painted onto surfaces");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);
@@ -735,7 +736,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     s.finish = std::make_unique<S::FinishSectionT>();
     S::FinishSectionT& x = *s.finish;
     x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation, x.glare = f.glare, x.vignette = f.vignette;
-    x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation;
+    x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation, x.contrast_color = f.contrast_color;
     x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
     x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;
     if (f.fixed) x.fixed = written(f.fixed);

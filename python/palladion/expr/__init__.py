@@ -1087,7 +1087,7 @@ def trace(fn: Callable, arity: int = 1, *, first=None) -> tuple[Expr, ...]:
 
 # -- constant evaluation, for float() of a constant -----------------------------
 # The operation table's value rules (cpp/eval/src/expr_ops.cpp) in NumPy float64:
-# IEEE arithmetic, C's libm, NaN-propagating minimum and maximum. A test checks
+# IEEE arithmetic, _nodes.trig and C's libm, NaN-propagating minimum and maximum. A test checks
 # them against the C++ evaluator (cpp/eval/tests/py).
 
 _f = np.float64
@@ -1138,7 +1138,11 @@ def _libm() -> dict[int, Callable]:
                             (Op.Tanh, "tanh", 1), (Op.Exp, "exp", 1), (Op.Log, "log", 1)]:
         fn = getattr(lib, name)
         fn.restype, fn.argtypes = ctypes.c_double, [ctypes.c_double] * arity
-        out[op] = (lambda f: lambda *a: _f(f(*map(float, a))))(fn)
+        if op in (Op.Sin, Op.Cos):
+            # Outside the reduction range, including infinities, keep libm's exact bits.
+            out[op] = lambda a, cosine=op == Op.Cos, library=fn: _f(_nodes.trig(a, cosine, library))
+        else:
+            out[op] = (lambda f: lambda *a: _f(f(*map(float, a))))(fn)
     return out
 
 

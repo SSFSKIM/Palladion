@@ -27,278 +27,12 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/scene/frame_program.h"
-#include "table_build.h"
+#include "lines_shot.h"
 
 namespace palladion::render::source::test {
 namespace {
 
-using namespace std::chrono_literals;
-namespace S = schema;
-using P = S::PropertyId;
-using U = std::uint32_t;
-using D2 = std::array<double, 2>;
-using D3 = std::array<double, 3>;
-using D4 = std::array<double, 4>;
-using eval::test::constant;
-using Kind = S::ColumnKind;
-constexpr double kPi = std::numbers::pi;
-
-D3 operator+(D3 a, D3 b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
-D3 operator-(D3 a, D3 b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
-D3 operator*(double s, D3 a) { return {s * a[0], s * a[1], s * a[2]}; }
-double dot(D3 a, D3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-D3 cross(D3 a, D3 b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
-D3 mix(D3 a, D3 b, double t) { return a + t * (b - a); }
-double srgb(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055; }
-double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
-
-// ---- a scene: a camera that looks along -z from kEye, and what it sees
-constexpr double kEye = 9, kFov = .9, kNear = .1;
-struct Shape {
-  U width = 160, height = 90;
-};
-/// A place in the world by the pixel that shows it and how far away it is.
-D3 seen_at(const Shape& s, double x, double y, double z) {
-  const double f = s.height / 2. / std::tan(kFov / 2);
-  return {(x - s.width / 2.) / f * z, -(y - s.height / 2.) / f * z, kEye - z};
-}
-/// One Lines: its rows in the world at the opening of the shutter and at its close.
-struct Strand {
-  std::vector<D3> from, to = {};  // `to` empty: at rest
-  double px = 1;                  // its width; of `thick`, in the world's own units
-  D3 colour{1, 1, 1};             // linear: shown, or the light that it sends
-  double opacity = 1;
-  bool light = false, dots = false, closed = false, covers = true, thick = false;
-  S::LineCap cap = S::LineCap::Round;
-  D2 part{0, 1};
-  double grows = 0;      // how much further it reaches as the shutter closes
-  bool changes = false;  // its places are a formula: from the ones to the others by a tracker
-  double most_smear = 0, blur = 1;
-  std::vector<double> ids = {}, widths = {}, along = {};
-  std::vector<D3> colours = {};  // of each row, linear, times `colour`
-  std::vector<double> alphas = {}, lights = {}, shown = {};  // of each row: beside its colour, times its light, and 0 where it is not there
-  bool encoded = false;          // `colours` are written as encoded ones, which mix as such
-  D3 off{};                      // its rows are counted from there, where its node stands
-  D2 during{0, 1};               // from when to when of the shutter its rows are there
-  std::vector<D2> away = {};     // of each row: from when to when of the shutter it is not there
-};
-/// Where a Copies puts what it copies: turned about z, as large, and there.
-struct Copy {
-  D3 at;
-  double turn = 0, size = 1;
-};
-/// A flat parallelogram.
-struct Panel {
-  D3 at, u, v;
-  D3 colour;
-  double alpha = 1;
-  D3 goes{};  // over the shutter
-  bool lit = false;  // it shows light of its own, as much as `colour` says, and no other
-  bool card = false;  // a drawing that lies in the scene and faces the eye: `u` goes along x and `v` along y
-};
-struct Shot {
-  std::vector<Strand> strands;
-  std::vector<Panel> panels = {};
-  D3 ground{.02, .03, .05};
-  Shape shape = {};
-  U steps = 1;
-  D3 camera{};                    // where it goes over the shutter
-  std::vector<Copy> copies = {};  // of the first strand
-  D2 copied{0, 1};                // from when to when of the shutter they are there
-  double mist = 0;                // how much of it a metre; it is light, and covers
-  D3 mist_colour{.5, .6, .8};
-  double bloom = 0;  // the share of the light that the lens scatters
-  bool veil = false;  // the left half of the picture is grey for the first half of the shutter
-  D2 lamp{0, 0};     // how strong a lamp is as the shutter opens and as it closes, which nothing here shows
-  D2 lens{0, 0};     // by how many pixels the lens moves the picture, to the right and down
-};
-
-struct Drawing : eval::test::Rows {
-  explicit Drawing(const Shot& s) {
-    t().root = frames(4);
-    pkg->composition->frame_size = std::make_unique<S::Vec2>(8.0 * s.shape.width / s.shape.height, 8.0);
-    if (s.bloom > 0) base(picture_finish({}), P::Bloom, constant({s.bloom}));
-    pkg->composition->background = std::make_unique<S::Vec3>(srgb(s.ground[0]), srgb(s.ground[1]), srgb(s.ground[2]));
-    const U cam = camera();
-    if (s.camera == D3{}) base(cam, P::Translation, constant({0, 0, kEye}));
-    else tween(cam, P::Translation, frames(1), constant({0, 0, kEye}), constant({s.camera[0], s.camera[1], kEye + s.camera[2]}));
-    base(cam, P::VerticalFov, constant({kFov}));
-    if (s.lens != D2{}) base(cam, P::LensShift, constant({8 * s.lens[0] / s.shape.height, -8 * s.lens[1] / s.shape.height}));
-    for (const Panel& p : s.panels) {
-      if (p.card) {
-        const U on = group(0, S::Embedding::PlanarInWorld), n = path(on, eval::test::unit_square());
-        const D3 middle = p.at + .5 * (p.u + p.v);
-        base(n, P::FillColor, constant({srgb(p.colour[0]), srgb(p.colour[1]), srgb(p.colour[2])})), base(n, P::StrokeOpacity, constant({0}));
-        base(n, P::Scale, constant({p.u[0] / 2, p.v[1] / 2, 1})), base(n, P::FillOpacity, constant({p.alpha}));
-        if (p.goes == D3{}) base(on, P::Translation, constant({middle[0], middle[1], middle[2]}));
-        else tween(on, P::Translation, frames(1), constant({middle[0], middle[1], middle[2]}), constant({middle[0] + p.goes[0], middle[1] + p.goes[1], middle[2] + p.goes[2]}));
-        continue;
-      }
-      const U n = mesh(0);
-      const D3 b = p.at + p.u, c = b + p.v, d = p.at + p.v;
-      resources.back() = eval::test::mesh_data({p.at[0], p.at[1], p.at[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]}, {0, 1, 2, 0, 2, 3});
-      if (!p.lit) pkg->composition->nodes[n]->domain = S::RadiometricDomain::DisplayReferred;
-      base(n, P::BaseColor, p.lit ? constant({0, 0, 0}) : constant({p.colour[0], p.colour[1], p.colour[2]}));
-      if (p.lit) base(n, P::Emission, constant({p.colour[0], p.colour[1], p.colour[2]}));
-      if (p.alpha < 1) base(n, P::Opacity, constant({p.alpha}));
-      if (p.goes != D3{}) tween_linear(n, p.goes);
-    }
-    if (s.veil) {
-      const U n = path(0, eval::test::unit_square());
-      const double half = 2. * s.shape.width / s.shape.height;
-      base(n, P::FillColor, constant({.4, .4, .4})), base(n, P::StrokeOpacity, constant({0}));
-      base(n, P::Translation, constant({-half, 0, 0})), base(n, P::Scale, constant({half, 4, 1}));
-      expr_clip(n, P::FillOpacity, frames(1), {select(lt(shutter(), b.constant(.5)), b.constant(1.), b.constant(0.)).id});
-    }
-    if (s.lamp != D2{0, 0}) {
-      const U n = light();
-      if (s.lamp[0] == s.lamp[1]) base(n, P::Illuminance, constant({s.lamp[0]}));
-      else tween(n, P::Illuminance, frames(1), constant({s.lamp[0]}), constant({s.lamp[1]}));
-    }
-    if (s.mist > 0) {
-      const U n = density(S::DensityKind::Haze, true);
-      base(n, P::Strength, constant({s.mist}));
-      base(n, P::LightColor, constant({s.mist_colour[0], s.mist_colour[1], s.mist_colour[2]}));
-    }
-    for (const Strand& l : s.strands) strand(s, l, &l == s.strands.data() && !s.copies.empty() ? copied(s) : 0);
-  }
-  U copied(const Shot& s) {
-    const U rows = U(s.copies.size()), t = table(rows);
-    std::vector<float> at, turn, size;
-    for (const Copy& c : s.copies) {
-      for (const double x : c.at) at.push_back(float(x));
-      for (const double x : {0., 0., std::sin(c.turn / 2), std::cos(c.turn / 2)}) turn.push_back(float(x));
-      size.push_back(float(c.size));
-    }
-    constants(t, "at", Kind::Place, 3, at), constants(t, "turn", Kind::Turn, 4, turn), constants(t, "size", Kind::Number, 1, size);
-    S::CopiesT c;
-    c.table = t, c.place = 0, c.turn = 1, c.size = 2;
-    if (s.copied != D2{0, 1}) c.shown = 3, there_from(t, s.copied);
-    S::NodeKindUnion k;
-    k.Set(std::move(c));
-    return add(std::move(k), 0, "Copies");
-  }
-  void tween_linear(U n, D3 goes) { tween(n, P::Translation, frames(1), constant({0, 0, 0}), constant({goes[0], goes[1], goes[2]})); }
-  /// One more column: 1 from when to when of the first frame, else 0.
-  void there_from(U t, D2 during) {
-    const eval::E share = shutter(), one = b.constant(1.0), none = b.constant(0.0);
-    formula(t, "is", {select(lt(share, b.constant(during[0])), none, select(lt(share, b.constant(during[1])), one, none))}, Kind::Number);
-  }
-  /// How much of the first frame is over.
-  eval::E shutter() {
-    S::NodeKindUnion k;
-    k.Set(S::TrackerT{});
-    const U way = add(std::move(k), 0, "Tracker");
-    tween(way, P::Value, frames(1), constant({0, 0}), constant({1, 0}));
-    auto r = std::make_unique<S::ReadT>();
-    r->node = way, r->channel = S::ReadChannel::Property, r->property = P::Value, r->component = 0;
-    pkg->composition->reads.push_back(std::move(r));
-    return b.read(U(pkg->composition->reads.size() - 1));
-  }
-  void strand(const Shot& s, const Strand& l, U parent) {
-    const U rows = U(l.from.size()), t = table(rows);
-    of(t).sample_step = frame;
-    U place = 0;
-    if (l.changes) {
-      for (const auto* v : {&l.from, &l.to}) {
-        std::vector<float> flat;
-        for (const D3& x : *v)
-          for (const double c : x) flat.push_back(float(c));
-        constants(t, v == &l.from ? "one" : "other", Kind::Place, 3, flat);
-      }
-      const eval::E share = shutter();
-      std::vector<eval::E> at;
-      for (U i = 0; i < 3; ++i) {
-        const auto one = b.column(reads(t, 0, i)), other = b.column(reads(t, 1, i));
-        at.push_back(one + (other - one) * share);
-      }
-      formula(t, "at", at, Kind::Place), place = 2;
-    } else {
-      column(t, "at", Kind::Place, 3, S::ColumnSource::Sampled);
-      for (const auto* v : {&l.from, l.to.empty() ? &l.from : &l.to}) {
-        std::vector<double> flat;
-        for (const D3& x : *v)
-          for (std::size_t i = 0; i < 3; ++i) flat.push_back(x[i] - l.off[i]);
-        samples(t, {flat});
-      }
-    }
-    const auto singles = [](const std::vector<double>& v) { return std::vector<float>(v.begin(), v.end()); };
-    const auto next = [&] { return U(of(t).columns.size()); };
-    const U line = lines(t, place, parent);
-    S::LinesT& k = of_lines(line);
-    if (!l.ids.empty()) k.line = next(), constants(t, "id", Kind::Whole, 1, singles(l.ids));
-    if (!l.widths.empty()) k.width = next(), constants(t, "w", Kind::Number, 1, singles(l.widths));
-    if (!l.along.empty()) k.along = next(), constants(t, "s", Kind::Number, 1, singles(l.along));
-    if (!l.colours.empty()) {
-      std::vector<float> flat;
-      for (std::size_t r = 0; r < rows; ++r) {
-        for (const double x : l.colours[r]) flat.push_back(float(l.encoded ? srgb(x) : x));
-        if (!l.alphas.empty()) flat.push_back(float(l.alphas[r]));
-      }
-      k.color = next(), constants(t, "c", l.encoded ? Kind::Color : Kind::Light, l.alphas.empty() ? 3 : 4, flat);
-    }
-    if (!l.lights.empty()) k.light = next(), constants(t, "l", Kind::Number, 1, singles(l.lights));
-    if (!l.shown.empty()) k.shown = next(), constants(t, "is", Kind::Number, 1, singles(l.shown));
-    if (l.during != D2{0, 1}) k.shown = next(), there_from(t, l.during);
-    if (!l.away.empty()) {
-      for (const U side : {0u, 1u}) {
-        std::vector<float> v;
-        for (const D2& a : l.away) v.push_back(float(a[side]));
-        constants(t, side ? "back" : "gone", Kind::Number, 1, v);
-      }
-      const eval::E share = shutter(), one = b.constant(1.0), none = b.constant(0.0);
-      const U gone = next() - 2;
-      k.shown = next(), formula(t, "is", {select(lt(share, b.column(reads(t, gone, 0))), one, select(lt(share, b.column(reads(t, gone + 1, 0))), none, one))}, Kind::Number);
-    }
-    if (l.off != D3{}) base(line, P::Translation, constant({l.off[0], l.off[1], l.off[2]}));
-    k.dots = l.dots, k.closed = l.closed, k.covers = l.covers, k.cap = l.cap, k.most_smear = l.most_smear;
-    k.width_in = l.thick ? S::LineWidth::Space : S::LineWidth::Frame;
-    base(line, P::StrokeWidth, constant({l.thick ? l.px : l.px * 8 / s.shape.height}));
-    if (l.light) base(line, P::Emission, constant({l.colour[0], l.colour[1], l.colour[2]}));
-    else {
-      pkg->composition->nodes[line]->domain = S::RadiometricDomain::DisplayReferred;
-      base(line, P::StrokeColor, constant({srgb(l.colour[0]), srgb(l.colour[1]), srgb(l.colour[2])}));
-    }
-    if (l.opacity < 1) base(line, P::Opacity, constant({l.opacity}));
-    if (l.part[0] > 0) base(line, P::TrimStart, constant({l.part[0]}));
-    if (l.grows > 0) tween(line, P::TrimEnd, frames(1), constant({l.part[1]}), constant({l.part[1] + l.grows}));
-    else if (l.part[1] < 1) base(line, P::TrimEnd, constant({l.part[1]}));
-    if (l.blur < 1) base(line, P::MotionBlur, constant({l.blur}));
-  }
-};
-
 // ---- the same on the processor
-/// Light as it is developed: the film look (docs/doperpowers/specs/2026-12-25-c4-film-look.md), by its formula, of light over
-/// sRGB's primaries.
-D3 film(D3 light) {
-  static const double in[9] = {0.544814746, 0.373787398, 0.0813978551, 0.140416948, 0.754137555, 0.105445497, 0.0888104196, 0.178871756, 0.732317824};
-  static const double out[9] = {1.2917107, -0.25925184, -0.032458848, -0.20503712, 1.237496, -0.032458848, -0.20503712, -0.25925184, 1.464289};
-  static const double back[9] = {1.660491, -0.587641139, -0.0728498633, -0.124550475, 1.1328999, -0.0083494226, -0.0181507634, -0.100578898, 1.11872966};
-  const auto by = [](const double* m, D3 v) { return D3{dot({m[0], m[1], m[2]}, v), dot({m[3], m[4], m[5]}, v), dot({m[6], m[7], m[8]}, v)}; };
-  const auto curve = [](double v) {
-    const double x = std::clamp((std::log2(std::max(v, 1e-10)) + 12.969008) / 16.499999, 0., 1.);
-    double p = 0;
-    for (const double k : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) p = p * x + k;
-    return std::pow(std::max(p, 0.), 1.2);
-  };
-  const auto ease = [](double x) { return x = std::clamp(x, 0., 1.), x * x * (3 - 2 * x); };
-  D3 c, a, own, look;
-  for (int i = 0; i < 3; ++i) c[i] = std::max(light[i], 0.);
-  a = by(in, c);
-  for (double& v : a) v = curve(v);
-  a = by(out, a);
-  for (double& v : a) v = std::pow(std::max(v, 0.), 2.2);
-  a = by(back, a);
-  for (double& v : a) v = std::clamp(v, 0., 1.);
-  // A strong colour stays one: its own at the brightness that the film gives it, but for skin.
-  const double m = std::max({c[0], c[1], c[2], 1e-10}), t = std::max({std::pow(curve(m), 2.2), a[0], a[1], a[2]}), far = std::max(m - 1, 0.);
-  const double share = (.75 - .25 * ease(far)) * ease((t - .12) / .43), pale = 1 / (1 + .06 * far);
-  for (int i = 0; i < 3; ++i) own[i] = std::sqrt(c[i] / m);
-  const double above = own[1] - own[2], over = own[0] - own[2], hue = own[1] > own[0] && over > 0 ? 2 - over / above : above / std::max(over, 1e-9);
-  const double skin = ease((hue - .06) / .3) * ease((1.3 - hue) / .8) * ease(own[2] * 5);
-  for (int i = 0; i < 3; ++i) look[i] = a[i] + share * (1 - skin) * (t * (1 + (c[i] / m - 1) * pale) - a[i]);
-  return look;
-}
 struct Point {
   D3 at;     // px, px, and how far away
   double w;  // px
@@ -694,7 +428,11 @@ std::shared_ptr<const graph::RegistrySnapshot> watched(const graph::RegistrySnap
 
 class LinesOnTheGpu : public ::testing::Test {
  protected:
-  static void SetUpTestSuite() { device = gpu::testkit::open().release(); }
+  static void SetUpTestSuite() {
+    gpu::DeviceOptions options = gpu::testkit::options();
+    options.rays = true;  // for shadows
+    device = gpu::testkit::open(options).release();
+  }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device && std::getenv("PLD_LINES_EXACT")) return;  // the exact pictures ask for none
@@ -705,56 +443,15 @@ class LinesOnTheGpu : public ::testing::Test {
   /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn. `on`: another device.
   static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false, const std::shared_ptr<Solids>& solids = nullptr,
                    gpu::Device* on = nullptr) {
-    gpu::Device* const device = on ? on : LinesOnTheGpu::device;
-    out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
-    Drawing drawing(s);
-    ir::Diagnostics d;
-    std::shared_ptr<const scene::OpenedScene> scene;
-    if (auto package = daemon::jobs::build_package(drawing.wire(), d)) scene = scene::OpenedScene::open(std::move(package->file), d);
-    ASSERT_TRUE(scene) << eval::test::messages(d);
-    if (exposure) {
-      scene::Worker w(scene);
-      const auto desc = w.describe(0, {s.steps, 360}, d);
-      ASSERT_TRUE(desc) << eval::test::messages(d);
-      *exposure = 1 / (1.2 * std::exp2(double(desc->view->exposure_ev100)));
+    Ways with{.views = views, .exposure = exposure};
+    if (solids) {
+      with.registry = [&](const graph::RegistrySnapshot& r) { return watched(r, solids, s.shape); };
+      with.preset = [](S::PresetT& p) {
+        for (auto& line : p.class_preferences)
+          if (line->node == view3d::kSolids) line->implementations = {kSolidsRead};
+      };
     }
-    if (!device) return;
-    const auto workers = std::make_shared<SceneWorkers>(scene);
-    Parts parts;
-    parts.rays = device->facts().rays.enabled, parts.two_views = views, parts.lit = parts.lit || views;
-    if (std::ranges::any_of(s.panels, &Panel::card)) parts.overlay = "coverage2d";  // who reads cards as pictures
-    auto registry = make_registry(device->deviceClass(), parts);
-    if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
-    if (workers->brought.finish) registry = add_finish(*registry);
-    if (solids) registry = watched(*registry, solids, s.shape);
-    const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
-      for (auto& line : p.class_preferences)
-        if (solids && line->node == view3d::kSolids) line->implementations = {kSolidsRead};
-      p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
-      p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
-    });
-    const std::uint64_t errors = device->errorCount();
-    loop::Engine engine(*device, {});
-    const std::vector<std::int64_t> frames{0};
-    loop::EngineJob job;
-    job.registry = registry, job.preset = preset;
-    job.pipelines = begin_pipelines(*registry, *preset, *device);
-    job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, views});
-    job.spec.id = 1;
-    job.spec.streams.push_back({source->positions(), 0});
-    job.source = source;
-    media::LoopRawSinkOptions raw;
-    raw.format = {s.shape.width, s.shape.height, {30, 1}};
-    raw.deliver = [&](U, std::span<const std::uint8_t> bytes) { return out.assign(bytes.begin(), bytes.end()), true; };
-    std::string why;
-    job.sinks.push_back(media::createLoopRawSink(raw, &why));
-    ASSERT_TRUE(job.sinks.back()) << why;
-    engine.add(std::move(job));
-    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(900s)) << "the job did not end";
-    for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
-    ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
-    ASSERT_EQ(out.size() % (std::size_t(s.shape.width) * s.shape.height), 0u);
+    drawn(s, on ? on : LinesOnTheGpu::device, out, with);
   }
 
   /// Draws it, one that moves both ways (the worst of the two is returned; PLD_LINES_ONLY=steps or views for one of them), and with
@@ -764,8 +461,7 @@ class LinesOnTheGpu : public ::testing::Test {
     const char* only = std::getenv("PLD_LINES_ONLY");
     std::vector<std::uint8_t> got[2];
     double exposure = 1;
-    // Lines ask nothing of the air yet, which is laid over two views: a frame with both takes its steps (package.cpp).
-    const auto wanted = [&](bool views) { return views && s.mist > 0 ? false : s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
+    const auto wanted = [&](bool views) { return s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
     for (const bool views : {false, true})
       if (wanted(views)) draw(s, got[views], &exposure, views);
     if (::testing::Test::HasFatalFailure()) return worst;
@@ -836,10 +532,6 @@ class LinesOnTheGpu : public ::testing::Test {
   static inline gpu::Device* device = nullptr;
 };
 
-std::vector<D3> moved(std::vector<D3> v, const std::function<D3(D3)>& f) {
-  for (D3& x : v) x = f(x);
-  return v;
-}
 /// Straight threads out of one place in all directions, `z` away and leaning.
 Strand fan(const Shape& s, double x, double y, double r, U many, double px, double z = 9) {
   Strand l;
@@ -1139,6 +831,122 @@ TEST_F(LinesOnTheGpu, AmongCards) {
       EXPECT_LT(o.mean, 6);
       EXPECT_NEAR(o.light, 0, .05);
     }
+}
+/// A card that stands in the scene's light lies before lines as it does before the ground: of the ground's colour they are not seen through it,
+/// neither in what it shows nor in how the look takes its light.
+TEST_F(LinesOnTheGpu, BehindACardInTheLight) {
+  if (!device) GTEST_SKIP() << "no device";
+  for (const U steps : {1u, 8u}) {
+    Shot s = among_cards(false, steps), bare;
+    s.ground = {.13, .13, .13}, s.lamp = {4, 4};
+    for (Panel& p : s.panels) p.paper = true;
+    for (Strand& l : s.strands) {  // twice as far away, behind every card
+      l.colour = s.ground;
+      for (auto* at : {&l.from, &l.to})
+        for (D3& p : *at) p = {2 * p[0], 2 * p[1], 2 * p[2] - kEye};
+    }
+    bare = s, bare.strands.clear();
+    Shot empty = bare;
+    empty.panels.clear();
+    std::vector<std::uint8_t> with, without, none;
+    ASSERT_NO_FATAL_FAILURE(draw(s, with, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(bare, without, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(empty, none, nullptr, steps > 1));
+    ASSERT_TRUE(with.size() == without.size() && none.size() == with.size());
+    double sum = 0, most = 0, cards = 0;
+    for (std::size_t i = 0; i < with.size(); ++i) {
+      const double off = std::fabs(double(with[i]) - without[i]);
+      sum += off, most = std::max(most, off), cards += std::abs(int(without[i]) - int(none[i])) > 20;
+    }
+    std::printf("lit cards before lines of the ground's colour, %u steps: %.0f codes at most, %.3f in the mean; the cards are %.2f of the picture\n", steps, most, sum / double(with.size()), cards / double(with.size()));
+    EXPECT_GT(cards / double(with.size()), .2);
+    EXPECT_LE(sum / double(with.size()), .2);
+    EXPECT_LE(most, 10);  // at the edge of a card that goes by: a line's light is one for each quarter of the shutter
+  }
+}
+/// A card in the light is read as a picture in a frame with lines too, sharp or blurred: it has the shadow that falls on it.
+TEST_F(LinesOnTheGpu, OverACardWithAShadow) {
+  if (!device) GTEST_SKIP() << "no device";
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  for (const U steps : {1u, 8u}) {
+    Shot s;
+    s.steps = steps, s.lamp = {4, 4};
+    const auto put = [&](double x0, double y0, double x1, double y1, double z, bool paper) {
+      const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+      s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = paper ? D3{.6, .6, .6} : D3{.02, .02, .02}, .goes = steps > 1 && !paper ? D3{0, .05, 0} : D3{}, .lit = !paper, .card = paper, .paper = paper});
+    };
+    put(20, 10, 140, 80, 9, true);
+    put(110, 20, 128, 70, 7, false);  // it shades the card from 104 on, left of itself
+    Shot lined = s;
+    lined.strands = {curl(s.shape, 45, 45, 18, 40, 2, 2.5, 8)};
+    std::vector<std::uint8_t> with, without;
+    ASSERT_NO_FATAL_FAILURE(draw(lined, with, nullptr, steps > 1));
+    ASSERT_NO_FATAL_FAILURE(draw(s, without, nullptr, steps > 1));
+    ASSERT_EQ(with.size(), without.size());
+    const U channels = U(with.size() / (std::size_t(s.shape.width) * s.shape.height));
+    const auto mean = [&](const std::vector<std::uint8_t>& of, U x0, U x1) {
+      double sum = 0;
+      for (U y = 30; y < 60; ++y)
+        for (U x = x0; x < x1; ++x) sum += of[(y * s.shape.width + x) * channels + 1];
+      return sum / (30. * (x1 - x0));
+    };
+    std::printf("a card in the light, %u steps: %.1f in the light and %.1f in the shadow without lines, %.1f and %.1f with\n", steps, mean(without, 76, 90), mean(without, 105, 108), mean(with, 76, 90), mean(with, 105, 108));
+    EXPECT_GT(mean(without, 76, 90), mean(without, 105, 108) + 30);
+    EXPECT_NEAR(mean(with, 76, 90), mean(without, 76, 90), .5);
+    EXPECT_NEAR(mean(with, 105, 108), mean(without, 105, 108), .5);
+    EXPECT_GT(std::fabs(mean(with, 30, 60) - mean(without, 30, 60)), 5);  // there are lines
+  }
+}
+/// What a card in the light lets through of a line that is light goes through the look as it does where the pixel has a list: a pane that
+/// nobody sees makes no difference.
+TEST_F(LinesOnTheGpu, ThroughABlackCardInTheLight) {
+  if (!device) GTEST_SKIP() << "no device";
+  Shot s;
+  s.lamp = {4, 4};
+  const auto put = [&](double x0, double y0, double x1, double y1, double z, double alpha, bool paper) {
+    const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+    s.panels.push_back({.at = a, .u = b - a, .v = d - a, .colour = {0, 0, 0}, .alpha = alpha, .card = paper, .paper = paper});
+  };
+  put(20, 10, 140, 80, 8, .5, true);
+  s.strands = {{.from = {seen_at(s.shape, 5, 45, 9), seen_at(s.shape, 155, 45, 9)}, .px = 16, .colour = {4, 3, 2}, .light = true}};
+  Shot listed = s;
+  std::swap(s, listed), put(-5, -5, 165, 95, 6, .02, false), std::swap(s, listed);
+  std::vector<std::uint8_t> one, other;
+  ASSERT_NO_FATAL_FAILURE(draw(s, one));
+  ASSERT_NO_FATAL_FAILURE(draw(listed, other));
+  ASSERT_EQ(one.size(), other.size());
+  const std::size_t at = (45 * s.shape.width + 80) * (one.size() / (std::size_t(s.shape.width) * s.shape.height));
+  std::printf("a line through a black card in the light: %d %d %d, with a list %d %d %d\n", one[at], one[at + 1], one[at + 2], other[at], other[at + 1], other[at + 2]);
+  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(one[at + c], other[at + c], 5);
+  EXPECT_GT(one[at], 60);
+}
+/// A bright card that dark lines hide sends no glow round the lens.
+TEST_F(LinesOnTheGpu, HideTheGlowOfACard) {
+  if (!device) GTEST_SKIP() << "no device";
+  for (const bool paper : {false, true}) {
+    Shot s;
+    s.steps = 8, s.bloom = .5, s.lamp = {400, 400}, s.ground = {.02, .02, .02};
+    const D3 a = seen_at(s.shape, 60, 55, 9), b = seen_at(s.shape, 100, 55, 9), d = seen_at(s.shape, 60, 35, 9);
+    for (U k = 0; k < 5; ++k) {
+      Strand l{.px = 12, .colour = {.02, .02, .02}};
+      l.from = {seen_at(s.shape, 40, 25 + 10. * k, 7), seen_at(s.shape, 120, 25 + 10. * k, 7)}, l.to = moved(l.from, [](D3 p) { return p + D3{.05, 0, 0}; });
+      s.strands.push_back(l);
+    }
+    std::vector<std::uint8_t> bare, hidden, open;
+    ASSERT_NO_FATAL_FAILURE(draw(s, bare, nullptr, true));
+    s.panels = {{.at = a, .u = b - a, .v = d - a, .colour = {.99, .99, .99}, .card = true, .paper = paper}};
+    ASSERT_NO_FATAL_FAILURE(draw(s, hidden, nullptr, true));
+    s.strands.resize(1);
+    ASSERT_NO_FATAL_FAILURE(draw(s, open, nullptr, true));
+    const auto apart = [&](const std::vector<std::uint8_t>& of) {
+      double sum = 0;
+      for (std::size_t i = 0; i < of.size(); ++i) sum += std::fabs(double(of[i]) - bare[i]);
+      return sum / double(of.size());
+    };
+    std::printf("%s card behind dark lines: %.2f of 255 from none, and %.2f where one line is left\n", paper ? "a lit" : "an ink", apart(hidden), apart(open));
+    EXPECT_GT(apart(open), 5);
+    EXPECT_LT(apart(hidden), .3);
+  }
 }
 /// The light of lines goes round the lens as it comes through the cards before them: two views and eight say the same.
 TEST_F(LinesOnTheGpu, AmongCardsWithAGlow) {
@@ -1652,6 +1460,39 @@ TEST_F(LinesOnTheGpu, OfLightBehindLitGlassBeforeOneThatIsShown) {
   EXPECT_LE(most, 2);
 }
 
+/// The mist before a drawn line behind glass shows through the pane only as much as the line does.
+TEST_F(LinesOnTheGpu, InMistBehindLitGlass) {
+  Shot s;
+  s.steps = 8, s.mist = .10;
+  const auto panel = [&](double z, D3 colour, double alpha) {
+    const D3 a = seen_at(s.shape, 10, 85, z);
+    s.panels.push_back({.at = a, .u = seen_at(s.shape, 135, 85, z) - a, .v = seen_at(s.shape, 10, 5, z) - a, .colour = colour, .alpha = alpha, .lit = true});
+  };
+  panel(12, {.4, .4, .4}, 1), panel(6, {.20, .28, .32}, .5);
+  for (double y : {30., 60.})
+    s.strands.push_back({.from = {seen_at(s.shape, 5, y, 9), seen_at(s.shape, 155, y, 9)}, .px = 8, .colour = y == 30 ? D3{} : D3{1, 1, 1}});
+  // Something else moves, so the shutter stays open on the lines at rest.
+  Strand l{.from = {seen_at(s.shape, 145, 20, 10), seen_at(s.shape, 145, 70, 10)}};
+  l.to = moved(l.from, [](D3 p) { return p + D3{.3, 0, 0}; });
+  s.strands.push_back(l);
+  for (bool lit : {true, false}) {
+    s.panels.back().lit = lit;
+    s.mist = lit ? .10 : .18;
+    std::vector<std::uint8_t> steps, views;
+    ASSERT_NO_FATAL_FAILURE(draw(s, steps));
+    ASSERT_NO_FATAL_FAILURE(draw(s, views, nullptr, true));
+    int most = 0;
+    for (U x = 20; x < 125; ++x)
+      for (U y : {29u, 30u, 59u, 60u})
+        for (U c = 0; c < 3; ++c) {
+          const std::size_t i = (std::size_t(y) * s.shape.width + x) * (steps.size() / (std::size_t(s.shape.width) * s.shape.height)) + c;
+          most = std::max(most, std::abs(int(steps[i]) - int(views[i])));
+        }
+    std::printf("mist behind %s glass        most %d\n", lit ? "lit" : "shown", most);
+    EXPECT_LE(most, 3);
+  }
+}
+
 /// Under what lies over the picture for a part of the shutter, a line shows for what it does in the rest of it.
 TEST_F(LinesOnTheGpu, UnderWhatIsThereForAPartOfTheShutter) {
   Shot s;
@@ -1862,7 +1703,15 @@ Shot in_mist(U steps) {
   return s;
 }
 TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(1), "mist").mean, 6); }
-TEST_F(LinesOnTheGpu, InMistInMotion) { EXPECT_LT(against(in_mist(8), "mist-motion").mean, 6); }
+
+TEST_F(LinesOnTheGpu, InMovingMist) {
+  const Shot s = in_mist(8);
+  auto solids = std::make_shared<Solids>();
+  std::vector<std::uint8_t> picture;
+  ASSERT_NO_FATAL_FAILURE(draw(s, picture, nullptr, true, solids));
+  EXPECT_FALSE(solids->tiles.empty());  // two views, not a retreat to a whole picture at every step
+  EXPECT_LT(against(s, "mist-motion").mean, 6);
+}
 
 /// Nothing of a frame is what lay in memory that nobody wrote: among cards and with a glow, blurred both ways, and in mist.
 TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
@@ -1870,8 +1719,8 @@ TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
   PLD_GPU_OPEN(filled, fills.on(gpu::testkit::options()));
   Shot glows = among_cards(true, 8);
   glows.bloom = .3;
-  const Shot mist = in_mist(1);
-  for (const auto& [name, shot, views] : {std::tuple<const char*, const Shot*, bool>{"two views", &glows, true}, {"eight steps", &glows, false}, {"in mist", &mist, false}}) {
+  const Shot mist = in_mist(1), moving = in_mist(8);
+  for (const auto& [name, shot, views] : {std::tuple<const char*, const Shot*, bool>{"two views", &glows, true}, {"eight steps", &glows, false}, {"in mist", &mist, false}, {"moving in mist", &moving, true}}) {
     const gpu::FillsJudged j = fills.judge([&] {
       std::vector<std::uint8_t> out;
       draw(*shot, out, nullptr, views, nullptr, filled.get());

@@ -33,11 +33,13 @@ class _Kind:
     dries: float = 0.0  # units that go in each such time
     cools: float = 0.8  # what a second leaves of its heat
     unrest: float = 0.25  # how much of its speed comes and goes
+    patches: float = 0.0  # how much of the mouth gives nothing for a while
+    grows: float = 0.0  # by which power of its size it is thicker: vapour is as dense off a cup as out of a stack, and lies across it that much less deep
 
 
 KINDS = {
-    "wood": _Kind("#b9b7b4", 70, 2.75), "steam": _Kind("#ffffff", 75, 2.2, dries=.03), "oil": _Kind("#1d1b1a", 900, 6, cools=.55),
-    "dust": _Kind("#c3aa86", 0, 2, heavy=.12, unrest=.6), "incense": _Kind("#c9ced6", 160, 1.3, unrest=.04),
+    "wood": _Kind("#b9b7b4", 70, 2.75, patches=.5), "steam": _Kind("#ffffff", 75, 2.2, dries=.03, patches=.85, grows=.5), "oil": _Kind("#1d1b1a", 900, 6, cools=.55, patches=.35),
+    "dust": _Kind("#c3aa86", 0, 2, heavy=.12, unrest=.6, patches=.5), "incense": _Kind("#c9ced6", 160, 1.3, unrest=.04),
 }
 _FINE, _DRAFT = 16, 5  # cells in r
 _LEAST = .0012  # metres: the air's own thickness lets nothing smaller live long
@@ -92,8 +94,8 @@ class Smoke(InTheAir):
             light = max(k.heat if is_expr(hot) else hot, 0) / 300
             speed = 1.2 * math.sqrt(9.81 * r * light / (1 + light / 3)) if light else .7 * math.sqrt(9.81 * r)
             speed = .4 * speed if skin else speed
-        vent = bakes.Vent(size=(r, _THICK * r, 1), unrest=k.unrest, of=tuple(_nodes(place)) if skin else None, type_name="Vent")
-        smoke = bakes.Smoke(cell=max(r / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest), dark=k.dark / r, heavy=k.heavy, lasts=float(lasts or 0),
+        vent = bakes.Vent(size=(r, _THICK * r, 1), unrest=k.unrest, patches=k.patches, of=tuple(_nodes(place)) if skin else None, type_name="Vent")
+        smoke = bakes.Smoke(cell=max(r / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest), dark=k.dark * min((r / .5) ** k.grows, 1) / r, heavy=k.heavy, lasts=float(lasts or 0),
                             dries=k.dries * math.sqrt(9.81 / r), cools=k.cools, touches=tuple(touched), draft=invocation.draft() and finest is None)
         node = Density(vent, kind="smoke", smoke=smoke, detail=detail, key=key, type_name=what)
         if not skin:

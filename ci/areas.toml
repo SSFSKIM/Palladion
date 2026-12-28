@@ -38,6 +38,9 @@ mac-hosted = ["exact", "exact-reads"]
 [reads]
 # The SDK's Python tests. Only `.py`: other suites read some of the recorded data beside them.
 "python/palladion/**/tests/**.py" = ["unit"]
+# The materializer's tests themselves. What stands beside them (entries.py) other checks import too.
+"python/palladion_materializer/tests/test_*.py" = ["materializer", "materializer-engine", "unit@linux"]
+"python/palladion_materializer/tests/test_asset_id_vectors.py" = ["unit"]
 # The checks of the finished video: each one's script, and those that import it.
 "cpp/media/tests/loop_check.py" = ["loop-check", "unit@linux"]
 "cpp/media/tests/worker_check.py" = ["worker-check", "unit@linux"]
@@ -54,6 +57,7 @@ mac-hosted = ["exact", "exact-reads"]
 "examples/tools/encode_check.py" = ["encode-check", "unit"]
 "examples/tools/reference_check.py" = ["c9-geometry", "c9-geometry-loop", "c9-geometry-xbackend", "reference", "frame-xbackend", "unit", "unit-sanitize"]
 "films/check.py" = ["films", "unit@linux"]
+"films/lay.py" = ["films", "unit@linux"]
 "tests/reference/portability/portability.py" = ["portability-order", "unit@linux"]
 "cpp/daemon/lint/tests/corpus.py" = ["lint-corpus", "unit"]
 # The exact renderer: its own tests, one of cpp/scene's, and perf/c11's of the pictures it drew. No other job runs its programs,

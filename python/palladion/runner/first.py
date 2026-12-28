@@ -104,7 +104,7 @@ class FirstFrame:
             wire = to_wire(at=at)
             self.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
             os.write(write, b" ")  # it asks the daemon for its picture from here on (`result`)
-            if runner.build(wire, package, show=False, watched=False):
+            if runner.build(wire, package, show=False, watched=False, drawn_here=True):
                 sys.stderr = os.fdopen(said, "w", buffering=1)
                 draw(package)
             else:

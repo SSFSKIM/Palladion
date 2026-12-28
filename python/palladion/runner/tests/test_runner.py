@@ -331,7 +331,7 @@ def test_a_simulation_is_worked_out_as_far_as_it_is_needed_and_then_taken_in(tmp
     run.package_hash = "0" * 64
     state = {"done": 3, "bakes": 0, "builds": 0}
 
-    def build(wire, package, *, show, watched):
+    def build(wire, package, *, show, watched, drawn_here):
         state["builds"] += 1
         run.report["jobs"].append({"job": "build", "bakes": [
             {"node": 4, "called": "Cloth", "done": state["done"], "of": 49, "begin": 0, "step": runner._FLICKS // 24, "own_time": pace != 1}]})

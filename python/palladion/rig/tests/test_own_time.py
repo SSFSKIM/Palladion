@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import subprocess
 from fractions import Fraction
@@ -101,11 +102,22 @@ def described(pld_ir, tmp, s: P.Scene, at=None) -> list[str]:  # noqa: F811
     return [line.split()[1] for line in out.splitlines()]
 
 
+@pytest.fixture
+def uncollected():
+    """No collection while the films are built. One that throws away an earlier test's scene in the midst of a build has a head
+    that is half told asked for its places, and its irises come out up to a pixel off. The 55th mends the cause (4faff180e1) and
+    takes this away."""
+    gc.collect()
+    gc.disable()
+    yield
+    gc.enable()
+
+
 @pytest.mark.parametrize("made", [painted, lit, by_a_candle, haired, turned, marked])
 @pytest.mark.parametrize("words, shown", [
     ({"delay": .2}, lambda k: k - 2), ({"speed": .5}, lambda k: k / 2), ({"frames_held": 2}, lambda k: k - k % 2),
     ({"speed": .5, "delay": .4, "frames_held": 2}, lambda k: (k - k % 2 - 4) / 2)], ids=["late", "slow", "on twos", "all three"])
-def test_a_figure_is_drawn_as_at_the_time_its_layer_shows(pld_ir, tmp_path, made, words, shown) -> None:  # noqa: F811
+def test_a_figure_is_drawn_as_at_the_time_its_layer_shows(pld_ir, tmp_path, made, words, shown, uncollected) -> None:  # noqa: F811
     plain = described(pld_ir, tmp_path, film(made, {}, False))
     assert "refused" not in plain and len(set(plain)) > 5
     for nested in (False, True):

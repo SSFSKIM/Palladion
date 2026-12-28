@@ -1,0 +1,11 @@
+## p_snow | p_room | keepn
+Edit this picture: change ONLY what is seen through the window's panes. It is a winter night now: thick soft snow falling, snow lying on the window's ledge and bars outside, on the bare black branches and on the roofs far away, the street lamp with a halo. No leaves. A slightly paler, bluer night. Everything inside the room stays exactly as it is.
+
+## p_blossom | p_room | keepn
+Edit this picture: change ONLY what is seen through the window's panes. It is a spring evening now, deep blue dusk with a last band of rose light over the roofs; the branches of the tree outside are full of white-pink blossom, a few petals drifting. No rain, no autumn leaves. Everything inside the room stays exactly as it is.
+
+## p_summer | p_room | keepn
+Edit this picture: change ONLY what is seen through the window's panes. It is a pale northern summer night now: the sky is clear, light blue-green near the roofs and deep blue above, one bright star; the tree outside is in full dark green leaf. No rain. Everything inside the room stays exactly as it is.
+
+## p_dip | p_room | keepn
+Edit this picture, the next drawing of a very quiet animation: the man's head has sunk forward by a finger's width and turned a little toward the lamp; his writing hand has lifted the pen a little from the sheet. Nothing else changes.

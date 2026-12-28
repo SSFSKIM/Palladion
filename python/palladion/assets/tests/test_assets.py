@@ -46,13 +46,26 @@ def cast(home, text):
 def test_a_person_is_a_chain_whose_steps_the_materializer_takes(scene):
     nurse = scene.person("people/nurse", "a night nurse of fifty with kind eyes", height=1.68, seed=3)
     kinds = [(r["id"], r["kind"]) for r in scene.requests]
-    assert kinds == [("people/nurse/picture", "image"), ("people/nurse/head", "made"), ("people/nurse/near", "image"), ("people/nurse/near-mesh", "mesh"),
+    assert kinds == [("people/nurse/picture", "image"), ("people/nurse/head", "made"), ("people/nurse/near", "image"), ("people/nurse/portrait", "made"), ("people/nurse/near-mesh", "mesh"),
                      ("people/nurse/unlit", "image"), ("people/nurse/near-unlit", "image"), ("people/nurse/mesh", "mesh"), ("people/nurse/skeleton", "skeleton"), ("people/nurse", "made")]
     validate_requests(scene.requests)
     first, last = scene.requests[0], scene.requests[-1]
     assert "A night nurse of fifty with kind eyes. Full-length" in first["spec"]["prompt"] and first["takes"] == 1  # a seed gives the same again
     assert last["form"]["extent"][2] == "1.68" and last["form"]["exact"] == "z" and last["form"]["card"] == "person"
     assert not nurse.bound and "not made yet" in str(nurse)
+
+
+@pytest.mark.parametrize("said, near", [
+    ("a stout tram driver of eighty with a big nose, thick eyebrows and a bald crown, wearing a yellow cardigan over a blue shirt, brown corduroy trousers and felt slippers",
+     "a stout tram driver of eighty with a big nose, thick eyebrows and a bald crown, wearing a yellow cardigan over a blue shirt"),
+    ("a girl of ten in red rubber boots and a yellow raincoat with the hood up.", "a girl of ten in a yellow raincoat with the hood up"),
+    ("a bald man in slippers and a cardigan, holding a lantern in his left hand, with a white moustache", "a bald man in a cardigan, with a white moustache"),
+    ("a nurse holding a red umbrella with white dots and a blue scarf", "a nurse with a blue scarf"), ("a barefoot child with freckles", "a child with freckles"),
+    ("a one-legged pirate", "a one-legged pirate")])
+def test_a_portrait_is_asked_for_without_what_is_below_the_chest(scene, said, near):
+    scene.person("somebody", said, height=1.7)
+    full, close = (next(r for r in scene.requests if r["id"] == f"somebody/{n}")["spec"]["prompt"] for n in ("picture", "near"))
+    assert said.rstrip(".")[1:] in full and f"seen from very near: {near}. Head and shoulders alone" in close
 
 
 def test_as_many_pictures_are_asked_for_as_may_be_tried(scene):
@@ -157,7 +170,7 @@ def test_a_services_solid_keeps_its_colours_and_is_made_of_a_picture_without_whi
     old = scene.creature("old", "grey now", based_on=bare)
     assert old.steps[0].request["conditioning"][0]["source"]["id"] == "bare/picture"  # not what was done to it for the solid alone
     nurse = scene.person("nurse", "a night nurse", height=1.68, made_by="hi3d")
-    assert nurse.request["recipe"]["parameters"]["colours"] == "own" and [i["role"] for i in nurse.request["inputs"]] == ["mesh", "near", "picture", "near_picture"]
+    assert nurse.request["recipe"]["parameters"]["colours"] == "led" and [i["role"] for i in nurse.request["inputs"]] == ["mesh", "near", "picture", "near_picture"]
     validate_requests(scene.requests)
 
 

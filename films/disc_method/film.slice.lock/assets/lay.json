@@ -1,0 +1,41 @@
+{
+  "approval": {"at": "2026-12-26T19:19:24Z", "blob": "sha256:587391a9345601332eda267e8a97b4aa6f0b999325ba797d70e1b6201dc1a35e", "by": "policy:speech-auto"},
+  "blob": "sha256:587391a9345601332eda267e8a97b4aa6f0b999325ba797d70e1b6201dc1a35e",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1638403200, "sample_rate": 24000, "samples": 55728},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-4664a3988395f9a0b7c8708d158379e0",
+    "cost": {"amount": "13", "unit": "credits"},
+    "delivered_at": "2026-12-26T19:19:24Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:4bbea8eda22b2647dd6076c565360f146843f2924232735f442c248edc822b12",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "o4mTbjHPOfc6pzoSHXar", "request-id": "EzDC44rQ5EhHcBWneYic"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Now lay the pot down on its side.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:4bbea8eda22b2647dd6076c565360f146843f2924232735f442c248edc822b12",
+  "size": 111500,
+  "speech": {
+    "alignment_blob": "sha256:69b92d36a4609922ee6e5ba84a0b3dca2b8fcd7d0b06a37f58ea711d07d5bcf8",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 188395200, "w": "Now"},
+      {"c0": 4, "c1": 7, "t0": 237787200, "t1": 327398400, "w": "lay"},
+      {"c0": 8, "c1": 11, "t0": 368323200, "t1": 417715200, "w": "the"},
+      {"c0": 12, "c1": 15, "t0": 450878400, "t1": 622339200, "w": "pot"},
+      {"c0": 16, "c1": 20, "t0": 663264000, "t1": 835430400, "w": "down"},
+      {"c0": 21, "c1": 23, "t0": 876355200, "t1": 934214400, "w": "on"},
+      {"c0": 24, "c1": 27, "t0": 975139200, "t1": 1064750400, "w": "its"},
+      {"c0": 28, "c1": 33, "t0": 1097913600, "t1": 1400616000, "w": "side."}
+    ]
+  },
+  "tier": "final"
+}

@@ -82,6 +82,7 @@ struct FrameLight {
   ir::Within<ir::FillValue> fill;
   ir::SentAround sent;
   ir::Within<ir::PictureValue> picture;  // of the scene's sky_picture
+  float sends = 1;                       // with all the light: how much of what surfaces send on counts, the automatic fill's strength; 1 without one
 };
 
 /// Which of a frame's lamps have to do with each of its draws and cards, as the frame holds it (snapshot.fbs DrawLamps).
@@ -275,6 +276,7 @@ class LightSteps {
       for (std::size_t k = 0; k < 3; ++k)
         matte.even[k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k] * node(*day_)[P::Illuminance][0], matte.horizon[k] = matte.ground[k] = matte.even[k];
     if (day_ && alone_) glints = matte;
+    if (day_) sends_ = node(*day_).visible ? std::max(node(*day_)[P::Illuminance][0], 0.0) : 0;
     given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
@@ -303,6 +305,7 @@ class LightSteps {
       if (!value.dark()) out.lamps.push_back({i, std::move(value)});
     }
     out.sky = ir::Within<ir::SkyValue>::of(sky_);
+    out.sends = float(sends_);
     out.fill = ir::Within<ir::FillValue>::of(fill_);
     out.picture = ir::Within<ir::PictureValue>::of(picture_);
     if (!e_.sent || sent_.empty()) return out;
@@ -358,7 +361,7 @@ class LightSteps {
     const SentLight& s = *e_.sent;
     const std::size_t places = s.places.size(), lights = s.lights.size();
     const auto [one, next, share] = s.between(e_.grid, time);
-    std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{};
+    std::vector<std::array<std::array<double, SentLight::kNumbers>, 3>> sum(places);
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t c = 0; from_[l] != kNoLight && c < 3; ++c) {
         const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine;  // whatever fill there is
@@ -369,7 +372,7 @@ class LightSteps {
           for (std::size_t x = 0; x < SentLight::kNumbers; ++x) sum[k][c][x] += much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
         }
       }
-    ir::SentValue v;
+    ir::SentValue v{std::vector<ir::SentValue::Place>(places)};
     for (std::size_t k = 0; k < places; ++k)
       for (std::size_t c = 0; c < 3; ++c)
         for (std::size_t x = 0; x < SentLight::kNumbers; ++x) v.at[k][c][x] = float(sum[k][c][x]);
@@ -388,6 +391,7 @@ class LightSteps {
   bool alone_ = true;       // they are all automatic fills
   bool automatic_ = false;  // one of them is
   std::optional<std::uint32_t> day_;  // of all the light: the automatic fill, of which nothing counts but its daylight
+  double sends_ = 1;        // that fill's strength, as the shutter closes
   bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
   std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine
   std::vector<std::array<double, 3>> shining_;    // and how each does in the frame

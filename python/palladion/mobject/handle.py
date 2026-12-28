@@ -54,6 +54,7 @@ from palladion.core.nodes import _Path2D
 from . import at_line, in_frame
 from . import manim_math as mm
 from . import cuts
+from .bending import BendMixin
 from .cuts import CutsMixin
 from .effects import EffectsMixin
 from .membership import about_to, follow, link, linked, reading
@@ -78,7 +79,7 @@ def lamp_of(m) -> bool | None:
     return m.node.size is not None if type(m.node).__name__ == "Light" else None
 
 
-class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -106,6 +107,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     _held_handles = MappingProxyType({})
     _PATH = LAYS_OUT = KEEPS_ROOM = False
     _grows_within = None
+    _goes_loose = None  # (the play from which on, why): where it is then only the build knows
     _outlined = None
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
@@ -197,6 +199,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     def _carries(self) -> bool:
         """Whether a base edit of the family reaches this handle's own geometry."""
         return self.node is not None
+
+    def _shaped(self) -> bool:
+        """Whether what an edit reaches of it is there to be seen, and not a place alone (`bending.py`)."""
+        return True
 
     def _shift_own(self, v) -> None:
         if _IN_CALL and (call := CALL.get()) is not None:  # reached around the placement verbs, which journal
@@ -541,7 +547,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
     def family_members_with_points(self) -> list:
         its = None if at_line.plain_reads.HOOK[0] is None else at_line.family_asked(self)
-        return [m for m in (self.get_family() if its is None else its) if m._has_own_points()]
+        return [m for m in (self.get_family() if its is None else its) if not m._holds_points() and m._has_own_points()]
+
+    def _holds_points(self) -> bool:
+        """Whether what points it has are those of its members, which a family lists beside it."""
+        return False
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> Mobject:
         if submob_func is None:
@@ -695,15 +705,25 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
 
         return Always(self)
 
-    def attach_to(self, other):
-        """Goes along with `other` from here on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
+    def attach_to(self, other, *, upright: bool = False):
+        """Goes along with `other` from this line on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
         or leans, also in depth, until `detach()`. What is done to it meanwhile is done there. It joins no group and keeps its
-        place in the order. Of a group it goes along with the first that draws. Returns this handle."""
-        return self._attached(other)
+        place in the order. Of a group it goes along with the first that draws. Returns this handle.
+
+        A part of a figure carries it too, `hat.attach_to(girl["head"])`; a figure's hand may take it from there, and put back it
+        goes along again. What hands have to do with keeps its size.
+
+        `upright=True`: it doesn't turn. What of it touches `other` stays at its place there, a bird's feet on a branch, a lamp's
+        hook on a ship's ceiling. The place alone, and nothing of a turn, follows `tray.live.get_center()`."""
+        from palladion.rig import attached
+
+        return attached.attach(self, other, upright) if upright or attached.by_hands(self, other) else self._attached(other)
 
     def detach(self):
         """Goes along with nothing any more (`attach_to`), and stays where it is. Returns this handle."""
-        return self._attached(None)
+        from palladion.rig import attached
+
+        return attached.detach(self) if attached.by_hands(self) else self._attached(None)
 
     def _attached(self, other):
         from palladion.animation import attach
@@ -807,11 +827,12 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
         distance = self.__dict__.get("_distance")
+        rest = [*(() if distance is None else (distance,)), *(b.share for b in self.__dict__.get("_bent_by", ()))]
         if "_on_plane" in self.__dict__:
             from .planes import companions
 
-            return [*self.trackers, *(() if distance is None else (distance,)), *companions(self)]
-        return [*self.trackers, *(() if distance is None else (distance,))]
+            rest += companions(self)
+        return [*self.trackers, *rest]
 
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,

@@ -102,15 +102,16 @@ inline void register_overlay(Registry& r, bool tiled) {
 /// `shutter`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
 /// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane. `air`: with what lays lines and the air
 /// over a frame from two views.
+/// `last`: what is done to it when all is there.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
                                                        const ShutterOptions& shutter = {}, bool both_sorts = false,
-                                                       std::optional<bool> beside = {}, bool codes = false, bool air = false) {
+                                                       std::optional<bool> beside = {}, bool codes = false, bool air = false, void (*last)(Registry&) = nullptr) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   shapes::register_kind(r), shapes::register_shapes(r);
-  if (air) rows::register_kind(r), register_lines_kind(r), register_lines(r);
+  if (air) rows::register_kind(r), rows::add_rows(r, rows::Package::open({})), register_lines_kind(r), register_lines(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_bodies(r);
@@ -159,6 +160,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       f.chain.back().group = surface(f.id.ends_with("10") ? OutputKind::Surface10 : OutputKind::Surface).id;
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     }
+  if (last) last(r);
   auto snapshot = r.freeze(&why);
   EXPECT_TRUE(snapshot) << why;
   return snapshot;
@@ -508,6 +510,15 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   roots.lit = ask.lit;
   pictures.inputs(roots, kept, drawn);
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
+  if (has_lines(*desc)) {  // constant columns; the fixture's registry has no row formulas
+    const bool whole = ask.two_views && ask.wide;
+    roots.lines = [&, whole](GraphBuilder& b) { return add_lines(b, *desc, ask.width, ask.height, 0, whole); };
+    producers.lines = ViewLines::of(*desc, ask.width, ask.height, 0, whole);
+    const auto& works = producers.lines->works;
+    auto residents = std::make_shared<rows::Residents>(works, nullptr);
+    residents->found(store.request(residents->requests()), 0);
+    producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{rows::Package::open({}), works, residents});
+  }
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   roots.one_walk = one_walk(*desc);

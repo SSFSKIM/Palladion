@@ -1,0 +1,52 @@
+{
+  "approval": {"at": "2026-12-26T19:27:05Z", "blob": "sha256:848f16edac53748f2355eb5044ffa4a9651cb28d8c8748808b4b263a0ded180e", "by": "owner"},
+  "blob": "sha256:848f16edac53748f2355eb5044ffa4a9651cb28d8c8748808b4b263a0ded180e",
+  "conditioning": [
+    {"blob": "sha256:66306c23f59d2fa722d66a393077850179a05c35362de0ce9e295c93fcf22ec6", "height": 1080, "key": "sha256:a5b6f5f89df298891efe4905322f8cadfaf6db2c934b10f61268c07db44d152a", "kind": "blob", "role": "first_frame", "width": 1920},
+    {"blob": "sha256:27c3ef70335d4cee1fa323655494b7cdc9b6a9411ce47293526dd1aacfe00109", "height": 1080, "key": "sha256:2538e8c89ff311862e93c93827e223ae547315609ebb7049d7444242d5e97dfe", "kind": "blob", "role": "last_frame", "width": 1920}
+  ],
+  "go_ahead": {"at": "2026-12-26T19:15:39Z", "by": "owner", "request_hash": "sha256:ae009bdad09b8b45adc4b6aa93a08888ef9e514894d330922cb0f5d893936a5c"},
+  "kind": "video",
+  "media": {
+    "audio": null,
+    "codec": "h264",
+    "colour": {"chroma_location": "center", "matrix": "bt601", "primaries": "bt709", "range": "limited", "tagged": false, "transfer": "srgb"},
+    "container": "mp4",
+    "duration_flicks": 5644800000,
+    "frame_rate": [30, 1],
+    "frames": 240,
+    "height": 1080,
+    "pix_fmt": "yuv420p",
+    "width": 1920
+  },
+  "provenance": {
+    "account": "openrouter:main",
+    "attempt": 1,
+    "client_request_id": "pldn-32fdfc512d382988b4d6e1dc5ed1ad1a",
+    "cost": {"amount": "0.96", "unit": "USD"},
+    "delivered_at": "2026-12-26T19:21:44Z",
+    "generated_rendition": {"resolution": "1080p"},
+    "generated_request_hash": "sha256:ae009bdad09b8b45adc4b6aa93a08888ef9e514894d330922cb0f5d893936a5c",
+    "provider": "openrouter",
+    "provider_ids": {"job": "gen-vid-1798312606-20PKcwDS0eSlJBPIhOK3", "source": "openrouter"}
+  },
+  "rendition": {"resolution": "1080p"},
+  "request": {
+    "conditioning": [
+      {"kind": "blob", "role": "first_frame"},
+      {"kind": "blob", "role": "last_frame"}
+    ],
+    "kind": "video",
+    "spec": {
+      "aspect": [16, 9],
+      "audio": false,
+      "duration_s": 8,
+      "model": "alibaba/wan-3.0",
+      "prompt": "A locked-off medium close-up in a dim pottery workshop, natural window light from the left. In the middle a wet, reddish-brown clay pot with a round belly, a slightly narrower neck and a plain thin rim turns steadily on a potter's wheel, anticlockwise seen from above. Two bare hands of one adult potter, wet with thin clay, sleeves rolled above the wrist, come in from the left and right edges of the frame, and the pads of their fingers rest lightly on the two sides of the belly. For the first five seconds the hands stay completely still while the clay slides round under the fingertips. Then both hands together open and draw slowly outward, level, and leave the frame at the left and at the right. The pot is untouched: its shape, size and place do not change at all, it goes on turning at the same speed. Soft wet highlights stay where they are while the surface moves through them. One continuous shot. The camera does not move. No face, no tools, no text.",
+      "provider": "openrouter"
+    }
+  },
+  "request_hash": "sha256:ae009bdad09b8b45adc4b6aa93a08888ef9e514894d330922cb0f5d893936a5c",
+  "size": 21768617,
+  "tier": "final"
+}

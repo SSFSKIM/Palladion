@@ -9,6 +9,8 @@ import numpy as np
 from palladion.expr import call_site, packed
 from palladion.ir import builder
 
+MOST_DIVIDED = 400_000  # triangles that `divided` makes of a mesh, about
+
 SMOOTH = math.radians(30)  # `normals="smooth"`: what a modeller's "shade smooth by angle" starts from
 
 
@@ -90,12 +92,23 @@ def _against(n: np.ndarray, positions: np.ndarray, tri: np.ndarray) -> tuple[np.
 
 
 def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """An author's normals at length 1. A few of no length, up to one in a hundred, become those of the triangles about them."""
     n = numbers(normals, "normals", 3, "x, y, z for each position")
     if len(n) != len(positions):
         refuse(f"Surface(normals=...) has {len(n)} normals for {len(positions)} positions: give one for each. A corner "
                "that needs a normal on each side of a crease is a position written twice, or give "
                'normals="smooth" and have them computed')
     n, zero, agree, whole = _against(n, positions, tri)
+    if zero >= 0 and (np.count_nonzero(bare := ~n.any(1)) * 100 <= len(n)):  # a tool's own slip, at a needle's tip or a fold
+        face = _faces(positions, tri)
+        sums = np.zeros_like(n)
+        for k in range(3):
+            np.add.at(sums, tri[:, k], face)
+        for k in range(3):  # where they fold back on each other, any one of them
+            left = bare[tri[:, k]] & ~sums[tri[:, k]].any(1) & face.any(1)
+            sums[tri[left, k]] = face[left]
+        n[bare] = _unit(sums[bare])
+        n, zero, agree, whole = _against(n, positions, tri)
     if zero >= 0:
         refuse(f"Surface(normals=...)[{zero}] is zero, and a normal has a direction: leave normals= out, or give "
                'normals="smooth" to have them computed')
@@ -477,3 +490,38 @@ class BoundsBody:
             positions, corners = self.mesh[:2]
             self.known, self.mesh = volume(positions, corners) > 0 and closed(positions, corners), None
         return self.known
+
+
+def divided(points: np.ndarray, tri: np.ndarray, more: list, most: float) -> tuple[np.ndarray, np.ndarray, list]:
+    """The same mesh with every edge longer than `most` halved, and halved again, until none is: finer where it has to bend.
+    `more`: what else each point has, rows of numbers or None, mixed halfway as the places are. What two triangles have at one
+    place they still have after it, by whatever numbers they name their corners, so no gap opens."""
+    points, tri = np.asarray(points, dtype=np.float64), np.asarray(tri, dtype=np.int64)
+    more = [None if a is None else np.asarray(a, dtype=np.float64) for a in more]
+    if not most > 0 or not len(tri):
+        return points, tri, more
+    sides = points[tri[:, [1, 2, 0]]] - points[tri]
+    area = float(np.linalg.norm(np.cross(sides[:, 0], sides[:, 1]), axis=1).sum()) / 2
+    most = max(most, math.sqrt(area / (.2 * MOST_DIVIDED)))
+    for _ in range(24):
+        ends = np.stack([tri, tri[:, [1, 2, 0]]], 2)
+        long = ((points[ends[..., 0]] - points[ends[..., 1]]) ** 2).sum(2) > most * most
+        if not long.any():
+            break
+        ends = np.sort(ends[long], axis=1)
+        _, first, name = np.unique(ends[:, 0] << 32 | ends[:, 1], return_index=True, return_inverse=True)
+        pairs, middle = ends[first], np.full(tri.shape, -1)
+        middle[long] = len(points) + name.reshape(-1)
+        points = np.concatenate([points, (points[pairs[:, 0]] + points[pairs[:, 1]]) / 2])
+        more = [None if a is None else np.concatenate([a, (a[pairs[:, 0]] + a[pairs[:, 1]]) / 2]) for a in more]
+        count, out = long.sum(1), [tri[~long.any(1)]]
+        for halved, turn in ((1, long.argmax(1)), (2, (long.argmin(1) + 1) % 3), (3, np.zeros(len(tri), int))):
+            of = count == halved
+            corner = (turn[of, None] + np.arange(3)) % 3  # so that its first edges are the long ones
+            (a, b, c), (ab, bc, ca) = np.take_along_axis(tri[of], corner, 1).T, np.take_along_axis(middle[of], corner, 1).T
+            out += [np.stack(t, 1) for t in {
+                1: ((a, ab, c), (ab, b, c)),
+                2: ((ab, b, bc), (a, ab, bc), (a, bc, c)),
+                3: ((a, ab, ca), (ab, b, bc), (bc, c, ca), (ab, bc, ca))}[halved]]
+        tri = np.concatenate(out)
+    return points, tri, more

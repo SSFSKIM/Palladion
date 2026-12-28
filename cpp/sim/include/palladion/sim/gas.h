@@ -28,6 +28,7 @@ struct GasSource {
   float grow = 0;     // metres outside the skin up to which it is filled: for what the smoke can't go into, or that has no inside
   float size = 1;     // metres: how large it is, by which its unrest is measured
   float unrest = .25; // of its speed
+  float patches = 0;  // how much of its mouth gives nothing for a while, 0 to 1
 };
 
 struct Gas {

@@ -13,7 +13,7 @@
 namespace palladion::render::view3d::moment_step {
 namespace {
 constexpr U kMoments = CardPictures::kMoments;
-constexpr Bytes kRefBytes = 112;  // moment_cards.slang's Cards, before the products' addresses
+constexpr Bytes kRefBytes = 144;  // moment_cards.slang's Cards, before the products' addresses
 struct Card {
   float turn[kMoments][4], from[kMoments][2];
   U place, leans, cuts, pad;
@@ -47,6 +47,7 @@ Bytes places_at(const CardPictures& p) {
     for (const auto& cut : c.cuts) cuts += 1 + cut.moments.size() / 2;
   return cuts_at(p) + cuts * sizeof(Cut);
 }
+Bytes swept_at(const CardPictures& p) { return (places_at(p) + p.words.size() * sizeof(U) + 15) & ~Bytes(15); }
 }  // namespace
 
 std::vector<graph::SlotTemplate> slots() {
@@ -74,12 +75,12 @@ Bytes bin_bytes(const CardPictures& p, const Shape& s) {
 
 void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots.resize(base + kSlots), to.extents.resize(base + kSlots, {0, 0});
-  to.slots[base + Stream] = places_at(p) + p.words.size() * sizeof(U);
+  to.slots[base + Stream] = swept_at(p) + p.swept.size() * sizeof(CardPictures::Swept);
   to.slots[base + Ref] = kRefBytes + p.products() * sizeof(Bytes);
   to.slots[base + Table] = to.slots[base + Ref];
   to.slots[base + Bins] = bin_bytes(p, s);
   to.slots[base + Tiles] = Bytes(2 * s.tiles() + 4) * sizeof(U);
-  to.slots[base + Light] = Bytes(s.width) * s.height * 16;
+  to.slots[base + Light] = Bytes(s.width) * s.height * (p.swept.empty() ? 16 : 32);  // moment_cards.slang's CardsLit behind them
   to.slots[base + Spans] = Bytes(2) * s.tiles() * 4 * sizeof(U);
   for (U t : {Ranks, Front, Ranks1, Front1, RanksUnder}) to.extents[base + t] = {s.room_width, s.room_height};
   for (U v = 0; v < 3; ++v) to.extents[base + behind(v)] = {leans(p) ? s.room_width : 1, leans(p) ? s.room_height : 1};
@@ -95,17 +96,18 @@ std::array<Bytes, 4> asks_bytes(const CardPictures& p, const Shape& s) {
 
 std::vector<Bytes> products(const CardPictures& p, const shutter_step::Named& by, U port) {
   const auto& list = by.c.nodes.front()->inputs[port];
-  const auto product = [&](std::size_t i) {
+  return p.addresses([&](std::size_t i) {
     std::size_t same = 0;
     while (list[same].node != list[i].node) ++same;
     return by.address(graph::SlotRef::input(port, std::int32_t(same)));
-  };
-  std::vector<Bytes> to;
-  const std::size_t kept = p.layers.names.size();
-  for (std::size_t i = 0; i < kept; ++i) to.push_back(product(i));
-  if (p.drawn)
-    for (const auto& drawn : p.drawn->laid()) to.push_back(product(kept + drawn.maker) + drawn.first);
-  return to;
+  });
+}
+
+SheetLight sheet_light(const shutter_step::Named& by, U port) {
+  if (by.c.nodes.front()->inputs[port].empty()) return {};
+  const auto at = [&](int k) { return graph::SlotRef::input(port, k); };
+  const auto& g = by.c.graph;
+  return {by.address(at(0)), by.address(at(1)), by.address(at(2)), U(g.slots[g.uses[g.passes[by.c.pass].firstUse + by.use(at(2))].slot].bytes / 16)};
 }
 
 void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
@@ -134,24 +136,13 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
         }
       }
     }
-    if (c.leans) {
+    if (c.leans) o.leans = c.behind + 1;
+    if (c.leans || !c.shown.empty())
       for (U k = 0; k < kMoments; ++k) {
-        auto to_cells = c.bent[k];
-        for (std::size_t r = 0; r < 3; ++r) {
-          to_cells[6 + r] += .5 * (to_cells[r] + to_cells[3 + r]);
-          o.bend[k][r] = float(to_cells[3 * r + 2]);
-        }
-        for (std::size_t a = 0; a < 2; ++a) o.turn[k][a] = float(to_cells[a]), o.turn[k][2 + a] = float(to_cells[3 + a]), o.from[k][a] = float(to_cells[6 + a]);
+        const CellsAt at = cells_at(c, k);
+        std::ranges::copy(at.turn, o.turn[k]), std::ranges::copy(at.from, o.from[k]);
+        if (c.leans) std::ranges::copy(at.bend, o.bend[k]);
       }
-      o.leans = c.behind + 1;
-    } else if (!c.shown.empty()) {
-      for (U k = 0; k < kMoments; ++k) {
-        const auto cells = coverage2d::maps::inverse(c.moments[k]);
-        if (!cells) continue;
-        for (int a = 0; a < 4; ++a) o.turn[k][a] = float((*cells)[std::size_t(a)]);
-        for (std::size_t a = 0; a < 2; ++a) o.from[k][a] = float(.5 * ((*cells)[a] + (*cells)[2 + a]) + (*cells)[4 + a]);
-      }
-    }
     o.place = c.table;
     std::memcpy(to.data() + i * sizeof o, &o, sizeof o);
     // Only those that keep one order have ranks. Fill the gaps of the others with the depth just before them.
@@ -168,6 +159,7 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
   std::memcpy(to.data() + planes_at(p), planes.data(), planes.size() * sizeof(Plane));
   std::memcpy(to.data() + cuts_at(p), cuts.data(), cuts.size() * sizeof(Cut));
   std::memcpy(to.data() + places_at(p), p.words.data(), p.words.size() * sizeof(U));
+  std::memcpy(to.data() + swept_at(p), p.swept.data(), p.swept.size() * sizeof(CardPictures::Swept));
 }
 
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() { return {shaders::addresses(), shaders::card_moments()}; }
@@ -178,10 +170,11 @@ std::vector<gpu::ComputePipelineDesc> pipelines(bool given) {
   return out;
 }
 
-void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const graph::TableRow& row, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range) {
+void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const graph::TableRow& row, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range, const SheetLight& light) {
   std::vector<Bytes> all{at[Stream], at[Ref] + kRefBytes, at[Stream] + places_at(p), at[Stream] + depths_at(p), at[Bins], at[Tiles], at[Light], at[Spans], at[Stream] + planes_at(p), at[Stream] + cuts_at(p)};
   const auto pair = [&](U a, U b) { all.push_back(a | Bytes(b) << 32); };
-  pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(U(p.planes.size()), 0);
+  pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(U(p.planes.size()), light.room);
+  all.push_back(p.swept.empty() ? 0 : at[Stream] + swept_at(p)), all.insert(all.end(), {light.corners, light.places, light.there});
   all.insert(all.end(), products.begin(), products.end());
   if (row.bytes.empty()) return;  // the recording has stopped
   std::memcpy(row.bytes.data(), all.data(), all.size() * sizeof(Bytes));

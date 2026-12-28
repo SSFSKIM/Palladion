@@ -1,0 +1,42 @@
+{
+  "approval": {"at": "2026-12-26T15:20:38Z", "blob": "sha256:f91d6c7a58833321e855cab005e4f88ac49f6920f987028ab3003e84c44cfc64", "by": "policy:speech-auto"},
+  "blob": "sha256:f91d6c7a58833321e855cab005e4f88ac49f6920f987028ab3003e84c44cfc64",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 1835001000, "sample_rate": 24000, "samples": 62415},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-ce9f8abbcf1552f0f6667aab8480f630",
+    "cost": {"amount": "17", "unit": "credits"},
+    "delivered_at": "2026-12-26T15:20:37Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:d89641c33d8351d2322a6970f90f34a1cfdc4935600dbf61e7d9e431faf9779c",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "9QVOSFkXfBS1xZudYYpD", "request-id": "6Rtud4HyySDFZqtwskq1"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Now let upward mean the price of one step.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:d89641c33d8351d2322a6970f90f34a1cfdc4935600dbf61e7d9e431faf9779c",
+  "size": 124874,
+  "speech": {
+    "alignment_blob": "sha256:761916a5b09a3b1d5b18e4b52fc99802d28840b979e92e2d2c79e71ff1932d86",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 155937600, "w": "Now"},
+      {"c0": 4, "c1": 7, "t0": 204624000, "t1": 311169600, "w": "let"},
+      {"c0": 8, "c1": 14, "t0": 352094400, "t1": 581414400, "w": "upward"},
+      {"c0": 15, "c1": 19, "t0": 622339200, "t1": 753580800, "w": "mean"},
+      {"c0": 20, "c1": 23, "t0": 786744000, "t1": 835430400, "w": "the"},
+      {"c0": 24, "c1": 29, "t0": 868593600, "t1": 1073217600, "w": "price"},
+      {"c0": 30, "c1": 32, "t0": 1097913600, "t1": 1130371200, "w": "of"},
+      {"c0": 33, "c1": 36, "t0": 1179763200, "t1": 1294070400, "w": "one"},
+      {"c0": 37, "c1": 42, "t0": 1318766400, "t1": 1565020800, "w": "step."}
+    ]
+  },
+  "tier": "final"
+}

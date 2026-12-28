@@ -27,6 +27,7 @@
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
+#include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/context.h"
@@ -223,11 +224,16 @@ struct NodeFrame {
   // Whether the front passes drew it (all steps have one pick here or fail), or any run of a step that is cut.
   bool fronted(const graph::Instance& in) const;
 
+  void share_fields() {
+    resolver->policy=[](const auto& ask){return ask.label.starts_with(kFieldForm) ? graph::Answer::Publish : graph::Answer::Keep;};
+    resolver->own_unit=[](const auto&){return false;};
+  }
+
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
             graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
             LightSteps light = LightSteps::Cpu, loop::ResidentStore* store = nullptr, std::shared_ptr<LayerStore> layer_store = {},
-            bool alone = false, bool drawn_soft = false)
+            bool alone = false, bool drawn_soft = false, bool fields = true)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids),
         kept(layer_store ? std::move(layer_store) : std::make_shared<LayerStore>()) {
     kept->draw_on(device.deviceClass());
@@ -273,6 +279,8 @@ struct NodeFrame {
         if (const auto& set = producers.layers->residents()) layer_ranges = set->size();
       }
     }
+    auto blurs = std::make_shared<SoftStore>();
+    auto receivers = fields && preset->group(kKind)==kGroup ? field_inputs(*d,layers.get(),read,int(size.width),int(size.height),paths,*blurs) : nullptr;
     if (drawn_soft) {  // as if the frame before had shown others in their places
       std::vector<std::pair<PictureHistory::Draw, ir::Hash>> before;
       for (uint32_t s = 0; s < d->overlay.size(); ++s)
@@ -280,7 +288,7 @@ struct NodeFrame {
           for (uint32_t k = 0; k < 64; ++k) before.push_back({{s, x->entity, k / 4, k % 4}, {}});
       history.standing(before);
     }
-    const auto own = FrameData::open(d, nullptr, nullptr, nullptr, nullptr, keep ? &*keep : nullptr, layers, nullptr, drawn_soft && preset->group(kSoftKind) == kGroup);
+    const auto own = FrameData::open(d, nullptr, nullptr, nullptr, blurs, keep ? &*keep : nullptr, layers, nullptr, drawn_soft && preset->group(kSoftKind) == kGroup, UINT64_MAX, receivers);
     own->settle(light, keep ? &*keep : nullptr);
     data = own;
     const std::vector<graph::BlurredNode> soft = own->soft() ? soft2d_nodes(*own->soft()) : std::vector<graph::BlurredNode>{};
@@ -323,6 +331,7 @@ struct Pixels {
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
+  uint64_t dear = 0;         // paints of tiles that front passes could make before the tiles (B_MADE)
   std::array<uint64_t, 2> rooms{};  // the same of a step whose cover slot was too small (bin::Upload::rough): its capacities
   uint32_t passes = 0;        // of the node, all steps
   // Of a frame recorded with the graph's timing on: each bracket's passes,
@@ -432,7 +441,13 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         const auto said = of_layer ? f.ic.registry->implementation(kLayerKind, "coverage2d.layer")->exec.judge(0, words)
                                    : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
         if (!of_layer)
-          for (uint32_t k = 0; k < said.count; ++k) p.rooms.at(said.overflows[k].capacity) = said.overflows[k].demand;
+          for (uint32_t k = 0; k < said.count; ++k) {  // of a frame's steps the one that asks for most
+            uint64_t& most = p.rooms.at(said.overflows[k].capacity);
+            most = std::max(most, uint64_t(said.overflows[k].demand));
+          }
+        uint32_t dear = 0;
+        std::memcpy(&dear, bytes.data() + 4 * (K_PAIRS + 2 * B_MADE + 1), 4);
+        p.dear += dear;
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);
@@ -480,7 +495,21 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
       return at == gpu::kTimestampNotYet ? std::nullopt : at;
     };
     const auto a = stamp(open), b = stamp(q);
-    if (a && b) p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    if (a && b) {
+      if (u.empty_bracket>=0 && open==uint32_t(u.empty_bracket)) {
+        p.times.push_back({"empty",*b-*a});
+        // Program order under timed: a leading run of unbracketed field
+        // producers, then the opening of the overlay bracket.
+        uint32_t end=q+1;
+        while (end<u.passes.size() && u.passes[end].kind==graph::PassSite::Kind::Work &&
+               in.works[u.passes[end].work].implementation=="coverage2d.gather") ++end;
+        if (end>q+1 && end<u.passes.size() && u.passes[end].kind==graph::PassSite::Kind::Timestamp) {
+          const auto last=stamp(end);
+          if (last) p.times.push_back({"coverage2d.field_group",*last-*b});
+          else error="no closing time for the field group";
+        }
+      } else p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    }
     else error = "no time for " + u.labels.passes[open + 1];
     open = UINT32_MAX;
   }

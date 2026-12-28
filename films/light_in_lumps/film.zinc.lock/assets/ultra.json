@@ -1,0 +1,58 @@
+{
+  "approval": {"at": "2026-12-26T05:36:04Z", "blob": "sha256:4169e082125ac402217d1edf63c1eded9ce33ef6d7a3d80a37c078331f0811d0", "by": "policy:speech-auto"},
+  "blob": "sha256:4169e082125ac402217d1edf63c1eded9ce33ef6d7a3d80a37c078331f0811d0",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6455299200, "sample_rate": 24000, "samples": 219568},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-6decb335acf9bc4e5b74350a80d5f98c",
+    "cost": {"amount": "56", "unit": "credits"},
+    "delivered_at": "2026-12-26T05:36:04Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:eed3e9f1527a0af80c4a8246827951cebcdbc7389a1a3532b54828c0e9d57623",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "xfEkE2W09rx6jVKV76Aa", "request-id": "zHW8X3jBs4ICmBlrl3c7"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "This ultraviolet brings four point nine. The metal keeps a fixed part, phi, and the electron leaves with the rest: nought point six, at most.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:eed3e9f1527a0af80c4a8246827951cebcdbc7389a1a3532b54828c0e9d57623",
+  "size": 439180,
+  "speech": {
+    "alignment_blob": "sha256:ec5d639d400ad0945c8536dcaaf49390e295bd60c3e49b5118d9720f2984679b",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 163699200, "w": "This"},
+      {"c0": 5, "c1": 16, "t0": 220852800, "t1": 680198400, "w": "ultraviolet"},
+      {"c0": 17, "c1": 23, "t0": 721123200, "t1": 934214400, "w": "brings"},
+      {"c0": 24, "c1": 28, "t0": 975139200, "t1": 1114142400, "w": "four"},
+      {"c0": 29, "c1": 34, "t0": 1155067200, "t1": 1311004800, "w": "point"},
+      {"c0": 35, "c1": 40, "t0": 1359691200, "t1": 1654632000, "w": "nine."},
+      {"c0": 41, "c1": 44, "t0": 1867723200, "t1": 1941811200, "w": "The"},
+      {"c0": 45, "c1": 50, "t0": 1982736000, "t1": 2154196800, "w": "metal"},
+      {"c0": 51, "c1": 56, "t0": 2195121600, "t1": 2359526400, "w": "keeps"},
+      {"c0": 57, "c1": 58, "t0": 2384222400, "t1": 2408212800, "w": "a"},
+      {"c0": 59, "c1": 64, "t0": 2449137600, "t1": 2629771200, "w": "fixed"},
+      {"c0": 65, "c1": 70, "t0": 2670696000, "t1": 2924712000, "w": "part,"},
+      {"c0": 71, "c1": 75, "t0": 3006561600, "t1": 3326198400, "w": "phi,"},
+      {"c0": 76, "c1": 79, "t0": 3481430400, "t1": 3580214400, "w": "and"},
+      {"c0": 80, "c1": 83, "t0": 3604204800, "t1": 3653596800, "w": "the"},
+      {"c0": 84, "c1": 92, "t0": 3678292800, "t1": 3964766400, "w": "electron"},
+      {"c0": 93, "c1": 99, "t0": 4021920000, "t1": 4227249600, "w": "leaves"},
+      {"c0": 100, "c1": 104, "t0": 4251945600, "t1": 4333795200, "w": "with"},
+      {"c0": 105, "c1": 108, "t0": 4358491200, "t1": 4407177600, "w": "the"},
+      {"c0": 109, "c1": 114, "t0": 4448102400, "t1": 4694356800, "w": "rest:"},
+      {"c0": 115, "c1": 121, "t0": 5201683200, "t1": 5366088000, "w": "nought"},
+      {"c0": 122, "c1": 127, "t0": 5398545600, "t1": 5554483200, "w": "point"},
+      {"c0": 128, "c1": 132, "t0": 5603169600, "t1": 5807793600, "w": "six,"},
+      {"c0": 133, "c1": 135, "t0": 5849424000, "t1": 5898110400, "w": "at"},
+      {"c0": 136, "c1": 141, "t0": 5947502400, "t1": 6226214400, "w": "most."}
+    ]
+  },
+  "tier": "final"
+}

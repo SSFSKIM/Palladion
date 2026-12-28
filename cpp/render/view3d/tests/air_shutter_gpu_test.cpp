@@ -11,6 +11,7 @@
 #include "palladion/scene/clouds.h"
 #include "palladion/scene/hashes.h"
 #include "raster_frames.h"
+#include "table_build.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -36,6 +37,7 @@ struct Mist {
   scene::Density what;
   std::function<scene::Pose(double)> pose;
 };
+enum class Rods { None, Row, Cross, Plunge };
 struct Shot {
   const char* name;
   std::vector<Box> boxes;
@@ -49,7 +51,9 @@ struct Shot {
   // Light that is shown as it is goes over what sends light, which many steps take for a thing that has gone meanwhile and so make brighter: then the exact
   // picture is the mean of as many finished ones, if nothing of another colour than what it goes by moves.
   bool finished = false;
+  Rods rods = Rods::None;
   bool covered = false;  // by an overlay, for the first half of the time
+  double cut = 0;        // how far a plane goes to the right that takes away what of the last box lies left of it
 };
 
 scene::Pose placed(D3 at, D3 s, double turn = 0) {
@@ -83,6 +87,27 @@ Mist cloud(scene::Vec3 colour, float amount, std::vector<scene::Cloud::Ball> bal
   return {d, [=](double t) { return placed(at(t), {1, 1, 1}); }};
 }
 
+// A pair of rows shared by all the rods. Keep the package alive for the constants that the device reads.
+std::shared_ptr<const eval::RowWork> rod() {
+  static const auto points = [] {
+    eval::test::Rows r;
+    const U table = r.table(2);
+    r.constants(table, "place", schema::ColumnKind::Place, 3, {0, -2, 0, 0, 2, 0});
+    r.lines(table, 0), r.camera();
+    static const auto built = eval::test::build(r);
+    if (!built) throw std::runtime_error("the rod's table");
+    const auto& c = *built->container;
+    const eval::PackageResources from{[&](U i) { return c.resource(i); }, U(c.resources.size())};
+    std::string why;
+    auto opened = eval::RowTables::open(*c.package(), eval::package_graph(*c.package(), from), from, why);
+    if (!opened) throw std::runtime_error(why);
+    const auto tables = std::make_shared<const eval::RowTables>(std::move(*opened));
+    auto ask = std::make_shared<const eval::RowAsk>(tables->keeping(table, std::array{0u}));
+    return std::make_shared<const eval::RowWork>(eval::RowTables::work(tables, ask, std::array{eval::RowTables::Instant{0, {}}}));
+  }();
+  return points;
+}
+
 // The frame `nth` of the film, whose shutter is open for the half of a frame's time.
 std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Shot& s, U steps, double nth, bool air, int only = -1) {
   scene::DescriptionBuilder b;
@@ -114,8 +139,33 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.domain = c.sends ? kScene : kShown;
     d.material = c.sends ? scene::Material{{0, 0, 0, c.alpha}, 0, 1, c.colour} : scene::Material{{c.colour[0], c.colour[1], c.colour[2], c.alpha}, 0, 0, {}};
     d.translucent = c.alpha < 1;
+    if (s.cut != 0 && &c == &s.boxes.back()) d.cut_by = {0};
     b.draw3(d);
   }
+  if (s.cut != 0) {
+    scene::Cutter plane;  // its third axis is the way that it keeps
+    for (double t : times) plane.place.emplace_back(scene::Mat4{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, float(t * s.cut), 0, 0, 1});
+    b.cutters({std::move(plane)});
+  }
+  if (s.rods != Rods::None)
+    for (U k = 0, count = s.rods == Rods::Row ? 8 : s.rods == Rods::Cross ? 2 : 1; k < count; ++k) {
+      scene::Lines l;
+      l.places = rod(), l.rows = 2, l.values[scene::Lines::Place] = 0;
+      l.domain = k % 2 ? kShown : kScene;
+      l.color = k % 2 ? scene::Vec3{.03f, .01f, .01f} : scene::Vec3{2, .04f, .01f};
+      l.part = {{0, 1}}, l.width = .09f;
+      if (s.rods != Rods::Row) {
+        l.domain = kShown, l.color = {.02f, .01f, .01f};
+        l.width = .16f;
+      }
+      for (double t : times) {
+        D3 at{-.35 + (k - 3.5) * .84 + t * .32, 0, k % 4 < 2 ? -2. : 2.};
+        if (s.rods == Rods::Cross) at = {k ? -2.4 * t : 1.6 * t, 0, k ? -2. : 2.};
+        if (s.rods == Rods::Plunge) at = {.9 * t, 0, -5. * t};
+        l.pose.push_back(placed(at, {1, 1, 1}));
+      }
+      b.lines(std::move(l));
+    }
   if (air)
     for (const Mist& m : s.air) {
       auto d = m.what;
@@ -277,6 +327,25 @@ std::vector<Shot> shots() {
   out.push_back({"a bright beam behind a lit pane, the camera goes by", all(kRoom, std::vector{lit}), {beam}, 0, {.4, 0, 0}});
   out.push_back({"a cloud behind a pane, the camera goes by", all(kRoom, std::vector{kPane}), {cloud({.9f, .92f, .95f}, .9f, {{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}}, still({0, .2, 0}))}, 0, {.3, 0, 0}});
   out.push_back({"light between two walls of one colour", all({kFar}, posts(0)), {ball(false, kScene, {.5f, .6f, .9f}, 1, 1.6, goes({-.5, .2, -3}, {.4, 0, 0}))}});
+  Shot rods{"rods in haze, by a cone and a halo", {kFar},
+            {mist(), halo({1.5f, .5f, .1f}, 1, .15f, 1.4, still({-1, .3, 0})),
+             {density(Kind::Cone, false, kScene, {1, .8f, .5f}, .5f, {.05f, 0}), [](double) { return down({2, 4, 0}, {1.6, 1.6, 8}, -.2); }}}};
+  rods.rods = Rods::Row;
+  out.push_back(rods);
+  rods.name = "rods through a cloud";
+  rods.air = {cloud({.9f, .92f, .95f}, .9f, {{{0, 0, 0}, 2.4f}}, goes({0, 0, 0}, {.2, 0, 0}))};
+  out.push_back(rods);
+  rods.name = "rods cross on either side of a cloud";
+  rods.rods = Rods::Cross;
+  rods.air = {cloud({.9f, .92f, .95f}, 1.5f, {{{0, 0, 0}, 1.5f}}, still({0, 0, 0}))};
+  out.push_back(rods);
+  rods.name = "a rod goes through a cloud in depth";
+  rods.rods = Rods::Plunge;
+  out.push_back(rods);
+  // What a cut opens has more air before it than what it took away.
+  Shot opened{"a cut goes through a box in mist, by a halo", all(kRoom, std::vector{Box{still({0, .2, 1.5}), {1.5, 1.2, .4}, {.5f, .3f, .1f}}}), {mist(), halo({1.5f, .5f, .1f}, 1, .15f, 1.4, still({.3, .3, -.5}))}};
+  opened.cut = .6;
+  out.push_back(opened);
   // Mist that is shown as it is among that light: the light stays light, and the pane lies over light.
   const Mist shown{density(Kind::Haze, true, kShown, {.3f, .35f, .42f}, .03f), [](double) { return scene::Pose{}; }};
   out.push_back({"that beam behind that pane, in shown mist", all(kRoom, std::vector{lit}), {beam, shown}, 0, {.4, 0, 0}});
@@ -299,7 +368,7 @@ TEST(AirShutterGpu, ItIsAsNearALongExposureAsWithoutItsAir) {
     if (only && std::to_string(number) != only) continue;
     SCOPED_TRACE(shot.name);
     const bool bodies = std::ranges::any_of(shot.air, [](const Mist& m) { return m.what.kind == Kind::Cloud; });
-    const U moments = bodies ? 8 : 2;
+    const U moments = bodies || shot.cut != 0 ? 8 : 2;  // as Describer::at_two has them
     std::array<Off, 2> two, eight, change;
     // Whether there is something that moves in the frame without its air.
     const auto goes = [&](const Shot& of) { return scene::moving_steps(*describe(meshes, of, 8, 0, false)) > 1; };

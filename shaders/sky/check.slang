@@ -18,10 +18,10 @@ float4 many(uint n, uint2 px, uint k) {  // evenly over four dimensions, set asi
 // thing is seen from the surface, past those before it and as far as it is opaque itself, comes with what it leaves.
 #ifdef GLASS
 // The part that all before `end` let through; and the nearest at which an image lets nothing through.
-float seenAt(float3 from, float3 way, float end, inout float blocks) {
+float seenAt(uint mask, float3 from, float3 way, float end, inout float blocks) {
     float seen = 1.0;
     RayQuery<RAY_FLAG_CULL_OPAQUE> q;
-    q.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
+    q.TraceRayInline(g.scene, RAY_FLAG_NONE, mask, rayOf(from, way, end));
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || q.CandidateTriangleRayT() >= end) continue;
         const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
@@ -32,7 +32,7 @@ float seenAt(float3 from, float3 way, float end, inout float blocks) {
 }
 #endif
 float loses(float t, float reach) { return t < .7 * reach ? 1.0 - t / (2.0 * reach) : max(.65 * (16.0 / 13.0 * reach - t) / ((16.0 / 13.0 - .7) * reach), 0.0); }
-float2 gets(float3 from, float3 way) {
+float2 gets(uint mask, float3 from, float3 way) {
     const float reach = g.frame->reach;
     float far = 1e9;
 #ifdef GLASS
@@ -40,25 +40,38 @@ float2 gets(float3 from, float3 way) {
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> solid;
 #endif
-    solid.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, 1e6));
+    solid.TraceRayInline(g.scene, RAY_FLAG_NONE, mask, rayOf(from, way, 1e6));
     solid.Proceed();
     if (solid.CommittedStatus() == COMMITTED_TRIANGLE_HIT) far = solid.CommittedRayT();
     float seen = 1.0, lost = 0.0;
 #ifdef GLASS
-    seenAt(from, way, min(far, 1e6), far);
+    seenAt(mask, from, way, min(far, 1e6), far);
     float none = 1e9;
-    seen = seenAt(from, way, min(far, 1e6), none);
+    seen = seenAt(mask, from, way, min(far, 1e6), none);
     RayQuery<RAY_FLAG_CULL_OPAQUE> thin;
-    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, min(far, 1.25 * reach)));
+    thin.TraceRayInline(g.scene, RAY_FLAG_NONE, mask, rayOf(from, way, min(far, 1.25 * reach)));
     while (thin.Proceed()) {
         if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         const float t = thin.CandidateTriangleRayT();
         const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectRayOrigin() + t * thin.CandidateObjectRayDirection(), thin.CandidateObjectToWorld3x4(), t);
-        if (t < min(far, 1.25 * reach) && take != 0u) lost += seenAt(from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * loses(t, reach);
+        if (t < min(far, 1.25 * reach) && take != 0u) lost += seenAt(mask, from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * loses(t, reach);
     }
 #endif
     lost += seen * loses(far, reach);
     return float2(far < 1e9 ? 0.0 : seen, 1.0 - lost);
+}
+// Which moment such a ray is of, of all the shutter's where that is asked for.
+uint momentOf(uint n, uint2 px, uint k) {
+    uint h = (px.x * 0x85ebca77u ^ px.y * 0xc2b2ae3du ^ k * 0x9e3779b1u) * 0x2c1b3c6du;
+    return (h ^ h >> 15) + n * 0x9e3779b9u >> 29;
+}
+struct Leaving { float3x3 axes; Spot spot; uint mask; };
+Leaving leaving(Spot s, uint mover, uint moment) {
+    Leaving o = { openFrame(s.normal), s, g.frame->mask };
+    if ((g.frame->flags & kOverShutter) == 0u) return o;
+    o.mask = mover == kShapes ? momentIn(g.frame->mask, moment) : 1u << moment;
+    if (mover != 0u && mover != kShapes) o.spot = spotThen(s, mover, moment), o.axes = openFrame(o.spot.normal);
+    return o;
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -77,22 +90,24 @@ void csExact(uint3 id : SV_DispatchThreadID) {
         if (first != 0u) a = asfloat(g.work[at]), b = asfloat(g.work[then]), opens.a = asfloat(g.work[besides() + at]), opens.b = asfloat(g.work[besides() + then]);
         if (s.lit) {
             const Spot spot = spotOf(px, s);
-            const float3x3 axes = openFrame(spot.normal);
+            const uint mover = (g.frame->flags & kOverShutter) != 0u ? moverOf(drawOf(s)) : 0u;
             for (uint n = 0; n < 64u; ++n) {
                 const float4 u = many(first * 64u + n, px, k);
+                const Leaving its = leaving(spot, mover, momentOf(first * 64u + n, px, k));
                 const float r = sqrt(u.x), t = 6.28318531 * u.y;
-                const float3 way = mul(float3(r * cos(t), r * sin(t), sqrt(max(1.0 - u.x, 0.0))), axes);
-                if (dot(way, spot.flat) <= 0.0) continue;  // of no way under the triangle's own plane is anything said
-                const float2 got = gets(spot.start(u.zw - .5), way);
+                const float3 way = mul(float3(r * cos(t), r * sin(t), sqrt(max(1.0 - u.x, 0.0))), its.axes);
+                if (dot(way, its.spot.flat) <= 0.0) continue;  // of no way under the triangle's own plane is anything said
+                const float2 got = gets(its.mask, its.spot.start(u.zw - .5), way);
                 const float3 band = bands(way.z);
                 a += float4(band * got.x, got.y), b += float4(band, 1.0);
             }
             for (uint n = 0; n < 64u; ++n) {
                 const float4 u = many(first * 64u + n, px, k + 8u);
+                const Leaving its = leaving(spot, mover, momentOf(first * 64u + n, px, k + 8u));
                 const float r = sqrt(1.0 - u.x * u.x), t = 6.28318531 * u.y;
-                const float3 about = float3(r * cos(t), r * sin(t), u.x), way = mul(about, axes);
+                const float3 about = float3(r * cos(t), r * sin(t), u.x), way = mul(about, its.axes);
                 float open = (a.x + a.y + a.z) / max(b.x + b.y + b.z, 1.0);  // under the plane as elsewhere
-                if (dot(way, spot.flat) > 0.0) open = gets(spot.start(u.zw - .5), way).x;
+                if (dot(way, its.spot.flat) > 0.0) open = gets(its.mask, its.spot.start(u.zw - .5), way).x;
                 opens = plus(opens, opensAlong(about), 6.28318531 * open);
             }
         }

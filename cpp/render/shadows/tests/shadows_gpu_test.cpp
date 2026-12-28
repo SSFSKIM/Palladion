@@ -125,6 +125,86 @@ TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A label painted on a pane of glass takes the light that falls on it, and the glass beside it what it did.
+TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  // So much of the glass, and what fades that and the label: glass that nobody sees has the label's shadow too.
+  // Once the label is 25 of its pieces, which lie over one another at their edges: so many are found by their places.
+  struct Case {
+    float own, fade;
+    bool pieces;
+  };
+  for (const auto& [own, fade, pieces] : {Case{.4f, 1, false}, {.01f, 1, false}, {.4f, .5f, false}, {.4f, 1, true}}) {
+  // The label is on the upper of the pane's two faces alone, and a Box here stands for both.
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, own * fade}, label{pane.at, {.2f, .15f, 1e-4f}, 1 - std::sqrt((1 - fade) / (1 - own * fade))};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true, glass.shared_fade = fade;
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  if (pieces) {
+    glass.marks.clear();
+    const auto side = [](int k) { return std::pair{std::max(-.5 + .2 * k - .03, -.5), std::min(-.3 + .2 * k + .03, .5)}; };
+    for (int k = 0; k < 25; ++k) {
+      const auto [left, right] = side(k % 5);
+      const auto [low, high] = side(k / 5);
+      m.size = {float(right - left), float(high - low)};
+      glass.marks.push_back({std::make_shared<const scene::Mark>(m), {{1, 0, 0, 0, 1, 0, 0, 0, 1, -(left + right) / 2, -(low + high) / 2, 0}}, false});
+    }
+  }
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left({pane, label}, at, v); }, 64); }, j);
+    std::printf("[shadows] a label on glass, %.2f and %.1f, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", own, fade, j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);  // the pane is flat: what of its paint fades by how far rays are apart is asked along it
+    EXPECT_GT(o.half, 30u);
+  }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// So does one that keeps its form on a pane that is sheared far: how far rays that share an answer are apart is asked of the mark as
+// the scene has it.
+TEST(ShadowsGpu, WhatIsPaintedOnShearedGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  constexpr float kShear = 4;
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, .4f};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true;
+  glass.model[0].turn[4] = kShear * pane.half[1];
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, kShear * pane.half[1] / pane.half[0], 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const auto passes = [&](std::array<double, 2> at, const double (&v)[3]) {
+      const double t = pane.at[2] / v[2], x = at[0] + v[0] * t - pane.at[0], y = at[1] + v[1] * t - pane.at[1];
+      const auto one = [](bool in, double alpha) { return in ? (1 - alpha) * (1 - alpha) : 1.; };
+      return one(std::abs(x - kShear * y) < pane.half[0] && std::abs(y) < pane.half[1], pane.alpha) *
+             one(std::abs(x) < .5 * pane.half[0] && std::abs(y) < .5 * pane.half[1] && std::abs(x - kShear * y) < pane.half[0], 1);
+    };
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return passes(at, v); }, 64); }, j);
+    std::printf("[shadows] a label on sheared glass, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 30u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Balls: one far enough to be a disc, one so near and large that it fills a quarter of the floor's sky, one of no size, one
 // under a cone; behind a plate, and behind glass.
 TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
@@ -507,6 +587,18 @@ TEST(ShadowsGpu, ACutterThatMovesTakesItsPartOfEachMoment) {
     const auto f = faced({box(kFloor), opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0})}, {c}, lamps, w.ask->height);
     ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
     look("alone", step, [&](double x) { return left_of(x + .5) + 1 - left_of(x - end(step)); });
+    // A wide view asks over the whole shutter. No receiver, instance or cap moves: only the
+    // skin's cutter does. Every ray must still see the part that is left at its own moment.
+    auto sheet = opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0});
+    sheet.body = false;
+    const auto part = faced({box(kFloor), sheet}, {c}, lamps, w.ask->height);
+    w.ask->whole = true;
+    ASSERT_NO_FATAL_FAILURE(w.frame(part.description, part.resources, formulas(part.description)));
+    look("through", step, [&](double x) {
+      double sum = 0;
+      for (U m = 0; m < 8; ++m) sum += left_of(x + .5) + 1 - left_of(x - end(m));
+      return sum / 8;
+    });
   }
   for (const U step : {0u, 1u}) {
     Box plate{{float(-kSpeed / 2), 0, 2}, {.5f, 8, 1e-3f}};
@@ -869,6 +961,18 @@ std::vector<std::array<float, 8>> told(const World& w) {
   return out;
 }
 
+/// How many places are told otherwise; the first few of them are printed.
+U differ(const std::vector<std::array<float, 8>>& a, const std::vector<std::array<float, 8>>& b, U width) {
+  U other = a.size() != b.size();
+  for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+    if (std::memcmp(a[i].data(), b[i].data(), 32) == 0 || ++other > 6) continue;
+    std::printf("[shadows] differ at %zu, %zu:", i % width, i / width);
+    for (int k = 0; k < 8; ++k) std::printf(" %.5f/%.5f", double(a[i][k]), double(b[i][k]));
+    std::printf("\n");
+  }
+  return other;
+}
+
 // The same bytes from a renderer of its own, after other frames, after a retry, with the lamps five to three nodes, and with
 // more of them than those hold.
 TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
@@ -894,7 +998,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
     ASSERT_NO_FATAL_FAILURE(w.open(steps));
     for (const U k : {3, 1, 0, 2, 2, 0, 3, 1}) {
       ASSERT_NO_FATAL_FAILURE(w.frame(frames[k], resources(), formulas(frames[k])));
-      EXPECT_TRUE(told(w) == alone[k]) << "frame " << k << " of " << steps << " steps";
+      EXPECT_EQ(differ(told(w), alone[k], w.ask->width), 0u) << "frame " << k << " of " << steps << " steps";
     }
     EXPECT_EQ(retried, frames.size()) << "none had more to say than fits in the room it was given";
   }
@@ -1009,6 +1113,58 @@ TEST(ShadowsGpu, ManyLampsGiveWhatManyRaysFind) {
     EXPECT_LT(std::abs(bias / all), .004);
     EXPECT_LT(far, pixels / 50);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The second view of a shutter takes it from the first, of a camera and things that move between the two: it is as near what many rays
+// find as the first is, and few of its surfaces ask for themselves. And it is the same whatever room its lists were given.
+TEST(ShadowsGpu, ASecondViewTakesManyLampsFromTheFirst) {
+  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
+  PLD_SHADOWS_OPEN(dev);
+  auto d = std::make_shared<scene::FrameDescription>(*heap(11, 4, 30));
+  auto view = std::make_shared<scene::View>(*d->view);
+  view->steps.resize(4, view->steps.at(0));
+  for (U k = 0; k < 4; ++k) view->steps[k].view_from_world[12] += .013f * float(k), view->steps[k].view_from_world[13] -= .007f * float(k);
+  view->hash.bytes[0] ^= 1;
+  d->view = view;
+  std::array<double, 2> mean{}, bias{}, asked{};
+  std::vector<std::array<float, 8>> taken;
+  for (const U turn : {0u, 1u, 2u}) {  // the first view; the second; and that again by lists that hold too little
+    const bool second = turn > 0;
+    World w(*dev);
+    w.ask->width = 640, w.ask->height = 360, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
+    if (second) w.ask->from = 0;
+    ASSERT_NO_FATAL_FAILURE(w.open(4));
+    if (turn == 2)
+      for (const char* kind : {kManyLampsKind, kManyLampsFromFirst})
+        for (const char* room : {"own", "rest", "alone"}) w.capacities.learn({kind, group_of(kRays[0]), room, w.preset->key}, 64);
+    const std::size_t pixels = std::size_t(w.ask->width) * w.ask->height;
+    std::vector<double> off(pixels), light(pixels);
+    std::vector<std::array<float, 8>> said;
+    for (U n = 0; n < view3d::share_nodes(*d->scene3).size(); ++n) {
+      w.ask->node = n;
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      ASSERT_EQ(w.seen.size(), pixels);
+      for (std::size_t k = 0; k < pixels; ++k) off[k] += w.seen[k].picture[1] - w.seen[k].exact[1], light[k] += w.seen[k].exact[1];
+      const auto more = told(w);
+      said.insert(said.end(), more.begin(), more.end());
+    }
+    if (turn == 2) {
+      EXPECT_EQ(differ(said, taken, w.ask->width), 0u);
+      break;
+    }
+    double all = 0;
+    U far = 0;
+    for (std::size_t k = 0; k < pixels; ++k) mean[second] += std::abs(off[k]), bias[second] += off[k], all += light[k], far += std::abs(off[k]) > .1 * light[k] + 1e-6;
+    mean[second] /= all, bias[second] /= all;
+    for (const auto& [name, words] : w.reports)
+      if (name.starts_with("shared_rays") && words.size() > 7) asked[second] = second && asked[1] > 0 ? std::min(asked[1], double(words[7])) : words[7];
+    std::printf("[shadows] thirty lamps, %s view: %.4f off, %+.5f on the whole, %u of %zu by a tenth, %.0f surfaces ask for themselves\n", second ? "second" : "first", mean[second], bias[second], far, pixels, asked[second]);
+    EXPECT_LT(far, pixels / (second ? 25 : 50));
+    taken = std::move(said);
+  }
+  EXPECT_LT(mean[1], 1.5 * mean[0]);
+  EXPECT_LT(std::abs(bias[1]), .006);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -1235,6 +1391,8 @@ TEST(PlacedLight, IsTheSameWhateverItsNumber) {
   const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
   std::vector<LightPlace> places;
   for (U k = 0; k < 3000; ++k) places.push_back(at(u(-1.6f, 1.6f), u(-.9f, .9f), 0));
+  // And pieces of a sheet at a moment, a twentieth wide, each with a number of its own (light_place.slang).
+  for (U k = 0; k < 3000; ++k) places.push_back({{u(-1.6f, 1.6f), u(-.9f, .9f), .01f}, octahedral({0, 0, 1}), std::bit_cast<float>(k), 0xff000000u | k % 8, {0x2a66, 0x2a660000}});
   std::map<U, std::vector<float>> first;
   std::vector<U> order(places.size());
   for (U k = 0; k < order.size(); ++k) order[k] = k;
