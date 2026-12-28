@@ -259,8 +259,8 @@ class Painting:
             p._told()
 
     def _laid(self, part: Piece) -> None:
-        """A part was given its place. Each part goes a little farther than its outline where another goes on before it, so that nothing shows between the
-        two, and ends there where it would itself lie before the other: a wall under its roof's edge, a floor under a wall."""
+        """A part was given its place. Each part goes a little farther than its outline where another is before it, so that nothing shows between the two, a floor
+        under a wall; and ends there where it would itself lie before the other, or nothing is."""
         family = self
         while family._fronts:
             family = family._fronts[0]
@@ -273,11 +273,13 @@ class Painting:
                 lines = []
                 for q in p._home:
                     past = (q + np.roll(q, -1, 0)) / 2 + _out(q) * p._over
-                    before = np.zeros(len(q), bool)
+                    behind, before = np.zeros((2, len(q)), bool)
                     for other, there in parts:
                         if other is not p:
-                            before |= other._holds(past) & (ahead(past) < there(past) * (1 - 1e-6))
-                    lines.append(_wider(q, np.where(before, UNDER, p._over)))
+                            holds, mine, its = other._holds(past), ahead(past), there(past)
+                            behind |= holds & (mine > its * (1 - 1e-6))
+                            before |= holds & (mine < its * (1 - 1e-6))
+                    lines.append(_wider(q, np.where(behind & ~before, p._over, UNDER)))
                 p._draw(lines)
 
 

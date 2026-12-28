@@ -1253,7 +1253,7 @@ def _one_node(compiler, x: _Layer, entries: list) -> Node:
         if nodes[0].blend not in _BLENDS:
             _refuse(f"{_said(x.handle)} stands at a distance and has a blend that its layer cannot have: layers in the world lie on "
                     'one another normally, add their light (blend="plus") or darken (blend="multiply")', x.site)
-        if x.laid is None or x.laid.shift is None:
+        if (x.laid is None or x.laid.shift is None) and id(nodes[0]) not in _throwers(compiler):
             return nodes[0]
     parent, = parents.values() if len(parents) == 1 else (None,)
     if parent is None or parent is not compiler.core.root and type(parent) is not Group:
@@ -1275,6 +1275,13 @@ def _one_node(compiler, x: _Layer, entries: list) -> Node:
     node.parent = parent
     parent.children[:] = [*rest[:at], node, *rest[at:]]
     return node
+
+
+def _throwers(compiler) -> set:
+    """The shapes that throw a shadow on another layer: its picture is of the shape, and a layer's own node is in no picture."""
+    from palladion.light.depth import throwers
+
+    return throwers(compiler)
 
 
 def _blurs(compiler, x: _Layer) -> bool:

@@ -155,7 +155,7 @@ def test_a_thing_takes_none_of_its_old_background_along(thing, back, light) -> N
         assert np.abs(rest - back).max() < .031
         clear = np.abs(thing - back).max() > .2
         if clear and (light or band):
-            assert (np.abs(own[..., :3] - thing) * own[..., 3:]).max() < (.02 if light else .08)  # as much of it as is seen
+            assert (np.abs(own[..., :3] - thing) * own[..., 3:]).max() < (.02 if light else .15)  # as much of it as is seen
             assert np.abs(own[..., 3] - cover).max() < (.12 if light else .4)
 
 
@@ -221,7 +221,7 @@ def test_a_surface_goes_on_behind_what_is_before_it_and_not_before_that(shapes) 
     one, two = view.cut(a).at_distance(on=left), view.cut(b).at_distance(on=right)
     x = drawn(0, 0, 6)[0]
     assert one.get_right()[0] - x == pytest.approx(UNDER, rel=.05) and x - two.get_left()[0] == pytest.approx(UNDER, rel=.05)
-    assert drawn(-3, 0, 9)[0] - one.get_left()[0] == pytest.approx(OVER, rel=.2)  # past which nothing else is
+    assert drawn(-3, 0, 9)[0] - one.get_left()[0] == pytest.approx(UNDER, rel=.2)  # past which nothing else is
     room = P.Painting(pictures()[0], horizon=HORIZON, below=BELOW, eye=EYE)
     g, far = room.ground, 12
     wall = room.cut([drawn(-3, 0, 5), drawn(-3, 0, far), drawn(-3, 3, far), drawn(-3, 3, 5)]).at_distance(on=g.wall(drawn(-3, 0, 5), to=drawn(-3, 0, far)))

@@ -176,6 +176,16 @@ def _named(lit) -> list[tuple]:
     return out
 
 
+def throwers(compiler) -> set:
+    """The ids of all that `casts=` names in the film."""
+    from . import _under
+
+    if (known := compiler.__dict__.get("_throwers")) is None:
+        lit = (n.__dict__.get("lit") for n in _under(compiler.core.root))
+        known = compiler.__dict__["_throwers"] = {id(m.node) for one in lit if one is not None for shapes in one.named for m in shapes}
+    return known
+
+
 def apart(way: _Way, node) -> list[tuple]:
     """Those of them that stand in another layer of the world than what is lit."""
     mine, out = _layer(node), []

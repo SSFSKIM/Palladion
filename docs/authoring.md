@@ -438,6 +438,39 @@ P.run(scene)
 - **Light goes by where things stand here**: a lamp between two people, and their shadows over the floor and up the wall, are said [below](#light-among-things-that-stand-in-the-world).
 - A floor, a wall or a turned card takes every paint but a shader's: a picture, a gradient, a soft edge, a shadow, a glow. `P.ImageMobject("paving.png", height=30).lay_flat(below=1.6)` is a painted floor; it needs about as many pixels as it is wide on the screen where it is nearest.
 
+## Travel into a painting
+
+One painting made in perspective is a set that the camera moves through: its walls pass by, its floor runs under you, and what stands in the street stands free of the houses behind it. Say where its painter stood, cut it along its surfaces, and lay each where it is:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+street = P.Painting("art/street.png", horizon=(.6, -.7), below=1.6, eye=9, behind="art/street_no_cart.png")
+scene.camera.stand_where_painted(street)
+
+ground = street.ground
+cart = street.take_out("art/cart_outline.png").stand_on(ground)       # light where the cart is, or a drawn shape
+foot, end, right_end, right_foot = (-7.1, -4.3), (-.2, -1.1), (1.4, -1.1), (8.9, -4.3)
+road = street.cut([foot, right_foot, right_end, end]).at_distance(on=ground)
+left = street.cut([foot, end, (-.2, .6), (-2.2, 4), (-7.1, 4)]).at_distance(on=ground.wall(foot, to=end))
+right = street.cut([right_foot, right_end, (1.4, .6), (3.6, 4), (8.9, 4)]).at_distance(on=ground.wall(right_end, to=right_foot))
+sky = street.cut().at_distance(on=ground.backdrop())                 # all of it, seen where nothing else is
+
+scene.add(sky, left, right, road, cart)
+scene.play(scene.camera.animate.travel(4, aside=-.5), run_time=6)
+P.run(scene)
+```
+
+- **Until the camera moves the frame is the painting**, wherever you say its surfaces are. A wrong word shows as the camera moves: a wall that swings, a floor that slides. So look at a frame from the middle of the move and at one from its end, not at the first.
+- **Where the painter stood:** `horizon` is the place in the picture where level lines that go straight away from us meet, `below` how high the eye was over the ground, which says how large everything is (1.6 for someone standing). `eye` is how deep it all is: 10 unless you say, more is deeper. For a house seen at its corner, `eye=(-9, 12)` gives the two places of the horizon where the lines of its two sides go.
+- **Surfaces are found by what is drawn:** `ground.wall(a, to=b)` stands on the line from `a` to `b` along which its foot is painted, `ground.level(at=p, on=wall)` is a ceiling or a balcony at the height of `p` on that wall, `ground.through(p, q, r)` any slope through three places, `wall.place(x, y)` a place on another surface, and `ground.backdrop()` what is too far to move. `street.at_pixel(x, y)` turns a pixel of the file into a place of the scene.
+- **`behind=` is the same painting without what you take out**, painted to the end. Nothing is made up there: without it `take_out` is refused. The outline is a shape in the scene's places or a picture as large as the painting, light where the thing is. It follows the thing, and may be off by three pixels, within which the thing's own edge is found (`edge=0` takes it as it is, for hair and smoke). Take what is nearest first. For one thing behind another give each its own painting, `behind=P.Painting("no_cart.png", behind="empty.png")`.
+- **A thing that isn't flat towards us** is taken out and laid on a line of its own, `cart.at_distance(on=ground.wall(p, to=q))`, and one with two sides is cut again: `house.cut(front).at_distance(on=...)`.
+- **What wasn't painted comes in as anywhere in the world:** `girl.stand_on(ground, at=(.6, 7))`, a rug by `rug.lay_on(ground)`, a sign or a moving picture by `sign.lay_on(wall)`, drawn face on, in units along the wall's foot and up. `road.set_light(lamp, casts=[cart, girl])` [lights it](#light-among-things-that-stand-in-the-world); the light that is painted stays in it, so an evenly lit painting takes a lamp best.
+- **How far to travel:** a pixel of the painting grows as you come near, and what is painted aslant close to the edge of the frame grows the most. Paint larger than the frame shows, as many pixels as the nearest view needs, and end the move before a wall that was painted as a sliver faces you.
+- **A painting drawn in code, or an SVG, whose parts are whole shapes** needs no `P.Painting`: `ground = P.Ground(below=1.6, horizon=(.4, -.2))`, `scene.camera.stand_where_painted(ground)`, then `houses.at_distance(on=ground.wall(a, to=b))` for each part.
+
 ## A shot of a few seconds
 
 The other sections say how a thing is written. This one is about how a shot is made, in 3D above all: some seconds of film and not a lesson. Read two of eight seconds before you begin: in [`examples/found`](../examples/found/scene.py) the camera draws back from one small thing until there are many, in [`examples/noon`](../examples/noon/scene.py) it stands still and nothing but the light moves. What happens stands together in a few lines, here those of the first:
