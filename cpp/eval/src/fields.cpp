@@ -28,8 +28,7 @@ Plain operator-(Plain a, double b) { return {a.v - b}; }
 Plain operator*(Plain a, Plain b) { return {a.v * b.v}; }
 Plain operator*(Plain a, double b) { return {a.v * b}; }
 Plain operator/(Plain a, double b) { return {a.v / b}; }
-bool missing(Plain a) { return !std::isfinite(a.v); }
-bool at_start(Plain) { return false; }  // only the derivative differs
+bool at_start(Plain a) { return a.v == 0; }
 std::optional<double> cell(Plain a) { return std::floor(a.v); }
 std::optional<Plain> over(Plain a, Plain b) { return Plain{b.v != 0 ? a.v / b.v : 0}; }
 
@@ -54,7 +53,6 @@ Sloped operator-(const Sloped& a, double b) { return {a.v - b, a.d}; }
 Sloped operator*(const Sloped& a, const Sloped& b) { return each(a.v * b.v, [&](auto i) { return a.d[i] * b.v + a.v * b.d[i]; }); }
 Sloped operator*(const Sloped& a, double b) { return each(a.v * b, [&](auto i) { return a.d[i] == 0 || b == 0 ? 0 : a.d[i] * b; }); }
 Sloped operator/(const Sloped& a, double b) { return each(a.v / b, [&](auto i) { return a.d[i] / b; }); }
-bool missing(const Sloped& a) { return !std::isfinite(a.v); }
 bool at_start(const Sloped& a) { return a.v == 0; }
 std::optional<double> cell(const Sloped& a) { return std::floor(a.v); }
 std::optional<Sloped> over(const Sloped& a, const Sloped& b) {
@@ -317,16 +315,14 @@ struct GridField::Reach {
         for (std::uint32_t x = 0; x < count[0]; ++x) {
           const std::array<const Piece*, 3> in{&pieces[0][x], &pieces[1][y], &pieces[2][z]};
           if (f.curved(column)) {
-            std::array<CurveAxis, 3> stencil;
-            for (std::uint32_t a = 0; a < axes; ++a) stencil[a].set(f.axis(a), in[a]->low);
+            const CurveCell patch(f, column, k, {in[0]->low, in[1]->low, in[2]->low});
             const auto sample = [&](const auto& at) {
-              const double v = part({stencil[0].index[at[0]], stencil[1].index[at[1]], stencil[2].index[at[2]]}, j);
+              const double v = patch.get(at, j);
               return Span{v, v};
             };
             const auto mix = [&](std::uint32_t a, const std::array<Span, 4>& v) {
-              const CurveAxis& s = stencil[a];
-              if (s.held) return a == along ? Span{} : v[1];
-              return curve_span(v[0], v[1], v[2], v[3], s.first, s.last, in[a]->from, in[a]->to, a == along);
+              if (patch.axis[a].held) return a == along ? Span{} : v[0];
+              return curve_span(v[0], v[1], v[2], v[3], in[a]->from, in[a]->to, a == along);
             };
             r = hull(r, across_axes<Span>(axes, sample, mix));
             continue;
@@ -351,7 +347,11 @@ struct GridField::Reach {
     return Span{r.lo - off, r.hi + off};
   }
   /// Many cells: reach one sample farther each way. The Hermite basis for the two values is a convex mix,
-  /// and the absolute weights of the two slopes add to u(1-u) <= 1/4. Each slope is at most the span.
+  /// and the absolute weights of the two slopes add to u(1-u) <= 1/4. The limiter can only shorten the
+  /// central average (or single step), so one neighbour on each side bounds a slope by the span W, even
+  /// though the limiter looks two away. Each further axis can double that bound, for every permutation
+  /// and hence their mean. Thus each reduction grows the span by at most 1/2 of itself: expanding
+  /// (1 + 2/4)^axes counts every mixed term with its absolute weight and both signs.
   /// For a derivative take the first reduction along its axis: 6u(1-u) <= 1.5, each slope's weight <= 1.
   /// (The reductions commute in exact arithmetic; pad at the inputs' size for all their roundings.)
   Span broad(const std::array<Span, 3>& q, std::uint32_t j, bool derivative) const {
@@ -649,6 +649,7 @@ ir::Hash FieldReading::key() const {
     put(c != kNone);
     if (c == kNone) return;
     put(std::uint32_t(field->kind(c))), put(field->width(c)), put(field->curved(c));
+    if (field->curved(c)) put(std::uint32_t{2});  // the limited curve, including mixed slopes
     for (std::uint32_t k = 0; k < (field->rows().sampled(c) ? field->rows().samples() : 1); ++k) put(field->rows().part(c, k).hash);
   };
   if (field->made(column)) return {};  // no one's: nothing is worked out from it

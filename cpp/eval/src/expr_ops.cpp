@@ -1084,7 +1084,7 @@ double sampled_value(const SampledTable& t, std::uint32_t c, double x) {
   const std::uint32_t i = static_cast<std::uint32_t>(fi);
   const double a = sample_at(t, i, c), b = sample_at(t, i + 1, c);
   if (t.between == schema::SamplesBetween::Nearest) return f < .5 ? a : b;
-  if (t.between == schema::SamplesBetween::Curve) return f == 1 ? b : t.curve(i, c).value(f);
+  if (t.between == schema::SamplesBetween::Curve) return f == 0 ? a : f == 1 ? b : t.curve(i, c).value(f);
   const double r = a + f * (b - a);
   // The sum and the difference each round: clamped, a value stays within its segment's
   // samples and monotone in x, which the interval rule relies on.
@@ -1114,7 +1114,8 @@ double slope_at(const SampledTable& t, std::uint32_t c, double x) {
   if (t.between == schema::SamplesBetween::Nearest) return 0;
   if (t.between == schema::SamplesBetween::Curve && x >= t.domain_min && x <= t.domain_max) {
     const auto i = segment_of(t, x);
-    const double rise = t.curve(i, c).slope(position(t, x) - i);
+    const double f = position(t, x) - i;
+    const double rise = f == 0 ? t.slope(i, c) : f == 1 ? t.slope(i + 1, c) : t.curve(i, c).slope(f);
     return rise * (t.count() - 1) / (t.domain_max - t.domain_min);
   }
   return x >= t.domain_min && x < t.domain_max ? segment_slope(t, segment_of(t, x), c) : 0.0;
@@ -1156,8 +1157,8 @@ Interval curve_over(const SampledTable& t, std::uint32_t c, const Interval& x, b
       return SampleSpan{v, v};
     };
     for (std::uint32_t i = first; i <= last; ++i) {
-      const bool end = i + 2 == t.count();
-      const auto v = curve_span(sample(i ? i - 1 : i), sample(i), sample(i + 1), sample(end ? i + 1 : i + 2), !i, end,
+      const double m = t.slope(i, c), n = t.slope(i + 1, c);
+      const auto v = curve_span(sample(i), {m, m}, sample(i + 1), {n, n},
                                 std::max(lo - i, 0.), std::min(hi - i, 1.), derivative);
       s.lo = std::min(s.lo, v.lo), s.hi = std::max(s.hi, v.hi);
     }
@@ -1844,13 +1845,24 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 
 std::span<const OpRow> op_table() { return kTable; }
 
+double SampledTable::slope(std::uint32_t i, std::uint32_t c) const {
+  if (!slopes.empty()) return slopes[std::size_t(i) * dims + c];
+  const auto at = [&](std::uint32_t k) { return k < count() ? sample_at(*this, k, c) : NAN; };
+  return sample_slope(at(i - 2), at(i - 1), at(i), at(i + 1), at(i + 2));
+}
+
 SampleCurve<double> SampledTable::curve(std::uint32_t i, std::uint32_t c) const {
-  const double a = sample_at(*this, i, c), b = sample_at(*this, i + 1, c);
-  const double prev = i ? sample_at(*this, i - 1, c) : NAN, next = i + 2 < count() ? sample_at(*this, i + 2, c) : NAN;
-  return {a, b, std::isfinite(prev) ? (b - prev) * .5 : b - a, std::isfinite(next) ? (next - a) * .5 : b - a};
+  return {sample_at(*this, i, c), sample_at(*this, i + 1, c), slope(i, c), slope(i + 1, c)};
 }
 
 void SampledTable::find_ranges() {
+  slopes.clear();
+  if (between == schema::SamplesBetween::Curve) {
+    std::vector<double> made(values.size());
+    for (std::uint32_t i = 0; i < count(); ++i)
+      for (std::uint32_t c = 0; c < dims; ++c) made[std::size_t(i) * dims + c] = slope(i, c);
+    slopes = std::move(made);
+  }
   ranges.clear();
   std::size_t at = 0;  // of the level that is read, once the first is there
   for (std::size_t items = count(), level = 0; items >= kBlock; ++level) {
