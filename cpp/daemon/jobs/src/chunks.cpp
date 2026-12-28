@@ -70,6 +70,7 @@ std::string at(const ChunkAsk& a, const ChunkPackage& p) {
 }
 
 void require_drawable(const ChunkAsk& a, bool by_loop) {
+  if (all_light(a.settings) && (a.mixed || a.passages)) throw JobError("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a film with passages between its shots");
   for (const ChunkPackage& p : a.packages) {
     try {
       detail::require_drawable(a.settings, p.facts.frame_size, by_loop, by_loop);
@@ -124,9 +125,9 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const std::string overlay = overlay_name(a.settings);
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
   // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
-  const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+  const bool needed = by.empty() && (all_light(a.settings) || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
     return !the_loops_alone(p.facts, [&] { return loop_traces_rays(); }).empty();
-  });
+  }));
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
   const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
                       std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
@@ -137,7 +138,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay;  // samples of 10 bits asked for are the loop's too
+    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay && !all_light(a.settings);  // samples of 10 bits asked for are the loop's too
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);
@@ -163,6 +164,22 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   return out;
 }
 
+// Whether the files of its pictures are in the job's store: what a shot in the middle of a film lacks is said before the first frame.
+bool pictures_there(const JobRequest& q, const PackageFacts& facts, ir::Diagnostics& d) {
+  std::size_t missing = 0;
+  std::string first;
+  for (const media::PictureFile& f : facts.pictures) {
+    std::error_code ec;
+    const std::string id = "sha256:" + f.sha256.hex();
+    if (!q.roots.blobs.empty() && fs::is_regular_file(blob_path(q.roots.blobs, id), ec)) continue;
+    if (!missing++) first = f.said + ", blob " + id;
+  }
+  if (missing)
+    d.add(ir::code("LOCK_BLOB_MISSING"), "the picture " + first + ", is not in the blob store" + (q.roots.blobs.empty() ? ", which the job wasn't given" : " at " + q.roots.blobs.string()) +
+                                             (missing > 1 ? ", nor are " + std::to_string(missing - 1) + " others" : "") + "; build the scene again");
+  return !missing;
+}
+
 // One of a request's packages, which is not opened where its plan was made here: whoever describes or draws it opens the
 // file, and says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where
 // the file is not what the request says.
@@ -180,10 +197,11 @@ std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::S
   };
   const fs::path file = resolve(q, path, "package");
   if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
-    if (const std::optional<PackageFacts> known = facts_of(*h)) return whole({{file, *h}, *known});
+    if (const std::optional<PackageFacts> known = facts_of(*h)) return pictures_there(q, *known, d) ? whole({{file, *h}, *known}) : std::nullopt;
   std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(opened_packages().open(file, d), d);
   if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return std::nullopt;
   ChunkPackage out{{file, pkg->container().package_hash}, facts_of(*pkg)};
+  if (!pictures_there(q, out.facts, d)) return std::nullopt;
   if (opened) *opened = std::move(pkg);
   return whole(std::move(out));
 }
@@ -274,7 +292,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   std::vector<std::int64_t> beats = mixing ? std::vector<std::int64_t>() : facts.beats;
   for (std::int64_t& b : beats) b -= first;
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
-  for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate)))
+  for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate, bool(all_light(r.settings())))))
     specs.push_back(W::CreateChunkSpecDirect(
         fbb, first + c.first, c.count,
         media::chunkKey(maker.stream, maker.preset_key, keys.subspan(std::size_t(c.first), std::size_t(c.count))).hex().c_str()));
@@ -456,7 +474,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   ChunkPath& path = *drawn.path;
   const ChunkMaker& maker = path.maker();
   const std::string epoch = maker.render_epoch.hex();
-  const media::CutRule rule = media::CutRule::at(maker.format.rate);
+  const media::CutRule rule = media::CutRule::at(maker.format.rate, bool(all_light(r.settings())));
   const auto name = [&](std::span<const ir::Hash> keys) { return media::chunkKey(maker.stream, maker.preset_key, keys).hex(); };
 
   const fs::path out = resolve(q, r.out(), "output directory") / epoch.substr(0, 16);

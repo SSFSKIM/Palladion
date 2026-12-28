@@ -319,12 +319,57 @@ void csDown(uint3 t : SV_DispatchThreadID) {
     }
     if (sum.w > 0.0) to[cell(n, t)].light = sum.rgb / sum.w;
 }
-// A block of 8 x 8 x 8 cells after the other, of those that touch no other of their kind; within a block red and black in turn.
+// A block of 8 x 8 x 8 cells after the other, of those that touch no other of their kind; within a block red and black in turn. A thread
+// has two cells that lie side by side, a red and a black one: a Mac gives a kernel of so many registers no group of 512.
 static const uint kSide = 10u;
 groupshared float gsEase[kSide * kSide * kSide];  // 0: an empty cell
 groupshared float3 gsLight[kSide * kSide * kSide];
+static const uint kNext[3] = {1u, kSide, kSide * kSide};
+struct Spread {  // of one cell: what its light comes to, from its six neighbours' and its own
+    bool here;
+    uint i;  // where it is in the block with its rim
+    float3 stays, comes;
+    float ease;
+    float side[6];
+    void go() {
+        if (!here) return;
+        float3 sum = comes;
+        [ForceUnroll] for (uint a = 0u; a < 3u; ++a) sum += side[2u * a] * gsLight[i - kNext[a]] + side[2u * a + 1u] * gsLight[i + kNext[a]];
+        const float3 was = gsLight[i];
+        gsLight[i] = max(was + ease * (sum / max(stays, 1e-30) - was), 0.0);
+    }
+};
+Spread spreadAt(Cloud c, Coarse* cells, uint3 n, uint3 base, uint3 in, float3 lose, float3 metres) {
+    const uint3 me = base + in;
+    Spread s;
+    s.here = all(me < n);
+    s.i = (in.z + 1u) * kSide * kSide + (in.y + 1u) * kSide + in.x + 1u;
+    Coarse o;
+    o.thick = 0.0, o.in = o.light = o.away = o.out = o.across = float3(0);
+    if (s.here) o = cells[cell(n, me)];
+    // First as if across the air all were as light as here, which gives the whole cloud its light at once; after that it is known.
+    const bool even = (g.colour & 2u) != 0u;
+    const float3 lost = even ? o.out : o.away, from = even ? o.in : o.in + o.across;
+    const float k = c.thick * o.thick;
+    const bool empty = s.here && o.thick <= 0.0;
+    const float3 share = 1.0 / (metres * metres);
+    float around = 0.0;
+    [ForceUnroll] for (uint a = 0u; a < 3u; ++a)
+        [ForceUnroll] for (uint b = 0u; b < 2u; ++b) {
+            const float mine = gsEase[s.i], theirs = gsEase[b == 0u ? s.i - kNext[a] : s.i + kNext[a]];
+            s.side[2u * a + b] = !(theirs > 0.0) ? 0.0 : empty ? 1.0 : share[a] * 2.0 * mine * theirs / (mine + theirs);
+            around += s.side[2u * a + b];
+        }
+    s.stays = k * lose * (1.0 - thrown(c) * (1.0 - lost)) + around, s.comes = k * lose * from;
+    s.ease = 1.5;
+    if (empty) {  // what goes through it: from afar, and from the mist beside it
+        const float3 beside = max(1.0 - lost, 1e-3);
+        s.ease = 1.0, s.stays = around > 0.0 ? around / beside : max(lost, 0.3), s.comes = around > 0.0 ? from * around / beside : from;
+    }
+    return s;
+}
 [shader("compute")]
-[numthreads(8, 8, 8)]
+[numthreads(4, 8, 8)]
 void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     const Cloud c = clouds()[g.cloud];
     const uint grid = g.colour >> 2u;
@@ -335,8 +380,8 @@ void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     // How long a cell is along each axis, in metres, and light's ease to go on: a third of the way between two throws.
     const float3 own = float3(length(c.own[0].xyz), length(c.own[1].xyz), length(c.own[2].xyz)), metres = float(2u << grid) * litCell(c) / own;
     const float air = min(metres.x, min(metres.y, metres.z));
-    // The block and a rim round it: 1000 cells by 512 threads.
-    for (uint k = tid.z * 64u + tid.y * 8u + tid.x; k < kSide * kSide * kSide; k += 512u) {
+    // The block and a rim round it: 1000 cells by 256 threads.
+    for (uint k = tid.z * 32u + tid.y * 4u + tid.x; k < kSide * kSide * kSide; k += 256u) {
         const int3 at = int3(base) - 1 + int3(k % kSide, k / kSide % kSide, k / (kSide * kSide));
         float ease = 0.0;
         float3 light = float3(0);
@@ -349,43 +394,18 @@ void csSpread(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         gsEase[k] = ease, gsLight[k] = light;
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint3 me = base + tid;
-    const bool here = all(me < n);
-    const uint i = (tid.z + 1u) * kSide * kSide + (tid.y + 1u) * kSide + tid.x + 1u;
-    static const uint kNext[3] = {1u, kSide, kSide * kSide};
-    Coarse o;
-    o.thick = 0.0, o.in = o.light = o.away = o.out = o.across = float3(0);
-    if (here) o = cells[cell(n, me)];
-    // First as if across the air all were as light as here, which gives the whole cloud its light at once; after that it is known.
-    const bool even = (g.colour & 2u) != 0u;
-    const float3 lost = even ? o.out : o.away, from = even ? o.in : o.in + o.across;
-    const float k = c.thick * o.thick;
-    const bool empty = here && o.thick <= 0.0;
-    const float3 share = 1.0 / (metres * metres);
-    float around = 0.0;
-    float side[6];
-    [ForceUnroll] for (uint a = 0u; a < 3u; ++a)
-        [ForceUnroll] for (uint s = 0u; s < 2u; ++s) {
-            const float mine = gsEase[i], theirs = gsEase[s == 0u ? i - kNext[a] : i + kNext[a]];
-            side[2u * a + s] = !(theirs > 0.0) ? 0.0 : empty ? 1.0 : share[a] * 2.0 * mine * theirs / (mine + theirs);
-            around += side[2u * a + s];
-        }
-    float3 stays = k * lose * (1.0 - thrown(c) * (1.0 - lost)) + around, comes = k * lose * from;
-    float ease = 1.5;
-    if (empty) {  // what goes through it: from afar, and from the mist beside it
-        const float3 beside = max(1.0 - lost, 1e-3);
-        ease = 1.0, stays = around > 0.0 ? around / beside : max(lost, 0.3), comes = around > 0.0 ? from * around / beside : from;
-    }
-    [ForceUnroll] for (uint sweep = 0u; sweep < 8u; ++sweep) {
-        if (here && ((tid.x + tid.y + tid.z + sweep) & 1u) == 0u) {
-            float3 sum = comes;
-            [ForceUnroll] for (uint a = 0u; a < 3u; ++a) sum += side[2u * a] * gsLight[i - kNext[a]] + side[2u * a + 1u] * gsLight[i + kNext[a]];
-            const float3 was = gsLight[i];
-            gsLight[i] = max(was + ease * (sum / max(stays, 1e-30) - was), 0.0);
-        }
+    // Of its two cells the one whose x + y + z is even goes first.
+    const uint odd = (tid.y + tid.z) & 1u;
+    const uint3 redAt = uint3(2u * tid.x + odd, tid.yz), blackAt = uint3(2u * tid.x + 1u - odd, tid.yz);
+    const Spread red = spreadAt(c, cells, n, base, redAt, lose, metres), black = spreadAt(c, cells, n, base, blackAt, lose, metres);
+    [ForceUnroll] for (uint sweep = 0u; sweep < 4u; ++sweep) {
+        red.go();
+        GroupMemoryBarrierWithGroupSync();
+        black.go();
         GroupMemoryBarrierWithGroupSync();
     }
-    if (here) cells[cell(n, me)].light = gsLight[i];
+    if (red.here) cells[cell(n, base + redAt)].light = gsLight[red.i];
+    if (black.here) cells[cell(n, base + blackAt)].light = gsLight[black.i];
 }
 
 // ---- and what each cell sees, on the grid itself ----
