@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
-
 import numpy as np
 import pytest
 
@@ -17,21 +14,14 @@ from palladion.rig.bend import Marks
 from palladion.rig.drawings import DrawnKeys, along, largest
 from palladion.rig.spring import following, over
 
+from .evaluation import values as evaluated
+
 V = fb.PathVerb
 DOTS = [V.MoveTo] + [V.LineTo] * 4
 #: Three drawings of a head, and the far eye gone from the last, where only its place behind the nose is guessed.
 PLACES = {"front": {"crown": (0, 2), "eyeL": (-.5, .5), "eyeR": (.5, .5), "nose": (0, 0), "chin": (0, -1.5)},
           "quarter": {"crown": (.1, 2), "eyeL": (-.1, .5), "eyeR": (.8, .45), "nose": (.5, 0), "chin": (.2, -1.5)},
           "side": {"crown": (0, 2.1), "eyeL": (.5, .5), "nose": (1.2, .1), "chin": (.4, -1.4)}}
-
-
-def evaluated(s: Scene, tmp, pld_ir, frames: str) -> list[dict]:  # noqa: F811
-    (tmp / "s.wire").write_bytes(s.to_wire())
-    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
-    run("build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn"))
-    ids = {str(n["id"]): n.get("key") for n in json.loads(run("dump", str(tmp / "s.pldn")))["composition"]["nodes"]}
-    lines = run("evaluate", str(tmp / "s.pldn"), "--frames", frames).splitlines()
-    return [{ids[k]: n for k, n in json.loads(line)["nodes"].items() if ids.get(k)} for line in lines]
 
 
 def number(node: dict, prop: str, i: int = 0) -> float:

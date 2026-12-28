@@ -22,6 +22,8 @@ from palladion.mobject import manim_math as mm
 from palladion.rig.acting import Act, Walk
 from palladion.rig.figure import Limb, Rig
 
+from .evaluation import iter_values, values
+
 D = P.DEGREES
 FPS = 10
 
@@ -37,16 +39,6 @@ def girl(**kw) -> Rig:
     g.add(Limb(width=(.85, .75, .3), color=P.RED, key="coat"), on="body")
     g.add(P.Circle(.5, key="face").move_to((0, 3.9, 0)), on="head")
     return g
-
-
-def values(scene, tmp, pld_ir) -> list[dict]:  # noqa: F811
-    """What the engine evaluates at each frame, by the nodes' keys."""
-    (tmp / "s.wire").write_bytes(scene.to_wire())
-    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
-    run("build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn"))
-    ids = {str(n["id"]): n.get("key") for n in json.loads(run("dump", str(tmp / "s.pldn")))["composition"]["nodes"]}
-    return [{ids[k]: n for k, n in json.loads(line)["nodes"].items() if ids.get(k)}
-            for line in run("evaluate", str(tmp / "s.pldn")).splitlines()]
 
 
 def place(frame: dict, key: str) -> np.ndarray:
@@ -440,8 +432,7 @@ def test_an_act_keeps_to_the_words(pld_ir, tmp_path) -> None:  # noqa: F811
     act = P.Act(g, {voice.cue("curve", 1): up, voice.cue("curve", 2) + .3: g.rest}, push=0, overlap=0)
     s.play(P.Parallel(voice, act))
     assert np.allclose(g["right hand"].get_center(), (-.95, 1.7, 0))
-    f = values(s, tmp_path, pld_ir)
-    y = np.array([place(x, hand)[1] for x in f])
+    y = np.array([place(x, hand)[1] for x in iter_values(s, tmp_path, pld_ir)])
     one, two = (t0("curve", k) / 705_600_000 * 30 for k in (1, 2))
     assert abs(np.argmax(y) - one) <= 1.5 and y.max() > 3
     down = np.flatnonzero(np.abs(y - 1.7) < 1e-6)
