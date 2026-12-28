@@ -2017,8 +2017,8 @@ class Shapes:
         if pairs and all(of(p) or getattr(p, role).faded for s in shapes for p in s.pairs):  # all of it: with what is not there yet, or no more
             pairs = [p for s in shapes for p in s.pairs]
         shares = None
-        if shapes and shapes[0].one and (one := shapes[0]).way is not None and any(x is n for x in _above(node) for n in one.nodes):
-            return one.way, (), one.clock, self._brief(one)
+        if (one := next((s for s in shapes if s.one), None)) is not None and any(x is n for x in _above(node) for n in one.nodes):
+            return one.way or (0.0, 0.0), (), one.clock, self._brief(one)
         if pairs:
             shape = pairs[len(pairs) // 2].shape
             clock, brief = shape.clock, self._brief(shape)
