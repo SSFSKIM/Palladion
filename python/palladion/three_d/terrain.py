@@ -9,6 +9,9 @@ from typing import NamedTuple
 
 import numpy as np
 
+from palladion import expr as X
+from palladion.field import Field
+from palladion.mobject.values import is_expr
 from palladion.shader import ShaderMaterial
 
 from .forms import compiled, encoded, noise
@@ -205,7 +208,7 @@ class Terrain(Mesh):
     `ground` gives the large forms yourself, and the water works on them: a function of x and y in metres, two arrays, that gives the height, or
     an array of heights, its first row the front.
 
-    `land(x, y)` is how high it lies at a place, `land.point_at(x, y)` that point, of numbers or of arrays, where a thing stands:
+    `land(x, y)` is how high it lies at a place, `land.point_at(x, y)` that point, of numbers, arrays or values that change, where a thing stands:
     `tree.move_to(land.point_at(20, -5), aligned_edge=P.IN)`, or many by `P.Copies(tree, P.Rows(place=land.point_at(xs, ys)))`.
     What lies on it follows how steep it is, how high, and where water ran: its rock, scree, soil, grass and snow are the fields of its `material`
     (`land.material.animate.set(snow=.3)`), and `color=` or a `material=` of your own replaces them all. `finest` is the size of a cell in metres,
@@ -275,19 +278,39 @@ class Terrain(Mesh):
         Mesh.__init__(self, np.stack([land.x * long, land.y * long, h * long], -1).reshape(-1, 3), faces, normals=normals.reshape(-1, 3), closed=False, **look)
 
     def __call__(self, x, y):
-        """How high it lies at x and y, numbers or arrays, as it was made; at its side where they are beyond it."""
+        """How high it lies at x and y, numbers, arrays or values that change, as it was made; at its side where they are beyond it."""
         xs, ys, h, other = self._land
-        u, v = (np.clip((np.asarray(p, float) - of[0]) / (of[-1] - of[0]) * (len(of) - 1), 0, len(of) - 1) for p, of in ((x, xs), (y, ys)))
-        i, j = np.minimum(u.astype(int), len(xs) - 2), np.minimum(v.astype(int), len(ys) - 2)
-        s, t = u - i, v - j
-        a, b, c, e = h[j, i], h[j, i + 1], h[j + 1, i], h[j + 1, i + 1]
+        live = is_expr(x) or is_expr(y)
+        if live:  # the same arithmetic, on heights that are read one by one
+            if (stepped := self.__dict__.get("_stepped")) is None:
+                stepped = self._stepped = Field(h, y=(float(ys[0]), float(ys[-1])), x=(float(xs[0]), float(xs[-1])), smooth=False)
+            least, most, floor, choose = X.minimum, X.maximum, X.floor, X.where
+        else:
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            least, most, floor, choose = np.minimum, np.maximum, np.floor, np.where
+
+        def cell(p, of):
+            u = least(most((p - float(of[0])) / float(of[-1] - of[0]) * (len(of) - 1), 0.0), len(of) - 1.0)
+            k = least(floor(u), len(of) - 2.0)
+            return k, u - k
+
+        (i, s), (j, t) = cell(x, xs), cell(y, ys)
+        if live:
+            wide, deep = float(xs[1] - xs[0]), float(ys[1] - ys[0])
+            a, b, c, e = (stepped(float(xs[0]) + (i + m) * wide, float(ys[0]) + (j + n) * deep) for n in (0, 1) for m in (0, 1))
+            other = abs(b - c) < abs(a - e)
+        else:
+            i, j = i.astype(int), j.astype(int)
+            a, b, c, e, other = h[j, i], h[j, i + 1], h[j + 1, i], h[j + 1, i + 1], other[j, i]
         # On the one of the cell's two triangles that is drawn there.
-        found = np.where(other[j, i], np.where(s + t <= 1, a + s * (b - a) + t * (c - a), e + (1 - s) * (c - e) + (1 - t) * (b - e)),
-                         np.where(s >= t, a + s * (b - a) + t * (e - b), a + t * (c - a) + s * (e - c)))
-        return float(found) if np.ndim(found) == 0 else found
+        found = choose(other, choose(s + t <= 1, a + s * (b - a) + t * (c - a), e + (1 - s) * (c - e) + (1 - t) * (b - e)),
+                       choose(s >= t, a + s * (b - a) + t * (e - b), a + t * (c - a) + s * (e - c)))
+        return found if live or np.ndim(found) else float(found)
 
     def point_at(self, x, y):
         """The point of the ground at x and y."""
+        if is_expr(x) or is_expr(y):
+            return x, y, self(x, y)
         return np.stack(np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), self(x, y)), -1)
 
 

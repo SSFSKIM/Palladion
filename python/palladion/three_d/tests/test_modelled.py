@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.ir import builder, container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -369,3 +370,17 @@ def test_a_board_is_fine_at_its_edges_and_large_where_it_is_flat():
 def test_what_is_worn_stays_closed_as_its_flat_places_are_thinned(make):
     m = P.Weathered(make().rotate(.4, axis=P.RIGHT), "painted metal")
     assert open_edges(m) == 0 and turned_over(m) < 1e-3
+
+
+def test_a_thing_goes_over_land_on_the_triangles_that_are_drawn():
+    from palladion.expr import _f64
+
+    land, way = P.Terrain(100, 60, 20, "hills", finest=2, seed=1), P.ValueTracker(0)
+    for x, y in np.random.default_rng(0).uniform((-55, -32), (55, 32), (60, 2)):
+        assert isinstance(high := land(_f64(float(x)), _f64(float(y))), X.Expr) and float(high) == pytest.approx(land(x, y), abs=1e-6)
+    ball = P.Sphere(radius=1)
+    ball.always.move_to(land.point_at(way.value, 0))
+    scene = P.Scene()
+    scene.add(land, ball)
+    scene.play(way.animate.set_value(30))
+    scene.to_wire()
