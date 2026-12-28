@@ -2678,7 +2678,9 @@ def _changes(target, memo: dict) -> bool:
 
 def _materials(nodes) -> list:
     """The shaders that surfaces among `nodes` are made of, and what their bodies are inside, that draw things in space and that paths are painted with, the scales
-    that colour surfaces, and what a camera's roll is found by (`Upright`)."""
+    that colour surfaces, what a camera's roll is found by (`Upright`) and what fields follow over the film."""
+    from palladion.core.fields import SampledField
+
     out = []
     for n in nodes:
         if isinstance(n, Surface):
@@ -2687,6 +2689,8 @@ def _materials(nodes) -> list:
             out.append(n.shader)
         elif isinstance(n, Camera) and n.upright is not None:
             out += n.upright.nodes()
+        elif isinstance(n, SampledField):
+            out += n.follows
         out += [u.node for u in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None))
                 if u is not None and isinstance(u.node, Shader)]
     return [x for x in out if x is not None]

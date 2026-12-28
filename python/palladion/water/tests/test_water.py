@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import subprocess
 
 import numpy as np
 import pytest
@@ -11,6 +12,9 @@ import palladion as pl
 from palladion.core import Light
 from palladion.core.lighting import _Start
 from palladion.expr import _evaluate
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+from palladion.timeline.tests.test_at_distance import pld_ir  # noqa: F401
 from palladion.water import Sea, afloat
 from palladion.water import spectrum as W
 
@@ -283,3 +287,58 @@ def test_a_sea_kept_from_an_earlier_run_is_the_same_sea(tmp_path, monkeypatch) -
     monkeypatch.setattr(W, "squeezed", lambda *a, **k: pytest.fail("it was kept"))
     again = [wire(foam=foam) for foam in (1.0, .3)] + [wire(spectrum=mine, size=(60, 40))]
     assert first == anew and again == anew and len(set(anew)) == 3
+
+
+def went(s, tmp_path, pld_ir) -> np.ndarray:  # noqa: F811
+    """How the things that make waves go, as the build finds it: thing by moment by (x, y, how deep, which way)."""
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    package = container.read((tmp_path / "s.pldn").read_bytes())
+    nodes = fb.ScenePackage.GetRootAs(package.ir, 0).Composition()
+    for i in range(nodes.NodesLength()):
+        if nodes.Nodes(i).KindType() == fb.NodeKind.SampledField:
+            f = fb.SampledField()
+            f.Init(nodes.Nodes(i).Kind().Bytes, nodes.Nodes(i).Kind().Pos)
+            if f.Followed() is not None:
+                assert f.Followed().Made()
+                columns = [fb.ColumnData.GetRootAs(package.resources[f.Columns(k).Data().Index()][1], 0).SinglesAsNumpy() for k in range(2)]
+                return np.concatenate([c.reshape(f.Axes(1).Count(), f.Axes(0).Count(), -1) for c in columns], -1)
+    raise AssertionError("nothing goes through it")
+
+
+def test_what_goes_through_a_sea_makes_waves_by_its_own_size(tmp_path, pld_ir):  # noqa: F811
+    sea = Sea(3, size=(60, 60))
+    boat = pl.Group(pl.Box(6, 2, 1), pl.Box(1, 1, 5).shift((0, 0, 2))).shift((2, 1, .1)).always.float_on(sea, draught=.4)
+    turned = pl.Box(4, 2, 1).rotate(math.pi / 2).shift((-9, 0, 0)).always.float_on(sea)
+    none, stone = pl.Box(1, 1, 1).always.float_on(sea, wake=0), pl.Sphere(radius=.2).shift((5 * pl.time(), 8, 3))
+    s = scene(sea, boat, turned, none, stone)
+    sea.feels(stone, wake=2)
+    s.play(boat.animate(run_time=1, rate_func=pl.linear).shift((3, 0, 0)))
+    said = went(s, tmp_path, pld_ir)
+    assert len(said) == 3, "the largest first; what is to have no wake has none"
+    # The hull is what lies widest on the water, not the mast; it is as deep as was said, and drifts from where it was placed.
+    assert said[0][0] == pytest.approx([2, 1, .4, 1, 0], abs=1e-5) and said[0][-1] == pytest.approx([5, 1, .4, 1, 0], abs=1e-5)
+    assert np.diff(said[0][:, 0]) == pytest.approx(3 / (len(said[0]) - 1), abs=1e-5)
+    # Which way a length runs is told from how the thing lay when it came to float.
+    assert said[1][0][3:] == pytest.approx([1, 0], abs=1e-5)
+    assert said[2][:, 0] == pytest.approx(5 * np.linspace(0, 1, len(said[2])), abs=.5)
+    assert said[2][:, 2] == pytest.approx(-2.8, abs=.3), "in the air it is above the water"
+
+
+def test_a_hull_that_turns_says_so(tmp_path, pld_ir):  # noqa: F811
+    sea = Sea(3)
+    boat = pl.Box(6, 2, 1).always.float_on(sea)
+    s = scene(sea, boat)
+    s.play(boat.animate(run_time=1, rate_func=pl.linear).rotate(1.0))
+    way = went(s, tmp_path, pld_ir)[0][:, 3:]
+    assert np.arctan2(way[:, 1], way[:, 0]) == pytest.approx(np.linspace(0, 1, len(way)), abs=1e-3)
+
+
+@pytest.mark.parametrize("say, says", [
+    (lambda sea, x: x.always.float_on(sea, wake=-1), "how much of a wake"), (lambda sea, x: sea.feels(x, wake=0), "a number above 0"),
+    (lambda sea, x: sea.feels("whale"), "a thing of the scene"), (lambda sea, x: sea.feels(x.animate), "a thing of the scene"),
+])
+def test_a_wake_that_cannot_be_is_refused(say, says):
+    with pytest.raises((ValueError, TypeError), match=says):
+        say(Sea(3), pl.Box(1, 1, 1))
