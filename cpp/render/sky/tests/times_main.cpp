@@ -12,6 +12,7 @@
 //       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
 //       from frame to frame, and each makes the one that is new to it.
 //       PLD_LEAST: goes through FRAMES so many times and counts the least of each frame's times, on a card that others use too.
+//       PLD_SIZES=1: print the ray nodes' memory slots for the first frame, in bytes, on stderr.
 //       PALLADION_BLOB_ROOT: where the files lie that the package names, shapes by samples among them; else the usual store.
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts.
 #include <chrono>
@@ -151,6 +152,13 @@ TEST(Package, Times) {
       if (tries) resolver.forget();
       const Instantiated made = instantiate(ctx);
       ASSERT_TRUE(made.instance) << made.error;
+      if (!k && !tries && std::getenv("PLD_SIZES"))
+        for (const Unit& u : made.instance->units)
+          for (std::size_t s = 0; s < std::min(u.labels.slots.size(), u.graph.slots.size()); ++s) {
+            const auto& label = u.labels.slots[s];
+            if (label.contains("_rays") || label.contains("field_"))
+              std::fprintf(stderr, "[rays] %s %llu bytes\n", label.c_str(), static_cast<unsigned long long>(u.graph.slots[s].bytes));
+          }
       std::vector<std::uint8_t> bytes;
       said.clear();
       std::vector<std::pair<std::string, A>> times;

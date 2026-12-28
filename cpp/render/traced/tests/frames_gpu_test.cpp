@@ -596,5 +596,32 @@ TEST(TracedFrames, EachCopyIsMetInItsOwnForm) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A row and its triangle must name the same layer for a path's random number, however the device stores it.
+TEST(TracedFrames, AFieldBesideInstances) {
+  namespace blades = shapes::testing::blades;
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 128};
+  Pixels seen;
+  seen.keep(ask);
+  std::array<std::vector<std::uint8_t>, 2> pictures;
+  for (const bool travel : {true, false}) {
+    blades::Film film;
+    const auto scene = film.open({.mirror = true, .fill = false, .travel = travel, .perforated = true, .changes = true, .tinted = true});
+    ASSERT_TRUE(scene);
+    source::Brought brought = source::brought_by(scene);
+    brought.blobs = film.blobs;
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene, brought), {1}, ask);
+    ASSERT_EQ(made.failure, "");
+    pictures[travel] = seen.bytes;
+  }
+  nearly_same(ask, pictures, .4, .05, 300);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::traced::test

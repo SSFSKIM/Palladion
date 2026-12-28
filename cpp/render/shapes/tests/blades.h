@@ -40,12 +40,17 @@ struct Way {
   bool alike = false;   // all lean and sway as one, and the bend of what is copied reads no row
   bool mirror = false;  // the floor is a polished one
   bool fill = true;     // a light from everywhere, which paths that are followed to their end don't take
+  bool travel = false;  // a place by a formula of time, which keeps its rows as instances even under a still shutter
+  bool perforated = false;  // an image cuts holes in the blades
+  bool changes = false;     // a row shows a different child, or neither
+  bool tinted = false;      // each blade has a colour of its own
   double fast = 5;      // how fast they sway
 };
 struct Film : eval::test::Rows {
   std::shared_ptr<st::Blobs> blobs = std::make_shared<st::Blobs>();
   std::vector<Row> rows;
   Way way;
+  std::uint32_t holes = 0, tint_table = 0;
 
   std::uint32_t mesh(std::uint32_t parent, S::SurfaceSourceUnion source, S::ValueUnion color) {
     S::SurfaceT s;
@@ -72,6 +77,7 @@ struct Film : eval::test::Rows {
     flat.place_form = ir::PlaceForm::Floats;
     for (std::uint32_t i = 0; i < m.points; ++i) {
       const double u = 2. * (i % (kAcross + 1)) / kAcross - 1, v = double(i / (kAcross + 1)) / kUp;
+      if (holes) m.uvs.insert(m.uvs.end(), {float(.5 + .5 * u), float(v)});
       flat.places.push_back({.09 * u * (1 - .8 * v), .05 * u * u, v});
     }
     auto raw = st::block(flat);
@@ -88,10 +94,18 @@ struct Film : eval::test::Rows {
     auto of = std::make_unique<S::ShapeSampleT>();
     of->low = std::make_unique<S::Vec3>(head.low[0], head.low[1], head.low[2]), of->high = std::make_unique<S::Vec3>(head.high[0], head.high[1], head.high[2]);
     s.samples.push_back(std::move(of));
+    if (holes) s.uv_area = 9;
     s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes())), s.sample_step = eval::kFlicksPerSecond;
     S::SurfaceSourceUnion u;
     u.Set(std::move(s));
-    const auto n = mesh(parent, std::move(u), constant({color[0], color[1], color[2]}));
+    const auto n = mesh(parent, std::move(u), way.tinted ? expr({b.column(reads(tint_table, 6, 0)).id, b.column(reads(tint_table, 6, 1)).id, b.column(reads(tint_table, 6, 2)).id})
+                                                        : constant({color[0], color[1], color[2]}));
+    if (holes) {
+      auto map = std::make_unique<S::SurfaceMapT>();
+      map->kind = S::SurfaceMapKind::Cut, map->paint = std::make_unique<S::PaintUseT>(), map->paint->node = holes;
+      auto& surface = *pkg->composition->nodes[n]->kind.AsSurface();
+      surface.maps.push_back(std::move(map)), surface.cut = .5;
+    }
     base(n, P::SampleTime, constant({0}));
     const E x = b.param(0), y = b.param(1), z = b.param(2);
     auto& bend = pkg->composition->nodes[n]->kind.AsSurface()->bend = std::make_unique<S::ExprRefT>();
@@ -113,6 +127,15 @@ struct Film : eval::test::Rows {
     const float leans[] = {-.375f, 0, .25f, .5f};
     for (std::uint32_t i = 0; i < kRows; ++i)
       rows.push_back({{-2.75f + .75f * float(i % 8), -1.5f + .75f * float(i / 8) + .125f * float(i % 3), 0}, .375f * float(i), 1 + .0625f * float(i % 5), w.alike ? .25f : leans[i * 7 % 4], w.alike ? 0 : .4375f * float(i), i % 3 == 2});
+    if (way.perforated) {
+      std::vector<std::uint8_t> texels;
+      for (int i = 0; i < 48; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % 4 + i / 4) % 3 ? 255 : 0)});
+      S::ImagePaintT image;
+      image.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(4, 12, texels)));
+      S::NodeKindUnion k;
+      k.Set(std::move(image));
+      holes = add(std::move(k), 0, "ImagePaint");
+    }
     const auto eye = camera();
     // From above and before them, so that they stand before the floor and their shadows lie on it.
     base(eye, P::Translation, constant({0, -6.5, 5})), base(eye, P::Rotation, constant({std::sin(.46), 0, 0, std::cos(.46)}));
@@ -137,9 +160,29 @@ struct Film : eval::test::Rows {
       for (const Row& r : rows)
         at.insert(at.end(), r.at, r.at + 3), turn.insert(turn.end(), {0, 0, std::sin(r.turn), std::cos(r.turn)}), size.push_back(r.size), lean.push_back(r.lean), phase.push_back(r.phase), which.push_back(float(r.which));
       constants(of, "at", Kind::Place, 3, at), constants(of, "turn", Kind::Turn, 4, turn), constants(of, "size", Kind::Number, 1, size);
-      constants(of, "lean", Kind::Number, 1, lean), constants(of, "phase", Kind::Number, 1, phase), constants(of, "which", Kind::Whole, 1, which);
+      constants(of, "lean", Kind::Number, 1, lean), constants(of, "phase", Kind::Number, 1, phase);
+      if (way.changes) {
+        column(of, "which", Kind::Whole, 1, S::ColumnSource::Sampled);
+        for (std::uint32_t frame = 0; frame < kFrames; ++frame) {
+          std::vector<double> child;
+          for (std::uint32_t r = 0; r < kRows; ++r) child.push_back((r + frame) % 4 == 0 ? 2 : (r + frame) % 2);
+          samples(of, {child});
+        }
+      } else constants(of, "which", Kind::Whole, 1, which);
       S::CopiesT c;
       c.table = of, c.place = 0, c.turn = 1, c.size = 2, c.which = 5;
+      if (way.tinted) {
+        tint_table = of;
+        std::vector<float> tint;
+        for (std::uint32_t r = 0; r < kRows; ++r) tint.insert(tint.end(), {.02f + .3f * float(r % 4), .9f - .4f * float(r % 3), .04f * float(r % 13)});
+        constants(of, "tint", Kind::Color, 3, tint);
+      }
+      if (way.travel) {
+        // Just like the planted ones for the first second, and after that they fly apart.
+        formula(of, "flight", {b.column(reads(of, 0, 0)) + b.param(0) * max(b.time() - 1., b.constant(0)),
+                               b.column(reads(of, 0, 1)), b.column(reads(of, 0, 2))}, Kind::Place);
+        c.place = way.tinted ? 7 : 6;
+      }
       S::NodeKindUnion u;
       u.Set(std::move(c));
       const auto n = add(std::move(u), 0, "Copies");

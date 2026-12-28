@@ -5,6 +5,7 @@
 #include "blades.h"
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/rays/rays.h"
 
 namespace palladion::render::sky::test {
 namespace {
@@ -12,15 +13,35 @@ namespace tk = gpu::testkit;
 
 using namespace shapes::testing::blades;
 
+// Forty blades, two kinds. Where they stand, a ray sees one structure per kind at each moment, beside the floor.
+// When their places are given over time they stay instances, even at an instant when none is flying.
+TEST(FormsFrames, AFieldIsOneStructureButAFlightIsInstances) {
+  for (bool travel : {false, true}) {
+    Film f;
+    const auto scene = f.open({.travel = travel});
+    ASSERT_TRUE(scene);
+    scene::Worker worker(scene);
+    ir::Diagnostics said;
+    for (const std::uint32_t steps : {1u, 8u}) {
+      const auto d = worker.describe(1, {steps, 360}, said);
+      ASSERT_TRUE(d && !said.has_errors()) << eval::test::messages(said);
+      const auto casters = rays::Casters::of(d, steps);
+      ASSERT_TRUE(casters);
+      EXPECT_EQ(casters->structures.size(), 1 + 2 * steps * (travel ? kRows : 1));
+      EXPECT_EQ(casters->instances, 1 + steps * (travel ? kRows : 2));
+    }
+  }
+}
+
 struct How {
   std::uint32_t steps;
   bool film;
 };
-void same_film(Way way, std::vector<How> hows) {
+void same_film(Way way, std::vector<How> hows, bool instances = false) {
   Film copied, single;
   way.copies = true;
   const auto field = copied.open(way);
-  way.copies = false;
+  way.travel = instances, way.copies = instances;
   const auto nodes = single.open(way);
   ASSERT_TRUE(field && nodes);
   const auto workers = [](const Film& f, const auto& scene) {
@@ -37,7 +58,7 @@ void same_film(Way way, std::vector<How> hows) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    FramesAsk ask{.width = 640, .height = 360, .steps = h.steps, .film = h.film, .angle = 360};
+    FramesAsk ask{.width = instances ? 256u : 640u, .height = instances ? 144u : 360u, .steps = h.steps, .film = h.film, .angle = 360};
     std::mutex m;
     if (pictures) {
       pictures->resize(frames.size());
@@ -67,12 +88,12 @@ void same_film(Way way, std::vector<How> hows) {
     gpu::DeviceOptions how = plain;
     how.poison = true, how.poisonPattern = 0x7f7fffffu, how.budgets.derived = 64 << 10;  // nothing that is kept from one frame to the next
     ASSERT_NO_FATAL_FAILURE(draw("poisoned, nothing kept", of_field, how, all, h, want, nullptr));
-    ASSERT_NO_FATAL_FAILURE(draw("a node each", of_nodes, plain, all, h, other, &one));
+    ASSERT_NO_FATAL_FAILURE(draw(instances ? "a moving table" : "a node each", of_nodes, plain, all, h, other, &one));
     if (const char* to = std::getenv("PLD_PICTURES"))
-      for (const auto& [name, pictures] : {std::pair{"copies", &of}, std::pair{"nodes", &one}}) {
+      for (const auto& [name, pictures] : {std::pair{"copies", &of}, std::pair{instances ? "instances" : "nodes", &one}}) {
         const std::string path = std::string(to) + "/" + name + (way.sways ? "_sways" : "_leans") + (way.mirror ? "_mirror" : "") + (way.alike ? "_alike" : "") + std::to_string(h.steps) + (h.film ? "film" : "") + ".ppm";
         if (std::FILE* out = std::fopen(path.c_str(), "wb")) {
-          std::fprintf(out, "P6\n640 360\n255\n");
+          std::fprintf(out, instances ? "P6\n256 144\n255\n" : "P6\n640 360\n255\n");
           for (std::size_t i = 0; i < pictures->at(1).size(); i += 4) std::fwrite(pictures->at(1).data() + i, 1, 3, out);
           std::fclose(out);
         }
@@ -94,6 +115,8 @@ void same_film(Way way, std::vector<How> hows) {
     }
   }
 }
+
+TEST(FormsFrames, AFieldBesideInstances) { same_film({.mirror = true, .perforated = true, .changes = true, .tinted = true}, {{8, true}, {1, false}}, true); }
 
 TEST(FormsFrames, BladesThatShareAFewForms) { same_film({.sways = false}, {{1, false}, {8, true}}); }
 TEST(FormsFrames, BladesThatEachHaveTheirOwn) { same_film({}, {{1, false}}); }
