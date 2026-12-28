@@ -262,44 +262,42 @@ struct Folded {
     float4 foam;            // where it begins, how soft, how long it stays (s), the size of its cells (m)
     float2 clock;           // seconds since the newest moment, seconds between two
 
-    // Of tile i, over a place `width` wide: which copy, how large it is, and where the place lies in it; false where nothing is left.
-    bool place(int i, float2 x, float width, out int size, out int row, out float2 g) {
-        const float L = lengths[i];
-        size = 1; row = 0; g = 0.0;
-        if (L <= 0.0 || width > L * 0.25) return false;
+    // Where a place lies in tile i, `width` wide.
+    struct Place {
+        float2 g;     // in texels of its copy
+        int size, row;  // the copy's; 0: nothing is left of the tile's waves
+    };
+    Place place(int i, float2 x, float width) {
+        Place o;
+        const float L = max(lengths[i], 1e-6);
         const int level = clamp(int(log2(max(width * float(kBox) / L, 1.0)) + 0.5), 0, 6);
-        size = kBox >> level;
-        row = BeforeCopies.top(level, kFolding * kBox) + i * size;
-        g = frac(into(x, turns[i]) / L) * float(size) - 0.5 + 0.5 / float(1 << level);
-        return true;
+        o.size = lengths[i] <= 0.0 || width > L * 0.25 ? 0 : kBox >> level;
+        o.row = BeforeCopies.top(level, kFolding * kBox) + i * o.size;
+        o.g = frac(into(x, turns[i]) / L) * float(o.size) - 0.5 + 0.5 / float(1 << level);
+        return o;
     }
-    // The squeeze a number of moments ago.
-    float3 squeezed(float2 x, int ago, float width) {
-        float3 q = 0.0;
-        for (int i = 0; i < kFolding; ++i) {
-            int size, row;
-            float2 g;
-            if (!place(i, x, width, size, row, g)) continue;
-            const int2 b = int2(floor(g)), corner = int2(ago * size, row);
-            const int m = size - 1;
-            float3 s;
-            if (all(b >= 0) && all(b < m)) s = past.SampleLevel(even, (float2(corner) + g + 0.5) / float2(kBox * int2(kMoments, 2 * kFolding)), 0.0).xyz;
-            else {  // across a box's edge
-                const float2 w = g - float2(b);
-                s = lerp(lerp(past.Load(int3(corner + (b & m), 0)), past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
-                         lerp(past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y).xyz;
-            }
-            const float c = turns[i].x, z = turns[i].y;
-            q += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
+    // Its squeeze a number of moments ago.
+    float3 squeezed(Place at, float2 turn, int ago) {
+        const int2 b = int2(floor(at.g)), corner = int2(ago * at.size, at.row);
+        const int m = at.size - 1;
+        float3 s;
+        if (all(b >= 0) && all(b < m)) s = past.SampleLevel(even, (float2(corner) + at.g + 0.5) / float2(kBox * int2(kMoments, 2 * kFolding)), 0.0).xyz;
+        else {  // across a box's edge
+            const float2 w = at.g - float2(b);
+            s = lerp(lerp(past.Load(int3(corner + (b & m), 0)), past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
+                     lerp(past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y).xyz;
         }
-        return q;
+        const float c = turn.x, z = turn.y;
+        return float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
     }
 
     // How much foam lies on a place `width` wide, and how young it is: what folded at a moment before, thinner with its age. Of
     // folds narrower than the place the variance alone is known, and so the share of it that lies below the fold.
     float2 at(float2 x, float width) {
+        // The tiles one by one in the program, here and below: a number that says which of them is meant makes the card keep them all
+        // in memory.
         float lost = 0.0;
-        for (int i = 0; i < kFolding; ++i) {
+        [ForceUnroll] for (int i = 0; i < kFolding; ++i) {
             const float L = lengths[i];
             if (L <= 0.0) continue;
             const float level = clamp(log2(max(width * float(kBox) / L, 1.0)), 0.0, 7.0);
@@ -310,20 +308,26 @@ struct Folded {
         // Which moments it can have folded at. Between two of them the curve below goes under both by up to a ninth of what the
         // four about them differ by, for which there is room up to a stretch of twice the narrowest squeeze.
         float4 least = 0.0;
-        for (int i = 0; i < kFolding; ++i) {
-            int size, row;
-            float2 g;
-            if (place(i, x, width, size, row, g)) least += possible.Load(int3(int2(0, row) + (int2(floor(g)) & (size - 1)), 0));
+        Place at[kFolding];
+        [ForceUnroll] for (int i = 0; i < kFolding; ++i) {
+            at[i] = place(i, x, width);
+            if (at[i].size > 0) least += possible.Load(int3(int2(0, at[i].row) + (int2(floor(at[i].g)) & (at[i].size - 1)), 0));
         }
         uint folds = 0u;
-        for (int i = 0; i < 4; ++i)
+        [ForceUnroll] for (int i = 0; i < 4; ++i)
             if (1.0 + 1.35 * least[i] < foam.x + soft) folds |= 15u << uint(4 * i);
         if (folds == 0u) return 0.0;
         const uint asked = folds | folds << 1u | folds << 2u | folds >> 1u | folds >> 2u;  // what the curve at such a moment goes by
         float prev = 0.0, a = 0.0, b = 0.0;
         float2 all = 0.0;
         for (int m = -2; m < kMoments - 2; ++m) {
-            const float c = (asked >> uint(m + 2) & 1u) != 0u ? 1.0 + narrowest(squeezed(x, m + 2, width)) : 1.0;
+            float c = 1.0;
+            if ((asked >> uint(m + 2) & 1u) != 0u) {
+                float3 q = 0.0;
+                [ForceUnroll] for (int i = 0; i < kFolding; ++i)
+                    if (at[i].size > 0) q += squeezed(at[i], turns[i], m + 2);
+                c += narrowest(q);
+            }
             for (int k = 0; k < 3 && m >= 0 && (folds >> uint(max(m, 0)) & 3u) != 0u; ++k) {
                 const float w = float(k) / 3.0;
                 const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
@@ -404,9 +408,7 @@ struct Water : ISurfaceMaterial {
         o.fine += lostOf(p, i, log2(max(sqrt(length(r) * length(d)) * 512.0 / L, 1.0)));
         if (min(length(r), length(d)) > 0.2 * L) return;  // nothing is left of its waves
         const FieldCell cell = slopesOf(p, i).cell(at, r, d);
-        const float4 s = slopesOf(p, i).mean(cell, p.smooth);
-        float4 m = 0.0;
-        if (i < 2 || i == 4) m = movedOf(p, i).mean(cell, p.smooth);  // of short waves neither how high they are nor a squeeze aslant is seen
+        const float4 s = slopesOf(p, i).mean(cell, p.smooth), m = movedOf(p, i).mean(cell, p.smooth);
         o.up += back(s.xy, turn);
         o.lift += float3(back(m.xy, turn), m.z);
         const float c = turn.x, z = turn.y;
@@ -490,15 +492,10 @@ struct Water : ISurfaceMaterial {
         // With a form of the author's own under the waves, once more over the mesh's cell: what the mesh leans beyond that is the form's.
         const float2 across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - stands : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - stands : below;
         Seen seen = {}, mesh = {};
-        for (int i = 0; i < 10; ++i) {
-            if (i >= 5 && p.shaped == 0) break;
-            const int k = i % 5;
-            if (p.lengths[k] <= 0.0) continue;
-            Seen one = {};
-            add(p, k, x, i < 5 ? right : across, i < 5 ? below : on, one);
-            if (i < 5) { seen.up += one.up; seen.squeeze += one.squeeze; seen.lift += one.lift; seen.fine += one.fine; }
-            else { mesh.up += one.up; mesh.squeeze += one.squeeze; }
-        }
+        [ForceUnroll] for (int i = 0; i < 5; ++i)
+            if (p.lengths[i] > 0.0) add(p, i, x, right, below, seen);
+        for (int i = 0; i < 5 && p.shaped != 0; ++i)
+            if (p.lengths[i] > 0.0) add(p, i, x, across, on, mesh);
         float2 up = seen.up;
         const float3 squeeze = seen.squeeze, lift = seen.lift;
         Here o;
