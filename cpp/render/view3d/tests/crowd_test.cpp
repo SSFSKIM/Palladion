@@ -124,7 +124,7 @@ TEST(FlatPictures, AndWhatIsMoreThanAColourAndAGlow) {
   opaque.translucent = worn.translucent = false, pane.glass = true, once.copied = nullptr, lined.lines.emplace();
   EXPECT_TRUE(s.of(opaque));
   EXPECT_TRUE(s.of(worn)) << "an opaque one shows nothing of its picture's opacity";
-  EXPECT_FALSE(s.of(pane));
+  EXPECT_TRUE(s.of(pane)) << "one that is never opaque is laid as one that fades";
   EXPECT_FALSE(s.of(once));
   EXPECT_FALSE(s.of(lined));
 }

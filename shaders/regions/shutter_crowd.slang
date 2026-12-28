@@ -143,9 +143,8 @@ void crowdAt<let glass : bool>(uint2 xy) {
             if (parted && on != 0u && ref.under.Load(int3(int2(out + head->size * uint2(i & 1u, i >> 1u)), 0)).a < 1.0) on = 0u;
         if (on != 0u) gCrowd.places = on, gCrowd.touched = 0.25 * float(countbits(on));
     }
-    [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
-        gCrowd.before[i] = gCrowd.behind[i] = kNoFilm;
-        if (i >= head->slices) continue;
+    [ForceUnroll] for (uint i = 0; i < 4u; ++i) gCrowd.before[i] = gCrowd.behind[i] = kNoFilm;
+    [loop] for (uint i = 0; i < min(head->slices, 4u); ++i) {
         if ((ref.flags & kCrowdLow) != 0u) {  // before what is solid in each half of the slice; where nothing moves, at each of the four places
             const uint n = still ? 4u : 2u;
             float4 solid = float4(0.0);
@@ -174,7 +173,8 @@ void crowdAt<let glass : bool>(uint2 xy) {
             if ((ref.flags & kCrowdLow) != 0u) b = lay(b, lowBehind);
             if (b.through < 1.0 || any(slab.rgb > 0.0)) {
                 if (glass) {
-                    gCrowd.behind[i] = b;
+                    [ForceUnroll] for (uint j = 0; j < 4u; ++j)
+                        if (j == i) gCrowd.behind[j] = b;
                     gCrowd.any = true;
                 } else {
                     f = lay(f, b);
@@ -182,7 +182,8 @@ void crowdAt<let glass : bool>(uint2 xy) {
                 }
             }
         }
-        gCrowd.before[i] = f;
+        [ForceUnroll] for (uint j = 0; j < 4u; ++j)  // an array that is written by a number the compiler knows stays in registers
+            if (j == i) gCrowd.before[j] = f;
     }
 }
 // How much of slice i lies from `from` to `to` of the shutter, of that part.
@@ -222,15 +223,15 @@ bool crowdLight<let kind : uint, let again : bool, let places : uint>(uint k, ui
 }
 // onePicture() of what exposed() has: the picture of the places that cards stand on and that of the others.
 float3 crowdPicture(Exposure sum, float m, uint place, out bool near) {
-    if (gCrowd.places == 15u || place != kPixel) return onePicture(sum, m, near);
+    const bool all = gCrowd.places == 15u || place != kPixel;
     gOff.way = sum.way, gOff.missed = sum.missed, gOff.parted = sum.parted;
     float3 picture = float3(0);
     near = true;
-    [loop] for (uint i = 0; i < 2u; ++i) {
+    [loop] for (uint i = 0; i < (all ? 1u : 2u); ++i) {  // the look is a large function: it is here once
         Exposure of = sum;
         if (i != 0u) of = gOff;
         bool its;
-        picture += (i == 0u ? gCrowd.touched : 1.0 - gCrowd.touched) * onePicture(of, m, its);
+        picture += (all ? 1.0 : i == 0u ? gCrowd.touched : 1.0 - gCrowd.touched) * onePicture(of, m, its);
         near = near && its;
     }
     return picture;

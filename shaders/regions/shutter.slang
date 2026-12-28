@@ -2093,13 +2093,14 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
         leave(out, crowdStillOver<kind == GLASS>(xy, out, width) / float(kOverlays));
         return;
     }
-#endif
+#else
     if (!moved) {
         if (kind == AMONG_CARDS) {
             const AmongPlaces still = { samplesAmong(xy, tile), xy };
             picture = stillOver(still, out, width);
         } else picture = stillOver(stillPlaces(kind == GLASS, tile, xy, false), out, width);  // cards over it are csOverCards'
     }
+#endif
     leave(out, picture / float(kOverlays));
 }
 // The sum over the steps where nothing moves.
