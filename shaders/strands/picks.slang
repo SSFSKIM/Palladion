@@ -131,7 +131,11 @@ void csList(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (n == 0u) return;
     uint to = g.sums[b->firstGroup + group.x];
     [loop] for (uint k = 0; k < lane; ++k) to += gsPick[k];
-    if (to + n > g.drawn->room) return;  // the frame is drawn again with more
+    if (to + n > g.drawn->room) {  // the frame is drawn again with more; what is left of the room is nobody's
+        const PointOf none = { POINT_LAST, 0u };
+        [loop] for (; to < g.drawn->room; ++to) g.points[to] = none;
+        return;
+    }
     [loop] for (uint k = 0; k < n; ++k) {
         const uint rows = b->each - 1u, row = n - 1u <= rows ? (k * rows + (n - 1u) / 2u) / (n - 1u) : min(k * rows / (n - 1u), rows);
         const uint on = n - 1u <= rows ? 0u : (k * rows - row * (n - 1u)) * 512u / (n - 1u);

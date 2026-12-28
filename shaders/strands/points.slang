@@ -31,12 +31,6 @@ float3 turnedOn(StrandsBody* b, float3 d, float3 at) {
     return g.head->perspective != 0.0 ? float3(q.xy * at.z - at.xy * q.z, 0.0) : q;
 }
 
-// Whether a point is of another strand, or what is near it hides it from the eye.
-bool hiddenAt(StrandsBody* b, PointOf other, PointOf of, float3 toEye) {
-    const uint row = other.row & (1u << POINT_ON) - 1u;
-    return other.body != of.body || row / b->each != (of.row & (1u << POINT_ON) - 1u) / b->each || nearLets(unpackNear(b->near[row].lets), toEye) < g.head->tryHide;
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPoints(uint3 t : SV_DispatchThreadID) {
@@ -70,10 +64,6 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     }
     const float3 toEye = deep ? normalize(b->eye - p) : b->eye;
     const float4 lets = lerp(unpackNear(b->near[row].lets), unpackNear(b->near[next].lets), on);
-    if (g.head->tryHide > 0.0 && nearLets(lets, toEye) < g.head->tryHide && (t.x == 0u || hiddenAt(b, g.points[t.x - 1u], of, toEye)) && (last || hiddenAt(b, g.points[t.x + 1u], of, toEye))) {
-        *to = o;
-        return;
-    }
     const float stands = unpackHalf2(of.body).x;  // for so many
     // What it covers is spread over so many px at least.
     const float width = b->width * (b->widthAt != ~0u ? lerp(b->looks[b->widthAt + row], b->looks[b->widthAt + next], on) : 1.0) * b->scale * b->pixel * over.y * stands, wide = max(width, b->spread);

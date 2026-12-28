@@ -24,7 +24,7 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
 static const uint kPixels = kStrandTile * kStrandTile, kAtOnce = 64u;
-static const float kStill = 0.1;   // px: what goes less than that while the shutter is open is laid as it stands in the middle
+static const float kStill = 0.25;  // px: what goes less than that while the shutter is open is laid as it stands in the middle
 static const float kClosed = 0.003;  // of a pixel: what lies behind so little is nobody's to see
 
 // The integral up to x of what a pixel shows of a line's cross-section: two boxes laid over one another, a the wider. From 0 to 1.
