@@ -191,7 +191,7 @@ void csKeep(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_Gr
     }
     GroupMemoryBarrierWithGroupSync();
     if (sheetsBefore == 0u) return;  // the frame is drawn again
-    uint* to = g.kept + tileCount() + sheetsBefore - 1u;
+    uint* to = g.kept + (tileCount() + sheetsBefore - 1u);
     to[i] = first << 5u | m;
     for (uint k = 0; k < m; ++k) {
         uint* sheet = to + kSheetHeads + kSheetWords * (first + k);

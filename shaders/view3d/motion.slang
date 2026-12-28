@@ -176,12 +176,12 @@ struct GlassPush {
     uint* seen;
     float range;
     uint pad;
+    [MayBeNull] List* all_;   // apart.slang's lists of the same tiles, of all their see-through fragments; null: none parts from another in this frame
+    [MayBeNull] List* apart;  // where the same tiles' are left for shutter_tiles.slang, in the order of `own`
     DescriptorHandle<Texture2D<float2>> near;
     DescriptorHandle<Texture2D<float2>> solid;
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<Texture2DMS<float4>> shapes;
-    [MayBeNull] List* all_;   // apart.slang's lists of the same tiles, of all their see-through fragments; null: none parts from another in this frame
-    [MayBeNull] List* apart;  // where the same tiles' are left for shutter_tiles.slang, in the order of `own`
 };
 [[vk::push_constant]] ConstantBuffer<GlassPush> layer;
 [shader("compute")]

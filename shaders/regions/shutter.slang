@@ -68,6 +68,10 @@ struct ViewRef {
     uint wholeRecords;
     uint layered;
     uint4* wholeSamples;
+    // What the PARTED tiles read: the view's kept fragments, and in the first view's the lists of the see-through surfaces' motions, as `lists` has a
+    // layer's. Null in a frame that has no such tile.
+    [MayBeNull] uint* sheets;
+    [MayBeNull] List* parted;
     // The finished picture, the layer with it, in the tiles that some ALONG_GLASS tile reads (view3d/motion.slang's
     // csFinishGiven): the first view's alone.
     DescriptorHandle<Texture2D<float4>> sharpOw;
@@ -85,10 +89,6 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> wholeOw;
     DescriptorHandle<Texture2D<float4>> wholeS;
     DescriptorHandle<Texture2D<uint>> wholeEdge;
-    // What the PARTED tiles read: the view's kept fragments, and in the first view's the lists of the see-through surfaces' motions, as `lists` has a
-    // layer's. Null in a frame that has no such tile.
-    [MayBeNull] uint* sheets;
-    [MayBeNull] List* parted;
 };
 #else
 struct ViewRef {

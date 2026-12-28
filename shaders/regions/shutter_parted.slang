@@ -42,7 +42,7 @@ struct Sheets {
             to.near = near, to.layer = layerOf(r.glass.Load(on), display), v = its;
             return to;
         }
-        uint* sheets = r.sheets + tileCount() + base - 1u;
+        uint* sheets = r.sheets + (tileCount() + base - 1u);
         const uint head = sheets[(uint(on.y) % kTile) * kTile + uint(on.x) % kTile];
         for (uint k = 0; k < (head & 31u); ++k) {
             uint* sheet = sheets + kSheetHeads + kSheetWords * ((head >> 5u) + k);
