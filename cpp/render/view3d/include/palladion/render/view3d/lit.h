@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way, and beside that, last, what the scene's surfaces
+//            send on (sent_grid.h) where it has that; and what rays have found of the part that is
 //            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of

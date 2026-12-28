@@ -19,6 +19,8 @@ BENT, ASIDE, ROLLED, ROUND, RAISED = 1.5, 3.5, 2.2, .22, 1.3
 EASY_BENT, EASY_ASIDE, EASY_ROLLED = .25, (.15, .40), .9
 #: That an upper arm goes further behind its shoulder than one does: by the square of what it is over a share of its length, one where it is level and as much more as it hangs, and less by how much it goes to the other side.
 BEHIND, BEHIND_TO = 6.0, (.45, .40, 1.2)
+#: That a lower arm goes across before its own body, by the square of what it is past where one goes with the upper arm at ease: that is turned in as far as it goes then, and nobody hits or stirs from there.
+ACROSS, ACROSS_TO = 5.0, .5
 #: What a hand's length more than the arm is long costs, one that the arm is in a body, and that it hides a face altogether.
 OUT_OF_REACH, IN_WAY, HIDES = 6.0, 2.5, 1.2
 #: And by the square, that it is so deep in a body that this shows; and how much thicker it is there than where it hides something.
@@ -32,7 +34,7 @@ UPPER, LOWER, HAND = (.55, .8, 1.0), (.3, .6, .9), (.5, 1.1, 1.7)
 #: How many balls and lines at most a place has.
 BALLS, LINES = 16, 3
 #: What `Places` has a row of for each.
-OF_EACH = ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back", "other")
+OF_EACH = ("shoulder", "out", "up", "long", "dear", "which", "balls", "lines", "toward", "back", "other", "counts")
 
 
 @dataclass
@@ -50,16 +52,17 @@ class Places:
     toward: np.ndarray  # n x 3, the way to whom it is held out there, or nothing: the hand is on the other side of it
     back: np.ndarray  # n x 3, where the chest has its back; nothing for what has none
     other: np.ndarray  # n, for which place on the thing this is, of several that would do as well wherever it is put, as a round rim's at a mouth: one of them counts, everywhere the same; -1 where it is for all
+    counts: np.ndarray  # n, how much what it costs an arm there counts: less where the thing is only taken or put down, which is a moment, than where it is used
     side: float = 1.0  # a left arm's or a right one's, -1; 0 of a limb that has no such elbow
 
     @classmethod
     def of(cls, rows, side: float) -> "Places | None":
-        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward, back)`, and `other` where that isn't 0."""
+        """From rows `(shoulder, out, up, (upper, lower), dear, which, balls, lines, toward, back)`, `other` where that isn't 0, and `counts` where that isn't 1."""
         if not rows:
             return None
         many = lambda v, n, k: np.concatenate([np.reshape(v, (-1, k))[:n], np.zeros((max(n - len(v), 0), k))])  # noqa: E731
-        a, b, c, d, e, f, g, h, i, j, k = zip(*(row if len(row) == 11 else (*row, 0) for row in rows))
-        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), np.array(j, float), np.array(k, int), side)
+        a, b, c, d, e, f, g, h, i, j, k, m = zip(*((*row, *(0, 1.0)[len(row) - 10:]) for row in rows))
+        return cls(*(np.array(v, float) for v in (a, b, c, d, e, f)), np.array([many(v, BALLS, 4) for v in g]), np.array([many(v, LINES, 7) for v in h]), np.array(i, float), np.array(j, float), np.array(k, int), np.array(m, float), side)
 
     def __len__(self):
         return len(self.which)
@@ -123,6 +126,7 @@ def ease(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO, 
         level, on, over_ = BEHIND_TO
         far_back = (u * behind[:, :, None]).sum(-1) - level - on * np.maximum(-(u * up[:, :, None]).sum(-1), 0.0) + over_ * np.maximum((u * across[:, :, None]).sum(-1), 0.0)
         cost = cost + BEHIND * np.maximum(far_back, 0.0) ** 2 * (np.abs(places.back).sum(1) > 0)[:, None]
+        cost = cost + ACROSS * np.maximum((v * across[:, :, None]).sum(-1) - ACROSS_TO, 0.0) ** 2
         cost = cost + RAISED * np.maximum((u * up[:, :, None]).sum(-1) + .5, 0.0) + ROUND * by * by
     else:
         cost = BENT * np.maximum(np.arccos(np.clip(v[..., 0], -1, 1)) - EASY_BENT, 0.0) ** 2
@@ -186,7 +190,7 @@ def each_cost(places: Places, long: float, at, L, clear: bool = True, some=ROUND
 
     def of(i):
         c, _ = ease(places, long, at[i:i + step], L[i:i + step], clear, some)
-        each = np.stack([[c[:, mine & (places.other == k) | mine & (places.other < 0)].min(1) - places.dear[mine].min() for k in range(max(int(places.other.max()), 0) + 1)] for mine in (places.which == k for k in np.unique(places.which))], 1)
+        each = np.stack([[places.counts[mine].max() * (c[:, mine & (places.other == k) | mine & (places.other < 0)].min(1) - places.dear[mine].min()) for k in range(max(int(places.other.max()), 0) + 1)] for mine in (places.which == k for k in np.unique(places.which))], 1)
         return .8 * each.max(1) + .2 * each.mean(1)
 
     parts = range(0, len(at), step)

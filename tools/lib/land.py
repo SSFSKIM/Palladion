@@ -1,6 +1,6 @@
 """tools/land — land a pull request on `main`, the only way code reaches trunk (C1 FD2).
 
-  tools/land <branch | PR number> [--owe HOST]... [--message TEXT] [--dry-run]
+  tools/land <branch | PR number> [--owe mac|l4 [--run-dir DIR]] [--message TEXT] [--dry-run]
 
 Under the land lock (<git common dir>/palladion-land.lock, which every writer to
 `main` takes, through `lockf -t 300 <lock> <command>` on macOS), it:
@@ -12,8 +12,10 @@ Under the land lock (<git common dir>/palladion-land.lock, which every writer to
   3. requires every premerge context green on that exact commit: the hosted
      check `premerge (linux)` and the statuses `tools/gate run premerge --post`
      sets (`premerge (mac)`, `premerge (l4)`, `premerge (cross)`), as named in
-     that commit's ci/hosts.toml; `--owe HOST` excuses one host's context, and
-     the debt is printed and written on the pull request;
+     that commit's ci/hosts.toml. `--owe mac` or `--owe l4` excuses that machine's
+     contexts, one machine and never both, to be paid within a day; the pull request
+     and the merge commit say what is owed, job by job where `--run-dir` names the
+     gate's run (debt);
   4. requires that what was tested is what lands, so that two candidates tested on
      one tip never both land untested against each other (the second merges `main`
      and passes again). Either every commit of `origin/main` that the head lacks
@@ -33,9 +35,11 @@ So at lock entry and exit local `main` equals `origin/main`.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -108,9 +112,13 @@ def commit_states(sha: str, cwd: Path) -> tuple[dict[str, str], dict[str, str]]:
     return statuses, checks
 
 
-# The one exception FD2 grants: the L4 is down. Its machine's contexts (the l4 and
-# cross hosts both run there) are then owed; nothing else may be waived.
-OWABLE = {"l4"}
+# What FD2 lets a landing owe, and nothing else: the contexts of one machine, so that Linux and one GPU backend are always
+# green on the head. The L4 (its l4 and cross hosts both run there) where it is down; the Mac where its checks are late (the
+# owner, 2026-12-28, knowing that `main` may be broken on a Mac meanwhile). Then cross, which compares the two, is still asked.
+OWABLE = ("l4", "mac")
+PAID_WITHIN = datetime.timedelta(hours=24)
+# A failed test as its runner names it: pytest's summary, ctest's list, a GoogleTest binary run by itself.
+FAILED_RE = re.compile(r"^FAILED (\S+::.*?)(?: - .*)?$|^\s+\d+ - (\S+) \([^()]+\)|^\[  FAILED  \] (\S+) \(\d+ ms\)")
 
 
 def config_at(sha: str, cwd: Path) -> gate.Config | None:
@@ -124,8 +132,43 @@ def config_at(sha: str, cwd: Path) -> gate.Config | None:
     return gate.load_config(cwd, sources)
 
 
-def some(names: list[str]) -> str:
-    return ", ".join(names[:5]) + (" ..." if len(names) > 5 else "")
+def some(names: list[str], most: int = 5) -> str:
+    return ", ".join(names[:most]) + (" ..." if len(names) > most else "")
+
+
+def debt(run_dir: Path, cfg: gate.Config, contexts: list[str], head: str) -> str:
+    """What a landing without `contexts` owes, by the records of the gate's run in `run_dir`: of the premerge jobs of the hosts
+    that these are the contexts of, those that passed on `head`, those that were red there, with their tests, and the rest."""
+    try:
+        tested = (run_dir / "tested").read_text().split()
+    except OSError:
+        raise Refused(f"--run-dir {run_dir}: no run of the gate is there") from None
+    if tested != [head, "clean"]:
+        raise Refused(f"--run-dir {run_dir}: its run is of {' '.join(tested)[:18] or 'nothing'}, not of {head[:12]}")
+    hosts = [h for h, spec in cfg.hosts.items() if spec.get("status") in contexts]
+    nodes = sorted(gate.plan(cfg, ["premerge"], hosts))
+    passed, red, rest = [], [], []
+    for job, host in nodes:
+        d, name = gate.node_dir(run_dir, host, job), job if len({h for _, h in nodes}) == 1 else f"{job}@{host}"
+        try:
+            rec = json.loads((d / "status.json").read_text())
+        except (OSError, ValueError):
+            rec = {}
+        at = rec.get("commit")
+        if at == head and rec.get("status") == "pass":
+            passed.append(name)
+        elif at == head and rec.get("status") == "fail":
+            try:
+                log = (d / "log.txt").read_text(errors="replace").splitlines()
+            except OSError:
+                log = []
+            tests = dict.fromkeys(next(filter(None, m.groups())).lstrip("./") for x in log if (m := FAILED_RE.match(x)))
+            red.append(f"{name}: {some(list(tests), 20) or rec.get('reason') or 'no test named'}")
+        else:
+            rest.append(f"{name} (passed at {at[:12]})" if at and rec.get("status") == "pass" else name)
+    lines = [*(f"- red: {x}" for x in red), *([f"- hadn't run: {', '.join(rest)}"] if rest else []),
+             *([f"- passed: {', '.join(passed)}"] if passed else [])]
+    return "\n".join([f"By the gate's run {run_dir.name} at {head[:12]}:", *lines])
 
 
 def merge_of(trunk: str, head: str, co: Path) -> tuple[str, list[str]]:
@@ -204,6 +247,11 @@ def land(a) -> int:
     want_checks: list[str] = []
     want_statuses: list[str] = []
     owed: list[str] = []
+    for h in a.owe:
+        if h not in OWABLE:
+            raise Refused(f"--owe {h}: only {' or '.join(OWABLE)} may be owed (FD2)")
+    if len(set(a.owe)) > 1:
+        raise Refused(f"--owe {' --owe '.join(a.owe)}: one machine at a time, so that one GPU backend is green on the head (FD2)")
     trunk_cfg = config_at("origin/main", main_co)
     for cfg in (trunk_cfg, config_at(head, main_co)):
         if cfg is None:
@@ -219,8 +267,6 @@ def land(a) -> int:
         for c in gate.required_statuses(cfg):
             want_statuses += [c] if c not in want_statuses else []
         for h in a.owe:
-            if h not in OWABLE:
-                raise Refused(f"--owe {h}: only {', '.join(sorted(OWABLE))} may be owed (FD2: the L4 is down)")
             # every context whose role runs on the same machine (load_config names one per
             # `ssh` value in a file without machine tables)
             machine = cfg.hosts.get(h, {}).get("machine")
@@ -229,6 +275,7 @@ def land(a) -> int:
     if not want_checks or not want_statuses:
         raise Refused("no premerge contexts are defined (ci/hosts.toml)")
     statuses, checks = commit_states(head, main_co)
+    owed = [c for c in owed if statuses.get(c) != "success"]
     missing = [f"{c} (check run {checks.get(c, 'absent')})" for c in want_checks if checks.get(c) != "success"]
     missing += [f"{c} (status {statuses.get(c, 'absent')})" for c in want_statuses
                 if c not in owed and statuses.get(c) != "success"]
@@ -247,15 +294,23 @@ def land(a) -> int:
                           f"was not tested there: {some(new)}. Merge main into the branch, push, and pass premerge again")
         print(f"land: merging origin/main changes nothing in {head[:12]} but documents that nobody reads")
 
+    note = ""
+    if owed:
+        by = datetime.datetime.now(datetime.timezone.utc) + PAID_WITHIN
+        note = (f"Owed: {', '.join(owed)} (landed without it). To be paid by {by:%Y-%m-%d %H:%M} UTC: by the next landing's gate "
+                "there, or by a run at main.")
+        if a.run_dir:
+            note += "\n\n" + debt(Path(a.run_dir).expanduser(), config_at(head, main_co), owed, head)
+        print(f"land: {note}")
     if a.dry_run:
         print(f"land: #{pr['number']} at {head[:12]} would land (dry run)")
         return 0
     body = a.message or ""
-    if owed:
-        note = "Owed: " + ", ".join(owed) + " (landed without it; clear before the child closes)"
-        body = (body + "\n\n" + note).strip()
+    if note:
+        said, _, last = body.rpartition("\n\n")
+        said, last = (said, last) if re.match(r"[\w-]+: ", last) else (body, "")  # git reads its trailers at a body's end
+        body = "\n\n".join(x for x in (said, note, last) if x)
         gh("pr", "comment", str(pr["number"]), "--body", note, cwd=main_co)
-        print(f"land: {note}")
     subject = f"Merge #{pr['number']} {pr['headRefName']} ({head[:12]})"
     gh("pr", "merge", str(pr["number"]), "--merge", "--match-head-commit", head, "--subject", subject,
        "--body", body, cwd=main_co)
@@ -275,11 +330,14 @@ def land(a) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="tools/land", description=__doc__.split("\n\n")[0])
     ap.add_argument("pr", help="the pull request: its branch name or number")
-    ap.add_argument("--owe", action="append", default=[], metavar="HOST",
-                    help="land without this host's premerge context (printed and written on the pull request)")
+    ap.add_argument("--owe", action="append", default=[], metavar="mac|l4",
+                    help="land without this machine's premerge contexts, to be paid within a day (written on the pull request)")
+    ap.add_argument("--run-dir", metavar="DIR", help="with --owe: the gate's run at this head, whose records say which jobs are owed")
     ap.add_argument("--message", help="merge commit body")
     ap.add_argument("--dry-run", action="store_true", help="check everything, merge nothing")
     a = ap.parse_args(argv)
+    if a.run_dir and not a.owe:
+        ap.error("--run-dir says what --owe leaves owed")
     if not os.environ.get("PALLADION_LAND_LOCKED"):
         relock(argv)
     return land(a)
