@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import palladion as P
-from palladion.core.finish import WORDS
+from palladion.core.finish import SETS, WORDS
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
@@ -208,7 +208,7 @@ def test_a_finish_by_its_name_gives_way_to_a_word(finishes):
     s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
     s.wait(.5)
     half, end = (x for x, _ in finishes(s, 5, 12))
-    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.175) and not half.get("grain") and half["halation"] == pytest.approx(.15)
+    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.175) and half["contrast_color"] == pytest.approx(.35) and not half.get("grain") and half["halation"] == pytest.approx(.15)
     assert half["vignette"] == pytest.approx(.2) and not end.get("vignette")
     s = scene(dot())
     s.play(s.camera.animate(rate_func=P.linear).set(finish="film"))
@@ -294,6 +294,29 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
     assert {**got, "fixed": 0} == {**whole, "fixed": 0, "time": got.get("time")} and under == 0
     (first, _), = finishes(alone, 5, at=Fraction(1, 2))
     assert {**first, "fixed": 0} == {**got, "fixed": 0}
+
+
+def test_only_a_lit_picture_takes_the_share_that_a_films_contrast_gives_to_colours_and_at_1_it_is_the_look_before(finishes, monkeypatch):
+    def flat(**words):
+        s = scene(dot(), P.Text("a page"))
+        s.camera.set(**words) if words else None
+        s.wait(1)
+        return s
+
+    def lit(**words):
+        s = scene(stone())
+        s.camera.set(**words) if words else None
+        s.wait(1)
+        return s
+
+    ax = P.ThreeDAxes()
+    others = lambda: [s.to_wire() for s in (flat(), flat(contrast=1.3), lit(finish=None), lit(finish=None, contrast=1.3), scene(ax, ax.plot_surface(lambda x, y: P.expr.sin(x) * y)))]  # noqa: E731
+    got, now, one, own = others(), *(finishes(lit(**w), 5)[0][0] for w in ({}, {"contrast_color": 1}, {"contrast_color": .8}))
+    monkeypatch.setitem(SETS, "film", {k: v for k, v in SETS["film"].items() if k != "contrast_color"})  # the set before the word
+    assert others() == got
+    before = finishes(lit(), 5)[0][0]
+    assert one == before
+    assert now == {**before, "contrast_color": pytest.approx(.35)} and own == {**before, "contrast_color": pytest.approx(.8)}
 
 
 def test_a_look_of_ones_own_is_finished_by_its_author(tmp_path):
