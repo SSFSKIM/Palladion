@@ -6,6 +6,25 @@
 
 An agent that writes a film needs figures that act: that stand, turn, walk, reach, wave and look, drawn by any hand or by an image model, in motion that reads as animation and not as a puppet's. The owner set the bar at 2D feature film, not at explainer video. When this is done an author gives a figure's drawings and joints, says poses and moments, and gets that; and a theme changes a scene's colours, lines and type without touching what is in it.
 
+## Where it stands at the pause (2026-12-29)
+
+The owner paused new work on 2026-12-28, to look at what has been made and to think the roadmap over. What was in hand was finished; what follows was begun or designed and waits. Their two verdicts of that day (in "The shot that judges them") put the basics of a body first: what it does by itself while hands and feet act.
+
+**Handed in for the 55th landing**: heads and bodies that turn whole, with the other half made by the figure; cloth and straps that hang over things; feelings that change and ways of walking; contact of any part of a body; hands in hands, on wrists and round things; smooth borders where a bent picture folds, and cast shadows that grow softer (these two through `c2/55`, which joins when it is proven on the cards).
+
+**Built, in no landing**: `c2/answers`, the body that answers its limbs ([design](../specs/2026-12-28-c2-body-answers-design.md)). An author says what the hands push, pull or lift; feet, hips, back and head do the rest, in balance and in the order of its cause.
+
+**When work goes on, in this order:**
+
+1. `c2/figures-55`, or the main that holds it, merged into `c2/answers`; then older scenes with `answers=1` beside what they were. Whether figures answer by themselves is decided from those pictures.
+2. A turn that goes part after part by itself: eyes, head, chest, hips, the feet in steps ([design](../specs/2026-12-28-c2-turns-design.md), with what recordings of people show). It comes before the other two because the plain turn that an author writes without knowing more still looks poor. For the owner's eye: how far the parts are pulled apart, 1.0, 1.4 and 1.8 of the recordings, side by side.
+3. What somebody feels in shoulders, breath, stance and free hands, and a figure that stands still and is alive ([design](../specs/2026-12-28-c2-feelings-in-the-body-design.md)).
+4. The cost of a contact: about 2 ms of a frame for each, where its page allows .1.
+5. A hand that takes what hangs from its own figure (keys on a belt); what is known of it stands under "Known and left".
+6. The next drawn shot, of another figure in another look, by a maker who has these. That one says whether the basics hold, not the porter's.
+
+Each design ends with what is open and its first step.
+
 ## Decisions
 
 **D1. Drawings first, bones second.** A figure's part is a drawing, and it may have several (three views of a head, an open hand and a closed one). Marks or joints bend a drawing a short way; past that another drawing is shown, from one frame to the next. No smooth motion of rigid pieces alone holds up beside the films named (the ledger `2026-12-23-c2-rigs-needs.md`, last section).
