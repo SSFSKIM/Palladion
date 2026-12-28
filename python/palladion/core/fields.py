@@ -189,7 +189,7 @@ class SampledField(tables.Table):
         together: an array of their shape by the column's width, step by step as cpp/eval/src/fields.cpp GridField has it. A
         place or a moment that is not a number gives none."""
         if self.columns[column].maker is not None:
-            raise ValueError(f"column {self.columns[column].name!r} is made by a shader in each frame, so no script and no label can read a number of it: work it out in Python too, or show it by a surface or a shader")
+            raise ValueError(f"column {self.columns[column].name!r} is made by a shader in each frame, so no script and no label can read a number of it: work it out in Python too, or show it by a surface, rows or a shader")
         c, columns = self.columns[column], {x.name: x for x in self.columns}
         *q, seconds = np.broadcast_arrays(*(np.asarray(p, float) for p in place), np.asarray(seconds, float))
         q = [(p - a.first) / a.step for p, a in zip(q, self.axes, strict=True)]

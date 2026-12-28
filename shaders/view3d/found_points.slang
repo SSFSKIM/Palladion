@@ -37,7 +37,6 @@ FoundPoint found(Shaded* v, MaterialView* view, uint* draws, Surface on, int2 p,
     ImageHead* of = (ImageHead*)(draws + view->heads) + look;
     o.light = of->bits != 0u ? words3((uint*)of + of->bits + 12) : 0.0;
     o.at = heldPoint(pointOf(v, chunk, of, on, position, p, reads, moved), reads, view->none);
-    o.by.ownX = o.at.ownX, o.by.ownY = o.at.ownY, o.by.carried = (reads & kReadsCarried) != 0u;
     return o;
 }
 // Where the record of the point at a materialPlace goes.

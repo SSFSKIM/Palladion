@@ -115,6 +115,9 @@
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
+# 86: a surface whose points go on from where its source puts them: Surface.bend.
+#     What is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong; below a
+#     Copies whose rows place it on other things, once a row.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 #     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
@@ -129,8 +132,10 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 #     And a picture as the file it was in, named by its digest: ImageData.file, opaque, left, top; Blob.name.
-# 87: a window far away: Light.width and Light.height of a Directional, in radians.
-#     Clear solids: Surface.clear (ClearBody).
+# 87: triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
+#     And of what stands so close that far copies may be fewer and larger: Copies.thins.
+#     And clear solids: Surface.clear (ClearBody).
+#     And a window far away: Light.width and Light.height of a Directional, in radians.
 #     Liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh
 #     without a mesh, ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
 #     And how values went over the film, as a field over its seconds: SampledField.followed (Followed).
@@ -138,4 +143,4 @@
 #     And smoke that comes out in patches: Vent.patches.
 #     And heaps, sand and snow and mud: LiquidSolver.heap (HeapStuff), and where the pattern of a mesh that bends lies: ShapeMesh.owns.
 version = 87
-fingerprint = "cbd2e41ada4cce906b5832f18430f8a16199825f1ab6bd2cd5a85115f749895c"
+fingerprint = "dbd448f9049cc8430cbeab209ea6d71eed31b97f9c261d57175af77ac7293a1e"

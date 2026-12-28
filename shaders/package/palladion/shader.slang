@@ -672,9 +672,6 @@ public static const uint kReadsValue = 8u;
 // Of a painted surface or a paint whose code draws its own edges a pixel wide, by `at.pixel` or an Amount: it is asked at one place a pixel. Else
 // where its answers change within a pixel it is asked at up to 16 of its places, and the picture is their mean.
 public static const uint kAskedOnce = 16u;
-// Of stuff that flows and says where the pattern on it has come to lie, sand, snow, mud: `at.own`, and so at.noise and at.uneven, go along with it. On any
-// other mesh it changes nothing.
-public static const uint kReadsCarried = 64u;
 
 // A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it, over all
 // directions. A polished surface whose spread is left out sparkles. What tangentNormal, uneven and raised give, and withNormal takes it as it is.

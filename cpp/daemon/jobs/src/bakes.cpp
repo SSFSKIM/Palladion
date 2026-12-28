@@ -161,7 +161,11 @@ class Times {
         std::vector<std::uint32_t> shown, std::vector<std::uint32_t> formulas, const S::Bake& run, std::function<std::pair<std::int64_t, double>(std::int64_t)> told = [](std::int64_t t) { return std::pair{t, 1.}; })
       : told_(std::move(told)), e_(e), as_(as_of(run)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)), rests_(run.from_rest()) {}
   /// And of these, that are copied, where the copies are.
-  void copied(std::vector<std::uint32_t> of) { copied_ = std::move(of); }
+  void copied(std::vector<std::uint32_t> of) {
+    for (const auto n : of)
+      if (e_.places_on_card(*e_.copied_by(n))) not_yet("touches copies placed by a shader's field; their places are the card's alone");
+    copied_ = std::move(of);
+  }
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -549,8 +553,14 @@ sim::ClothPoints picked(const Bent& k, const std::vector<V3>& at, const std::vec
   }
   return out;
 }
+/// What a run reads of a form is what is drawn of it: a group's bending is in the points of a formula's surface alone yet.
+void not_bent(const S::Composition& comp, std::uint32_t node) {
+  const S::Surface& s = *comp.nodes()->Get(node)->kind_as_Surface();
+  if (s.bend() && !s.source_as_ParametricSurface()) not_yet("meets " + called(comp, node) + ", which a bending of the group that holds it moves point by point, and only a formula's surface is met as it is bent");
+}
 /// Its triangles, and what its points are at the run's first moments (none yet).
 Skin skin_of(const Setup& u, std::uint32_t node) {
+  not_bent(u.comp, node);
   const S::Surface& s = *u.comp.nodes()->Get(node)->kind_as_Surface();
   Skin out;
   const auto faces = [&](const flatbuffers::Vector<std::uint32_t>* indices, const flatbuffers::Vector<std::uint32_t>* points) {
@@ -594,6 +604,7 @@ Skin skin_of(const Setup& u, std::uint32_t node) {
 
 /// Of a surface that is copied, all its copies as one skin in its own space, as they are at the run's first moment `t`. They have to stay.
 Skin with_copies(const Setup& u, std::uint32_t node, Skin skin, std::int64_t t) {
+  if (u.evaluator.places_on_card(*u.evaluator.copied_by(node))) not_yet("meets the copies of " + called(u.comp, node) + ", placed by a shader's field; their places are the card's alone");
   const eval::EvaluatedScene s = u.evaluator.evaluate_as(as_of(u.bake), u.seen(t), u.told(t));
   const auto still = u.evaluator.copies_key(node, s);
   for (std::uint32_t n = 1; n <= u.last(); ++n)
@@ -902,6 +913,7 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
 
   const auto by_itself = [&](Bent& k, const char* how) {  // whether its points move by themselves
     const S::Surface& s = *u.comp.nodes()->Get(k.node)->kind_as_Surface();
+    not_bent(u.comp, k.node);
     k.mesh = s.source_as_SampledMesh(), k.skin = s.source_as_SkinnedMesh() != nullptr;
     if (k.mesh) {
       if (worked_out(u.comp, k.node)) not_yet(how + called(u.comp, k.node) + ", which is worked out itself; two that act on each other are not done yet");
@@ -1959,6 +1971,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
       kept.push_back({t->within(), t->within()}), strengths.push_back({t->within(), S::PropertyId::Skew});
       for (const std::uint32_t look : *t->of()) {
         const S::Surface& s = *u.comp.nodes()->Get(look)->kind_as_Surface();
+        if (s.bend()) not_yet("has " + called(u.comp, look) + " in " + called(u.comp, t->within()) + ", which a bending of the group that holds it moves point by point, and what is stiff keeps its shape");
         const bool rig = s.source_as_SkinnedMesh() != nullptr;
         if (rig || (s.source_as_ParametricSurface() && !u.evaluator.surface_points_inputs(look, begins).empty())) shapes.push_back({look, t->within()}), formulas.push_back(look);
         if (const S::SampledMesh* m = s.source_as_SampledMesh(); m && m->samples()->size() > 1) not_yet("has " + called(u.comp, look) + " in " + called(u.comp, t->within()) + ", whose points move by themselves, and what is stiff keeps its shape");

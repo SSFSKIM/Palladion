@@ -218,8 +218,8 @@ class Parts:
 
 
 class _Sizes:
-    """The size and the middle of each part of one tree, as its own `width`, `height` and `get_center()` say them. Those
-    read every point a layer holds; here each shape is read once, and a layer is as large as what it holds."""
+    """The size and the middle of each part of one tree, along x and y. Each shape is read once, and a layer
+    is as large as what it holds."""
 
     def __init__(self):
         self.of: dict = {}
@@ -228,7 +228,7 @@ class _Sizes:
         try:
             box = self.box(m)
             if box is None:
-                w, h = float(m.width), float(m.height)
+                w, h = float(m.width), float(m._picture_height())
                 x, y = (float(v) for v in m.get_center()[:2])
             else:
                 (w, h), (x, y) = box[0, 1] - box[0, 0], (box[1, 0] + box[1, 1]) / 2

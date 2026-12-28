@@ -66,10 +66,10 @@ struct FoundPush {
   Bytes k, s, more, first;
 };
 static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
-constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kAskedOnce = 16, kReadsCarried = 64, kPainted = 1u << 31, kLampsFrom = 8;
+constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kAskedOnce = 16, kReadsOwnWays = 64, kPainted = 1u << 31, kLampsFrom = 8;
 constexpr U kPacked = 1u << 30;  // of a Run's count
 /// The words of a point as writeMaterialPoint writes it.
-constexpr U written_words(U reads) { return 13 + (reads & kReadsUv ? 5 : 0) + (reads & kReadsUv2 ? 4 : 0) + (reads & kReadsColor ? 6 : 0) + (reads & kReadsValue ? 3 : 0) + (reads & kReadsCarried ? 4 : 0); }
+constexpr U written_words(U reads) { return 13 + (reads & kReadsUv ? 5 : 0) + (reads & kReadsUv2 ? 4 : 0) + (reads & kReadsColor ? 6 : 0) + (reads & kReadsValue ? 3 : 0) + (reads & kReadsOwnWays ? 3 : 0); }
 
 /// What a frame's surfaces wear; throws std::invalid_argument where the context has none.
 const FrameData& data_of(const void* frame);

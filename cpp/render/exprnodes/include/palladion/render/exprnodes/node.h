@@ -38,6 +38,8 @@ inline constexpr char kTapeImplementation[] = "exprnodes.tape";
 inline constexpr char kTapeGroup[] = "tape";
 inline constexpr char kKernelImplementation[] = "exprnodes.kernel";
 inline constexpr char kKernelGroup[] = "kernel";
+inline constexpr char kTapeBend[] = "bend.tape", kKernelBend[] = "bend.kernel";  // of engine.bend, in the same groups
+inline constexpr char kTapeForms[] = "forms.tape", kKernelForms[] = "forms.kernel";  // of engine.forms: the tape's refuses by name
 
 /// How an implementation is registered. Production takes the defaults.
 struct Options {

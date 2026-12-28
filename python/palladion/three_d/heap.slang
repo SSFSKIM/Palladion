@@ -10,7 +10,7 @@ struct Grains : ISurfaceMaterial {
         [Range(0, 1)] float uneven;        // how much its skin rises and falls, by the grains' size
         [Range(0, 1)] float glint;         // the share of grains that mirror the light
     };
-    static const uint reads = kReadsCarried;
+    static const uint reads = 0u;
     static Material eval(Params p, MaterialPoint at) {
         const float often = 0.5 / p.grain;
         const float spot = at.noise(float3(often), 2) - 0.5, stain = at.noise(float3(7.0), 4, float3(0), 3) - 0.5, clump = at.noise(float3(often / 24.0), 4, float3(0), 5) - 0.5;

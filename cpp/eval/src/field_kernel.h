@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
-#include "scene_impl.h"
+#include "palladion/eval/fields.h"
 
 namespace palladion::eval {
 
@@ -21,6 +21,7 @@ struct KernelReading {
   std::shared_ptr<const GridField> field;
 };
 Graph with_fields(const Graph& kernel, std::span<std::uint32_t> outputs, const std::function<KernelReading(std::uint32_t)>& read,
-                  const std::function<std::uint32_t(std::uint32_t)>& moment, std::vector<std::uint32_t>& leaves, std::vector<KernelInfo::Field>& fields, std::string& error);
+                  const std::function<std::uint32_t(std::uint32_t)>& moment, std::vector<std::uint32_t>& leaves, std::vector<KernelField>& fields, std::string& error,
+                  bool slopes = true);
 
 }  // namespace palladion::eval

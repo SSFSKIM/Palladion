@@ -983,12 +983,24 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   EXPECT_NE(metal.find("csPackage"), metal.npos);
 }
 
+TEST(Shaderc, AMaterialThatLooksAtItsOwnWaysIsToldThem) {
+  const auto of = [](const std::string& body) { return surface(material("return metalRough(" + body + ", 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.ownX); }\n"), true); };
+  const auto looks = of("resolved(0.1, wide(at))"), names = of("p.x");
+  ASSERT_EQ(said(looks->compiled->messages) + said(names->compiled->messages), "");
+  EXPECT_EQ(looks->compiled->reads & ~(1u << 28), 64u);  // without kDrawsByPlace
+  EXPECT_EQ(names->compiled->reads, 0u);  // the text has it, and the code does not run it
+  EXPECT_EQ(names->compiled->codes.size(), 4u);  // for all places and for the first answers alone, each for both backends
+  // What is shipped is then what a text without the name gives.
+  const auto plain = surface(material("return metalRough(p.x, 0.0, p.x);", "float x;", "0u", "float wide(MaterialPoint at) { return length(at.positionX); }\n"), true);
+  EXPECT_EQ(names->compiled->codes[0]->code, plain->compiled->codes[0]->code);
+}
+
 TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
   EXPECT_EQ(why(material("return metalRough(at.uv.xyx, 0.0, p.x);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.1, 0.0, 0.9)));")), "look.slang:2: reads the point's tangent, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(at.uv2.xyx, 0.0, p.x);", "float x;", "kReadsUv")), "look.slang:2: reads the point's uv2, and its `reads` is without kReadsUv2: it would be 0\n");
-  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "32u")), "look.slang:2: has a `reads` of 32; it is made of kReadsUv, kReadsUv2, kReadsColor, kReadsValue, kReadsCarried and kAskedOnce, or 0\n");
+  EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor, kReadsValue and kAskedOnce, or 0\n");
   EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears\n");
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
 }

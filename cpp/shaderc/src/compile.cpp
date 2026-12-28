@@ -952,9 +952,15 @@ class Job {
     out_->reads = o.bits[0];
     if (block.painted && o.bits[1] > kMostLamps) return say("has `lamps` of " + std::to_string(o.bits[1]) + "; a surface names 0 to " + std::to_string(kMostLamps) + ", and the light of the others is in light.together and light.rest");
     out_->lamps = std::uint8_t(o.bits[1]);
-    if (out_->reads & ~(31u | 64u)) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor, kReadsValue, kReadsCarried and kAskedOnce, or 0");
+    if (out_->reads >= 32) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor, kReadsValue and kAskedOnce, or 0");
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
+    // Of the points that an own pass writes, whose words the kernels that read them have to agree on: `place` is one of them.
+    static const std::regex ways("\\bown[XY]\\b");
+    // One that is asked at several places of a pixel is told `own` at each by those ways.
+    if ((block.painted && !(out_->reads & kAskedOnce) && std::any_of(used.begin() + kPointOwn, used.begin() + kPointOwnX, [](bool b) { return b; })) || std::any_of(used.begin() + kPointOwnX, used.begin() + kPointNormal, [](bool b) { return b; }) ||
+        (placed_ && std::any_of(q_.files.begin(), q_.files.end(), [](const auto& f) { return std::regex_search(code_of(f->text), ways); })))
+      out_->reads |= kReadsOwnWays;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
     if (placed_) out_->reads |= kStatesPlace;

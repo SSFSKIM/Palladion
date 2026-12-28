@@ -336,6 +336,12 @@ static bool membership_changes(const Lines* line, const Copied* copied) {
           if (!(t->rows_key(m) == t->rows_key(first))) to.rows[i] = to.values[i] = true;
           if (v.of == Of::Stored && t->sampled(v.column) && (m.k != first.k || m.share != first.share)) to.values[i] = true;
         }
+        if (v.fields && w.textures)
+          for (const auto& f : v.fields->reads)
+            for (std::uint32_t t = 0; t < f.textures; ++t) {
+              const auto at = v.fields->first + f.first + t;
+              if (texture_hash((*w.textures)[k * w.ask->plan.textures + at]) != texture_hash((*w.textures)[at])) to.values[i] = true;
+            }
         for (std::size_t n = from; n < from + v.leaves.size(); ++n)
           if (w.leaves[k * all + n] != w.leaves[n]) to.values[i] = true;
       }
@@ -543,17 +549,26 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
         if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
-        if (d.shape && d.shape->at.size() == 2) {
+        const auto between = [](Kernel& k) {
+          const std::size_t n = k.leaf_count;
+          if (k.params.size() != 2 * n) return;
+          std::vector<float> mean(n);
+          for (std::size_t j = 0; j < n; ++j) mean[j] = mix(k.params[j], k.params[n + j], .5);
+          k.params.insert(k.params.begin() + std::ptrdiff_t(n), mean.begin(), mean.end());
+        };
+        if (d.shape && shape_steps(*d.shape) == 2) {
           auto shape = std::make_shared<Shape>(*d.shape);
-          shape->at.insert(shape->at.begin() + 1, shape->middle);
+          if (shape->at.size() == 2) shape->at.insert(shape->at.begin() + 1, shape->middle);
+          between(shape->bend);
           to.shape = std::move(shape);
         }
-        const std::size_t n = d.kernel.leaf_count;
-        if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
-          std::vector<float> mean(n);
-          for (std::size_t k = 0; k < n; ++k) mean[k] = mix(d.kernel.params[k], d.kernel.params[n + k], .5);
-          to.kernel.params.insert(to.kernel.params.begin() + std::ptrdiff_t(n), mean.begin(), mean.end());
-        }
+        if (d.kind == Draw3::Kind::Kernel) between(to.kernel);
+        for (DrawMark& m : to.marks)
+          if (m.into.size() == 2) {
+            CutterPlace mean;
+            for (std::size_t n = 0; n < mean.size(); ++n) mean[n] = (m.into[0][n] + m.into[1][n]) / 2;
+            m.into.insert(m.into.begin() + 1, mean);
+          }
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = run.places = 3, run.reach = from.reach;

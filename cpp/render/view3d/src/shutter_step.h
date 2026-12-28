@@ -40,6 +40,9 @@ struct ShapePush {
   U none = 0;
   Address nearest = 0, given = 0;
 };
+struct ShapeMesh {  // shape.slang's Mesh
+  Address now, from, to, indices;
+};
 struct ShapeCopiesPush {
   Address ends, chunks, meshes, now, from, to;
   U first, bits;
