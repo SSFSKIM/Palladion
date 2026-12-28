@@ -13,7 +13,7 @@ and "pushes", how much it works at what is to move."""
 from __future__ import annotations
 
 import math
-from typing import Callable, Mapping, NamedTuple, Sequence
+from typing import Callable, Iterable, Mapping, NamedTuple, Sequence
 
 import numpy as np
 
@@ -22,13 +22,16 @@ from palladion.core import Path
 from palladion.light.form import flattened
 from palladion.mobject.frame import Frame
 from palladion.mobject.membership import _PROBE, _affine, alone, to_scene
+from palladion.mobject.tracker import ValueTracker
+from palladion.mobject.values import fold
 
+from .bodies import Body, between, leans_on
 from .chain import Chain
 from .parts import Carried, all_along, edge_of, map_of, outlines
 from .passing import Joined
 from .places import GROUND, Follow
 from .points import Place
-from .reads import NONE3, _script, goes_by, now, world_of
+from .reads import NONE3, Pair, _script, goes_by, now, world_of, write
 from .skeleton import SIDES, Moves, Placed, _up_from
 from .sheet import in_reach
 from .shoved import shoved
@@ -65,6 +68,10 @@ STEPS = 3
 LIMIT = .7
 #: Up to which sine of its turn a figure that is drawn from several sides stands on its plane's edge, as it faces us.
 SIDEWAYS = .35
+#: How firmly what bears somebody stays while the rest of the body goes to what it is on itself.
+STAYS = .97
+#: How much of a face looks up that bears who is on it: a seat, a bed, a shoulder under a head.
+BEARS = .5
 #: An edge that something rests on is straight for at least so much of how large the part is.
 STRAIGHT = .8
 
@@ -189,12 +196,7 @@ class Straight(NamedTuple):
     def there(self, inwards: Callable) -> "Plane":
         """As it stands in the coordinates to which `inwards` takes a place of the scene."""
         m = world_of(self.of)
-        (ax, ay), (bx, by), (ox, oy) = (inwards((m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5])) for p in (self.a, self.b, self.out))
-        tx, ty = bx - ax, by - ay
-        long = X.sqrt(tx * tx + ty * ty + 1e-18)
-        nx, ny = -ty / long, tx / long
-        side = X.where(nx * (ox - ax) + ny * (oy - ay) < 0, -1.0, 1.0)
-        return Plane((ax, ay), (side * nx, side * ny), (tx, ty))
+        return Plane.through(*(inwards((m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5])) for p in (self.a, self.b, self.out)))
 
 
 class Plane(NamedTuple):
@@ -203,6 +205,16 @@ class Plane(NamedTuple):
     at: tuple
     out: tuple
     along: tuple = (0.0, 0.0)
+
+    @staticmethod
+    def through(a: tuple, b: tuple, before: tuple) -> "Plane":
+        """The one on which two places are, and before which is a third."""
+        (ax, ay), (bx, by), (ox, oy) = a, b, before
+        tx, ty = bx - ax, by - ay
+        long = X.sqrt(tx * tx + ty * ty + 1e-18)
+        nx, ny = -ty / long, tx / long
+        side = X.where(nx * (ox - ax) + ny * (oy - ay) < 0, -1.0, 1.0)
+        return Plane((ax, ay), (side * nx, side * ny), (tx, ty))
 
     def depth(self, p: tuple):
         """How deep a place is in it, below 0 outside."""
@@ -217,8 +229,6 @@ class Plane(NamedTuple):
 
 def face_of(thing, near: Sequence[float], size: float, what: str) -> Straight:
     """The side of a thing that is towards a place of the scene, all as it is at this line of the script. `size`: how large the part is that is there."""
-    if isinstance(thing, Place):
-        raise NotImplementedError(f"{what}: it can't rest on {thing!r} yet, a part of a figure")
     paths, near, best = outlines(thing), np.asarray(near, float), None
     if not paths:
         raise ValueError(f"{what}: {thing!r} has no outline to rest on")
@@ -255,6 +265,24 @@ def face_of(thing, near: Sequence[float], size: float, what: str) -> Straight:
         raise NotImplementedError(f"{what}: no side of {thing!r} is straight for as long as what is to rest there is large")
     _, h, (a, b), off = best
     return Straight(h, a, b, tuple(.5 * (a[k] + b[k]) + off[k] for k in (0, 1)))
+
+
+def _body_of(thing, near: np.ndarray, what: str) -> Body | None:
+    """Joints of a figure that something is told to rest on: one of its joints, or the figure, of which it is the nearest that has anything drawn; None of a thing."""
+    if isinstance(thing, Rests):
+        figure = thing._itself
+        them = {j: np.linalg.norm(figure[j].get_center()[:2] - near) for j in figure.skeleton.order if figure._skin(j, or_none=True) is not None}
+        if not them:
+            raise ValueError(f"{what}: nothing is drawn on {thing!r} that it could rest on")
+        return Body(figure, (min(them, key=them.get),))
+    if not isinstance(thing, Place):
+        return None
+    figure = thing.rig._itself
+    if not isinstance(figure, Rests) or thing.name not in figure.skeleton.rest:
+        raise NotImplementedError(f"{what}: it can't rest on {thing!r}, which is no joint of a figure: name a joint, `her[\"left shoulder\"]`, or her")
+    if figure._skin(thing.name, or_none=True) is None:
+        raise ValueError(f"{what}: nothing is drawn at {thing!r} that it could rest on")
+    return Body(figure, (thing.name,))
 
 
 def stands(h) -> tuple[np.ndarray, np.ndarray]:
@@ -301,7 +329,8 @@ def _holds(line: np.ndarray, at: np.ndarray) -> bool:
 # -- the body --------------------------------------------------------------------------------------------------------------
 class _Contact(NamedTuple):
     """A part on a face: the joint that it is of, its skin, where the face is, by how much it is on that, how hard it is pressed and how much it works at it; to which
-    side of the figure that lies; and whether it lies there, or is only not to go into it, as what is between two parts of a chain that do."""
+    side of the figure that lies; whether it lies there, or is only not to go into it, as what is between two parts of a chain that do; and how much of what would have it slide holds it
+    where it bears the figure. `body`: whose face is found anew as the two figures stand (`Rests._meet`)."""
 
     joint: str
     skin: Skin
@@ -312,6 +341,8 @@ class _Contact(NamedTuple):
     toward: int
     lies: bool = True
     of: tuple = ()
+    holds: object = None
+    body: Body | None = None
 
 
 class _Way(NamedTuple):
@@ -377,7 +408,20 @@ class Rests:
         self._on: list = []  # the faces it rests on, each with by how much
         self._shoves: dict = {}  # what goes along with a part of it (`shoved`)
         self._set_back: dict = {}  # by how much it sets a foot back to push
+        self._leans: set = set()  # what has been said of whom it leans on
+        self._alone: dict = {}  # where joints of it would be if it leaned on nobody who leans on it, which others go by
         self._reached_for: Mapping = {}  # what its hands and feet reach for in the pose that was worked out last
+
+    def _settles_others(self) -> None:
+        """Has whom it leans on follow what has been said of them, by whom it goes, and of it, if they go by that."""
+        real = self._itself
+        says = {c for c in real._said if c[1][0] == "against" and isinstance(real._faces.get((c[0], c[1][1])), Body)}
+        new, real._leans = says != real._leans, says
+        for f in real._faces.values():
+            if isinstance(f, Body):
+                f.figure._unsettled = f.figure._unsettled or new and bool(f.figure._alone)
+                if f.figure._unsettled:
+                    f.figure._settle()
 
     def _joints_of(self, name: str) -> dict[str, bool]:
         """The joints whose drawings are the part of that name, and whether each lies there or only keeps out: a back lies on its hips and its shoulders, for between them it goes in or out,
@@ -390,13 +434,24 @@ class Rests:
             return {j: j in firm for j in them[:them.index(firm[-1]) + 1]}
         return dict.fromkeys(s.find(name), True)
 
-    def _face_to(self, name: str, of: Against) -> None:
-        """Finds the side of a thing that a part is to rest on: the one that is towards it at the line of the script that first says so."""
+    def _face_to(self, name: str, of: Against, instead: Callable[[], Mapping] = dict) -> None:
+        """Finds the side of a thing that a part is to rest on: the one that is towards it at the line of the script that first says so, or, for an act, by what `instead` gives then."""
         real = self._itself
         if (name, of) in real._faces:
             return
         joints = real._joints_of(name)
-        at = now([v for j in joints for v in real._places[j].get_center()[:2]], f"where {name!r} is").reshape(-1, 2).mean(0)
+        real._settle()
+        world = [real.node.read_world(i) for i in (0, 1, 4, 5, 12, 13)]
+        places = [[real._places[j].node.read("translation", i) for i in (0, 1)] for j in joints]
+        at = now([[world[k] * x + world[k + 2] * y + world[k + 4] for k in (0, 1)] for x, y in places], f"where {name!r} is", instead=instead()).mean(0)
+        if (body := _body_of(of.of, at, repr(name))) is not None:
+            if body.figure is real:
+                raise NotImplementedError(f"{name!r}: it can't rest on {of!r}, a part of the same figure: a hand is put there, `{{\"right hand\": {{\"at\": figure[\"chest\"]}}}}`")
+            there = np.mean([body.figure[j].get_center()[:2] for j in body.joints], axis=0)
+            into = (there - at) / (np.linalg.norm(there - at) or 1.0)
+            real._faces[name, of] = body._replace(toward=1 if into[0] >= 0 else -1, way=into.tolist())
+            real._goes_in_turn()
+            return
         face = face_of(of.of, at, max(real._skin(j).size for j, lies in joints.items() if lies) * real._size(), repr(name))
         way = now([face.there(lambda p: real._inwards(p, captured=False, live=True)).out[0]], f"where {of!r} is")[0]
         into = now(face.there(lambda p: p).out, f"where {of!r} is")
@@ -592,49 +647,146 @@ class Rests:
         for name, what in self._said:
             if what[0] != "against" or of not in (None, name):
                 continue
-            seen = self._faces[name, what[1]].there(lambda p: self._inwards(p, captured=False, live=True))
-            face = self._posed_there(seen, at)
-            much = read(name, "rests") * read(name, what) * self._sideways()
-            self._on.append((seen, much))
-            toward = self._faces[name, what[1]].toward
-            out += [_Contact(j, skin, face, much, read(name, "press"), read(name, "pushes"), toward, lies, (name, what[1]))
+            of_it, much, face, body = self._faces[name, what[1]], read(name, "rests") * read(name, what) * self._sideways(), None, None
+            if isinstance(of_it, Body):
+                body = of_it
+            else:
+                seen = of_it.there(lambda p: self._inwards(p, captured=False, live=True))
+                face = self._posed_there(seen, at)
+                self._on.append((seen, much))
+            holds = read(name, "rubs") if of_it.way[1] < -BEARS else None
+            out += [_Contact(j, skin, face, much, read(name, "press"), read(name, "pushes"), of_it.toward, lies, (name, what[1]), holds, body)
                     for j, lies in self._joints_of(name).items() if (skin := self._skin(j, or_none=not lies)) is not None]
         return out
 
     def _short_of(self, name: str, instead: Mapping) -> tuple[float, float]:
         """How far a part is from what its poses have it against, in the scene, with other numbers `instead` of what some values are; and how long its legs are."""
         self._settle()
-        if self._views is None:
-            placed = {j: Placed(*(self._places[j].node.read("translation", i) for i in (0, 1)), self._places[j].node.read("angle")) for j in self.skeleton.rest}
-        else:
-            placed = {j: Placed(*(p.node.read("value", i) for i in (0, 1)), t.node.read("value", 0)) for j, (p, t) in self._flat.items()}
-        them = [(c.much, self._touch(c, placed)[0]) for c in self._contacts(self._goes, name) if c.lies]
+        placed = self._placed_now()
+        them = [(c.much, self._touch(c, placed)[0]) for c in self._meet(self._contacts(self._goes, name), placed, self._goes) if c.lies]
         numbers = now([v for pair in them for v in pair], f"how far {name!r} is from what it is against", instead=instead).reshape(-1, 2)
         size = self._size()
         return max((-deep * size for much, deep in numbers if much > .99), default=0.0), self._legs_there()[0] * size
 
+    def _placed_now(self, alone: bool = False) -> dict:
+        """Where its joints are, as the frame has them, in the plane in which it is posed; `alone`: as they would be if it leaned on nobody who leans on it."""
+        if alone:
+            return {j: Placed(p.node.read("value", 0), p.node.read("value", 1), t.node.read("value", 0)) for j, (p, t) in self._alone.items()}
+        if self._views is None:
+            return {j: Placed(*(self._places[j].node.read("translation", i) for i in (0, 1)), self._places[j].node.read("angle")) for j in self.skeleton.rest}
+        return {j: Placed(*(p.node.read("value", i) for i in (0, 1)), t.node.read("value", 0)) for j, (p, t) in self._flat.items()}
+
+    # -- on another figure -------------------------------------------------------------------------------------------------
+    def _skins_seen(self, joints: Iterable[str], placed: Mapping[str, Placed], at: Sequence) -> list[tuple]:
+        """The places round the drawings at some joints, in the scene."""
+        points = [p for j in joints if (skin := self._skin(j, or_none=True)) is not None for p in self._skin_at(skin, placed)]
+        if self._views is not None:
+            went, k, root = self._gone_as_seen(), self._foreshortens(), self.skeleton.rest[self.skeleton.root][0]
+            gone = tuple(at) if went is None else (went[0].node.read("value", 0), at[1] + went[0].node.read("value", 1))
+            points = [(root + gone[0] + k * (x - root - at[0]), y - at[1] + gone[1]) for x, y in points]
+        a, b, c, d, x, y = (self.node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
+        return [(a * p[0] + c * p[1] + x, b * p[0] + d * p[1] + y) for p in points]
+
+    def _meet(self, contacts: Sequence[_Contact], placed: Mapping[str, Placed], at: Sequence, begins: bool = True) -> list[_Contact]:
+        """The contacts with the faces that part it from other figures, as it is `placed` and these stand. Not `begins`: once more, for one that has come nearer."""
+        faces = {}
+        for name, on in dict.fromkeys(c.of for c in contacts if c.body is not None):
+            body = self._faces[name, on]
+            other, joints, theirs, part = body.figure, [*self._joints_of(name)], [*body.joints], 0.0
+            if both := other._says_it_too(self, joints, theirs):
+                if not begins:
+                    continue
+                name_, on_ = both
+                joints, theirs = dict.fromkeys(joints + [*other._faces[both].joints]), dict.fromkeys(theirs + [*other._joints_of(name_)])
+                part = .5 * other._said[name_, "rests"].node.read("value", 0) * other._said[name_, ("against", on_)].node.read("value", 0) if (name_, ("against", on_)) in other._said else 0.0
+            alone = bool(both) or self._goes_first(body)
+            size = max(c.skin.size for c in contacts if c.of == (name, on)) * self._size()
+            (x, y), (nx, ny) = between(self._skins_seen(joints, placed, at), other._skins_seen(theirs, other._placed_now(alone), other._goes), size, part)
+            seen = Plane.through(*(self._inwards(p, captured=False, live=True) for p in ((x, y), (x - ny, y + nx), (x + nx, y + ny))))
+            faces[name, on] = self._posed_there(seen, at)
+        return [c._replace(face=faces[c.of]) if c.of in faces else c for c in contacts]
+
+    def _says_it_too(self, other, joints: Iterable[str], mine: Iterable[str]) -> tuple | None:
+        """What says of it that it leans with one of its joints `mine` on one of the `joints` of a figure that leans there on it."""
+        return next((of for of, f in self._faces.items() if isinstance(f, Body) and f.figure is other and {*f.joints} & {*joints} and {*self._joints_of(of[0])} & {*mine}), None)
+
+    def _goes_first(self, body: Body) -> bool:
+        """Whether it goes by another as that would be without it, of two that lean on each other: the one that leans on what is nearer to the other's hips."""
+        other = body.figure
+        if not leans_on(other, self):
+            return False
+        far = lambda figure, joints: min(len(_up_from(figure.skeleton, j)) for j in joints)  # noqa: E731
+        them = [f for f in other._faces.values() if isinstance(f, Body) and f.figure is self]
+        return not them or far(other, body.joints) <= min(far(self, f.joints) for f in them)
+
+    def _bears_others(self) -> dict:
+        """Its joints on which others lie who go by where they are without what these do to it: they stay there, whatever else it does. Each with by how much somebody is on it."""
+        out, others = {}, {id(f.figure): f.figure for f in self._faces.values() if isinstance(f, Body)}
+        for other in others.values():
+            for (name, on), f in other._faces.items():
+                if isinstance(f, Body) and f.figure is self and other._goes_first(f) and not self._says_it_too(other, f.joints, other._joints_of(name)) and (name, ("against", on)) in other._said:
+                    much = other._said[name, "rests"].node.read("value", 0) * other._said[name, ("against", on)].node.read("value", 0)
+                    out |= {j: X.maximum(out.get(j, 0.0), much) for j in f.joints}
+        return out
+
+    def _goes_in_turn(self) -> None:
+        """Some who lean on each other go by where the others would be without them, which these are to say."""
+        def on(figure, seen: tuple) -> list:
+            return [f for g in figure._faces.values() if isinstance(g, Body) for f in ([g.figure, *on(g.figure, (*seen, g.figure))] if all(g.figure is not x for x in seen) else [])]
+
+        for figure in {id(f): f for f in (self, *on(self, (self,)))}.values():
+            if not leans_on(figure, figure):
+                continue
+            needs = {j for name, _ in figure._faces for j in figure._joints_of(name)}
+            needs |= {j for f in {id(f): f for f in (self, *on(self, (self,)))}.values() for g in f._faces.values() if isinstance(g, Body) and g.figure is figure for j in g.joints}
+            for p in (p for j in needs if (skin := figure._skin(j, or_none=True)) is not None for p in skin.patches):
+                for n in (p.on,) if isinstance(p.on, str) else figure._moved_by[p.on][0]:
+                    for j in figure._marks[n].by if n in figure._marks else (n,):
+                        if j not in figure._alone:
+                            figure._alone[j] = figure._own(Pair()), figure._own(ValueTracker(0.0))
+            figure._unsettled = True
+        for f in on(self, (self,)):  # before anybody asks where they are, for till now they go by where this one is
+            f._settle()
+
+    def _by_itself_first(self, posed: Mapping, own: Moves, row, contacts: Sequence[_Contact]) -> Mapping:
+        """What its poses say with what the body does for the things it rests on and for whom it leans on that doesn't lean on it, where that puts its joints said for those who do."""
+        if firsts := [c for c in contacts if c.body is None or not leans_on(c.body.figure, self)]:
+            posed = self._comes_to_rest(posed, own, row, firsts)
+        placed = self.skeleton.placed(self._all_of(posed, Moves.said(posed) + own, own, row))
+        for j, nodes in self._alone.items():
+            for node, v in zip(nodes, (placed[j][:2], (placed[j].turn, 0.0))):
+                write(node.node, "value", tuple(map(fold, v)))
+        return posed
+
+    # -- what the body does for it -----------------------------------------------------------------------------------------
     def _touch(self, contact: _Contact, placed: Mapping[str, Placed]) -> tuple:
         """How deep a part is in its face, below 0 for how far away it is, and where it is deepest or nearest."""
         return _deepest(self._skin_at(contact.skin, placed), contact.skin.size, contact.face)
 
     def _rested(self, posed: Mapping, own: Moves, row) -> dict:
         """The joints' part of what its poses say, with what the body does for the parts of it that are to rest on something."""
-        s, contacts, self._set_back = self.skeleton, self._contacts((Moves.said(posed) + own).at), {}
-        if not contacts:
-            return posed
+        contacts, self._set_back = self._contacts((Moves.said(posed) + own).at), {}
+        if contacts:
+            posed = self._pushing(contacts, posed, *self._legs_there())
+        if self._alone:
+            posed = self._by_itself_first(posed, own, row, contacts)
+        return self._comes_to_rest(posed, own, row, contacts, *((False, self._bears_others()) if self._alone else ())) if contacts else posed
+
+    def _comes_to_rest(self, posed: Mapping, own: Moves, row, contacts: Sequence[_Contact], shoves: bool = True, bears: Mapping = {}) -> dict:
+        """The pose with which its parts are where `contacts` have them. `bears`: joints that stay where the pose has them, and by how much."""
+        s, gone = self.skeleton, (Moves.said(posed) + own).at
         long, legs = self._legs_there()
-        posed = self._pushing(contacts, posed, long, legs)
         carry = {j for c in contacts for j in _up_from(s, c.joint)}
         spine = [j for j in s.order if j != s.root and j not in s.limbs() and any(j in _up_from(s, c.joint)[1:] for c in contacts)]
         ways = [_Way("lean", None, LEANS * long ** 2)] if legs else []
         ways += [_Way("turn", s.root, TURNS * long ** 2), *(_Way("turn", j, (BENDS if j in s.carriers else NODS) * long ** 2) for j in spine),
                  _Way("across", None, SHIFTS if legs else 1.0), _Way("up", None, RISES if legs else 1.0)]
-        does, said, was, about, start, kept = [0.0] * len(ways), dict(posed), [], None, None, {}
+        does, said, was, lay, stood, about, start, kept = [0.0] * len(ways), dict(posed), [], [], {}, None, None, {}
         above = [j for j in s.chains[s.back] if j not in carry and j not in s.carriers and j != s.root] if s.back and legs else []
         drawn = lambda pairs: [(j, skin) for j, on in pairs if (skin := self._skin(on, or_none=True)) is not None]  # noqa: E731
         head = drawn([(above[0], above[-1])] if above else [])
         arms = [them for a, b, c in (self._arms_near(contacts) if legs else ()) if (them := drawn([(a, b), (b, c)]))]
-        off = [*arms, head] if head else arms
+        off = ([*arms, head] if head else arms) if any(c.body is None for c in contacts) else []
         limbs = {n for c in contacts for p in c.skin.patches if not isinstance(p.on, str) for n in self._moved_by[p.on][0]} & s.limbs()
         limbs |= {n for them in arms for j, _ in them for n in s._down(j)} & s.limbs()
 
@@ -649,7 +801,7 @@ class Rests:
 
         def keeps_off(those, placed, by=()) -> dict:
             """Turns arms and the head out of the way, and gives the joints as they then are."""
-            placed, c = dict(placed), contacts[0]
+            placed, c = dict(placed), next((c for c in contacts if c.body is None), None)
             for them in those:
                 turns = self._clears(them, c, placed, kept, lambda at, on=them[0][0]: sum((self._comes(w, on, c.face, at, placed, about) * v for w, v in zip(ways, by)), 0.0))
                 for j, turn in turns.items():
@@ -665,6 +817,8 @@ class Rests:
             touches = [self._touch(c, placed) for c in contacts]
             if not was:
                 was.extend(d for d, _ in touches)
+                lay.extend(placed[c.joint][:2] for c in contacts)
+                stood.update({j: placed[j][:2] for j in bears})
             short, firm = [], []
             for c, first, (deep, _) in zip(contacts, was, touches):
                 if c.lies:  # out of what it is in it is sooner than it comes to what it is away from
@@ -672,6 +826,16 @@ class Rests:
                 else:
                     short.append(-_ease(3.0 * c.much) * X.maximum(deep, 0.0)), firm.append(_ease(.5 + 25.0 * deep / c.skin.size))
             rows = [[self._comes(w, c.joint, c.face, at, placed, about) for w in ways] for c, (_, at) in zip(contacts, touches)]
+            for c, first in zip(contacts, lay):  # what bears it doesn't slide there for what another part does
+                if c.lies and c.holds is not None:
+                    (nx, ny), p = c.face.out, placed[c.joint][:2]
+                    rows.append([self._comes(w, c.joint, Plane(p, (-ny, nx)), p, placed, about) for w in ways])
+                    short.append((p[1] - first[1]) * nx - (p[0] - first[0]) * ny), firm.append(c.much * _ease(3.0 * ny - 1.6) * X.minimum(2.0 * c.holds, 1.0))
+            for j, much in bears.items():
+                p, first = placed[j][:2], stood[j]
+                for out in ((1.0, 0.0), (0.0, 1.0)):
+                    rows.append([self._comes(w, j, Plane(p, out), p, placed, about) for w in ways])
+                    short.append((p[0] - first[0]) * out[0] + (p[1] - first[1]) * out[1]), firm.append(much * STAYS)
             for hip, foot, goes, reach in told:  # and the hips no farther from where a foot is told to be than the leg reaches
                 at, (tx, ty) = placed[hip][:2], self._reached_for[foot].to
                 far = X.sqrt((at[0] - tx) ** 2 + (at[1] - ty) ** 2 + 1e-12)
@@ -687,18 +851,19 @@ class Rests:
                 about = self._between_feet(legs) if legs else start[:2]
             elif step < STEPS - 1:  # an arm that goes out of the way takes with it what lies there of the shoulder
                 placed = keeps_off(off, placed)
+            contacts = self._meet(contacts, placed, gone, step == 0)
             by = brings(placed)
-            if step == 0:
+            if step == 0 and shoves:
                 self._takes_along(contacts, was)
             if step == 0 and legs:  # what goes farther away than it leans is let go of
-                stays = dict.fromkeys((id(c.face) for c in contacts), 1.0)
+                stays = dict.fromkeys((c.of for c in contacts), 1.0)
                 for c, d in zip(contacts, was):
                     if c.lies:
-                        stays[id(c.face)] = X.minimum(stays[id(c.face)], 1.0 - _ease(-d / (LIMIT * long) - 1.0))
+                        stays[c.of] = X.minimum(stays[c.of], 1.0 - _ease(-d / (LIMIT * long) - 1.0))
                 for c, d in zip(contacts, was):
                     if c.lies:
-                        stays[id(c.face)] = stays[id(c.face)] + (1.0 - stays[id(c.face)]) * _ease(20.0 * d / long)
-                contacts = [c._replace(much=c.much * stays[id(c.face)]) for c in contacts]
+                        stays[c.of] = stays[c.of] + (1.0 - stays[c.of]) * _ease(20.0 * d / long)
+                contacts = [c._replace(much=c.much * stays[c.of]) for c in contacts]
                 by = brings(placed)
             if step == STEPS - 1:
                 there = keeps_off(off, placed, by)
@@ -724,6 +889,8 @@ class Rests:
     def _takes_along(self, contacts: Sequence[_Contact], deep: Sequence) -> None:
         """Has what goes along with a part know how `deep` in it that would be by the figure's poses alone."""
         for name, on in dict.fromkeys(c.of for c in contacts if (c.of[0], "moves") in self._said):
+            if isinstance(self._faces[name, on], Body):
+                raise NotImplementedError(f"{name!r}: {on!r} is a figure's and goes by its own feet and poses: `moves` takes along things")
             them = [(c, d) for c, d in zip(contacts, deep) if c.of == (name, on) and c.lies]
             most = them[0][1]
             for _, d in them[1:]:
@@ -786,7 +953,7 @@ class Rests:
     def _pushing(self, contacts: Sequence[_Contact], posed: Mapping, long: float, legs: tuple) -> dict:
         """What a pose is of somebody who works at what the parts are against: lower, bent forward to it, with one foot set back."""
         s, much, side = self.skeleton, 0.0, contacts[0].toward
-        if self._views is not None:  # it may turn round meanwhile
+        if self._views is not None and contacts[0].face is not None:  # it may turn round meanwhile
             side = X.where(contacts[0].face.out[0] > 0, -1.0, 1.0)
         for c in contacts:
             if not isinstance(c.pushes, X.Expr) and not c.pushes:

@@ -343,3 +343,61 @@ def test_a_cheek_lies_on_a_wall_by_the_side_of_the_head_that_is_seen(turn) -> No
     seen = min(h._sides, key=lambda s: abs(s.at - turn)).view
     firm = [along(m)[:, 0].max() for m in seen.get_family() if m.node is not None and m._has_own_points() and not m._owns_members()]
     assert abs(max(firm) - .8) < 2 * PIXEL and abs(g["head"].get_center()[0]) > .05
+
+
+def test_an_act_finds_the_side_that_is_towards_it_where_it_has_the_part_by_then(pld_ir, tmp_path) -> None:  # noqa: F811
+    """She stands with her head higher than the crate and comes down beside it: it is the crate's side that her shoulder lies on, not its top."""
+    g, crate, s = girl(), P.Rectangle(width=2, height=2, key="crate").move_to((2.2, 1, 0)), P.Scene(fps=12)
+    s.add(crate, g)
+    on, = watched(s, g["left shoulder"])
+    down = {"hips": {"shift": (0, -1.1)}, "left foot": {"at": (.2, .12, 0)}, "right foot": {"at": (-.2, .12, 0)}}
+    s.play(P.Act(g, {.5: {**down, "left shoulder": {"against": crate}}, 1: down}))
+    last = place(values(s, tmp_path, pld_ir)[-1], on)
+    assert last[1] < 2.2 and .9 < last[0] + .14 < 1.35
+
+
+def apart(a: np.ndarray, b: np.ndarray) -> float:
+    """How far two outlines are from each other, below 0 for how far one is in the other's hull, along the way that parts them best."""
+    u = np.linspace(0, 2 * math.pi, 360, endpoint=False)
+    u = np.stack([np.cos(u), np.sin(u)])
+    return float(((a @ u).min(0) - (b @ u).max(0)).max())
+
+
+def test_a_head_lies_on_anothers_shoulder_and_goes_with_it(pld_ir, tmp_path) -> None:  # noqa: F811
+    he, she, s = girl(), girl(alive=1), P.Scene(fps=12)
+    s.add(she, he.shift((-1.3, 0, 0)))
+    he.set_pose({"head": {"turn": -.5, "against": she["right shoulder"]}, "body": -.1})
+    assert abs(apart(drawn(he, "head"), at_shoulder(she, "right"))) < 3 * PIXEL
+    before = he["head"].get_center()[:2]
+    head, on = watched(s, he["head"], she["right shoulder"])
+    s.play(P.Act(she, {.6: {"chest": .25}}))
+    rows = values(s, tmp_path, pld_ir)
+    assert np.allclose(place(rows[0], head), before, atol=.02)
+    assert np.linalg.norm(place(rows[-1], on) - place(rows[0], on)) > .04 < np.linalg.norm(place(rows[-1], head) - place(rows[0], head))
+
+
+def test_two_back_to_back_meet_in_the_middle() -> None:
+    a, b = girl(), girl()
+    P.Scene().add(a.shift((-.75, 0, 0)), b.shift((.75, 0, 0)))
+    a.set_pose({"chest": {"against": b["chest"]}, "right arm": .3})
+    b.set_pose({"chest": {"against": a["chest"]}, "left arm": .3})
+    x, y = (g["chest"].get_center()[0] for g in (a, b))
+    assert abs(x + y) < PIXEL and x > -.7 and abs(apart(at_shoulder(a), at_shoulder(b, "right"))) < 3 * PIXEL
+
+
+def test_heads_on_a_shoulder_and_on_that_head() -> None:
+    """He lies on her shoulder and she on his head: he goes by her as she sits, and she by him."""
+    for first in (0, 1):
+        he, she = girl(), girl()
+        P.Scene().add(she, he.shift((-1.3, 0, 0)))
+        says = [lambda: he.set_pose({"head": {"turn": -.6, "against": she["right shoulder"]}}), lambda: she.set_pose({"head": {"turn": .5, "against": he["head"]}})]
+        for say in says[::-1] if first else says:
+            say()
+        assert abs(apart(drawn(she, "head"), drawn(he, "head"))) < 4 * PIXEL and -.08 < apart(drawn(he, "head"), at_shoulder(she, "right")) < .08
+
+
+def test_nobody_rests_on_himself() -> None:
+    g = girl()
+    P.Scene().add(g)
+    with pytest.raises(NotImplementedError, match="same figure"):
+        g.set_pose({"head": {"against": g["left shoulder"]}})

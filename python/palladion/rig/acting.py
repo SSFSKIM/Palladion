@@ -203,7 +203,14 @@ class Act(Animation):
         return new
 
     def _moves(self) -> None:
-        for c in self._ways:  # each has its value from here on, whichever play comes first
+        from .misses import instead
+
+        rests = [c for c in self._ways if isinstance(c[1], tuple) and c[1][0] == "against" and c not in self._rig._all_said()]
+        for c in (c for c in self._ways if c not in rests):  # each has its value from here on, whichever play comes first
+            self._rig._value(c).__dict__["_moves"] = True
+        for c in rests:  # on the side of a thing that is towards the part where the act has that by then
+            when = next((t for t, p in self._says_now().items() if p.get(c)), 0.0)
+            self._rig._itself._face_to(c[0], c[1][1], lambda: instead(self._rig._itself, self._ways, when))
             self._rig._value(c).__dict__["_moves"] = True
 
     def _after(self) -> float:

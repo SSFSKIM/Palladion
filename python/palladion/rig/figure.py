@@ -901,6 +901,10 @@ class Rig(DrawnHands, Breathes, Stages, Sees, Rests):
             real._unsettled = True  # what it holds has come to go by the figure since, or no longer does
         super()._hand_over()
 
+    def _settle(self) -> None:
+        super()._settle()
+        self._settles_others()
+
     def _write_out(self) -> None:
         """The joints follow what has been said of the figure so far."""
         self._fit_ways()
