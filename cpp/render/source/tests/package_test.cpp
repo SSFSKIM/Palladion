@@ -36,9 +36,11 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/strands/frame.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -228,6 +230,22 @@ TEST(PackageRegistry, WhatIsMirroredMayBeLeftOut) {
     EXPECT_EQ(registry->kind(sky::kSkyMirror), nullptr);
     EXPECT_NE(registry->kind(sky::kSkyLight), nullptr);
   }
+}
+
+// What draws strands is a scene's that has some: no other compiles it.
+TEST(PackageRegistry, StrandsAreDrawnWhereTheyAreAskedFor) {
+  Parts parts{.rays = true};
+  const auto plain = make_registry(gpu::DeviceClass::VulkanCore, parts), film = add_two_views(*plain);
+  EXPECT_EQ(plain->kind(strands::kStrands), nullptr);
+  EXPECT_EQ(film->kind(strands::kStrands), nullptr);
+  EXPECT_EQ(add_strands(*plain), nullptr) << "they are laid over two views";
+  parts.strands = true;
+  for (const auto& registry : {add_strands(*film), make_registry(gpu::DeviceClass::VulkanCore, parts)}) {
+    ASSERT_TRUE(registry);
+    EXPECT_NE(registry->kind(strands::kStrandsDrawn), nullptr);
+    EXPECT_NE(registry->kind(view3d::kShutter), nullptr);
+  }
+  EXPECT_EQ(make_registry(gpu::DeviceClass::AppleTile, parts)->kind(strands::kStrands), nullptr);
 }
 
 // What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
@@ -1349,6 +1367,66 @@ TEST(PackageShutter, MatchingQuartersDoNotHideAPulseInPaintOrMist) {
     EXPECT_EQ(scene::scene3_steps(*next), 1u);
     EXPECT_NE(first->digest, next->digest);
   }
+}
+
+// Strands are laid over what is looked up in two views. A job of some that asks for plain steps draws its other frames at each step, as every job does.
+TEST_F(PackageTest, StrandsAreLookedUpInTwoViewsAndTheRestOfTheirJobIsNot) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  const auto scene = [&](bool strands, bool mist = false) {
+    eval::test::Rows p;
+    const auto camera = p.camera();
+    p.tween(camera, P::Translation, p.t().root, constant({0, 0, 10}), constant({3, 0, 10}));
+    p.mesh(0);
+    const auto lamp = p.light(0, schema::LightKind::Directional);
+    p.base(lamp, P::Illuminance, constant({2}));
+    if (strands) {
+      const auto t = p.table(4);
+      p.constants(t, "at", eval::test::Kind::Place, 3, {0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0});
+      const auto coat = p.lines(t, 0);
+      p.of_lines(coat).strand = 2, p.of_lines(coat).width_in = schema::LineWidth::Space;
+      p.base(coat, P::StrokeWidth, constant({.02})), p.base(coat, P::BaseColor, constant({1, 1, 1}));
+    }
+    if (mist) p.base(p.density(schema::DensityKind::Halo), P::LightColor, constant({4, 2, 1}));
+    ir::Diagnostics diag;
+    const auto package = eval::test::build(p);
+    auto out = package ? scene::OpenedScene::open(package->file, diag) : nullptr;
+    if (!out) ADD_FAILURE() << eval::test::messages(diag);
+    return out;
+  };
+  const auto made = [&](const std::shared_ptr<const scene::OpenedScene>& of, std::uint32_t steps) -> std::pair<std::string, std::multiset<std::string>> {
+    auto facts = gpu::trace::factsFor(gpu::DeviceClass::VulkanCore);
+    facts.rays.enabled = true;
+    gpu::DeviceOptions options;
+    options.rays = true;
+    const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore, facts, options);
+    loop::Engine engine(trace->device(), {});
+    Parts parts;
+    parts.rays = parts.strands = true, parts.overlay = "coverage2d";
+    const auto registry = make_registry(gpu::DeviceClass::VulkanCore, parts);
+    const auto preset = make_preset("preview", *registry, trace->device(), [&](schema::PresetT& t) { t.settings->shutter_steps = steps, t.settings->shutter_angle = 180; });
+    PackageSource source(std::make_shared<SceneWorkers>(of), {3}, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, false});
+    const auto frame = source.describe(0, 0);
+    std::multiset<std::string> kinds;
+    if (frame->graph)
+      for (const auto& n : frame->graph->nodes()) kinds.insert(n.kind->id);
+    return {frame->refusal, kinds};
+  };
+  const auto with = scene(true), without = scene(false), in_mist = scene(true, true);
+  ASSERT_TRUE(with && without && in_mist);
+  for (const std::uint32_t steps : {1u, 2u, 8u}) {
+    SCOPED_TRACE(steps);
+    const auto [why, kinds] = made(with, steps);
+    EXPECT_EQ(why, "");
+    EXPECT_EQ(kinds.count(strands::kStrandsDrawn), 1u);
+    EXPECT_EQ(kinds.count(view3d::kShutterLookup), 1u);
+    const auto [none, plain] = made(without, steps);
+    EXPECT_EQ(none, "");
+    EXPECT_EQ(plain.count(view3d::kShutterLookup), 0u);
+    EXPECT_EQ(plain.count(strands::kStrandsDrawn), 0u);
+  }
+  EXPECT_NE(made(with, 3).first.find("--shutter-steps 2, 4 or 8"), std::string::npos) << made(with, 3).first;
+  EXPECT_NE(made(in_mist, 8).first.find("mist in the air"), std::string::npos) << made(in_mist, 8).first;
 }
 
 // A lit surface that changes its shape is described at every step while it is small. A dense one is at two, and each half of the
