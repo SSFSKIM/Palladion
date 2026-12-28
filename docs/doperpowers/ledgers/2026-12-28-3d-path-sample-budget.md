@@ -132,6 +132,20 @@ Carrying the local linear fits as ratios to the free base instead gives **11.8 /
 
 The tracer owner tried five successively dilated 5 × 5 filters (steps 1, 2, 4, 8 and 16, reaching a radius of 62 pixels), using normal, distance from the tangent plane, roughness and the reported variation to stop borrowing. On piano 157 at 32 paths their high-count-base comparison gave 18.4 raw and 12.9 sharing all three; the two references themselves differed by 2.7 at the 99th percentile. **With the other two terms known**, the individual errors were 6.4 for shadows, 6.8 for matte light and **12.1 for reflected light**. In that picture what holds up the error is the mirror. A surface can be smooth while the image it reflects has hard edges. What another ray *hit* matters, not just the lacquer that reflected it.
 
+The tracer owner's wider trial used 32 paths. Here are the **99th percentile code errors**, not counts. Each isolated column uses the high-count base and the other two true terms. "Pairs" means fitted shadow and matte together with true mirror. The final two rows fit arriving light as a constant plus a linear function of the normal, using agreement between sample halves to choose the reach. These measurements use the tracer owner's mean of reference codes; the narrow trial above averages display-linear reference images before encoding.
+
+| Frame / method | Shadow alone | Matte alone | Mirror alone | Pairs | All, known base | All, own base |
+|---|---:|---:|---:|---:|---:|---:|
+| Piano 157, wide | 6.4 | 6.8 | 12.1 | — | 12.9 | 15.2 |
+| Piano 250, wide | 12.0 | 4.2 | 7.7 | 12.1 | 13.0 | 22.0 |
+| Piano 400, wide | 7.0 | 5.1 | 7.1 | 7.7 | 9.4 | 14.6 |
+| Rabbit 200, wide | 7.1 | 9.5 | 4.5 | 10.3 | 11.0 | 12.6 |
+| Port 700, wide | 3.1 | 6.6 | 3.8 | 6.7 | 7.6 | 8.0 |
+| Piano 157, normal fit | 7.1 | 6.2 | 14.9 | 8.2 | 16.0 | — |
+| Rabbit 200, normal fit | 6.8 | 8.7 | 4.1 | 9.7 | 10.5 | — |
+
+With an eight-sample minimum, the normal fit on the known base takes piano 157 from 220 to 111 projected paths for three codes. A perfect mirror brings it to 21. On rabbit the same sequence is 166 → 94 → 81. **A perfect mirror would not triple the rabbit's speed** even if it cost nothing. Matte light in fur remains expensive. The hard case on piano 250 is different again: at 32 paths the guarded wide form needs 198 projected paths on its own base versus 59 on the high-count base, 41 if the mirror is also known. Turn off the cross-edge test on light and even its high-count-base 99th goes from 13 to 53 codes.
+
 ### Five frames, no history buffer
 
 I gathered the two frames on each side of piano 157 and rabbit 200, giving fewer neighbours at the ends. The calculation uses the original records, not the previously filtered frame. Reproject the first sample's 3D position through rigid instance poses and the two cameras at the same shutter moment; apply its **displacement** to the pixel centre, not the jittered sample location. Reject mismatched instance and draw, weight by material, normal and light agreement, and compare the shadow and mirror more strictly. This does not track a reflection's own motion, deforming geometry or individual layers of a mixed pixel. At 64, the nearest neighbours match a draw and instance for 72–90% of piano pixels and about 41% of rabbit pixels.
@@ -177,6 +191,26 @@ The variance of all first-hit lamp contributions, including variations in subpix
 
 These are optimistic limits for removing **one recorded source**, not for replacing a whole renderer. Learning a better proposal need not eliminate all direction variance. A cache can remove continuation variance only if it gives the correct outgoing light for this hit, direction and moment without introducing its own error. Forcing separate matte and reflected continuations removes the coin toss, not all the variation with outgoing direction; the diagnostic does not split that toss out.
 
+## Deciding table, first surface only
+
+**Ordinary path records.** The newer wide fit compares patches of the illumination ratios after allowing for sample noise, loosens the normal and plane tests for matte light, and sets the angular tolerance for reflections by roughness. This version still looks for neighbours of a mirror on the *first* surface. It is not the narrow fit in the motion plates above. Rows are 960 × 540, seed one, at 16, 32 and 64 traced paths, judged against two different 4,096-path reference seeds.
+
+| Frame | Raw paths | Fit, traced base | Fit, known base | 99.9th at 64: raw / traced / known | Known-base work in tiles projected past 64 |
+|---|---:|---:|---:|---:|---:|
+| Piano 157 | 249.7 | 98.4 | 75.6 | 17.5 / 16.3 / 13.6 | 87% |
+| Piano 250 | 300.9 | 174.5 | 47.5 | 19.4 / 17.7 / 12.1 | 79% |
+| Piano 400 | 83.2 | 49.3 | 22.7 | 13.0 / 12.8 / 11.8 | 59% |
+| Rabbit 200 | 173.5 | 144.6 | 115.9 | 12.0 / 12.5 / 11.7 | 94% |
+| Port 700 | 181.2 | 20.3 | 16.5 | 12.8 / 7.3 / 6.0 | 36% |
+
+The [independent check](../../../perf/tools/fine/fit_maps.py) reads the tracer owner's unrounded tile mean-square maps. Average seeds before subtracting the per-tile reference noise, not a whole-image noise floor. For each tile find the first crossing of nine squared codes by interpolating log error against log paths. Outside the measured bracket take MSE inversely proportional to path count; floor at eight. These are **continuous** estimates, no rounding up or scheduling costs. The first crossing flatters a lucky estimate: .7–1.8% of known-base tiles cross back over three later. Recomputing all fifteen counts directly from the saved half-precision brightness pictures instead changes each by less than .02 paths. The map calculation agrees with the tracer owner's table within printing precision. The last column is a bigger uncertainty: tiles that still need more paths after the last measurement often dominate. A fit can leave structure that does not fall with more samples.
+
+The port's gain in path count is already close to ninefold with its own base. The piano's gain reaches threefold only with the unavailable ideal base, before charging for it or for the filter. **The hardest blocks still matter.** In piano 157 the line one in a thousand exceeds is still 13.6 codes with even the known base. A scheme using the fit has to direct further paths to those places.
+
+**Fur is not a mirror problem.** In the tracer owner's 7 × 7 and 15 × 15 fits to the reference matte light itself, a mean leaves 7.4 codes RMS, adding normal leaves 4.3, depth below the coat brings it to 3.4, and adding the lamp shadow and hair colour leaves 3.1. At that error even a noise-free fit spends the budget. The next test for fur, if resumed, belongs in the coat's own cells (where `c12/fine-things` keeps lamp shade), not a wider screen filter.
+
+**Review pictures:** [port 700](2026-12-28-3d-path-sample-budget/container_port_ne-700.png), [piano 157](2026-12-28-3d-path-sample-budget/music_ne-157.png), [rabbit 200](2026-12-28-3d-path-sample-budget/drawn_and_strange_ne-200.png). Each shows the actual brightness maps used for scoring, not reconstructed RGB. Left to right: ordinary 64-path render, same 64 paths shared with their own base, high-count reference. The port's crane loses conspicuous grain; the piano's lacquer still has broken reflected bands, and much of the fur detail remains difficult.
+
 ### Reproduction
 
 The [CPU programs](../../../perf/tools/fine/fit_batch.py) require NumPy, SciPy and, for motion, Pillow. Use the `.told` files from the diagnostic branch above with their matching `.frame` files. Under `ROOT`, `t/` has piano 157, `tB/` the other four, `tC/` the adjacent piano/rabbit frames, `tE/` the adjacent port frames and `tD/` the second references. Names are `SCENE-FRAME-s1-16.told` and similarly for s2, `ref-4096`, `s10-4096` or `ref-2048` or `ref-1024`. For the component bounds, place the separate diagnostic's five `-s1-1024.told` files under `tP/`. The data themselves are not checked in. From `perf/tools/fine`, with `OPENBLAS_NUM_THREADS=1`:
@@ -191,6 +225,8 @@ python fit_ratio.py ROOT 32,16,64
 python fit_motion.py ROOT s1 64,16 1
 python fit_play.py ROOT drawn_and_strange_ne 200 64
 python fit_play.py ROOT container_port_ne 700 64
+python fit_maps.py MAPS
+python fit_review.py MAPS1 OUTPUT_DIRECTORY
 ```
 
-After frame, seed, count and method the score columns are raw 99th and 99.9th, adjusted 99th and 99.9th, signed mean, standard deviation and ideal adaptive count. On the outer motion frames there is only one reference, so no adjustment. The final motion argument writes comparison panels for inspection.
+`MAPS` is the tracer owner's archive of ordinary or paired 8 × 8 error maps and picture planes; `MAPS1` is the ordinary archive. The review script uses Pillow 10.1 or newer. After frame, seed, count and method the score columns are raw 99th and 99.9th, adjusted 99th and 99.9th, signed mean, standard deviation and ideal adaptive count. On the outer motion frames there is only one reference, so no adjustment. The final motion argument writes comparison panels for inspection.
