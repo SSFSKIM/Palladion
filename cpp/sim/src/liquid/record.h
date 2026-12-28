@@ -38,7 +38,7 @@ inline constexpr std::uint32_t kLevels = 11;
 struct Scene {
   std::uint64_t p0, p1, phi0, phi1, bricks0, bricks1, table0, table1, far0, far1;
   std::uint64_t u0, u1, known0, known1, push, mass, faces, cells, open, wall, solid, own, d, a[3], z, y, r, x, s, q, w;
-  std::uint64_t work, first, tally, key, sums, tops, dots, num, count, said, give, shut, before, point, face, whose, floats, pulls, tied, turns, poses, sea, shapes, grids, skin, waves, out;
+  std::uint64_t work, first, tally, key, sums, tops, dots, num, count, said, give, shut, before, point, face, whose, floats, pulls, tied, turns, poses, sea, foam, shapes, grids, skin, waves, out;
   std::int32_t org0[3], org1[3];
   std::uint32_t dims[36], wide[3], half, level[12], start[12];
   std::uint32_t levels, particles, most, pool, flows, was, shape_n, solids, steps;
@@ -51,7 +51,7 @@ struct Scene {
   std::uint32_t sea_wide[2], wave_n, ring, ring_low;
   float stands, sea_deep, reach_down, ease, ease_low, back, amount[12], seconds[12], drift[2], drift_by[2], none;
 };
-static_assert(sizeof(Scene) == 60 * 8 + 188 * 4);
+static_assert(sizeof(Scene) == 61 * 8 + 188 * 4);
 struct Push {
   std::uint64_t scene = 0;
   std::uint32_t a = 0, b = 0, c = 0, d = 0;

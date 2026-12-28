@@ -69,6 +69,7 @@ struct Scene {
     // What each step is given.
     Pose* poses;
     float* sea;                      // of an open sea about it: how its columns stand, see `Sea`
+    float2* foam;                    // twice for each cell of the sheet that lies over its box: how much foam covers it, and how young that is
     // What never changes.
     Shape* shapes;
     float* grids;

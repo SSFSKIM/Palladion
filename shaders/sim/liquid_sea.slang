@@ -108,15 +108,17 @@ void lqSeaFill(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     else InterlockedMax(G.count[FAST], asuint(length(s.v)));
     parts(0)[P.a + i] = p;
 }
+/// Of a cell of the box, by its number in the sheet that comes round, which it is in the scene.
+int2 cellOf(uint i, int2 lo, int2 n) { return lo + ((int2(i % n.x, i / n.x) - lo) % n + n) % n; }
 /// How high the water stands over each cell of the box, by a sheet as large as that which comes round, where a cell lies by its number in the scene: so a box
-/// that goes along writes each place where it was. It is read from `work`, where the surface is as it is drawn.
+/// that goes along writes each place where it was. It is read from `work`, where the surface is as it is drawn; P.a = 1: from the one that is kept.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqSeaTop(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
     const int2 lo = int2(G.box0[0], G.box0[1]), n = max(int2(G.box1[0], G.box1[1]) - lo, 1);
     if (i >= uint(n.x * n.y)) return;
-    const int2 c = lo + ((int2(i % n.x, i / n.x) - lo) % n + n) % n;
+    const int2 c = cellOf(i, lo, n);
     float before = G.h, seen = 2 * G.box0[2];
     // Four of the surface's columns stand in a cell; what is between their middles is their mean.
     [loop] for (int z = 2 * G.box1[2] + 3; z >= 2 * G.box0[2]; z--) {
@@ -124,10 +126,67 @@ void lqSeaTop(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         for (int k = 0; k < 4; k++) {
             const int3 e = int3(2 * c + int2(k & 1, k >> 1), z);
             const uint s = slotAt(0, 0, e >> 3);
-            d += .25 * (s < G.flows ? G.work[s * 512 + in8(e)] : G.h);
+            d += .25 * (s < G.flows ? (P.a != 0 ? phi(0)[s * 512 + in8(e)] : G.work[s * 512 + in8(e)]) : G.h);
         }
         if (d < 0) { seen = float(z) + .5 + saturate(d / min(d - before, -1e-9)); break; }
         before = d;
     }
     ((float*)G.known0)[i] = seen * .5 * G.h - G.stands;
+}
+
+// ---- Foam -----------------------------------------------------------------------------------------------------------------
+// Air is torn into water where parts of it that are close to each other go at speeds apart, a metre a second and more, and where what flies falls back. The foam lies
+// on the surface, goes with it, and is gone in seconds, a thin one at once.
+
+static const uint kTold = 6;  // whole numbers of each cell, in `push`: how many particles lie at the surface; their speeds; the squares of these; what falls onto it
+static const float kFine = 256;
+/// What the particles say of the surface over each cell; how high it stands is in `known0`.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqFoamTell(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint i = inRows(gid.xy) * 64 + li;
+    if (i >= G.particles) return;
+    const Particle p = parts(0)[i];
+    if (p.free > 1.5) return;
+    const float3 x = of(p.x), v = clamp(of(p.v), -40, 40);
+    const int2 lo = int2(G.box0[0], G.box0[1]), n = max(int2(G.box1[0], G.box1[1]) - lo, 1), c = int2(floor(x.xy / G.h));
+    if (any(c < lo) || any(c >= lo + n)) return;
+    const uint2 m = uint2((c % n + n) % n);
+    const uint k = m.x + n.x * m.y;
+    const float up = (x.z - G.stands - ((float*)G.known0)[k]) / G.h;
+    int* o = G.push + kTold * k;
+    if (p.free > .5) {
+        if (up > -1.5 && up < 3 && v.z < 0) InterlockedAdd(o[5], int(-v.z * kFine));
+    } else if (abs(up) < 2) {
+        InterlockedAdd(o[0], 1);
+        InterlockedAdd(o[1], int(round(v.x * kFine))), InterlockedAdd(o[2], int(round(v.y * kFine))), InterlockedAdd(o[3], int(round(v.z * kFine)));
+        InterlockedAdd(o[4], int(round(dot(v, v) * kFine)));
+    }
+}
+/// The foam a step later. P.a: which half of `foam` it was in; P.b, P.c: the first cell of the box as it was then, outside of which there is none; P.d: seconds, float bits.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lqFoam(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
+    const uint i = inRows(gid.xy) * 64 + li;
+    const int2 lo = int2(G.box0[0], G.box0[1]), n = max(int2(G.box1[0], G.box1[1]) - lo, 1), was = int2(int(P.b), int(P.c));
+    const uint all = uint(n.x * n.y);
+    if (i >= all) return;
+    const int2 c = cellOf(i, lo, n);
+    int* t = G.push + kTold * i;
+    const float many = max(float(t[0]), 1), dt = asfloat(P.d);
+    const float3 v = float3(t[1], t[2], t[3]) / (kFine * many);
+    const float apart_ = t[0] < 3 ? 0 : sqrt(max(float(t[4]) / (kFine * many) - dot(v, v), 0));
+    // What lay where this came from.
+    const float2 from = float2(c) - v.xy * dt / G.h, f = from - floor(from);
+    const int2 low = int2(floor(from));
+    float2 foam = 0;
+    for (int k = 0; k < 4; k++) {
+        const int2 o = int2(k & 1, k >> 1), e = low + o;
+        if (any(e < was) || any(e >= was + n)) continue;
+        const uint2 m = uint2((e % n + n) % n);
+        foam += (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) * G.foam[(P.a & 1) * all + m.x + n.x * m.y];
+    }
+    foam.x *= exp(-dt / (5 * (.15 + .85 * saturate(foam.x)))), foam.y *= exp(-dt / 1.2);
+    const float born = max(smoothstep(.35, 1.4, apart_), smoothstep(.15, 1.2, float(t[5]) / (8 * kFine))) * (1 - saturate(rimAt(float3((float2(c) + .5) * G.h, G.stands))));
+    G.foam[(~P.a & 1) * all + i] = max(foam, born);
 }

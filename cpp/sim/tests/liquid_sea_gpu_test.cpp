@@ -63,6 +63,7 @@ struct Shown {
   std::vector<Digest> digests;
   std::vector<LiquidMesh> meshes;
   std::vector<std::vector<float>> tops;
+  float foam = 0;  // the most that there is of it
 };
 Shown shown(const fs::path& at, const Plan& plan) {
   const Names names(plan);
@@ -76,7 +77,7 @@ Shown shown(const fs::path& at, const Plan& plan) {
       out.meshes.push_back(liquid_mesh(of.at(0), of.at(1)));
       const auto* high = flatbuffers::GetRoot<schema::ColumnData>(of.at(2).data())->singles();
       auto& top = out.tops.emplace_back();
-      for (std::uint32_t k = 0; k < high->size(); k += 3) top.push_back(high->Get(k));
+      for (std::uint32_t k = 0; k < high->size(); k += 3) top.push_back(high->Get(k)), out.foam = std::max(out.foam, high->Get(k + 1));
     }
   return out;
 }
@@ -105,6 +106,7 @@ TEST(LiquidSea, AtRestItIsAMirrorWhateverItsBoxDoes) {
     const Shown all = shown(f.at, *plan);
     ASSERT_EQ(all.tops.size(), t.steps + 1u);
     for (std::uint32_t n = 0; n <= t.steps; ++n) EXPECT_LT(off(t, all.tops[n], n / 24., 0, [](double) { return 0; }), .02 * kCell) << n << ", box at " << t.goes;
+    EXPECT_LT(all.foam, .01) << "nothing breaks";
     const LiquidMesh& m = all.meshes.back();
     ASSERT_FALSE(m.faces.empty());
     double lo = 1e9, hi = -1e9, area = 0, off_ = 0;
@@ -127,6 +129,7 @@ TEST(LiquidSea, WavesGoThroughItAsTheyGoRoundIt) {
   const auto plan = plan_of(t);
   EXPECT_TRUE(go(f.at, *plan, *d).whole);
   const Shown all = shown(f.at, *plan);
+  EXPECT_LT(all.foam, .05) << "a slight wave doesn't break";
   for (const std::uint32_t n : {0u, 6u, 12u, 24u}) {
     const auto wave = [&](double x) {
       double rest = x;
@@ -151,6 +154,7 @@ TEST(LiquidSea, WhatFallsIntoItIsTheSameInOneGoAndStopped) {
   }
   const Shown a = shown(whole.at, *plan), b = shown(parts.at, *plan);
   EXPECT_EQ(a.digests, b.digests);
+  EXPECT_GT(a.foam, .5) << "a splash is white";
   EXPECT_GT(off(t, a.tops.back(), 10 / 24., 8, [](double) { return 0; }), .04) << "it opened";
 }
 
