@@ -304,7 +304,8 @@ static std::uint64_t moving_copies(const scene::Scene3& s) {
 
 // One view is asked where a thing was by the depth that the thing has in it. What turns far about an axis that points aside of the eye goes
 // over the picture by its depth as well, and where a guess of that misses by a good part of the thing, another part of it is found or none.
-// How far such a one turns from the middle of the shutter to its end, in degrees; 0: none does.
+// How far such a one turns from the middle of the shutter to its end, in degrees; 0: none does. Of a formula's surface and of one that
+// bends no box is known here, and either is taken for as deep as it is wide.
 static double turns_aslant(const scene::FrameDescription& two, std::uint32_t height, const regions::ResourceFn& resources, MeshSpreads& meshes) {
   constexpr double kFar = std::numbers::pi / 4, kPart = .35, kPixelsAt1080 = 8;
   using V = std::array<double, 3>;
@@ -314,12 +315,13 @@ static double turns_aslant(const scene::FrameDescription& two, std::uint32_t hei
   for (const auto& placed : two.scene3->runs) {
     if (placed.run->steps < 2) continue;
     for (const scene::Draw3& d : placed.run->draws) {
-      if (d.kind != scene::Draw3::Kind::Mesh || d.model.size() != 2 || d.model[0].turn == d.model[1].turn) continue;
+      if (d.model.size() != 2 || d.model[0].turn == d.model[1].turn) continue;
       const scene::Between between(d.model[0], d.model[1]);
       const double angle = between.turn() / 2;
       if (angle < kFar) continue;
       if (!eye) eye = scene::EyeBetween(two.view->steps).world_from_view(8);
-      const auto box = meshes.of(d.mesh, 0, resources);
+      const bool boxed = d.kind == scene::Draw3::Kind::Mesh;
+      const auto box = boxed ? meshes.of(d.mesh, 0, resources) : MeshSpreads::Spread{};
       const auto m = between.at(8), way = between.way(8, 16);
       V middle{m[12], m[13], m[14]};
       for (std::size_t axis = 0; axis < 3; ++axis)
@@ -342,6 +344,7 @@ static double turns_aslant(const scene::FrameDescription& two, std::uint32_t hei
         deep += std::abs(in), wide = std::max(wide, std::sqrt(std::max(dot(side, side) - in * in, 0.)));
       }
       const V off{turned[0] - to[0], turned[1] - to[1], turned[2] - to[2]};
+      if (!boxed && std::sqrt(dot(off, off)) > kPart) return angle * 180 / std::numbers::pi;
       const double misses = deep * std::sqrt(dot(off, off));
       const double pixels = height / (flat ? double(lens.ortho_height) : 2 * std::tan(double(lens.vertical_fov) / 2) * std::max(away, 1e-9));
       if (misses > kPart * wide && misses * pixels > kPixelsAt1080 * height / 1080) return angle * 180 / std::numbers::pi;
