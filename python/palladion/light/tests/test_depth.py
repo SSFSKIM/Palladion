@@ -137,7 +137,8 @@ def test_a_lamp_between_two_distances_is_between_them(made) -> None:
 
 def test_a_flame_whose_outline_moves_burns_where_it_is(made) -> None:
     tall = P.ValueTracker(1.0)
-    flame, wall, scene = pane(.1, .1).stretch(tall.value, 1).at_distance(10), pane(8, 5).at_distance(12), P.Scene()
+    flame = pane(.1, .1).stretch(tall.value, 1, about_edge=P.DOWN).at_distance(10)
+    wall, scene = pane(8, 5).at_distance(12), P.Scene()
     assert module._middle(P.Lamp(flame)) is None  # its outline follows a value
     wall.set_light(P.Lamp(flame), form=P.Flat())
     scene.add(wall, flame)
